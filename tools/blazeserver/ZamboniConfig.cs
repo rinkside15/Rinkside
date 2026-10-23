@@ -12,7 +12,7 @@ public class ZamboniConfig
     public string CertPath { get; set; } = "gosredirector_mod.pfx";
     public string CertPassword { get; set; } = "123456";
     public string TargetProtocol { get; set; } = "NHL16_1.00";
-    public bool StartLocalGameServerProvider { get; set; } = true;
+    public bool StartLocalGameServerProvider { get; set; } = false;  // dedicated servers (PS3); peer hosted needs none
     public ushort CoreServerZProtocolPort { get; set; } = 3939;
 
     public Dictionary<string, GameServerProviderConfig> GameServerProviders { get; set; } = new()
@@ -34,5 +34,10 @@ public class ZamboniConfig
         }
     };
 
-    public string ZamboniTopology { get; set; } = "Relayed";
+    // PeerHosted: the players' own games host (the Xbox build's netcode); Relayed / Dedicated need ZamboniGameServerProvider.
+    public string ZamboniTopology { get; set; } = "PeerHosted";
+
+    // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
+    public string NewsTitle { get; set; } = "NHL Legacy Online";
+    public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
 }

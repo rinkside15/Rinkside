@@ -148,7 +148,7 @@ internal class Program
         core.AddComponent<LeagueComponent>();
 
         core.AddComponent<OSDKSeasonalPlayComponent>();
-        core.AddComponent<OsdkDynamicMessagingComponent>();
+        core.AddComponent<NewsComponent>();
         core.AddComponent<OsdkWebOfferSurveyComponent>();
         core.AddComponent<OSDKSettingsComponent>();
         core.AddComponent<OsdkOnlinePassComponent>();

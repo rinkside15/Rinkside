@@ -629,38 +629,6 @@ REX_HOOK_RAW(__imp__XamCreateEnumeratorHandle) {
   ctx.r3.u64 = 0;
 }
 
-// --- Diagnostic: DirtySock NetConn state (NHL_ONLINE_TRACE >= 1) -------------
-// sub_825783C0 is NetConn's per-frame update (r3 = NetConn ref; +400 is its
-// connect state, +404 the XNetGetTitleXnAddr status, +408 the 'conn' status).
-// Log every word of the ref that changes, muting words that change constantly
-// (timers), so the step the EA connect stalls on shows up in the log.
-REX_EXTERN(__imp__sub_825783C0);
-extern "C" REX_FUNC(sub_825783C0) {
-  const uint32_t ref = ctx.r3.u32;
-  __imp__sub_825783C0(ctx, base);
-  if (!Cfg().enabled || !Cfg().trace || !ref) return;
-  constexpr uint32_t kWords = 0x600 / 4;
-  static uint32_t last_ref = 0;
-  static uint32_t prev[kWords];
-  static uint16_t changes[kWords];
-  const uint8_t* p = base + ref;
-  if (ref != last_ref) {
-    last_ref = ref;
-    for (uint32_t i = 0; i < kWords; ++i) prev[i] = LoadBE32(p + i * 4), changes[i] = 0;
-    REXLOG_INFO("[netconn] ref {:08X} state {} xnaddr {:08X} conn {:08X}", ref,
-                prev[400 / 4], prev[404 / 4], prev[408 / 4]);
-    return;
-  }
-  for (uint32_t i = 0; i < kWords; ++i) {
-    const uint32_t v = LoadBE32(p + i * 4);
-    if (v == prev[i]) continue;
-    if (++changes[i] <= 24)
-      REXLOG_INFO("[netconn] +{:03X} {:08X} -> {:08X}{}", i * 4, prev[i], v,
-                  changes[i] == 24 ? " (muted)" : "");
-    prev[i] = v;
-  }
-}
-
 // --- Datagram sockets --------------------------------------------------------
 // Peer game traffic (DirtySock CommUDP / VDP) is UDP, and the SDK's UDP path
 // cannot carry it: XSocket::SendTo turns the big-endian guest address into a
