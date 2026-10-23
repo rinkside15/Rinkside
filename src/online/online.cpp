@@ -168,7 +168,8 @@ uint32_t StackArg(PPCContext& ctx, uint8_t* base, int index) {
   return LoadBE32(base + ctx.r1.u32 + 0x54 + (index - 8) * 8);
 }
 
-// The last remote peer XNetXnAddrToInAddr resolved (network order).
+// The last remote peer, from XNetXnAddrToInAddr or an arriving datagram
+// (network order).
 std::atomic<uint32_t> g_last_peer{0};
 
 void SignalEvent(uint32_t handle) {
@@ -742,6 +743,10 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       return -1;
     }
     CountDatagram("recv", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+    // The host never resolves the joiner's XNADDR, so learn the peer from
+    // what arrives (SendDatagram's 127.0.0.1 redirect needs it).
+    if (addr.sin_addr.s_addr != Cfg().local && addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
+      g_last_peer.store(addr.sin_addr.s_addr);
     StoreFrom(base, from, fromlen, addr);
     return n;
   }
