@@ -263,10 +263,17 @@ void AccountScreen() {
   if (ImGui::Button("Create account", ImVec2(160, 0))) submit("/api/register");
   ImGui::EndDisabled();
   if (busy) ImGui::TextDisabled("Contacting %s ...", g_cfg.server.c_str());
+  ImGui::Spacing();
+  if (ImGui::Button("Play offline (no account)", ImVec2(318, 0))) {
+    g_cfg.offline = true;
+    g_cfg.Save();
+  }
+  ImGui::TextDisabled("You can sign in later from the Online tab.");
   if (auto r = g_auth_job.Take()) {
     if (r->ok()) {
       g_cfg.token = r->body.value("token", "");
       g_cfg.username = r->body.value("username", g_user);
+      g_cfg.offline = false;
       g_cfg.Save();
       std::memset(g_pass, 0, sizeof(g_pass));
       Toast("Signed in as " + g_cfg.username);
@@ -337,6 +344,18 @@ void PlayTab() {
   ImGui::EndDisabled();
 }
 
+// Online and Stats need an account; offline mode shows this instead.
+bool NeedsAccount() {
+  if (!g_cfg.token.empty()) return false;
+  Section("ONLINE");
+  ImGui::TextWrapped("Playing online and keeping stats needs an account.");
+  if (ImGui::Button("Sign in or create an account", ImVec2(300, 0))) {
+    g_cfg.offline = false;
+    g_cfg.Save();
+  }
+  return true;
+}
+
 void StartQueue() {
   json body = {{"mode", kModes[g_mode]}, {"can_host", Installed()}};
   g_queue_job.Run([body] { return Api("POST", "/api/queue", &body); });
@@ -368,6 +387,7 @@ void LaunchMatch() {
 }
 
 void OnlineTab() {
+  if (NeedsAccount()) return;
   const bool host = g_match.value("role", "") == "host";
   const std::string match_id = g_match.value("match_id", "");
   const std::string opponent = g_match.value("opponent", "");
@@ -623,9 +643,22 @@ void InstallTab() {
   }
   Section("CURRENT INSTALL");
   ImGui::TextUnformatted(Installed() ? g_cfg.install_dir.c_str() : "not installed");
+  ImGui::Spacing();
+  ImGui::TextWrapped("Already installed somewhere? Put that folder (the one with nhllegacy.exe) in "
+                     "the install folder box above and click:");
+  if (ImGui::Button("Use existing install")) {
+    if (fs::exists(fs::path(Widen(g_install_to)) / L"nhllegacy.exe")) {
+      g_cfg.install_dir = g_install_to;
+      g_cfg.Save();
+      Toast("Using " + g_cfg.install_dir);
+    } else {
+      Toast("No nhllegacy.exe in that folder");
+    }
+  }
 }
 
 void StatsTab() {
+  if (NeedsAccount()) return;
   Section("YOUR STATS");
   static bool loaded = false;
   if (!loaded && !g_stats_job.Busy()) {
@@ -691,10 +724,18 @@ void SettingsTab() {
     Toast("Settings saved");
   }
   Section("ACCOUNT");
-  ImGui::Text("Signed in as %s", g_cfg.username.c_str());
-  if (ImGui::Button("Sign out")) {
-    g_cfg.token.clear();
-    g_cfg.Save();
+  if (g_cfg.token.empty()) {
+    ImGui::TextUnformatted("Playing offline (no account).");
+    if (ImGui::Button("Sign in")) {
+      g_cfg.offline = false;
+      g_cfg.Save();
+    }
+  } else {
+    ImGui::Text("Signed in as %s", g_cfg.username.c_str());
+    if (ImGui::Button("Sign out")) {
+      g_cfg.token.clear();
+      g_cfg.Save();
+    }
   }
 }
 
@@ -785,7 +826,7 @@ int main(int, char**) {
       ImGui::NewLine();
     }
 
-    if (g_cfg.token.empty()) {
+    if (g_cfg.token.empty() && !g_cfg.offline) {
       AccountScreen();
     } else if (ImGui::BeginTabBar("tabs")) {
       if (ImGui::BeginTabItem("Play")) { PlayTab(); ImGui::EndTabItem(); }

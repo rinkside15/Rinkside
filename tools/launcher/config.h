@@ -20,6 +20,7 @@ struct Config {
   std::string install_dir;  // folder holding nhllegacy.exe
   std::string last_iso;
   int stream_kbps = 6000;
+  bool offline = false;  // "Play offline (no account)": skip sign-in until asked
 
   static std::filesystem::path Dir() {
     PWSTR appdata = nullptr;
@@ -42,12 +43,14 @@ struct Config {
     install_dir = j.value("install_dir", install_dir);
     last_iso = j.value("last_iso", last_iso);
     stream_kbps = j.value("stream_kbps", stream_kbps);
+    offline = j.value("offline", offline);
   }
 
   void Save() const {
     json j = {{"server", server},           {"token", token},
               {"username", username},       {"install_dir", install_dir},
-              {"last_iso", last_iso},       {"stream_kbps", stream_kbps}};
+              {"last_iso", last_iso},       {"stream_kbps", stream_kbps},
+              {"offline", offline}};
     std::ofstream(Dir() / L"launcher.json") << j.dump(2);
   }
 };
