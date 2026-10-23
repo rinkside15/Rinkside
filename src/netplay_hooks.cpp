@@ -149,6 +149,7 @@ REX_HOOK_RAW(sub_82775F68) {
 namespace nhl {
 void ThreadProbeOnFrame();  // src/thread_probe.cpp
 void ThreadProbeMark(const PPCContext& ctx, const char* what);
+void ScoreProbeOnFrame();  // src/score_probe.cpp
 }
 
 // Input-manager update: reads all four pads (XamInputGetState) and folds them
@@ -177,6 +178,7 @@ REX_HOOK_RAW(__imp__VdSwap) {
   nhl::ThreadProbeOnFrame();
   nhl::netplay::OnFrame();
   nhl::stream::OnFrame();
+  nhl::ScoreProbeOnFrame();
   if (nhl::netplay::Active()) {
     if (uint32_t mgr = g_input_manager.load(std::memory_order_relaxed)) {
       rex::CallFrame frame(ctx);
