@@ -307,6 +307,8 @@ void OnlineTab() {
     auto env = GameEnv();
     env[L"NHL_ONLINE"] = L"1";
     env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
+    // Peer traffic through the server's game tunnel: no router setup for anyone.
+    env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
     std::string err;
     if (g_proc) CloseHandle(g_proc);
     g_proc = Launch(GamePath(), GameArgs(), env, &err);
@@ -315,11 +317,6 @@ void OnlineTab() {
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
-  Section("PLAYING FROM ANOTHER NETWORK");
-  ImGui::TextWrapped(
-      "Players on the same network connect directly. Across the internet the hosting player's "
-      "router has to let the game's traffic in (UDP port 1000); most home routers do this "
-      "on their own once both games start sending.");
 }
 
 void InstallTab() {

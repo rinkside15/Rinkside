@@ -17,6 +17,7 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -55,8 +56,10 @@ struct Config {
   bool enabled = false;
   int trace = 0;
   uint32_t server = 0;  // network order
-  uint32_t local = 0;   // network order
+  uint32_t local = 0;   // network order: the address this console advertises
   bool pinned = false;
+  uint32_t bind = 0;    // NHL_ONLINE_IP: sockets bound to INADDR_ANY bind here
+  SOCKET tunnel = INVALID_SOCKET;  // NHL_ONLINE_TUNNEL, connected (see JoinTunnel)
 };
 
 uint32_t ParseIp(const char* s) {
@@ -110,6 +113,74 @@ std::string IpStr(uint32_t net) {
   return buf;
 }
 
+// The XUID profile.cpp signs in with (FNV-1a of the lowercased profile name in
+// the Live form), which keeps a player's tunnel address the same across runs.
+uint64_t TunnelXuid() {
+  const char* env = std::getenv("NHL_PROFILE_NAME");
+  std::string name = env && *env ? env : "Player";
+  name.resize(std::min<size_t>(name.size(), 15));
+  uint32_t h = 2166136261u;
+  for (char ch : name) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
+  return 0x0009000000000000ull | h;
+}
+
+// NHL_ONLINE_TUNNEL=<host>:<port>: the server's game tunnel (tools/matchserver,
+// Tunnel). Peer traffic goes through it, so nobody needs a forwarded port: the
+// tunnel gives this console a virtual address in 10.66/16, which it advertises
+// in its XNADDR, and datagrams to such addresses are sent to the tunnel, which
+// forwards them. Returns the virtual address (0: no answer, play direct).
+uint32_t JoinTunnel(Config& c, const char* spec) {
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  std::string host = spec;
+  const size_t colon = host.rfind(':');
+  const int port = colon == std::string::npos ? 47801 : std::atoi(host.c_str() + colon + 1);
+  if (colon != std::string::npos) host.resize(colon);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(uint16_t(port));
+  dst.sin_addr.s_addr = ResolveHost(host.c_str());
+  SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET || !dst.sin_addr.s_addr ||
+      ::connect(s, reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) != 0) {
+    if (s != INVALID_SOCKET) ::closesocket(s);
+    return 0;
+  }
+  DWORD timeout_ms = 1000;
+  ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  const uint32_t nonce = std::random_device{}();
+  const uint64_t xuid = TunnelXuid();
+  char hello[20] = {'N', 'H', 'L', 'T', 1, 0, 0, 0};
+  std::memcpy(hello + 8, &nonce, 4);
+  std::memcpy(hello + 12, &xuid, 8);
+  uint32_t vip = 0;
+  for (int attempt = 0; attempt < 4 && !vip; ++attempt) {
+    ::send(s, hello, sizeof(hello), 0);
+    char reply[64];
+    const int n = ::recv(s, reply, sizeof(reply), 0);
+    uint32_t echoed = 0;
+    if (n >= 16) std::memcpy(&echoed, reply + 8, 4);
+    if (n >= 16 && std::memcmp(reply, "NHLT", 4) == 0 && reply[4] == 2 && echoed == nonce)
+      std::memcpy(&vip, reply + 12, 4);
+  }
+  if (!vip) {
+    ::closesocket(s);
+    return 0;
+  }
+  timeout_ms = 0;
+  ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  c.tunnel = s;
+  // Re-register now and then: keeps the tunnel's entry (it drops idle ones) and
+  // the router's mapping alive; the answers go to the receive thread, which skips them.
+  std::thread([s, hello_copy = std::string(hello, sizeof(hello))] {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(10));
+      ::send(s, hello_copy.data(), int(hello_copy.size()), 0);
+    }
+  }).detach();
+  return vip;
+}
+
 const Config& Cfg() {
   static const Config c = [] {
     Config c;
@@ -121,9 +192,17 @@ const Config& Cfg() {
     if (!c.server) c.server = htonl(INADDR_LOOPBACK);
     c.local = ParseIp(std::getenv("NHL_ONLINE_IP"));
     c.pinned = c.local != 0;
+    c.bind = c.local;
     if (!c.local) c.local = PrimaryLanIp();
-    REXLOG_INFO("[online] enabled: server {} local {}{}", IpStr(c.server), IpStr(c.local),
-                c.pinned ? " (pinned)" : "");
+    if (const char* tunnel = std::getenv("NHL_ONLINE_TUNNEL"); tunnel && *tunnel) {
+      if (const uint32_t vip = JoinTunnel(c, tunnel)) {
+        c.local = vip;
+      } else {
+        REXLOG_WARN("[online] game tunnel {} did not answer; connecting to players directly", tunnel);
+      }
+    }
+    REXLOG_INFO("[online] enabled: server {} local {}{}{}", IpStr(c.server), IpStr(c.local),
+                c.pinned ? " (pinned)" : "", c.tunnel != INVALID_SOCKET ? " (tunnel)" : "");
     return c;
   }();
   return c;
@@ -344,15 +423,15 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
   uint8_t* sa = name ? base + name : nullptr;
   uint32_t orig_ip = 0;
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
-  const bool swap = Cfg().enabled && Cfg().pinned && sa && orig_ip == 0;
-  if (swap) std::memcpy(sa + 4, &Cfg().local, 4);
+  const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0;
+  if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
   WSASetLastError(0);
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());
   if (swap) std::memcpy(sa + 4, &orig_ip, 4);
   if (Cfg().trace && sa) {
     REXLOG_INFO("[online] bind(sock {:08X}, {}:{}) -> {:08X}", sock,
-                IpStr(swap ? Cfg().local : orig_ip), (sa[2] << 8) | sa[3], ctx.r3.u32);
+                IpStr(swap ? Cfg().bind : orig_ip), (sa[2] << 8) | sa[3], ctx.r3.u32);
   }
 }
 
@@ -381,7 +460,8 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
       std::memcpy(&ina, xna, 4);
       std::memcpy(&online, xna + 4, 4);
       const bool same_subnet = std::memcmp(&ina, &Cfg().local, 3) == 0;
-      ip = (same_subnet || !online) ? ina : online;
+      const bool tunneled = (ntohl(ina) >> 16) == 0x0A42;  // 10.66/16: through the tunnel
+      ip = (same_subnet || tunneled || !online) ? ina : online;
       if (ip) g_last_peer.store(ip);
     }
   }
@@ -650,7 +730,16 @@ struct PendingRecv {
   SOCKET native;
   uint32_t buffer, length, from, fromlen, event;
   bool signaled = false;
+  uint16_t port = 0;  // local port, for datagrams from the tunnel
 };
+
+// Datagrams the tunnel delivered, by the local port they are for.
+struct TunnelPacket {
+  uint32_t ip;     // sender's virtual address, network order
+  uint16_t port;   // sender's port
+  std::vector<uint8_t> data;
+};
+std::unordered_map<uint16_t, std::deque<TunnelPacket>> g_tunnel_in;  // under g_dgram_mutex
 
 std::mutex g_dgram_mutex;
 std::condition_variable g_dgram_cv;
@@ -676,6 +765,49 @@ bool NativeHandle(uint32_t socket, SOCKET& out) {
   if (!object) return false;
   out = SOCKET(object->native_handle());
   return true;
+}
+
+bool Tunneled() { return Cfg().tunnel != INVALID_SOCKET; }
+bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
+
+uint16_t LocalPort(SOCKET native) {
+  sockaddr_in local{};
+  int len = sizeof(local);
+  return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
+}
+
+void TunnelReceive() {
+  std::vector<char> buf(2048);
+  for (;;) {
+    const int n = ::recv(Cfg().tunnel, buf.data(), int(buf.size()), 0);
+    if (n < 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      continue;
+    }
+    if (n < 16 || std::memcmp(buf.data(), "NHLT", 4) != 0 || buf[4] != 4) continue;
+    TunnelPacket packet;
+    uint16_t dport;
+    std::memcpy(&packet.ip, buf.data() + 8, 4);
+    std::memcpy(&packet.port, buf.data() + 12, 2);
+    std::memcpy(&dport, buf.data() + 14, 2);
+    packet.data.assign(buf.data() + 16, buf.data() + n);
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      auto& queue = g_tunnel_in[dport];
+      if (queue.size() < 512) queue.push_back(std::move(packet));
+    }
+    g_dgram_cv.notify_one();
+  }
+}
+
+void StartTunnelReceiver() {
+  static std::once_flag once;
+  if (Tunneled()) std::call_once(once, [] { std::thread(TunnelReceive).detach(); });
+}
+
+bool TunnelPending(uint16_t port) {
+  auto it = g_tunnel_in.find(port);
+  return it != g_tunnel_in.end() && !it->second.empty();
 }
 
 bool Readable(SOCKET native) {
@@ -716,6 +848,31 @@ void StoreFrom(uint8_t* base, uint32_t from, uint32_t fromlen, const sockaddr_in
 // One pending datagram without blocking; the length, or -1 with `error` set.
 int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buffer, uint32_t length,
                     uint32_t from, uint32_t fromlen, uint32_t& error) {
+  if (Tunneled()) {
+    TunnelPacket packet;
+    bool have = false;
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      auto it = g_tunnel_in.find(LocalPort(native));
+      if (it != g_tunnel_in.end() && !it->second.empty()) {
+        packet = std::move(it->second.front());
+        it->second.pop_front();
+        have = true;
+      }
+    }
+    if (have) {
+      const int n = int(std::min<size_t>(length, packet.data.size()));
+      std::memcpy(base + buffer, packet.data.data(), size_t(n));
+      sockaddr_in addr{};
+      addr.sin_family = AF_INET;
+      addr.sin_port = htons(packet.port);
+      addr.sin_addr.s_addr = packet.ip;
+      CountDatagram("recv", socket, packet.ip, packet.port, n);
+      g_last_peer.store(packet.ip);
+      StoreFrom(base, from, fromlen, addr);
+      return n;
+    }
+  }
   for (;;) {
     if (!Readable(native)) {
       error = kWsaEWouldBlock;
@@ -753,6 +910,18 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
   const uint32_t loopback = htonl(INADDR_LOOPBACK), peer = g_last_peer.load();
   if (addr.sin_addr.s_addr == loopback && Cfg().local != loopback && peer)
     addr.sin_addr.s_addr = peer;
+  if (Tunneled() && IsTunnelAddress(addr.sin_addr.s_addr)) {
+    std::vector<char> packet(16 + length);
+    std::memcpy(packet.data(), "NHLT\x04\0\0\0", 8);
+    std::memcpy(packet.data() + 8, &addr.sin_addr.s_addr, 4);
+    const uint16_t dport = ntohs(addr.sin_port), sport = LocalPort(native);
+    std::memcpy(packet.data() + 12, &dport, 2);
+    std::memcpy(packet.data() + 14, &sport, 2);
+    std::memcpy(packet.data() + 16, data, length);
+    if (::send(Cfg().tunnel, packet.data(), int(packet.size()), 0) < 0) return -1;
+    CountDatagram("send", socket, addr.sin_addr.s_addr, dport, int(length));
+    return int(length);
+  }
   const int n = ::sendto(native, reinterpret_cast<const char*>(data), int(length), 0,
                          reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
   if (n >= 0) CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
@@ -762,6 +931,7 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
 void WatchPendingRecvs() {
   for (;;) {
     std::vector<std::pair<uint32_t, SOCKET>> armed;
+    std::vector<uint32_t> tunnel_events;
     {
       std::unique_lock lock(g_dgram_mutex);
       g_dgram_cv.wait(lock, [&] {
@@ -770,7 +940,14 @@ void WatchPendingRecvs() {
           if (!op.signaled) armed.emplace_back(overlapped, op.native);
         return !armed.empty();
       });
+      for (auto& [overlapped, op] : g_pending_recvs) {
+        if (!op.signaled && op.port && TunnelPending(op.port)) {
+          op.signaled = true;
+          tunnel_events.push_back(op.event);
+        }
+      }
     }
+    for (uint32_t event : tunnel_events) SignalEvent(event);
     fd_set set;
     FD_ZERO(&set);
     for (const auto& [overlapped, native] : armed) FD_SET(native, &set);
@@ -808,8 +985,11 @@ REX_HOOK_RAW(__imp__NetDll_socket) {
   const uint32_t type = ctx.r5.u32;
   CallSdk();
   if (Cfg().enabled && type == SOCK_DGRAM && ctx.r3.u32 != 0xFFFFFFFFu) {
-    std::lock_guard lock(g_dgram_mutex);
-    g_dgram_sockets.insert(ctx.r3.u32);
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      g_dgram_sockets.insert(ctx.r3.u32);
+    }
+    StartTunnelReceiver();
   }
   if (Cfg().trace) TraceCall("NetDll_socket", a, ctx.r3.u32);
 }
@@ -941,7 +1121,8 @@ REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
   }
   {
     std::lock_guard lock(g_dgram_mutex);
-    g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen, event, false};
+    g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen, event, false,
+                                   Tunneled() ? LocalPort(native) : uint16_t(0)};
   }
   StartRecvWatcher();
   g_dgram_cv.notify_one();

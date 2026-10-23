@@ -63,6 +63,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import struct
 import threading
 import time
 import urllib.parse
@@ -495,6 +496,86 @@ class Matchmaker:
 
 
 # --------------------------------------------------------------------------
+# Game tunnel (native online)
+# --------------------------------------------------------------------------
+#
+# The game's peer-to-peer traffic (UDP) through the server, so players behind any
+# home router reach each other without forwarded ports (src/online/online.cpp,
+# NHL_ONLINE_TUNNEL). Each game registers and gets a virtual address in 10.66/16,
+# which it advertises instead of its own; datagrams to a virtual address go to the
+# tunnel, which forwards them to that game. A game can only send as the address its
+# own endpoint holds. Packets: "NHLT", u8 kind, 3 zero bytes, then (little-endian;
+# addresses as 4 bytes in network order)
+#   1 HELLO     u32 nonce, u64 xuid        -> 2 WELCOME u32 nonce, address
+#   3 KEEPALIVE (keeps the registration; one every few seconds)
+#   4 DATA      out: dest address, u16 dest port, u16 source port, payload
+#               in:  source address, u16 source port, u16 dest port, payload
+
+TUNNEL_MAGIC = b"NHLT"
+TUNNEL_IDLE_TTL = 60.0
+
+
+class Tunnel(threading.Thread):
+    def __init__(self, host: str, port: int):
+        super().__init__(daemon=True, name="tunnel")
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((host, port))
+        self.port = self.sock.getsockname()[1]
+        self._by_addr = {}      # virtual address (4 bytes) -> [endpoint, last seen]
+        self._by_endpoint = {}  # endpoint -> virtual address
+
+    def _address_for(self, xuid: int, endpoint) -> bytes:
+        """A stable address per player (from the XUID), never one another live endpoint holds."""
+        for i in range(250 * 250):
+            n = (xuid + i * 7919) % (250 * 250)
+            vip = bytes((10, 66, 1 + n // 250, 1 + n % 250))
+            held = self._by_addr.get(vip)
+            if not held or held[0] == endpoint or time.time() - held[1] > TUNNEL_IDLE_TTL:
+                return vip
+        raise RuntimeError("tunnel full")
+
+    def run(self) -> None:
+        while True:
+            try:
+                data, endpoint = self.sock.recvfrom(MAX_DATAGRAM + 64)
+                self.handle(data, endpoint)
+            except OSError:
+                if self.sock.fileno() < 0:
+                    return
+            except Exception:  # noqa: BLE001 - one bad datagram must not stop the tunnel
+                log.exception("tunnel datagram")
+
+    def handle(self, data: bytes, endpoint) -> None:
+        if len(data) < 8 or not data.startswith(TUNNEL_MAGIC):
+            return
+        kind, now = data[4], time.time()
+        if kind == 1 and len(data) >= 20:
+            nonce, xuid = struct.unpack_from("<IQ", data, 8)
+            old = self._by_endpoint.pop(endpoint, None)
+            if old:
+                self._by_addr.pop(old, None)
+            vip = self._address_for(xuid, endpoint)
+            stale = self._by_addr.get(vip)
+            if stale:
+                self._by_endpoint.pop(stale[0], None)
+            self._by_addr[vip] = [endpoint, now]
+            self._by_endpoint[endpoint] = vip
+            self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
+            log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
+            return
+        vip = self._by_endpoint.get(endpoint)
+        if vip is None:
+            return
+        self._by_addr[vip][1] = now
+        if kind == 4 and len(data) >= 16:
+            dest = self._by_addr.get(data[8:12])
+            if dest and now - dest[1] <= TUNNEL_IDLE_TTL:
+                dport, sport = struct.unpack_from("<HH", data, 12)
+                self.sock.sendto(TUNNEL_MAGIC + bytes((4, 0, 0, 0)) + vip + struct.pack("<HH", sport, dport)
+                                 + data[16:], dest[0])
+
+
+# --------------------------------------------------------------------------
 # UDP relay
 # --------------------------------------------------------------------------
 
@@ -700,11 +781,13 @@ class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
-                 relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None):
+                 relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
+                 tunnel_port: int = 47801):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
+        self.tunnel = Tunnel(host, tunnel_port)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
                                                                      self.records, rosters, server_key))
@@ -712,12 +795,14 @@ class MatchServer:
 
     def start(self) -> None:
         self.relay.start()
+        self.tunnel.start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
 
     def stop(self) -> None:
         self.http.shutdown()
         self.http.server_close()
         self.relay.sock.close()
+        self.tunnel.sock.close()
 
 
 def main() -> None:
@@ -726,6 +811,7 @@ def main() -> None:
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--relay-port", type=int, default=47800)
+    ap.add_argument("--tunnel-port", type=int, default=47801, help="UDP port of the game tunnel")
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
@@ -734,10 +820,10 @@ def main() -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
-                         args.server_key)
+                         args.server_key, args.tunnel_port)
     server.start()
-    log.info("http on :%d, relay on udp :%d, modes %s", server.http_port, server.relay.port,
-             ", ".join(MODES))
+    log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
+             server.relay.port, server.tunnel.port, ", ".join(MODES))
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

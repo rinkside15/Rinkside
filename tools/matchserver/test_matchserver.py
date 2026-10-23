@@ -20,7 +20,7 @@ class MatchServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
-                                              server_key="blaze-key")
+                                              server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
 
@@ -192,6 +192,31 @@ class MatchServerTest(unittest.TestCase):
         unknown = dict(result, match_id="g-2", guest="Nobody")
         self.assertEqual(self.call("POST", "/api/server/results", unknown, headers=key)[1]["status"],
                          "no account Nobody")
+
+    def test_game_tunnel(self):
+        import struct
+        port = self.server.tunnel.port
+
+        def client(xuid):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(3)
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            data, _ = s.recvfrom(64)
+            self.assertEqual(data[:5], b"NHLT" + bytes((2,)))
+            self.assertEqual(struct.unpack_from("<I", data, 8)[0], 7)
+            return s, data[12:16]
+
+        a, va = client(0x0009000011111111)
+        b, vb = client(0x0009000022222222)
+        self.assertNotEqual(va, vb)
+        self.assertEqual(va[:2], bytes((10, 66)))
+        a.sendto(b"NHLT" + bytes((4, 0, 0, 0)) + vb + struct.pack("<HH", 1000, 1000) + b"hello",
+                 ("127.0.0.1", port))
+        data, _ = b.recvfrom(64)
+        self.assertEqual(data[8:12], va)
+        self.assertEqual(data[16:], b"hello")
+        a.close()
+        b.close()
 
     def test_website_served(self):
         req = urllib.request.Request(self.base + "/")

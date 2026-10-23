@@ -11,13 +11,15 @@
 #   -Count <1|2>      copies to start (default 2)
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
+#   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
 #   With two copies, only the window in front reads the controller.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [ValidateRange(1, 2)][int]$Count = 2,
     [string]$Server = "127.0.0.1",
-    [int]$Trace = 1
+    [int]$Trace = 1,
+    [string]$Tunnel = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -34,6 +36,7 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_ONLINE_SERVER = $Server
     $env:NHL_ONLINE_IP = "127.0.0.$($i + 1)"
     $env:NHL_ONLINE_TRACE = "$Trace"
+    $env:NHL_ONLINE_TUNNEL = $Tunnel
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1) { "1" } else { "0" }
     Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
