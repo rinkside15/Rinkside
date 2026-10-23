@@ -25,6 +25,8 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
             }
         }
 
+        ResultForwarder.Add(request);
+
         NotifyResultNotificationAsync(context.BlazeConnection, new ResultNotification
         {
             mBlazeError = 0,

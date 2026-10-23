@@ -19,7 +19,8 @@ import matchserver  # noqa: E402
 class MatchServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0)
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+                                              server_key="blaze-key")
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
 
@@ -28,12 +29,14 @@ class MatchServerTest(unittest.TestCase):
         self.server.accounts._db.close()
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, token=None):
+    def call(self, method, path, body=None, token=None, headers=None):
         req = urllib.request.Request(self.base + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header("Content-Type", "application/json")
         if token:
             req.add_header("Authorization", f"Bearer {token}")
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
@@ -166,6 +169,29 @@ class MatchServerTest(unittest.TestCase):
                          "disputed")
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
+
+    def test_server_results(self):
+        self.register("Home1")
+        self.register("Away1")
+        result = {"match_id": "g-1", "mode": "ranked_versus", "host": "home1", "guest": "Away1",
+                  "host_score": 1, "guest_score": 0}
+        key = {"X-Server-Key": "blaze-key"}
+        self.assertEqual(self.call("POST", "/api/server/results", result)[0], 403)
+        self.assertEqual(self.call("POST", "/api/server/results", result,
+                                   headers={"X-Server-Key": "wrong"})[0], 403)
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers=key)[1]["status"],
+                         "confirmed")
+        # Both games report; the second copy changes nothing.
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers=key)[1]["status"],
+                         "already recorded")
+        home = self.call("GET", "/api/players/Home1")[1]
+        away = self.call("GET", "/api/players/Away1")[1]
+        self.assertEqual((home["wins"], home["games"], home["goals_for"]), (1, 1, 1))
+        self.assertEqual((away["losses"], away["goals_against"]), (1, 1))
+        self.assertGreater(home["rating"], away["rating"])
+        unknown = dict(result, match_id="g-2", guest="Nobody")
+        self.assertEqual(self.call("POST", "/api/server/results", unknown, headers=key)[1]["status"],
+                         "no account Nobody")
 
     def test_website_served(self):
         req = urllib.request.Request(self.base + "/")

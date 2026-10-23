@@ -1,0 +1,81 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Json;
+using Blaze3SDK.Blaze.GameManager;
+using Blaze3SDK.Blaze.GameReporting;
+using NLog;
+using ZamboniCommonComponents.Structs.TdfTagged;
+
+namespace Zamboni3;
+
+// Hands finished games to the match server (tools/matchserver: accounts, stats,
+// ranked rating, leaderboard). Both players' games send a report at the end; each
+// has a full line (gamertag, score, home) for at least its own player, so lines are
+// merged per game and the result goes out once both players are named. Gamertags
+// are the launcher's account names. Off unless MatchServerUrl and MatchServerKey are set.
+public static class ResultForwarder
+{
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly ConcurrentDictionary<string, Pending> Games = new();
+
+    private class Pending
+    {
+        public readonly Dictionary<ulong, (string Name, int Score, bool Home)> Players = new();
+        public bool Sent;
+        public DateTime Seen = DateTime.UtcNow;
+    }
+
+    public static void Add(SubmitGameReportRequest request)
+    {
+        var config = Program.ZamboniConfig;
+        if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
+        if (request.mFinishedStatus != GameReportPlayerFinishedStatus.GAMEREPORT_FINISHED_STATUS_FINISHED) return;
+        if (request.mGameReport.mReport is not Report report || report.mPlayerReports == null) return;
+
+        var gameId = request.mGameReport.mGameReportingId;
+        var game = ServerManager.GetServerGame(gameId);
+        // Game ids restart with the server; the game's UUID keeps match ids unique.
+        var matchId = game != null ? game.ReplicatedGameData.mUUID : $"{gameId}-{DateTime.UtcNow:yyyyMMdd}";
+        var ranked = game != null && game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
+
+        var pending = Games.GetOrAdd(matchId, _ => new Pending());
+        object payload;
+        lock (pending)
+        {
+            foreach (var (id, line) in report.mPlayerReports)
+                if (!string.IsNullOrEmpty(line.mGTAG)) pending.Players[id] = (line.mGTAG, line.mSCOR, line.mHOME);
+            if (pending.Sent || pending.Players.Count < 2) return;
+            var home = pending.Players.Values.FirstOrDefault(p => p.Home);
+            var away = pending.Players.Values.FirstOrDefault(p => !p.Home);
+            if (home.Name == null || away.Name == null) return;
+            pending.Sent = true;
+            payload = new
+            {
+                match_id = matchId, mode = ranked ? "ranked_versus" : "versus",
+                host = home.Name, guest = away.Name, host_score = home.Score, guest_score = away.Score
+            };
+        }
+        foreach (var (key, old) in Games)
+            if (DateTime.UtcNow - old.Seen > TimeSpan.FromHours(1)) Games.TryRemove(key, out _);
+        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload);
+    }
+
+    private static async Task Send(string url, string key, object payload)
+    {
+        try
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/server/results")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            message.Headers.Add("X-Server-Key", key);
+            var response = await Http.SendAsync(message);
+            Logger.Info($"result {System.Text.Json.JsonSerializer.Serialize(payload)} -> {(int)response.StatusCode} " +
+                        await response.Content.ReadAsStringAsync());
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"result not sent to the match server: {e.Message}");
+        }
+    }
+}

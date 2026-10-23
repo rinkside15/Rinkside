@@ -23,6 +23,8 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/players/<username>                       -> stats + recent matches
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
+    POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
+           {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
 
     Authenticated calls send "Authorization: Bearer <token>".
 
@@ -268,6 +270,34 @@ class Records:
             self._db.execute("UPDATE matches SET status='disputed', resolved_at=? WHERE id=?",
                              (time.time(), match_id))
             return "disputed"
+
+    def server_result(self, match_id: str, mode: str, host: str, guest: str, host_score, guest_score) -> str:
+        """A result the Blaze server took from the game's own end-of-match reports (both
+        players' games send one): counted at once. Unknown accounts and repeats are ignored."""
+        if mode not in MODES:
+            raise ApiError(400, "unknown mode")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 99
+                   for v in (host_score, guest_score)):
+            raise ApiError(400, "scores must be integers 0-99")
+        with self._lock, self._db:
+            ids = {}
+            for name in (host, guest):
+                row = self._db.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+                                       (name,)).fetchone()
+                if not row:
+                    return f"no account {name}"
+                ids[name] = row[0]
+            if ids[host] == ids[guest]:
+                raise ApiError(400, "a player can't play themselves")
+            if self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
+                return "already recorded"
+            self._db.execute(
+                "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, "
+                "guest_score, reported_at) VALUES (?, ?, ?, ?, ?, 'reported', ?, ?, ?)",
+                (match_id, mode, ids[host], ids[guest], time.time(), host_score, guest_score,
+                 time.time()))
+            self._apply_locked(self._row(match_id))
+            return "confirmed"
 
     def _settle_stale_locked(self) -> None:
         """Counts host reports the guest never answered."""
@@ -520,7 +550,8 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
              ".png": "image/png", ".ico": "image/x-icon"}
 
 
-def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None):
+def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
+                 server_key: str | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -633,6 +664,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
+                elif method == "POST" and path == "/api/server/results":
+                    b = self._body()  # read first: a reply before the body resets the connection
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"status": records.server_result(
+                        str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
+                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
                     pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
@@ -661,14 +700,14 @@ class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
-                 relay_port: int = 47800, rosters: str | None = None):
+                 relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
-                                                                     self.records, rosters))
+                                                                     self.records, rosters, server_key))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -688,11 +727,14 @@ def main() -> None:
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--relay-port", type=int, default=47800)
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
+    ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
+                    "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters)
+    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
+                         args.server_key)
     server.start()
     log.info("http on :%d, relay on udp :%d, modes %s", server.http_port, server.relay.port,
              ", ".join(MODES))
