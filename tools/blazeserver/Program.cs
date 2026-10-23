@@ -149,7 +149,7 @@ internal class Program
 
         core.AddComponent<OSDKSeasonalPlayComponent>();
         core.AddComponent<NewsComponent>();
-        core.AddComponent<OsdkWebOfferSurveyComponent>();
+        core.AddComponent<SurveyComponent>();
         core.AddComponent<OSDKSettingsComponent>();
         core.AddComponent<OsdkOnlinePassComponent>();
         core.AddComponent<OsdkTicker2Component>();
