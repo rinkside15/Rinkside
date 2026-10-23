@@ -22,6 +22,7 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [...]}
     GET    /api/players/<username>                       -> stats + recent matches
     GET    /                                             -> leaderboard website (web/)
+    GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
 
     Authenticated calls send "Authorization: Bearer <token>".
 
@@ -519,7 +520,7 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
              ".png": "image/png", ".ico": "image/x-icon"}
 
 
-def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
+def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -554,6 +555,17 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
             raw = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", WEB_TYPES.get(target.suffix, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+
+        def _rosters(self) -> bool:
+            if not rosters or not pathlib.Path(rosters).is_file():
+                return False
+            raw = pathlib.Path(rosters).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -621,6 +633,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
+                elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
+                    pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
                     pass
                 else:
@@ -647,14 +661,14 @@ class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
-                 relay_port: int = 47800):
+                 relay_port: int = 47800, rosters: str | None = None):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
-                                                                     self.records))
+                                                                     self.records, rosters))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -673,11 +687,12 @@ def main() -> None:
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--relay-port", type=int, default=47800)
+    ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    server = MatchServer(args.db, args.host, args.http_port, args.relay_port)
+    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters)
     server.start()
     log.info("http on :%d, relay on udp :%d, modes %s", server.http_port, server.relay.port,
              ", ".join(MODES))

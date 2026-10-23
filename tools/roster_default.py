@@ -56,12 +56,79 @@ def build_roster(pp, db):
     return result.data, portraits.names(result.builder)
 
 
+def build_in_place(text, original):
+    """`text` (a loc.LocFile with names applied) as bytes that keep `original`'s compressed
+    strings where they are and append only new or changed ones, so a roster pack
+    (tools/roster_pack.py) carries the new names and not the whole text file. None when a new
+    text needs a byte the file's Huffman tree cannot encode."""
+    import struct
+    from legacy_roster.art import loc
+    d = original
+    dbsize = struct.unpack_from(">I", d, 8)[0]
+    t = d[0x20:dbsize]
+    nf = t[0x1C]
+    rec_len, n = struct.unpack_from(">I", t, 8)[0], struct.unpack_from(">H", t, 0x16)[0]
+    r0 = 0x28 + nf * 16
+    tail = t[r0 + n * rec_len:]
+    end = struct.unpack_from(">I", t, 0x10)[0]
+    orig = loc.LocFile(original)
+    old = {}  # hash -> (key offset, text offset, key, text)
+    for i in range(n):
+        a, b, h = struct.unpack_from(">III", t, r0 + i * rec_len)
+        e = orig.by_hash[h]
+        old[h] = (a, b, e[1], e[2])
+    codes = text._codes(text.tree)
+    data = bytearray(tail[:end])
+
+    def put(s, width, absent):
+        if absent and not s:
+            return loc.NO_STRING
+        raw = s.encode("utf-8")
+        if any(c not in codes for c in raw):
+            raise KeyError
+        off = len(data)
+        bits = "".join(codes[c] for c in raw)
+        data.extend(len(raw).to_bytes(width, "big"))
+        bits += "0" * (8 - len(bits) % 8)
+        data.extend(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+        return off
+
+    records = bytearray()
+    try:
+        for e in sorted(text.entries, key=lambda e: e[0]):
+            prev = old.get(e[0])
+            a = prev[0] if prev and prev[2] == e[1] else put(e[1], 1, e[3])
+            b = prev[1] if prev and prev[3] == e[2] else put(e[2], 2, e[4])
+            rec = bytearray(rec_len)
+            struct.pack_into(">III", rec, 0, a, b, e[0])
+            records += rec
+    except KeyError:
+        return None
+    new_end = len(data)
+    data += bytes(-len(data) % 8)
+    h = bytearray(t[:0x28])
+    count = len(text.entries)
+    struct.pack_into(">HH", h, 0x14, count, count)
+    struct.pack_into(">I", h, 0x10, new_end)
+    struct.pack_into(">I", h, 0x24, loc.crc32_mpeg2(h[4:0x24]))
+    table = bytearray(h + t[0x28:r0] + records + data)
+    index = d[0x18:0x20]
+    struct.pack_into(">I", table, 0, loc.crc32_mpeg2(index))
+    table += struct.pack(">I", loc.crc32_mpeg2(table[0x28:]))
+    dbh = bytearray(d[:0x18])
+    struct.pack_into(">I", dbh, 8, 0x20 + len(table))
+    struct.pack_into(">I", dbh, 0x14, loc.crc32_mpeg2(dbh[:0x14]))
+    return bytes(dbh) + index + bytes(table)
+
+
 def write_names(game, names):
-    """The text databases with the roster's team names, into _mods (as Puck Peak's install_names)."""
+    """The text databases with the roster's team names, into _mods (as Puck Peak's install_names,
+    but written in place: build_in_place)."""
     from legacy_roster.art import loc
     written = 0
     for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
-        text = loc.LocFile(original.read_bytes())
+        raw = original.read_bytes()
+        text = loc.LocFile(raw)
         limits = text.limits()
         if not loc.apply_names(text, names):
             continue
@@ -69,9 +136,15 @@ def write_names(game, names):
         if over:  # never a text longer than the game's buffers hold
             print(f"{original.name}: names NOT written, {over[0][0]} is {over[0][1]} bytes (room {over[0][2]})")
             continue
+        out = build_in_place(text, raw)
+        if out is None:
+            print(f"{original.name}: names NOT written (a name needs a character this file cannot store)")
+            continue
+        check = loc.LocFile(out)
+        assert all(check.get(e[1]) == e[2] for e in text.entries if e[1])
         target = game / "_mods" / "fe" / "loc" / original.name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text.build())
+        target.write_bytes(out)
         written += 1
     print(f"team names written in {written} text databases")
 

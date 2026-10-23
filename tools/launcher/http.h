@@ -25,6 +25,7 @@ using json = nlohmann::json;
 struct HttpResult {
   int status = 0;     // HTTP status, 0 = transport failure
   json body;          // parsed JSON body (null if none / not JSON)
+  std::string raw;    // the body as received (binary downloads)
   std::string error;  // human-readable failure ("" on 2xx)
   bool ok() const { return status >= 200 && status < 300; }
 };
@@ -70,7 +71,7 @@ inline HttpResult Request(const std::string& method, const std::string& base,
                                             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                             https ? WINHTTP_FLAG_SECURE : 0)
                        : nullptr;
-  if (req) WinHttpSetTimeouts(req, 5000, 5000, 10000, 15000);
+  if (req) WinHttpSetTimeouts(req, 5000, 5000, 10000, 60000);
   std::wstring headers = L"Content-Type: application/json\r\n";
   if (!token.empty()) headers += L"Authorization: Bearer " + Widen(token) + L"\r\n";
   std::string payload = body ? body->dump() : std::string();
@@ -93,6 +94,7 @@ inline HttpResult Request(const std::string& method, const std::string& base,
       data.append(chunk.data(), read);
     }
     r.body = json::parse(data, nullptr, /*allow_exceptions=*/false);
+    r.raw = std::move(data);
     if (r.body.is_discarded()) r.body = nullptr;
     if (!r.ok()) {
       r.error = r.body.is_object() && r.body.contains("error")

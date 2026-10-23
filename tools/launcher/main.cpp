@@ -1,17 +1,15 @@
 // NHL Legacy Online launcher: account, install from your own ISO, play offline,
-// find online matches (host streaming through the match server's relay), LAN
-// host/join, result reporting, stats.
+// play online (the game's own EA online mode against the community server, see
+// src/online), stats.
 //
-// Layout it expects (release zip): launcher beside nhl-legacy-builder.exe and
-// nhlstream.exe (+ SDL3.dll, ffmpeg.exe); the game itself lives in the install
-// folder the user picks.
+// Layout it expects (release zip): launcher beside nhl-legacy-builder.exe
+// (+ SDL3.dll); the game itself lives in the install folder the user picks.
 
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <iphlpapi.h>
 #include <shellapi.h>
 
 #include <SDL3/SDL.h>
@@ -37,8 +35,7 @@
 #include "src/stream/subprocess.h"
 #include "tools/launcher/config.h"
 #include "tools/launcher/http.h"
-
-#pragma comment(lib, "iphlpapi.lib")
+#include "tools/launcher/rosterpack.h"
 
 namespace fs = std::filesystem;
 using namespace launcher;
@@ -61,11 +58,6 @@ fs::path ExeDir() {
 fs::path GamePath() { return fs::path(Widen(g_cfg.install_dir)) / L"nhllegacy.exe"; }
 bool Installed() { return !g_cfg.install_dir.empty() && fs::exists(GamePath()); }
 
-fs::path ClientPath() {
-  fs::path p = g_exe_dir / L"nhlstream.exe";
-  return fs::exists(p) ? p : fs::path(Widen(g_cfg.install_dir)) / L"nhlstream.exe";
-}
-
 // Per-account save folder, so every account on this PC keeps its own progress.
 fs::path SaveDir() {
   fs::path p = Config::Dir() / L"saves" / Widen(g_cfg.username.empty() ? "local" : g_cfg.username);
@@ -73,14 +65,16 @@ fs::path SaveDir() {
   return p;
 }
 
-std::string RelayAddress(uint16_t port) {
+// The community server's host: the match server (accounts, stats) and the
+// Blaze server the game's online mode talks to run on the same machine.
+std::string ServerHost() {
   URL_COMPONENTS uc{sizeof(uc)};
   wchar_t host[256] = {};
   uc.lpszHostName = host;
   uc.dwHostNameLength = 255;
   std::wstring url = Widen(g_cfg.server);
   if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return {};
-  return Narrow(host) + ":" + std::to_string(port);
+  return Narrow(host);
 }
 
 // Launches exe with extra environment variables; returns the process handle.
@@ -122,27 +116,6 @@ std::wstring GameArgs() {
 
 std::map<std::wstring, std::wstring> GameEnv() {
   return {{L"NHL_PROFILE_NAME", Widen(g_cfg.username.empty() ? "Player" : g_cfg.username)}};
-}
-
-std::vector<std::string> LocalIPv4s() {
-  std::vector<std::string> out;
-  ULONG size = 16 * 1024;
-  std::vector<uint8_t> buf(size);
-  auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
-  if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs,
-                           &size) != NO_ERROR) {
-    return out;
-  }
-  for (auto* a = addrs; a; a = a->Next) {
-    if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-    for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
-      char ip[64];
-      auto* sin = reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr);
-      inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip));
-      out.push_back(ip);
-    }
-  }
-  return out;
 }
 
 // --------------------------------------------------------- async plumbing --
@@ -212,22 +185,10 @@ std::mutex g_dialog_mu;
 std::string g_dialog_iso, g_dialog_dir;  // results from SDL file dialogs (any thread)
 
 // Online.
-enum class Online { kIdle, kQueued, kPlaying, kReport, kAwaitConfirm, kConfirm };
-Online g_online = Online::kIdle;
-int g_mode = 0;  // 0 = versus, 1 = ranked
-const char* kModes[] = {"versus", "ranked_versus"};
-const char* kModeNames[] = {"Versus", "Ranked"};
-std::string g_ticket;
-json g_match;  // match info from the server
 HANDLE g_proc = nullptr;
-Job g_queue_job, g_poll_job, g_report_job;
-Clock::time_point g_next_poll;
-int g_my_score = 0, g_their_score = 0;
-json g_reported;  // match record while confirming
 
-// LAN.
-char g_lan_ip[64] = {};
-HANDLE g_lan_proc = nullptr;
+// Rosters.
+Job g_roster_job;
 
 // Stats.
 Job g_stats_job;
@@ -297,7 +258,7 @@ void PlayTab() {
     ImGui::TextWrapped("The game isn't installed yet. Go to Install and pick your NHL Legacy ISO.");
     return;
   }
-  const bool running = Running(g_lan_proc) || Running(g_proc);
+  const bool running = Running(g_proc);
   ImGui::BeginDisabled(running);
   if (ImGui::Button("Play offline", ImVec2(220, 44))) {
     std::string err;
@@ -313,35 +274,6 @@ void PlayTab() {
   ImGui::SameLine();
   ImGui::TextDisabled("Saves are kept per account.");
 
-  Section("PLAY WITH A FRIEND ON YOUR NETWORK (LAN)");
-  ImGui::TextWrapped("The host runs the game; the friend sees it streamed and plays as player 2.");
-  ImGui::BeginDisabled(running);
-  if (ImGui::Button("Host LAN game", ImVec2(220, 0))) {
-    auto env = GameEnv();
-    env[L"NHL_STREAM"] = L"host";
-    env[L"NHL_STREAM_KBPS"] = std::to_wstring(g_cfg.stream_kbps);
-    std::string err;
-    g_lan_proc = Launch(GamePath(), GameArgs(), env, &err);
-    Toast(g_lan_proc ? "Hosting - your friend joins with one of the addresses below" : err);
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  std::string ips;
-  for (const auto& ip : LocalIPv4s()) ips += (ips.empty() ? "" : ", ") + ip;
-  ImGui::TextDisabled("Your address: %s", ips.empty() ? "unknown" : ips.c_str());
-  ImGui::SetNextItemWidth(220);
-  ImGui::InputTextWithHint("##lanip", "Host's address", g_lan_ip, sizeof(g_lan_ip));
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!g_lan_ip[0]);
-  if (ImGui::Button("Join LAN game")) {
-    std::string err;
-    std::wstring args = L"--host " + Widen(g_lan_ip) + L" --name \"" +
-                        Widen(g_cfg.username.empty() ? "guest" : g_cfg.username) + L"\"";
-    HANDLE h = Launch(ClientPath(), args, {}, &err);
-    if (h) CloseHandle(h);
-    Toast(h ? "Joining..." : err);
-  }
-  ImGui::EndDisabled();
 }
 
 // Online and Stats need an account; offline mode shows this instead.
@@ -356,172 +288,38 @@ bool NeedsAccount() {
   return true;
 }
 
-void StartQueue() {
-  json body = {{"mode", kModes[g_mode]}, {"can_host", Installed()}};
-  g_queue_job.Run([body] { return Api("POST", "/api/queue", &body); });
-}
-
-void LaunchMatch() {
-  const std::string relay = RelayAddress(uint16_t(g_match.value("relay_port", 47800)));
-  std::string err;
-  if (g_match.value("role", "") == "host") {
-    auto env = GameEnv();
-    env[L"NHL_STREAM"] = L"host";
-    env[L"NHL_STREAM_RELAY"] = Widen(relay);
-    env[L"NHL_STREAM_MATCH"] = Widen(g_match.value("match_id", ""));
-    env[L"NHL_STREAM_KEY"] = Widen(g_match.value("key", ""));
-    env[L"NHL_STREAM_KBPS"] = std::to_wstring(g_cfg.stream_kbps);
-    g_proc = Launch(GamePath(), GameArgs(), env, &err);
-  } else {
-    std::wstring args = L"--relay " + Widen(relay) + L" --match " +
-                        Widen(g_match.value("match_id", "")) + L" --key " +
-                        Widen(g_match.value("key", "")) + L" --name \"" + Widen(g_cfg.username) + L"\"";
-    g_proc = Launch(ClientPath(), args, {}, &err);
-  }
-  if (!g_proc) {
-    Toast(err);
-    g_online = Online::kIdle;
-    return;
-  }
-  g_online = Online::kPlaying;
-}
-
 void OnlineTab() {
   if (NeedsAccount()) return;
-  const bool host = g_match.value("role", "") == "host";
-  const std::string match_id = g_match.value("match_id", "");
-  const std::string opponent = g_match.value("opponent", "");
-
-  switch (g_online) {
-    case Online::kIdle: {
-      Section("FIND A MATCH");
-      ImGui::SetNextItemWidth(200);
-      ImGui::Combo("Mode", &g_mode, kModeNames, 2);
-      ImGui::TextDisabled(Installed() ? "You can host (game installed) or join as a guest."
-                                      : "Without the game installed you join as a guest.");
-      ImGui::Spacing();
-      ImGui::BeginDisabled(g_queue_job.Busy());
-      if (ImGui::Button("Find match", ImVec2(220, 44))) StartQueue();
-      ImGui::EndDisabled();
-      if (auto r = g_queue_job.Take()) {
-        if (r->ok()) {
-          g_ticket = r->body.value("ticket", "");
-          g_online = Online::kQueued;
-          g_next_poll = Clock::now();
-        } else {
-          Toast(r->error);
-        }
-      }
-      break;
-    }
-    case Online::kQueued: {
-      Section("SEARCHING");
-      ImGui::Text("Looking for an opponent in %s %c", kModeNames[g_mode],
-                  "|/-\\"[int(ImGui::GetTime() * 6) % 4]);
-      if (Clock::now() >= g_next_poll && !g_poll_job.Busy()) {
-        std::string path = "/api/queue/" + g_ticket;
-        g_poll_job.Run([path] { return Api("GET", path); });
-        g_next_poll = Clock::now() + std::chrono::seconds(1);
-      }
-      if (auto r = g_poll_job.Take()) {
-        if (!r->ok()) {
-          Toast(r->error);
-          g_online = Online::kIdle;
-        } else if (r->body.value("status", "") == "matched") {
-          g_match = r->body["match"];
-          Toast("Matched vs " + g_match.value("opponent", "?"));
-          LaunchMatch();
-        } else if (r->body.contains("position")) {
-          ImGui::TextDisabled("Position in queue: %d", r->body["position"].get<int>());
-        }
-      }
-      if (ImGui::Button("Cancel")) {
-        std::string path = "/api/queue/" + g_ticket;
-        std::thread([path] { Api("DELETE", path); }).detach();
-        g_online = Online::kIdle;
-      }
-      break;
-    }
-    case Online::kPlaying: {
-      Section("IN A MATCH");
-      ImGui::Text("Playing vs %s (%s) - you are the %s.", opponent.c_str(),
-                  g_match.value("mode", "") == "ranked_versus" ? "ranked" : "versus",
-                  host ? "host" : "guest");
-      ImGui::TextDisabled(host ? "Close the game when the match is over to report the result."
-                               : "Close the stream window when the match is over.");
-      if (!Running(g_proc)) {
-        CloseHandle(g_proc);
-        g_proc = nullptr;
-        g_my_score = g_their_score = 0;
-        g_online = host ? Online::kReport : Online::kAwaitConfirm;
-        g_next_poll = Clock::now();
-      }
-      break;
-    }
-    case Online::kReport: {
-      Section("REPORT THE RESULT");
-      ImGui::Text("Final score vs %s:", opponent.c_str());
-      ImGui::SetNextItemWidth(120);
-      ImGui::InputInt(("You (" + g_cfg.username + ")").c_str(), &g_my_score);
-      ImGui::SetNextItemWidth(120);
-      ImGui::InputInt(opponent.c_str(), &g_their_score);
-      g_my_score = std::clamp(g_my_score, 0, 99);
-      g_their_score = std::clamp(g_their_score, 0, 99);
-      ImGui::BeginDisabled(g_report_job.Busy());
-      if (ImGui::Button("Submit result", ImVec2(200, 0))) {
-        json body = {{"host_score", g_my_score}, {"guest_score", g_their_score}};
-        std::string path = "/api/matches/" + match_id + "/result";
-        g_report_job.Run([body, path] { return Api("POST", path, &body); });
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Skip (match didn't finish)")) g_online = Online::kIdle;
-      ImGui::EndDisabled();
-      if (auto r = g_report_job.Take()) {
-        Toast(r->ok() ? "Result sent - " + opponent + " will confirm it" : r->error);
-        if (r->ok()) g_online = Online::kIdle;
-      }
-      break;
-    }
-    case Online::kAwaitConfirm: {
-      Section("WAITING FOR THE HOST'S RESULT");
-      ImGui::TextWrapped("%s is entering the final score. You'll confirm it here.", opponent.c_str());
-      if (Clock::now() >= g_next_poll && !g_poll_job.Busy()) {
-        std::string path = "/api/matches/" + match_id;
-        g_poll_job.Run([path] { return Api("GET", path); });
-        g_next_poll = Clock::now() + std::chrono::seconds(3);
-      }
-      if (auto r = g_poll_job.Take(); r && r->ok()) {
-        if (r->body.value("status", "") == "reported") {
-          g_reported = r->body;
-          g_online = Online::kConfirm;
-        }
-      }
-      if (ImGui::Button("Stop waiting")) g_online = Online::kIdle;
-      break;
-    }
-    case Online::kConfirm: {
-      Section("CONFIRM THE RESULT");
-      const int mine = g_reported.value("guest_score", 0), theirs = g_reported.value("host_score", 0);
-      ImGui::Text("%s reported: you %d - %d %s", opponent.c_str(), mine, theirs, opponent.c_str());
-      ImGui::BeginDisabled(g_report_job.Busy());
-      auto answer = [&](bool agree) {
-        json body = {{"agree", agree}};
-        std::string path = "/api/matches/" + match_id + "/confirm";
-        g_report_job.Run([body, path] { return Api("POST", path, &body); });
-      };
-      if (ImGui::Button("That's right", ImVec2(160, 0))) answer(true);
-      ImGui::SameLine();
-      if (ImGui::Button("That's wrong", ImVec2(160, 0))) answer(false);
-      ImGui::EndDisabled();
-      if (auto r = g_report_job.Take()) {
-        Toast(r->ok() ? (r->body.value("status", "") == "confirmed" ? "Result confirmed"
-                                                                     : "Result disputed - it won't count")
-                      : r->error);
-        if (r->ok()) g_online = Online::kIdle;
-      }
-      break;
-    }
+  Section("PLAY ONLINE");
+  if (!Installed()) {
+    ImGui::TextWrapped("The game isn't installed yet. Go to Install and pick your NHL Legacy ISO.");
+    return;
   }
+  ImGui::TextWrapped(
+      "Online runs inside the game: start it here, then pick Online Versus in the game's menu "
+      "(Ranked Quick Match, or create / browse games). Both players run their own copy of the "
+      "game and stay in sync with the game's own netcode. Players are only matched with "
+      "someone who has the same rosters.");
+  ImGui::Spacing();
+  const bool running = Running(g_proc);
+  ImGui::BeginDisabled(running);
+  if (ImGui::Button("Play online", ImVec2(220, 44))) {
+    auto env = GameEnv();
+    env[L"NHL_ONLINE"] = L"1";
+    env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
+    std::string err;
+    if (g_proc) CloseHandle(g_proc);
+    g_proc = Launch(GamePath(), GameArgs(), env, &err);
+    Toast(g_proc ? "Game started - go to Online Versus" : err);
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
+  Section("PLAYING FROM ANOTHER NETWORK");
+  ImGui::TextWrapped(
+      "Players on the same network connect directly. Across the internet the hosting player's "
+      "router has to let the game's traffic in (UDP port 1000); most home routers do this "
+      "on their own once both games start sending.");
 }
 
 void InstallTab() {
@@ -655,6 +453,36 @@ void InstallTab() {
       Toast("No nhllegacy.exe in that folder");
     }
   }
+  if (!Installed()) return;
+  Section("ROSTERS");
+  const fs::path install = Widen(g_cfg.install_dir);
+  const std::string pack = InstalledPack(install);
+  ImGui::Text("In use: %s", pack.empty() ? "the game's own (2014-15)" : pack.c_str());
+  ImGui::TextWrapped(
+      "The community server offers updated rosters (current players, ratings and team names). "
+      "They're built from your own game files; online, you're matched with players who have "
+      "the same rosters.");
+  ImGui::BeginDisabled(g_roster_job.Busy() || Running(g_proc));
+  if (ImGui::Button("Get the latest rosters", ImVec2(220, 0))) {
+    g_roster_job.Run([install] {
+      HttpResult r = Request("GET", g_cfg.server, "/rosters/latest.nhlpack");
+      if (r.status == 404) r.error = "the server has no rosters to offer";
+      if (!r.ok()) return r;
+      r.error = ApplyRosterPack(r.raw, install);
+      if (!r.error.empty()) r.status = 0;
+      return r;
+    });
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Use the game's own rosters") && !pack.empty()) {
+    RemoveRosterPack(install);
+    Toast("Back to the game's own rosters");
+  }
+  ImGui::EndDisabled();
+  if (g_roster_job.Busy()) ImGui::TextDisabled("Downloading rosters...");
+  if (auto r = g_roster_job.Take()) {
+    Toast(r->ok() ? "Rosters installed: " + InstalledPack(install) : r->error);
+  }
 }
 
 void StatsTab() {
@@ -715,9 +543,6 @@ void SettingsTab() {
   }
   ImGui::SetNextItemWidth(360);
   ImGui::InputText("Server", server, sizeof(server));
-  ImGui::SetNextItemWidth(360);
-  ImGui::SliderInt("Stream quality (kbps)", &g_cfg.stream_kbps, 2000, 15000);
-  ImGui::TextDisabled("Used when you host. Lower it if your guest's picture stutters.");
   if (ImGui::Button("Save")) {
     g_cfg.server = server;
     g_cfg.Save();
@@ -763,8 +588,16 @@ void ApplyStyle() {
 
 }  // namespace
 
-int main(int, char**) {
+int main(int argc, char** argv) {
   g_exe_dir = ExeDir();
+  // Headless: --apply-roster-pack <pack> <install folder> (scripts, tests).
+  if (argc == 4 && std::string(argv[1]) == "--apply-roster-pack") {
+    std::string pack;
+    std::string err = ReadAll(fs::u8path(argv[2]), &pack) ? ApplyRosterPack(pack, fs::u8path(argv[3]))
+                                                          : "can't read the pack";
+    if (!err.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Roster pack", err.c_str(), nullptr);
+    return err.empty() ? 0 : 1;
+  }
   // First run: the release zip's server.txt names the community server.
   if (!fs::exists(Config::Dir() / L"launcher.json")) {
     std::ifstream in(g_exe_dir / L"server.txt");
