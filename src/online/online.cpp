@@ -917,10 +917,14 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
   addr.sin_family = AF_INET;
   std::memcpy(&addr.sin_port, sa + 2, 2);
   std::memcpy(&addr.sin_addr, sa + 4, 4);
-  // DirtySock's send-address remap can put 127.0.0.1 on the wire for the
-  // remote peer; copies sharing one PC live on their own loopback address.
+  // DirtySock reaches its peer through the XLSP mapping (XNetServerToInAddr),
+  // so the address on the wire is the Blaze server's (127.0.0.1 with a local
+  // server), not the peer's: game traffic goes to the actual peer instead (the
+  // server has no game port). Copies sharing one PC live on their own loopback
+  // address, so 127.0.0.1 is never a peer either.
   const uint32_t loopback = htonl(INADDR_LOOPBACK), peer = g_last_peer.load();
-  if (addr.sin_addr.s_addr == loopback && Cfg().local != loopback && peer)
+  const uint32_t dest = addr.sin_addr.s_addr;
+  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer)
     addr.sin_addr.s_addr = peer;
   if (Tunneled() && IsTunnelAddress(addr.sin_addr.s_addr)) {
     std::vector<char> packet(16 + length);
