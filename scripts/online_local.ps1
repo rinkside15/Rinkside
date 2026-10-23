@@ -25,7 +25,7 @@ $exePath = Join-Path $repo $Exe
 if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\_game_ffx_build.bat)" }
 $runRoot = Join-Path $repo "out\online-local"
 
-Remove-Item Env:NHL_NETPLAY, Env:NHL_STREAM -ErrorAction SilentlyContinue
+Remove-Item Env:NHL_NETPLAY -ErrorAction SilentlyContinue
 for ($i = 1; $i -le $Count; $i++) {
     $dir = Join-Path $runRoot "p$i"
     New-Item -ItemType Directory -Force (Join-Path $dir "user"), (Join-Path $dir "cache") | Out-Null

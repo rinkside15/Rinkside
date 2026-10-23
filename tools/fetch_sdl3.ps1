@@ -1,6 +1,6 @@
-# Fetch the official prebuilt SDL3 (MSVC "devel" package) for the stream client
-# (tools/streamclient). The SDK's own SDL3 is input-only (no video), so the
-# client links this one and ships SDL3.dll beside nhlstream.exe.
+# Fetch the official prebuilt SDL3 (MSVC "devel" package) for the launcher
+# (tools/launcher). The SDK's own SDL3 is input-only (no video), so the
+# launcher links this one and ships SDL3.dll beside it.
 #
 # Usage: powershell -File tools\fetch_sdl3.ps1   (from the repo root; idempotent)
 param([string]$Version = "3.4.18")

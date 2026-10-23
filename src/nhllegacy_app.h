@@ -146,7 +146,6 @@ void rex_pin_pcores_if_hybrid();
 // Lockstep netplay (src/netplay.cpp). Env-gated (NHL_NETPLAY); no-op when unset.
 // Forward-declared so <winsock2.h> stays out of here.
 namespace nhl::netplay { void Init(); }
-namespace nhl::stream { void Init(); }
 #endif
 
 class NhllegacyApp : public rex::ReXApp {
@@ -167,7 +166,6 @@ class NhllegacyApp : public rex::ReXApp {
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Open the netplay socket before the guest starts polling input.
     nhl::netplay::Init();
-    nhl::stream::Init();
 #endif
 
     // Substitute our renderer for the SDK's default D3D12 backend. The base

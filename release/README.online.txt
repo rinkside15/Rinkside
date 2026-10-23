@@ -10,7 +10,6 @@ Requirements
 - Windows 10/11, 64-bit
 - A Vulkan-capable graphics card with current drivers
 - About 10 GB of free disk space
-- To host online games: an upload speed of about 6 Mbps or more
 
 Getting started
 ---------------
@@ -22,34 +21,26 @@ Getting started
 5. Play tab -> "Play offline" to play on your own. Your saves are kept per
    account.
 
-Playing with friends
---------------------
-Online uses "host streaming": one player (the host) runs the game, the other
-sees it streamed and plays as player 2. Only the host needs the game
-installed. Nobody needs to open ports on their router.
+Playing online
+--------------
+Online is the game's own online mode (Online Versus), run against the
+community server: both players run their own copy of the game, which keeps
+the two in sync itself.
 
-- Online tab -> pick Versus or Ranked -> Find match. When a match is found,
-  the launcher starts the game (if you host) or the stream window (if you're
-  the guest).
-- When the game is over, the host closes the game and enters the final
-  score; the guest confirms it. Confirmed results count toward your stats
-  and, in Ranked, your rating.
-- Same house / same Wi-Fi: Play tab -> "Host LAN game" on one PC, and on the
-  other PC type the host's address and click "Join LAN game".
-
-Stream window controls (guest)
-------------------------------
-Any controller works. Without one: arrow keys = left stick, WASD = right
-stick, Space/Enter = A, Backspace = B, X = X, Y = Y, Q/E = LB/RB, Z/C = LT/RT,
-Tab = Back, Esc = Start.
+- Online tab -> "Play online" starts the game; then pick Online Versus in its
+  menu: Ranked Quick Match, or create / browse a game.
+- Install tab -> "Get the latest rosters" installs the community's current
+  rosters and team names (made from your own game files). Online you're only
+  matched with players who have the same rosters, so keep them up to date.
+- Same house / same Wi-Fi works directly. Across the internet the host's
+  router must let the game's UDP traffic in (port 1000); most do once both
+  games start sending.
 
 Troubleshooting
 ---------------
 - "default.xex does not match the supported build": the port supports one
   specific vanilla version of the game. Other regions, modified dumps, or
   dumps with a title update applied won't install.
-- The guest's picture stutters: the host can lower "Stream quality" in
-  Settings.
 - Can't reach the server: check the Server address in Settings (or on the
   sign-in screen).
 

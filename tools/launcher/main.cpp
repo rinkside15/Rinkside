@@ -32,7 +32,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
-#include "src/stream/subprocess.h"
+#include "tools/launcher/subprocess.h"
 #include "tools/launcher/config.h"
 #include "tools/launcher/http.h"
 #include "tools/launcher/rosterpack.h"
@@ -380,7 +380,7 @@ void InstallTab() {
     }
     std::string iso = g_iso, dir = g_install_to;
     std::thread([iso, dir] {
-      nhl::stream::Subprocess proc;
+      Subprocess proc;
       fs::path builder = g_exe_dir / L"nhl-legacy-builder.exe";
       std::wstring cmd = L"\"" + builder.wstring() + L"\" install --iso \"" + Widen(iso) +
                          L"\" --out \"" + Widen(dir) + L"\"";

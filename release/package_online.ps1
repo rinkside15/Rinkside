@@ -1,11 +1,11 @@
-# Package "NHL Legacy Online": launcher + stream client + installer + payload.
+# Package "NHL Legacy Online": launcher + installer + payload.
 #
 # Players download one zip, run "NHL Legacy Online.exe", sign in, point it at
 # their own ISO, and play offline / LAN / online. No game files ship in here.
 #
 # Inputs:
 #   -OptBuild    optimized game build (scripts\_build_vk_opt.bat)  -> payload\nhllegacy.exe
-#   -DevBuild    dev tree with nhllauncher / nhlstream / nhl-legacy-builder targets built
+#   -DevBuild    dev tree with the nhllauncher target built
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #
@@ -38,13 +38,11 @@ function Need($path) {
 # --- Top level: what the player runs -------------------------------------------
 Copy-Item (Need "$dev\NHL Legacy Online.exe") $stage
 Copy-Item (Need "$dev\SDL3.dll") $stage
-Copy-Item (Need "$dev\nhlstream.exe") $stage
 # Release flavor (links rexruntime.dll); the dev tree's links rexruntimerd.dll.
 Copy-Item (Need "$opt\tools\packager\nhl-legacy-builder.exe") $stage
-# The builder and stream client need these beside them (DEV-README "Gotchas").
+# The builder needs these beside it (DEV-README "Gotchas").
 Copy-Item (Need "$sdk\bin\rexruntime.dll") $stage
 Copy-Item (Need "$sdk\bin\amd_fidelityfx_vk.dll") $stage
-Copy-Item (Need "$BasePayload\ffmpeg.exe") $stage  # stream client decoder
 
 # --- Payload: installed next to the game by the builder -------------------------
 Copy-Item (Need "$opt\nhllegacy.exe") $payload
@@ -88,7 +86,7 @@ $notices = Get-Content (Need (Join-Path $PSScriptRoot "THIRD-PARTY-NOTICES.txt")
 $notices += @"
 
 ------------------------------------------------------------------------------
-SDL3 (zlib license) - https://libsdl.org  - used by the launcher and stream client
+SDL3 (zlib license) - https://libsdl.org  - used by the launcher
 Dear ImGui (MIT) - https://github.com/ocornut/imgui - launcher UI
 nlohmann/json (MIT) - https://github.com/nlohmann/json - launcher
 "@
