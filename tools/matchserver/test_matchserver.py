@@ -207,6 +207,13 @@ class MatchServerTest(unittest.TestCase):
             return s, data[12:16]
 
         a, va = client(0x0009000011111111)
+        # A restarted game (new endpoint) while the old registration lives gets
+        # another address, and keeps it when it re-registers (its keepalive).
+        a2, va2 = client(0x0009000011111111)
+        self.assertNotEqual(va2, va)
+        a2.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 8, 0x0009000011111111), ("127.0.0.1", port))
+        self.assertEqual(a2.recvfrom(64)[0][12:16], va2)
+        a2.close()
         b, vb = client(0x0009000022222222)
         self.assertNotEqual(va, vb)
         self.assertEqual(va[:2], bytes((10, 66)))

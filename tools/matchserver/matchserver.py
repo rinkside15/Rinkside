@@ -552,9 +552,14 @@ class Tunnel(threading.Thread):
         kind, now = data[4], time.time()
         if kind == 1 and len(data) >= 20:
             nonce, xuid = struct.unpack_from("<IQ", data, 8)
-            old = self._by_endpoint.pop(endpoint, None)
-            if old:
-                self._by_addr.pop(old, None)
+            # A game re-registers every few seconds as its keepalive: it keeps the
+            # address it has (it advertises that one to its opponents).
+            vip = self._by_endpoint.get(endpoint)
+            if vip is not None and self._by_addr.get(vip, [None])[0] == endpoint:
+                self._by_addr[vip][1] = now
+                self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
+                return
+            self._by_endpoint.pop(endpoint, None)
             vip = self._address_for(xuid, endpoint)
             stale = self._by_addr.get(vip)
             if stale:

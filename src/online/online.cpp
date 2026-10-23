@@ -930,13 +930,24 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
     std::memcpy(packet.data() + 12, &dport, 2);
     std::memcpy(packet.data() + 14, &sport, 2);
     std::memcpy(packet.data() + 16, data, length);
-    if (::send(Cfg().tunnel, packet.data(), int(packet.size()), 0) < 0) return -1;
+    if (::send(Cfg().tunnel, packet.data(), int(packet.size()), 0) < 0) {
+      const int error = WSAGetLastError();
+      CountDatagram("send FAILED (tunnel)", socket, addr.sin_addr.s_addr, dport, error);
+      WSASetLastError(error);
+      return -1;
+    }
     CountDatagram("send", socket, addr.sin_addr.s_addr, dport, int(length));
     return int(length);
   }
   const int n = ::sendto(native, reinterpret_cast<const char*>(data), int(length), 0,
                          reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
-  if (n >= 0) CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+  if (n >= 0) {
+    CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+  } else {
+    const int error = WSAGetLastError();
+    CountDatagram("send FAILED", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), error);
+    WSASetLastError(error);
+  }
   return n;
 }
 
@@ -1044,6 +1055,8 @@ REX_HOOK_RAW(__imp__NetDll_sendto) {
   const uint32_t socket = ctx.r4.u32, buffer = ctx.r5.u32, length = ctx.r6.u32, to = ctx.r8.u32;
   SOCKET native;
   if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    if (Cfg().enabled && Cfg().trace && to)
+      REXLOG_WARN("[udp] sendto on untracked socket {:08X} (SDK path)", socket);
     WSASetLastError(0);
     CallSdk();
     return ForwardWsaError(ctx, base, WSAGetLastError());
@@ -1062,8 +1075,11 @@ REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
   const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
                  sent = ctx.r7.u32, to = ctx.r9.u32;
   SOCKET native;
-  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native))
+  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    if (Cfg().enabled && Cfg().trace && to)
+      REXLOG_WARN("[udp] WSASendTo on untracked socket {:08X} (SDK path)", socket);
     return CallSdk();
+  }
   std::vector<uint8_t> data;
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t len = LoadBE32(base + buffers + i * 8), buf = LoadBE32(base + buffers + i * 8 + 4);
