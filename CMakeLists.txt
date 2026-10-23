@@ -128,6 +128,28 @@ if(NHLLEGACY_VULKAN_BACKEND)
         add_custom_command(TARGET nhlstream POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
                     "$<TARGET_FILE_DIR:nhlstream>")
+
+        # Launcher (account, install, play/host/join, results). Dear ImGui from the
+        # SDK's vendored tree on the same prebuilt SDL3; nlohmann/json from the
+        # SDK's tomlplusplus vendor dir.
+        set(NHL_IMGUI "${REXGLUE_SDK_SRC_DIR}/thirdparty/imgui")
+        if(NOT REXGLUE_SDK_SRC_DIR)
+            set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
+        endif()
+        add_executable(nhllauncher WIN32 tools/launcher/main.cpp
+            ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
+            ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
+            ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
+        target_include_directories(nhllauncher BEFORE PRIVATE "${NHL_SDL3_VC}/include"
+            ${NHL_IMGUI} ${NHL_IMGUI}/backends
+            "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor"
+            ${CMAKE_SOURCE_DIR})
+        target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
+            ws2_32 iphlpapi shell32 ole32)
+        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "NHL Legacy Online")
+        add_custom_command(TARGET nhllauncher POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
+                    "$<TARGET_FILE_DIR:nhllauncher>")
     else()
         message(STATUS "nhlstream: SDL3 not fetched (run tools/fetch_sdl3.ps1) - client not built")
     endif()
