@@ -55,12 +55,17 @@ inline bool ReadAll(const std::filesystem::path& p, std::string* out) {
 // Where the installed game keeps its data: <install>/game/_compiled and _mods.
 inline std::filesystem::path GameDataDir(const std::filesystem::path& install) { return install / L"game"; }
 
-// The pack the launcher last applied, or "" (none: the game's own rosters).
-inline std::string InstalledPack(const std::filesystem::path& install) {
+// The pack the launcher last applied (name, sha256 of the pack), or empty (none:
+// the game's own rosters).
+inline json InstalledPackInfo(const std::filesystem::path& install) {
   std::string raw;
-  if (!ReadAll(GameDataDir(install) / L"_mods" / L"rosterpack.json", &raw)) return {};
+  if (!ReadAll(GameDataDir(install) / L"_mods" / L"rosterpack.json", &raw)) return json::object();
   json j = json::parse(raw, nullptr, false);
-  return j.is_object() ? j.value("name", "") : "";
+  return j.is_object() ? j : json::object();
+}
+
+inline std::string InstalledPack(const std::filesystem::path& install) {
+  return InstalledPackInfo(install).value("name", "");
 }
 
 inline void RemoveRosterPack(const std::filesystem::path& install);
@@ -124,8 +129,25 @@ inline std::string ApplyRosterPack(const std::string& pack, const std::filesyste
   json files = json::array();
   for (const auto& f : header["files"]) files.push_back(f.value("path", ""));
   std::ofstream(data_dir / L"_mods" / L"rosterpack.json")
-      << json{{"name", header.value("name", "rosters")}, {"files", files}}.dump(2);
+      << json{{"name", header.value("name", "rosters")}, {"sha256", Sha256Hex(pack)}, {"files", files}}.dump(2);
   return {};
+}
+
+// Brings the install up to the server's current pack: a small check
+// (/rosters/latest.json), and a download only when the pack changed. Returns ""
+// (up to date, updated, or the server offers none) or what went wrong.
+inline std::string SyncRosterPack(const std::string& server, const std::filesystem::path& install,
+                                  bool* updated = nullptr) {
+  if (updated) *updated = false;
+  HttpResult info = Request("GET", server, "/rosters/latest.json");
+  if (info.status == 404) return {};
+  if (!info.ok() || !info.body.is_object()) return info.error.empty() ? "no roster info" : info.error;
+  if (info.body.value("sha256", "") == InstalledPackInfo(install).value("sha256", "")) return {};
+  HttpResult pack = Request("GET", server, "/rosters/latest.nhlpack");
+  if (!pack.ok()) return pack.error;
+  std::string err = ApplyRosterPack(pack.raw, install);
+  if (err.empty() && updated) *updated = true;
+  return err;
 }
 
 // Back to the game's own rosters: removes what the last pack wrote.

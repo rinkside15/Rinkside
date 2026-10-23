@@ -190,6 +190,51 @@ HANDLE g_proc = nullptr;
 // Rosters.
 Job g_roster_job;
 
+// Play buttons: rosters are brought up to date first (auto_rosters), then the game
+// starts with these extra environment variables.
+Job g_launch_job;
+std::map<std::wstring, std::wstring> g_launch_env;
+bool g_launch_online = false;
+
+void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
+  g_launch_env = std::move(env);
+  g_launch_online = online;
+  const fs::path install = Widen(g_cfg.install_dir);
+  const std::string server = g_cfg.server;
+  const bool sync = g_cfg.auto_rosters;
+  g_launch_job.Run([install, server, sync] {
+    HttpResult r;
+    r.status = 200;
+    bool updated = false;
+    if (sync) r.error = SyncRosterPack(server, install, &updated);
+    r.body = json{{"updated", updated}};
+    return r;
+  });
+}
+
+// Polled every frame by the Play / Online tabs: launches once the roster check is done.
+void FinishGameStart() {
+  auto r = g_launch_job.Take();
+  if (!r) return;
+  std::string note;
+  if (!r->error.empty()) note = " (rosters not updated: " + r->error + ")";
+  else if (r->body.value("updated", false)) note = " with the latest rosters";
+  std::string err;
+  HANDLE h = Launch(GamePath(), GameArgs(), g_launch_env, &err);
+  if (!h) {
+    Toast(err);
+    return;
+  }
+  if (g_launch_online) {
+    if (g_proc) CloseHandle(g_proc);
+    g_proc = h;
+    Toast("Game started" + note + " - go to Online Versus");
+  } else {
+    CloseHandle(h);
+    Toast("Game started" + note);
+  }
+}
+
 // Stats.
 Job g_stats_job;
 json g_stats;
@@ -259,18 +304,11 @@ void PlayTab() {
     return;
   }
   const bool running = Running(g_proc);
-  ImGui::BeginDisabled(running);
-  if (ImGui::Button("Play offline", ImVec2(220, 44))) {
-    std::string err;
-    HANDLE h = Launch(GamePath(), GameArgs(), GameEnv(), &err);
-    if (h) {
-      CloseHandle(h);
-      Toast("Game started");
-    } else {
-      Toast(err);
-    }
-  }
+  ImGui::BeginDisabled(running || g_launch_job.Busy());
+  if (ImGui::Button("Play offline", ImVec2(220, 44))) StartGame(GameEnv(), false);
   ImGui::EndDisabled();
+  if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for new rosters...");
+  FinishGameStart();
   ImGui::SameLine();
   ImGui::TextDisabled("Saves are kept per account.");
 
@@ -302,19 +340,18 @@ void OnlineTab() {
       "someone who has the same rosters.");
   ImGui::Spacing();
   const bool running = Running(g_proc);
-  ImGui::BeginDisabled(running);
+  ImGui::BeginDisabled(running || g_launch_job.Busy());
   if (ImGui::Button("Play online", ImVec2(220, 44))) {
     auto env = GameEnv();
     env[L"NHL_ONLINE"] = L"1";
     env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
     // Peer traffic through the server's game tunnel: no router setup for anyone.
     env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
-    std::string err;
-    if (g_proc) CloseHandle(g_proc);
-    g_proc = Launch(GamePath(), GameArgs(), env, &err);
-    Toast(g_proc ? "Game started - go to Online Versus" : err);
+    StartGame(std::move(env), true);
   }
   ImGui::EndDisabled();
+  if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for new rosters...");
+  FinishGameStart();
   ImGui::SameLine();
   ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
 }
@@ -425,6 +462,16 @@ void InstallTab() {
       g_cfg.last_iso = g_iso;
       g_cfg.Save();
       Toast("Installed - you're ready to play");
+      if (g_cfg.auto_rosters) {  // a fresh install gets the server's rosters right away
+        const fs::path install = Widen(g_cfg.install_dir);
+        g_roster_job.Run([install] {
+          HttpResult r;
+          r.status = 200;
+          r.error = SyncRosterPack(g_cfg.server, install);
+          if (!r.error.empty()) r.status = 0;
+          return r;
+        });
+      }
     }
   }
   {
@@ -456,11 +503,13 @@ void InstallTab() {
   const std::string pack = InstalledPack(install);
   ImGui::Text("In use: %s", pack.empty() ? "the game's own (2014-15)" : pack.c_str());
   ImGui::TextWrapped(
-      "The community server offers updated rosters (current players, ratings and team names). "
-      "They're built from your own game files; online, you're matched with players who have "
-      "the same rosters.");
+      "The community server's rosters (current players, ratings and team names), built from your "
+      "own game files. They stay up to date on their own: the launcher checks for new ones each "
+      "time you play. Online, you're matched with players who have the same rosters.");
   ImGui::BeginDisabled(g_roster_job.Busy() || Running(g_proc));
   if (ImGui::Button("Get the latest rosters", ImVec2(220, 0))) {
+    g_cfg.auto_rosters = true;
+    g_cfg.Save();
     g_roster_job.Run([install] {
       HttpResult r = Request("GET", g_cfg.server, "/rosters/latest.nhlpack");
       if (r.status == 404) r.error = "the server has no rosters to offer";
@@ -473,7 +522,9 @@ void InstallTab() {
   ImGui::SameLine();
   if (ImGui::Button("Use the game's own rosters") && !pack.empty()) {
     RemoveRosterPack(install);
-    Toast("Back to the game's own rosters");
+    g_cfg.auto_rosters = false;  // until "Get the latest rosters" again
+    g_cfg.Save();
+    Toast("Back to the game's own rosters (automatic updates off)");
   }
   ImGui::EndDisabled();
   if (g_roster_job.Busy()) ImGui::TextDisabled("Downloading rosters...");

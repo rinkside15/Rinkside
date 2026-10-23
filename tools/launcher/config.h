@@ -20,6 +20,7 @@ struct Config {
   std::string install_dir;  // folder holding nhllegacy.exe
   std::string last_iso;
   bool offline = false;  // "Play offline (no account)": skip sign-in until asked
+  bool auto_rosters = true;  // keep the server's roster pack installed (Install tab)
 
   static std::filesystem::path Dir() {
     PWSTR appdata = nullptr;
@@ -42,12 +43,14 @@ struct Config {
     install_dir = j.value("install_dir", install_dir);
     last_iso = j.value("last_iso", last_iso);
     offline = j.value("offline", offline);
+    auto_rosters = j.value("auto_rosters", auto_rosters);
   }
 
   void Save() const {
     json j = {{"server", server},           {"token", token},
               {"username", username},       {"install_dir", install_dir},
-              {"last_iso", last_iso},       {"offline", offline}};
+              {"last_iso", last_iso},       {"offline", offline},
+              {"auto_rosters", auto_rosters}};
     std::ofstream(Dir() / L"launcher.json") << j.dump(2);
   }
 };

@@ -23,6 +23,7 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/players/<username>                       -> stats + recent matches
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
+    GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
 
@@ -672,6 +673,21 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.wfile.write(raw)
             return True
 
+        def _rosters_info(self) -> bool:
+            """The pack's identity, so launchers update only when it changed."""
+            if not rosters or not pathlib.Path(rosters).is_file():
+                return False
+            raw = pathlib.Path(rosters).read_bytes()
+            name = "rosters"
+            if raw[:8] == b"NHLRPAK1" and len(raw) >= 12:
+                header_len = int.from_bytes(raw[8:12], "little")
+                try:
+                    name = json.loads(raw[12:12 + header_len]).get("name", name)
+                except ValueError:
+                    pass
+            self._send(200, {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)})
+            return True
+
         def _rosters(self) -> bool:
             if not rosters or not pathlib.Path(rosters).is_file():
                 return False
@@ -753,6 +769,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
+                    pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
                     pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
