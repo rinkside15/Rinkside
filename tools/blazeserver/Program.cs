@@ -41,7 +41,8 @@ internal class Program
         var tasks = new List<Task>();
 
         _ = new GameServerCommunicator().Listen();
-        tasks.Add(Task.Run(StartCommandListener));
+        // As a service (no console) there is nothing to read commands from.
+        if (!Console.IsInputRedirected) tasks.Add(Task.Run(StartCommandListener));
         tasks.Add(StartCoreServer());
         tasks.Add(new Api().StartAsync());
         if (ZamboniConfig.HostRedirectorInstance) tasks.Add(StartRedirectorServer());

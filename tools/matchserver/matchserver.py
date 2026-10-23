@@ -815,10 +815,13 @@ def main() -> None:
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
+    ap.add_argument("--server-key-file", help="read --server-key from this file")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.server_key_file:
+        args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port)
     server.start()

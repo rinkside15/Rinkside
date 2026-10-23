@@ -1,0 +1,36 @@
+# Builds the online server package for a Linux VM: the Blaze server as
+# self-contained builds (linux-arm64 and linux-x64: the VM needs no .NET), the
+# match server, the roster pack and setup.sh. Upload it, unpack, sudo ./setup.sh
+# (tools/deploy/README.md).
+#
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-RosterPack <file.nhlpack>]
+param(
+    [string]$RosterPack = "out\matchserver\latest.nhlpack",
+    [string]$OutDir = "out\server-package"
+)
+$ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Set-Location $repo
+$stage = Join-Path $OutDir "nhl-server"
+Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $stage | Out-Null
+
+foreach ($rid in "linux-arm64", "linux-x64") {
+    dotnet publish tools\blazeserver\BlazeServer.csproj -c Release -r $rid --self-contained true `
+        -p:PublishSingleFile=true -p:InvariantGlobalization=true -o (Join-Path $stage "blazeserver-$rid") -v q
+    if ($LASTEXITCODE) { throw "dotnet publish $rid failed" }
+}
+New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
+Copy-Item tools\matchserver\matchserver.py (Join-Path $stage "matchserver")
+Copy-Item -Recurse tools\matchserver\web (Join-Path $stage "matchserver\web")
+if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
+else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
+# LF line endings: bash rejects CRLF scripts.
+$setup = (Get-Content tools\deploy\setup.sh -Raw) -replace "`r`n", "`n"
+[IO.File]::WriteAllText((Join-Path $stage "setup.sh"), $setup)
+
+$tar = Join-Path $OutDir "nhl-server.tar.gz"
+Remove-Item $tar -ErrorAction SilentlyContinue
+tar -czf $tar -C $OutDir nhl-server
+if ($LASTEXITCODE) { throw "tar failed" }
+Write-Host ("Packaged {0} ({1:N1} MB)" -f $tar, ((Get-Item $tar).Length / 1MB))
