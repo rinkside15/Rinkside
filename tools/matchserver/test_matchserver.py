@@ -1,0 +1,121 @@
+"""End-to-end tests for matchserver.py (stdlib unittest; no network beyond localhost).
+
+    python -m unittest discover -s tools/matchserver -v
+"""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import matchserver  # noqa: E402
+
+
+class MatchServerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0)
+        self.server.start()
+        self.base = f"http://127.0.0.1:{self.server.http_port}"
+
+    def tearDown(self):
+        self.server.stop()
+        self.server.accounts._db.close()
+        self.tmp.cleanup()
+
+    def call(self, method, path, body=None, token=None):
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None)
+        req.add_header("Content-Type", "application/json")
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def register(self, name, pw="correct horse"):
+        status, body = self.call("POST", "/api/register", {"username": name, "password": pw})
+        self.assertEqual(status, 200, body)
+        return body["token"]
+
+    def test_accounts(self):
+        token = self.register("Alice_1")
+        self.assertEqual(self.call("GET", "/api/me", token=token)[1]["username"], "Alice_1")
+        # Usernames are unique case-insensitively.
+        self.assertEqual(self.call("POST", "/api/register",
+                                   {"username": "alice_1", "password": "whatever123"})[0], 409)
+        self.assertEqual(self.call("POST", "/api/register",
+                                   {"username": "x", "password": "whatever123"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/register",
+                                   {"username": "Bobby", "password": "short"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/login",
+                                   {"username": "alice_1", "password": "nope nope"})[0], 401)
+        status, body = self.call("POST", "/api/login",
+                                 {"username": "alice_1", "password": "correct horse"})
+        self.assertEqual((status, body["username"]), (200, "Alice_1"))
+        self.assertEqual(self.call("GET", "/api/me", token="bogus")[0], 401)
+
+    def test_queue_match_and_relay(self):
+        ta, tb = self.register("Alice"), self.register("Bob")
+        self.assertEqual(self.call("POST", "/api/queue", {"mode": "nope"}, ta)[0], 400)
+
+        ticket_a = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
+        self.assertEqual(self.call("GET", f"/api/queue/{ticket_a}", token=ta)[1]["status"], "waiting")
+        # Another user's token cannot read the ticket.
+        self.assertEqual(self.call("GET", f"/api/queue/{ticket_a}", token=tb)[0], 404)
+
+        ticket_b = self.call("POST", "/api/queue", {"mode": "versus"}, tb)[1]["ticket"]
+        ma = self.call("GET", f"/api/queue/{ticket_a}", token=ta)[1]
+        mb = self.call("GET", f"/api/queue/{ticket_b}", token=tb)[1]
+        self.assertEqual((ma["status"], mb["status"]), ("matched", "matched"))
+        ma, mb = ma["match"], mb["match"]
+        self.assertEqual((ma["role"], ma["slot"], ma["opponent"]), ("host", 0, "Bob"))
+        self.assertEqual((mb["role"], mb["slot"], mb["opponent"]), ("guest", 1, "Alice"))
+        self.assertEqual(ma["match_id"], mb["match_id"])
+
+        mid, key = bytes.fromhex(ma["match_id"]), bytes.fromhex(ma["key"])
+        relay = ("127.0.0.1", ma["relay_port"])
+        a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for s in (a, b):
+            s.settimeout(2)
+        try:
+            # Both register their address with a keepalive, then exchange data.
+            a.sendto(matchserver.relay_packet(key, mid, 0, b""), relay)
+            b.sendto(matchserver.relay_packet(key, mid, 1, b""), relay)
+            a.sendto(matchserver.relay_packet(key, mid, 0, b"pads from host"), relay)
+            got = b.recv(2048)
+            self.assertEqual(got[21:], b"pads from host")
+            self.assertEqual(got[13:21], matchserver.relay_tag(key, mid, 0, b"pads from host"))
+            b.sendto(matchserver.relay_packet(key, mid, 1, b"pads from guest"), relay)
+            self.assertEqual(a.recv(2048)[21:], b"pads from guest")
+
+            # A forged packet (wrong key) is dropped, not forwarded.
+            b.sendto(matchserver.relay_packet(b"\0" * 16, mid, 1, b"forged"), relay)
+            a.settimeout(0.5)
+            with self.assertRaises(socket.timeout):
+                a.recv(2048)
+        finally:
+            a.close()
+            b.close()
+
+    def test_cancel_and_requeue(self):
+        ta = self.register("Carol")
+        t1 = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
+        # Re-queueing replaces the old ticket rather than matching against yourself.
+        t2 = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
+        self.assertEqual(self.call("GET", f"/api/queue/{t1}", token=ta)[0], 404)
+        self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 1)
+        self.assertEqual(self.call("DELETE", f"/api/queue/{t2}", token=ta)[1]["status"], "cancelled")
+        self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

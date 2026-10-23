@@ -73,3 +73,6 @@
 
 # Vendored ReXGlue SDK (fetched + pinned + patched by scripts/setup_sdk.ps1)
 /third_party/rexglue-sdk/
+
+# Python bytecode caches anywhere in the tree.
+__pycache__/
