@@ -113,6 +113,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Online play by host streaming (NHL_STREAM=host): encode the presented frames
     # with ffmpeg, stream them to one guest client, take its pad as player 2.
     target_sources(nhllegacy PRIVATE src/stream/stream_host.cpp)
+    # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
+    target_sources(nhllegacy PRIVATE src/profile.cpp)
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
 
