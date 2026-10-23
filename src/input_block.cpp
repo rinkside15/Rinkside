@@ -14,7 +14,11 @@
 // guest is blocked. This TU is compiled ONLY in the Vulkan build, so the default
 // D3D12 build's input path is byte-for-byte unchanged.
 
+#include <cstdlib>
 #include <cstring>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 #include <rex/hook.h>
 #include <rex/input/input.h>
@@ -33,6 +37,23 @@ constexpr uint32_t kXInputFlagGamepad = 0x01;
 constexpr uint32_t kXInputFlagAnyUser = 1u << 30;
 constexpr uint32_t kXErrorSuccess = 0x0;
 constexpr uint32_t kXErrorDeviceNotConnected = 0x48F;
+
+// NHL_INPUT_FOCUS=1 (scripts/online_local.ps1 with two copies): only the copy
+// whose window is in front reads the controller, so one physical pad can drive
+// either game without steering both.
+bool InputNeedsFocus() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_INPUT_FOCUS");
+    return v && *v == '1';
+  }();
+  return on;
+}
+
+bool HasFocus() {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  return pid == GetCurrentProcessId();
+}
 
 u32 NhlXamInputGetState(u32 user_index, u32 flags,
                         ppc_ptr_t<rex::input::X_INPUT_STATE> input_state) {
@@ -62,7 +83,9 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
 
   // Overlay open -> connected controller, neutral state (zero == no buttons,
   // sticks centered; works for the big-endian guest fields too).
-  if (nhl::g_block_guest_input.load(std::memory_order_relaxed) && input_state) {
+  if ((nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+       (InputNeedsFocus() && !HasFocus())) &&
+      input_state) {
     rex::input::X_INPUT_STATE* dst = input_state;
     std::memset(dst, 0, sizeof(*dst));
     return kXErrorSuccess;

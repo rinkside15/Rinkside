@@ -1,0 +1,119 @@
+using Blaze3SDK;
+using Blaze3SDK.Blaze;
+using Blaze3SDK.Blaze.Authentication;
+using Blaze3SDK.Blaze.Util;
+using Blaze3SDK.Components;
+using BlazeCommon;
+using Tdf;
+
+namespace Zamboni3.Components.Blaze;
+
+internal class AuthenticationComponent : AuthenticationComponentBase.Server
+{
+    // Xbox 360 (NHL Legacy recomp): xboxLogin carries the XUID and gamertag the
+    // recomp's emulated Live hands out; there is no ticket to verify.
+    public override Task<ConsoleLoginResponse> XboxLoginAsync(XboxLoginRequest request, BlazeRpcContext context)
+    {
+        var id = (long)(request.mXuid & 0x7FFFFFFFFFFFFFFF);
+        var name = string.IsNullOrEmpty(request.mGamerTag) ? "Player" + (id & 0xFFFF) : request.mGamerTag;
+
+        var userIdentification = new UserIdentification
+        {
+            mAccountId = id,
+            mAccountLocale = 1701729619,
+            mBlazeId = id,
+            mExternalId = request.mXuid,
+            mName = name,
+            mORIG = request.mXuid
+        };
+
+        var sessionInfo = new SessionInfo
+        {
+            mBlazeUserId = id,
+            mIsFirstLogin = false,
+            mSessionKey = "nhl-legacy-recomp-" + id.ToString("x"),
+            mLastLoginDateTime = 10,
+            mEmail = request.mEmail ?? "",
+            mPersonaDetails = new PersonaDetails
+            {
+                mDisplayName = name,
+                mLastAuthenticated = 0,
+                mPersonaId = id,
+                mPlatform = ExternalSystemId.XBOX,
+                mStatus = PersonaStatus.ACTIVE,
+                mExtId = request.mXuid,
+                mExternalSystemId = ExternalSystemId.XBOX
+            },
+            mUserId = id
+        };
+
+        new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
+
+        return Task.FromResult(new ConsoleLoginResponse
+        {
+            mCanAgeUp = false,
+            mANON = false,
+            mNeedsLegalDoc = false,
+            mSessionInfo = sessionInfo,
+            mIsOfLegalContactAge = true,
+            mIsUnderAge = false
+        });
+    }
+
+
+    public override Task<AccountInfo> GetAccountAsync(NullStruct request, BlazeRpcContext context)
+    {
+        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+
+        return Task.FromResult(new AccountInfo
+        {
+            mAnonymousUser = false,
+            mAuthenticationSource = "303107",
+            mCountry = "idc",
+            mDOB = "dob",
+            mDateCreated = "67.67.67",
+            mEmail = "maili",
+            mEmailStatus = EmailStatus.VERIFIED,
+            mGlobalOptin = 1,
+            mLanguage = "language",
+            mLastAuth = "10",
+            mParentalEmail = "parentrs",
+            mReasonCode = StatusReason.NONE,
+            mStatus = AccountStatus.ACTIVE,
+            mThirdPartyOptin = 1,
+            mTosVersion = "tosverison",
+            mUnderageUser = false,
+            mUserId = serverPlayer.UserIdentification.mAccountId
+        });
+    }
+
+    public override Task<NullStruct> HasEntitlementAsync(HasEntitlementRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new NullStruct());
+    }
+    
+    public override Task<NullStruct> LogoutAsync(NullStruct request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new NullStruct());
+    }
+    
+    public override Task<GetTosInfoResponse> GetTosInfoAsync(GetTosInfoRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new GetTosInfoResponse
+        {
+            mEaMayContact = 0,
+            mPartnersMayContact = 0,
+            mPrivacyPolicyUri = "",
+            mTosHost = "",
+            mTosUri = ""
+        });
+    }
+
+    public override Task<Entitlements> ListUserEntitlements2Async(ListUserEntitlements2Request request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new Entitlements
+        {
+            mEntitlements = new List<Entitlement>()
+        });
+    }
+}

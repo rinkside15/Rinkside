@@ -9,7 +9,7 @@
 #   -Count <1|2>      copies to start (default 2)
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
-#   -Pad none         second copy ignores the controller (one physical pad)
+#   With two copies, only the window in front reads the controller.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
@@ -33,6 +33,7 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_ONLINE_IP = "127.0.0.$i"
     $env:NHL_ONLINE_TRACE = "$Trace"
     $env:NHL_PROFILE_NAME = "Player$i"
+    $env:NHL_INPUT_FOCUS = if ($Count -gt 1) { "1" } else { "0" }
     Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
