@@ -103,6 +103,8 @@ public class ServerGame
         }
     }
 
+    private static byte HostSlot(ZamboniTopology topology) => topology == ZamboniTopology.PeerHosted ? (byte)0 : (byte)1;
+
     private ServerGame(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
         var gameId = Program.Database.GetNextGameId();
@@ -133,10 +135,12 @@ public class ServerGame
             mNetworkQosData = host.ExtendedData.mQosData,
             mNetworkTopology = ToBlazeNetworkTopology(zamboniTopology),
             mPingSiteAlias = host.ExtendedData.mBestPingSiteAlias,
+            // The host joins first, so it sits in slot 0; clients pick the host
+            // by this slot, and slot 1 made the joiner act as host.
             mPlatformHostInfo = new HostInfo
             {
                 mPlayerId = host.UserIdentification.mBlazeId,
-                mSlotId = 1
+                mSlotId = HostSlot(zamboniTopology)
             },
             mPresenceMode = request.mPresenceMode,
             mQueueCapacity = 3,
@@ -148,7 +152,7 @@ public class ServerGame
             mTopologyHostInfo = new HostInfo
             {
                 mPlayerId = host.UserIdentification.mAccountId,
-                mSlotId = 1
+                mSlotId = HostSlot(zamboniTopology)
             },
             mTopologyHostSessionId = (ulong)host.UserIdentification.mAccountId,
             mUUID = Guid.NewGuid().ToString(),
