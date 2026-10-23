@@ -64,11 +64,16 @@ def with_magic(raw, magic):
     return magic.ljust(0x10, b"\0") + raw[0x10:]
 
 
+# The game names its saves "<KIND><version><user's name>" ("USER PROFILE1",
+# "ROSTER1My roster") and lists a save under Rosters only with this prefix.
+ROSTER_PREFIX = "ROSTER1"
+
+
 def content_header(display_name, file_name, xuid):
     """XCONTENT_AGGREGATE_DATA as the runtime keeps it in Headers/<type>/<file>.header."""
     h = bytearray(0x148)
     struct.pack_into(">II", h, 0, DEVICE_HDD, CONTENT_SAVEGAME)
-    name = display_name.encode("utf-16-be")[:254]
+    name = (ROSTER_PREFIX + display_name).encode("utf-16-be")[:254]
     h[8:8 + len(name)] = name
     fname = file_name.encode("ascii")[:42]
     h[0x108:0x108 + len(fname)] = fname
