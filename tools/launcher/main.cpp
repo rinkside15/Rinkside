@@ -724,6 +724,12 @@ void ApplyStyle() {
 
 int main(int, char**) {
   g_exe_dir = ExeDir();
+  // First run: the release zip's server.txt names the community server.
+  if (!fs::exists(Config::Dir() / L"launcher.json")) {
+    std::ifstream in(g_exe_dir / L"server.txt");
+    std::string server;
+    if (std::getline(in, server) && !server.empty()) g_cfg.server = server;
+  }
   g_cfg.Load();
   if (!g_cfg.install_dir.empty()) std::snprintf(g_install_to, sizeof(g_install_to), "%s", g_cfg.install_dir.c_str());
   else std::snprintf(g_install_to, sizeof(g_install_to), "%s", Narrow((g_exe_dir / L"NHL Legacy").wstring()).c_str());
