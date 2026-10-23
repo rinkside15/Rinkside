@@ -417,13 +417,25 @@ REX_HOOK_RAW(__imp__NetDll_connect) {
 
 // bind(caller, s, sockaddr_in*, len): with a pinned local address, INADDR_ANY
 // binds to it so each local copy owns its own address.
+// UDP: the game's peer sockets, which two copies on one PC must keep apart. TCP
+// (the Blaze connection) keeps the default route, or a copy pinned to
+// 127.0.0.x could not reach a server on the internet.
+bool IsUdpSocket(uint32_t socket) {
+  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(socket);
+  if (!object) return false;
+  int type = 0, len = sizeof(type);
+  return ::getsockopt(SOCKET(object->native_handle()), SOL_SOCKET, SO_TYPE,
+                      reinterpret_cast<char*>(&type), &len) == 0 &&
+         type == SOCK_DGRAM;
+}
+
 REX_HOOK_RAW(__imp__NetDll_bind) {
   NHL_SDK(NetDll_bind);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
   uint8_t* sa = name ? base + name : nullptr;
   uint32_t orig_ip = 0;
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
-  const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0;
+  const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0 && IsUdpSocket(sock);
   if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
   WSASetLastError(0);
   CallSdk();
