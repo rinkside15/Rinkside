@@ -29,7 +29,9 @@ internal class GameManager : GameManagerBase.Server
     {
         if (ServerManager.GetQueuedPlayers().Count <= 1) return;
 
-        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => u.StartMatchmakingRequest.mCriteriaData.mGenericRulePrefsList.Find(prefs => prefs.mRuleName.Equals("OSDK_gameMode")).mDesiredValues[0]);
+        // Same mode and, as the client demands (OSDK_matchExact), the same
+        // roster: different rosters in one lockstep game desync.
+        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => Rule(u, "OSDK_gameMode") + "|" + Rule(u, "OSDK_rosterVersion"));
 
         foreach (var group in grouped)
         {
@@ -62,6 +64,12 @@ internal class GameManager : GameManagerBase.Server
         {
             mGameId = serverGame.ReplicatedGameData.mGameId
         };
+    }
+
+    private static string Rule(QueuedPlayer player, string name)
+    {
+        var prefs = player.StartMatchmakingRequest.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
+        return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
     }
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest)

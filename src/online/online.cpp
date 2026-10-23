@@ -1029,18 +1029,21 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // Online versus requires "the latest roster": the game fetches
 // fetchClientConfig("OSDK_ROSTER") and sub_831E74F8(checker, url, ver, csum)
 // returns 1 when the server's version equals the roster the game holds
-// (otherwise it offers a roster download that we have no file for). Every
-// recomp player runs the same shipped roster, so online it is always current.
+// (otherwise it offers a roster download that we have no file for). The
+// server publishes no roster, so that check is waved through; the same
+// function also compares the local roster with a game's OSDK_rosterVersion
+// when joining it, and that result stands, so players with different rosters
+// (tools/roster_xbox.py) never share a match and desync.
 REX_EXTERN(__imp__sub_831E74F8);
 extern "C" REX_FUNC(sub_831E74F8) {
   const uint32_t sp = ctx.r1.u32 - 176, ver = ctx.r5.u32;
   __imp__sub_831E74F8(ctx, base);
   if (!Cfg().enabled) return;
+  const char* server = ver ? reinterpret_cast<const char*>(base + ver) : "";
   if (Cfg().trace)
-    REXLOG_INFO("[online] roster check: server '{}' local '{}' -> {}",
-                ver ? reinterpret_cast<const char*>(base + ver) : "",
+    REXLOG_INFO("[online] roster check: server '{}' local '{}' -> {}", server,
                 reinterpret_cast<const char*>(base + sp + 80), ctx.r3.u32);
-  ctx.r3.u64 = 1;
+  if (!*server) ctx.r3.u64 = 1;
 }
 
 // --- Tuner set check -----------------------------------------------------------
