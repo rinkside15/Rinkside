@@ -24,6 +24,7 @@
 
 #include "renderer/core/nhl_input_gate.h"
 #include "src/netplay.h"
+#include "src/stream/stream_host.h"
 
 namespace {
 
@@ -51,6 +52,10 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     uint32_t result = 0;
     rex::input::X_INPUT_STATE* dst = input_state;
     if (nhl::netplay::GetState(actual_user_index, dst, &result)) {
+      return result;
+    }
+    // Host streaming: user 1 is the remote guest's controller.
+    if (nhl::stream::GetRemoteState(actual_user_index, dst, &result)) {
       return result;
     }
   }

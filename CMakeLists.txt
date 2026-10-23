@@ -110,6 +110,25 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
+    # Online play by host streaming (NHL_STREAM=host): encode the presented frames
+    # with ffmpeg, stream them to one guest client, take its pad as player 2.
+    target_sources(nhllegacy PRIVATE src/stream/stream_host.cpp)
+
+    # Guest side: standalone stream client (needs no game files). The SDK's SDL3
+    # is input-only, so this links the official prebuilt SDL3 (tools/fetch_sdl3.ps1)
+    # and ships SDL3.dll beside nhlstream.exe.
+    set(NHL_SDL3_VC "${CMAKE_SOURCE_DIR}/third_party/SDL3-VC")
+    if(EXISTS "${NHL_SDL3_VC}/include/SDL3/SDL.h")
+        add_executable(nhlstream WIN32 tools/streamclient/main.cpp)
+        # Resolve SDL3 from the prebuilt package, not the SDK's input-only copy.
+        target_include_directories(nhlstream BEFORE PRIVATE "${NHL_SDL3_VC}/include" ${CMAKE_SOURCE_DIR})
+        target_link_libraries(nhlstream PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" ws2_32)
+        add_custom_command(TARGET nhlstream POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
+                    "$<TARGET_FILE_DIR:nhlstream>")
+    else()
+        message(STATUS "nhlstream: SDL3 not fetched (run tools/fetch_sdl3.ps1) - client not built")
+    endif()
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
 endif()

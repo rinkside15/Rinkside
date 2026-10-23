@@ -30,6 +30,7 @@
 #include <rex/types.h>
 
 #include "src/netplay.h"
+#include "src/stream/stream_host.h"
 
 // SDK entries we chain to. Not declared in SDK headers; rexruntime exports all
 // symbols (WINDOWS_EXPORT_ALL_SYMBOLS). Signatures must match the SDK sources:
@@ -62,7 +63,8 @@ std::atomic<uint32_t> g_input_manager{0};
 
 u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
                                ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
-  if (!nhl::netplay::Active() || !caps) {
+  const bool remote_guest = nhl::stream::IsRemoteUser(user_index & 0xFF);
+  if ((!nhl::netplay::Active() && !remote_guest) || !caps) {
     return rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
   }
   if ((flags & 0xFF) && (flags & kXInputFlagGamepad) == 0) {
@@ -72,7 +74,7 @@ u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
   if ((actual_user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser)) {
     actual_user_index = 0;
   }
-  bool connected = false;
+  bool connected = remote_guest;
   nhl::netplay::IsUserConnected(actual_user_index, &connected);
   if (!connected) return X_ERROR_DEVICE_NOT_CONNECTED;
 
@@ -174,6 +176,7 @@ REX_HOOK_RAW(__imp__VdSwap) {
   nhl::ThreadProbeMark(ctx, "VdSwap");
   nhl::ThreadProbeOnFrame();
   nhl::netplay::OnFrame();
+  nhl::stream::OnFrame();
   if (nhl::netplay::Active()) {
     if (uint32_t mgr = g_input_manager.load(std::memory_order_relaxed)) {
       rex::CallFrame frame(ctx);
