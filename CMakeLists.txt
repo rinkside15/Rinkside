@@ -115,6 +115,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/stream/stream_host.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
     target_sources(nhllegacy PRIVATE src/profile.cpp)
+    # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
+    # Blaze online mode, played peer to peer against a private Blaze server.
+    target_sources(nhllegacy PRIVATE src/online/online.cpp)
+    # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
+    # Regenerate with tools/gen_import_trace.py after adding an import override.
+    option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)
+    if(NHLLEGACY_IMPORT_TRACE)
+        target_sources(nhllegacy PRIVATE src/online/import_trace.gen.cpp)
+    endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
 

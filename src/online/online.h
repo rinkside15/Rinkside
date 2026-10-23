@@ -1,0 +1,34 @@
+// Native online play: the game's own EA Blaze + DirtySock online mode, run
+// against a private Blaze server (tools/blazeserver), with Xbox Live emulated
+// just far enough for the title's netcode to run peer to peer.
+//
+//   NHL_ONLINE=1                  enable (everything below is inert otherwise)
+//   NHL_ONLINE_SERVER=<ipv4>      Blaze server; every *.ea.com lookup resolves
+//                                 here (default 127.0.0.1)
+//   NHL_ONLINE_IP=<ipv4>          this console's address as peers see it. Sockets
+//                                 bound to INADDR_ANY bind to it instead, so two
+//                                 copies on one PC can use 127.0.0.1 / 127.0.0.2
+//                                 with the game's fixed ports. Unset: the primary
+//                                 LAN address, sockets bind as the game asks.
+//   NHL_ONLINE_TRACE=1            log every network / Live import call
+//
+// Player 1 is signed in to "Live" with an online XUID derived from
+// NHL_PROFILE_NAME (src/profile.cpp).
+#pragma once
+
+#include <cstdint>
+
+namespace nhl::online {
+
+bool Enabled();
+bool Trace();
+// Network byte order, as stored in guest in_addr fields.
+uint32_t ServerAddr();
+uint32_t LocalAddr();
+// True when NHL_ONLINE_IP was given (bind INADDR_ANY to LocalAddr()).
+bool PinnedLocalAddr();
+
+// Online-form XUID (0x0009...) for an offline profile XUID.
+uint64_t OnlineXuid(uint64_t offline_xuid);
+
+}  // namespace nhl::online

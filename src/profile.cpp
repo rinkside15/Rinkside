@@ -14,6 +14,8 @@
 #include <rex/logging.h>
 #include <rex/types.h>
 
+#include "src/online/online.h"
+
 namespace rex::kernel::xam {
 // Same typedef'd struct as src/kernel/xam/xam_user.cpp: the entry's mangled
 // name uses this typedef name, so it must match to link.
@@ -44,6 +46,8 @@ const Profile& Get() {
   static const Profile p = [] {
     Profile p;
     const char* env = std::getenv("NHL_PROFILE_NAME");
+    // Online needs a real identity even without a launcher account.
+    if ((!env || !*env) && nhl::online::Enabled()) env = "Player";
     if (!env || !*env) return p;
     p.active = true;
     p.name.assign(env, std::min<size_t>(std::strlen(env), 15));
@@ -53,6 +57,9 @@ const Profile& Get() {
     // Offline-profile XUID form (0xE0...). Bits 54-55 must stay clear: some
     // titles refuse XUIDs with them set (see the SDK's UserProfile).
     p.xuid = 0xE000000000000000ull | h;
+    // Online (NHL_ONLINE): the Live form of the same id, which the game sends to
+    // the Blaze server at login.
+    if (nhl::online::Enabled()) p.xuid = nhl::online::OnlineXuid(p.xuid);
     REXLOG_INFO("[profile] signed in as '{}' (xuid {:016X})", p.name, p.xuid);
     return p;
   }();
@@ -86,6 +93,10 @@ REX_HOOK_RAW(__imp__XamUserGetSigninInfo) {
   const Profile& p = Get();
   if (!p.active || user != 0 || !info || ctx.r3.u32 != 0) return;
   StoreBE64(base + info, p.xuid);
+  if (nhl::online::Enabled()) {
+    const uint32_t live = std::byteswap(2u);  // eXUserSigninState_SignedInToLive
+    std::memcpy(base + info + 0xC, &live, 4);
+  }
   char* name = reinterpret_cast<char*>(base + info + 0x18);
   std::memset(name, 0, 16);
   std::memcpy(name, p.name.data(), p.name.size());
