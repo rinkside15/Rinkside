@@ -13,11 +13,17 @@ Requirements
 
 Getting started
 ---------------
-1. Extract this zip anywhere and keep the files together.
-2. Run "NHL Legacy Online.exe".
-3. Create an account (or log in).
-4. Open the Install tab, choose your NHL Legacy .iso and an install folder,
-   then click Install. This takes a few minutes.
+1. Extract this zip anywhere (e.g. C:\Games\NHL-Legacy-Online) and keep the
+   files together.
+2. Run "NHL Legacy Online.exe". If Windows SmartScreen warns about an
+   unrecognized app: More info -> Run anyway.
+3. Create an account: a username (3-15 letters/numbers, it's your gamertag
+   online) and a password. The server address is already filled in.
+4. Install tab: click "Choose ISO..." and pick your NHL Legacy .iso file
+   (it can be anywhere on your PC, e.g. your Downloads folder), choose an
+   install folder (the default is a "NHL Legacy" folder next to the launcher),
+   then click Install. It takes a few minutes and needs about 10 GB.
+   The current rosters are installed right after.
 5. Play tab -> "Play offline" to play on your own. Your saves are kept per
    account.
 
@@ -28,13 +34,14 @@ community server: both players run their own copy of the game, which keeps
 the two in sync itself.
 
 - Online tab -> "Play online" starts the game; then pick Online Versus in its
-  menu: Ranked Quick Match, or create / browse a game.
-- Install tab -> "Get the latest rosters" installs the community's current
-  rosters and team names (made from your own game files). Online you're only
-  matched with players who have the same rosters, so keep them up to date.
-- Same house / same Wi-Fi works directly. Across the internet the host's
-  router must let the game's UDP traffic in (port 1000); most do once both
-  games start sending.
+  menu: Ranked Quick Match, or create / browse a game. To play a friend, both
+  start Ranked Quick Match at about the same time.
+- Rosters stay up to date on their own: each time you click Play, the
+  launcher installs the community's current rosters and team names if they
+  changed (made from your own game files). Online you're only matched with
+  players who have the same rosters.
+- No router setup: all game traffic goes through the community server. If
+  Windows Firewall asks about nhllegacy.exe, click Allow.
 
 Troubleshooting
 ---------------
