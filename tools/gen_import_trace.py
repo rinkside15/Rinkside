@@ -26,7 +26,7 @@ for d in ("src", "renderer", "gpu", "tools/replay"):
             continue
         t = p.read_text(errors="ignore")
         overridden |= set(re.findall(r"REX_[A-Z_]+\(__imp__([A-Za-z0-9_]+)", t))
-        overridden |= set(re.findall(r"NHL_TRACE_IMPORT\(([A-Za-z0-9_]+)", t))
+        overridden |= set(re.findall(r"NHL_(?:TRACE|SOCKET)_IMPORT\(([A-Za-z0-9_]+)", t))
 
 todo = [n for n in imports if n not in overridden]
 

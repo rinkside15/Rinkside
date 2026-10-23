@@ -55,7 +55,7 @@ internal class GameManager : GameManagerBase.Server
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
 
-        await serverGame.AddGameParticipant(host);
+        await serverGame.AddGameParticipant(host, ServerGame.CreatedReason());
         UpdateGameLobbies();
 
         return new JoinGameResponse
@@ -70,19 +70,17 @@ internal class GameManager : GameManagerBase.Server
 
         var serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
 
-        await serverGame.AddGameParticipant(host.ServerPlayer, host.MatchmakingSessionId);
+        await serverGame.AddGameParticipant(host.ServerPlayer, ServerGame.MatchmakingReason(host.MatchmakingSessionId, MatchmakingResult.SUCCESS_CREATED_GAME));
         await Task.Delay(1000);
-        await serverGame.AddGameParticipant(notHost.ServerPlayer, notHost.MatchmakingSessionId);
+        await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
     }
 
     public override Task<StartMatchmakingResponse> StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context)
     {
         GenericRulePrefs genericRulePrefs = request.mCriteriaData.mGenericRulePrefsList.Find(prefs => prefs.mRuleName.Equals("OSDK_gameMode"));
-        string targetGameMode = genericRulePrefs.mDesiredValues[0];
-        if (!targetGameMode.Equals("6"))
-        {
-            throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
-        }
+        // Players are paired by OSDK_gameMode (see the queue grouping); the PS3
+        // build only allowed mode 6, the Xbox build searches ranked as mode 1.
+        Logger.Info("startMatchmaking OSDK_gameMode " + genericRulePrefs.mDesiredValues[0]);
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
 
@@ -120,7 +118,7 @@ internal class GameManager : GameManagerBase.Server
 
         if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
 
-        await serverGame.AddGameParticipant(serverPlayer);
+        await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
         UpdateGameLobbies();
         return new JoinGameResponse
         {
@@ -343,7 +341,7 @@ internal class GameManager : GameManagerBase.Server
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         var serverGame = await ServerGame.CreateAsync(host, request, zamboniTopology);
 
-        await serverGame.AddGameParticipant(host);
+        await serverGame.AddGameParticipant(host, ServerGame.CreatedReason());
 
         UpdateGameLobbies();
         return new CreateGameResponse

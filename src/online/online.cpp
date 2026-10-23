@@ -12,20 +12,38 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <random>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include <rex/hook.h>
+#include <rex/kernel/xboxkrnl/threading.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xenumerator.h>
 #include <rex/system/xevent.h>
+// xsocket.h declares enums named like winsock's AF_INET / SOCK_* macros.
+#pragma push_macro("AF_INET")
+#pragma push_macro("SOCK_STREAM")
+#pragma push_macro("SOCK_DGRAM")
+#undef AF_INET
+#undef SOCK_STREAM
+#undef SOCK_DGRAM
+#include <rex/system/xsocket.h>
+#pragma pop_macro("SOCK_DGRAM")
+#pragma pop_macro("SOCK_STREAM")
+#pragma pop_macro("AF_INET")
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
@@ -150,6 +168,9 @@ uint32_t StackArg(PPCContext& ctx, uint8_t* base, int index) {
   return LoadBE32(base + ctx.r1.u32 + 0x54 + (index - 8) * 8);
 }
 
+// The last remote peer XNetXnAddrToInAddr resolved (network order).
+std::atomic<uint32_t> g_last_peer{0};
+
 void SignalEvent(uint32_t handle) {
   if (!handle) return;
   if (auto ev = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEvent>(handle)) ev->Set(0, false);
@@ -254,23 +275,17 @@ NHL_TRACE_IMPORT(NetDll_WSAStartup, 1)
 NHL_TRACE_IMPORT(NetDll_WSACleanup, 1)
 NHL_TRACE_IMPORT(NetDll_XNetStartup, 1)
 NHL_TRACE_IMPORT(NetDll_XNetCleanup, 1)
-NHL_TRACE_IMPORT(NetDll_socket, 1)
-NHL_TRACE_IMPORT(NetDll_closesocket, 1)
 NHL_SOCKET_IMPORT(NetDll_shutdown, 1)
 NHL_SOCKET_IMPORT(NetDll_setsockopt, 1)
 NHL_SOCKET_IMPORT(NetDll_getsockopt, 1)
 NHL_SOCKET_IMPORT(NetDll_ioctlsocket, 2)
 NHL_SOCKET_IMPORT(NetDll_listen, 1)
 NHL_SOCKET_IMPORT(NetDll_accept, 2)
-NHL_SOCKET_IMPORT(NetDll_getsockname, 1)
 NHL_SOCKET_IMPORT(NetDll_getpeername, 1)
 NHL_SOCKET_IMPORT(NetDll_select, 2)
 NHL_SOCKET_IMPORT(NetDll_recv, 2)
-NHL_SOCKET_IMPORT(NetDll_recvfrom, 2)
 NHL_SOCKET_IMPORT(NetDll_send, 2)
 NHL_TRACE_IMPORT(NetDll_WSARecv, 2)
-NHL_TRACE_IMPORT(NetDll_WSARecvFrom, 2)
-NHL_TRACE_IMPORT(NetDll_WSAGetOverlappedResult, 2)
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosListen, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosRelease, 1)
@@ -303,33 +318,6 @@ REX_HOOK_RAW(__imp__NetDll_connect) {
   }
 }
 
-REX_HOOK_RAW(__imp__NetDll_sendto) {
-  NHL_SDK(NetDll_sendto);
-  const uint32_t sock = ctx.r4.u32, len = ctx.r6.u32, to = ctx.r8.u32;
-  WSASetLastError(0);
-  CallSdk();
-  ForwardWsaError(ctx, base, WSAGetLastError());
-  if (Cfg().trace >= 2 && to) {
-    const uint8_t* sa = base + to;
-    uint32_t ip;
-    std::memcpy(&ip, sa + 4, 4);
-    REXLOG_INFO("[online] sendto(sock {:08X}, {} bytes, {}:{}) -> {:08X}", sock, len, IpStr(ip),
-                (sa[2] << 8) | sa[3], ctx.r3.u32);
-  }
-}
-
-REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
-  NHL_SDK(NetDll_WSASendTo);
-  const uint32_t sock = ctx.r4.u32, to = ctx.r9.u32;
-  CallSdk();
-  if (Cfg().trace >= 2 && to) {
-    const uint8_t* sa = base + to;
-    uint32_t ip;
-    std::memcpy(&ip, sa + 4, 4);
-    REXLOG_INFO("[online] WSASendTo(sock {:08X}, {}:{}) -> {:08X}", sock, IpStr(ip),
-                (sa[2] << 8) | sa[3], ctx.r3.u32);
-  }
-}
 
 // bind(caller, s, sockaddr_in*, len): with a pinned local address, INADDR_ANY
 // binds to it so each local copy owns its own address.
@@ -372,6 +360,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
     } else {
       std::memcpy(&ip, xna + 4, 4);  // inaOnline
       if (!ip) std::memcpy(&ip, xna, 4);
+      if (ip) g_last_peer.store(ip);
     }
   }
   if (ctx.r6.u32) std::memcpy(base + ctx.r6.u32, &ip, 4);
@@ -648,6 +637,387 @@ extern "C" REX_FUNC(sub_825783C0) {
                   changes[i] == 24 ? " (muted)" : "");
     prev[i] = v;
   }
+}
+
+// --- Datagram sockets --------------------------------------------------------
+// Peer game traffic (DirtySock CommUDP / VDP) is UDP, and the SDK's UDP path
+// cannot carry it: XSocket::SendTo turns the big-endian guest address into a
+// byte-swapped host one, WSARecvFrom is a stub that always fails, and
+// getsockname is unimplemented. Online, datagram sockets bypass the SDK and use
+// their native handles; overlapped receives are completed by a watcher thread
+// that signals the guest event once the socket is readable. Adapted from
+// 3on3ArcadeRecomp's nhl3on3_net.cpp (MIT, startupandhold), which hit the same
+// SDK gaps.
+namespace {
+
+constexpr uint32_t kWsaIoIncomplete = 996;
+constexpr uint32_t kWsaIoPending = 997;
+constexpr uint32_t kWsaEWouldBlock = 10035;
+constexpr uint32_t kWsaEConnReset = 10054;
+
+struct PendingRecv {
+  uint32_t socket;
+  SOCKET native;
+  uint32_t buffer, length, from, fromlen, event;
+  bool signaled = false;
+};
+
+std::mutex g_dgram_mutex;
+std::condition_variable g_dgram_cv;
+std::unordered_set<uint32_t> g_dgram_sockets;
+std::unordered_map<uint32_t, PendingRecv> g_pending_recvs;  // by guest OVERLAPPED
+
+void SetGuestError(PPCContext& ctx, uint8_t* base, uint32_t error) {
+  static const PPCFn set_error = SdkImport("__imp__NetDll_WSASetLastError");
+  if (!set_error) return;
+  const uint64_t ret = ctx.r3.u64;
+  ctx.r3.u64 = error;
+  set_error(ctx, base);
+  ctx.r3.u64 = ret;
+}
+
+bool IsDatagram(uint32_t socket) {
+  std::lock_guard lock(g_dgram_mutex);
+  return g_dgram_sockets.count(socket) != 0;
+}
+
+bool NativeHandle(uint32_t socket, SOCKET& out) {
+  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(socket);
+  if (!object) return false;
+  out = SOCKET(object->native_handle());
+  return true;
+}
+
+bool Readable(SOCKET native) {
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET(native, &set);
+  timeval timeout{};
+  return ::select(0, &set, nullptr, nullptr, &timeout) > 0;
+}
+
+// Logs the first few datagrams per socket and direction, then every
+// power-of-two count.
+void CountDatagram(const char* what, uint32_t socket, uint32_t ip, uint16_t port, int length) {
+  static std::mutex mutex;
+  static std::unordered_map<uint64_t, uint32_t> counts;
+  uint32_t n;
+  {
+    std::lock_guard lock(mutex);
+    n = ++counts[(uint64_t(socket) << 1) | (what[0] == 'r')];
+  }
+  if (Cfg().trace && (n <= 8 || (n & (n - 1)) == 0))
+    REXLOG_INFO("[udp] {} {:08X} #{} {} {}:{} len {}", what, socket, n,
+                what[0] == 'r' ? "from" : "to", IpStr(ip), port, length);
+}
+
+// Guest XSOCKADDR_IN: be16 family, be16 port, IN_ADDR (network order).
+void StoreFrom(uint8_t* base, uint32_t from, uint32_t fromlen, const sockaddr_in& addr) {
+  if (from) {
+    uint8_t* sa = base + from;
+    StoreBE16(sa, AF_INET);
+    std::memcpy(sa + 2, &addr.sin_port, 2);
+    std::memcpy(sa + 4, &addr.sin_addr, 4);
+    std::memset(sa + 8, 0, 8);
+  }
+  if (fromlen) StoreBE32(base + fromlen, 16);
+}
+
+// One pending datagram without blocking; the length, or -1 with `error` set.
+int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buffer, uint32_t length,
+                    uint32_t from, uint32_t fromlen, uint32_t& error) {
+  for (;;) {
+    if (!Readable(native)) {
+      error = kWsaEWouldBlock;
+      return -1;
+    }
+    sockaddr_in addr{};
+    int addr_len = sizeof(addr);
+    const int n = ::recvfrom(native, reinterpret_cast<char*>(base + buffer), int(length), 0,
+                             reinterpret_cast<sockaddr*>(&addr), &addr_len);
+    if (n < 0) {
+      error = uint32_t(WSAGetLastError());
+      // An ICMP port-unreachable from an earlier send, not a receive failure.
+      if (error == kWsaEConnReset) continue;
+      return -1;
+    }
+    CountDatagram("recv", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+    StoreFrom(base, from, fromlen, addr);
+    return n;
+  }
+}
+
+int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* data, uint32_t length,
+                 uint32_t to) {
+  const uint8_t* sa = base + to;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  std::memcpy(&addr.sin_port, sa + 2, 2);
+  std::memcpy(&addr.sin_addr, sa + 4, 4);
+  // DirtySock's send-address remap can put 127.0.0.1 on the wire for the
+  // remote peer; copies sharing one PC live on their own loopback address.
+  const uint32_t loopback = htonl(INADDR_LOOPBACK), peer = g_last_peer.load();
+  if (addr.sin_addr.s_addr == loopback && Cfg().local != loopback && peer)
+    addr.sin_addr.s_addr = peer;
+  const int n = ::sendto(native, reinterpret_cast<const char*>(data), int(length), 0,
+                         reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+  if (n >= 0) CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+  return n;
+}
+
+void WatchPendingRecvs() {
+  for (;;) {
+    std::vector<std::pair<uint32_t, SOCKET>> armed;
+    {
+      std::unique_lock lock(g_dgram_mutex);
+      g_dgram_cv.wait(lock, [&] {
+        armed.clear();
+        for (const auto& [overlapped, op] : g_pending_recvs)
+          if (!op.signaled) armed.emplace_back(overlapped, op.native);
+        return !armed.empty();
+      });
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    for (const auto& [overlapped, native] : armed) FD_SET(native, &set);
+    timeval timeout{0, 5000};
+    const int ready = ::select(0, &set, nullptr, nullptr, &timeout);
+    if (ready < 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (ready <= 0) continue;
+    std::vector<uint32_t> events;
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      for (const auto& [overlapped, native] : armed) {
+        auto it = g_pending_recvs.find(overlapped);
+        if (FD_ISSET(native, &set) && it != g_pending_recvs.end() && !it->second.signaled &&
+            it->second.native == native) {
+          it->second.signaled = true;
+          events.push_back(it->second.event);
+        }
+      }
+    }
+    for (uint32_t event : events) SignalEvent(event);
+  }
+}
+
+void StartRecvWatcher() {
+  static std::once_flag once;
+  std::call_once(once, [] { std::thread(WatchPendingRecvs).detach(); });
+}
+
+}  // namespace
+
+// SOCKET socket(caller, af, type, protocol)
+REX_HOOK_RAW(__imp__NetDll_socket) {
+  NHL_SDK(NetDll_socket);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  const uint32_t type = ctx.r5.u32;
+  CallSdk();
+  if (Cfg().enabled && type == SOCK_DGRAM && ctx.r3.u32 != 0xFFFFFFFFu) {
+    std::lock_guard lock(g_dgram_mutex);
+    g_dgram_sockets.insert(ctx.r3.u32);
+  }
+  if (Cfg().trace) TraceCall("NetDll_socket", a, ctx.r3.u32);
+}
+
+REX_HOOK_RAW(__imp__NetDll_closesocket) {
+  NHL_SDK(NetDll_closesocket);
+  const uint32_t socket = ctx.r4.u32;
+  {
+    std::lock_guard lock(g_dgram_mutex);
+    g_dgram_sockets.erase(socket);
+    std::erase_if(g_pending_recvs, [&](const auto& kv) { return kv.second.socket == socket; });
+  }
+  CallSdk();
+  if (Cfg().trace) REXLOG_INFO("[online] closesocket({:08X})", socket);
+}
+
+// int getsockname(caller, socket, sockaddr* name, int* namelen): the SDK's is a
+// stub. CommUDP reads the bound port to share one socket between peers.
+REX_HOOK_RAW(__imp__NetDll_getsockname) {
+  const uint32_t socket = ctx.r4.u32, name = ctx.r5.u32, namelen = ctx.r6.u32;
+  SOCKET native;
+  sockaddr_in local{};
+  int len = sizeof(local);
+  if (!name || !namelen || LoadBE32(base + namelen) < 16 || !NativeHandle(socket, native) ||
+      ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) != 0) {
+    SetGuestError(ctx, base, 10022);  // WSAEINVAL
+    ctx.r3.u64 = 0xFFFFFFFF;
+    return;
+  }
+  StoreFrom(base, name, namelen, local);
+  if (Cfg().trace)
+    REXLOG_INFO("[online] getsockname({:08X}) -> {}:{}", socket, IpStr(local.sin_addr.s_addr),
+                ntohs(local.sin_port));
+  ctx.r3.u64 = 0;
+}
+
+// int sendto(caller, socket, buffer, length, flags, const sockaddr* to, tolen)
+REX_HOOK_RAW(__imp__NetDll_sendto) {
+  NHL_SDK(NetDll_sendto);
+  const uint32_t socket = ctx.r4.u32, buffer = ctx.r5.u32, length = ctx.r6.u32, to = ctx.r8.u32;
+  SOCKET native;
+  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    WSASetLastError(0);
+    CallSdk();
+    return ForwardWsaError(ctx, base, WSAGetLastError());
+  }
+  const int n = SendDatagram(base, socket, native, base + buffer, length, to);
+  if (n < 0) SetGuestError(ctx, base, uint32_t(WSAGetLastError()));
+  ctx.r3.u64 = uint32_t(n);
+}
+
+// int WSASendTo(caller, socket, WSABUF* buffers, count, DWORD* sent, flags,
+//               const sockaddr* to, tolen, [stack] OVERLAPPED*, completion)
+// VDP sockets pass the game-data length and the data as separate buffers;
+// they go out concatenated, and the peer's VDP receive reads the same layout.
+REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
+  NHL_SDK(NetDll_WSASendTo);
+  const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
+                 sent = ctx.r7.u32, to = ctx.r9.u32;
+  SOCKET native;
+  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native))
+    return CallSdk();
+  std::vector<uint8_t> data;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t len = LoadBE32(base + buffers + i * 8), buf = LoadBE32(base + buffers + i * 8 + 4);
+    data.insert(data.end(), base + buf, base + buf + len);
+  }
+  const int n = SendDatagram(base, socket, native, data.data(), uint32_t(data.size()), to);
+  if (n < 0) {
+    SetGuestError(ctx, base, uint32_t(WSAGetLastError()));
+    ctx.r3.u64 = 0xFFFFFFFF;
+    return;
+  }
+  if (sent) StoreBE32(base + sent, uint32_t(n));
+  const uint32_t overlapped = StackArg(ctx, base, 8);
+  if (overlapped) {
+    StoreBE32(base + overlapped, 0);
+    StoreBE32(base + overlapped + 4, uint32_t(n));
+    SignalEvent(LoadBE32(base + overlapped + 16));
+  }
+  ctx.r3.u64 = 0;
+}
+
+// int recvfrom(caller, socket, buffer, length, flags, sockaddr* from, int* fromlen)
+REX_HOOK_RAW(__imp__NetDll_recvfrom) {
+  NHL_SDK(NetDll_recvfrom);
+  const uint32_t socket = ctx.r4.u32;
+  SOCKET native;
+  if (!Cfg().enabled || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    WSASetLastError(0);
+    CallSdk();
+    return ForwardWsaError(ctx, base, WSAGetLastError());
+  }
+  uint32_t error = 0;
+  const int n = ReceiveDatagram(base, socket, native, ctx.r5.u32, ctx.r6.u32, ctx.r8.u32,
+                                ctx.r9.u32, error);
+  if (n < 0) SetGuestError(ctx, base, error);
+  ctx.r3.u64 = uint32_t(n);
+}
+
+// int WSARecvFrom(caller, socket, WSABUF* buffers, count, DWORD* received,
+//                 DWORD* flags, sockaddr* from, int* fromlen, [stack] OVERLAPPED*,
+//                 completion). OVERLAPPED: +4 bytes transferred, +16 event.
+REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
+  NHL_SDK(NetDll_WSARecvFrom);
+  const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
+                 received = ctx.r7.u32, flags = ctx.r8.u32, from = ctx.r9.u32,
+                 fromlen = ctx.r10.u32;
+  const uint32_t overlapped = StackArg(ctx, base, 8);
+  SOCKET native;
+  if (!Cfg().enabled || !IsDatagram(socket) || !count || !NativeHandle(socket, native))
+    return CallSdk();
+  const uint32_t length = LoadBE32(base + buffers), buffer = LoadBE32(base + buffers + 4);
+  const uint32_t event = overlapped ? LoadBE32(base + overlapped + 16) : 0;
+  uint32_t error = 0;
+  const int n = ReceiveDatagram(base, socket, native, buffer, length, from, fromlen, error);
+  if (n >= 0) {
+    if (received) StoreBE32(base + received, uint32_t(n));
+    if (flags) StoreBE32(base + flags, 0);
+    if (overlapped) StoreBE32(base + overlapped + 4, uint32_t(n));
+    SignalEvent(event);
+    ctx.r3.u64 = 0;
+    return;
+  }
+  if (error != kWsaEWouldBlock || !overlapped) {
+    SetGuestError(ctx, base, error);
+    ctx.r3.u64 = 0xFFFFFFFF;
+    return;
+  }
+  {
+    std::lock_guard lock(g_dgram_mutex);
+    g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen, event, false};
+  }
+  StartRecvWatcher();
+  g_dgram_cv.notify_one();
+  SetGuestError(ctx, base, kWsaIoPending);
+  ctx.r3.u64 = 0xFFFFFFFF;
+}
+
+// BOOL WSAGetOverlappedResult(caller, socket, OVERLAPPED*, DWORD* transferred,
+//                             wait, DWORD* flags)
+REX_HOOK_RAW(__imp__NetDll_WSAGetOverlappedResult) {
+  NHL_SDK(NetDll_WSAGetOverlappedResult);
+  const uint32_t overlapped = ctx.r5.u32, transferred = ctx.r6.u32, flags = ctx.r8.u32;
+  PendingRecv op;
+  {
+    std::lock_guard lock(g_dgram_mutex);
+    auto it = g_pending_recvs.find(overlapped);
+    if (it == g_pending_recvs.end()) return CallSdk();
+    op = it->second;
+  }
+  uint32_t error = 0;
+  const int n =
+      ReceiveDatagram(base, op.socket, op.native, op.buffer, op.length, op.from, op.fromlen, error);
+  {
+    std::lock_guard lock(g_dgram_mutex);
+    auto it = g_pending_recvs.find(overlapped);
+    if (it != g_pending_recvs.end()) {
+      if (n < 0 && error == kWsaEWouldBlock)
+        it->second.signaled = false;
+      else
+        g_pending_recvs.erase(it);
+    }
+  }
+  if (n >= 0) {
+    if (transferred) StoreBE32(base + transferred, uint32_t(n));
+    if (flags) StoreBE32(base + flags, 0);
+    StoreBE32(base + overlapped + 4, uint32_t(n));
+    ctx.r3.u64 = 1;
+    return;
+  }
+  g_dgram_cv.notify_one();
+  SetGuestError(ctx, base, error == kWsaEWouldBlock ? kWsaIoIncomplete : error);
+  ctx.r3.u64 = 0;
+}
+
+// DWORD WSAWaitForMultipleEvents(count, WSAEVENT* events, wait_all, timeout_ms,
+// alertable). The SDK passes wait_all straight through as the NT wait type
+// (0 = WaitAll), so waiting for any one event sleeps until all fire, and it
+// passes finite timeouts as absolute times.
+REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
+  constexpr uint32_t kWaitAll = 0, kWaitAny = 1, kUserMode = 1, kStatusAlerted = 0x101;
+  const uint32_t count = ctx.r3.u32, events = ctx.r4.u32, wait_all = ctx.r5.u32,
+                 timeout_ms = ctx.r6.u32, alertable = ctx.r7.u32;
+  if (count == 0 || count > 64 || !events) {
+    SetGuestError(ctx, base, 87);
+    ctx.r3.u64 = 0xFFFFFFFF;
+    return;
+  }
+  uint64_t timeout = uint64_t(-int64_t(timeout_ms) * 10000);
+  uint32_t status;
+  do {
+    status = rex::kernel::xboxkrnl::xeNtWaitForMultipleObjectsEx(
+        count, reinterpret_cast<rex::be<uint32_t>*>(base + events), wait_all ? kWaitAll : kWaitAny,
+        kUserMode, alertable, timeout_ms == 0xFFFFFFFF ? nullptr : &timeout);
+  } while (status == kStatusAlerted);
+  if (status >= 0x40000000 && status != 0x102) {  // not STATUS_TIMEOUT
+    SetGuestError(ctx, base, 87);
+    ctx.r3.u64 = 0xFFFFFFFF;
+    return;
+  }
+  ctx.r3.u64 = status;
 }
 
 // --- OSDK roster check -------------------------------------------------------

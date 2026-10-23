@@ -123,7 +123,10 @@ public class ServerGame
             mGameSettings = request.mGameSettings,
             mGameState = GameState.INITIALIZING,
             mGameTypeName = request.mGameTypeName,
-            mHostNetworkAddressList = new List<NetworkAddress>(),
+            // Peer hosted: clients connect to the host's own address.
+            mHostNetworkAddressList = zamboniTopology == ZamboniTopology.PeerHosted && host.ExtendedData.mAddress != null
+                ? new List<NetworkAddress> { host.ExtendedData.mAddress }
+                : new List<NetworkAddress>(),
             mIgnoreEntryCriteriaWithInvite = request.mIgnoreEntryCriteriaWithInvite,
             mMaxPlayerCapacity = (ushort)(request.mSlotCapacities[0] + request.mSlotCapacities[1]),
             mMeshAttribs = request.mMeshAttribs,
@@ -161,7 +164,25 @@ public class ServerGame
         ServerManager.AddServerGame(gameId, this);
     }
 
-    public async Task AddGameParticipant(ServerPlayer serverPlayer, uint matchmakingSessionId = 0)
+    // How a player came to the game, which the client checks against what it
+    // asked for: a matchmaking result only completes a matchmaking session, and
+    // a game made with createGame/joinGame needs the matching dataless context.
+    public static GameSetupReason CreatedReason() => new() { DatalessSetupContext = new DatalessSetupContext { mSetupContext = DatalessContext.CREATE_GAME_SETUP_CONTEXT } };
+    public static GameSetupReason JoinedReason() => new() { DatalessSetupContext = new DatalessSetupContext { mSetupContext = DatalessContext.JOIN_GAME_SETUP_CONTEXT } };
+
+    public static GameSetupReason MatchmakingReason(uint sessionId, MatchmakingResult result) => new()
+    {
+        MatchmakingSetupContext = new MatchmakingSetupContext
+        {
+            mFitScore = 10,
+            mMatchmakingResult = result,
+            mMaxPossibleFitScore = 10,
+            mSessionId = sessionId,
+            mUserSessionId = 0
+        }
+    };
+
+    public async Task AddGameParticipant(ServerPlayer serverPlayer, GameSetupReason setupReason)
     {
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
         ReplicatedGamePlayer replicatedGamePlayer;
@@ -213,17 +234,7 @@ public class ServerGame
             {
                 mGameData = ReplicatedGameData,
                 mGameRoster = ReplicatedGamePlayers.Values.ToList(),
-                mGameSetupReason = new GameSetupReason
-                {
-                    MatchmakingSetupContext = new MatchmakingSetupContext
-                    {
-                        mFitScore = 10,
-                        mMatchmakingResult = MatchmakingResult.SUCCESS_CREATED_GAME,
-                        mMaxPossibleFitScore = 010,
-                        mSessionId = matchmakingSessionId,
-                        mUserSessionId = 0
-                    }
-                }
+                mGameSetupReason = setupReason
             }, true);
         }
 
