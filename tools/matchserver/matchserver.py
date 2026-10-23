@@ -16,7 +16,19 @@ production - passwords and tokens travel in request bodies/headers):
                                                           | {"status": "matched", "match": {...}}
     DELETE /api/queue/<ticket>                           -> {"status": "cancelled"}
 
+    POST   /api/matches/<id>/result  {"host_score", "guest_score"}   host reports
+    POST   /api/matches/<id>/confirm {"agree": bool}                  guest answers
+    GET    /api/matches/<id>                             -> match record
+    GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [...]}
+    GET    /api/players/<username>                       -> stats + recent matches
+    GET    /                                             -> leaderboard website (web/)
+
     Authenticated calls send "Authorization: Bearer <token>".
+
+Results: only the host's game can read the score, so the host reports it and
+the guest confirms or disputes. A confirmed result (or a report the guest
+leaves unanswered for RESULT_CONFIRM_TTL) counts: wins/losses/goals for every
+mode, Elo rating only for ranked modes. Disputed results count for nothing.
 
 Matches are played by host streaming: one player runs the game (slot 0, needs
 it installed: "can_host": true), the other watches the stream and sends input
@@ -43,12 +55,14 @@ import hashlib
 import hmac
 import json
 import logging
+import pathlib
 import re
 import secrets
 import socket
 import sqlite3
 import threading
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -60,6 +74,10 @@ MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
 MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
+RESULT_CONFIRM_TTL = 10 * 60  # unanswered host reports count after this long
+RANKED_MODES = ("ranked_versus",)
+START_RATING = 1000.0
+ELO_K = 32.0
 MAX_DATAGRAM = 1200
 
 RELAY_MAGIC = b"NHLR"
@@ -161,6 +179,172 @@ class Accounts:
 
 
 # --------------------------------------------------------------------------
+# Match records, stats and ratings
+# --------------------------------------------------------------------------
+
+MATCH_COLS = ("id", "mode", "host", "guest", "status", "host_score", "guest_score", "created")
+MATCH_SELECT = ("SELECT m.id, m.mode, h.username, g.username, m.status, m.host_score, "
+                "m.guest_score, m.created FROM matches m JOIN users h ON h.id = m.host_id "
+                "JOIN users g ON g.id = m.guest_id")
+
+
+class Records:
+    """Match history + per-player stats, in the accounts database."""
+
+    def __init__(self, accounts: Accounts):
+        self._db = accounts._db
+        self._lock = accounts._lock
+        with self._lock, self._db:
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS matches (
+                    id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL,
+                    host_id INTEGER NOT NULL REFERENCES users(id),
+                    guest_id INTEGER NOT NULL REFERENCES users(id),
+                    created REAL NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'playing',
+                    host_score INTEGER,
+                    guest_score INTEGER,
+                    reported_at REAL,
+                    resolved_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
+                CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
+                CREATE TABLE IF NOT EXISTS stats (
+                    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                    rating REAL NOT NULL,
+                    games INTEGER NOT NULL DEFAULT 0,
+                    wins INTEGER NOT NULL DEFAULT 0,
+                    losses INTEGER NOT NULL DEFAULT 0,
+                    draws INTEGER NOT NULL DEFAULT 0,
+                    goals_for INTEGER NOT NULL DEFAULT 0,
+                    goals_against INTEGER NOT NULL DEFAULT 0,
+                    ranked_games INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+
+    def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO matches (id, mode, host_id, guest_id, created) VALUES (?, ?, ?, ?, ?)",
+                (match_id, mode, host_id, guest_id, time.time()))
+
+    def _row(self, match_id: str):
+        row = self._db.execute(
+            "SELECT id, mode, host_id, guest_id, status, host_score, guest_score FROM matches "
+            "WHERE id = ?", (match_id,)).fetchone()
+        if not row:
+            raise ApiError(404, "no such match")
+        return row
+
+    def report(self, match_id: str, user_id: int, host_score, guest_score) -> None:
+        if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 99
+                   for v in (host_score, guest_score)):
+            raise ApiError(400, "scores must be integers 0-99")
+        with self._lock, self._db:
+            m = self._row(match_id)
+            if m[2] != user_id:
+                raise ApiError(403, "only the host reports results")
+            if m[4] != "playing":
+                raise ApiError(409, f"result already {m[4]}")
+            self._db.execute(
+                "UPDATE matches SET status='reported', host_score=?, guest_score=?, reported_at=? "
+                "WHERE id=?", (host_score, guest_score, time.time(), match_id))
+
+    def confirm(self, match_id: str, user_id: int, agree: bool) -> str:
+        with self._lock, self._db:
+            m = self._row(match_id)
+            if m[3] != user_id:
+                raise ApiError(403, "only the guest confirms results")
+            if m[4] != "reported":
+                raise ApiError(409, "no result reported yet" if m[4] == "playing"
+                               else f"result already {m[4]}")
+            if agree:
+                self._apply_locked(m)
+                return "confirmed"
+            self._db.execute("UPDATE matches SET status='disputed', resolved_at=? WHERE id=?",
+                             (time.time(), match_id))
+            return "disputed"
+
+    def _settle_stale_locked(self) -> None:
+        """Counts host reports the guest never answered."""
+        rows = self._db.execute(
+            "SELECT id, mode, host_id, guest_id, status, host_score, guest_score FROM matches "
+            "WHERE status='reported' AND reported_at < ?",
+            (time.time() - RESULT_CONFIRM_TTL,)).fetchall()
+        for m in rows:
+            self._apply_locked(m)
+
+    def _rating_locked(self, user_id: int) -> float:
+        self._db.execute("INSERT OR IGNORE INTO stats (user_id, rating) VALUES (?, ?)",
+                         (user_id, START_RATING))
+        return self._db.execute("SELECT rating FROM stats WHERE user_id=?", (user_id,)).fetchone()[0]
+
+    def _apply_locked(self, m) -> None:
+        match_id, mode, host_id, guest_id, _, hs, gs = m
+        ranked = mode in RANKED_MODES
+        rh, rg = self._rating_locked(host_id), self._rating_locked(guest_id)
+        score_h = 1.0 if hs > gs else 0.0 if hs < gs else 0.5
+        expect_h = 1.0 / (1.0 + 10 ** ((rg - rh) / 400.0))
+        delta = ELO_K * (score_h - expect_h) if ranked else 0.0
+        for uid, mine, theirs, d, outcome in ((host_id, hs, gs, delta, score_h),
+                                             (guest_id, gs, hs, -delta, 1.0 - score_h)):
+            self._db.execute(
+                "UPDATE stats SET rating = rating + ?, games = games + 1, wins = wins + ?, "
+                "losses = losses + ?, draws = draws + ?, goals_for = goals_for + ?, "
+                "goals_against = goals_against + ?, ranked_games = ranked_games + ? "
+                "WHERE user_id = ?",
+                (d, int(outcome == 1.0), int(outcome == 0.0), int(outcome == 0.5), mine, theirs,
+                 int(ranked), uid))
+        self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
+                         (time.time(), match_id))
+
+    def match_info(self, match_id: str) -> dict:
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            row = self._db.execute(MATCH_SELECT + " WHERE m.id = ?", (match_id,)).fetchone()
+        if not row:
+            raise ApiError(404, "no such match")
+        return dict(zip(MATCH_COLS, row))
+
+    def leaderboard(self, mode: str, limit: int) -> list[dict]:
+        ranked = mode in RANKED_MODES
+        order = "s.rating DESC" if ranked else "s.wins DESC, (s.goals_for - s.goals_against) DESC"
+        where = "s.ranked_games > 0" if ranked else "s.games > 0"
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            rows = self._db.execute(
+                "SELECT u.username, s.rating, s.games, s.wins, s.losses, s.draws, s.goals_for, "
+                f"s.goals_against FROM stats s JOIN users u ON u.id = s.user_id WHERE {where} "
+                f"ORDER BY {order} LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+        keys = ("username", "rating", "games", "wins", "losses", "draws", "goals_for",
+                "goals_against")
+        return [dict(zip(keys, r), rating=round(r[1])) for r in rows]
+
+    def player(self, username: str) -> dict:
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            u = self._db.execute("SELECT id, username, created FROM users WHERE username = ?",
+                                 (username,)).fetchone()
+            if not u:
+                raise ApiError(404, "no such player")
+            s = self._db.execute(
+                "SELECT rating, games, wins, losses, draws, goals_for, goals_against FROM stats "
+                "WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0)
+            recent = self._db.execute(
+                MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
+                "AND m.status IN ('confirmed', 'reported', 'disputed') "
+                "ORDER BY m.created DESC LIMIT 20", (u[0], u[0])).fetchall()
+        return {
+            "username": u[1], "joined": u[2], "rating": round(s[0]), "games": s[1], "wins": s[2],
+            "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
+            "recent": [dict(zip(MATCH_COLS, r)) for r in recent],
+        }
+
+
+# --------------------------------------------------------------------------
 # Matchmaking
 # --------------------------------------------------------------------------
 
@@ -186,8 +370,9 @@ class Match:
 
 
 class Matchmaker:
-    def __init__(self, relay_port: int):
+    def __init__(self, relay_port: int, records: Records | None = None):
         self._relay_port = relay_port
+        self._records = records
         self._lock = threading.Lock()
         self._tickets: dict[str, Ticket] = {}
         self._queues: dict[str, collections.deque[str]] = {m: collections.deque() for m in MODES}
@@ -225,6 +410,8 @@ class Matchmaker:
         match = Match(secrets.token_bytes(8), secrets.token_bytes(16), host.mode,
                       (host.username, guest.username))
         self.matches[match.id] = match
+        if self._records:
+            self._records.create_match(match.id.hex(), match.mode, host.user_id, guest.user_id)
         for slot, (me, them) in enumerate(((host, guest), (guest, host))):
             me.match = {
                 "match_id": match.id.hex(),
@@ -326,7 +513,13 @@ class ApiError(Exception):
         self.message = message
 
 
-def make_handler(accounts: Accounts, mm: Matchmaker):
+WEB_ROOT = pathlib.Path(__file__).resolve().parent / "web"
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+             ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
+             ".png": "image/png", ".ico": "image/x-icon"}
+
+
+def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -352,6 +545,22 @@ def make_handler(accounts: Accounts, mm: Matchmaker):
             if not isinstance(body, dict):
                 raise ApiError(400, "expected a JSON object")
             return body
+
+        def _static(self, path: str) -> bool:
+            rel = "index.html" if path in ("", "/") else path.lstrip("/")
+            target = (WEB_ROOT / rel).resolve()
+            if WEB_ROOT not in target.parents or not target.is_file():
+                return False
+            raw = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", WEB_TYPES.get(target.suffix, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+
+        def _query(self) -> dict:
+            return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
 
         def _user(self) -> tuple[int, str]:
             auth = self.headers.get("Authorization", "")
@@ -388,6 +597,32 @@ def make_handler(accounts: Accounts, mm: Matchmaker):
                     else:
                         mm.cancel(ticket, uid)
                         self._send(200, {"status": "cancelled"})
+                elif path.startswith("/api/matches/") and method == "POST" and path.endswith("/result"):
+                    uid, _ = self._user()
+                    b = self._body()
+                    records.report(path.split("/")[3], uid, b.get("host_score"), b.get("guest_score"))
+                    self._send(200, {"status": "reported"})
+                elif path.startswith("/api/matches/") and method == "POST" and path.endswith("/confirm"):
+                    uid, _ = self._user()
+                    status = records.confirm(path.split("/")[3], uid, bool(self._body().get("agree")))
+                    self._send(200, {"status": status})
+                elif path.startswith("/api/matches/") and method == "GET":
+                    self._send(200, records.match_info(path.split("/")[3]))
+                elif method == "GET" and path == "/api/leaderboard":
+                    q = self._query()
+                    mode = q.get("mode", RANKED_MODES[0])
+                    if mode not in MODES:
+                        raise ApiError(400, "unknown mode")
+                    try:
+                        limit = int(q.get("limit", "50"))
+                    except ValueError:
+                        raise ApiError(400, "limit must be a number")
+                    self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit)})
+                elif method == "GET" and path.startswith("/api/players/"):
+                    name = urllib.parse.unquote(path[len("/api/players/"):])
+                    self._send(200, records.player(name))
+                elif method == "GET" and not path.startswith("/api/") and self._static(path):
+                    pass
                 else:
                     raise ApiError(404, "not found")
             except ApiError as e:
@@ -414,10 +649,12 @@ class MatchServer:
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  relay_port: int = 47800):
         self.accounts = Accounts(db)
-        self.matchmaker = Matchmaker(relay_port)
+        self.records = Records(self.accounts)
+        self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
-        self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker))
+        self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
+                                                                     self.records))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:

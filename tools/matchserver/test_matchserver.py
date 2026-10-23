@@ -38,7 +38,8 @@ class MatchServerTest(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
+            with e:
+                return e.code, json.loads(e.read())
 
     def register(self, name, pw="correct horse"):
         status, body = self.call("POST", "/api/register", {"username": name, "password": pw})
@@ -119,6 +120,60 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual((m3["role"], m3["opponent"]), ("host", "Watcher"))
         self.assertEqual((m1["role"], m1["opponent"]), ("guest", "Hosty"))
         self.assertEqual(self.call("GET", f"/api/queue/{t2}", token=tc)[1]["status"], "waiting")
+
+    def play_match(self, mode, host_tok, guest_tok):
+        """Queues host then guest in mode; returns the match id."""
+        t1 = self.call("POST", "/api/queue", {"mode": mode, "can_host": True}, host_tok)[1]["ticket"]
+        t2 = self.call("POST", "/api/queue", {"mode": mode, "can_host": False}, guest_tok)[1]["ticket"]
+        m = self.call("GET", f"/api/queue/{t1}", token=host_tok)[1]["match"]
+        self.call("GET", f"/api/queue/{t2}", token=guest_tok)
+        self.assertEqual(m["role"], "host")
+        return m["match_id"]
+
+    def test_results_stats_and_leaderboard(self):
+        ha, gb, gc = self.register("HostA"), self.register("GuestB"), self.register("GuestC")
+
+        # Ranked: host wins 3-1, guest confirms -> Elo moves 16 each way (equal ratings).
+        mid = self.play_match("ranked_versus", ha, gb)
+        self.assertEqual(self.call("GET", f"/api/matches/{mid}")[1]["status"], "playing")
+        # Only the host reports, only the guest confirms, scores are validated.
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
+                                   {"host_score": 3, "guest_score": 1}, gb)[0], 403)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
+                                   {"host_score": -1, "guest_score": 1}, ha)[0], 400)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, gb)[0], 409)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/result",
+                                   {"host_score": 3, "guest_score": 1}, ha)[0], 200)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, ha)[0], 403)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid}/confirm", {"agree": True}, gb)[1]["status"],
+                         "confirmed")
+        board = self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"]
+        self.assertEqual([(p["username"], p["rating"]) for p in board], [("HostA", 1016), ("GuestB", 984)])
+
+        # Unranked: counts wins/goals but not rating.
+        mid2 = self.play_match("versus", ha, gc)
+        self.call("POST", f"/api/matches/{mid2}/result", {"host_score": 2, "guest_score": 4}, ha)
+        self.call("POST", f"/api/matches/{mid2}/confirm", {"agree": True}, gc)
+        host = self.call("GET", "/api/players/HostA")[1]
+        self.assertEqual((host["rating"], host["games"], host["wins"], host["losses"],
+                          host["goals_for"], host["goals_against"]), (1016, 2, 1, 1, 5, 5))
+        self.assertEqual(len(host["recent"]), 2)
+
+        # Disputed: counts for nothing.
+        mid3 = self.play_match("ranked_versus", ha, gb)
+        self.call("POST", f"/api/matches/{mid3}/result", {"host_score": 9, "guest_score": 0}, ha)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid3}/confirm", {"agree": False}, gb)[1]["status"],
+                         "disputed")
+        self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
+        self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
+
+    def test_website_served(self):
+        req = urllib.request.Request(self.base + "/")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn(b"<html", r.read().lower())
+        # No escaping the web root.
+        self.assertEqual(self.call("GET", "/..%2fmatchserver.py")[0], 404)
 
     def test_cancel_and_requeue(self):
         ta = self.register("Carol")
