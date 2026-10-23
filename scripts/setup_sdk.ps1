@@ -26,6 +26,13 @@ if (-not (Test-Path (Join-Path $SdkDir ".git"))) {
     if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
 }
 Write-Host "[sdk] pinning $Pin"
+# The pin is not reachable from any branch tip of the public repo, so a plain
+# clone doesn't contain it; fetch it explicitly by SHA (no-op once present).
+git -C $SdkDir cat-file -e "$Pin^{commit}" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    git -C $SdkDir fetch origin $Pin
+    if ($LASTEXITCODE -ne 0) { throw "git fetch $Pin failed" }
+}
 git -C $SdkDir checkout $Pin
 if ($LASTEXITCODE -ne 0) { throw "git checkout $Pin failed" }
 git -C $SdkDir submodule update --init --recursive
@@ -39,13 +46,13 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
-    git -C $SdkDir apply --check $p 2>$null
+    git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
     if ($LASTEXITCODE -eq 0) {
-        git -C $SdkDir apply $p
+        git -C $SdkDir apply --ignore-whitespace $p
         if ($LASTEXITCODE -ne 0) { throw "$pname apply failed" }
         Write-Host "[sdk] $pname applied"
     } else {
-        git -C $SdkDir apply --check --reverse $p 2>$null
+        git -C $SdkDir apply --ignore-whitespace --check --reverse $p 2>$null
         if ($LASTEXITCODE -eq 0) {
             Write-Host "[sdk] $pname already applied - OK"
         } else {
