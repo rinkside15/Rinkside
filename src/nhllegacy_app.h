@@ -142,6 +142,12 @@ extern "C" int __llvm_profile_write_file(void);
 // AMD / non-hybrid CPUs. Confined to its own TU so <windows.h> stays out of here.
 void rex_pin_pcores_if_hybrid();
 
+#ifdef NHL_HAVE_VULKAN_BACKEND
+// Lockstep netplay (src/netplay.cpp). Env-gated (NHL_NETPLAY); no-op when unset.
+// Forward-declared so <winsock2.h> stays out of here.
+namespace nhl::netplay { void Init(); }
+#endif
+
 class NhllegacyApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -156,6 +162,11 @@ class NhllegacyApp : public rex::ReXApp {
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
+
+#ifdef NHL_HAVE_VULKAN_BACKEND
+    // Open the netplay socket before the guest starts polling input.
+    nhl::netplay::Init();
+#endif
 
     // Substitute our renderer for the SDK's default D3D12 backend. The base
     // SetupPresentation() set config.graphics to a stock D3D12GraphicsSystem

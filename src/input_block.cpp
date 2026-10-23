@@ -23,6 +23,7 @@
 #include <rex/system/kernel_state.h>  // REX_KERNEL_STATE
 
 #include "renderer/core/nhl_input_gate.h"
+#include "src/netplay.h"
 
 namespace {
 
@@ -41,6 +42,17 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   uint32_t actual_user_index = user_index;
   if ((actual_user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser)) {
     actual_user_index = 0;
+  }
+
+  // Netplay: pads 0/1 come from the lockstep stream on both machines. Checked
+  // before the overlay block - a local overlay must not change what the guest
+  // sees, or the two simulations diverge.
+  if (input_state) {
+    uint32_t result = 0;
+    rex::input::X_INPUT_STATE* dst = input_state;
+    if (nhl::netplay::GetState(actual_user_index, dst, &result)) {
+      return result;
+    }
   }
 
   // Overlay open -> connected controller, neutral state (zero == no buttons,

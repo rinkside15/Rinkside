@@ -105,6 +105,12 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
     target_sources(nhllegacy PRIVATE src/input_block.cpp)
+    # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
+    # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
+    target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
+    # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
+    target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
+    target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
 endif()
 
