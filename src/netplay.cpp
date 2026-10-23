@@ -29,11 +29,15 @@
 #include <xxhash.h>
 
 #include <rex/chrono/clock.h>
+#include <rex/graphics/graphics_system.h>
+#include <rex/ui/presenter.h>
 #include <rex/input/input_system.h>
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
+
+#include "tools/replay/src/image_dump.h"
 
 namespace nhl::netplay {
 namespace {
@@ -451,6 +455,34 @@ void DoHashCheck(uint32_t frame) {
 
 Pad SampleController();
 
+// NHL_NETPLAY_SHOT_EVERY=<n>: every n frames, write the game's presented image
+// (not the desktop) to netplay_shot_<frame>_<side>.png, so the two peers'
+// pictures can be compared at the same lockstep frame.
+void MaybeCaptureFrame(uint32_t frame) {
+  static const uint32_t every = EnvU32("NHL_NETPLAY_SHOT_EVERY", 0);
+  if (!every || frame % every) return;
+  auto* gs = static_cast<rex::graphics::GraphicsSystem*>(
+      REX_KERNEL_STATE()->emulator()->graphics_system());
+  auto* presenter = gs ? gs->presenter() : nullptr;
+  rex::ui::RawImage img;
+  if (!presenter || !presenter->CaptureGuestOutput(img) || !img.width || !img.height) return;
+  std::vector<uint8_t> rgba(size_t(img.width) * img.height * 4);
+  for (uint32_t y = 0; y < img.height; ++y) {
+    for (uint32_t x = 0; x < img.width; ++x) {
+      const uint8_t* src = img.data.data() + size_t(y) * img.stride + x * 4;
+      uint8_t* dst = rgba.data() + (size_t(y) * img.width + x) * 4;
+      dst[0] = src[0];
+      dst[1] = src[1];
+      dst[2] = src[2];
+      dst[3] = 255;
+    }
+  }
+  char name[96];
+  std::snprintf(name, sizeof(name), "netplay_shot_%06u_%s.png", frame,
+                g.role == Role::kHost ? "host" : "guest");
+  nhl::replay::WritePng(name, img.width, img.height, rgba.data());
+}
+
 // Input recording / replay, so a play session can be re-run on both peers
 // without a person at the controller:
 //   NHL_NETPLAY_RECORD=<file>     append "frame buttons lt rt lx ly rx ry" per frame
@@ -747,6 +779,7 @@ void OnFrame() {
     }
   }
   if (g.hash_every && f && f % g.hash_every == 0) DoHashCheck(f);
+  MaybeCaptureFrame(f);
   g.frame_start_host_tick.store(rex::chrono::Clock::QueryHostTickCount(),
                                 std::memory_order_relaxed);
   g.frame.store(next, std::memory_order_release);

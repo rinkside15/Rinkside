@@ -13,6 +13,7 @@
 #   -Record <file>      host records its controller input per frame to <file>
 #   -Replay <file>      host feeds a recording instead of the controller
 #   -PollLog            log every guest pad poll (netplay_polls_<side>.txt)
+#   -ShotEvery <n>      save the game's own frame every n frames (netplay_shot_*.png)
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
@@ -25,7 +26,8 @@ param(
     [int]$Fps = 30,
     [string]$Record = "",
     [string]$Replay = "",
-    [switch]$PollLog
+    [switch]$PollLog,
+    [int]$ShotEvery = 0
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -53,6 +55,7 @@ foreach ($side in @("host", "guest")) {
         if ($Record) { $env:NHL_NETPLAY_RECORD = [IO.Path]::GetFullPath($Record) }
     }
     if ($PollLog) { $env:NHL_NETPLAY_POLL_LOG = "1" }
+    $env:NHL_NETPLAY_SHOT_EVERY = "$ShotEvery"
     if ($Raw) { $env:NHL_NETPLAY_RAW = $Raw } else { Remove-Item Env:NHL_NETPLAY_RAW -ErrorAction SilentlyContinue }
     if ($Dump) { $env:NHL_NETPLAY_DUMP = "1" } else { Remove-Item Env:NHL_NETPLAY_DUMP -ErrorAction SilentlyContinue }
     Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
