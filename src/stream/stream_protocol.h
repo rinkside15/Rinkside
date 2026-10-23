@@ -13,6 +13,8 @@
 //   client -> host  kInput    {u32 seq, StreamPad}             latest pad, ~60 Hz
 //   either          kPing     {u64 t}  /  kPong {u64 t}        round-trip time
 //   either          kBye      {}
+//   host -> client  kAudio    {u32 seq, s16 pcm[256 * 2]}      48 kHz stereo, one
+//                             guest audio frame (5.33 ms) per datagram
 //
 // The video stream is a plain byte stream (no per-frame framing): the client
 // feeds chunks to its decoder strictly in seq order. A chunk that can't be
@@ -39,7 +41,11 @@ enum Type : uint8_t {
   kPing = 6,
   kPong = 7,
   kBye = 8,
+  kAudio = 9,
 };
+
+constexpr uint32_t kAudioRate = 48000;
+constexpr uint32_t kAudioFrameSamples = 256;  // per channel, per guest audio frame
 
 #pragma pack(push, 1)
 struct Header {

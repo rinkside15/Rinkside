@@ -25,7 +25,9 @@
 #include <thread>
 #include <vector>
 
+#include <rex/audio/conversion.h>
 #include <rex/graphics/graphics_system.h>
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
@@ -453,6 +455,27 @@ void OnFrame() {
   h.frame_cv.notify_one();
 }
 
+// Game audio for the guest: each 256-sample frame the guest hands to the
+// audio driver (6 channels, sequential big-endian float), downmixed to
+// interleaved stereo s16 and sent unreliably (a lost frame is a 5 ms glitch).
+void OnAudioFrame(const uint8_t* base, uint32_t samples_ptr) {
+  if (!h.active || !h.streaming || !samples_ptr) return;
+  sockaddr_in to;
+  if (!GuestAddr(&to)) return;
+  float stereo[kAudioFrameSamples * 2];
+  rex::audio::conversion::sequential_6_BE_to_interleaved_2_LE(
+      stereo, reinterpret_cast<const float*>(base + samples_ptr), kAudioFrameSamples);
+  uint8_t payload[4 + kAudioFrameSamples * 2 * 2];
+  static std::atomic<uint32_t> seq{0};
+  uint32_t s = seq++;
+  std::memcpy(payload, &s, 4);
+  int16_t* pcm = reinterpret_cast<int16_t*>(payload + 4);
+  for (uint32_t i = 0; i < kAudioFrameSamples * 2; ++i) {
+    pcm[i] = int16_t(std::clamp(stereo[i], -1.0f, 1.0f) * 32767.0f);
+  }
+  SendTo(to, kAudio, payload, sizeof(payload));
+}
+
 bool IsRemoteUser(uint32_t user_index) {
   if (!h.active || user_index != 1) return false;
   std::lock_guard<std::mutex> lock(h.mu);
@@ -482,3 +505,13 @@ bool GetRemoteState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_
 }
 
 }  // namespace nhl::stream
+
+namespace rex::kernel::xboxkrnl {
+u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samples_ptr);
+}
+
+// Tap the guest's mixed audio for the stream, then submit as usual.
+REX_HOOK_RAW(__imp__XAudioSubmitRenderDriverFrame) {
+  nhl::stream::OnAudioFrame(base, ctx.r4.u32);
+  rex::ppc::HostToGuestFunction<&rex::kernel::xboxkrnl::XAudioSubmitRenderDriverFrame_entry>(ctx, base);
+}

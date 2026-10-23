@@ -28,4 +28,7 @@ void OnFrame();
 bool GetRemoteState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* result);
 bool IsRemoteUser(uint32_t user_index);
 
+// Guest audio frame (r4 of XAudioSubmitRenderDriverFrame) for the stream.
+void OnAudioFrame(const uint8_t* base, uint32_t samples_ptr);
+
 }  // namespace nhl::stream

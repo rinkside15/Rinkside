@@ -68,6 +68,8 @@ bool g_frame_new = false;
 
 std::atomic<double> g_rtt_ms{0};
 std::atomic<uint64_t> g_frames_decoded{0};
+std::atomic<uint64_t> g_audio_frames{0};
+SDL_AudioStream* g_audio = nullptr;  // s16 stereo 48 kHz, fed from the network thread
 std::atomic<uint64_t> g_bytes{0};
 
 void Send(uint8_t type, const void* payload, size_t len) {
@@ -297,6 +299,18 @@ void NetThread(Decoder* dec) {
           uint32_t seq;
           std::memcpy(&seq, p, 4);
           re.OnChunk(seq, p + 4, size_t(n - 4));
+        } else if (hd.type == kAudio && g_audio && n == int(4 + kAudioFrameSamples * 4)) {
+          static uint32_t last_audio = 0;
+          uint32_t seq;
+          std::memcpy(&seq, p, 4);
+          if (seq < last_audio && last_audio - seq < 1000) continue;  // late duplicate
+          last_audio = seq;
+          // Keep latency bounded: if we fell behind (> ~120 ms queued), drop it.
+          if (SDL_GetAudioStreamQueued(g_audio) > int(kAudioRate * 4 * 120 / 1000)) {
+            SDL_ClearAudioStream(g_audio);
+          }
+          SDL_PutAudioStreamData(g_audio, p + 4, n - 4);
+          ++g_audio_frames;
         } else if (hd.type == kPong && n >= 8) {
           uint64_t t0;
           std::memcpy(&t0, p, 8);
@@ -416,7 +430,7 @@ int main(int argc, char** argv) {
   u_long nb = 1;
   ioctlsocket(g_sock, FIONBIO, &nb);
 
-  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
     std::string err = std::string("SDL_Init failed: ") + SDL_GetError();
     if (const char* d = std::getenv("NHLSTREAM_STATS")) {
       if (FILE* f = std::fopen((std::string(d) + "/stats.txt").c_str(), "a")) {
@@ -430,6 +444,9 @@ int main(int argc, char** argv) {
   SDL_Window* win = SDL_CreateWindow("NHL Legacy - connecting...", 1280, 720, SDL_WINDOW_RESIZABLE);
   SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
   SDL_SetRenderVSync(ren, 1);
+  SDL_AudioSpec spec{SDL_AUDIO_S16, 2, int(kAudioRate)};
+  g_audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+  if (g_audio) SDL_ResumeAudioStreamDevice(g_audio);
   SDL_Texture* tex = nullptr;
   uint32_t tex_w = 0, tex_h = 0;
   SDL_Gamepad* gp = nullptr;
@@ -492,8 +509,9 @@ int main(int argc, char** argv) {
       last_stats = now;
       std::string dir = stats_dir;
       if (FILE* f = std::fopen((dir + "/stats.txt").c_str(), "a")) {
-        std::fprintf(f, "frames=%llu rtt_ms=%.1f size=%ux%u bytes=%llu\n",
-                     (unsigned long long)g_frames_decoded.load(), g_rtt_ms.load(), g_width.load(),
+        std::fprintf(f, "frames=%llu audio_frames=%llu rtt_ms=%.1f size=%ux%u bytes=%llu\n",
+                     (unsigned long long)g_frames_decoded.load(),
+                     (unsigned long long)g_audio_frames.load(), g_rtt_ms.load(), g_width.load(),
                      g_height.load(), (unsigned long long)g_bytes.load());
         std::fclose(f);
       }
