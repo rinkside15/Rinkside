@@ -11,7 +11,8 @@ param(
     [int]$Kbps = 6000,
     [string]$Encoder = "",
     [switch]$Stats,
-    [switch]$NoClient
+    [switch]$NoClient,
+    [string[]]$ExtraArgs = @()  # passed to the game, e.g. --video_mode_refresh_rate 120
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -26,12 +27,12 @@ $env:NHL_STREAM_PORT = "$Port"
 $env:NHL_STREAM_KBPS = "$Kbps"
 if ($Encoder) { $env:NHL_STREAM_ENCODER = $Encoder } else { Remove-Item Env:NHL_STREAM_ENCODER -ErrorAction SilentlyContinue }
 $hostDir = Join-Path $root "host"
-Start-Process -FilePath (Join-Path $build "nhllegacy.exe") -WorkingDirectory $hostDir -ArgumentList @(
+Start-Process -FilePath (Join-Path $build "nhllegacy.exe") -WorkingDirectory $hostDir -ArgumentList (@(
     "--game_data_root", "`"$GameRoot`"",
     "--user_data_root", "`"$(Join-Path $hostDir 'user')`"",
     "--cache_root", "`"$(Join-Path $hostDir 'cache')`"",
     "--log_file", "`"$(Join-Path $hostDir 'nhllegacy_host.log')`""
-)
+) + $ExtraArgs)
 Remove-Item Env:NHL_STREAM -ErrorAction SilentlyContinue
 Write-Host "[stream-local] host started"
 

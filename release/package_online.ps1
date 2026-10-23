@@ -21,8 +21,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
-function R($p) { if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repo $p } }
-$opt = R $OptBuild; $dev = R $DevBuild; $sdk = R $SdkInstall; $out = R $OutDir
+function Resolve-RepoPath($p) { if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repo $p } }
+$opt = Resolve-RepoPath $OptBuild; $dev = Resolve-RepoPath $DevBuild; $sdk = Resolve-RepoPath $SdkInstall; $out = Resolve-RepoPath $OutDir
 
 $name = "NHL-Legacy-Online-$Version"
 $stage = Join-Path $out $name
@@ -39,7 +39,8 @@ function Need($path) {
 Copy-Item (Need "$dev\NHL Legacy Online.exe") $stage
 Copy-Item (Need "$dev\SDL3.dll") $stage
 Copy-Item (Need "$dev\nhlstream.exe") $stage
-Copy-Item (Need "$dev\tools\packager\nhl-legacy-builder.exe") $stage
+# Release flavor (links rexruntime.dll); the dev tree's links rexruntimerd.dll.
+Copy-Item (Need "$opt\tools\packager\nhl-legacy-builder.exe") $stage
 # The builder and stream client need these beside them (DEV-README "Gotchas").
 Copy-Item (Need "$sdk\bin\rexruntime.dll") $stage
 Copy-Item (Need "$sdk\bin\amd_fidelityfx_vk.dll") $stage
