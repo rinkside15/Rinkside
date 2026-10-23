@@ -1037,3 +1037,17 @@ extern "C" REX_FUNC(sub_831E74F8) {
                 reinterpret_cast<const char*>(base + sp + 80), ctx.r3.u32);
   ctx.r3.u64 = 1;
 }
+
+// --- Tuner set check -----------------------------------------------------------
+// Before a match the game checks its gameplay tuner set against the server's
+// (OSDK custom data) and, when it is not current, demands a download. The
+// listener's "not current" (sub_82BCB3C0) and "success" (sub_82BCB360) events
+// take the same arguments; every recomp player runs the shipped tuner set, so
+// online the check always succeeds.
+REX_EXTERN(__imp__sub_82BCB360);
+REX_EXTERN(__imp__sub_82BCB3C0);
+extern "C" REX_FUNC(sub_82BCB3C0) {
+  if (!Cfg().enabled) return __imp__sub_82BCB3C0(ctx, base);
+  if (Cfg().trace) REXLOG_INFO("[online] tuner set check: not current -> treated as current");
+  __imp__sub_82BCB360(ctx, base);
+}

@@ -1,8 +1,10 @@
 # Same-PC native-online test: launches one or two copies of the dev build in the
 # game's own EA online mode (NHL_ONLINE, src/online/online.h). Copy N gets
-# address 127.0.0.N, profile name Player<N>, and its own user-data + cache dirs,
+# address 127.0.0.(N+1), profile name Player<N>, and its own user-data + cache dirs,
 # so both can bind the game's fixed ports and log in as different users. The
 # Blaze server (tools/blazeserver) must be running on -Server.
+# (127.0.0.1 is left out: DirtySock puts 127.0.0.1 on the wire for the remote
+# peer, and online.cpp only redirects it on copies that are not 127.0.0.1.)
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\online_local.ps1 -GameRoot "C:\...\NHL Legacy\game"
@@ -30,7 +32,7 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_VK_BACKEND = "1"
     $env:NHL_ONLINE = "1"
     $env:NHL_ONLINE_SERVER = $Server
-    $env:NHL_ONLINE_IP = "127.0.0.$i"
+    $env:NHL_ONLINE_IP = "127.0.0.$($i + 1)"
     $env:NHL_ONLINE_TRACE = "$Trace"
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1) { "1" } else { "0" }
@@ -40,6 +42,6 @@ for ($i = 1; $i -le $Count; $i++) {
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir "nhllegacy_p$i.log")`""
     )
-    Write-Host "[online-local] started Player$i at 127.0.0.$i (cwd $dir)"
+    Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"
 }
 Write-Host "Logs land in $runRoot\p<N>\nhllegacy_p<N>.log"
