@@ -64,6 +64,22 @@ uint32_t ParseIp(const char* s) {
   return (s && *s && inet_pton(AF_INET, s, &a) == 1) ? a.s_addr : 0;
 }
 
+// An IPv4 literal or a host name (the launcher passes its server's).
+uint32_t ResolveHost(const char* s) {
+  if (const uint32_t ip = ParseIp(s)) return ip;
+  if (!s || !*s) return 0;
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  addrinfo hints{}, *res = nullptr;
+  hints.ai_family = AF_INET;
+  uint32_t ip = 0;
+  if (getaddrinfo(s, nullptr, &hints, &res) == 0 && res) {
+    ip = reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(res);
+  }
+  return ip;
+}
+
 // First non-loopback IPv4 of this host (what a LAN peer would reach us at).
 uint32_t PrimaryLanIp() {
   WSADATA wsa;
@@ -101,7 +117,7 @@ const Config& Cfg() {
     if (!on || !*on || std::strcmp(on, "0") == 0) return c;
     c.enabled = true;
     if (const char* t = std::getenv("NHL_ONLINE_TRACE")) c.trace = std::atoi(t);
-    c.server = ParseIp(std::getenv("NHL_ONLINE_SERVER"));
+    c.server = ResolveHost(std::getenv("NHL_ONLINE_SERVER"));
     if (!c.server) c.server = htonl(INADDR_LOOPBACK);
     c.local = ParseIp(std::getenv("NHL_ONLINE_IP"));
     c.pinned = c.local != 0;
@@ -359,8 +375,13 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
     if (IsOurXnAddr(xna)) {
       ip = Cfg().local;
     } else {
-      std::memcpy(&ip, xna + 4, 4);  // inaOnline
-      if (!ip) std::memcpy(&ip, xna, 4);
+      // ina (LAN) for a peer on our subnet, else inaOnline, which the server
+      // sets to the public address it sees (tools/blazeserver, UserSessions).
+      uint32_t ina, online;
+      std::memcpy(&ina, xna, 4);
+      std::memcpy(&online, xna + 4, 4);
+      const bool same_subnet = std::memcmp(&ina, &Cfg().local, 3) == 0;
+      ip = (same_subnet || !online) ? ina : online;
       if (ip) g_last_peer.store(ip);
     }
   }

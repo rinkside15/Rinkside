@@ -3,11 +3,11 @@
 // just far enough for the title's netcode to run peer to peer.
 //
 //   NHL_ONLINE=1                  enable (everything below is inert otherwise)
-//   NHL_ONLINE_SERVER=<ipv4>      Blaze server; every *.ea.com lookup resolves
+//   NHL_ONLINE_SERVER=<host>      Blaze server (IPv4 or name); every *.ea.com lookup resolves
 //                                 here (default 127.0.0.1)
 //   NHL_ONLINE_IP=<ipv4>          this console's address as peers see it. Sockets
 //                                 bound to INADDR_ANY bind to it instead, so two
-//                                 copies on one PC can use 127.0.0.1 / 127.0.0.2
+//                                 copies on one PC can use 127.0.0.2 / 127.0.0.3
 //                                 with the game's fixed ports. Unset: the primary
 //                                 LAN address, sockets bind as the game asks.
 //   NHL_ONLINE_TRACE=1            log every network / Live import call
