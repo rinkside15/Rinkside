@@ -778,7 +778,12 @@ void OnFrame() {
       warned = true;
     }
   }
-  if (g.hash_every && f && f % g.hash_every == 0) DoHashCheck(f);
+  // NHL_NETPLAY_HASH_FROM / _TO limit checks (and their dumps) to a frame window.
+  static const uint32_t hash_from = EnvU32("NHL_NETPLAY_HASH_FROM", 0);
+  static const uint32_t hash_to = EnvU32("NHL_NETPLAY_HASH_TO", UINT32_MAX);
+  if (g.hash_every && f && f % g.hash_every == 0 && f >= hash_from && f <= hash_to) {
+    DoHashCheck(f);
+  }
   MaybeCaptureFrame(f);
   g.frame_start_host_tick.store(rex::chrono::Clock::QueryHostTickCount(),
                                 std::memory_order_relaxed);
