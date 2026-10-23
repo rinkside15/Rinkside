@@ -101,5 +101,5 @@ sleep 3
 systemctl --no-pager --lines=0 status nhl-match nhl-blaze || true
 ip="$(curl -s https://checkip.amazonaws.com || true)"
 echo
-echo "Done. Launcher server address: http://${ip:-<this VM's public IP>}:8470"
+echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"

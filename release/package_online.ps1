@@ -78,7 +78,7 @@ exe          = "nhllegacy.exe"
 exe_sha256   = "$exeHash"
 "@ | Set-Content -Encoding ascii (Join-Path $payload "manifest.toml")
 
-if ($Server) { Set-Content -Encoding ascii -NoNewline (Join-Path $stage "server.txt") $Server }
+if ($Server) { [IO.File]::WriteAllText((Join-Path $stage "server.txt"), $Server) }
 
 # --- Docs ------------------------------------------------------------------------
 Copy-Item (Need (Join-Path $PSScriptRoot "README.online.txt")) (Join-Path $stage "README.txt")
