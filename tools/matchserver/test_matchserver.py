@@ -106,6 +106,20 @@ class MatchServerTest(unittest.TestCase):
             a.close()
             b.close()
 
+    def test_host_assignment(self):
+        ta, tb, tc = self.register("Hosty"), self.register("Watcher"), self.register("Watcher2")
+        # Two players who can't host are never paired.
+        t1 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": False}, tb)[1]["ticket"]
+        t2 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": False}, tc)[1]["ticket"]
+        self.assertEqual(self.call("GET", f"/api/queue/{t1}", token=tb)[1]["status"], "waiting")
+        # A host-capable player matches the first waiting guest and hosts.
+        t3 = self.call("POST", "/api/queue", {"mode": "versus", "can_host": True}, ta)[1]["ticket"]
+        m3 = self.call("GET", f"/api/queue/{t3}", token=ta)[1]["match"]
+        m1 = self.call("GET", f"/api/queue/{t1}", token=tb)[1]["match"]
+        self.assertEqual((m3["role"], m3["opponent"]), ("host", "Watcher"))
+        self.assertEqual((m1["role"], m1["opponent"]), ("guest", "Hosty"))
+        self.assertEqual(self.call("GET", f"/api/queue/{t2}", token=tc)[1]["status"], "waiting")
+
     def test_cancel_and_requeue(self):
         ta = self.register("Carol")
         t1 = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]

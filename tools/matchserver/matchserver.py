@@ -11,12 +11,17 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/login         {"username", "password"}  -> {"token", "username"}
     GET    /api/me                                       -> {"username", "user_id"}
     GET    /api/modes                                    -> {"modes": [...]}
-    POST   /api/queue         {"mode"}                   -> {"ticket"}
+    POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
     GET    /api/queue/<ticket>                           -> {"status": "waiting"}
                                                           | {"status": "matched", "match": {...}}
     DELETE /api/queue/<ticket>                           -> {"status": "cancelled"}
 
     Authenticated calls send "Authorization: Bearer <token>".
+
+Matches are played by host streaming: one player runs the game (slot 0, needs
+it installed: "can_host": true), the other watches the stream and sends input
+(slot 1). Two players are only paired if at least one of them can host; that
+one hosts (the earlier-queued one if both can).
 
 Data plane (UDP relay). Both players send to the relay; neither needs an open
 port. Every datagram is
@@ -166,6 +171,7 @@ class Ticket:
     username: str
     mode: str
     last_poll: float
+    can_host: bool = True
     match: dict | None = None
 
 
@@ -187,7 +193,7 @@ class Matchmaker:
         self._queues: dict[str, collections.deque[str]] = {m: collections.deque() for m in MODES}
         self.matches: dict[bytes, Match] = {}
 
-    def enqueue(self, user_id: int, username: str, mode: str) -> str:
+    def enqueue(self, user_id: int, username: str, mode: str, can_host: bool = True) -> str:
         if mode not in MODES:
             raise ApiError(400, f"unknown mode; one of {', '.join(MODES)}")
         with self._lock:
@@ -196,15 +202,23 @@ class Matchmaker:
             for t in list(self._tickets.values()):
                 if t.user_id == user_id and t.match is None:
                     self._remove_locked(t.id)
-            ticket = Ticket(secrets.token_urlsafe(16), user_id, username, mode, time.time())
+            ticket = Ticket(secrets.token_urlsafe(16), user_id, username, mode, time.time(),
+                            bool(can_host))
             self._tickets[ticket.id] = ticket
             queue = self._queues[mode]
-            opponent = next((tid for tid in queue if self._tickets[tid].user_id != user_id), None)
+            opponent = next((tid for tid in queue
+                             if self._tickets[tid].user_id != user_id
+                             and (can_host or self._tickets[tid].can_host)), None)
             if opponent is None:
                 queue.append(ticket.id)
             else:
                 queue.remove(opponent)
-                self._pair_locked(self._tickets[opponent], ticket)
+                other = self._tickets[opponent]
+                # The earlier-queued player hosts if they can; otherwise we do.
+                if other.can_host:
+                    self._pair_locked(other, ticket)
+                else:
+                    self._pair_locked(ticket, other)
             return ticket.id
 
     def _pair_locked(self, host: Ticket, guest: Ticket) -> None:
@@ -363,7 +377,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker):
                     self._send(200, {"modes": list(MODES), "queued": mm.queue_sizes()})
                 elif method == "POST" and path == "/api/queue":
                     uid, name = self._user()
-                    self._send(200, {"ticket": mm.enqueue(uid, name, self._body().get("mode"))})
+                    b = self._body()
+                    self._send(200, {"ticket": mm.enqueue(uid, name, b.get("mode"),
+                                                          b.get("can_host", True))})
                 elif path.startswith("/api/queue/") and method in ("GET", "DELETE"):
                     uid, _ = self._user()
                     ticket = path[len("/api/queue/"):]

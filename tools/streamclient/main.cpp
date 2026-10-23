@@ -3,6 +3,8 @@
 // PC's controller back as player 2. Needs no game files.
 //
 //   nhlstream.exe --host <ip> [--port 47710] [--name <name>] [--ffmpeg <path>]
+//   nhlstream.exe --relay <host:port> --match <hex> --key <hex> [--name <name>]
+//     (relayed match from the match server; we are slot 1, the host slot 0)
 //
 // Video: chunks arrive with a sequence number; they're fed to an ffmpeg decoder
 // strictly in order. Gaps are NACKed; a gap that isn't filled in time makes us
@@ -34,6 +36,7 @@
 #include <thread>
 #include <vector>
 
+#include "src/stream/relay.h"
 #include "src/stream/stream_protocol.h"
 #include "src/stream/subprocess.h"
 
@@ -44,6 +47,7 @@ namespace {
 
 struct Options {
   std::string host;
+  std::string relay, match, key;
   uint16_t port = kDefaultPort;
   std::string name = "guest";
   std::wstring ffmpeg;
@@ -51,6 +55,7 @@ struct Options {
 
 SOCKET g_sock = INVALID_SOCKET;
 sockaddr_in g_host{};
+RelayLink g_relay;  // enabled for relayed matches
 std::atomic<bool> g_quit{false};
 
 // Stream geometry from kWelcome.
@@ -70,6 +75,13 @@ void Send(uint8_t type, const void* payload, size_t len) {
   Header hd{kMagic, kVersion, type};
   std::memcpy(buf, &hd, sizeof(hd));
   if (len) std::memcpy(buf + sizeof(hd), payload, len);
+  if (g_relay.enabled()) {
+    thread_local std::vector<uint8_t> wrapped;
+    g_relay.Wrap(buf, sizeof(hd) + len, &wrapped);
+    sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), int(wrapped.size()), 0,
+           reinterpret_cast<const sockaddr*>(&g_relay.relay()), sizeof(sockaddr_in));
+    return;
+  }
   sendto(g_sock, reinterpret_cast<const char*>(buf), int(sizeof(hd) + len), 0,
          reinterpret_cast<const sockaddr*>(&g_host), sizeof(g_host));
 }
@@ -263,12 +275,15 @@ void NetThread(Decoder* dec) {
         int len = recvfrom(g_sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
                            reinterpret_cast<sockaddr*>(&from), &fl);
         if (len == SOCKET_ERROR) break;
-        if (len < int(sizeof(Header))) continue;
+        const uint8_t* dg = buf;
+        size_t dg_len = size_t(len);
+        if (g_relay.enabled() && !g_relay.Unwrap(buf, size_t(len), &dg, &dg_len)) continue;
+        if (dg_len < sizeof(Header)) continue;
         Header hd;
-        std::memcpy(&hd, buf, sizeof(hd));
+        std::memcpy(&hd, dg, sizeof(hd));
         if (hd.magic != kMagic || hd.version != kVersion) continue;
-        const uint8_t* p = buf + sizeof(hd);
-        int n = len - int(sizeof(hd));
+        const uint8_t* p = dg + sizeof(hd);
+        int n = int(dg_len) - int(sizeof(hd));
         g_bytes += len;
         if (hd.type == kWelcome && n >= int(sizeof(Welcome))) {
           Welcome w;
@@ -353,6 +368,9 @@ bool ParseArgs(int argc, char** argv, Options* o) {
     std::string a = argv[i];
     auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--host") o->host = next();
+    else if (a == "--relay") o->relay = next();
+    else if (a == "--match") o->match = next();
+    else if (a == "--key") o->key = next();
     else if (a == "--port") o->port = uint16_t(std::stoi(next()));
     else if (a == "--name") o->name = next();
     else if (a == "--ffmpeg") { std::string f = next(); o->ffmpeg.assign(f.begin(), f.end()); }
@@ -362,7 +380,7 @@ bool ParseArgs(int argc, char** argv, Options* o) {
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     o->ffmpeg = (std::filesystem::path(exe).parent_path() / L"ffmpeg.exe").wstring();
   }
-  return !o->host.empty();
+  return !o->host.empty() || (!o->relay.empty() && !o->match.empty() && !o->key.empty());
 }
 
 }  // namespace
@@ -371,23 +389,27 @@ int main(int argc, char** argv) {
   Options opt;
   if (!ParseArgs(argc, argv, &opt)) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NHL Legacy stream client",
-                             "Usage: nhlstream --host <ip> [--port 47710] [--name <name>]",
+                             "Usage: nhlstream --host <ip> [--port 47710] [--name <name>]\n"
+                             "   or: nhlstream --relay <host:port> --match <hex> --key <hex>",
                              nullptr);
     return 1;
   }
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
-  addrinfo hints{}, *res = nullptr;
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_DGRAM;
-  if (getaddrinfo(opt.host.c_str(), nullptr, &hints, &res) != 0 || !res) {
+  if (!opt.relay.empty()) {
+    sockaddr_in relay{};
+    if (!ResolveHostPort(opt.relay, 47800, &relay) ||
+        !g_relay.Configure(relay, opt.match, opt.key, /*slot=*/1)) {
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NHL Legacy stream client",
+                               ("Bad relay settings for " + opt.relay).c_str(), nullptr);
+      return 1;
+    }
+    opt.host = opt.relay;  // for the title bar
+  } else if (!ResolveHostPort(opt.host, opt.port, &g_host)) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "NHL Legacy stream client",
                              ("Cannot resolve host " + opt.host).c_str(), nullptr);
     return 1;
   }
-  g_host = *reinterpret_cast<sockaddr_in*>(res->ai_addr);
-  g_host.sin_port = htons(opt.port);
-  freeaddrinfo(res);
   g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   int rcvbuf = 8 << 20;
   setsockopt(g_sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf), sizeof(rcvbuf));

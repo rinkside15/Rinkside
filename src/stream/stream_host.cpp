@@ -31,6 +31,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/ui/presenter.h>
 
+#include "src/stream/relay.h"
 #include "src/stream/stream_protocol.h"
 #include "src/stream/subprocess.h"
 
@@ -49,6 +50,7 @@ struct Chunk {
 struct Host {
   bool active = false;
   SOCKET sock = INVALID_SOCKET;
+  RelayLink relay;  // enabled when the match runs through the match-server relay
   std::wstring ffmpeg;
   std::string forced_encoder;
   uint32_t kbps = 6000;
@@ -88,13 +90,26 @@ uint32_t EnvU32(const char* name, uint32_t def) {
   return (v && *v) ? static_cast<uint32_t>(std::strtoul(v, nullptr, 10)) : def;
 }
 
+// Every outgoing datagram goes through here: direct to the guest, or wrapped
+// for the relay (which then is the only address we ever talk to).
+void SendDatagram(const sockaddr_in& to, const uint8_t* data, size_t len) {
+  if (h.relay.enabled()) {
+    thread_local std::vector<uint8_t> wrapped;
+    h.relay.Wrap(data, len, &wrapped);
+    sendto(h.sock, reinterpret_cast<const char*>(wrapped.data()), int(wrapped.size()), 0,
+           reinterpret_cast<const sockaddr*>(&h.relay.relay()), sizeof(sockaddr_in));
+    return;
+  }
+  sendto(h.sock, reinterpret_cast<const char*>(data), int(len), 0,
+         reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
+
 void SendTo(const sockaddr_in& to, uint8_t type, const void* payload, size_t len) {
   uint8_t buf[sizeof(Header) + 1400];
   Header hd{kMagic, kVersion, type};
   std::memcpy(buf, &hd, sizeof(hd));
   if (len) std::memcpy(buf + sizeof(hd), payload, len);
-  sendto(h.sock, reinterpret_cast<const char*>(buf), int(sizeof(hd) + len), 0,
-         reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+  SendDatagram(to, buf, sizeof(hd) + len);
 }
 
 bool GuestAddr(sockaddr_in* out) {
@@ -155,10 +170,7 @@ void SendChunk(const uint8_t* data, size_t size) {
   std::memcpy(c.data + sizeof(hd), &c.seq, 4);
   std::memcpy(c.data + sizeof(hd) + 4, data, size);
   c.size = static_cast<uint16_t>(sizeof(hd) + 4 + size);
-  if (have) {
-    sendto(h.sock, reinterpret_cast<const char*>(c.data), c.size, 0,
-           reinterpret_cast<const sockaddr*>(&to), sizeof(to));
-  }
+  if (have) SendDatagram(to, c.data, c.size);
 }
 
 void ReaderThread() {
@@ -271,8 +283,7 @@ void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from) {
         std::memcpy(&seq, p + 2 + i * 4, 4);
         const Chunk& c = h.chunks[seq % kResendWindow];
         if (c.seq != seq) continue;  // evicted; the client will resync at a keyframe
-        sendto(h.sock, reinterpret_cast<const char*>(c.data), c.size, 0,
-               reinterpret_cast<const sockaddr*>(&from), sizeof(from));
+        SendDatagram(from, c.data, c.size);
       }
       break;
     }
@@ -319,7 +330,14 @@ void NetThread() {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
       continue;
     }
-    HandlePacket(buf, len, from);
+    if (h.relay.enabled()) {
+      const uint8_t* inner;
+      size_t inner_len;
+      if (!h.relay.Unwrap(buf, size_t(len), &inner, &inner_len) || !inner_len) continue;
+      HandlePacket(inner, int(inner_len), h.relay.relay());
+    } else {
+      HandlePacket(buf, len, from);
+    }
     // Drop a guest that went silent (client sends input at ~60 Hz).
     std::lock_guard<std::mutex> lock(h.mu);
     if (h.has_guest && std::chrono::steady_clock::now() - h.last_heard > std::chrono::seconds(10)) {
@@ -358,6 +376,20 @@ void InitImpl() {
   sockaddr_in local{};
   local.sin_family = AF_INET;
   local.sin_addr.s_addr = htonl(INADDR_ANY);
+  // Relayed match (set by the launcher from the match server's answer):
+  //   NHL_STREAM_RELAY=<host:port> NHL_STREAM_MATCH=<16 hex> NHL_STREAM_KEY=<32 hex>
+  const char* relay = std::getenv("NHL_STREAM_RELAY");
+  if (relay && *relay) {
+    sockaddr_in relay_addr{};
+    const char* match = std::getenv("NHL_STREAM_MATCH");
+    const char* key = std::getenv("NHL_STREAM_KEY");
+    if (!ResolveHostPort(relay, 47800, &relay_addr) || !match || !key ||
+        !h.relay.Configure(relay_addr, match, key, /*slot=*/0)) {
+      REXLOG_ERROR("[stream] bad relay settings; streaming disabled");
+      return;
+    }
+    port = 0;  // only the relay talks to us
+  }
   local.sin_port = htons(port);
   if (bind(h.sock, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
     REXLOG_ERROR("[stream] cannot bind UDP port {}; streaming disabled", port);
@@ -365,7 +397,18 @@ void InitImpl() {
   }
   h.active = true;
   std::thread(NetThread).detach();
-  REXLOG_INFO("[stream] hosting on UDP port {} ({} kbps)", port, h.kbps);
+  if (h.relay.enabled()) {
+    // Keepalives register our address with the relay until the guest arrives.
+    std::thread([] {
+      for (;;) {
+        SendDatagram(h.relay.relay(), nullptr, 0);
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+      }
+    }).detach();
+    REXLOG_INFO("[stream] hosting via relay {} ({} kbps)", relay, h.kbps);
+  } else {
+    REXLOG_INFO("[stream] hosting on UDP port {} ({} kbps)", port, h.kbps);
+  }
 }
 
 }  // namespace
