@@ -39,15 +39,17 @@ Step "Build the optimized game"
 $opt = "$repo\out\build\win-amd64-vk-opt"
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 if (-not (Test-Path "$opt\build.ninja")) {
-    cmd /c scripts\_build_vk_opt.bat configure
+    cmd /c "scripts\_build_vk_opt.bat configure 2>&1"
     if ($LASTEXITCODE) { throw "configure failed" }
 }
-$log = cmd /c scripts\_build_vk_opt.bat 2>&1
+# Errors are merged inside cmd: Windows PowerShell turns a native program's stderr
+# (a CMake warning) into a terminating error under ErrorActionPreference Stop.
+$log = cmd /c "scripts\_build_vk_opt.bat 2>&1"
 $log | Select-Object -Last 15
 if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 
 Step "Build the launcher"
-cmd /c "call scripts\_env.bat && cmake --build `"$opt`" --target nhllauncher"
+cmd /c "call scripts\_env.bat && cmake --build `"$opt`" --target nhllauncher 2>&1"
 if ($LASTEXITCODE) { throw "launcher build failed" }
 # The installer (nhl-legacy-builder) is not part of the optimized configuration.
 $builder = "$opt\tools\packager\nhl-legacy-builder.exe"
