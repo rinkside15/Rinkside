@@ -978,6 +978,9 @@ void SettingsTab() {
     if (ImGui::Button("Check for updates")) StartUpdate();
     ImGui::EndDisabled();
     if (!g_update_note.empty()) ImGui::TextDisabled("%s", g_update_note.c_str());
+    // Off keeps a locally built game/launcher copied into this folder; "Check for
+    // updates" still installs the server's release on demand.
+    if (ImGui::Checkbox("Update automatically when the launcher starts", &g_cfg.auto_update)) g_cfg.Save();
   }
   Section("ACCOUNT");
   if (g_cfg.token.empty()) {
@@ -1093,7 +1096,7 @@ int main(int argc, char** argv) {
   std::thread([] {
     for (int i = 0; i < 10; ++i, Sleep(1000)) CleanOldFiles(g_exe_dir);
   }).detach();
-  StartUpdate();
+  if (g_cfg.auto_update) StartUpdate();
   StartArtSync();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
