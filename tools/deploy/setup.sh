@@ -113,6 +113,8 @@ if [ -n "$domain" ]; then
   chmod 755 /opt/nhl/updates
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
+	# Short link for new players: the current install zip.
+	redir /download /updates/download/RinkSide.zip 302
 	handle /updates/* {
 		root * /opt/nhl
 		file_server {
