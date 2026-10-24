@@ -548,8 +548,8 @@ void PlayTab() {
   FinishGameStart();
   ImGui::SameLine();
   ImGui::TextDisabled("Saves are kept per account.");
-
-  GraphicsSection();
+  ImGui::Spacing();
+  ImGui::TextDisabled("Frame rate and resolution: Settings tab.");
 }
 
 // Online and Stats need an account; offline mode shows this instead.
@@ -970,6 +970,7 @@ void SettingsTab() {
       Toast("Settings saved");
     }
   }
+  if (Installed()) GraphicsSection();
   Section("VERSION");
   ImGui::Text("RinkSide %s", ReleaseVersion().c_str());
   if (PackagedRelease()) {
