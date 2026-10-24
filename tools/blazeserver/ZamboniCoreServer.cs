@@ -1,22 +1,28 @@
 using Blaze3SDK.Blaze.GameManager;
 using BlazeCommon;
+using NLog;
 
 namespace Zamboni3;
 
 public class ZamboniCoreServer(BlazeServerConfiguration settings) : BlazeServer(settings)
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    // GameManager::joinGame arrives raw here too (hex in the log), to see every
+    // field the client sends, including any this SDK's request type lacks.
+    public override Task OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet)
+    {
+        if (packet.Frame.Component == 0x0004 && packet.Frame.Command == 0x0009)
+            Logger.Info($"{connection.ID}: joinGame raw {Convert.ToHexString(packet.Data)}");
+        return base.OnProtoFirePacketReceivedAsync(connection, packet);
+    }
+
     public override Task OnProtoFireDisconnectAsync(ProtoFireConnection connection)
     {
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(connection.ID);
         if (serverPlayer == null) return base.OnProtoFireDisconnectAsync(connection);
-        ServerManager.RemoveServerPlayerByUserId(serverPlayer.UserIdentification.mAccountId);
-
-        var queuedPlayer = ServerManager.GetQueuedPlayer(serverPlayer);
-        if (queuedPlayer != null) ServerManager.RemoveQueuedPlayerByUserId(queuedPlayer.ServerPlayer.UserIdentification.mAccountId);
-
-        var serverGame = ServerManager.GetServerGame(serverPlayer);
-        if (serverGame != null) serverGame.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.BLAZESERVER_CONN_LOST);
-
+        Logger.Info($"{serverPlayer.UserIdentification.mName}: disconnected");
+        ServerManager.ForgetPlayer(serverPlayer, PlayerRemovedReason.BLAZESERVER_CONN_LOST);
         return base.OnProtoFireDisconnectAsync(connection);
     }
 }

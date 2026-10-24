@@ -56,6 +56,10 @@ class LooseTreeDevice : public rex::filesystem::Device {
       const std::string& rel, const std::filesystem::path& original);
 
   const std::filesystem::path& override_root() const { return override_root_; }
+  // Whole-file replacements: <game>/_mods/<rel> is served instead of
+  // _compiled/<rel> (e.g. db/nhlng.db with an updated built-in roster, see
+  // tools/roster_default.py). Removing the file restores the original.
+  std::filesystem::path mods_root() const { return compiled_root_.parent_path() / "_mods"; }
   std::mutex& synth_mutex() { return synth_mu_; }
 
  private:

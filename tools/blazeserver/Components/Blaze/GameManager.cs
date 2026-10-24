@@ -29,11 +29,19 @@ internal class GameManager : GameManagerBase.Server
     {
         if (ServerManager.GetQueuedPlayers().Count <= 1) return;
 
-        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => u.StartMatchmakingRequest.mCriteriaData.mGenericRulePrefsList.Find(prefs => prefs.mRuleName.Equals("OSDK_gameMode")).mDesiredValues[0]);
+        // Same mode and, as the client demands (OSDK_matchExact), the same
+        // roster: different rosters in one lockstep game desync.
+        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => Rule(u, "OSDK_gameMode") + "|" + Rule(u, "OSDK_rosterVersion"));
 
         foreach (var group in grouped)
         {
             var users = group.ToList();
+            // A search whose game went away (crash, closed window) must not be matched.
+            foreach (var dead in users.Where(u => !ServerManager.IsConnected(u.ServerPlayer)).ToList())
+            {
+                ServerManager.RemoveQueuedPlayerByUserId(dead.ServerPlayer.UserIdentification.mAccountId);
+                users.Remove(dead);
+            }
 
             while (users.Count >= 2)
             {
@@ -44,6 +52,8 @@ internal class GameManager : GameManagerBase.Server
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerA.ServerPlayer.UserIdentification.mAccountId);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerB.ServerPlayer.UserIdentification.mAccountId);
 
+                Logger.Info($"match: {queuedPlayerA.ServerPlayer.UserIdentification.mName} (host) vs " +
+                            $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}");
                 _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest);
             }
         }
@@ -64,6 +74,14 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
+    private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
+
+    private static string Rule(StartMatchmakingRequest request, string name)
+    {
+        var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
+        return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
+    }
+
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest)
     {
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
@@ -80,9 +98,12 @@ internal class GameManager : GameManagerBase.Server
         GenericRulePrefs genericRulePrefs = request.mCriteriaData.mGenericRulePrefsList.Find(prefs => prefs.mRuleName.Equals("OSDK_gameMode"));
         // Players are paired by OSDK_gameMode (see the queue grouping); the PS3
         // build only allowed mode 6, the Xbox build searches ranked as mode 1.
-        Logger.Info("startMatchmaking OSDK_gameMode " + genericRulePrefs.mDesiredValues[0]);
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // Searching again after a failed match: leave that game first.
+        ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
+        Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
+                    $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
         var queuedPlayer = new QueuedPlayer(serverPlayer, request);
 
@@ -110,7 +131,9 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<JoinGameResponse> JoinGameAsync(JoinGameRequest request, BlazeRpcContext context)
     {
-        var serverGame = ServerManager.GetServerGame(request.mGameId);
+        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
+        Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
+                    $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
@@ -122,9 +145,45 @@ internal class GameManager : GameManagerBase.Server
         UpdateGameLobbies();
         return new JoinGameResponse
         {
-            mGameId = request.mGameId,
+            mGameId = serverGame.ReplicatedGameData.mGameId,
             mJoinState = JoinState.JOINED_GAME
         };
+    }
+
+    // A friend's Xbox invite (or joining a friend) names the player, not the game:
+    // no game id, mUser is the inviter (src/online: XInviteSend through the match server).
+    private static ServerGame? FindByInviter(JoinGameRequest request)
+    {
+        if (request.mGameId != 0 || (request.mJoinMethod != JoinMethod.JOIN_BY_INVITES &&
+                                     request.mJoinMethod != JoinMethod.JOIN_BY_PLAYER)) return null;
+        var user = request.mUser;
+        foreach (var player in ServerManager.GetServerPlayers().Values)
+        {
+            var id = player.UserIdentification;
+            if ((user.mExternalId != 0 && id.mExternalId == user.mExternalId) ||
+                (user.mBlazeId != 0 && id.mBlazeId == user.mBlazeId))
+                return ServerManager.GetServerGame(player);
+        }
+        return null;
+    }
+
+    // A friend's invite carries the host's Xbox session (XSESSION_INFO, which the
+    // host gave the game as mXnetSession); a game joining from one may name the
+    // game by part of that session's XNKID.
+    private static ServerGame? FindByXnetSession(uint id)
+    {
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            var s = game.ReplicatedGameData.mXnetSession;
+            if (s == null || s.Length < 8) continue;
+            for (var at = 0; at + 4 <= 8; at += 4)
+            {
+                var be = (uint)(s[at] << 24 | s[at + 1] << 16 | s[at + 2] << 8 | s[at + 3]);
+                var le = (uint)(s[at + 3] << 24 | s[at + 2] << 16 | s[at + 1] << 8 | s[at]);
+                if (be == id || le == id) return game;
+            }
+        }
+        return null;
     }
 
     public override Task<GetGameListResponse> GetGameListSubscriptionAsync(GetGameListRequest request, BlazeRpcContext context)
@@ -151,6 +210,7 @@ internal class GameManager : GameManagerBase.Server
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
         replicatedGameData.mXnetSession = request.mXnetSession;
+        Logger.Info($"game {request.mGameId:X8}: xbox session {Convert.ToHexString(request.mXnetSession ?? Array.Empty<byte>())}");
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
@@ -215,6 +275,9 @@ internal class GameManager : GameManagerBase.Server
         foreach (var playerConnectionStatus in request.mMeshConnectionStatusList)
         {
             var target = playerConnectionStatus.mTargetPlayer == 123 ? serverPlayer.UserIdentification.mBlazeId : playerConnectionStatus.mTargetPlayer;
+            Logger.Info($"{serverPlayer?.UserIdentification.mName}: connection to " +
+                        $"{ServerManager.GetServerPlayerByUserId(target)?.UserIdentification.mName ?? target.ToString()} " +
+                        $"{playerConnectionStatus.mPlayerNetConnectionStatus} (game {request.mGameId})");
             // var target =  playerConnectionStatus.mTargetPlayer;
 
             switch (playerConnectionStatus.mPlayerNetConnectionStatus)
@@ -255,7 +318,8 @@ internal class GameManager : GameManagerBase.Server
                 }
                 case PlayerNetConnectionStatus.DISCONNECTED:
                 {
-                    serverGame.RemoveGameParticipant(ServerManager.GetServerPlayerByUserId(target), PlayerRemovedReason.PLAYER_CONN_LOST);
+                    var lost = ServerManager.GetServerPlayerByUserId(target);
+                    if (lost != null) serverGame.RemoveGameParticipant(lost, PlayerRemovedReason.PLAYER_CONN_LOST);
                     break;
                 }
                 default:

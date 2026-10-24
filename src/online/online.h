@@ -3,11 +3,11 @@
 // just far enough for the title's netcode to run peer to peer.
 //
 //   NHL_ONLINE=1                  enable (everything below is inert otherwise)
-//   NHL_ONLINE_SERVER=<ipv4>      Blaze server; every *.ea.com lookup resolves
+//   NHL_ONLINE_SERVER=<host>      Blaze server (IPv4 or name); every *.ea.com lookup resolves
 //                                 here (default 127.0.0.1)
 //   NHL_ONLINE_IP=<ipv4>          this console's address as peers see it. Sockets
 //                                 bound to INADDR_ANY bind to it instead, so two
-//                                 copies on one PC can use 127.0.0.1 / 127.0.0.2
+//                                 copies on one PC can use 127.0.0.2 / 127.0.0.3
 //                                 with the game's fixed ports. Unset: the primary
 //                                 LAN address, sockets bind as the game asks.
 //   NHL_ONLINE_TRACE=1            log every network / Live import call
@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace nhl::online {
 
@@ -30,5 +31,14 @@ bool PinnedLocalAddr();
 
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);
+
+}  // namespace nhl::online
+
+namespace nhl::online {
+
+// A game invite from a friend waiting for an answer (the overlay asks): who sent it.
+bool PendingInvite(std::string* from);
+// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
+void AnswerInvite(bool accept);
 
 }  // namespace nhl::online

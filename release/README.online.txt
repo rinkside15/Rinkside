@@ -1,5 +1,5 @@
-NHL Legacy Online
-=================
+RinkSide
+========
 
 A native PC port of NHL Legacy (Xbox 360) with online play, accounts and
 leaderboards. This download contains NO game files: you need your own legally
@@ -10,46 +10,48 @@ Requirements
 - Windows 10/11, 64-bit
 - A Vulkan-capable graphics card with current drivers
 - About 10 GB of free disk space
-- To host online games: an upload speed of about 6 Mbps or more
 
 Getting started
 ---------------
-1. Extract this zip anywhere and keep the files together.
-2. Run "NHL Legacy Online.exe".
-3. Create an account (or log in).
-4. Open the Install tab, choose your NHL Legacy .iso and an install folder,
-   then click Install. This takes a few minutes.
+1. Extract this zip anywhere (e.g. C:\Games\RinkSide) and keep the
+   files together.
+2. Run RinkSide.exe. If Windows SmartScreen warns about an
+   unrecognized app: More info -> Run anyway.
+3. Create an account: a username (3-15 letters/numbers, it's your gamertag
+   online) and a password. The server address is already filled in.
+4. Install tab: click "Choose ISO..." and pick your NHL Legacy .iso file
+   (it can be anywhere on your PC, e.g. your Downloads folder), choose an
+   install folder (the default is a "NHL Legacy" folder next to the launcher),
+   then click Install. It takes a few minutes and needs about 10 GB.
+   The current rosters are installed right after.
 5. Play tab -> "Play offline" to play on your own. Your saves are kept per
    account.
 
-Playing with friends
---------------------
-Online uses "host streaming": one player (the host) runs the game, the other
-sees it streamed and plays as player 2. Only the host needs the game
-installed. Nobody needs to open ports on their router.
+Playing online
+--------------
+Online is the game's own online mode (Online Versus), run against the
+community server: both players run their own copy of the game, which keeps
+the two in sync itself.
 
-- Online tab -> pick Versus or Ranked -> Find match. When a match is found,
-  the launcher starts the game (if you host) or the stream window (if you're
-  the guest).
-- When the game is over, the host closes the game and enters the final
-  score; the guest confirms it. Confirmed results count toward your stats
-  and, in Ranked, your rating.
-- Same house / same Wi-Fi: Play tab -> "Host LAN game" on one PC, and on the
-  other PC type the host's address and click "Join LAN game".
-
-Stream window controls (guest)
-------------------------------
-Any controller works. Without one: arrow keys = left stick, WASD = right
-stick, Space/Enter = A, Backspace = B, X = X, Y = Y, Q/E = LB/RB, Z/C = LT/RT,
-Tab = Back, Esc = Start.
+- Online tab -> "Play online" starts the game; then pick Online Versus in its
+  menu: Ranked Quick Match, Custom Match, or Play a Friend.
+- Friends: in the launcher's Friends tab, add your friend by their username;
+  they accept (Friends tab -> Accept). To play them, both of you go to Online
+  Versus; one picks Play a Friend and, on the team screen, presses the right
+  stick and picks the friend. The friend sees "<you> invited you to play" at
+  the bottom of their screen: A to join, B to decline.
+- Rosters stay up to date on their own: each time you click Play, the
+  launcher installs the community's current rosters and team names if they
+  changed (made from your own game files). Online you're only matched with
+  players who have the same rosters.
+- No router setup: all game traffic goes through the community server. If
+  Windows Firewall asks about nhllegacy.exe, click Allow.
 
 Troubleshooting
 ---------------
 - "default.xex does not match the supported build": the port supports one
   specific vanilla version of the game. Other regions, modified dumps, or
   dumps with a title update applied won't install.
-- The guest's picture stutters: the host can lower "Stream quality" in
-  Settings.
 - Can't reach the server: check the Server address in Settings (or on the
   sign-in screen).
 

@@ -1,0 +1,212 @@
+"""Make an updated roster the game's built-in one (no Load needed).
+
+The game's own roster lives in db/nhlng.db; its roster tables are the ones a
+roster save holds (tools/roster_xbox.py). This copies a roster's tables into a
+copy of nhlng.db and writes it to <game>/_mods/db/nhlng.db, which the loose
+tree device serves instead of _compiled/db/nhlng.db (the install is left as
+it is). The menus take team names from the text databases (fe/loc/nhl_*.db),
+so those get the roster's names too (Utah Mammoth in Arizona's slot...). Tables the game stores exactly full grow to a roster save's room, as
+the Puck Peak roster updater's own game patch does.
+
+Without --roster, the roster is made with the Puck Peak roster updater
+(github.com/MatusRiedl/puckpeak-nhl-legacy-rosters, MIT) from the game's own
+roster and the data shipped with it (offline), so every player who runs the
+same updater version gets the same file and online roster version.
+
+  python tools/roster_default.py --game "<...>/NHL Legacy/game" --puckpeak <repo>
+  python tools/roster_default.py --game ... --puckpeak <repo> --roster SYS-DATA
+  python tools/roster_default.py --game ... --remove
+"""
+import argparse
+import hashlib
+import pathlib
+import sys
+
+
+def load_puckpeak(repo):
+    sys.path.insert(0, str(repo))
+    from legacy_roster import datasource, pipeline, stock, tdb  # noqa: F401
+    return datasource, pipeline, stock, tdb
+
+
+def parse_db(tdb, data):
+    f = tdb.RosterFile.__new__(tdb.RosterFile)
+    f._parse_db(data)
+    return f
+
+
+def build_roster(pp, db):
+    """(SYS-DATA bytes, menu team names): the game's own roster brought up to date by Puck Peak
+    (offline). No photos: their plan writes this PC's portrait numbers into the roster, which
+    would give every PC its own roster version online."""
+    datasource, pipeline, stock, _ = pp
+    from legacy_roster.roster import Roster
+    src = stock.save_from_database(db)
+    pack = datasource.load_pack(print, True)
+    steps = pipeline.default_steps(pack)
+    data = datasource.gather(Roster(src), set(steps), pack, print, True)
+    result = pipeline.build(src, data, steps, print)
+    for line in result.summary():
+        print(line)
+    if not result.ok:
+        for p in result.problems[:40]:
+            print("problem:", p)
+        raise SystemExit("the updated roster failed Puck Peak's checks; nothing written")
+    from legacy_roster.art import portraits
+    return result.data, portraits.names(result.builder)
+
+
+def build_in_place(text, original):
+    """`text` (a loc.LocFile with names applied) as bytes that keep `original`'s compressed
+    strings where they are and append only new or changed ones, so a roster pack
+    (tools/roster_pack.py) carries the new names and not the whole text file. None when a new
+    text needs a byte the file's Huffman tree cannot encode."""
+    import struct
+    from legacy_roster.art import loc
+    d = original
+    dbsize = struct.unpack_from(">I", d, 8)[0]
+    t = d[0x20:dbsize]
+    nf = t[0x1C]
+    rec_len, n = struct.unpack_from(">I", t, 8)[0], struct.unpack_from(">H", t, 0x16)[0]
+    r0 = 0x28 + nf * 16
+    tail = t[r0 + n * rec_len:]
+    end = struct.unpack_from(">I", t, 0x10)[0]
+    orig = loc.LocFile(original)
+    old = {}  # hash -> (key offset, text offset, key, text)
+    for i in range(n):
+        a, b, h = struct.unpack_from(">III", t, r0 + i * rec_len)
+        e = orig.by_hash[h]
+        old[h] = (a, b, e[1], e[2])
+    codes = text._codes(text.tree)
+    data = bytearray(tail[:end])
+
+    def put(s, width, absent):
+        if absent and not s:
+            return loc.NO_STRING
+        raw = s.encode("utf-8")
+        if any(c not in codes for c in raw):
+            raise KeyError
+        off = len(data)
+        bits = "".join(codes[c] for c in raw)
+        data.extend(len(raw).to_bytes(width, "big"))
+        bits += "0" * (8 - len(bits) % 8)
+        data.extend(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+        return off
+
+    records = bytearray()
+    try:
+        for e in sorted(text.entries, key=lambda e: e[0]):
+            prev = old.get(e[0])
+            a = prev[0] if prev and prev[2] == e[1] else put(e[1], 1, e[3])
+            b = prev[1] if prev and prev[3] == e[2] else put(e[2], 2, e[4])
+            rec = bytearray(rec_len)
+            struct.pack_into(">III", rec, 0, a, b, e[0])
+            records += rec
+    except KeyError:
+        return None
+    new_end = len(data)
+    data += bytes(-len(data) % 8)
+    h = bytearray(t[:0x28])
+    count = len(text.entries)
+    struct.pack_into(">HH", h, 0x14, count, count)
+    struct.pack_into(">I", h, 0x10, new_end)
+    struct.pack_into(">I", h, 0x24, loc.crc32_mpeg2(h[4:0x24]))
+    table = bytearray(h + t[0x28:r0] + records + data)
+    index = d[0x18:0x20]
+    struct.pack_into(">I", table, 0, loc.crc32_mpeg2(index))
+    table += struct.pack(">I", loc.crc32_mpeg2(table[0x28:]))
+    dbh = bytearray(d[:0x18])
+    struct.pack_into(">I", dbh, 8, 0x20 + len(table))
+    struct.pack_into(">I", dbh, 0x14, loc.crc32_mpeg2(dbh[:0x14]))
+    return bytes(dbh) + index + bytes(table)
+
+
+def write_names(game, names):
+    """The text databases with the roster's team names, into _mods (as Puck Peak's install_names,
+    but written in place: build_in_place)."""
+    from legacy_roster.art import loc
+    written = 0
+    for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
+        raw = original.read_bytes()
+        text = loc.LocFile(raw)
+        limits = text.limits()
+        if not loc.apply_names(text, names):
+            continue
+        over = text.over_limit(limits)
+        if over:  # never a text longer than the game's buffers hold
+            print(f"{original.name}: names NOT written, {over[0][0]} is {over[0][1]} bytes (room {over[0][2]})")
+            continue
+        out = build_in_place(text, raw)
+        if out is None:
+            print(f"{original.name}: names NOT written (a name needs a character this file cannot store)")
+            continue
+        check = loc.LocFile(out)
+        assert all(check.get(e[1]) == e[2] for e in text.entries if e[1])
+        target = game / "_mods" / "fe" / "loc" / original.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(out)
+        written += 1
+    print(f"team names written in {written} text databases")
+
+
+def merge(tdb, db, roster_bytes):
+    game = parse_db(tdb, db)
+    roster = tdb.RosterFile(data=roster_bytes)
+    for tag in roster.order:
+        T, own = roster.tables[tag], game.tables.get(tag)
+        if own is None:
+            raise SystemExit(f"nhlng.db has no table {tag}")
+        if (T.field_defs, T.rec_len) != (own.field_defs, own.rec_len):
+            raise SystemExit(f"table {tag}: the roster's fields differ from the game's")
+        if T.cur_rec > own.max_rec:
+            own.grow(T.max_rec)
+        used = T.cur_rec * T.rec_len
+        own.records[:] = T.records[:used] + bytes(len(own.records) - used)
+        own.cur_rec = T.cur_rec
+    out = game.build_db()
+    parse_db(tdb, out)  # re-read: every CRC must hold
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--game", required=True, help="the game folder (holds _compiled)")
+    ap.add_argument("--puckpeak", help="the Puck Peak roster updater repo")
+    ap.add_argument("--roster", help="use this roster save (SYS-DATA or Xbox) instead of making one")
+    ap.add_argument("--remove", action="store_true", help="go back to the game's own roster")
+    args = ap.parse_args()
+
+    game = pathlib.Path(args.game)
+    original = game / "_compiled" / "db" / "nhlng.db"
+    target = game / "_mods" / "db" / "nhlng.db"
+    if args.remove:
+        target.unlink(missing_ok=True)
+        for f in (game / "_mods" / "fe" / "loc").glob("nhl_*.db"):
+            f.unlink()
+        print("removed the roster and team names from _mods: the game uses its own again")
+        return
+    if not args.puckpeak:
+        ap.error("--puckpeak is needed (its table code reads and writes the database)")
+    pp = load_puckpeak(args.puckpeak)
+    db = original.read_bytes()
+    names = None
+    if args.roster:
+        roster = pathlib.Path(args.roster).read_bytes()
+    else:
+        roster, names = build_roster(pp, db)
+    out = merge(pp[3], db, roster)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(out)
+    print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
+    if names:
+        write_names(game, names)
+    # The menu patches travel in the same pack.
+    import ui_patch
+    raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()
+    patched, _, _ = ui_patch.patch_matchmaking(raw)
+    (game / "_mods" / ui_patch.MATCHMAKING).parent.mkdir(parents=True, exist_ok=True)
+    (game / "_mods" / ui_patch.MATCHMAKING).write_bytes(patched)
+
+
+if __name__ == "__main__":
+    main()

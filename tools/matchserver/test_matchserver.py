@@ -19,7 +19,8 @@ import matchserver  # noqa: E402
 class MatchServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0)
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+                                              server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
 
@@ -28,12 +29,14 @@ class MatchServerTest(unittest.TestCase):
         self.server.accounts._db.close()
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, token=None):
+    def call(self, method, path, body=None, token=None, headers=None):
         req = urllib.request.Request(self.base + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None)
         req.add_header("Content-Type", "application/json")
         if token:
             req.add_header("Authorization", f"Bearer {token}")
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
@@ -166,6 +169,133 @@ class MatchServerTest(unittest.TestCase):
                          "disputed")
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
+
+    def test_server_results(self):
+        self.register("Home1")
+        self.register("Away1")
+        result = {"match_id": "g-1", "mode": "ranked_versus", "host": "home1", "guest": "Away1",
+                  "host_score": 1, "guest_score": 0}
+        key = {"X-Server-Key": "blaze-key"}
+        self.assertEqual(self.call("POST", "/api/server/results", result)[0], 403)
+        self.assertEqual(self.call("POST", "/api/server/results", result,
+                                   headers={"X-Server-Key": "wrong"})[0], 403)
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers=key)[1]["status"],
+                         "confirmed")
+        # Both games report; the second copy changes nothing.
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers=key)[1]["status"],
+                         "already recorded")
+        home = self.call("GET", "/api/players/Home1")[1]
+        away = self.call("GET", "/api/players/Away1")[1]
+        self.assertEqual((home["wins"], home["games"], home["goals_for"]), (1, 1, 1))
+        self.assertEqual((away["losses"], away["goals_against"]), (1, 1))
+        self.assertGreater(home["rating"], away["rating"])
+        unknown = dict(result, match_id="g-2", guest="Nobody")
+        self.assertEqual(self.call("POST", "/api/server/results", unknown, headers=key)[1]["status"],
+                         "no account Nobody")
+
+    def test_game_tunnel(self):
+        import struct
+        port = self.server.tunnel.port
+
+        def client(xuid):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(3)
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            data, _ = s.recvfrom(64)
+            self.assertEqual(data[:5], b"NHLT" + bytes((2,)))
+            self.assertEqual(struct.unpack_from("<I", data, 8)[0], 7)
+            return s, data[12:16]
+
+        a, va = client(0x0009000011111111)
+        # A restarted game (new endpoint) while the old registration lives gets
+        # another address, and keeps it when it re-registers (its keepalive).
+        a2, va2 = client(0x0009000011111111)
+        self.assertNotEqual(va2, va)
+        a2.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 8, 0x0009000011111111), ("127.0.0.1", port))
+        self.assertEqual(a2.recvfrom(64)[0][12:16], va2)
+        a2.close()
+        b, vb = client(0x0009000022222222)
+        self.assertNotEqual(va, vb)
+        self.assertEqual(va[:2], bytes((10, 66)))
+        a.sendto(b"NHLT" + bytes((4, 0, 0, 0)) + vb + struct.pack("<HH", 1000, 1000) + b"hello",
+                 ("127.0.0.1", port))
+        data, _ = b.recvfrom(64)
+        self.assertEqual(data[8:12], va)
+        self.assertEqual(data[16:], b"hello")
+        a.close()
+        b.close()
+
+    def test_friends(self):
+        ta, tb, tc = self.register("Alice"), self.register("Bob"), self.register("Cara")
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "nobody"}, token=ta)[0], 404)
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "alice"}, token=ta)[0], 400)
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "bob"}, token=ta)[1]["status"], "requested")
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], ["Bob"])
+        self.assertEqual(self.call("GET", "/api/friends", token=tb)[1]["incoming"], ["Alice"])
+        # Asking back accepts.
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
+        listing = self.call("GET", "/api/friends", token=ta)[1]
+        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False}], "incoming": [], "outgoing": []})
+        self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
+        self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
+
+    def test_tunnel_friends_and_invites(self):
+        import struct
+        port = self.server.tunnel.port
+        ta, tb = self.register("Alice"), self.register("Bob")
+        self.register("Cara")
+        self.call("POST", "/api/friends", {"username": "Bob"}, token=ta)
+        self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)
+        xa, xb, xc = (matchserver.xuid_for(n) for n in ("Alice", "Bob", "Cara"))
+
+        def client(xuid):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(3)
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            s.recvfrom(64)
+            return s
+
+        a, b, c = client(xa), client(xb), client(xc)
+        a.sendto(b"NHLT" + bytes((5, 0, 0, 0)) + struct.pack("<I", 42), ("127.0.0.1", port))
+        data = a.recvfrom(4096)[0]
+        self.assertEqual(data[4], 6)
+        nonce, count = struct.unpack_from("<IB", data, 8)
+        self.assertEqual((nonce, count), (42, 1))
+        xuid, flags = struct.unpack_from("<QB", data, 13)
+        self.assertEqual((xuid, flags, data[22:38].rstrip(b"\0")), (xb, 1, b"Bob"))
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"],
+                         [{"username": "Bob", "online": True}])
+
+        info = bytes(range(60))
+        a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 5, xb, len(info)) + info, ("127.0.0.1", port))
+        data = b.recvfrom(4096)[0]
+        self.assertEqual(data[4], 8)
+        invite_id, from_xuid = struct.unpack_from("<IQ", data, 8)
+        self.assertEqual((invite_id, from_xuid, data[20:36].rstrip(b"\0")), (5, xa, b"Alice"))
+        self.assertEqual(data[37:37 + data[36]], info)
+        self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 5, 0))
+        # Not friends: refused.
+        c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 6, xa, 0), ("127.0.0.1", port))
+        self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 6, 2))
+        for s in (a, b, c):
+            s.close()
+
+    def test_reports(self):
+        token = self.register("Reporter1")
+        req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"line 1\nline 2\n")
+        req.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            name = json.loads(r.read())["report"]
+        self.assertTrue(name.endswith("-Reporter1.log"))
+        saved = os.path.join(self.tmp.name, "reports", name)
+        with open(saved, "rb") as f:
+            self.assertEqual(f.read(), b"line 1\nline 2\n")
+        req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"x")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 401)
+        cm.exception.close()
 
     def test_website_served(self):
         req = urllib.request.Request(self.base + "/")

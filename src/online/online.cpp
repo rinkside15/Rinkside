@@ -17,9 +17,11 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -55,13 +57,31 @@ struct Config {
   bool enabled = false;
   int trace = 0;
   uint32_t server = 0;  // network order
-  uint32_t local = 0;   // network order
+  uint32_t local = 0;   // network order: the address this console advertises
   bool pinned = false;
+  uint32_t bind = 0;    // NHL_ONLINE_IP: sockets bound to INADDR_ANY bind here
+  SOCKET tunnel = INVALID_SOCKET;  // NHL_ONLINE_TUNNEL, connected (see JoinTunnel)
 };
 
 uint32_t ParseIp(const char* s) {
   in_addr a{};
   return (s && *s && inet_pton(AF_INET, s, &a) == 1) ? a.s_addr : 0;
+}
+
+// An IPv4 literal or a host name (the launcher passes its server's).
+uint32_t ResolveHost(const char* s) {
+  if (const uint32_t ip = ParseIp(s)) return ip;
+  if (!s || !*s) return 0;
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  addrinfo hints{}, *res = nullptr;
+  hints.ai_family = AF_INET;
+  uint32_t ip = 0;
+  if (getaddrinfo(s, nullptr, &hints, &res) == 0 && res) {
+    ip = reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(res);
+  }
+  return ip;
 }
 
 // First non-loopback IPv4 of this host (what a LAN peer would reach us at).
@@ -94,6 +114,76 @@ std::string IpStr(uint32_t net) {
   return buf;
 }
 
+// The XUID profile.cpp signs in with (FNV-1a of the lowercased profile name in
+// the Live form), which keeps a player's tunnel address the same across runs.
+uint64_t TunnelXuid() {
+  const char* env = std::getenv("NHL_PROFILE_NAME");
+  std::string name = env && *env ? env : "Player";
+  name.resize(std::min<size_t>(name.size(), 15));
+  uint32_t h = 2166136261u;
+  for (char ch : name) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
+  return 0x0009000000000000ull | h;
+}
+
+// NHL_ONLINE_TUNNEL=<host>:<port>: the server's game tunnel (tools/matchserver,
+// Tunnel). Peer traffic goes through it, so nobody needs a forwarded port: the
+// tunnel gives this console a virtual address in 10.66/16, which it advertises
+// in its XNADDR, and datagrams to such addresses are sent to the tunnel, which
+// forwards them. Returns the virtual address (0: no answer, play direct).
+uint32_t JoinTunnel(Config& c, const char* spec) {
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  std::string host = spec;
+  const size_t colon = host.rfind(':');
+  const int port = colon == std::string::npos ? 47801 : std::atoi(host.c_str() + colon + 1);
+  if (colon != std::string::npos) host.resize(colon);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(uint16_t(port));
+  dst.sin_addr.s_addr = ResolveHost(host.c_str());
+  SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == INVALID_SOCKET || !dst.sin_addr.s_addr ||
+      ::connect(s, reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) != 0) {
+    if (s != INVALID_SOCKET) ::closesocket(s);
+    return 0;
+  }
+  DWORD timeout_ms = 1500;
+  ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  const uint32_t nonce = std::random_device{}();
+  const uint64_t xuid = TunnelXuid();
+  char hello[20] = {'N', 'H', 'L', 'T', 1, 0, 0, 0};
+  std::memcpy(hello + 8, &nonce, 4);
+  std::memcpy(hello + 12, &xuid, 8);
+  uint32_t vip = 0;
+  // Patient: a slow network at startup would otherwise mean playing direct,
+  // which fails across the internet.
+  for (int attempt = 0; attempt < 8 && !vip; ++attempt) {
+    ::send(s, hello, sizeof(hello), 0);
+    char reply[64];
+    const int n = ::recv(s, reply, sizeof(reply), 0);
+    uint32_t echoed = 0;
+    if (n >= 16) std::memcpy(&echoed, reply + 8, 4);
+    if (n >= 16 && std::memcmp(reply, "NHLT", 4) == 0 && reply[4] == 2 && echoed == nonce)
+      std::memcpy(&vip, reply + 12, 4);
+  }
+  if (!vip) {
+    ::closesocket(s);
+    return 0;
+  }
+  timeout_ms = 0;
+  ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+  c.tunnel = s;
+  // Re-register now and then: keeps the tunnel's entry (it drops idle ones) and
+  // the router's mapping alive; the answers go to the receive thread, which skips them.
+  std::thread([s, hello_copy = std::string(hello, sizeof(hello))] {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(10));
+      ::send(s, hello_copy.data(), int(hello_copy.size()), 0);
+    }
+  }).detach();
+  return vip;
+}
+
 const Config& Cfg() {
   static const Config c = [] {
     Config c;
@@ -101,13 +191,21 @@ const Config& Cfg() {
     if (!on || !*on || std::strcmp(on, "0") == 0) return c;
     c.enabled = true;
     if (const char* t = std::getenv("NHL_ONLINE_TRACE")) c.trace = std::atoi(t);
-    c.server = ParseIp(std::getenv("NHL_ONLINE_SERVER"));
+    c.server = ResolveHost(std::getenv("NHL_ONLINE_SERVER"));
     if (!c.server) c.server = htonl(INADDR_LOOPBACK);
     c.local = ParseIp(std::getenv("NHL_ONLINE_IP"));
     c.pinned = c.local != 0;
+    c.bind = c.local;
     if (!c.local) c.local = PrimaryLanIp();
-    REXLOG_INFO("[online] enabled: server {} local {}{}", IpStr(c.server), IpStr(c.local),
-                c.pinned ? " (pinned)" : "");
+    if (const char* tunnel = std::getenv("NHL_ONLINE_TUNNEL"); tunnel && *tunnel) {
+      if (const uint32_t vip = JoinTunnel(c, tunnel)) {
+        c.local = vip;
+      } else {
+        REXLOG_WARN("[online] game tunnel {} did not answer; connecting to players directly", tunnel);
+      }
+    }
+    REXLOG_INFO("[online] enabled: server {} local {}{}{}", IpStr(c.server), IpStr(c.local),
+                c.pinned ? " (pinned)" : "", c.tunnel != INVALID_SOCKET ? " (tunnel)" : "");
     return c;
   }();
   return c;
@@ -157,6 +255,15 @@ uint32_t LoadBE32(const uint8_t* p) {
 void StoreBE32(uint8_t* p, uint32_t v) {
   v = std::byteswap(v);
   std::memcpy(p, &v, 4);
+}
+uint64_t LoadBE64(const uint8_t* p) {
+  uint64_t v;
+  std::memcpy(&v, p, 8);
+  return std::byteswap(v);
+}
+void StoreBE64(uint8_t* p, uint64_t v) {
+  v = std::byteswap(v);
+  std::memcpy(p, &v, 8);
 }
 void StoreBE16(uint8_t* p, uint16_t v) {
   v = std::byteswap(v);
@@ -290,9 +397,48 @@ NHL_TRACE_IMPORT(NetDll_WSARecv, 2)
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosListen, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosRelease, 1)
-NHL_TRACE_IMPORT(XMsgStartIORequest, 1)
-NHL_TRACE_IMPORT(XMsgStartIORequestEx, 1)
-NHL_TRACE_IMPORT(XMsgInProcessCall, 1)
+namespace {
+void OnSessionRequest(uint8_t* base, uint32_t msg, uint32_t buffer);  // Friends and invites
+}  // namespace
+
+// XLIVEBASE (0xFC) requests are the Live services; traced, and at level 2 with
+// their caller and data (a pointer to the game's marshalled request comes first).
+void TraceLiveRequest(const char* name, PPCContext& ctx, uint8_t* base, const uint32_t (&a)[6]) {
+  if (a[0] != 0xFC || !Cfg().trace) {
+    if (Cfg().trace >= 2) TraceCall(name, a, ctx.r3.u32);
+    return;
+  }
+  TraceCall(name, a, ctx.r3.u32);
+  if (Cfg().trace < 2) return;
+  auto dump = [&](const char* what, uint32_t addr, uint32_t len) {
+    if (addr < 0x10000 || addr >= 0xF0000000u) return;
+    std::string hex;
+    for (uint32_t i = 0; i < len; ++i) hex += fmt::format("{:02X}{}", base[addr + i], (i % 16 == 15) ? " | " : " ");
+    REXLOG_INFO("[online]   {} @{:08X}: {}", what, addr, hex);
+  };
+  REXLOG_INFO("[online]   caller {:08X}", uint32_t(ctx.lr));
+  dump("buffer", a[3], std::min<uint32_t>(a[4] ? a[4] : 64, 64));
+  if (a[3] >= 0x10000 && a[3] < 0xF0000000u) dump("request", LoadBE32(base + a[3]), 512);
+}
+
+REX_HOOK_RAW(__imp__XMsgStartIORequest) {
+  NHL_SDK(XMsgStartIORequest);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
+  const uint64_t lr = ctx.lr;
+  CallSdk();
+  ctx.lr = lr;
+  TraceLiveRequest("XMsgStartIORequest", ctx, base, a);
+}
+REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
+  NHL_SDK(XMsgStartIORequestEx);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
+  const uint64_t lr = ctx.lr;
+  CallSdk();
+  ctx.lr = lr;
+  TraceLiveRequest("XMsgStartIORequestEx", ctx, base, a);
+}
 NHL_TRACE_IMPORT(XMsgCancelIORequest, 1)
 NHL_TRACE_IMPORT(XamShowSigninUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUI, 1)
@@ -322,25 +468,59 @@ REX_HOOK_RAW(__imp__NetDll_connect) {
 
 // bind(caller, s, sockaddr_in*, len): with a pinned local address, INADDR_ANY
 // binds to it so each local copy owns its own address.
+// UDP: the game's peer sockets, which two copies on one PC must keep apart. TCP
+// (the Blaze connection) keeps the default route, or a copy pinned to
+// 127.0.0.x could not reach a server on the internet.
+bool IsUdpSocket(uint32_t socket) {
+  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(socket);
+  if (!object) return false;
+  int type = 0, len = sizeof(type);
+  return ::getsockopt(SOCKET(object->native_handle()), SOL_SOCKET, SO_TYPE,
+                      reinterpret_cast<char*>(&type), &len) == 0 &&
+         type == SOCK_DGRAM;
+}
+
 REX_HOOK_RAW(__imp__NetDll_bind) {
   NHL_SDK(NetDll_bind);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
   uint8_t* sa = name ? base + name : nullptr;
   uint32_t orig_ip = 0;
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
-  const bool swap = Cfg().enabled && Cfg().pinned && sa && orig_ip == 0;
-  if (swap) std::memcpy(sa + 4, &Cfg().local, 4);
+  const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0 && IsUdpSocket(sock);
+  if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
   WSASetLastError(0);
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());
   if (swap) std::memcpy(sa + 4, &orig_ip, 4);
   if (Cfg().trace && sa) {
     REXLOG_INFO("[online] bind(sock {:08X}, {}:{}) -> {:08X}", sock,
-                IpStr(swap ? Cfg().local : orig_ip), (sa[2] << 8) | sa[3], ctx.r3.u32);
+                IpStr(swap ? Cfg().bind : orig_ip), (sa[2] << 8) | sa[3], ctx.r3.u32);
   }
 }
 
 // DWORD XNetGetTitleXnAddr(caller, XNADDR*)
+// Dev: NHL_FIND_STRING=<text> logs where the game image holds that text (to
+// find the code that uses it).
+void FindStringOnce(uint8_t* base) {
+  static std::once_flag once;
+  std::call_once(once, [base] {
+    const char* want = std::getenv("NHL_FIND_STRING");
+    if (!want || !*want) return;
+    const size_t n = std::strlen(want);
+    for (uint32_t page = 0x82000000u; page < 0x84000000u; page += 0x10000) {
+      MEMORY_BASIC_INFORMATION mbi{};
+      if (!VirtualQuery(base + page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+          (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        continue;
+      const uint8_t* p = base + page;
+      for (uint32_t i = 0; i + n <= 0x10000; ++i)
+        if (p[i] == uint8_t(want[0]) && std::memcmp(p + i, want, n) == 0)
+          REXLOG_INFO("[online] '{}' at {:08X}", want, page + i);
+    }
+    REXLOG_INFO("[online] searched the game image for '{}'", want);
+  });
+}
+
 REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
   NHL_SDK(NetDll_XNetGetTitleXnAddr);
   if (!Cfg().enabled) return CallSdk();
@@ -359,8 +539,14 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
     if (IsOurXnAddr(xna)) {
       ip = Cfg().local;
     } else {
-      std::memcpy(&ip, xna + 4, 4);  // inaOnline
-      if (!ip) std::memcpy(&ip, xna, 4);
+      // ina (LAN) for a peer on our subnet, else inaOnline, which the server
+      // sets to the public address it sees (tools/blazeserver, UserSessions).
+      uint32_t ina, online;
+      std::memcpy(&ina, xna, 4);
+      std::memcpy(&online, xna + 4, 4);
+      const bool same_subnet = std::memcmp(&ina, &Cfg().local, 3) == 0;
+      const bool tunneled = (ntohl(ina) >> 16) == 0x0A42;  // 10.66/16: through the tunnel
+      ip = (same_subnet || tunneled || !online) ? ina : online;
       if (ip) g_last_peer.store(ip);
     }
   }
@@ -559,6 +745,7 @@ REX_HOOK_RAW(__imp__XNetLogonGetTitleID) {
 
 // DWORD XamUserGetSigninState(user): 2 = signed in to Live.
 REX_HOOK_RAW(__imp__XamUserGetSigninState) {
+  FindStringOnce(base);
   NHL_SDK(XamUserGetSigninState);
   const uint32_t user = ctx.r3.u32;
   CallSdk();
@@ -572,7 +759,7 @@ REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
   const uint32_t user = ctx.r3.u32, priv = ctx.r4.u32, out = ctx.r5.u32;
   CallSdk();
   if (Cfg().enabled && ctx.r3.u32 == 0 && out) StoreBE32(base + out, 1);
-  if (Cfg().trace) REXLOG_INFO("[online] XamUserCheckPrivilege(user {}, priv {})", user, priv);
+  if (Cfg().trace > 1) REXLOG_INFO("[online] XamUserCheckPrivilege(user {}, priv {})", user, priv);
 }
 
 // DWORD XamCreateEnumeratorHandle(user, app, open_msg, close_msg, extra_size,
@@ -608,38 +795,6 @@ REX_HOOK_RAW(__imp__XamCreateEnumeratorHandle) {
   ctx.r3.u64 = 0;
 }
 
-// --- Diagnostic: DirtySock NetConn state (NHL_ONLINE_TRACE >= 1) -------------
-// sub_825783C0 is NetConn's per-frame update (r3 = NetConn ref; +400 is its
-// connect state, +404 the XNetGetTitleXnAddr status, +408 the 'conn' status).
-// Log every word of the ref that changes, muting words that change constantly
-// (timers), so the step the EA connect stalls on shows up in the log.
-REX_EXTERN(__imp__sub_825783C0);
-extern "C" REX_FUNC(sub_825783C0) {
-  const uint32_t ref = ctx.r3.u32;
-  __imp__sub_825783C0(ctx, base);
-  if (!Cfg().enabled || !Cfg().trace || !ref) return;
-  constexpr uint32_t kWords = 0x600 / 4;
-  static uint32_t last_ref = 0;
-  static uint32_t prev[kWords];
-  static uint16_t changes[kWords];
-  const uint8_t* p = base + ref;
-  if (ref != last_ref) {
-    last_ref = ref;
-    for (uint32_t i = 0; i < kWords; ++i) prev[i] = LoadBE32(p + i * 4), changes[i] = 0;
-    REXLOG_INFO("[netconn] ref {:08X} state {} xnaddr {:08X} conn {:08X}", ref,
-                prev[400 / 4], prev[404 / 4], prev[408 / 4]);
-    return;
-  }
-  for (uint32_t i = 0; i < kWords; ++i) {
-    const uint32_t v = LoadBE32(p + i * 4);
-    if (v == prev[i]) continue;
-    if (++changes[i] <= 24)
-      REXLOG_INFO("[netconn] +{:03X} {:08X} -> {:08X}{}", i * 4, prev[i], v,
-                  changes[i] == 24 ? " (muted)" : "");
-    prev[i] = v;
-  }
-}
-
 // --- Datagram sockets --------------------------------------------------------
 // Peer game traffic (DirtySock CommUDP / VDP) is UDP, and the SDK's UDP path
 // cannot carry it: XSocket::SendTo turns the big-endian guest address into a
@@ -661,7 +816,16 @@ struct PendingRecv {
   SOCKET native;
   uint32_t buffer, length, from, fromlen, event;
   bool signaled = false;
+  uint16_t port = 0;  // local port, for datagrams from the tunnel
 };
+
+// Datagrams the tunnel delivered, by the local port they are for.
+struct TunnelPacket {
+  uint32_t ip;     // sender's virtual address, network order
+  uint16_t port;   // sender's port
+  std::vector<uint8_t> data;
+};
+std::unordered_map<uint16_t, std::deque<TunnelPacket>> g_tunnel_in;  // under g_dgram_mutex
 
 std::mutex g_dgram_mutex;
 std::condition_variable g_dgram_cv;
@@ -688,6 +852,353 @@ bool NativeHandle(uint32_t socket, SOCKET& out) {
   out = SOCKET(object->native_handle());
   return true;
 }
+
+bool Tunneled() { return Cfg().tunnel != INVALID_SOCKET; }
+bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
+
+uint16_t LocalPort(SOCKET native) {
+  sockaddr_in local{};
+  int len = sizeof(local);
+  return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
+}
+
+void OnTunnelLive(const char* p, int n);
+
+void TunnelReceive() {
+  std::vector<char> buf(4096);
+  for (;;) {
+    const int n = ::recv(Cfg().tunnel, buf.data(), int(buf.size()), 0);
+    if (n < 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      continue;
+    }
+    if (n < 8 || std::memcmp(buf.data(), "NHLT", 4) != 0) continue;
+    if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9) {
+      OnTunnelLive(buf.data(), n);
+      continue;
+    }
+    if (n < 16 || buf[4] != 4) continue;
+    TunnelPacket packet;
+    uint16_t dport;
+    std::memcpy(&packet.ip, buf.data() + 8, 4);
+    std::memcpy(&packet.port, buf.data() + 12, 2);
+    std::memcpy(&dport, buf.data() + 14, 2);
+    packet.data.assign(buf.data() + 16, buf.data() + n);
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      auto& queue = g_tunnel_in[dport];
+      if (queue.size() < 512) queue.push_back(std::move(packet));
+    }
+    g_dgram_cv.notify_one();
+  }
+}
+
+void StartTunnelReceiver() {
+  static std::once_flag once;
+  if (Tunneled()) std::call_once(once, [] { std::thread(TunnelReceive).detach(); });
+}
+
+bool TunnelPending(uint16_t port) {
+  auto it = g_tunnel_in.find(port);
+  return it != g_tunnel_in.end() && !it->second.empty();
+}
+
+// --- Friends and invites -------------------------------------------------------
+// Live's friends list and game invites, served by the match server through the
+// game tunnel (tools/matchserver, Tunnel: kinds 5-9), which knows the account
+// behind each XUID and who is in the game right now.
+//
+// XFriendsCreateEnumerator is XMsgInProcessCall(XLIVEBASE 0xFC, 0x58020, work
+// buffer, args); the SDK fails it, so the game said "your friends list is
+// empty". The args block (the game's XOnline marshaller, sub_830D7330) holds
+// 16-byte entries {u32 kind, pad, u64 value} whose values are the addresses of
+// user index, starting index, count, then pcbBuffer and phEnum themselves.
+// Items are XONLINE_FRIEND, 0xC4 bytes (the game sizes its buffer 100 * 196).
+constexpr uint32_t kXLiveBase = 0xFC;
+constexpr uint32_t kFriendsEnumerate = 0x58020;
+constexpr size_t kFriendSize = 0xC4;
+constexpr uint32_t kTitleId = 0x454109EC;
+constexpr uint32_t kFriendOnline = 0x1, kFriendPlaying = 0x2, kFriendJoinable = 0x10;
+constexpr uint32_t kNotifyInviteAccepted = 0x02000002;  // XN_LIVE_INVITE_ACCEPTED
+constexpr size_t kSessionInfoSize = 60;                 // XSESSION_INFO
+
+struct Friend {
+  uint64_t xuid = 0;
+  std::string name;  // also the gamertag
+  bool online = false;
+};
+
+struct Invite {
+  uint32_t id = 0;
+  uint64_t from = 0;
+  std::string name;
+  std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
+};
+
+std::mutex g_live_mutex;
+std::condition_variable g_live_cv;
+std::vector<Friend> g_friends;            // the last list the server sent
+uint32_t g_friends_nonce = 0;             // ... in answer to this request
+std::deque<Invite> g_invites;             // received, waiting for an answer
+std::optional<Invite> g_accepted;         // for XInviteGetAcceptedInfo
+std::unordered_set<uint64_t> g_seen_invites;
+std::unordered_map<uint32_t, uint8_t> g_invite_acks;
+std::unordered_map<uint32_t, std::vector<uint8_t>> g_sessions;  // guest session -> XSESSION_INFO
+uint32_t g_presence_session = 0;
+
+// Same derivation as profile.cpp's signed-in XUID (and the server's xuid_for).
+uint64_t XuidForName(std::string name) {
+  name.resize(std::min<size_t>(name.size(), 15));
+  uint32_t h = 2166136261u;
+  for (char ch : name) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
+  return 0x0009000000000000ull | h;
+}
+
+void TunnelSend(uint8_t kind, const void* body, size_t len) {
+  std::vector<char> packet(8 + len);
+  std::memcpy(packet.data(), "NHLT", 4);
+  packet[4] = char(kind);
+  if (len) std::memcpy(packet.data() + 8, body, len);
+  ::send(Cfg().tunnel, packet.data(), int(packet.size()), 0);
+}
+
+// Tunnel kinds 6, 8 and 9 (TunnelReceive hands them here).
+void OnTunnelLive(const char* p, int n) {
+  const uint8_t kind = uint8_t(p[4]);
+  std::lock_guard lock(g_live_mutex);
+  if (kind == 6 && n >= 13) {
+    std::vector<Friend> list;
+    const int count = uint8_t(p[12]);
+    for (int i = 0; i < count && 13 + (i + 1) * 25 <= n; ++i) {
+      const char* e = p + 13 + i * 25;
+      Friend f;
+      std::memcpy(&f.xuid, e, 8);
+      f.online = (e[8] & 1) != 0;
+      f.name.assign(e + 9, strnlen(e + 9, 16));
+      list.push_back(std::move(f));
+    }
+    g_friends = std::move(list);
+    std::memcpy(&g_friends_nonce, p + 8, 4);
+  } else if (kind == 8 && n >= 37) {
+    Invite inv;
+    std::memcpy(&inv.id, p + 8, 4);
+    std::memcpy(&inv.from, p + 12, 8);
+    inv.name.assign(p + 20, strnlen(p + 20, 16));
+    const int len = std::min(uint8_t(p[36]), uint8_t(n - 37));
+    inv.info.assign(p + 37, p + 37 + len);
+    // The sender repeats an invite until it hears back; show it once.
+    if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
+      REXLOG_INFO("[online] {} invited you", inv.name);
+      g_invites.push_back(std::move(inv));
+    }
+  } else if (kind == 9 && n >= 13) {
+    uint32_t id;
+    std::memcpy(&id, p + 8, 4);
+    g_invite_acks[id] = uint8_t(p[12]);
+  }
+  g_live_cv.notify_all();
+}
+
+// Dev/test override: NHL_ONLINE_FRIENDS=Name1,Name2 (all shown online).
+std::vector<Friend> FriendList() {
+  if (const char* env = std::getenv("NHL_ONLINE_FRIENDS"); env && *env) {
+    std::vector<Friend> out;
+    std::string list = env;
+    for (size_t at = 0; at < list.size();) {
+      size_t comma = list.find(',', at);
+      if (comma == std::string::npos) comma = list.size();
+      if (comma > at) out.push_back({XuidForName(list.substr(at, comma - at)), list.substr(at, comma - at), true});
+      at = comma + 1;
+    }
+    return out;
+  }
+  if (!Tunneled()) return {};
+  StartTunnelReceiver();
+  const uint32_t nonce = std::random_device{}() | 1;
+  TunnelSend(5, &nonce, 4);
+  std::unique_lock lock(g_live_mutex);
+  if (!g_live_cv.wait_for(lock, std::chrono::milliseconds(1500), [&] { return g_friends_nonce == nonce; }))
+    REXLOG_WARN("[online] the server did not send the friends list; showing the last one");
+  return g_friends;
+}
+
+void WriteFriend(uint8_t* item, const Friend& f) {
+  std::memset(item, 0, kFriendSize);
+  StoreBE64(item + 0x00, f.xuid);
+  std::memcpy(item + 0x08, f.name.data(), std::min<size_t>(f.name.size(), 15));
+  StoreBE32(item + 0x18, f.online ? kFriendOnline | kFriendPlaying | kFriendJoinable : 0);
+  StoreBE32(item + 0x24, f.online ? kTitleId : 0);
+  static const char presence[] = "Playing RinkSide";
+  if (f.online) {
+    StoreBE32(item + 0x40, uint32_t(sizeof(presence)));
+    for (size_t i = 0; i < sizeof(presence); ++i) StoreBE16(item + 0x44 + i * 2, uint8_t(presence[i]));
+  }
+}
+
+uint32_t ArgAddress(uint8_t* base, uint32_t args, int index) {
+  return uint32_t(LoadBE64(base + args + index * 16 + 8));
+}
+
+REX_HOOK_RAW(__imp__XMsgInProcessCall) {
+  NHL_SDK(XMsgInProcessCall);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (!Cfg().enabled || a[0] != kXLiveBase || a[1] != kFriendsEnumerate || !a[3]) {
+    CallSdk();
+    if (Cfg().trace >= (a[0] == kXLiveBase ? 1 : 2)) TraceCall("XMsgInProcessCall", a, ctx.r3.u32);
+    return;
+  }
+  const uint32_t args = a[3];
+  const uint32_t user = LoadBE32(base + ArgAddress(base, args, 0));
+  const uint32_t start = LoadBE32(base + ArgAddress(base, args, 1));
+  const uint32_t count = LoadBE32(base + ArgAddress(base, args, 2));
+  const uint32_t size_out = ArgAddress(base, args, 3), handle_out = ArgAddress(base, args, 4);
+  const std::vector<Friend> friends = FriendList();
+  using namespace rex::system;
+  auto e = make_object<XStaticUntypedEnumerator>(REX_KERNEL_STATE(), count ? count : 1, kFriendSize);
+  const rex::X_STATUS st = e->Initialize(user, kXLiveBase, kFriendsEnumerate, 0, 0, 0, nullptr);
+  if (XFAILED(st)) {
+    ctx.r3.u64 = st;
+    return;
+  }
+  for (size_t i = start; i < friends.size() && i - start < count; ++i) WriteFriend(e->AppendItem(), friends[i]);
+  if (size_out) StoreBE32(base + size_out, uint32_t(count * kFriendSize));
+  if (handle_out) StoreBE32(base + handle_out, e->handle());
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XFriendsCreateEnumerator(user {}, start {}, count {}) -> {} friends", user, start,
+                count, e->item_count());
+  ctx.r3.u64 = 0;
+}
+
+// XSessionCreate / XSessionDelete (XGI 0xFB, 0xB0010 / 0xB0011): the SDK
+// creates nothing, so a hosted session has no XSESSION_INFO. A host's gets one
+// here (a new online-peer XNKID, this console's XNADDR, a key), which is what
+// an invite to it carries.
+constexpr uint32_t kSessionCreate = 0xB0010, kSessionDelete = 0xB0011;
+constexpr uint32_t kSessionHost = 0x1, kSessionPresence = 0x2;
+
+void OnSessionRequest(uint8_t* base, uint32_t msg, uint32_t buffer) {
+  if ((msg != kSessionCreate && msg != kSessionDelete) || !buffer) return;
+  const uint32_t session = LoadBE32(base + buffer);
+  std::lock_guard lock(g_live_mutex);
+  if (msg == kSessionDelete) {
+    g_sessions.erase(session);
+    if (g_presence_session == session) g_presence_session = 0;
+    return;
+  }
+  const uint32_t flags = LoadBE32(base + buffer + 4), info = LoadBE32(base + buffer + 20);
+  const uint32_t nonce = LoadBE32(base + buffer + 24);
+  if (!info) return;
+  uint8_t* x = base + info;
+  static const uint8_t zero[8] = {};
+  if ((flags & kSessionHost) && std::memcmp(x, zero, 8) == 0) {
+    std::random_device rd;
+    for (int i = 0; i < 8; ++i) x[i] = uint8_t(rd());
+    x[0] = uint8_t((x[0] & 0x1F) | 0x80);  // XNET_XNKID_ONLINE_PEER
+    FillXnAddr(x + 8);
+    for (int i = 44; i < 60; ++i) x[i] = uint8_t(rd());
+    if (nonce) StoreBE64(base + nonce, (uint64_t(rd()) << 32) | rd());
+  }
+  g_sessions[session].assign(x, x + kSessionInfoSize);
+  if ((flags & kSessionPresence) || !g_presence_session) g_presence_session = session;
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XSessionCreate(flags {:X}) session {:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                flags, x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
+}
+
+// XInviteSend(user, count, const XUID* invitees, const WCHAR* text, XOVERLAPPED*):
+// the game's wrapper marshals it for Live; the server delivers it instead (the
+// game shows the invited player's answer through the session, not this call).
+REX_EXTERN(__imp__sub_830D75F0);
+extern "C" REX_FUNC(sub_830D75F0) {
+  if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
+  StartTunnelReceiver();
+  const uint32_t count = ctx.r4.u32, xuids = ctx.r5.u32, overlapped = ctx.r7.u32;
+  std::vector<uint8_t> info(kSessionInfoSize, 0);
+  {
+    std::lock_guard lock(g_live_mutex);
+    if (auto it = g_sessions.find(g_presence_session); it != g_sessions.end()) info = it->second;
+  }
+  for (uint32_t i = 0; i < count && xuids; ++i) {
+    const uint64_t to = LoadBE64(base + xuids + i * 8);
+    const uint32_t id = std::random_device{}();
+    std::vector<char> body(13 + info.size());
+    std::memcpy(body.data(), &id, 4);
+    std::memcpy(body.data() + 4, &to, 8);
+    body[12] = char(info.size());
+    std::memcpy(body.data() + 13, info.data(), info.size());
+    // Datagrams can be lost: repeat until the server answers.
+    std::thread([id, to, body = std::move(body)] {
+      for (int attempt = 0; attempt < 5; ++attempt) {
+        TunnelSend(7, body.data(), body.size());
+        std::unique_lock lock(g_live_mutex);
+        if (g_live_cv.wait_for(lock, std::chrono::milliseconds(700), [&] { return g_invite_acks.count(id) != 0; })) {
+          static const char* const kStatus[] = {"delivered", "not in the game", "not a friend"};
+          const uint8_t status = g_invite_acks[id];
+          REXLOG_INFO("[online] invite to {:016X}: {}", to, status < 3 ? kStatus[status] : "refused");
+          return;
+        }
+      }
+      REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
+    }).detach();
+  }
+  if (Cfg().trace) REXLOG_INFO("[online] XInviteSend({} players)", count);
+  if (overlapped) {
+    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);
+    ctx.r3.u64 = 997;  // ERROR_IO_PENDING, as the wrapper returns
+  } else {
+    ctx.r3.u64 = 0;
+  }
+}
+
+// XInviteGetAcceptedInfo(user, XINVITE_INFO*): xuidInvitee @0, xuidInviter @8,
+// dwTitleID @16, XSESSION_INFO hostInfo @20, fFromGameInvite @80.
+REX_EXTERN(__imp__sub_830D74C0);
+extern "C" REX_FUNC(sub_830D74C0) {
+  std::optional<Invite> accepted;
+  {
+    std::lock_guard lock(g_live_mutex);
+    accepted = g_accepted;
+  }
+  if (!Cfg().enabled || !accepted || !ctx.r4.u32) return __imp__sub_830D74C0(ctx, base);
+  uint8_t* x = base + ctx.r4.u32;
+  std::memset(x, 0, 84);
+  const char* me = std::getenv("NHL_PROFILE_NAME");
+  StoreBE64(x + 0, XuidForName(me && *me ? me : "Player"));
+  StoreBE64(x + 8, accepted->from);
+  StoreBE32(x + 16, kTitleId);
+  std::memcpy(x + 20, accepted->info.data(), std::min(accepted->info.size(), kSessionInfoSize));
+  StoreBE32(x + 80, 1);
+  if (Cfg().trace) REXLOG_INFO("[online] XInviteGetAcceptedInfo -> invite from {}", accepted->name);
+  ctx.r3.u64 = 0;
+}
+
+}  // namespace
+
+namespace nhl::online {
+
+bool PendingInvite(std::string* from) {
+  std::lock_guard lock(g_live_mutex);
+  if (g_invites.empty()) return false;
+  if (from) *from = g_invites.front().name;
+  return true;
+}
+
+void AnswerInvite(bool accept) {
+  std::optional<Invite> chosen;
+  {
+    std::lock_guard lock(g_live_mutex);
+    if (g_invites.empty()) return;
+    chosen = std::move(g_invites.front());
+    g_invites.pop_front();
+    if (accept) g_accepted = chosen;
+  }
+  REXLOG_INFO("[online] invite from {} {}", chosen->name, accept ? "accepted" : "declined");
+  if (accept) REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+}
+
+}  // namespace nhl::online
+
+namespace {
 
 bool Readable(SOCKET native) {
   fd_set set;
@@ -727,6 +1238,31 @@ void StoreFrom(uint8_t* base, uint32_t from, uint32_t fromlen, const sockaddr_in
 // One pending datagram without blocking; the length, or -1 with `error` set.
 int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buffer, uint32_t length,
                     uint32_t from, uint32_t fromlen, uint32_t& error) {
+  if (Tunneled()) {
+    TunnelPacket packet;
+    bool have = false;
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      auto it = g_tunnel_in.find(LocalPort(native));
+      if (it != g_tunnel_in.end() && !it->second.empty()) {
+        packet = std::move(it->second.front());
+        it->second.pop_front();
+        have = true;
+      }
+    }
+    if (have) {
+      const int n = int(std::min<size_t>(length, packet.data.size()));
+      std::memcpy(base + buffer, packet.data.data(), size_t(n));
+      sockaddr_in addr{};
+      addr.sin_family = AF_INET;
+      addr.sin_port = htons(packet.port);
+      addr.sin_addr.s_addr = packet.ip;
+      CountDatagram("recv", socket, packet.ip, packet.port, n);
+      g_last_peer.store(packet.ip);
+      StoreFrom(base, from, fromlen, addr);
+      return n;
+    }
+  }
   for (;;) {
     if (!Readable(native)) {
       error = kWsaEWouldBlock;
@@ -759,20 +1295,48 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
   addr.sin_family = AF_INET;
   std::memcpy(&addr.sin_port, sa + 2, 2);
   std::memcpy(&addr.sin_addr, sa + 4, 4);
-  // DirtySock's send-address remap can put 127.0.0.1 on the wire for the
-  // remote peer; copies sharing one PC live on their own loopback address.
+  // DirtySock reaches its peer through the XLSP mapping (XNetServerToInAddr),
+  // so the address on the wire is the Blaze server's (127.0.0.1 with a local
+  // server), not the peer's: game traffic goes to the actual peer instead (the
+  // server has no game port). Copies sharing one PC live on their own loopback
+  // address, so 127.0.0.1 is never a peer either.
   const uint32_t loopback = htonl(INADDR_LOOPBACK), peer = g_last_peer.load();
-  if (addr.sin_addr.s_addr == loopback && Cfg().local != loopback && peer)
+  const uint32_t dest = addr.sin_addr.s_addr;
+  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer)
     addr.sin_addr.s_addr = peer;
+  if (Tunneled() && IsTunnelAddress(addr.sin_addr.s_addr)) {
+    std::vector<char> packet(16 + length);
+    std::memcpy(packet.data(), "NHLT\x04\0\0\0", 8);
+    std::memcpy(packet.data() + 8, &addr.sin_addr.s_addr, 4);
+    const uint16_t dport = ntohs(addr.sin_port), sport = LocalPort(native);
+    std::memcpy(packet.data() + 12, &dport, 2);
+    std::memcpy(packet.data() + 14, &sport, 2);
+    std::memcpy(packet.data() + 16, data, length);
+    if (::send(Cfg().tunnel, packet.data(), int(packet.size()), 0) < 0) {
+      const int error = WSAGetLastError();
+      CountDatagram("send FAILED (tunnel)", socket, addr.sin_addr.s_addr, dport, error);
+      WSASetLastError(error);
+      return -1;
+    }
+    CountDatagram("send", socket, addr.sin_addr.s_addr, dport, int(length));
+    return int(length);
+  }
   const int n = ::sendto(native, reinterpret_cast<const char*>(data), int(length), 0,
                          reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
-  if (n >= 0) CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+  if (n >= 0) {
+    CountDatagram("send", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+  } else {
+    const int error = WSAGetLastError();
+    CountDatagram("send FAILED", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), error);
+    WSASetLastError(error);
+  }
   return n;
 }
 
 void WatchPendingRecvs() {
   for (;;) {
     std::vector<std::pair<uint32_t, SOCKET>> armed;
+    std::vector<uint32_t> tunnel_events;
     {
       std::unique_lock lock(g_dgram_mutex);
       g_dgram_cv.wait(lock, [&] {
@@ -781,7 +1345,14 @@ void WatchPendingRecvs() {
           if (!op.signaled) armed.emplace_back(overlapped, op.native);
         return !armed.empty();
       });
+      for (auto& [overlapped, op] : g_pending_recvs) {
+        if (!op.signaled && op.port && TunnelPending(op.port)) {
+          op.signaled = true;
+          tunnel_events.push_back(op.event);
+        }
+      }
     }
+    for (uint32_t event : tunnel_events) SignalEvent(event);
     fd_set set;
     FD_ZERO(&set);
     for (const auto& [overlapped, native] : armed) FD_SET(native, &set);
@@ -819,8 +1390,11 @@ REX_HOOK_RAW(__imp__NetDll_socket) {
   const uint32_t type = ctx.r5.u32;
   CallSdk();
   if (Cfg().enabled && type == SOCK_DGRAM && ctx.r3.u32 != 0xFFFFFFFFu) {
-    std::lock_guard lock(g_dgram_mutex);
-    g_dgram_sockets.insert(ctx.r3.u32);
+    {
+      std::lock_guard lock(g_dgram_mutex);
+      g_dgram_sockets.insert(ctx.r3.u32);
+    }
+    StartTunnelReceiver();
   }
   if (Cfg().trace) TraceCall("NetDll_socket", a, ctx.r3.u32);
 }
@@ -863,6 +1437,8 @@ REX_HOOK_RAW(__imp__NetDll_sendto) {
   const uint32_t socket = ctx.r4.u32, buffer = ctx.r5.u32, length = ctx.r6.u32, to = ctx.r8.u32;
   SOCKET native;
   if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    if (Cfg().enabled && Cfg().trace && to)
+      REXLOG_WARN("[udp] sendto on untracked socket {:08X} (SDK path)", socket);
     WSASetLastError(0);
     CallSdk();
     return ForwardWsaError(ctx, base, WSAGetLastError());
@@ -881,8 +1457,11 @@ REX_HOOK_RAW(__imp__NetDll_WSASendTo) {
   const uint32_t socket = ctx.r4.u32, buffers = ctx.r5.u32, count = ctx.r6.u32,
                  sent = ctx.r7.u32, to = ctx.r9.u32;
   SOCKET native;
-  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native))
+  if (!Cfg().enabled || !to || !IsDatagram(socket) || !NativeHandle(socket, native)) {
+    if (Cfg().enabled && Cfg().trace && to)
+      REXLOG_WARN("[udp] WSASendTo on untracked socket {:08X} (SDK path)", socket);
     return CallSdk();
+  }
   std::vector<uint8_t> data;
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t len = LoadBE32(base + buffers + i * 8), buf = LoadBE32(base + buffers + i * 8 + 4);
@@ -952,7 +1531,8 @@ REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
   }
   {
     std::lock_guard lock(g_dgram_mutex);
-    g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen, event, false};
+    g_pending_recvs[overlapped] = {socket, native, buffer, length, from, fromlen, event, false,
+                                   Tunneled() ? LocalPort(native) : uint16_t(0)};
   }
   StartRecvWatcher();
   g_dgram_cv.notify_one();
@@ -1029,18 +1609,21 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // Online versus requires "the latest roster": the game fetches
 // fetchClientConfig("OSDK_ROSTER") and sub_831E74F8(checker, url, ver, csum)
 // returns 1 when the server's version equals the roster the game holds
-// (otherwise it offers a roster download that we have no file for). Every
-// recomp player runs the same shipped roster, so online it is always current.
+// (otherwise it offers a roster download that we have no file for). The
+// server publishes no roster, so that check is waved through; the same
+// function also compares the local roster with a game's OSDK_rosterVersion
+// when joining it, and that result stands, so players with different rosters
+// (tools/roster_xbox.py) never share a match and desync.
 REX_EXTERN(__imp__sub_831E74F8);
 extern "C" REX_FUNC(sub_831E74F8) {
   const uint32_t sp = ctx.r1.u32 - 176, ver = ctx.r5.u32;
   __imp__sub_831E74F8(ctx, base);
   if (!Cfg().enabled) return;
+  const char* server = ver ? reinterpret_cast<const char*>(base + ver) : "";
   if (Cfg().trace)
-    REXLOG_INFO("[online] roster check: server '{}' local '{}' -> {}",
-                ver ? reinterpret_cast<const char*>(base + ver) : "",
+    REXLOG_INFO("[online] roster check: server '{}' local '{}' -> {}", server,
                 reinterpret_cast<const char*>(base + sp + 80), ctx.r3.u32);
-  ctx.r3.u64 = 1;
+  if (!*server) ctx.r3.u64 = 1;
 }
 
 // --- Tuner set check -----------------------------------------------------------

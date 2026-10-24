@@ -148,7 +148,6 @@ void rex_pin_pcores_if_hybrid();
 // Lockstep netplay (src/netplay.cpp). Env-gated (NHL_NETPLAY); no-op when unset.
 // Forward-declared so <winsock2.h> stays out of here.
 namespace nhl::netplay { void Init(); }
-namespace nhl::stream { void Init(); }
 #endif
 
 class NhllegacyApp : public rex::ReXApp {
@@ -170,7 +169,6 @@ class NhllegacyApp : public rex::ReXApp {
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Open the netplay socket before the guest starts polling input.
     nhl::netplay::Init();
-    nhl::stream::Init();
 #endif
 
     // Substitute our renderer for the SDK's default D3D12 backend. The base
@@ -487,6 +485,8 @@ class NhllegacyApp : public rex::ReXApp {
   // LZX-compressed — so overlaying loose files is how we avoid repacking them.)
   void OnPostSetup() override {
     namespace fs = rex::filesystem;
+    // The SDK titles the window after the app ("nhllegacy <build>").
+    if (window()) window()->SetTitle("RinkSide");
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);

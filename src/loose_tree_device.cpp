@@ -158,8 +158,22 @@ class LooseTreeEntry final : public fs::Entry {
         const auto fsz = de.file_size(sec);
         if (!sec) sz = static_cast<size_t>(fsz);
       }
+      std::filesystem::path host = de.path();
+      if (!dir) {
+        std::error_code mec;
+        auto mod = static_cast<LooseTreeDevice*>(device_)->mods_root() /
+                   std::filesystem::path(child_rel).make_preferred();
+        if (std::filesystem::is_regular_file(mod, mec)) {
+          const auto msz = std::filesystem::file_size(mod, mec);
+          if (!mec) {
+            REXLOG_INFO("[mods] {} <- {} ({} bytes)", child_rel, mod.string(), msz);
+            host = mod;
+            sz = static_cast<size_t>(msz);
+          }
+        }
+      }
       auto child = std::make_unique<LooseTreeEntry>(device_, this, child_rel,
-                                                    de.path(), dir, sz);
+                                                    host, dir, sz);
       if (dir) child->Populate();
       children_.push_back(std::move(child));
     }

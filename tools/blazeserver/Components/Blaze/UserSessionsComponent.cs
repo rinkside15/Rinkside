@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Blaze3SDK;
 using Blaze3SDK.Blaze;
 using Blaze3SDK.Components;
@@ -13,6 +15,7 @@ internal class UserSessionsComponent : UserSessionsBase.Server
         if (serverPlayer == null) return Task.FromResult(new NullStruct());
 
         var serverPlayerExtendedData = serverPlayer.ExtendedData;
+        SetPublicAddress(request.mAddress, context);
         serverPlayerExtendedData.mAddress = request.mAddress;
         serverPlayerExtendedData.mQosData = request.mQosData;
         serverPlayerExtendedData.mBestPingSiteAlias = request.mPingSiteLatencyByAliasMap.MinBy(pair => pair.Value).Key;
@@ -25,6 +28,27 @@ internal class UserSessionsComponent : UserSessionsBase.Server
         }, true);
 
         return Task.FromResult(new NullStruct());
+    }
+
+    // The game's XNADDR (XboxClientAddress.XDDR) holds its LAN address twice:
+    // ina at 0 and inaOnline at 4. Peers on other networks need the public
+    // one, which only the server sees, so inaOnline becomes the address this
+    // connection comes from; the game uses ina for peers on its own subnet
+    // (src/online/online.cpp, XNetXnAddrToInAddr).
+    private static void SetPublicAddress(NetworkAddress address, BlazeRpcContext context)
+    {
+        if (address?.XboxClientAddress is not { mXnAddr: { Length: >= 8 } xnAddr }) return;
+        if (context.Connection.Socket.RemoteEndPoint is not IPEndPoint remote) return;
+        var ip = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+        if (ip.AddressFamily != AddressFamily.InterNetwork || IsPrivate(ip)) return;
+        ip.GetAddressBytes().CopyTo(xnAddr, 4);
+    }
+
+    private static bool IsPrivate(IPAddress ip)
+    {
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || b[0] == 127 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) ||
+               (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] < 128);
     }
 
     // public override Task<NullStruct> UpdateExtendedDataAttributeAsync(NullStruct request, BlazeRpcContext context)

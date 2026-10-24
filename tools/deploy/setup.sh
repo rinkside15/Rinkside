@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Installs / updates the NHL Legacy online server on a Linux VM (Ubuntu 22.04+,
+# x64 or ARM), from the package tools/deploy/build_package.ps1 makes. Run as root
+# from the unpacked package:   sudo ./setup.sh [domain]
+#
+# With a domain (e.g. nhllegacy.duckdns.org, pointing at this machine; ports 80
+# and 443 open), Caddy serves the match server over HTTPS on it with a Let's
+# Encrypt certificate it renews itself; launchers then use https://<domain>.
+# It also serves launcher updates from /opt/nhl/updates (published by
+# tools/deploy/publish_update.ps1) at https://<domain>/updates/.
+#
+# Installs into /opt/nhl:
+#   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
+#            own online mode; TCP 42124 (redirector) and 16767
+#   match/   the match server (tools/matchserver): launcher accounts, stats,
+#            roster packs on TCP 8470, the game tunnel on UDP 47801
+# as the systemd services nhl-blaze and nhl-match (restart on failure, start at
+# boot), run by the system user "nhl". Re-running updates the programs and keeps
+# the data (accounts database, config, shared key).
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+domain="${1:-}"
+[ "$(id -u)" -eq 0 ] || { echo "run as root (sudo ./setup.sh)"; exit 1; }
+
+case "$(uname -m)" in
+  aarch64|arm64) rid=linux-arm64 ;;
+  x86_64|amd64)  rid=linux-x64 ;;
+  *) echo "unsupported CPU: $(uname -m)"; exit 1 ;;
+esac
+command -v python3 >/dev/null || { apt-get update && apt-get install -y python3; }
+
+id nhl >/dev/null 2>&1 || useradd --system --home-dir /opt/nhl --shell /usr/sbin/nologin nhl
+mkdir -p /opt/nhl/blaze /opt/nhl/match
+systemctl stop nhl-blaze nhl-match 2>/dev/null || true
+
+cp -r "$here/blazeserver-$rid/." /opt/nhl/blaze/
+chmod +x /opt/nhl/blaze/blazeserver
+cp -r "$here/matchserver/." /opt/nhl/match/
+[ -f "$here/latest.nhlpack" ] && cp "$here/latest.nhlpack" /opt/nhl/match/latest.nhlpack
+
+# The key the Blaze server reports finished games to the match server with.
+[ -f /opt/nhl/server.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/server.key
+key="$(cat /opt/nhl/server.key)"
+if [ ! -f /opt/nhl/blaze/zamboni-config.yml ]; then
+  cat > /opt/nhl/blaze/zamboni-config.yml <<EOF
+CoreServerIp: auto
+LogLevel: Info
+ZamboniTopology: PeerHosted
+StartLocalGameServerProvider: false
+MatchServerUrl: http://127.0.0.1:8470
+MatchServerKey: $key
+NewsTitle: RinkSide
+NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
+EOF
+fi
+chown -R nhl:nhl /opt/nhl
+chmod 600 /opt/nhl/server.key
+
+cat > /etc/systemd/system/nhl-blaze.service <<EOF
+[Unit]
+Description=NHL Legacy Blaze server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/blaze
+ExecStart=/opt/nhl/blaze/blazeserver
+Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+StandardInput=null
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/nhl-match.service <<EOF
+[Unit]
+Description=NHL Legacy match server (accounts, stats, rosters, game tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/match
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# The VM's own firewall (Oracle's Ubuntu images reject everything but SSH).
+open_port() {
+  iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null || iptables -I INPUT -p "$1" --dport "$2" -j ACCEPT
+}
+open_port tcp 8470
+open_port tcp 42124
+open_port tcp 16767
+open_port udp 47801
+if [ -n "$domain" ]; then
+  open_port tcp 80
+  open_port tcp 443
+fi
+if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/dev/null; fi
+
+if [ -n "$domain" ]; then
+  command -v caddy >/dev/null || { apt-get update -qq && apt-get install -y caddy; }
+  mkdir -p /opt/nhl/updates
+  chown "${SUDO_USER:-root}" /opt/nhl/updates  # publish_update.ps1 uploads as the SSH user
+  chmod 755 /opt/nhl/updates
+  cat > /etc/caddy/Caddyfile <<EOF
+$domain {
+	# Short link for new players: the current install zip.
+	redir /download /updates/download/RinkSide.zip 302
+	handle /updates/* {
+		root * /opt/nhl
+		file_server {
+			precompressed gzip
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8470
+	}
+}
+EOF
+  systemctl enable caddy >/dev/null 2>&1 || true
+  systemctl restart caddy
+fi
+
+systemctl daemon-reload
+systemctl enable --now nhl-match nhl-blaze
+sleep 3
+systemctl --no-pager --lines=0 status nhl-match nhl-blaze || true
+ip="$(curl -s https://checkip.amazonaws.com || true)"
+echo
+if [ -n "$domain" ]; then
+  echo "Done. Launcher server address: https://$domain"
+else
+  echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
+fi
+echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"

@@ -22,6 +22,18 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [...]}
     GET    /api/players/<username>                       -> stats + recent matches
     GET    /                                             -> leaderboard website (web/)
+    GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
+    GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
+    POST   /api/reports  (auth, text body <= 4 MB)       -> {"report"}: a player's game log, kept in
+           reports/ next to the database (the newest MAX_REPORTS)
+    POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
+           {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
+
+    GET    /api/friends                                  -> {"friends": [{"username", "online"}],
+                                                             "incoming": [names], "outgoing": [names]}
+    POST   /api/friends          {"username"}            -> {"status": "requested" | "friends"}
+                                                            (asking back accepts a request)
+    DELETE /api/friends/<username>                       -> removes a friend or a request either way
 
     Authenticated calls send "Authorization: Bearer <token>".
 
@@ -60,6 +72,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import struct
 import threading
 import time
 import urllib.parse
@@ -79,6 +92,8 @@ RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
 ELO_K = 32.0
 MAX_DATAGRAM = 1200
+MAX_REPORT = 4 * 1024 * 1024
+MAX_REPORTS = 200
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -179,6 +194,108 @@ class Accounts:
 
 
 # --------------------------------------------------------------------------
+# Friends
+# --------------------------------------------------------------------------
+
+MAX_FRIENDS = 100  # what the game's friends list holds
+
+
+def xuid_for(username: str) -> int:
+    """The XUID the game signs in with for an account (src/profile.cpp): the Live form
+    of FNV-1a over the lowercased name (at most 15 characters)."""
+    h = 2166136261
+    for ch in username[:15].lower().encode():
+        h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
+    return 0x0009000000000000 | h
+
+
+class Friends:
+    """Friendships are two accepted rows (a->b, b->a); a request is one pending row."""
+
+    def __init__(self, accounts: Accounts):
+        self._db, self._lock = accounts._db, accounts._lock
+        self._by_xuid: dict[int, tuple[int, str]] = {}
+        self._by_xuid_at = 0.0
+        with self._lock, self._db:
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS friends (
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    friend_id INTEGER NOT NULL REFERENCES users(id),
+                    accepted INTEGER NOT NULL DEFAULT 0,
+                    created REAL NOT NULL,
+                    PRIMARY KEY (user_id, friend_id)
+                );
+                """
+            )
+
+    def _id_of(self, username: str) -> tuple[int, str]:
+        row = self._db.execute("SELECT id, username FROM users WHERE username = ?", (username or "",)).fetchone()
+        if not row:
+            raise ApiError(404, "no player with that name")
+        return row[0], row[1]
+
+    def request(self, user_id: int, username: str) -> str:
+        with self._lock, self._db:
+            other, _ = self._id_of(username)
+            if other == user_id:
+                raise ApiError(400, "that's you")
+            mine = self._db.execute("SELECT accepted FROM friends WHERE user_id = ? AND friend_id = ?",
+                                    (user_id, other)).fetchone()
+            if mine and mine[0]:
+                return "friends"
+            count = self._db.execute("SELECT COUNT(*) FROM friends WHERE user_id = ? AND accepted = 1",
+                                     (user_id,)).fetchone()[0]
+            if count >= MAX_FRIENDS:
+                raise ApiError(400, f"you already have {MAX_FRIENDS} friends")
+            theirs = self._db.execute("SELECT accepted FROM friends WHERE user_id = ? AND friend_id = ?",
+                                      (other, user_id)).fetchone()
+            now = time.time()
+            if theirs:  # they asked first: this accepts
+                self._db.execute("UPDATE friends SET accepted = 1 WHERE user_id = ? AND friend_id = ?",
+                                 (other, user_id))
+                self._db.execute("INSERT OR REPLACE INTO friends VALUES (?, ?, 1, ?)", (user_id, other, now))
+                return "friends"
+            self._db.execute("INSERT OR IGNORE INTO friends VALUES (?, ?, 0, ?)", (user_id, other, now))
+            return "requested"
+
+    def remove(self, user_id: int, username: str) -> None:
+        with self._lock, self._db:
+            other, _ = self._id_of(username)
+            self._db.execute("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR "
+                             "(user_id = ? AND friend_id = ?)", (user_id, other, other, user_id))
+
+    def listing(self, user_id: int) -> dict:
+        with self._lock:
+            friends = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.friend_id "
+                "WHERE f.user_id = ? AND f.accepted = 1 ORDER BY u.username COLLATE NOCASE", (user_id,))]
+            incoming = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.user_id "
+                "WHERE f.friend_id = ? AND f.accepted = 0 ORDER BY f.created", (user_id,))]
+            outgoing = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.friend_id "
+                "WHERE f.user_id = ? AND f.accepted = 0 ORDER BY f.created", (user_id,))]
+        return {"friends": friends, "incoming": incoming, "outgoing": outgoing}
+
+    def user_for_xuid(self, xuid: int) -> tuple[int, str] | None:
+        """The account a game's XUID belongs to (XUIDs are derived from names)."""
+        hit = self._by_xuid.get(xuid)
+        if hit is None and time.time() - self._by_xuid_at > 5:
+            with self._lock:
+                rows = self._db.execute("SELECT id, username FROM users").fetchall()
+            self._by_xuid = {xuid_for(name): (uid, name) for uid, name in rows}
+            self._by_xuid_at = time.time()
+            hit = self._by_xuid.get(xuid)
+        return hit
+
+    def are_friends(self, a: int, b: int) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? AND accepted = 1",
+                                    (a, b)).fetchone() is not None
+
+
+# --------------------------------------------------------------------------
 # Match records, stats and ratings
 # --------------------------------------------------------------------------
 
@@ -267,6 +384,34 @@ class Records:
             self._db.execute("UPDATE matches SET status='disputed', resolved_at=? WHERE id=?",
                              (time.time(), match_id))
             return "disputed"
+
+    def server_result(self, match_id: str, mode: str, host: str, guest: str, host_score, guest_score) -> str:
+        """A result the Blaze server took from the game's own end-of-match reports (both
+        players' games send one): counted at once. Unknown accounts and repeats are ignored."""
+        if mode not in MODES:
+            raise ApiError(400, "unknown mode")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 99
+                   for v in (host_score, guest_score)):
+            raise ApiError(400, "scores must be integers 0-99")
+        with self._lock, self._db:
+            ids = {}
+            for name in (host, guest):
+                row = self._db.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+                                       (name,)).fetchone()
+                if not row:
+                    return f"no account {name}"
+                ids[name] = row[0]
+            if ids[host] == ids[guest]:
+                raise ApiError(400, "a player can't play themselves")
+            if self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
+                return "already recorded"
+            self._db.execute(
+                "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, "
+                "guest_score, reported_at) VALUES (?, ?, ?, ?, ?, 'reported', ?, ?, ?)",
+                (match_id, mode, ids[host], ids[guest], time.time(), host_score, guest_score,
+                 time.time()))
+            self._apply_locked(self._row(match_id))
+            return "confirmed"
 
     def _settle_stale_locked(self) -> None:
         """Counts host reports the guest never answered."""
@@ -464,6 +609,151 @@ class Matchmaker:
 
 
 # --------------------------------------------------------------------------
+# Game tunnel (native online)
+# --------------------------------------------------------------------------
+#
+# The game's peer-to-peer traffic (UDP) through the server, so players behind any
+# home router reach each other without forwarded ports (src/online/online.cpp,
+# NHL_ONLINE_TUNNEL). Each game registers and gets a virtual address in 10.66/16,
+# which it advertises instead of its own; datagrams to a virtual address go to the
+# tunnel, which forwards them to that game. A game can only send as the address its
+# own endpoint holds. Packets: "NHLT", u8 kind, 3 zero bytes, then (little-endian;
+# addresses as 4 bytes in network order)
+#   1 HELLO     u32 nonce, u64 xuid        -> 2 WELCOME u32 nonce, address
+#   3 KEEPALIVE (keeps the registration; one every few seconds)
+#   4 DATA      out: dest address, u16 dest port, u16 source port, payload
+#               in:  source address, u16 source port, u16 dest port, payload
+#   5 FRIENDS?  u32 nonce                  -> 6 FRIENDS u32 nonce, u8 count, count x
+#               (u64 xuid, u8 flags (1 = in the game now), char name[16])
+#   7 INVITE    out: u32 id, u64 to xuid, u8 n, session info[n]
+#               in (8): u32 id, u64 from xuid, char from name[16], u8 n, session info[n]
+#               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends)
+# The game's friends list and invites (src/online/online.cpp) come from the
+# accounts the XUIDs belong to (Friends).
+
+TUNNEL_MAGIC = b"NHLT"
+TUNNEL_IDLE_TTL = 60.0
+TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
+
+
+def _name16(name: str) -> bytes:
+    return name.encode()[:15].ljust(16, b"\0")
+
+
+class Tunnel(threading.Thread):
+    def __init__(self, host: str, port: int, friends: Friends | None = None):
+        super().__init__(daemon=True, name="tunnel")
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((host, port))
+        self.port = self.sock.getsockname()[1]
+        self.friends = friends
+        self._by_addr = {}      # virtual address (4 bytes) -> [endpoint, last seen]
+        self._by_endpoint = {}  # endpoint -> virtual address
+        self._xuid_of = {}      # endpoint -> xuid
+        self._endpoint_of = {}  # xuid -> endpoint
+
+    def online(self, xuid: int) -> bool:
+        endpoint = self._endpoint_of.get(xuid)
+        vip = self._by_endpoint.get(endpoint) if endpoint else None
+        held = self._by_addr.get(vip) if vip else None
+        return bool(held and held[0] == endpoint and time.time() - held[1] <= TUNNEL_ONLINE_TTL)
+
+    def _send(self, kind: int, body: bytes, endpoint) -> None:
+        self.sock.sendto(TUNNEL_MAGIC + bytes((kind, 0, 0, 0)) + body, endpoint)
+
+    def _friends_reply(self, nonce: int, endpoint) -> None:
+        entries = []
+        me = self.friends.user_for_xuid(self._xuid_of.get(endpoint, 0)) if self.friends else None
+        if me:
+            for name in self.friends.listing(me[0])["friends"][:MAX_FRIENDS]:
+                xuid = xuid_for(name)
+                entries.append(struct.pack("<QB", xuid, 1 if self.online(xuid) else 0) + _name16(name))
+        self._send(6, struct.pack("<IB", nonce, len(entries)) + b"".join(entries), endpoint)
+
+    def _invite(self, data: bytes, endpoint) -> None:
+        invite_id, to_xuid, n = struct.unpack_from("<IQB", data, 8)
+        info = data[21:21 + n]
+        from_xuid = self._xuid_of.get(endpoint, 0)
+        sender = self.friends.user_for_xuid(from_xuid) if self.friends else None
+        target = self.friends.user_for_xuid(to_xuid) if self.friends else None
+        status = 2
+        if sender and target and self.friends.are_friends(sender[0], target[0]):
+            status = 1
+            if self.online(to_xuid):
+                self._send(8, struct.pack("<IQ", invite_id, from_xuid) + _name16(sender[1])
+                           + bytes((len(info),)) + info, self._endpoint_of[to_xuid])
+                status = 0
+                log.info("tunnel: %s invited %s", sender[1], target[1])
+        self._send(9, struct.pack("<IB", invite_id, status), endpoint)
+
+    def _address_for(self, xuid: int, endpoint) -> bytes:
+        """A stable address per player (from the XUID), never one another live endpoint holds."""
+        for i in range(250 * 250):
+            n = (xuid + i * 7919) % (250 * 250)
+            vip = bytes((10, 66, 1 + n // 250, 1 + n % 250))
+            held = self._by_addr.get(vip)
+            if not held or held[0] == endpoint or time.time() - held[1] > TUNNEL_IDLE_TTL:
+                return vip
+        raise RuntimeError("tunnel full")
+
+    def run(self) -> None:
+        while True:
+            try:
+                data, endpoint = self.sock.recvfrom(MAX_DATAGRAM + 64)
+                self.handle(data, endpoint)
+            except OSError:
+                if self.sock.fileno() < 0:
+                    return
+            except Exception:  # noqa: BLE001 - one bad datagram must not stop the tunnel
+                log.exception("tunnel datagram")
+
+    def handle(self, data: bytes, endpoint) -> None:
+        if len(data) < 8 or not data.startswith(TUNNEL_MAGIC):
+            return
+        kind, now = data[4], time.time()
+        if kind == 1 and len(data) >= 20:
+            nonce, xuid = struct.unpack_from("<IQ", data, 8)
+            # A game re-registers every few seconds as its keepalive: it keeps the
+            # address it has (it advertises that one to its opponents).
+            vip = self._by_endpoint.get(endpoint)
+            if vip is not None and self._by_addr.get(vip, [None])[0] == endpoint:
+                self._by_addr[vip][1] = now
+                self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
+                return
+            self._by_endpoint.pop(endpoint, None)
+            vip = self._address_for(xuid, endpoint)
+            stale = self._by_addr.get(vip)
+            if stale:
+                self._by_endpoint.pop(stale[0], None)
+            self._by_addr[vip] = [endpoint, now]
+            self._by_endpoint[endpoint] = vip
+            old = self._endpoint_of.get(xuid)
+            if old is not None and old != endpoint:
+                self._xuid_of.pop(old, None)
+            self._xuid_of[endpoint] = xuid
+            self._endpoint_of[xuid] = endpoint
+            self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
+            log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
+            return
+        vip = self._by_endpoint.get(endpoint)
+        if vip is None:
+            return
+        self._by_addr[vip][1] = now
+        if kind == 5 and len(data) >= 12:
+            self._friends_reply(struct.unpack_from("<I", data, 8)[0], endpoint)
+            return
+        if kind == 7 and len(data) >= 21:
+            self._invite(data, endpoint)
+            return
+        if kind == 4 and len(data) >= 16:
+            dest = self._by_addr.get(data[8:12])
+            if dest and now - dest[1] <= TUNNEL_IDLE_TTL:
+                dport, sport = struct.unpack_from("<HH", data, 12)
+                self.sock.sendto(TUNNEL_MAGIC + bytes((4, 0, 0, 0)) + vip + struct.pack("<HH", sport, dport)
+                                 + data[16:], dest[0])
+
+
+# --------------------------------------------------------------------------
 # UDP relay
 # --------------------------------------------------------------------------
 
@@ -519,7 +809,9 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
              ".png": "image/png", ".ico": "image/x-icon"}
 
 
-def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
+def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
+                 server_key: str | None = None, reports_dir: pathlib.Path | None = None,
+                 friends: Friends | None = None, tunnel: Tunnel | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -554,6 +846,49 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
             raw = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", WEB_TYPES.get(target.suffix, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return True
+
+        def _report(self) -> str:
+            """Saves a player's game log ("Report a problem" in the launcher)."""
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_REPORT:
+                raise ApiError(413, "log too large")
+            data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
+            _, username = self._user()
+            if reports_dir is None:
+                raise ApiError(404, "reports are off")
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{time.strftime('%Y%m%d-%H%M%S')}-{username}.log"
+            (reports_dir / name).write_bytes(data)
+            for old in sorted(reports_dir.glob("*.log"))[:-MAX_REPORTS]:
+                old.unlink(missing_ok=True)
+            log.info("report %s (%d bytes)", name, len(data))
+            return name
+
+        def _rosters_info(self) -> bool:
+            """The pack's identity, so launchers update only when it changed."""
+            if not rosters or not pathlib.Path(rosters).is_file():
+                return False
+            raw = pathlib.Path(rosters).read_bytes()
+            name = "rosters"
+            if raw[:8] == b"NHLRPAK1" and len(raw) >= 12:
+                header_len = int.from_bytes(raw[8:12], "little")
+                try:
+                    name = json.loads(raw[12:12 + header_len]).get("name", name)
+                except ValueError:
+                    pass
+            self._send(200, {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)})
+            return True
+
+        def _rosters(self) -> bool:
+            if not rosters or not pathlib.Path(rosters).is_file():
+                return False
+            raw = pathlib.Path(rosters).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -621,6 +956,33 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records):
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
+                elif path == "/api/friends" and method in ("GET", "POST") and friends:
+                    uid, _ = self._user()
+                    if method == "POST":
+                        self._send(200, {"status": friends.request(uid, str(self._body().get("username", "")))})
+                    else:
+                        listing = friends.listing(uid)
+                        online = (lambda n: tunnel.online(xuid_for(n))) if tunnel else (lambda n: False)
+                        listing["friends"] = [{"username": n, "online": online(n)} for n in listing["friends"]]
+                        self._send(200, listing)
+                elif path.startswith("/api/friends/") and method == "DELETE" and friends:
+                    uid, _ = self._user()
+                    friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))
+                    self._send(200, {"status": "removed"})
+                elif method == "POST" and path == "/api/reports":
+                    self._send(200, {"report": self._report()})
+                elif method == "POST" and path == "/api/server/results":
+                    b = self._body()  # read first: a reply before the body resets the connection
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"status": records.server_result(
+                        str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
+                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
+                    pass
+                elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
+                    pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
                     pass
                 else:
@@ -647,24 +1009,30 @@ class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
-                 relay_port: int = 47800):
+                 relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
+                 tunnel_port: int = 47801):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
+        self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
+        self.tunnel = Tunnel(host, tunnel_port, self.friends)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
-        self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
-                                                                     self.records))
+        self.http = ThreadingHTTPServer((host, http_port), make_handler(
+            self.accounts, self.matchmaker, self.records, rosters, server_key,
+            pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
         self.relay.start()
+        self.tunnel.start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
 
     def stop(self) -> None:
         self.http.shutdown()
         self.http.server_close()
         self.relay.sock.close()
+        self.tunnel.sock.close()
 
 
 def main() -> None:
@@ -673,14 +1041,22 @@ def main() -> None:
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--relay-port", type=int, default=47800)
+    ap.add_argument("--tunnel-port", type=int, default=47801, help="UDP port of the game tunnel")
+    ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
+    ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
+                    "(MatchServerKey in its zamboni-config.yml)")
+    ap.add_argument("--server-key-file", help="read --server-key from this file")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    server = MatchServer(args.db, args.host, args.http_port, args.relay_port)
+    if args.server_key_file:
+        args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
+    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
+                         args.server_key, args.tunnel_port)
     server.start()
-    log.info("http on :%d, relay on udp :%d, modes %s", server.http_port, server.relay.port,
-             ", ".join(MODES))
+    log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
+             server.relay.port, server.tunnel.port, ", ".join(MODES))
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

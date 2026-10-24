@@ -1,0 +1,65 @@
+# Checks on every push / pull request (GitHub-hosted runners): the match server's
+# tests, the Blaze server build, the deploy scripts. The game itself is built by
+# release.yml on the self-hosted release machine (its recompiled code and SDK
+# build are not in git).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  matchserver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Match server tests
+        run: python -m unittest discover -s tools/matchserver -v
+      - name: Python tools compile
+        run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py
+      - name: Deploy script syntax
+        run: bash -n tools/deploy/setup.sh
+
+  blazeserver:
+    runs-on: ubuntu-latest
+    steps:
+      # tools/blazeserver references its dependencies as siblings of this repo.
+      - uses: actions/checkout@v4
+        with:
+          path: nhl-legacy-recomp
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/BlazeSDK
+          ref: c6b9fccfa1a37c4c2dcfd61d4c88be72f118b70b  # nhl14legacy-compatability
+          path: BlazeSDK
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZamboniCommonComponents
+          ref: bab54de63a9bfe64bc22c47abcbc246bac304ee0
+          path: ZamboniCommonComponents
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZamboniGameServerProvider
+          ref: c16e00a24bebd0b3f249b7c153d218e742d90727
+          path: ZamboniGameServerProvider
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZProtocol
+          ref: 5fd7beefbfc9561e70bb22a1f06bc2ea1fb4d640
+          path: ZProtocol
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZamboniDedicated
+          ref: 34ae1a7061057e1b75c3a2328c2771b8dfb9b0ee
+          path: ZamboniDedicated
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build (linux-x64 and linux-arm64, as the server package)
+        working-directory: nhl-legacy-recomp/tools/blazeserver
+        run: |
+          dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/x64
+          dotnet publish BlazeServer.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/arm64

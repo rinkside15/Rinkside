@@ -25,6 +25,7 @@ using json = nlohmann::json;
 struct HttpResult {
   int status = 0;     // HTTP status, 0 = transport failure
   json body;          // parsed JSON body (null if none / not JSON)
+  std::string raw;    // the body as received (binary downloads)
   std::string error;  // human-readable failure ("" on 2xx)
   bool ok() const { return status >= 200 && status < 300; }
 };
@@ -46,9 +47,11 @@ inline std::string Narrow(const std::wstring& w) {
 }
 
 // method: "GET" / "POST" / "DELETE"; base: "http(s)://host[:port]"; path: "/api/...".
+// `raw` (with its content type) is sent as is instead of a JSON body.
 inline HttpResult Request(const std::string& method, const std::string& base,
                           const std::string& path, const json* body = nullptr,
-                          const std::string& token = {}) {
+                          const std::string& token = {}, const std::string* raw = nullptr,
+                          const wchar_t* content_type = L"application/json") {
   HttpResult r;
   std::wstring url = Widen(base + path);
   URL_COMPONENTS uc{sizeof(uc)};
@@ -70,10 +73,14 @@ inline HttpResult Request(const std::string& method, const std::string& base,
                                             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                             https ? WINHTTP_FLAG_SECURE : 0)
                        : nullptr;
-  if (req) WinHttpSetTimeouts(req, 5000, 5000, 10000, 15000);
-  std::wstring headers = L"Content-Type: application/json\r\n";
+  if (req) {
+    WinHttpSetTimeouts(req, 5000, 5000, 10000, 60000);
+    DWORD gzip = WINHTTP_DECOMPRESSION_FLAG_GZIP;  // update downloads come compressed
+    WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &gzip, sizeof(gzip));
+  }
+  std::wstring headers = std::wstring(L"Content-Type: ") + content_type + L"\r\n";
   if (!token.empty()) headers += L"Authorization: Bearer " + Widen(token) + L"\r\n";
-  std::string payload = body ? body->dump() : std::string();
+  std::string payload = raw ? *raw : body ? body->dump() : std::string();
   bool sent = req && WinHttpSendRequest(req, headers.c_str(), DWORD(-1L),
                                         payload.empty() ? WINHTTP_NO_REQUEST_DATA : payload.data(),
                                         DWORD(payload.size()), DWORD(payload.size()), 0) &&
@@ -93,6 +100,7 @@ inline HttpResult Request(const std::string& method, const std::string& base,
       data.append(chunk.data(), read);
     }
     r.body = json::parse(data, nullptr, /*allow_exceptions=*/false);
+    r.raw = std::move(data);
     if (r.body.is_discarded()) r.body = nullptr;
     if (!r.ok()) {
       r.error = r.body.is_object() && r.body.contains("error")

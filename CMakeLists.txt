@@ -82,7 +82,7 @@ set(NHLLEGACY_SOURCES
 )
 
 if(WIN32)
-    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES})
+    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} res/rinkside.rc)
 else()
     add_executable(nhllegacy ${NHLLEGACY_SOURCES})
 endif()
@@ -112,9 +112,6 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
-    # Online play by host streaming (NHL_STREAM=host): encode the presented frames
-    # with ffmpeg, stream them to one guest client, take its pad as player 2.
-    target_sources(nhllegacy PRIVATE src/stream/stream_host.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
     target_sources(nhllegacy PRIVATE src/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
@@ -129,27 +126,17 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
 
-    # Guest side: standalone stream client (needs no game files). The SDK's SDL3
-    # is input-only, so this links the official prebuilt SDL3 (tools/fetch_sdl3.ps1)
-    # and ships SDL3.dll beside nhlstream.exe.
+    # Launcher (account, install, play offline / online, rosters, stats). The SDK's
+    # SDL3 is input-only, so this links the official prebuilt SDL3
+    # (tools/fetch_sdl3.ps1) and ships SDL3.dll beside it. Dear ImGui from the SDK's
+    # vendored tree; nlohmann/json from the SDK's tomlplusplus vendor dir.
     set(NHL_SDL3_VC "${CMAKE_SOURCE_DIR}/third_party/SDL3-VC")
     if(EXISTS "${NHL_SDL3_VC}/include/SDL3/SDL.h")
-        add_executable(nhlstream WIN32 tools/streamclient/main.cpp)
-        # Resolve SDL3 from the prebuilt package, not the SDK's input-only copy.
-        target_include_directories(nhlstream BEFORE PRIVATE "${NHL_SDL3_VC}/include" ${CMAKE_SOURCE_DIR})
-        target_link_libraries(nhlstream PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" ws2_32)
-        add_custom_command(TARGET nhlstream POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
-                    "$<TARGET_FILE_DIR:nhlstream>")
-
-        # Launcher (account, install, play/host/join, results). Dear ImGui from the
-        # SDK's vendored tree on the same prebuilt SDL3; nlohmann/json from the
-        # SDK's tomlplusplus vendor dir.
         set(NHL_IMGUI "${REXGLUE_SDK_SRC_DIR}/thirdparty/imgui")
         if(NOT REXGLUE_SDK_SRC_DIR)
             set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
         endif()
-        add_executable(nhllauncher WIN32 tools/launcher/main.cpp
+        add_executable(nhllauncher WIN32 tools/launcher/main.cpp res/rinkside.rc
             ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
             ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
             ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
@@ -158,13 +145,13 @@ if(NHLLEGACY_VULKAN_BACKEND)
             "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor"
             ${CMAKE_SOURCE_DIR})
         target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
-            ws2_32 iphlpapi shell32 ole32)
-        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "NHL Legacy Online")
+            ws2_32 shell32 ole32 bcrypt)
+        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "RinkSide")
         add_custom_command(TARGET nhllauncher POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
                     "$<TARGET_FILE_DIR:nhllauncher>")
     else()
-        message(STATUS "nhlstream: SDL3 not fetched (run tools/fetch_sdl3.ps1) - client not built")
+        message(STATUS "nhllauncher: SDL3 not fetched (run tools/fetch_sdl3.ps1) - launcher not built")
     endif()
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")

@@ -12,6 +12,8 @@
 
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xam/user_profile.h>
 #include <rex/types.h>
 
 #include "src/online/online.h"
@@ -42,6 +44,20 @@ struct Profile {
   uint64_t xuid = 0;
 };
 
+// The SDK lists, opens and deletes saves under its own profile's XUID
+// (UserProfile::xuid_, fixed at 0xB13EBABEBABEBABE), while the game creates
+// them under the XUID it is given here, so Load found nothing and every launch
+// made new profile saves. UserProfile has no setter: xuid_ is its first member
+// (no base, no vtable), changed only while it still holds the SDK's value.
+void UseXuidForContent(uint64_t xuid) {
+  constexpr uint64_t kSdkXuid = 0xB13EBABEBABEBABEull;
+  auto* profile = REX_KERNEL_STATE()->user_profile();
+  auto* field = profile ? reinterpret_cast<uint64_t*>(profile) : nullptr;
+  if (field && profile->xuid() == kSdkXuid && *field == kSdkXuid) *field = xuid;
+  if (!profile || profile->xuid() != xuid)
+    REXLOG_WARN("[profile] saves stay under the SDK profile; Load may not list them");
+}
+
 const Profile& Get() {
   static const Profile p = [] {
     Profile p;
@@ -61,6 +77,7 @@ const Profile& Get() {
     // the Blaze server at login.
     if (nhl::online::Enabled()) p.xuid = nhl::online::OnlineXuid(p.xuid);
     REXLOG_INFO("[profile] signed in as '{}' (xuid {:016X})", p.name, p.xuid);
+    UseXuidForContent(p.xuid);
     return p;
   }();
   return p;

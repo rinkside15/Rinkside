@@ -14,13 +14,13 @@
 namespace launcher {
 
 struct Config {
-  std::string server = "http://127.0.0.1:8470";  // match server (and website)
+  std::string server = "http://127.0.0.1:8470";  // match server (and website); Blaze on the same host
   std::string token;                              // session; empty = logged out
   std::string username;
   std::string install_dir;  // folder holding nhllegacy.exe
   std::string last_iso;
-  int stream_kbps = 6000;
   bool offline = false;  // "Play offline (no account)": skip sign-in until asked
+  bool auto_rosters = true;  // keep the server's roster pack installed (Install tab)
 
   static std::filesystem::path Dir() {
     PWSTR appdata = nullptr;
@@ -42,15 +42,15 @@ struct Config {
     username = j.value("username", username);
     install_dir = j.value("install_dir", install_dir);
     last_iso = j.value("last_iso", last_iso);
-    stream_kbps = j.value("stream_kbps", stream_kbps);
     offline = j.value("offline", offline);
+    auto_rosters = j.value("auto_rosters", auto_rosters);
   }
 
   void Save() const {
     json j = {{"server", server},           {"token", token},
               {"username", username},       {"install_dir", install_dir},
-              {"last_iso", last_iso},       {"stream_kbps", stream_kbps},
-              {"offline", offline}};
+              {"last_iso", last_iso},       {"offline", offline},
+              {"auto_rosters", auto_rosters}};
     std::ofstream(Dir() / L"launcher.json") << j.dump(2);
   }
 };

@@ -1,6 +1,5 @@
-// Minimal Win32 child process with piped stdin/stdout (stderr discarded),
-// used to run ffmpeg as the streaming encoder (host) and decoder (client).
-// Header-only so the guest client can share it without linking the port.
+// Minimal Win32 child process with piped stdin/stdout (stderr discarded): the
+// launcher runs the installer (nhl-legacy-builder.exe) through it.
 
 #pragma once
 
@@ -15,7 +14,7 @@
 #include <algorithm>
 #include <string>
 
-namespace nhl::stream {
+namespace launcher {
 
 class Subprocess {
  public:
@@ -110,4 +109,4 @@ class Subprocess {
   PROCESS_INFORMATION pi_{};
 };
 
-}  // namespace nhl::stream
+}  // namespace launcher

@@ -106,6 +106,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
  private:
   // Feed the current pad state into ImGui's gamepad-nav input queue.
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
+  bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
 
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
