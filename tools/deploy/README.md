@@ -56,3 +56,20 @@ at the new VM. Live: `https://nhllegacy.duckdns.org` (AWS, us-east-2).
 Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
 Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then
 `sudo systemctl restart nhl-blaze`.
+
+## Releasing an update (players update automatically)
+
+Launchers from 0.8.5 on update themselves on every start: they read
+`https://<name>/updates/manifest.json`, download the files whose SHA-256 changed
+(gzip), and swap them in, the launcher itself and the game program in the
+install folder included (`tools/launcher/updater.h`). To ship a new version:
+
+```
+scripts\_build_vk_opt.bat                                     (the game, optimized)
+powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://nhllegacy.duckdns.org
+powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
+```
+
+`publish_update.ps1` uploads the release to `/opt/nhl/updates/<version>/` and
+switches `manifest.json` to it last (the two previous versions are kept). The
+zip from `package_online.ps1` is only needed for new players.

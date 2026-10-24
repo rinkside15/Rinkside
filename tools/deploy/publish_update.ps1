@@ -1,0 +1,62 @@
+# Publishes a packaged release (release\package_online.ps1) as an update every
+# launcher installs on its next start: the files go to the server's
+# /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
+# /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
+# launchers download only what changed (tools/launcher/updater.h).
+#
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
+#     -Stage  <dir>        the unpacked release (default out\release\NHL-Legacy-Online-<Version>)
+#     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
+#     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
+param(
+    [Parameter(Mandatory = $true)][string]$Version,
+    [string]$Stage = "",
+    [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
+    [string]$Key = "$HOME\.ssh\nhl_oracle"
+)
+$ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $Stage) { $Stage = Join-Path $repo "out\release\NHL-Legacy-Online-$Version" }
+if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
+
+$out = Join-Path $repo "out\updates"
+$dir = Join-Path $out $Version
+Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $dir | Out-Null
+
+# server.txt is each player's own setting; everything else is the release.
+$files = @()
+foreach ($f in Get-ChildItem -Recurse -File $Stage) {
+    $rel = $f.FullName.Substring($Stage.Length + 1).Replace('\', '/')
+    if ($rel -eq "server.txt") { continue }
+    $dest = Join-Path $dir $rel
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    Copy-Item $f.FullName $dest
+    $in = [IO.File]::OpenRead($f.FullName)
+    $gz = [IO.Compression.GZipStream]::new([IO.File]::Create("$dest.gz"), [IO.Compression.CompressionLevel]::Optimal)
+    $in.CopyTo($gz); $gz.Dispose(); $in.Dispose()
+    $files += [ordered]@{ path = $rel; sha256 = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower(); size = $f.Length }
+}
+# What the launcher copies from its payload into the game's install folder.
+$install = [ordered]@{
+    "payload/nhllegacy.exe" = "nhllegacy.exe"; "payload/rexruntime.dll" = "rexruntime.dll"
+    "payload/amd_fidelityfx_vk.dll" = "amd_fidelityfx_vk.dll"; "payload/tunables_schema.tsv" = "tunables_schema.tsv"
+}
+$manifest = [ordered]@{
+    version = $Version; published = (Get-Date).ToUniversalTime().ToString("o"); files = $files; install = $install
+}
+[IO.File]::WriteAllText((Join-Path $out "manifest.json"), ($manifest | ConvertTo-Json -Depth 5))
+
+$tar = Join-Path (Split-Path $out) "update-$Version.tar"
+tar -cf $tar -C $out $Version manifest.json
+if ($LASTEXITCODE) { throw "tar failed" }
+scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
+if ($LASTEXITCODE) { throw "upload failed" }
+# Unpack the version first; replacing manifest.json is the switch to it.
+ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("cd /opt/nhl/updates && rm -rf $Version.new && mkdir $Version.new && " +
+    "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
+    "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
+    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | head -n -2 | xargs -r rm -rf")
+if ($LASTEXITCODE) { throw "installing the update on the server failed" }
+Remove-Item $tar
+Write-Host "Published $Version ($($files.Count) files). Launchers update on their next start."

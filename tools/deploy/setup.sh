@@ -6,6 +6,8 @@
 # With a domain (e.g. nhllegacy.duckdns.org, pointing at this machine; ports 80
 # and 443 open), Caddy serves the match server over HTTPS on it with a Let's
 # Encrypt certificate it renews itself; launchers then use https://<domain>.
+# It also serves launcher updates from /opt/nhl/updates (published by
+# tools/deploy/publish_update.ps1) at https://<domain>/updates/.
 #
 # Installs into /opt/nhl:
 #   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
@@ -106,9 +108,20 @@ if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/
 
 if [ -n "$domain" ]; then
   command -v caddy >/dev/null || { apt-get update -qq && apt-get install -y caddy; }
+  mkdir -p /opt/nhl/updates
+  chown "${SUDO_USER:-root}" /opt/nhl/updates  # publish_update.ps1 uploads as the SSH user
+  chmod 755 /opt/nhl/updates
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
-	reverse_proxy 127.0.0.1:8470
+	handle /updates/* {
+		root * /opt/nhl
+		file_server {
+			precompressed gzip
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8470
+	}
 }
 EOF
   systemctl enable caddy >/dev/null 2>&1 || true

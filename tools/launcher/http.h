@@ -73,7 +73,11 @@ inline HttpResult Request(const std::string& method, const std::string& base,
                                             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                             https ? WINHTTP_FLAG_SECURE : 0)
                        : nullptr;
-  if (req) WinHttpSetTimeouts(req, 5000, 5000, 10000, 60000);
+  if (req) {
+    WinHttpSetTimeouts(req, 5000, 5000, 10000, 60000);
+    DWORD gzip = WINHTTP_DECOMPRESSION_FLAG_GZIP;  // update downloads come compressed
+    WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &gzip, sizeof(gzip));
+  }
   std::wstring headers = std::wstring(L"Content-Type: ") + content_type + L"\r\n";
   if (!token.empty()) headers += L"Authorization: Bearer " + Widen(token) + L"\r\n";
   std::string payload = raw ? *raw : body ? body->dump() : std::string();

@@ -36,6 +36,7 @@
 #include "tools/launcher/config.h"
 #include "tools/launcher/http.h"
 #include "tools/launcher/rosterpack.h"
+#include "tools/launcher/updater.h"
 
 namespace fs = std::filesystem;
 using namespace launcher;
@@ -186,6 +187,57 @@ std::string g_dialog_iso, g_dialog_dir;  // results from SDL file dialogs (any t
 
 // Online.
 HANDLE g_proc = nullptr;
+
+// Updates (updater.h): only a packaged release updates itself, not a dev tree.
+Job g_update_job;
+std::atomic<float> g_update_progress{0};
+std::string g_update_note;  // shown in Settings
+
+bool PackagedRelease() { return fs::exists(g_exe_dir / L"payload" / L"manifest.toml"); }
+
+// The release this launcher folder holds, from payload\manifest.toml.
+std::string ReleaseVersion() {
+  std::string toml;
+  if (!ReadAll(g_exe_dir / L"payload" / L"manifest.toml", &toml)) return "dev";
+  const size_t at = toml.find("version");
+  const size_t q1 = at == std::string::npos ? at : toml.find('"', at);
+  const size_t q2 = q1 == std::string::npos ? q1 : toml.find('"', q1 + 1);
+  return q2 == std::string::npos ? "?" : toml.substr(q1 + 1, q2 - q1 - 1);
+}
+
+void StartUpdate() {
+  if (!PackagedRelease() || g_update_job.Busy() || Running(g_proc)) return;
+  g_update_progress = 0;
+  const fs::path install = g_cfg.install_dir.empty() ? fs::path() : fs::path(Widen(g_cfg.install_dir));
+  g_update_job.Run([install] {
+    UpdateResult u = RunUpdate(g_cfg.server, g_exe_dir, install, Config::Dir() / L"hashes.json", &g_update_progress);
+    HttpResult r;
+    r.status = u.error.empty() ? 200 : 0;
+    r.error = u.error;
+    r.body = json{{"version", u.version}, {"changed", u.changed}, {"restart", u.restart}};
+    return r;
+  });
+}
+
+// Polled every frame: reports the result, and restarts after a self-update.
+bool FinishUpdate() {
+  auto r = g_update_job.Take();
+  if (!r) return false;
+  if (!r->ok()) {
+    g_update_note = "Update failed: " + r->error;
+    Toast(g_update_note);
+    return false;
+  }
+  const int changed = r->body.value("changed", 0);
+  g_update_note = changed ? "Updated to " + r->body.value("version", "") : "Up to date";
+  if (changed) Toast(g_update_note);
+  if (!r->body.value("restart", false)) return false;
+  wchar_t self[MAX_PATH];
+  GetModuleFileNameW(nullptr, self, MAX_PATH);
+  std::string err;
+  if (HANDLE h = Launch(self, L"", {}, &err)) CloseHandle(h);
+  return true;  // quit: the new launcher is starting
+}
 
 // Rosters.
 Job g_roster_job;
@@ -663,6 +715,15 @@ void SettingsTab() {
       Toast("Settings saved");
     }
   }
+  Section("VERSION");
+  ImGui::Text("NHL Legacy Online %s", ReleaseVersion().c_str());
+  if (PackagedRelease()) {
+    ImGui::SameLine();
+    ImGui::BeginDisabled(g_update_job.Busy() || Running(g_proc));
+    if (ImGui::Button("Check for updates")) StartUpdate();
+    ImGui::EndDisabled();
+    if (!g_update_note.empty()) ImGui::TextDisabled("%s", g_update_note.c_str());
+  }
   Section("ACCOUNT");
   if (g_cfg.token.empty()) {
     ImGui::TextUnformatted("Playing offline (no account).");
@@ -725,6 +786,11 @@ int main(int argc, char** argv) {
   std::snprintf(g_iso, sizeof(g_iso), "%s", g_cfg.last_iso.c_str());
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+  // The launcher a self-update replaced; it may still be closing for a moment.
+  std::thread([] {
+    for (int i = 0; i < 10; ++i, Sleep(1000)) CleanOldFiles(g_exe_dir);
+  }).detach();
+  StartUpdate();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
   SDL_Window* win = SDL_CreateWindow("NHL Legacy Online", 900, 640, SDL_WINDOW_RESIZABLE);
@@ -768,7 +834,10 @@ int main(int argc, char** argv) {
       ImGui::SameLine(ImGui::GetWindowWidth() - 200);
       ImGui::TextDisabled("%s", g_cfg.username.c_str());
     }
-    if (!g_toast.empty() && Clock::now() - g_toast_at < std::chrono::seconds(8)) {
+    if (FinishUpdate()) quit = true;
+    if (g_update_job.Busy()) {
+      ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Updating... %d%%", int(g_update_progress * 100));
+    } else if (!g_toast.empty() && Clock::now() - g_toast_at < std::chrono::seconds(8)) {
       ImGui::TextColored(ImVec4(0.85f, 0.80f, 0.45f, 1), "%s", g_toast.c_str());
     } else {
       ImGui::NewLine();
