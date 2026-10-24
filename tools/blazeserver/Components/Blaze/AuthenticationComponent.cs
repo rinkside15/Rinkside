@@ -13,11 +13,24 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
     private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
     // Xbox 360 (NHL Legacy recomp): xboxLogin carries the XUID and gamertag the
-    // recomp's emulated Live hands out; there is no ticket to verify.
-    public override Task<ConsoleLoginResponse> XboxLoginAsync(XboxLoginRequest request, BlazeRpcContext context)
+    // recomp's emulated Live hands out. With RequireVerifiedPlayers the match server
+    // vouches for them (the launcher's game ticket in the game tunnel).
+    public override async Task<ConsoleLoginResponse> XboxLoginAsync(XboxLoginRequest request, BlazeRpcContext context)
     {
         var id = (long)(request.mXuid & 0x7FFFFFFFFFFFFFFF);
         var name = string.IsNullOrEmpty(request.mGamerTag) ? "Player" + (id & 0xFFFF) : request.mGamerTag;
+        var config = Program.ZamboniConfig;
+        if (config.RequireVerifiedPlayers && !string.IsNullOrEmpty(config.MatchServerUrl))
+        {
+            var ip = (context.Connection.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address.MapToIPv4().ToString() ?? "";
+            var verified = await ResultForwarder.VerifiedName(request.mXuid, ip);
+            if (verified == null)
+            {
+                Logger.Warn($"{name}: sign-in refused (no verified game for {request.mXuid:X16} from {ip})");
+                throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_TOKEN);
+            }
+            name = verified;
+        }
 
         var userIdentification = new UserIdentification
         {
@@ -52,7 +65,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
         new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
         Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
 
-        return Task.FromResult(new ConsoleLoginResponse
+        return new ConsoleLoginResponse
         {
             mCanAgeUp = false,
             mANON = false,
@@ -60,7 +73,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
             mSessionInfo = sessionInfo,
             mIsOfLegalContactAge = true,
             mIsUnderAge = false
-        });
+        };
     }
 
 

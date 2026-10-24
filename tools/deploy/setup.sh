@@ -50,6 +50,7 @@ StartLocalGameServerProvider: false
 MatchServerUrl: http://127.0.0.1:8470
 MatchServerKey: $key
 NewsTitle: RinkSide
+RequireVerifiedPlayers: true
 NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
 EOF
 fi
@@ -115,6 +116,12 @@ if [ -n "$domain" ]; then
 $domain {
 	# Short link for new players: the current install zip.
 	redir /download /updates/download/RinkSide.zip 302
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+	}
 	handle /updates/* {
 		root * /opt/nhl
 		file_server {

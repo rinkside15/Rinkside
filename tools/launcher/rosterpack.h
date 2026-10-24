@@ -12,10 +12,12 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,9 +72,12 @@ inline std::string InstalledPack(const std::filesystem::path& install) {
 
 inline void RemoveRosterPack(const std::filesystem::path& install);
 
-// Applies `pack`; returns "" or what went wrong. Nothing is written unless every
-// file rebuilds and checks out.
-inline std::string ApplyRosterPack(const std::string& pack, const std::filesystem::path& install) {
+using PackOutputs = std::vector<std::pair<std::filesystem::path, std::string>>;
+
+// Rebuilds every file of `pack` from the game's own files (nothing is written):
+// the files to write and the pack's header, or what went wrong.
+inline std::string ReadPack(const std::string& pack, const std::filesystem::path& install, PackOutputs* outputs,
+                            json* header_out) {
   auto bad = [] { return std::string("the roster pack is damaged"); };
   if (pack.size() < 12 || pack.compare(0, 8, "NHLRPAK1") != 0) return bad();
   uint32_t hlen;
@@ -82,14 +87,16 @@ inline std::string ApplyRosterPack(const std::string& pack, const std::filesyste
   if (!header.is_object() || !header["files"].is_array()) return bad();
   const auto data_dir = GameDataDir(install);
   size_t pos = 12 + hlen;
-  std::vector<std::pair<std::filesystem::path, std::string>> outputs;
   for (const auto& f : header["files"]) {
     const std::string rel = f.value("path", "");
-    if (rel.empty() || rel.find("..") != std::string::npos) return bad();
+    // A file the game does not have (a new player's photo) is made from one it has
+    // ("source", e.g. another portrait); otherwise from the game's own file.
+    const std::string src = f.value("source", rel);
+    if (rel.empty() || rel.find("..") != std::string::npos || src.find("..") != std::string::npos) return bad();
     std::string old;
-    if (!ReadAll(data_dir / L"_compiled" / Widen(rel), &old)) return "the game is missing " + rel;
+    if (!ReadAll(data_dir / L"_compiled" / Widen(src), &old)) return "the game is missing " + src;
     if (Sha256Hex(old) != f.value("source_sha256", "")) {
-      return rel + " is not the file this pack was made for (a different game version?)";
+      return src + " is not the file this pack was made for (a different game version?)";
     }
     std::string out;
     out.reserve(f.value("target_size", size_t(0)));
@@ -119,13 +126,28 @@ inline std::string ApplyRosterPack(const std::string& pack, const std::filesyste
       }
     }
     if (Sha256Hex(out) != f.value("target_sha256", "")) return bad();
-    outputs.emplace_back(data_dir / L"_mods" / Widen(rel), std::move(out));
+    outputs->emplace_back(data_dir / L"_mods" / Widen(rel), std::move(out));
   }
-  RemoveRosterPack(install);
+  *header_out = std::move(header);
+  return {};
+}
+
+inline void WritePackOutputs(const PackOutputs& outputs) {
   for (const auto& [path, bytes] : outputs) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream(path, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
   }
+}
+
+// Applies `pack`; returns "" or what went wrong. Nothing is written unless every
+// file rebuilds and checks out.
+inline std::string ApplyRosterPack(const std::string& pack, const std::filesystem::path& install) {
+  PackOutputs outputs;
+  json header;
+  if (std::string err = ReadPack(pack, install, &outputs, &header); !err.empty()) return err;
+  const auto data_dir = GameDataDir(install);
+  RemoveRosterPack(install);
+  WritePackOutputs(outputs);
   json files = json::array();
   for (const auto& f : header["files"]) files.push_back(f.value("path", ""));
   std::ofstream(data_dir / L"_mods" / L"rosterpack.json")
@@ -163,6 +185,77 @@ inline void RemoveRosterPack(const std::filesystem::path& install) {
     }
   }
   std::filesystem::remove(mods / L"rosterpack.json", ec);
+}
+
+// The menu pictures (players' photos, team logos): picture packs in chunks
+// (tools/art_pack.py) at /updates/art/, listed in index.json {"chunks": [{"name",
+// "file", "sha256"}]}. The chunks applied are kept in _mods/artpacks.json {name:
+// {"sha256", "files"}}; only new or changed ones are downloaded, and the files of
+// a chunk the server no longer lists are removed. `done` / `total` count chunks.
+inline std::string SyncArtPacks(const std::string& server, const std::filesystem::path& install,
+                                std::atomic<int>* done = nullptr, std::atomic<int>* total = nullptr) {
+  HttpResult index = Request("GET", server, "/updates/art/index.json");
+  if (index.status == 404) return {};
+  if (!index.ok() || !index.body.is_object()) return index.error.empty() ? "no picture list" : index.error;
+  const auto mods = GameDataDir(install) / L"_mods";
+  const auto state_file = mods / L"artpacks.json";
+  std::string raw;
+  json state = ReadAll(state_file, &raw) ? json::parse(raw, nullptr, false) : json::object();
+  if (!state.is_object()) state = json::object();
+  auto save = [&] {
+    std::filesystem::create_directories(mods);
+    std::ofstream(state_file) << state.dump(1);
+  };
+  std::error_code ec;
+  auto remove_chunk = [&](const std::string& name) {
+    for (const auto& rel : state[name].value("files", json::array()))
+      if (rel.is_string()) std::filesystem::remove(mods / Widen(rel.get<std::string>()), ec);
+    state.erase(name);
+  };
+  const json chunks = index.body.value("chunks", json::array());
+  std::vector<json> wanted;
+  std::set<std::string> listed;
+  for (const auto& c : chunks) {
+    const std::string name = c.value("name", "");
+    listed.insert(name);
+    if (state.contains(name) && state[name].value("sha256", "") == c.value("sha256", "")) continue;
+    wanted.push_back(c);
+  }
+  for (auto it = state.begin(); it != state.end();) {
+    const std::string name = it.key();
+    ++it;
+    if (!listed.count(name)) remove_chunk(name);
+  }
+  if (total) *total = int(wanted.size());
+  int n = 0;
+  for (const auto& c : wanted) {
+    const std::string name = c.value("name", ""), file = c.value("file", "");
+    if (file.empty() || file.find('/') != std::string::npos || file.find("..") != std::string::npos) continue;
+    HttpResult pack = Request("GET", server, "/updates/art/" + file);
+    if (!pack.ok()) {
+      save();
+      return "downloading pictures: " + pack.error;
+    }
+    if (Sha256Hex(pack.raw) != c.value("sha256", "")) {
+      save();
+      return "a picture pack arrived damaged; try again";
+    }
+    PackOutputs outputs;
+    json header;
+    if (std::string err = ReadPack(pack.raw, install, &outputs, &header); !err.empty()) {
+      save();
+      return err;
+    }
+    if (state.contains(name)) remove_chunk(name);
+    WritePackOutputs(outputs);
+    json files = json::array();
+    for (const auto& f : header["files"]) files.push_back(f.value("path", ""));
+    state[name] = {{"sha256", c.value("sha256", "")}, {"files", files}};
+    if (done) *done = ++n;
+    if (n % 10 == 0) save();
+  }
+  save();
+  return {};
 }
 
 }  // namespace launcher

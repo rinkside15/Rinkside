@@ -1,0 +1,46 @@
+# Publishes the community rosters and menu pictures that every launcher installs
+# on its own (Install tab / before Play): what tools/roster_default.py put in the
+# game folder's _mods becomes
+#   the roster pack   /opt/nhl/match/latest.nhlpack   (tools/roster_pack.py)
+#   picture packs     /opt/nhl/updates/art/            (tools/art_pack.py)
+# Run tools/roster_default.py (with --photos for the pictures) first.
+#
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_rosters.ps1 -Game "C:\...\NHL Legacy\game"
+#     -Name   <text>       the pack's name in the launcher (default "Puck Peak 2026-27")
+#     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
+#     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
+param(
+    [Parameter(Mandatory = $true)][string]$Game,
+    [string]$Name = "Puck Peak 2026-27",
+    [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
+    [string]$Key = "$HOME\.ssh\nhl_oracle"
+)
+$ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$out = Join-Path $repo "out\rosters"
+New-Item -ItemType Directory -Force $out | Out-Null
+$opts = @("-i", $Key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
+
+python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"
+if ($LASTEXITCODE) { throw "roster pack failed" }
+python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art"
+if ($LASTEXITCODE) { throw "picture packs failed" }
+
+# Pictures first: a roster that names new photos arrives after them.
+$tar = Join-Path $out "art.tar"
+Remove-Item $tar -ErrorAction SilentlyContinue
+tar -cf $tar -C $out art
+if ($LASTEXITCODE) { throw "tar failed" }
+scp @opts $tar "${Ssh}:art.tar"
+if ($LASTEXITCODE) { throw "upload failed" }
+ssh @opts $Ssh ("rm -rf ~/art && tar -xf ~/art.tar -C ~ && rm ~/art.tar && " +
+    "rm -rf /opt/nhl/updates/art.old && (mv /opt/nhl/updates/art /opt/nhl/updates/art.old 2>/dev/null || true) && " +
+    "mv ~/art /opt/nhl/updates/art && rm -rf /opt/nhl/updates/art.old")
+if ($LASTEXITCODE) { throw "installing the pictures on the server failed" }
+Remove-Item $tar
+
+scp @opts "$out\latest.nhlpack" "${Ssh}:latest.nhlpack"
+if ($LASTEXITCODE) { throw "upload failed" }
+ssh @opts $Ssh "sudo install -o nhl -g nhl -m 644 ~/latest.nhlpack /opt/nhl/match/latest.nhlpack && rm ~/latest.nhlpack"
+if ($LASTEXITCODE) { throw "installing the roster pack on the server failed" }
+Write-Host "Published: launchers pick up the rosters before their next game and the pictures in the background."

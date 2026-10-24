@@ -40,6 +40,9 @@ public class ZamboniConfig
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";
     public string MatchServerKey { get; set; } = "";
+    // Only games the match server verified (a launcher's game ticket) may sign in, under
+    // their account's name: nobody plays or reports results as someone else.
+    public bool RequireVerifiedPlayers { get; set; } = false;
 
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";

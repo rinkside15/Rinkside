@@ -244,19 +244,40 @@ class MatchServerTest(unittest.TestCase):
         import struct
         port = self.server.tunnel.port
         ta, tb = self.register("Alice"), self.register("Bob")
-        self.register("Cara")
+        tc = self.register("Cara")
         self.call("POST", "/api/friends", {"username": "Bob"}, token=ta)
         self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)
         xa, xb, xc = (matchserver.xuid_for(n) for n in ("Alice", "Bob", "Cara"))
 
-        def client(xuid):
+        def ticket(token):
+            return self.call("POST", "/api/game-ticket", {}, token=token)[1]["ticket"].encode()
+
+        def client(xuid, proof=b""):
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(3)
-            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid) + proof, ("127.0.0.1", port))
             s.recvfrom(64)
             return s
 
-        a, b, c = client(xa), client(xb), client(xc)
+        def verify(xuid):
+            return self.call("GET", f"/api/server/verify?xuid={xuid}&ip=127.0.0.1",
+                             headers={"X-Server-Key": "blaze-key"})[1]
+
+        # A game claiming Alice's XUID with no ticket, or with Bob's, proves nothing.
+        fake = client(xa)
+        self.assertEqual(verify(xa), {"verified": False, "username": None})
+        fake.sendto(b"NHLT" + bytes((5, 0, 0, 0)) + struct.pack("<I", 41), ("127.0.0.1", port))
+        self.assertEqual(struct.unpack_from("<IB", fake.recvfrom(4096)[0], 8), (41, 0))
+        fake.close()
+        fake = client(xa, ticket(tb))
+        self.assertFalse(verify(xa)["verified"])
+        fake.close()
+
+        a, b, c = client(xa, ticket(ta)), client(xb, ticket(tb)), client(xc, ticket(tc))
+        self.assertEqual(verify(xa), {"verified": True, "username": "Alice"})
+        self.assertFalse(self.call("GET", f"/api/server/verify?xuid={xa}&ip=10.0.0.9",
+                                   headers={"X-Server-Key": "blaze-key"})[1]["verified"])
+        self.assertEqual(self.call("GET", f"/api/server/verify?xuid={xa}&ip=127.0.0.1")[0], 403)
         a.sendto(b"NHLT" + bytes((5, 0, 0, 0)) + struct.pack("<I", 42), ("127.0.0.1", port))
         data = a.recvfrom(4096)[0]
         self.assertEqual(data[4], 6)
@@ -280,6 +301,60 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 6, 2))
         for s in (a, b, c):
             s.close()
+
+    def test_server_result_chunked(self):
+        """The Blaze server's HttpClient may send the body chunked (no Content-Length)."""
+        import http.client
+        self.register("Alice")
+        self.register("Bob")
+        body = json.dumps({"match_id": "m-chunk", "mode": "ranked_versus", "host": "Alice", "guest": "Bob",
+                           "host_score": 3, "guest_score": 2}).encode()
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+        conn.putrequest("POST", "/api/server/results")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("X-Server-Key", "blaze-key")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        conn.send(b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        reply = conn.getresponse()
+        self.assertEqual((reply.status, json.loads(reply.read())["status"]), (200, "confirmed"))
+        conn.close()
+
+    def test_password_change_and_logout(self):
+        token = self.register("Carol", "first password")
+        other = self.call("POST", "/api/login", {"username": "Carol", "password": "first password"})[1]["token"]
+        self.assertEqual(self.call("POST", "/api/password", {"password": "wrong one!", "new_password": "x" * 10},
+                                   token=token)[0], 403)
+        status, body = self.call("POST", "/api/password", {"password": "first password",
+                                                           "new_password": "second password"}, token=token)
+        self.assertEqual(status, 200)
+        new = body["token"]
+        # Every other sign-in ended; the new password works, the old one does not.
+        self.assertEqual(self.call("GET", "/api/me", token=other)[0], 401)
+        self.assertEqual(self.call("GET", "/api/me", token=new)[0], 200)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "carol", "password": "first password"})[0], 401)
+        self.assertEqual(self.call("POST", "/api/logout", {}, token=new)[0], 200)
+        self.assertEqual(self.call("GET", "/api/me", token=new)[0], 401)
+
+    def test_login_rate_limit(self):
+        self.register("Dave", "the right one")
+        for _ in range(matchserver.LOGIN_FAILS_PER_USER):
+            self.assertEqual(self.call("POST", "/api/login", {"username": "dave", "password": "guess"})[0], 401)
+        # Locked out, even with the right password, until the window passes.
+        status, body = self.call("POST", "/api/login", {"username": "Dave", "password": "the right one"})
+        self.assertEqual(status, 429, body)
+        self.assertIn("try again", body["error"])
+
+    def test_summary(self):
+        self.register("Alice")
+        self.register("Bob")
+        self.call("POST", "/api/server/results", {"match_id": "s1", "mode": "ranked_versus", "host": "Alice",
+                                                  "guest": "Bob", "host_score": 4, "guest_score": 1},
+                  headers={"X-Server-Key": "blaze-key"})
+        status, body = self.call("GET", "/api/summary")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["players"], body["games"], body["online"]), (2, 1, 0))
+        self.assertEqual((body["recent"][0]["host"], body["recent"][0]["host_score"]), ("Alice", 4))
 
     def test_reports(self):
         token = self.register("Reporter1")

@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -314,6 +315,31 @@ bool FinishUpdate() {
 // Rosters.
 Job g_roster_job;
 
+// Players' photos and team logos: picture packs, synced in the background (the
+// first download is big; afterwards only changed ones).
+Job g_art_job;
+std::atomic<int> g_art_done{0}, g_art_total{0};
+
+void StartArtSync() {
+  if (g_cfg.install_dir.empty() || !g_cfg.auto_rosters || g_art_job.Busy()) return;
+  const fs::path install = Widen(g_cfg.install_dir);
+  const std::string server = g_cfg.server;
+  g_art_done = g_art_total = 0;
+  g_art_job.Run([install, server] {
+    HttpResult r;
+    r.error = SyncArtPacks(server, install, &g_art_done, &g_art_total);
+    r.status = r.error.empty() ? 200 : 0;
+    return r;
+  });
+}
+
+void FinishArtSync() {
+  if (auto r = g_art_job.Take()) {
+    if (!r->ok()) Toast("Photos and logos not updated: " + r->error);
+    else if (g_art_total) Toast("Player photos and team logos are up to date");
+  }
+}
+
 // A sign-in the server no longer accepts (another server, expired): back to the
 // sign-in screen. Returns true when that happened.
 bool SignedOut(const HttpResult& r) {
@@ -379,12 +405,20 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
   const fs::path install = Widen(g_cfg.install_dir);
   const std::string server = g_cfg.server;
   const bool sync = g_cfg.auto_rosters;
-  g_launch_job.Run([install, server, sync] {
+  const std::string token = online ? g_cfg.token : std::string();
+  g_launch_job.Run([install, server, sync, token] {
     HttpResult r;
     r.status = 200;
     bool updated = false;
     if (sync) r.error = SyncRosterPack(server, install, &updated);
     r.body = json{{"updated", updated}};
+    // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
+    if (!token.empty()) {
+      const json none = json::object();
+      HttpResult t = Request("POST", server, "/api/game-ticket", &none, token);
+      if (t.status == 401) return t;
+      r.body["ticket"] = t.ok() ? t.body.value("ticket", "") : "";
+    }
     return r;
   });
 }
@@ -393,6 +427,12 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
 void FinishGameStart() {
   auto r = g_launch_job.Take();
   if (!r) return;
+  if (SignedOut(*r)) {
+    Toast("Sign in again to play online");
+    return;
+  }
+  if (const std::string ticket = r->body.value("ticket", ""); !ticket.empty())
+    g_launch_env[L"NHL_ONLINE_TICKET"] = Widen(ticket);
   std::string note;
   if (!r->error.empty()) note = " (rosters not updated: " + r->error + ")";
   else if (r->body.value("updated", false)) note = " with the latest rosters";
@@ -706,6 +746,7 @@ void InstallTab() {
           if (!r.error.empty()) r.status = 0;
           return r;
         });
+        StartArtSync();
       }
     }
   }
@@ -967,23 +1008,44 @@ void FriendAction(const std::string& method, const std::string& name) {
   });
 }
 
-void FriendsTab() {
-  if (NeedsAccount()) return;
+// Polled every frame while signed in: the list every 15 s on the Friends tab, every
+// minute elsewhere, so a new friend request shows up (a notice, "Friends (1)").
+void PollFriends(bool on_tab) {
+  if (g_cfg.token.empty()) return;
   static std::string loaded_user;
   if (loaded_user != g_cfg.username) {
     loaded_user = g_cfg.username;
     g_friends = json{};
     g_friends_at = {};
   }
-  const bool stale = Clock::now() - g_friends_at > std::chrono::seconds(15);
-  if ((stale || g_friends.is_null()) && !g_friends_job.Busy()) {
+  const auto every = on_tab ? std::chrono::seconds(15) : std::chrono::seconds(60);
+  if ((Clock::now() - g_friends_at > every || g_friends.is_null()) && !g_friends_job.Busy()) {
     g_friends_job.Run([] { return Api("GET", "/api/friends"); });
     g_friends_at = Clock::now();
   }
   if (auto r = g_friends_job.Take()) {
-    if (r->ok()) g_friends = r->body;
-    else if (!SignedOut(*r)) Toast(r->error);
+    if (r->ok()) {
+      static std::set<std::string> known;
+      static bool first = true;
+      for (const auto& n : r->body.value("incoming", json::array())) {
+        const std::string who = n.is_string() ? n.get<std::string>() : "";
+        if (known.insert(who).second && !first && !on_tab) Toast(who + " sent you a friend request (Friends tab)");
+      }
+      first = false;
+      g_friends = r->body;
+    } else if (on_tab && !SignedOut(*r)) {
+      Toast(r->error);
+    }
   }
+}
+
+int IncomingRequests() {
+  return g_friends.is_object() ? int(g_friends.value("incoming", json::array()).size()) : 0;
+}
+
+void FriendsTab() {
+  if (NeedsAccount()) return;
+  PollFriends(true);
   if (auto r = g_friend_action_job.Take()) {
     if (!r->ok()) {
       if (!SignedOut(*r)) Toast(r->error);
@@ -1104,8 +1166,47 @@ void SettingsTab() {
   } else {
     ImGui::Text("Signed in as %s", g_cfg.username.c_str());
     if (ImGui::Button("Sign out")) {
+      // Ends the sign-in on the server too (fire and forget: signed out here either way).
+      const std::string server = g_cfg.server, token = g_cfg.token;
+      std::thread([server, token] {
+        const json body = json::object();
+        Request("POST", server, "/api/logout", &body, token);
+      }).detach();
       g_cfg.token.clear();
       g_cfg.Save();
+      return;
+    }
+    // A new password signs out every other PC; this one gets a fresh sign-in.
+    static Job password_job;
+    static char current[64] = {}, fresh[64] = {}, again[64] = {};
+    ImGui::Spacing();
+    ImGui::TextDisabled("Change password");
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_now", "Current password", current, sizeof(current), ImGuiInputTextFlags_Password);
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_new", "New password (8+ characters)", fresh, sizeof(fresh),
+                             ImGuiInputTextFlags_Password);
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_again", "New password again", again, sizeof(again), ImGuiInputTextFlags_Password);
+    ImGui::BeginDisabled(password_job.Busy() || !current[0] || !fresh[0]);
+    if (ImGui::Button("Change password")) {
+      if (std::strcmp(fresh, again) != 0) {
+        Toast("The new passwords don't match");
+      } else {
+        const json body = {{"password", std::string(current)}, {"new_password", std::string(fresh)}};
+        password_job.Run([body] { return Api("POST", "/api/password", &body); });
+      }
+    }
+    ImGui::EndDisabled();
+    if (auto r = password_job.Take()) {
+      if (r->ok()) {
+        g_cfg.token = r->body.value("token", "");
+        g_cfg.Save();
+        current[0] = fresh[0] = again[0] = 0;
+        Toast("Password changed - every other PC is signed out");
+      } else if (!SignedOut(*r)) {
+        Toast(r->error);
+      }
     }
   }
 }
@@ -1140,8 +1241,9 @@ void ApplyStyle() {
   c[ImGuiCol_Separator] = ImVec4(0.13f, 0.19f, 0.26f, 1);
 }
 
-bool NavButton(const char* label) {
-  const bool selected = g_page == label;
+bool NavButton(const char* label, const char* page = nullptr) {
+  if (!page) page = label;
+  const bool selected = g_page == page;
   if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.38f, 0.48f, 1));
   else ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.065f, 0.095f, 0.14f, 0));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.27f, 0.34f, 1));
@@ -1150,7 +1252,7 @@ bool NavButton(const char* label) {
   const bool clicked = ImGui::Button(label, ImVec2(-1, UI(38)));
   ImGui::PopStyleVar();
   ImGui::PopStyleColor(3);
-  if (clicked) g_page = label;
+  if (clicked) g_page = page;
   return clicked;
 }
 
@@ -1193,6 +1295,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 10; ++i, Sleep(1000)) CleanOldFiles(g_exe_dir);
   }).detach();
   StartUpdate();
+  StartArtSync();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
   SDL_Window* win = SDL_CreateWindow("RinkSide", 1040, 680, SDL_WINDOW_RESIZABLE);
@@ -1268,8 +1371,12 @@ int main(int argc, char** argv) {
       ImGui::PopStyleVar();
     }
     if (FinishUpdate()) quit = true;
+    FinishArtSync();
     if (g_update_job.Busy()) {
       ImGui::TextColored(ImVec4(0.31f, 0.82f, 0.86f, 1), "Updating... %d%%", int(g_update_progress * 100));
+    } else if (g_art_job.Busy() && g_art_total > 0) {
+      ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Downloading player photos and team logos... %d of %d",
+                         g_art_done.load(), g_art_total.load());
     } else if (!g_toast.empty() && Clock::now() - g_toast_at < std::chrono::seconds(8)) {
       ImGui::TextColored(ImVec4(0.85f, 0.80f, 0.45f, 1), "%s", g_toast.c_str());
     }
@@ -1291,12 +1398,16 @@ int main(int argc, char** argv) {
     NavButton("Install");
     NavButton("Play");
     NavButton("Profile");
-    NavButton("Friends");
+    const int waiting = IncomingRequests();
+    const std::string friends_label = waiting ? "Friends (" + std::to_string(waiting) + ")" : "Friends";
+    NavButton(friends_label.c_str(), "Friends");
     ImGui::Spacing();
     ImGui::Separator();
     NavButton("Settings");
     if (g_cfg.token.empty()) NavButton("Account");
     ImGui::EndChild();
+
+    if (g_page != "Friends") PollFriends(false);
 
     ImGui::SameLine();
     ImGui::BeginChild("page", ImVec2(0, 0), true);

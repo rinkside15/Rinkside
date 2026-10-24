@@ -18,6 +18,7 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game ... --remove
 """
 import argparse
+import re
 import hashlib
 import pathlib
 import sys
@@ -35,17 +36,30 @@ def parse_db(tdb, data):
     return f
 
 
-def build_roster(pp, db):
-    """(SYS-DATA bytes, menu team names): the game's own roster brought up to date by Puck Peak
-    (offline). No photos: their plan writes this PC's portrait numbers into the roster, which
-    would give every PC its own roster version online."""
+# Portrait numbers given out (Puck Peak's art.portraits.Registry), kept with the
+# repo so every build gives a player the same number: the roster pack ships the
+# roster and the pictures together, so every player has the same roster online.
+PORTRAIT_IDS = pathlib.Path(__file__).resolve().parent / "data" / "portrait_ids.json"
+
+
+def build_roster(pp, db, photos=False):
+    """(SYS-DATA bytes, menu team names, art plan or None): the game's own roster brought up to
+    date by Puck Peak (offline). `photos`: players get portrait numbers (PORTRAIT_IDS) and the
+    plan lists the photos and logos to draw (tools/art_x360.py)."""
     datasource, pipeline, stock, _ = pp
     from legacy_roster.roster import Roster
     src = stock.save_from_database(db)
     pack = datasource.load_pack(print, True)
     steps = pipeline.default_steps(pack)
     data = datasource.gather(Roster(src), set(steps), pack, print, True)
-    result = pipeline.build(src, data, steps, print)
+    registry = None
+    if photos:
+        from legacy_roster.art import portraits as art_portraits
+        PORTRAIT_IDS.parent.mkdir(parents=True, exist_ok=True)
+        registry = art_portraits.Registry(str(PORTRAIT_IDS))
+    result = pipeline.build(src, data, steps, print, art_registry=registry)
+    if registry is not None:
+        registry.save()
     for line in result.summary():
         print(line)
     if not result.ok:
@@ -53,7 +67,7 @@ def build_roster(pp, db):
             print("problem:", p)
         raise SystemExit("the updated roster failed Puck Peak's checks; nothing written")
     from legacy_roster.art import portraits
-    return result.data, portraits.names(result.builder)
+    return result.data, portraits.names(result.builder), getattr(result, "art", None), result.builder
 
 
 def build_in_place(text, original):
@@ -121,16 +135,40 @@ def build_in_place(text, original):
     return bytes(dbh) + index + bytes(table)
 
 
+# The overtime texts of the current NHL rules (src/overtime.cpp plays 3 on 3): the tie
+# break options, their help, and the overtime lines. The texts that name the
+# situation on the ice ("4-ON-4") stay: they are right when the teams are 4 on 4.
+OVERTIME_KEYS = ("5MinThenShootout", "5MINTHENSHOOTOUT", "TXT_5_44_SO", "SingleOt4on4", "SINGLEOT4ON4",
+                 "TXT_SINGLEOT_4", "TXT_SINGLE_OT_4_ON_4", "TieBreak_Desc", "TIEBREAK_DESC",
+                 "Overtime1", "Overtime2", "Overtime3", "Overtime1_ABRV", "Overtime2_ABRV", "Overtime3_ABRV",
+                 "TXT_OTD1", "TXT_OTD2", "TXT_OTD3", "TXT_OTF1", "TXT_OTF2", "TXT_OTF3",
+                 "overtimePage1", "overtimePage2")
+FOUR_ON_FOUR = re.compile(r"4(\s?(?:on|v|vs\.?|-|na|x|gg\.?|contre|gegen|mot|vastaan|на|против)\s?)4", re.I)
+
+
+def overtime_texts(text):
+    """3 on 3 for 4 on 4 in the overtime texts (every language writes it with two 4s)."""
+    changed = 0
+    for e in text.entries:
+        if e[1] in OVERTIME_KEYS and e[2]:
+            new = FOUR_ON_FOUR.sub(lambda m: "3" + m.group(1) + "3", e[2])
+            if new != e[2]:
+                e[2] = new
+                changed += 1
+    return changed
+
+
 def write_names(game, names):
-    """The text databases with the roster's team names, into _mods (as Puck Peak's install_names,
-    but written in place: build_in_place)."""
+    """The text databases with the roster's team names and the overtime texts, into _mods (as
+    Puck Peak's install_names, but written in place: build_in_place)."""
     from legacy_roster.art import loc
     written = 0
     for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
         raw = original.read_bytes()
         text = loc.LocFile(raw)
         limits = text.limits()
-        if not loc.apply_names(text, names):
+        named = loc.apply_names(text, names)
+        if not overtime_texts(text) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
@@ -174,6 +212,9 @@ def main():
     ap.add_argument("--puckpeak", help="the Puck Peak roster updater repo")
     ap.add_argument("--roster", help="use this roster save (SYS-DATA or Xbox) instead of making one")
     ap.add_argument("--remove", action="store_true", help="go back to the game's own roster")
+    ap.add_argument("--photos", action="store_true",
+                    help="also the menu photos and logos and Utah's, Seattle's and Vegas's jerseys and ice "
+                         "(Puck Peak's pictures, tools/art_x360.py, tools/looks_x360.py)")
     args = ap.parse_args()
 
     game = pathlib.Path(args.game)
@@ -189,17 +230,22 @@ def main():
         ap.error("--puckpeak is needed (its table code reads and writes the database)")
     pp = load_puckpeak(args.puckpeak)
     db = original.read_bytes()
-    names = None
+    names = art = builder = None
     if args.roster:
         roster = pathlib.Path(args.roster).read_bytes()
     else:
-        roster, names = build_roster(pp, db)
+        roster, names, art, builder = build_roster(pp, db, args.photos)
     out = merge(pp[3], db, roster)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
     if names:
         write_names(game, names)
+    if art:
+        import art_x360
+        import looks_x360
+        art_x360.write(game, art)
+        looks_x360.write(game, roster, builder)
     # The menu patches travel in the same pack.
     import ui_patch
     raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()

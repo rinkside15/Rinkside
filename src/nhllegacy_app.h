@@ -5,6 +5,7 @@
 #pragma once
 
 #include "favorite_schedule.h"
+#include "src/dev_watch.h"
 #include "modern_teams.h"
 #include "branding.h"
 #include <cmath>
@@ -484,6 +485,12 @@ class NhllegacyApp : public rex::ReXApp {
   // guest serves loose files (easy replacement) while its own cache writes stay
   // isolated in cache_dir. (The X360 .big files are EA "EB\0\3" — un-reversed,
   // LZX-compressed — so overlaying loose files is how we avoid repacking them.)
+  void OnPreLaunchModule() override {
+    if (auto* gs = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system());
+        gs && gs->memory())
+      nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
+  }
+
   void OnPostSetup() override {
     namespace fs = rex::filesystem;
     // The SDK titles the window after the app ("nhllegacy <build>").
@@ -493,7 +500,14 @@ class NhllegacyApp : public rex::ReXApp {
     std::filesystem::create_directories(cache_dir, ec);
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
-    nhl::modern::PrepareAssets(loose_root, cache_dir);
+    // The modern teams' logo wrappers go into _mods, which the loose tree merges
+    // into its folders. In the scratch cache they hid every other logo: the guest
+    // opens art relative to its folder, and a scratch folder wins as a whole.
+    {
+      const std::filesystem::path stale = cache_dir / "fe" / "ion" / "artassets";
+      std::filesystem::remove_all(stale, ec);
+    }
+    nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
     nhl::branding::PrepareAssets(loose_root, cache_dir);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
