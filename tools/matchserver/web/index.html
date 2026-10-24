@@ -289,7 +289,7 @@
     </div>
     <div class="table">
       <table>
-        <thead><tr><th>#</th><th>Player</th><th id="metric">Rating</th><th>GP</th><th>W</th><th>L</th>
+        <thead><tr><th>#</th><th>Player</th><th id="metric">Rating</th><th id="rank-head">Rank</th><th>GP</th><th>W</th><th>L</th>
           <th class="hide-sm">GF</th><th class="hide-sm">GA</th><th class="hide-sm">+/&minus;</th></tr></thead>
         <tbody id="board"><tr><td colspan="9" class="empty">Loading&hellip;</td></tr></tbody>
       </table>
@@ -362,7 +362,9 @@ api("/updates/manifest.json").then((m) => {
 // --- leaderboard ---------------------------------------------------------------
 let mode = "ranked_versus";
 function loadBoard() {
-  $("#metric").textContent = mode === "ranked_versus" ? "Rating" : "Wins";
+  const ranked = mode === "ranked_versus";
+  $("#metric").textContent = ranked ? "Rating" : "Wins";
+  $("#rank-head").hidden = !ranked;
   api(`/api/leaderboard?mode=${mode}&limit=50`).then((d) => {
     $("#board").innerHTML = d.players.length ? d.players.map((p, i) => {
       const diff = p.goals_for - p.goals_against;
@@ -370,6 +372,7 @@ function loadBoard() {
         <td class="rank">${i + 1}</td>
         <td><span class="player">${avatar(p.username)}${esc(p.username)}</span></td>
         <td class="rating">${mode === "ranked_versus" ? p.rating : p.wins}</td>
+        ${ranked ? `<td class="tier">${esc(p.rank || "Prospect")}</td>` : ""}
         <td>${p.games}</td><td>${p.wins}</td><td>${p.losses}</td>
         <td class="hide-sm">${p.goals_for}</td><td class="hide-sm">${p.goals_against}</td>
         <td class="hide-sm ${diff > 0 ? "pos" : diff < 0 ? "neg" : ""}">${diff > 0 ? "+" : ""}${diff}</td></tr>`;
@@ -412,7 +415,7 @@ function showPlayer(name) {
       <div class="who">${avatar(p.username)}<div><h3>${esc(p.username)}</h3>
         <div class="since">On RinkSide since ${new Date(p.joined * 1000).toLocaleDateString(undefined, {month: "long", year: "numeric"})}</div></div></div>
       <div class="pstats">
-        <div><b class="rating">${p.rating}</b><span>Rating</span></div>
+        <div><b class="rating">${p.rating}</b><span>${esc(p.rank || "Prospect")} · Rating</span></div>
         <div><b>${p.wins}&ndash;${p.losses}${p.draws ? "&ndash;" + p.draws : ""}</b><span>Record</span></div>
         <div><b>${pct}%</b><span>Win rate</span></div>
         <div><b>${p.goals_for}:${p.goals_against}</b><span>Goals</span></div>

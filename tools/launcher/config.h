@@ -14,7 +14,7 @@
 namespace launcher {
 
 struct Config {
-  std::string server = "http://127.0.0.1:8470";  // match server (and website); Blaze on the same host
+  std::string server = "https://nhllegacy.duckdns.org";  // RinkSide community service
   std::string token;                              // session; empty = logged out
   std::string username;
   std::string install_dir;  // folder holding nhllegacy.exe
