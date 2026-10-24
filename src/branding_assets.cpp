@@ -1,8 +1,13 @@
 #include "branding.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <memory>
+#include <mutex>
+#include <rex/graphics/pipeline/texture/util.h>
+#include <rex/graphics/xenos.h>
 #include <rex/logging.h>
 #include <span>
 #include <stdexcept>
@@ -31,7 +36,7 @@ void Store(Bytes &b, size_t p, uint32_t value) {
 }
 Bytes Read(const std::filesystem::path &path) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file || file.tellg() < 0 || file.tellg() > 4 * 1024 * 1024)
+  if (!file || file.tellg() < 0 || file.tellg() > 64 * 1024 * 1024)
     throw std::runtime_error("missing or oversized logo template");
   Bytes bytes(size_t(file.tellg()));
   file.seekg(0);
@@ -357,6 +362,10 @@ struct Layout {
   unsigned format;
   size_t data;          // offset of the base level in the buffer
   unsigned w, h, pitch; // pitch in elements (4x4 blocks for DXT)
+  unsigned pitch_div32 = 0, max_level = 0;
+  bool packed = false;  // mips 16 texels and smaller share one packed tail
+  size_t mips = 0;      // offset of mip level 1 in the buffer (0: no mips)
+  size_t size = 0;      // .rx2 only: bytes of the base level plus mips
   unsigned bytes() const { return format == kDxt1 ? 8 : format == kDxt5 ? 16 : 4; }
   unsigned log2_bytes() const { return format == kDxt1 ? 3 : format == kDxt5 ? 4 : 2; }
   bool blocks() const { return format != kArgb; }
@@ -370,7 +379,10 @@ Layout FromFetch(const Bytes &t, size_t fetch, size_t data) {
     throw std::runtime_error("unsupported texture format");
   Layout l{format, data, (d2 & 0x1FFF) + 1, ((d2 >> 13) & 0x1FFF) + 1, 0};
   const unsigned wide = l.blocks() ? (l.w + 3) / 4 : l.w;
-  l.pitch = std::max(((d0 >> 22) & 0x1FF) * 32 / (l.blocks() ? 4 : 1), (wide + 31) & ~31u);
+  l.pitch_div32 = (d0 >> 22) & 0x1FF;
+  l.pitch = std::max(l.pitch_div32 * 32 / (l.blocks() ? 4 : 1), (wide + 31) & ~31u);
+  l.max_level = (Word(t, fetch + 16) >> 6) & 15;
+  l.packed = (Word(t, fetch + 20) >> 11) & 1;
   return l;
 }
 Layout Describe(const Bytes &t) {
@@ -576,6 +588,9 @@ enum class Fit {
   kPanel,   // keep the footprint's shape and colour, art inside it
   kBackdrop, // logo baked into an opaque picture: refill the clip from its
              // border, art inside it
+  kTile,    // logo on a plain panel: repaint the clip in its border colour,
+            // art inside it
+  kErase,   // as kTile, without art
 };
 struct Slot {
   const char *archive, *entry;
@@ -583,11 +598,19 @@ struct Slot {
   Fit fit;
   bool white = false;   // single-colour art for single-colour originals
   unsigned clip[4] = {}; // x0, y0, x1, y1: only this part holds the logo
+  unsigned area[4] = {}; // kBackdrop: the picture the clip sits in (default: all)
 };
 constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.big",
                      *kMatchup = "fe/ion/game/components/nhlmatchuppanel.big",
                      *kScore17 = "fe/ion/game/overlays/overlay_17.big",
                      *kScore27 = "fe/ion/game/overlays/overlay_27.big",
+                     *kScore0 = "fe/ion/game/overlays/overlay_0.big",
+                     *kScore1 = "fe/ion/game/overlays/overlay_1.big",
+                     *kScore24 = "fe/ion/game/overlays/overlay_24.big",
+                     *kScore28 = "fe/ion/game/overlays/overlay_28.big",
+                     *kScore29 = "fe/ion/game/overlays/overlay_29.big",
+                     *kScenario = "fe/ion/game/screens/playnow/loadingscreen/subscreens/"
+                                  "subscreenscenariomodedescription.big",
                      *kSave = "rendering/boot/texlib_3.rx2";
 const Slot kSlots[] = {
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
@@ -614,6 +637,31 @@ const Slot kSlots[] = {
     {"fe/ion/game/screens/playnow/loadingscreen/loadingscreenhub.big", "59", kEmblem, Fit::kStretch},
     {"fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreendynamicmsg.big", "15", kTitle, Fit::kContain},
     {"fe/ion/online/components/gameinfocomponent.big", "13", kEmblem, Fit::kContain, true, {0, 0, 95, 95}},
+    // In-game scoreboards of the other broadcast styles: the same spinning
+    // roundel, eight frames each.
+    {kScore0, "124", kEmblem, Fit::kStretch}, {kScore0, "127", kEmblem, Fit::kStretch},
+    {kScore0, "129", kEmblem, Fit::kStretch}, {kScore0, "132", kEmblem, Fit::kStretch},
+    {kScore0, "136", kEmblem, Fit::kStretch}, {kScore0, "140", kEmblem, Fit::kStretch},
+    {kScore0, "143", kEmblem, Fit::kStretch}, {kScore0, "145", kEmblem, Fit::kStretch},
+    {kScore1, "86", kEmblem, Fit::kStretch}, {kScore1, "94", kEmblem, Fit::kStretch},
+    {kScore1, "98", kEmblem, Fit::kStretch}, {kScore1, "102", kEmblem, Fit::kStretch},
+    {kScore1, "106", kEmblem, Fit::kStretch}, {kScore1, "110", kEmblem, Fit::kStretch},
+    {kScore1, "114", kEmblem, Fit::kStretch}, {kScore1, "116", kEmblem, Fit::kStretch},
+    {kScore24, "49", kEmblem, Fit::kStretch}, {kScore24, "52", kEmblem, Fit::kStretch},
+    {kScore24, "54", kEmblem, Fit::kStretch}, {kScore24, "57", kEmblem, Fit::kStretch},
+    {kScore24, "61", kEmblem, Fit::kStretch}, {kScore24, "65", kEmblem, Fit::kStretch},
+    {kScore24, "68", kEmblem, Fit::kStretch}, {kScore24, "70", kEmblem, Fit::kStretch},
+    {kScore28, "34", kEmblem, Fit::kStretch}, {kScore28, "37", kEmblem, Fit::kStretch},
+    {kScore28, "39", kEmblem, Fit::kStretch}, {kScore28, "42", kEmblem, Fit::kStretch},
+    {kScore28, "46", kEmblem, Fit::kStretch}, {kScore28, "50", kEmblem, Fit::kStretch},
+    {kScore28, "53", kEmblem, Fit::kStretch}, {kScore28, "55", kEmblem, Fit::kStretch},
+    {kScore29, "54", kEmblem, Fit::kStretch}, {kScore29, "57", kEmblem, Fit::kStretch},
+    {kScore29, "59", kEmblem, Fit::kStretch}, {kScore29, "62", kEmblem, Fit::kStretch},
+    {kScore29, "66", kEmblem, Fit::kStretch}, {kScore29, "70", kEmblem, Fit::kStretch},
+    {kScore29, "73", kEmblem, Fit::kStretch}, {kScore29, "75", kEmblem, Fit::kStretch},
+    {"fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big", "26", kEmblem,
+     Fit::kStretch},
+    {kScenario, "17", kTitle, Fit::kContain}, {kScenario, "20", kTitle, Fit::kContain},
     // Boot splash shown before language select (16:9 and 4:3, two copies
     // each), and the save/load indicator. Entries of a .rx2 are its rasters
     // in dictionary order.
@@ -647,17 +695,19 @@ unsigned Fold(int i, int lo, int hi) {
 // Erases the rectangle of a soft picture (clouds): fills it with the picture
 // mirrored in from its left and right, cross-faded, then adds a Coons patch
 // of the edge mismatch so the fill meets the surrounding pixels exactly on all
-// four edges while keeping their texture.
-void FillFromSides(Image &img, unsigned x0, unsigned y0, unsigned x1, unsigned y1) {
-  if (x0 == 0 || x1 >= img.w)
+// four edges while keeping their texture. Only columns [ax0, ax1) of the
+// picture are mirrored in (the part of an atlas the rectangle belongs to).
+void FillFromSides(Image &img, unsigned x0, unsigned y0, unsigned x1, unsigned y1,
+                   unsigned ax0, unsigned ax1) {
+  if (x0 <= ax0 || x1 >= ax1)
     throw std::runtime_error("backdrop rectangle touches the edge");
   const unsigned w = x1 - x0, h = y1 - y0;
   std::vector<float> fill(size_t(w) * h * 4);
   for (unsigned y = y0; y < y1; ++y)
     for (unsigned x = x0; x < x1; ++x) {
       const float u = (x - x0 + 0.5f) / w;
-      const auto l = img.at(Fold(int(2 * x0) - 1 - int(x), 0, int(x0)), y),
-                 r = img.at(Fold(int(2 * x1) - 1 - int(x), int(x1), int(img.w)), y);
+      const auto l = img.at(Fold(int(2 * x0) - 1 - int(x), int(ax0), int(x0)), y),
+                 r = img.at(Fold(int(2 * x1) - 1 - int(x), int(x1), int(ax1)), y);
       for (unsigned c = 0; c < 4; ++c)
         fill[((y - y0) * w + x - x0) * 4 + c] = (1 - u) * l[c] + u * r[c];
     }
@@ -690,8 +740,8 @@ void FillFromSides(Image &img, unsigned x0, unsigned y0, unsigned x1, unsigned y
         img.at(x, y)[c] =
             uint8_t(std::clamp(fill[((y - y0) * w + x - x0) * 4 + c] + 0.5f, 0.f, 255.f));
 }
-void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &art) {
-  auto img = Decode(texture, layout);
+// Draws the slot's art into img; returns the redrawn region {x0, y0, x1, y1}.
+std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
   if (slot.clip[2] > img.w || slot.clip[3] > img.h)
     throw std::runtime_error("texture smaller than expected");
   const unsigned rx0 = slot.clip[2] ? slot.clip[0] : 0, ry0 = slot.clip[2] ? slot.clip[1] : 0,
@@ -705,10 +755,39 @@ void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &a
         y1 = std::max(y1, y + 1);
   if (x1 <= x0)
     throw std::runtime_error("texture holds no logo");
-  if (slot.fit == Fit::kBackdrop) {
+  if (slot.fit == Fit::kTile || slot.fit == Fit::kErase) {
+    // Repaint with the smooth surface (Coons patch) spanned by the clip's
+    // outline, so a panel's gradient continues through it.
     x0 = rx0, y0 = ry0, x1 = rx1, y1 = ry1;
-    if (x0 > 0 && x1 < img.w)
-      FillFromSides(img, x0, y0, x1, y1);
+    const unsigned w = x1 - x0, h = y1 - y0;
+    std::vector<float> top(w * 4), bottom(w * 4), left(h * 4), right(h * 4);
+    for (unsigned i = 0; i < w; ++i)
+      for (unsigned c = 0; c < 4; ++c)
+        top[i * 4 + c] = img.at(x0 + i, y0)[c], bottom[i * 4 + c] = img.at(x0 + i, y1 - 1)[c];
+    for (unsigned i = 0; i < h; ++i)
+      for (unsigned c = 0; c < 4; ++c)
+        left[i * 4 + c] = img.at(x0, y0 + i)[c], right[i * 4 + c] = img.at(x1 - 1, y0 + i)[c];
+    for (unsigned j = 0; j < h; ++j)
+      for (unsigned i = 0; i < w; ++i) {
+        const float u = float(i) / (w - 1), v = float(j) / (h - 1);
+        for (unsigned c = 0; c < 4; ++c) {
+          const float edges = (1 - v) * top[i * 4 + c] + v * bottom[i * 4 + c] +
+                              (1 - u) * left[j * 4 + c] + u * right[j * 4 + c];
+          const float corners = (1 - u) * (1 - v) * top[c] + u * (1 - v) * top[(w - 1) * 4 + c] +
+                                (1 - u) * v * bottom[c] + u * v * bottom[(w - 1) * 4 + c];
+          img.at(x0 + i, y0 + j)[c] = uint8_t(std::clamp(edges - corners + 0.5f, 0.f, 255.f));
+        }
+      }
+    if (slot.fit == Fit::kErase)
+      return {rx0, ry0, rx1, ry1};
+    const unsigned margin = std::min(x1 - x0, y1 - y0) / 10;
+    x0 += margin, y0 += margin, x1 -= margin, y1 -= margin;
+  } else if (slot.fit == Fit::kBackdrop) {
+    x0 = rx0, y0 = ry0, x1 = rx1, y1 = ry1;
+    const unsigned ax0 = slot.area[2] ? slot.area[0] : 0,
+                   ax1 = slot.area[2] ? slot.area[2] : img.w;
+    if (x0 > ax0 && x1 < ax1)
+      FillFromSides(img, x0, y0, x1, y1, ax0, ax1);
     else // whole picture: the art goes on its own background colour
       for (unsigned y = y0; y < y1; ++y)
         for (unsigned x = x0; x < x1; ++x)
@@ -744,22 +823,91 @@ void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &a
       h = std::max(1u, unsigned(w / art.aspect() + 0.5));
   }
   Over(img, art.Draw(w, h, slot.white), x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2);
-  Encode(texture, layout, img, rx0, ry0, rx1, ry1);
+  return {rx0, ry0, rx1, ry1};
+}
+// Rebuilds mip levels 1.. inside the region [x0, x1) x [y0, y1) (base-level
+// texels) from the redrawn base level, so the old art does not return at a
+// distance. Addresses follow the SDK's own guest layout (packed mip tail
+// included).
+void EncodeMips(Bytes &t, const Layout &l, const Image &base, unsigned x0, unsigned y0,
+                unsigned x1, unsigned y1) {
+  namespace tu = rex::graphics::texture_util;
+  namespace xe = rex::graphics::xenos;
+  if (!l.mips || !l.max_level)
+    return;
+  const auto format = static_cast<xe::TextureFormat>(l.format);
+  const auto guest = tu::GetGuestTextureLayout(xe::DataDimension::k2DOrStacked, l.pitch_div32,
+                                               l.w, l.h, 1, true, format, l.packed, false,
+                                               l.max_level);
+  Image prev = base;
+  for (unsigned level = 1; level <= guest.max_level; ++level) {
+    // 2x2 box filter of the previous level.
+    Image img{std::max(l.w >> level, 1u), std::max(l.h >> level, 1u), {}};
+    img.rgba.resize(size_t(img.w) * img.h * 4);
+    for (unsigned y = 0; y < img.h; ++y)
+      for (unsigned x = 0; x < img.w; ++x)
+        for (unsigned c = 0; c < 4; ++c) {
+          const unsigned sx = std::min(2 * x + 1, prev.w - 1), sy = std::min(2 * y + 1, prev.h - 1);
+          img.at(x, y)[c] = uint8_t((prev.at(2 * x, 2 * y)[c] + prev.at(sx, 2 * y)[c] +
+                                     prev.at(2 * x, sy)[c] + prev.at(sx, sy)[c] + 2) / 4);
+        }
+    const unsigned stored = std::min(level, guest.packed_level);
+    const unsigned pitch = guest.mips[stored].row_pitch_bytes / l.bytes();
+    uint32_t ox = 0, oy = 0, oz = 0;
+    const bool tail = level >= guest.packed_level;
+    if (tail)
+      tu::GetPackedMipOffset(l.w, l.h, 1, format, level, ox, oy, oz);
+    // The region at this level, whole blocks; the packed tail is redone whole.
+    const unsigned qx0 = tail ? 0 : (x0 >> level) & ~3u, qy0 = tail ? 0 : (y0 >> level) & ~3u,
+                   qx1 = tail ? img.w : std::min(img.w, ((x1 >> level) + 4) & ~3u),
+                   qy1 = tail ? img.h : std::min(img.h, ((y1 >> level) + 4) & ~3u);
+    Layout at = l;
+    at.data = l.mips + guest.mip_offsets_bytes[stored];
+    at.pitch = pitch;
+    at.w = img.w, at.h = img.h;
+    if (l.blocks()) {
+      for (unsigned by = qy0 / 4; by < (qy1 + 3) / 4; ++by)
+        for (unsigned bx = qx0 / 4; bx < (qx1 + 3) / 4; ++bx) {
+          const size_t off = at.data + Tiled(bx + ox, by + oy, pitch, l.log2_bytes());
+          uint8_t block[16];
+          if (l.format == kDxt5)
+            EncodeBlock(img, bx, by, block, block + 8);
+          else
+            EncodeBlock(img, bx, by, nullptr, block);
+          for (unsigned i = 0; i < l.bytes(); i += 2)
+            t.at(off + i) = block[i + 1], t.at(off + i + 1) = block[i];
+        }
+    } else {
+      for (unsigned y = qy0; y < qy1; ++y)
+        for (unsigned x = qx0; x < qx1; ++x) {
+          const size_t off = at.data + Tiled(x + ox, y + oy, pitch, 2);
+          const auto p = img.at(x, y);
+          t.at(off) = p[3], t.at(off + 1) = p[0], t.at(off + 2) = p[1], t.at(off + 3) = p[2];
+        }
+    }
+    prev = std::move(img);
+  }
+}
+void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &art) {
+  auto img = Decode(texture, layout);
+  const auto r = Paint(img, slot, art);
+  Encode(texture, layout, img, r[0], r[1], r[2], r[3]);
+  EncodeMips(texture, layout, img, r[0], r[1], r[2], r[3]);
 }
 // The n-th raster of a RenderWare 4 (.rx2) texture library: its arena
 // dictionary pairs each raster (0x00020003) with the base resource
 // (0x00010031) listed just before it, which holds the texels.
-Layout Rx2Raster(const Bytes &rx2, unsigned index) {
+// Rasters in a format this file can't redraw come back with size 0.
+std::vector<Layout> Rx2Rasters(const Bytes &rx2) {
   if (rx2.size() < 0x48 || Word(rx2, 0) != 0x89525734)
     throw std::runtime_error("not an RW4 file");
   const uint32_t count = Word(rx2, 0x20), dict = Word(rx2, 0x30), base = Word(rx2, 0x44);
   if (count > 4096)
     throw std::runtime_error("invalid RW4 dictionary");
-  unsigned seen = 0;
+  std::vector<Layout> rasters;
   for (uint32_t i = 1; i < count; ++i) {
     const size_t e = dict + size_t(i) * 24, prev = e - 24;
-    if (Word(rx2, e + 20) != 0x00020003 || Word(rx2, prev + 20) != 0x00010031 ||
-        seen++ != index)
+    if (Word(rx2, e + 20) != 0x00020003 || Word(rx2, prev + 20) != 0x00010031)
       continue;
     const size_t raster = Word(rx2, e), texels = base + size_t(Word(rx2, prev)),
                  size = Word(rx2, prev + 8);
@@ -768,9 +916,140 @@ Layout Rx2Raster(const Bytes &rx2, unsigned index) {
       throw std::runtime_error("unexpected RW4 raster layout");
     if (texels > rx2.size() || size > rx2.size() - texels)
       throw std::runtime_error("RW4 texels out of bounds");
-    return FromFetch(rx2, raster + 0x1C, texels);
+    Layout l{};
+    try {
+      l = FromFetch(rx2, raster + 0x1C, texels);
+    } catch (const std::runtime_error &) {
+      rasters.push_back(l);
+      continue;
+    }
+    l.size = size;
+    // The fetch constant's mip address is relative to the texel resource.
+    if (const size_t mips = Word(rx2, raster + 0x1C + 20) & ~0xFFFu; l.max_level && mips) {
+      if (mips >= size)
+        throw std::runtime_error("RW4 mips out of bounds");
+      l.mips = texels + mips;
+    }
+    rasters.push_back(l);
   }
-  throw std::runtime_error("RW4 raster missing");
+  return rasters;
+}
+Layout Rx2Raster(const Bytes &rx2, unsigned index) {
+  const auto rasters = Rx2Rasters(rx2);
+  if (index >= rasters.size() || !rasters[index].size)
+    throw std::runtime_error("RW4 raster missing");
+  return rasters[index];
+}
+
+// --- EA logos in the arenas ---------------------------------------------------
+// Arena textures (rendering/stadium containers, jumbotron screens) are matched
+// by an FNV-1a hash of their texels, base level plus mips, so every arena that
+// shares a texture is covered by one entry. Several entries can share a hash.
+struct ArenaSlot {
+  uint64_t hash;
+  Slot slot;
+};
+constexpr unsigned kStrip = 128; // board strips: 512x2048 of 16 ads, one per 128 rows
+constexpr ArenaSlot Strip(uint64_t hash, unsigned tile) {
+  return {hash, {nullptr, nullptr, kWordmark, Fit::kTile, false,
+                 {0, kStrip * tile, 512, kStrip * tile + kStrip}}};
+}
+constexpr ArenaSlot Tile(uint64_t hash, ArtId art, unsigned x0, unsigned y0, unsigned x1,
+                         unsigned y1) {
+  return {hash, {nullptr, nullptr, art, Fit::kTile, false, {x0, y0, x1, y1}}};
+}
+constexpr ArenaSlot Erase(uint64_t hash, unsigned x0, unsigned y0, unsigned x1, unsigned y1) {
+  return {hash, {nullptr, nullptr, kEmblem, Fit::kErase, false, {x0, y0, x1, y1}}};
+}
+constexpr ArenaSlot Backdrop(uint64_t hash, ArtId art, unsigned x0, unsigned y0, unsigned x1,
+                             unsigned y1, unsigned ax0 = 0, unsigned ax1 = 0) {
+  return {hash, {nullptr, nullptr, art, Fit::kBackdrop, false, {x0, y0, x1, y1},
+                 {ax0, 0, ax1, ax1 ? 1u : 0u}}};
+}
+// Hashes and rectangles from the arena texture inventory; the comment names
+// the first file holding each texture.
+const ArenaSlot kArenaSlots[] = {
+    // Rotating ad strips: the "EA NHL" ad becomes the wordmark.
+    Strip(0xCF3D32A296D10F07ull, 4),   // stadium_87 r4
+    Strip(0xC99490BA0ED77AAEull, 4),   // stadium_66 r6 ("EA NHL14")
+    Strip(0x898AA81130AF2C64ull, 3),   // stadium_600 r4
+    Strip(0x6A6AF21243D50784ull, 9), Strip(0x6A6AF21243D50784ull, 10), // stadium_507 r4
+    Strip(0x7B1C6F7F358BE69Full, 8),   // stadium_47 r4
+    Strip(0x39CB1E63C34FB042ull, 3),   // stadium_361 r4
+    Strip(0x98EB46DAF7329D82ull, 8),   // stadium_321 r8
+    Strip(0x5576B87EA0C33A93ull, 0), Strip(0x5576B87EA0C33A93ull, 3),
+    Strip(0x5576B87EA0C33A93ull, 15),  // stadium_252 r4
+    Strip(0x4E6D7072BD947133ull, 4),   // stadium_197 r6
+    // EA SPORTS hockey league jumbotron screens (with an "EA.com" tag).
+    Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 16, 1016, 496, 520, 1024),
+    Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 528, 1016, 1008, 520, 1024),
+    Erase(0x7FD8201DDABDA25Bull, 406, 6, 512, 58), // stadium_511 r76
+    Backdrop(0x9B6A2AB97A742700ull, kEmblem, 524, 16, 1016, 496, 520, 1024),
+    Backdrop(0x9B6A2AB97A742700ull, kEmblem, 524, 528, 1016, 1008, 520, 1024),
+    Erase(0x9B6A2AB97A742700ull, 406, 6, 512, 58), // stadium_510 r76
+    // "EA SPORTS NHL" screen atlas.
+    Backdrop(0xFFB7EFFF3703BD58ull, kTitle, 560, 24, 1000, 488, 516, 1024),
+    Backdrop(0xFFB7EFFF3703BD58ull, kTitle, 560, 536, 1000, 1000, 516, 1024),
+    Tile(0xFFB7EFFF3703BD58ull, kEmblem, 172, 460, 260, 504),
+    Erase(0xFFB7EFFF3703BD58ull, 480, 456, 510, 664), // stadium_255 r80
+    // Board ads, glass decals and banners.
+    Tile(0xCBEADC43C8D9E2F6ull, kEmblem, 0, 384, 256, 512),
+    Tile(0xCBEADC43C8D9E2F6ull, kEmblem, 256, 384, 512, 512), // stadium_604 r16
+    Tile(0x7F87D46DA7C1BB8Cull, kEmblem, 96, 0, 256, 236),
+    Tile(0x7F87D46DA7C1BB8Cull, kEmblem, 258, 0, 416, 236),
+    Backdrop(0x7F87D46DA7C1BB8Cull, kEmblem, 300, 290, 470, 470, 258, 512), // stadium_602 r16
+    Tile(0x7B7F5383D929402Bull, kEmblem, 256, 0, 512, 256),
+    Tile(0x7B7F5383D929402Bull, kEmblem, 256, 256, 512, 512), // stadium_600 r32
+    Tile(0x08964B521325D011ull, kEmblem, 340, 44, 496, 216),
+    Tile(0x08964B521325D011ull, kEmblem, 4, 294, 176, 470), // stadium_514 r14
+    Tile(0x8E50218AFD60EE3Bull, kWordmark, 14, 12, 498, 118),
+    Tile(0x8E50218AFD60EE3Bull, kWordmark, 14, 394, 498, 500), // stadium_3 r40
+    Tile(0xCCD1127C06C0A5D4ull, kWordmark, 14, 12, 498, 118), // stadium_27 r78
+    Tile(0xA848EBBDD474F7C4ull, kEmblem, 172, 2, 284, 128),   // stadium_27 r54
+    Backdrop(0x8E1C0CACD69DCD34ull, kEmblem, 282, 288, 404, 410),
+    Tile(0x8E1C0CACD69DCD34ull, kEmblem, 202, 424, 244, 460),
+    Tile(0x8E1C0CACD69DCD34ull, kEmblem, 202, 466, 244, 504), // stadium_254 r88
+    Backdrop(0xE0519EC25F355275ull, kEmblem, 316, 16, 450, 160, 258, 512), // stadium_254 r40
+    Tile(0x2F24000E2E98939Cull, kEmblem, 100, 40, 276, 216),
+    Tile(0x2F24000E2E98939Cull, kEmblem, 4, 294, 176, 470), // stadium_0 r20 (47 arenas)
+    Tile(0x332BF47CD4660FB2ull, kWordmark, 6, 4, 250, 60),  // stadium_321 r124
+    Tile(0xDA3BDB613F83A6F9ull, kEmblem, 0, 0, 84, 64),
+    Tile(0xDA3BDB613F83A6F9ull, kWordmark, 2, 138, 98, 182),
+    Tile(0xDA3BDB613F83A6F9ull, kEmblem, 150, 200, 190, 236), // stadium_329 r16
+    Tile(0xF6D4E48EE45E6159ull, kEmblem, 136, 138, 200, 188),
+    Tile(0xF6D4E48EE45E6159ull, kWordmark, 184, 184, 256, 206), // stadium_329 r100
+    Backdrop(0xC326C8A5623EEDBDull, kEmblem, 20, 58, 110, 152),  // stadium_514 r32
+    Backdrop(0x1450939084A6C5ACull, kEmblem, 6, 14, 88, 96),     // stadium_254 r76
+    // Jumbotron screens.
+    Backdrop(0x53C34EA107878EB4ull, kEmblem, 40, 36, 216, 212),  // jumbotron texlib_600 r1
+    Backdrop(0xAC153C45CCB1DC72ull, kEmblem, 66, 0, 192, 128),   // jumbotron texlib_600 r3
+    Backdrop(0x4B602E3950D1B6F9ull, kEmblem, 48, 30, 208, 206),  // jumbotron texlib_511 r1
+    Backdrop(0xECFBA2F4C260C269ull, kEmblem, 48, 30, 208, 206),  // jumbotron texlib_510 r1
+    Backdrop(0x51508A1B3503F229ull, kEmblem, 30, 8, 224, 202),   // jumbotron texlib_255 r1
+};
+uint64_t Fnv1a(const uint8_t *p, size_t n) {
+  uint64_t h = 0xCBF29CE484222325ull;
+  for (size_t i = 0; i < n; ++i)
+    h = (h ^ p[i]) * 0x100000001B3ull;
+  return h;
+}
+// The three art pieces, decoded once and shared by every thread that opens an
+// arena file; Draw calls are serialized.
+struct ArtSet {
+  std::mutex draw;
+  std::unique_ptr<Art> art[3];
+};
+ArtSet &SharedArt() {
+  static ArtSet set;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+      throw std::runtime_error("COM unavailable");
+    for (unsigned i = 0; i < 3; ++i)
+      set.art[i] = std::make_unique<Art>(10203 + i);
+  });
+  return set;
 }
 unsigned RedrawMenuLogos(const std::filesystem::path &root,
                          const std::filesystem::path &cache) {
@@ -855,6 +1134,68 @@ void PrepareAssets(const std::filesystem::path &root,
                 RedrawMenuLogos(root, cache), std::size(kSlots));
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
+  }
+  // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
+  // redrawn (see PatchArenaTextures) under <dir>, for inspection.
+  if (const char *dump = std::getenv("NHL_BRANDING_DUMP"); dump && *dump) {
+    unsigned files = 0, logos = 0;
+    for (const char *dir : {"rendering/stadium", "rendering/jumbotron"}) {
+      std::error_code ec;
+      for (const auto &entry : std::filesystem::directory_iterator(root / dir, ec)) {
+        if (entry.path().extension() != ".rx2")
+          continue;
+        unsigned redrawn = 0;
+        try {
+          if (const auto data = PatchArenaTextures(Read(entry.path()), &redrawn)) {
+            Write(std::filesystem::path(dump) / dir / entry.path().filename(), *data);
+            ++files, logos += redrawn;
+          }
+        } catch (const std::exception &e) {
+          REXLOG_WARN("[branding] dump of {} failed: {}", entry.path().string(), e.what());
+        }
+      }
+    }
+    REXLOG_INFO("[branding] dumped {} arena files ({} EA logos) to {}", files, logos, dump);
+  }
+}
+std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector<uint8_t> &rx2,
+                                                               unsigned *redrawn) {
+  if (redrawn)
+    *redrawn = 0;
+  try {
+    const auto rasters = Rx2Rasters(rx2);
+    std::shared_ptr<std::vector<uint8_t>> out;
+    for (const auto &layout : rasters) {
+      if (!layout.size)
+        continue;
+      const uint64_t hash = Fnv1a(rx2.data() + layout.data, layout.size);
+      Image img;
+      unsigned x0 = layout.w, y0 = layout.h, x1 = 0, y1 = 0;
+      for (const auto &entry : kArenaSlots) {
+        if (entry.hash != hash)
+          continue;
+        auto &art = SharedArt();
+        std::lock_guard<std::mutex> guard(art.draw);
+        if (!out)
+          out = std::make_shared<std::vector<uint8_t>>(rx2);
+        if (img.rgba.empty())
+          img = Decode(*out, layout);
+        const auto r = Paint(img, entry.slot, *art.art[entry.slot.art]);
+        Encode(*out, layout, img, r[0], r[1], r[2], r[3]);
+        x0 = std::min(x0, r[0]), y0 = std::min(y0, r[1]);
+        x1 = std::max(x1, r[2]), y1 = std::max(y1, r[3]);
+        if (redrawn)
+          ++*redrawn;
+      }
+      if (x1 > x0)
+        EncodeMips(*out, layout, img, x0, y0, x1, y1);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] arena textures kept: {}", e.what());
+    if (redrawn)
+      *redrawn = 0;
+    return nullptr;
   }
 }
 } // namespace nhl::branding

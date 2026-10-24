@@ -113,6 +113,13 @@ MENU_SLOTS = {
     "fe/ion/game/screens/playnow/loadingscreen/loadingscreenhub.big": {"59"},
     "fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreendynamicmsg.big": {"15"},
     "fe/ion/online/components/gameinfocomponent.big": {"13"},
+    "fe/ion/game/overlays/overlay_0.big": {"124", "127", "129", "132", "136", "140", "143", "145"},
+    "fe/ion/game/overlays/overlay_1.big": {"86", "94", "98", "102", "106", "110", "114", "116"},
+    "fe/ion/game/overlays/overlay_24.big": {"49", "52", "54", "57", "61", "65", "68", "70"},
+    "fe/ion/game/overlays/overlay_28.big": {"34", "37", "39", "42", "46", "50", "53", "55"},
+    "fe/ion/game/overlays/overlay_29.big": {"54", "57", "59", "62", "66", "70", "73", "75"},
+    "fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big": {"26"},
+    "fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreenscenariomodedescription.big": {"17", "20"},
 }
 
 
