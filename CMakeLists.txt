@@ -136,7 +136,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
         if(NOT REXGLUE_SDK_SRC_DIR)
             set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
         endif()
+        set(RINKSIDE_WORDMARK_PATH "${CMAKE_SOURCE_DIR}/resources/branding/rinkside-wordmark.png")
+        set(RANK_ROOKIE_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/rookie.png")
+        set(RANK_PROSPECT_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/prospect.png")
+        set(RANK_STARTER_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/starter.png")
+        set(RANK_ALL_STAR_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/all-star.png")
+        set(RANK_HALL_OF_FAME_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/hall-of-fame.png")
+        configure_file(res/launcher_branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc" @ONLY)
         add_executable(nhllauncher WIN32 tools/launcher/main.cpp res/rinkside.rc
+            "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc"
             ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
             ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
             ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
@@ -145,7 +153,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
             "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor"
             ${CMAKE_SOURCE_DIR})
         target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
-            ws2_32 shell32 ole32 bcrypt)
+            ws2_32 shell32 ole32 windowscodecs bcrypt)
         set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "RinkSide")
         add_custom_command(TARGET nhllauncher POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"

@@ -55,6 +55,7 @@
   td a { color: var(--text); text-decoration: none; font-weight: 600; }
   td a:hover { color: var(--accent); }
   .rank { color: var(--muted); width: 1%; }
+  .tier { color: var(--accent); font-weight: 600; }
   .empty { padding: 32px; text-align: center; color: var(--muted); }
   .scroll { overflow-x: auto; }
   h1 { margin: 0 0 4px; font-size: 26px; }
@@ -106,11 +107,11 @@ async function leaderboard(mode) {
     const ranked = mode === "ranked_versus";
     const rows = players.map((p, i) => `<tr>
         <td class="rank">${i + 1}</td><td>${player(p.username)}</td>
-        ${ranked ? `<td>${p.rating}</td>` : ""}
+        ${ranked ? `<td>${p.rating}</td><td class="tier">${esc(p.rank)}</td>` : ""}
         <td>${p.games}</td><td>${p.wins}</td><td>${p.losses}</td>
         <td>${p.goals_for}–${p.goals_against}</td></tr>`).join("");
     view.querySelector(".card").innerHTML = players.length
-      ? `<div class="scroll"><table><thead><tr><th>#</th><th>Player</th>${ranked ? "<th>Rating</th>" : ""}
+      ? `<div class="scroll"><table><thead><tr><th>#</th><th>Player</th>${ranked ? "<th>Elo</th><th>Rank</th>" : ""}
            <th>GP</th><th>W</th><th>L</th><th>Goals</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty">No ${ranked ? "ranked " : ""}games played yet.</div>`;
   } catch (e) {
@@ -134,8 +135,8 @@ async function profile(name) {
         <td class="tag">${new Date(m.created * 1000).toLocaleDateString()}</td></tr>`;
     }).join("");
     view.innerHTML = `<a class="back" href="#/">← Leaderboard</a>
-      <h1>${esc(p.username)}</h1><div class="sub">Joined ${joined}</div>
-      <div class="stats">${stat(p.rating, "Rating")}${stat(p.games, "Games")}${stat(p.wins, "Wins")}
+      <h1>${esc(p.username)}</h1><div class="sub">Joined ${joined} · New players start as Prospects at 1000 Elo.</div>
+      <div class="stats">${stat(p.rank, "Rank")}${stat(p.rating, "Elo rating")}${stat(p.games, "Games")}${stat(p.wins, "Wins")}
         ${stat(p.losses, "Losses")}${stat(p.goals_for, "Goals for")}${stat(p.goals_against, "Goals against")}</div>
       <h2>Recent games</h2>
       <div class="card">${rows ? `<div class="scroll"><table><tbody>${rows}</tbody></table></div>`

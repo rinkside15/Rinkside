@@ -19,8 +19,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/matches/<id>/result  {"host_score", "guest_score"}   host reports
     POST   /api/matches/<id>/confirm {"agree": bool}                  guest answers
     GET    /api/matches/<id>                             -> match record
-    GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [...]}
-    GET    /api/players/<username>                       -> stats + recent matches
+    GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
+    GET    /api/players/<username>                       -> stats, rank, and recent matches
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
@@ -92,6 +92,19 @@ RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
 ELO_K = 32.0
 MAX_DATAGRAM = 1200
+
+
+def rank_for_rating(rating: float) -> str:
+    """Five hockey-themed Elo tiers; the starting 1000 rating is Prospect."""
+    if rating >= 1500:
+        return "Hall of Fame"
+    if rating >= 1300:
+        return "All-Star"
+    if rating >= 1100:
+        return "Starter"
+    if rating >= 900:
+        return "Prospect"
+    return "Rookie"
 MAX_REPORT = 4 * 1024 * 1024
 MAX_REPORTS = 200
 
@@ -303,6 +316,17 @@ MATCH_COLS = ("id", "mode", "host", "guest", "status", "host_score", "guest_scor
 MATCH_SELECT = ("SELECT m.id, m.mode, h.username, g.username, m.status, m.host_score, "
                 "m.guest_score, m.created FROM matches m JOIN users h ON h.id = m.host_id "
                 "JOIN users g ON g.id = m.guest_id")
+PLAYER_MATCH_COLS = MATCH_COLS + (
+    "host_rating", "guest_rating", "host_elo_change", "guest_elo_change",
+    "host_elo_after", "guest_elo_after"
+)
+PLAYER_MATCH_SELECT = (
+    "SELECT m.id, m.mode, h.username, g.username, m.status, m.host_score, m.guest_score, "
+    "m.created, COALESCE(sh.rating, ?), COALESCE(sg.rating, ?), "
+    "m.host_elo_change, m.guest_elo_change, m.host_elo_after, m.guest_elo_after "
+    "FROM matches m JOIN users h ON h.id = m.host_id JOIN users g ON g.id = m.guest_id "
+    "LEFT JOIN stats sh ON sh.user_id = m.host_id LEFT JOIN stats sg ON sg.user_id = m.guest_id"
+)
 
 
 class Records:
@@ -324,7 +348,11 @@ class Records:
                     host_score INTEGER,
                     guest_score INTEGER,
                     reported_at REAL,
-                    resolved_at REAL
+                    resolved_at REAL,
+                    host_elo_change REAL,
+                    guest_elo_change REAL,
+                    host_elo_after REAL,
+                    guest_elo_after REAL
                 );
                 CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
                 CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
@@ -341,6 +369,15 @@ class Records:
                 );
                 """
             )
+            match_columns = {row[1] for row in self._db.execute("PRAGMA table_info(matches)")}
+            if "host_elo_change" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN host_elo_change REAL")
+            if "guest_elo_change" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN guest_elo_change REAL")
+            if "host_elo_after" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN host_elo_after REAL")
+            if "guest_elo_after" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN guest_elo_after REAL")
 
     def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
         with self._lock, self._db:
@@ -443,6 +480,10 @@ class Records:
                 "WHERE user_id = ?",
                 (d, int(outcome == 1.0), int(outcome == 0.0), int(outcome == 0.5), mine, theirs,
                  int(ranked), uid))
+        self._db.execute(
+            "UPDATE matches SET host_elo_change=?, guest_elo_change=?, host_elo_after=?, "
+            "guest_elo_after=? WHERE id=?",
+            (delta, -delta, rh + delta, rg - delta, match_id))
         self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
                          (time.time(), match_id))
 
@@ -466,7 +507,7 @@ class Records:
                 f"ORDER BY {order} LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
         keys = ("username", "rating", "games", "wins", "losses", "draws", "goals_for",
                 "goals_against")
-        return [dict(zip(keys, r), rating=round(r[1])) for r in rows]
+        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
 
     def player(self, username: str) -> dict:
         with self._lock, self._db:
@@ -479,13 +520,14 @@ class Records:
                 "SELECT rating, games, wins, losses, draws, goals_for, goals_against FROM stats "
                 "WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0)
             recent = self._db.execute(
-                MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
+                PLAYER_MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
                 "AND m.status IN ('confirmed', 'reported', 'disputed') "
-                "ORDER BY m.created DESC LIMIT 20", (u[0], u[0])).fetchall()
+                "ORDER BY m.created DESC LIMIT 20", (START_RATING, START_RATING, u[0], u[0])).fetchall()
         return {
-            "username": u[1], "joined": u[2], "rating": round(s[0]), "games": s[1], "wins": s[2],
+            "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank_for_rating(s[0]),
+            "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
-            "recent": [dict(zip(MATCH_COLS, r)) for r in recent],
+            "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
         }
 
 

@@ -1,5 +1,5 @@
-// RinkSide launcher (NHL Legacy online): account, install from your own ISO, play offline,
-// play online (the game's own EA online mode against the community server, see
+// RinkSide launcher (NHL Legacy online): install from your own ISO, play online
+// (the game's own EA online mode against the community server, see
 // src/online), stats.
 //
 // Layout it expects (release zip): launcher beside nhl-legacy-builder.exe
@@ -11,6 +11,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <shellapi.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -19,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -48,6 +51,75 @@ namespace {
 Config g_cfg;
 fs::path g_exe_dir;
 SDL_Window* g_win = nullptr;
+SDL_Texture* g_logo_texture = nullptr;
+SDL_Texture* g_rank_textures[5] = {};
+ImFont* g_font_semibold = nullptr;
+float g_ui_scale = 1.0f;
+
+float UI(float value) { return value * g_ui_scale; }
+
+SDL_Texture* LoadPngTextureResource(SDL_Renderer* renderer, int resource_id) {
+  HMODULE module = GetModuleHandleW(nullptr);
+  HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(resource_id), MAKEINTRESOURCEW(10));
+  if (!resource) return nullptr;
+  const DWORD resource_size = SizeofResource(module, resource);
+  HGLOBAL loaded = LoadResource(module, resource);
+  const void* resource_data = loaded ? LockResource(loaded) : nullptr;
+  if (!resource_data || resource_size == 0) return nullptr;
+
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, resource_size);
+  if (!memory) return nullptr;
+  void* bytes = GlobalLock(memory);
+  if (!bytes) {
+    GlobalFree(memory);
+    return nullptr;
+  }
+  std::memcpy(bytes, resource_data, resource_size);
+  GlobalUnlock(memory);
+  IStream* raw_stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(memory, TRUE, &raw_stream))) {
+    GlobalFree(memory);
+    return nullptr;
+  }
+  Microsoft::WRL::ComPtr<IStream> stream;
+  stream.Attach(raw_stream);
+
+  Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&factory))))
+    return nullptr;
+  Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+  if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
+                                               &decoder)))
+    return nullptr;
+  Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+  if (FAILED(decoder->GetFrame(0, &frame))) return nullptr;
+  Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+  if (FAILED(factory->CreateFormatConverter(&converter)) ||
+      FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom)))
+    return nullptr;
+
+  UINT width = 0, height = 0;
+  if (FAILED(converter->GetSize(&width, &height)) || width == 0 || height == 0 ||
+      width > 4096 || height > 4096)
+    return nullptr;
+  std::vector<uint8_t> pixels(size_t(width) * height * 4);
+  if (FAILED(converter->CopyPixels(nullptr, width * 4, UINT(pixels.size()), pixels.data())))
+    return nullptr;
+
+  SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_BGRA32,
+                                           SDL_TEXTUREACCESS_STATIC, int(width), int(height));
+  if (!texture) return nullptr;
+  if (!SDL_UpdateTexture(texture, nullptr, pixels.data(), int(width * 4)) ||
+      !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND) ||
+      !SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR)) {
+    SDL_DestroyTexture(texture);
+    return nullptr;
+  }
+  return texture;
+}
 
 // ---------------------------------------------------------------- helpers --
 
@@ -165,6 +237,7 @@ HttpResult Api(const std::string& method, const std::string& path, const json* b
 
 std::string g_toast;  // one-line status/error under the header
 Clock::time_point g_toast_at;
+std::string g_page = "Install";
 void Toast(const std::string& s) {
   g_toast = s;
   g_toast_at = Clock::now();
@@ -316,7 +389,7 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
   });
 }
 
-// Polled every frame by the Play / Online tabs: launches once the roster check is done.
+// Polled every frame by the Play page: launches once the roster check is done.
 void FinishGameStart() {
   auto r = g_launch_job.Take();
   if (!r) return;
@@ -347,14 +420,68 @@ json g_stats;
 
 void Section(const char* title) {
   ImGui::Spacing();
+  if (g_font_semibold) ImGui::PushFont(g_font_semibold);
   ImGui::TextDisabled("%s", title);
+  if (g_font_semibold) ImGui::PopFont();
   ImGui::Separator();
   ImGui::Spacing();
 }
 
+const char* EloRankName(int rating) {
+  if (rating >= 1500) return "Hall of Fame";
+  if (rating >= 1300) return "All-Star";
+  if (rating >= 1100) return "Starter";
+  if (rating >= 900) return "Prospect";
+  return "Rookie";
+}
+
+ImVec4 EloRankColor(int rating) {
+  if (rating >= 1500) return ImVec4(0.94f, 0.75f, 0.35f, 1);
+  if (rating >= 1300) return ImVec4(0.76f, 0.58f, 0.96f, 1);
+  if (rating >= 1100) return ImVec4(0.40f, 0.72f, 1.0f, 1);
+  if (rating >= 900) return ImVec4(0.40f, 0.84f, 0.68f, 1);
+  return ImVec4(0.65f, 0.72f, 0.80f, 1);
+}
+
+int EloRankIndex(int rating) {
+  if (rating >= 1500) return 4;
+  if (rating >= 1300) return 3;
+  if (rating >= 1100) return 2;
+  if (rating >= 900) return 1;
+  return 0;
+}
+
+int JsonIntOr(const json& object, const char* key, int fallback = 0) {
+  if (!object.is_object()) return fallback;
+  const auto value = object.find(key);
+  if (value == object.end() || !value->is_number()) return fallback;
+  return value->get<int>();
+}
+
+double JsonDoubleOr(const json& object, const char* key, double fallback = 0.0) {
+  if (!object.is_object()) return fallback;
+  const auto value = object.find(key);
+  if (value == object.end() || !value->is_number()) return fallback;
+  return value->get<double>();
+}
+
+std::string JsonStringOr(const json& object, const char* key, std::string fallback = {}) {
+  if (!object.is_object()) return fallback;
+  const auto value = object.find(key);
+  if (value == object.end() || !value->is_string()) return fallback;
+  return value->get<std::string>();
+}
+
+std::string JsonScoreOrDash(const json& object, const char* key) {
+  if (!object.is_object()) return "-";
+  const auto value = object.find(key);
+  if (value == object.end() || !value->is_number_integer()) return "-";
+  return std::to_string(value->get<int>());
+}
+
 void AccountScreen() {
-  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 30);
-  ImGui::PushItemWidth(320);
+  Section("ACCOUNT");
+  ImGui::PushItemWidth(UI(320));
   ImGui::TextUnformatted("Sign in to play online and keep your stats.");
   ImGui::Spacing();
   ImGui::InputText("Username", g_user, sizeof(g_user));
@@ -368,17 +495,13 @@ void AccountScreen() {
     std::string server = g_cfg.server;
     g_auth_job.Run([body, server, path] { return Request("POST", server, path, &body); });
   };
-  if (ImGui::Button("Log in", ImVec2(150, 0))) submit("/api/login");
+  if (ImGui::Button("Log in", ImVec2(UI(150), 0))) submit("/api/login");
   ImGui::SameLine();
-  if (ImGui::Button("Create account", ImVec2(160, 0))) submit("/api/register");
+  if (ImGui::Button("Create account", ImVec2(UI(160), 0))) submit("/api/register");
   ImGui::EndDisabled();
   if (busy) ImGui::TextDisabled("Contacting %s ...", g_cfg.server.c_str());
   ImGui::Spacing();
-  if (ImGui::Button("Play offline (no account)", ImVec2(318, 0))) {
-    g_cfg.offline = true;
-    g_cfg.Save();
-  }
-  ImGui::TextDisabled("You can sign in later from the Online tab.");
+  ImGui::TextDisabled("Your account is also used for your Elo rating and friends list.");
   if (auto r = g_auth_job.Take()) {
     if (r->ok()) {
       g_cfg.token = r->body.value("token", "");
@@ -386,107 +509,107 @@ void AccountScreen() {
       g_cfg.offline = false;
       g_cfg.Save();
       std::memset(g_pass, 0, sizeof(g_pass));
+      g_page = "Play";
       Toast("Signed in as " + g_cfg.username);
     } else {
       Toast(r->error);
     }
   }
-  ImGui::Spacing();
-  static char server[256] = {};
-  if (!server[0]) std::snprintf(server, sizeof(server), "%s", g_cfg.server.c_str());
-  ImGui::SetNextItemWidth(320);
-  if (ImGui::InputText("Server", server, sizeof(server))) {
-    g_cfg.server = server;
-    g_cfg.Save();
-  }
 }
 
-void PlayTab() {
-  Section("PLAY");
+void PlayPage() {
+  Section("PLAY ONLINE");
   if (!Installed()) {
-    ImGui::TextWrapped("The game isn't installed yet. Go to Install and pick your NHL Legacy ISO.");
+    ImGui::TextWrapped("Install your game ISO first, then come back here to launch Online Versus.");
+    if (ImGui::Button("GO TO INSTALL", ImVec2(UI(190), UI(42)))) g_page = "Install";
     return;
   }
-  const bool running = Running(g_proc);
-  ImGui::BeginDisabled(running || g_launch_job.Busy());
-  if (ImGui::Button("Play offline", ImVec2(220, 44))) StartGame(GameEnv(), false);
-  ImGui::EndDisabled();
-  if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for new rosters...");
-  FinishGameStart();
-  ImGui::SameLine();
-  ImGui::TextDisabled("Saves are kept per account.");
 
+  ImGui::BeginChild("online_play_card", ImVec2(0, UI(230)), true);
+  ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.72f, 1), "GAME INSTALLED");
+  ImGui::PushFont(nullptr, 27.0f);
+  ImGui::TextUnformatted("Find your next opponent");
+  ImGui::PopFont();
+  ImGui::TextWrapped("Start the game here, then choose Online Versus in NHL Legacy to find or invite a player.");
+  ImGui::Spacing();
+  if (g_cfg.token.empty()) {
+    if (ImGui::Button("SIGN IN TO PLAY ONLINE", ImVec2(UI(250), UI(44)))) {
+      g_cfg.offline = false;
+      g_cfg.Save();
+      g_page = "Account";
+    }
+  } else {
+    const bool running = Running(g_proc);
+    ImGui::BeginDisabled(running || g_launch_job.Busy());
+    if (ImGui::Button("PLAY ONLINE", ImVec2(UI(210), UI(44)))) {
+      auto env = GameEnv();
+      env[L"NHL_ONLINE"] = L"1";
+      env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
+      env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
+      env[L"NHL_ONLINE_TRACE"] = L"1";
+      StartGame(std::move(env), true);
+    }
+    ImGui::EndDisabled();
+    if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for roster updates...");
+    FinishGameStart();
+    ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
+  }
+  ImGui::EndChild();
+
+  Section("IN THE GAME");
+  ImGui::TextWrapped("Choose Online Versus, then use Ranked Quick Match or create/browse a game. "
+                     "Both players need the same game build and matching rosters.");
+  if (!g_cfg.token.empty()) {
+    Section("TROUBLE CONNECTING?");
+    ImGui::TextWrapped("If a connection fails, report it here after closing the game.");
+    ReportProblemButton();
+  }
 }
 
-// Online and Stats need an account; offline mode shows this instead.
+// Profile and friends need an account.
 bool NeedsAccount() {
   if (!g_cfg.token.empty()) return false;
-  Section("ONLINE");
-  ImGui::TextWrapped("Playing online and keeping stats needs an account.");
-  if (ImGui::Button("Sign in or create an account", ImVec2(300, 0))) {
+  Section("YOUR RINKSIDE ACCOUNT");
+  ImGui::TextWrapped("Sign in to see your profile, Elo rating, and friends.");
+  if (ImGui::Button("Sign in or create an account", ImVec2(UI(300), 0))) {
     g_cfg.offline = false;
     g_cfg.Save();
+    g_page = "Account";
   }
   return true;
 }
 
-void OnlineTab() {
-  if (NeedsAccount()) return;
-  Section("PLAY ONLINE");
-  if (!Installed()) {
-    ImGui::TextWrapped("The game isn't installed yet. Go to Install and pick your NHL Legacy ISO.");
-    return;
-  }
-  ImGui::TextWrapped(
-      "Online runs inside the game: start it here, then pick Online Versus in the game's menu "
-      "(Ranked Quick Match, or create / browse games). Both players run their own copy of the "
-      "game and stay in sync with the game's own netcode. Players are only matched with "
-      "someone who has the same rosters.");
-  ImGui::Spacing();
-  const bool running = Running(g_proc);
-  ImGui::BeginDisabled(running || g_launch_job.Busy());
-  if (ImGui::Button("Play online", ImVec2(220, 44))) {
-    auto env = GameEnv();
-    env[L"NHL_ONLINE"] = L"1";
-    env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
-    // Peer traffic through the server's game tunnel: no router setup for anyone.
-    env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
-    // Connection details in the game's log, for "Report a problem".
-    env[L"NHL_ONLINE_TRACE"] = L"1";
-    StartGame(std::move(env), true);
-  }
-  ImGui::EndDisabled();
-  if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for new rosters...");
-  FinishGameStart();
-  ImGui::SameLine();
-  ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
-  Section("TROUBLE CONNECTING?");
-  ImGui::TextWrapped("Close the game and click Play online again. If it keeps happening, report it "
-                     "right after it happens:");
-  ReportProblemButton();
-}
-
 void InstallTab() {
-  Section("INSTALL FROM YOUR OWN DISC IMAGE");
+  Section("ADD YOUR GAME ISO");
   ImGui::TextWrapped(
       "Pick a raw .iso dump of your NHL Legacy disc. The installer checks it is the supported "
       "version, extracts it and sets up the PC port (about 10 GB).");
   ImGui::Spacing();
+  bool selected_iso = false;
   {
     std::lock_guard<std::mutex> lock(g_dialog_mu);
     if (!g_dialog_iso.empty()) {
       std::snprintf(g_iso, sizeof(g_iso), "%s", g_dialog_iso.c_str());
       g_dialog_iso.clear();
+      selected_iso = true;
     }
     if (!g_dialog_dir.empty()) {
       std::snprintf(g_install_to, sizeof(g_install_to), "%s", g_dialog_dir.c_str());
       g_dialog_dir.clear();
     }
   }
+  if (selected_iso) {
+    g_cfg.last_iso = g_iso;
+    g_cfg.Save();
+  }
   const bool running = g_install.running;
   ImGui::BeginDisabled(running);
-  ImGui::SetNextItemWidth(460);
-  ImGui::InputText("##iso", g_iso, sizeof(g_iso));
+  ImGui::TextUnformatted("Game ISO");
+  ImGui::SetNextItemWidth(UI(460));
+  if (ImGui::InputText("##iso", g_iso, sizeof(g_iso)) && g_cfg.last_iso != g_iso) {
+    g_cfg.last_iso = g_iso;
+    g_cfg.Save();
+  }
   ImGui::SameLine();
   if (ImGui::Button("Choose ISO...")) {
     static const SDL_DialogFileFilter filters[] = {{"Disc image", "iso"}};
@@ -499,7 +622,8 @@ void InstallTab() {
         },
         nullptr, g_win, filters, 1, nullptr, false);
   }
-  ImGui::SetNextItemWidth(460);
+  ImGui::TextUnformatted("Install location");
+  ImGui::SetNextItemWidth(UI(460));
   ImGui::InputText("##dir", g_install_to, sizeof(g_install_to));
   ImGui::SameLine();
   if (ImGui::Button("Install folder...")) {
@@ -514,7 +638,7 @@ void InstallTab() {
   }
   ImGui::Spacing();
   ImGui::BeginDisabled(!g_iso[0] || !g_install_to[0]);
-  if (ImGui::Button("Install", ImVec2(160, 40))) {
+  if (ImGui::Button("Install", ImVec2(UI(160), UI(40)))) {
     g_install.running = true;
     g_install.exit_code = -1;
     g_install.progress = 0;
@@ -563,7 +687,7 @@ void InstallTab() {
   ImGui::EndDisabled();
   if (running || g_install.progress > 0) {
     ImGui::SameLine();
-    ImGui::ProgressBar(g_install.progress, ImVec2(300, 0));
+    ImGui::ProgressBar(g_install.progress, ImVec2(UI(300), 0));
   }
   if (!running && g_install.exit_code == 0) {
     fs::path game = fs::path(Widen(g_install_to)) / L"nhllegacy.exe";
@@ -571,6 +695,7 @@ void InstallTab() {
       g_cfg.install_dir = g_install_to;
       g_cfg.last_iso = g_iso;
       g_cfg.Save();
+      g_page = "Play";
       Toast("Installed - you're ready to play");
       if (g_cfg.auto_rosters) {  // a fresh install gets the server's rosters right away
         const fs::path install = Widen(g_cfg.install_dir);
@@ -587,7 +712,7 @@ void InstallTab() {
   {
     std::lock_guard<std::mutex> lock(g_install.mu);
     if (!g_install.log.empty()) {
-      ImGui::BeginChild("log", ImVec2(0, 180), ImGuiChildFlags_Borders);
+      ImGui::BeginChild("log", ImVec2(0, UI(180)), ImGuiChildFlags_Borders);
       ImGui::TextUnformatted(g_install.log.c_str());
       ImGui::SetScrollHereY(1.0f);
       ImGui::EndChild();
@@ -602,6 +727,7 @@ void InstallTab() {
     if (fs::exists(fs::path(Widen(g_install_to)) / L"nhllegacy.exe")) {
       g_cfg.install_dir = g_install_to;
       g_cfg.Save();
+      g_page = "Play";
       Toast("Using " + g_cfg.install_dir);
     } else {
       Toast("No nhllegacy.exe in that folder");
@@ -617,7 +743,7 @@ void InstallTab() {
       "own game files. They stay up to date on their own: the launcher checks for new ones each "
       "time you play. Online, you're matched with players who have the same rosters.");
   ImGui::BeginDisabled(g_roster_job.Busy() || Running(g_proc));
-  if (ImGui::Button("Get the latest rosters", ImVec2(220, 0))) {
+  if (ImGui::Button("Get the latest rosters", ImVec2(UI(220), 0))) {
     g_cfg.auto_rosters = true;
     g_cfg.Save();
     g_roster_job.Run([install] {
@@ -643,10 +769,15 @@ void InstallTab() {
   }
 }
 
-void StatsTab() {
+void ProfileTab() {
   if (NeedsAccount()) return;
-  Section("YOUR STATS");
   static bool loaded = false;
+  static std::string loaded_user;
+  if (loaded_user != g_cfg.username) {
+    loaded_user = g_cfg.username;
+    loaded = false;
+    g_stats = json{};
+  }
   if (!loaded && !g_stats_job.Busy()) {
     std::string path = "/api/players/" + g_cfg.username;
     g_stats_job.Run([path] { return Api("GET", path); });
@@ -657,31 +788,161 @@ void StatsTab() {
     else if (!SignedOut(*r)) Toast(r->error);
   }
   if (g_stats.is_object()) {
-    auto stat = [](const char* label, int v) {
-      ImGui::BeginGroup();
-      ImGui::Text("%d", v);
-      ImGui::TextDisabled("%s", label);
-      ImGui::EndGroup();
-      ImGui::SameLine(0, 40);
-    };
-    stat("Rating", g_stats.value("rating", 0));
-    stat("Games", g_stats.value("games", 0));
-    stat("Wins", g_stats.value("wins", 0));
-    stat("Losses", g_stats.value("losses", 0));
-    stat("Goals for", g_stats.value("goals_for", 0));
-    stat("Goals against", g_stats.value("goals_against", 0));
-    ImGui::NewLine();
-    Section("RECENT GAMES");
-    for (const auto& m : g_stats.value("recent", json::array())) {
-      const bool host = m.value("host", "") == g_cfg.username;
-      const json mine = m[host ? "host_score" : "guest_score"];
-      const json theirs = m[host ? "guest_score" : "host_score"];
-      ImGui::Text("%s  vs %-16s %s-%s  %s", m.value("mode", "") == "ranked_versus" ? "Ranked" : "Versus",
-                  m.value(host ? "guest" : "host", "").c_str(),
-                  mine.is_number() ? std::to_string(mine.get<int>()).c_str() : "-",
-                  theirs.is_number() ? std::to_string(theirs.get<int>()).c_str() : "-",
-                  m.value("status", "").c_str());
+    const int elo = JsonIntOr(g_stats, "rating", 1000);
+    const std::string rank = JsonStringOr(g_stats, "rank", EloRankName(elo));
+    const std::string username = JsonStringOr(g_stats, "username", g_cfg.username);
+    const std::string joined = JsonStringOr(g_stats, "joined");
+    Section("PLAYER PROFILE");
+    ImGui::BeginChild("profile_summary", ImVec2(0, UI(188)), true);
+    ImGui::BeginGroup();
+    if (SDL_Texture* rank_texture = g_rank_textures[EloRankIndex(elo)]) {
+      ImGui::Image((ImTextureID)(intptr_t)rank_texture, ImVec2(UI(144), UI(144)));
+      ImGui::SameLine(0, UI(20));
     }
+    ImGui::BeginGroup();
+    ImGui::TextDisabled("PLAYER");
+    ImGui::PushFont(nullptr, 29.0f);
+    ImGui::TextUnformatted(username.c_str());
+    ImGui::PopFont();
+    if (!joined.empty()) ImGui::TextDisabled("Member since %s", joined.c_str());
+    ImGui::EndGroup();
+    ImGui::EndGroup();
+    ImGui::SameLine(ImGui::GetWindowWidth() - UI(300));
+    ImGui::BeginGroup();
+    ImGui::TextDisabled("ELO RATING");
+    ImGui::PushFont(nullptr, 38.0f);
+    ImGui::Text("%d", elo);
+    ImGui::PopFont();
+    ImGui::TextColored(EloRankColor(elo), "%s", rank.c_str());
+    ImGui::EndGroup();
+    ImGui::SameLine(ImGui::GetWindowWidth() - UI(185));
+    ImGui::BeginGroup();
+    ImGui::TextDisabled("RECORD");
+    ImGui::Text("%d-%d-%d", JsonIntOr(g_stats, "wins"), JsonIntOr(g_stats, "losses"),
+                JsonIntOr(g_stats, "draws"));
+    ImGui::EndGroup();
+    ImGui::EndChild();
+    Section("RANK PROGRESSION");
+    static const char* rank_names[] = {"Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame"};
+    static const char* rank_ranges[] = {"Below 900", "900–1099", "1100–1299", "1300–1499", "1500+"};
+    static const int rank_minimums[] = {0, 900, 1100, 1300, 1500};
+    const int current_rank = EloRankIndex(elo);
+    const float rank_gap = UI(8.0f);
+    const float rank_card_width = (ImGui::GetContentRegionAvail().x - rank_gap * 4.0f) / 5.0f;
+    for (int i = 0; i < 5; ++i) {
+      if (i > 0) ImGui::SameLine(0, rank_gap);
+      const bool current = i == current_rank;
+      const ImVec4 accent = EloRankColor(rank_minimums[i]);
+      ImGui::PushID(i);
+      ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                            current ? ImVec4(0.085f, 0.16f, 0.21f, 1.0f)
+                                    : ImVec4(0.052f, 0.077f, 0.11f, 1.0f));
+      ImGui::PushStyleColor(ImGuiCol_Border,
+                            current ? accent : ImVec4(0.13f, 0.19f, 0.26f, 1.0f));
+      ImGui::BeginChild("rank_card", ImVec2(rank_card_width, UI(194)), true,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      const float inner_width = ImGui::GetContentRegionAvail().x;
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (inner_width - UI(104.0f)) * 0.5f);
+      if (SDL_Texture* texture = g_rank_textures[i])
+        ImGui::Image((ImTextureID)(intptr_t)texture, ImVec2(UI(104), UI(104)));
+      else
+        ImGui::Dummy(ImVec2(UI(104), UI(104)));
+      const float name_width = ImGui::CalcTextSize(rank_names[i]).x;
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (inner_width - name_width) * 0.5f);
+      if (current && g_font_semibold) ImGui::PushFont(g_font_semibold);
+      ImGui::TextColored(current ? accent : ImVec4(0.82f, 0.87f, 0.92f, 1.0f), "%s", rank_names[i]);
+      if (current && g_font_semibold) ImGui::PopFont();
+      const float range_width = ImGui::CalcTextSize(rank_ranges[i]).x;
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (inner_width - range_width) * 0.5f);
+      ImGui::TextDisabled("%s", rank_ranges[i]);
+      ImGui::EndChild();
+      ImGui::PopStyleColor(2);
+      ImGui::PopID();
+    }
+
+    Section("CAREER");
+    static const char* stat_names[] = {"Games", "Wins", "Losses", "Goals for", "Goals against"};
+    const int stat_values[] = {JsonIntOr(g_stats, "games"), JsonIntOr(g_stats, "wins"),
+                               JsonIntOr(g_stats, "losses"), JsonIntOr(g_stats, "goals_for"),
+                               JsonIntOr(g_stats, "goals_against")};
+    const float stat_gap = UI(8.0f);
+    const float stat_card_width = (ImGui::GetContentRegionAvail().x - stat_gap * 4.0f) / 5.0f;
+    for (int i = 0; i < 5; ++i) {
+      if (i > 0) ImGui::SameLine(0, stat_gap);
+      ImGui::PushID(i + 10);
+      ImGui::BeginChild("career_stat", ImVec2(stat_card_width, UI(80)), true,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      ImGui::PushFont(nullptr, 27.0f);
+      ImGui::Text("%d", stat_values[i]);
+      ImGui::PopFont();
+      ImGui::TextDisabled("%s", stat_names[i]);
+      ImGui::EndChild();
+      ImGui::PopID();
+    }
+    Section("RECENT GAMES");
+    const auto recent = g_stats.find("recent");
+    if (recent != g_stats.end() && recent->is_array() && !recent->empty() &&
+        ImGui::BeginTable("recent_games", 4,
+                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                              ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
+      ImGui::TableSetupColumn("MATCH", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+      ImGui::TableSetupColumn("SCORE", ImGuiTableColumnFlags_WidthFixed, UI(96.0f));
+      ImGui::TableSetupColumn("RESULT", ImGuiTableColumnFlags_WidthFixed, UI(100.0f));
+      ImGui::TableSetupColumn("ELO", ImGuiTableColumnFlags_WidthFixed, UI(120.0f));
+      ImGui::TableHeadersRow();
+      for (const auto& match : *recent) {
+        if (!match.is_object()) continue;
+        const bool host = JsonStringOr(match, "host") == g_cfg.username;
+        const std::string opponent = JsonStringOr(match, host ? "guest" : "host");
+        const int opponent_elo = JsonIntOr(match, host ? "guest_rating" : "host_rating", 1000);
+        const std::string mine = JsonScoreOrDash(match, host ? "host_score" : "guest_score");
+        const std::string theirs = JsonScoreOrDash(match, host ? "guest_score" : "host_score");
+        const std::string status = JsonStringOr(match, "status");
+        const std::string mode = JsonStringOr(match, "mode");
+        const char* elo_change_key = host ? "host_elo_change" : "guest_elo_change";
+        const char* elo_after_key = host ? "host_elo_after" : "guest_elo_after";
+        const double elo_change = JsonDoubleOr(match, elo_change_key);
+        const double elo_after = JsonDoubleOr(match, elo_after_key);
+        const int my_score = JsonIntOr(match, host ? "host_score" : "guest_score", -1);
+        const int their_score = JsonIntOr(match, host ? "guest_score" : "host_score", -1);
+        const bool complete = status == "confirmed" && my_score >= 0 && their_score >= 0;
+        const char* result = !complete ? "—" : my_score > their_score ? "WIN" :
+                             my_score < their_score ? "LOSS" : "DRAW";
+        const ImVec4 result_color = !complete ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) :
+                                    my_score > their_score ? ImVec4(0.25f, 0.86f, 0.60f, 1.0f) :
+                                    my_score < their_score ? ImVec4(0.95f, 0.42f, 0.42f, 1.0f) :
+                                                             ImVec4(0.82f, 0.77f, 0.45f, 1.0f);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Text("vs %s", opponent.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d ELO", opponent_elo);
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Text("%s  –  %s", mine.c_str(), theirs.c_str());
+        ImGui::TableSetColumnIndex(2);
+        ImGui::TextColored(result_color, "%s", result);
+        ImGui::TableSetColumnIndex(3);
+        if (mode != "ranked_versus") {
+          ImGui::TextDisabled("Unranked");
+        } else if (status != "confirmed") {
+          ImGui::TextDisabled("Pending");
+        } else if (match.find(elo_change_key) == match.end() ||
+                   !match[elo_change_key].is_number() || match.find(elo_after_key) == match.end() ||
+                   !match[elo_after_key].is_number()) {
+          ImGui::TextDisabled("—");
+        } else {
+          const ImVec4 change_color = elo_change > 0.0 ? ImVec4(0.25f, 0.86f, 0.60f, 1.0f) :
+                                      elo_change < 0.0 ? ImVec4(0.95f, 0.42f, 0.42f, 1.0f) :
+                                                         ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+          ImGui::TextColored(change_color, "%.0f  %+.0f", elo_after, elo_change);
+        }
+      }
+      ImGui::EndTable();
+    } else {
+      ImGui::TextDisabled("No recent matches yet.");
+    }
+  } else if (g_stats_job.Busy()) {
+    ImGui::TextDisabled("Loading your profile...");
   }
   ImGui::Spacing();
   if (ImGui::Button("Refresh")) loaded = false;
@@ -708,6 +969,12 @@ void FriendAction(const std::string& method, const std::string& name) {
 
 void FriendsTab() {
   if (NeedsAccount()) return;
+  static std::string loaded_user;
+  if (loaded_user != g_cfg.username) {
+    loaded_user = g_cfg.username;
+    g_friends = json{};
+    g_friends_at = {};
+  }
   const bool stale = Clock::now() - g_friends_at > std::chrono::seconds(15);
   if ((stale || g_friends.is_null()) && !g_friends_job.Busy()) {
     g_friends_job.Run([] { return Api("GET", "/api/friends"); });
@@ -726,9 +993,79 @@ void FriendsTab() {
     g_friends_at = {};  // refresh now
   }
 
+  Section("YOUR FRIENDS");
+  const bool friends_loading = g_friends.is_null() && g_friends_job.Busy();
+  if (friends_loading)
+    ImGui::TextDisabled("Loading your friends...");
+  else if (g_friends.is_null())
+    ImGui::TextDisabled("Couldn't load friends. Check your connection and refresh.");
+  const json friends = g_friends.is_object() ? g_friends.value("friends", json::array()) : json::array();
+  const int online_count = int(std::count_if(friends.begin(), friends.end(), [](const json& f) {
+    return f.value("online", false);
+  }));
+  if (g_friends.is_object()) {
+    ImGui::Text("%d friends", int(friends.size()));
+    ImGui::SameLine();
+    ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.72f, 1), "%d in game", online_count);
+  }
+  const json incoming = g_friends.is_object() ? g_friends.value("incoming", json::array()) : json::array();
+  Section("INCOMING REQUESTS");
+  if (incoming.empty()) {
+    ImGui::TextDisabled(g_friends.is_object() ? "No incoming requests." :
+                        friends_loading ? "Loading requests..." : "Requests aren't available until the server responds.");
+  }
+  for (const auto& n : incoming) {
+    const std::string who = n.get<std::string>();
+    ImGui::PushID(who.c_str());
+    ImGui::TextUnformatted(who.c_str());
+    ImGui::SameLine(UI(260));
+    ImGui::BeginDisabled(g_friend_action_job.Busy());
+    if (ImGui::SmallButton("Accept")) FriendAction("POST", who);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Decline")) FriendAction("DELETE", who);
+    ImGui::EndDisabled();
+    ImGui::PopID();
+  }
+
+  Section("FRIENDS");
+  if (friends.empty())
+    ImGui::TextDisabled(g_friends.is_object() ? "No friends yet. Add one below with their username." :
+                        friends_loading ? "Loading friends..." : "Your friends aren't available right now.");
+  for (const auto& f : friends) {
+    const std::string who = f.value("username", "");
+    ImGui::PushID(who.c_str());
+    ImGui::Text("%-16s", who.c_str());
+    ImGui::SameLine(UI(200));
+    if (f.value("online", false)) ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.40f, 1), "in the game");
+    else ImGui::TextDisabled("offline");
+    ImGui::SameLine(UI(340));
+    if (ImGui::SmallButton("Remove")) FriendAction("DELETE", who);
+    ImGui::PopID();
+  }
+
+  const json outgoing = g_friends.is_object() ? g_friends.value("outgoing", json::array()) : json::array();
+  Section("SENT REQUESTS");
+  if (outgoing.empty()) {
+    ImGui::TextDisabled(g_friends.is_object() ? "No pending sent requests." :
+                        friends_loading ? "Loading requests..." : "Requests aren't available until the server responds.");
+  }
+  for (const auto& n : outgoing) {
+    const std::string who = n.get<std::string>();
+    ImGui::PushID(who.c_str());
+    ImGui::TextUnformatted(who.c_str());
+    ImGui::SameLine(UI(260));
+    ImGui::TextDisabled("Waiting for them to accept");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(g_friend_action_job.Busy());
+    if (ImGui::SmallButton("Cancel")) FriendAction("DELETE", who);
+    ImGui::EndDisabled();
+    ImGui::PopID();
+  }
+
   Section("ADD A FRIEND");
   static char name[32] = {};
-  ImGui::SetNextItemWidth(260);
+  ImGui::BeginDisabled(g_friend_action_job.Busy());
+  ImGui::SetNextItemWidth(UI(260));
   const bool enter = ImGui::InputTextWithHint("##friend", "Their RinkSide username", name, sizeof(name),
                                               ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
@@ -736,51 +1073,7 @@ void FriendsTab() {
     FriendAction("POST", name);
     name[0] = 0;
   }
-
-  const json incoming = g_friends.is_object() ? g_friends.value("incoming", json::array()) : json::array();
-  if (!incoming.empty()) {
-    Section("FRIEND REQUESTS");
-    for (const auto& n : incoming) {
-      const std::string who = n.get<std::string>();
-      ImGui::PushID(who.c_str());
-      ImGui::Text("%-16s", who.c_str());
-      ImGui::SameLine(200);
-      if (ImGui::SmallButton("Accept")) FriendAction("POST", who);
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Decline")) FriendAction("DELETE", who);
-      ImGui::PopID();
-    }
-  }
-
-  Section("FRIENDS");
-  const json friends = g_friends.is_object() ? g_friends.value("friends", json::array()) : json::array();
-  if (friends.empty()) ImGui::TextDisabled("No friends yet. Add one above with their username.");
-  for (const auto& f : friends) {
-    const std::string who = f.value("username", "");
-    ImGui::PushID(who.c_str());
-    ImGui::Text("%-16s", who.c_str());
-    ImGui::SameLine(200);
-    if (f.value("online", false)) ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.40f, 1), "in the game");
-    else ImGui::TextDisabled("offline");
-    ImGui::SameLine(340);
-    if (ImGui::SmallButton("Remove")) FriendAction("DELETE", who);
-    ImGui::PopID();
-  }
-
-  const json outgoing = g_friends.is_object() ? g_friends.value("outgoing", json::array()) : json::array();
-  if (!outgoing.empty()) {
-    Section("SENT REQUESTS");
-    for (const auto& n : outgoing) {
-      const std::string who = n.get<std::string>();
-      ImGui::PushID(who.c_str());
-      ImGui::Text("%-16s", who.c_str());
-      ImGui::SameLine(200);
-      ImGui::TextDisabled("waiting");
-      ImGui::SameLine(340);
-      if (ImGui::SmallButton("Cancel")) FriendAction("DELETE", who);
-      ImGui::PopID();
-    }
-  }
+  ImGui::EndDisabled();
 
   Section("PLAYING A FRIEND");
   ImGui::TextWrapped(
@@ -792,28 +1085,6 @@ void FriendsTab() {
 }
 
 void SettingsTab() {
-  Section("SETTINGS");
-  static char server[256] = {};
-  static bool init = false;
-  if (!init) {
-    std::snprintf(server, sizeof(server), "%s", g_cfg.server.c_str());
-    init = true;
-  }
-  ImGui::SetNextItemWidth(360);
-  ImGui::InputText("Server", server, sizeof(server));
-  if (ImGui::Button("Save")) {
-    if (g_cfg.server != server) {
-      // Accounts live on a server: a sign-in from the old one is not valid here.
-      g_cfg.server = server;
-      g_cfg.token.clear();
-      g_cfg.offline = false;
-      g_cfg.Save();
-      Toast("Server changed - sign in (or create your account) on " + g_cfg.server);
-    } else {
-      g_cfg.Save();
-      Toast("Settings saved");
-    }
-  }
   Section("VERSION");
   ImGui::Text("RinkSide %s", ReleaseVersion().c_str());
   if (PackagedRelease()) {
@@ -825,7 +1096,7 @@ void SettingsTab() {
   }
   Section("ACCOUNT");
   if (g_cfg.token.empty()) {
-    ImGui::TextUnformatted("Playing offline (no account).");
+    ImGui::TextUnformatted("Not signed in.");
     if (ImGui::Button("Sign in")) {
       g_cfg.offline = false;
       g_cfg.Save();
@@ -842,23 +1113,45 @@ void SettingsTab() {
 void ApplyStyle() {
   ImGuiStyle& s = ImGui::GetStyle();
   ImGui::StyleColorsDark();
-  s.WindowRounding = 0;
-  s.FrameRounding = 6;
-  s.GrabRounding = 6;
-  s.TabRounding = 6;
-  s.FramePadding = ImVec2(12, 7);
-  s.ItemSpacing = ImVec2(10, 9);
+  s.WindowRounding = 12;
+  s.ChildRounding = 10;
+  s.FrameRounding = 7;
+  s.GrabRounding = 7;
+  s.TabRounding = 7;
+  s.FramePadding = ImVec2(12, 8);
+  s.ItemSpacing = ImVec2(8, 8);
+  s.WindowPadding = ImVec2(18, 16);
+  s.ChildBorderSize = 1;
+  s.WindowBorderSize = 0;
   ImVec4* c = s.Colors;
-  c[ImGuiCol_WindowBg] = ImVec4(0.05f, 0.08f, 0.13f, 1);
-  c[ImGuiCol_ChildBg] = ImVec4(0.08f, 0.12f, 0.19f, 1);
-  c[ImGuiCol_FrameBg] = ImVec4(0.10f, 0.16f, 0.24f, 1);
-  c[ImGuiCol_Button] = ImVec4(0.18f, 0.48f, 0.80f, 1);
-  c[ImGuiCol_ButtonHovered] = ImVec4(0.25f, 0.58f, 0.92f, 1);
-  c[ImGuiCol_ButtonActive] = ImVec4(0.14f, 0.40f, 0.70f, 1);
-  c[ImGuiCol_Tab] = ImVec4(0.10f, 0.16f, 0.24f, 1);
-  c[ImGuiCol_TabHovered] = ImVec4(0.25f, 0.58f, 0.92f, 1);
-  c[ImGuiCol_TabSelected] = ImVec4(0.18f, 0.48f, 0.80f, 1);
-  c[ImGuiCol_Separator] = ImVec4(0.16f, 0.24f, 0.34f, 1);
+  c[ImGuiCol_WindowBg] = ImVec4(0.035f, 0.055f, 0.085f, 1);
+  c[ImGuiCol_ChildBg] = ImVec4(0.065f, 0.095f, 0.14f, 1);
+  c[ImGuiCol_Border] = ImVec4(0.13f, 0.19f, 0.26f, 1);
+  c[ImGuiCol_FrameBg] = ImVec4(0.09f, 0.14f, 0.20f, 1);
+  c[ImGuiCol_Button] = ImVec4(0.10f, 0.47f, 0.58f, 1);
+  c[ImGuiCol_ButtonHovered] = ImVec4(0.13f, 0.60f, 0.70f, 1);
+  c[ImGuiCol_ButtonActive] = ImVec4(0.08f, 0.38f, 0.48f, 1);
+  c[ImGuiCol_Header] = ImVec4(0.09f, 0.18f, 0.24f, 1);
+  c[ImGuiCol_HeaderHovered] = ImVec4(0.10f, 0.27f, 0.34f, 1);
+  c[ImGuiCol_HeaderActive] = ImVec4(0.08f, 0.38f, 0.48f, 1);
+  c[ImGuiCol_Tab] = ImVec4(0.07f, 0.11f, 0.16f, 1);
+  c[ImGuiCol_TabHovered] = ImVec4(0.10f, 0.27f, 0.34f, 1);
+  c[ImGuiCol_TabSelected] = ImVec4(0.08f, 0.38f, 0.48f, 1);
+  c[ImGuiCol_Separator] = ImVec4(0.13f, 0.19f, 0.26f, 1);
+}
+
+bool NavButton(const char* label) {
+  const bool selected = g_page == label;
+  if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.38f, 0.48f, 1));
+  else ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.065f, 0.095f, 0.14f, 0));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.27f, 0.34f, 1));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.08f, 0.38f, 0.48f, 1));
+  ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
+  const bool clicked = ImGui::Button(label, ImVec2(-1, UI(38)));
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor(3);
+  if (clicked) g_page = label;
+  return clicked;
 }
 
 }  // namespace
@@ -891,6 +1184,7 @@ int main(int argc, char** argv) {
   g_cfg.Load();
   if (!g_cfg.install_dir.empty()) std::snprintf(g_install_to, sizeof(g_install_to), "%s", g_cfg.install_dir.c_str());
   else std::snprintf(g_install_to, sizeof(g_install_to), "%s", Narrow((g_exe_dir / L"NHL Legacy").wstring()).c_str());
+  g_page = Installed() ? "Play" : "Install";
   std::snprintf(g_iso, sizeof(g_iso), "%s", g_cfg.last_iso.c_str());
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -901,18 +1195,26 @@ int main(int argc, char** argv) {
   StartUpdate();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
-  SDL_Window* win = SDL_CreateWindow("RinkSide", 900, 640, SDL_WINDOW_RESIZABLE);
+  SDL_Window* win = SDL_CreateWindow("RinkSide", 1040, 680, SDL_WINDOW_RESIZABLE);
+  SDL_SetWindowMinimumSize(win, 900, 620);
   g_win = win;
   SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
   SDL_SetRenderVSync(ren, 1);
+  const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  g_logo_texture = LoadPngTextureResource(ren, 101);
+  for (int i = 0; i < 5; ++i) g_rank_textures[i] = LoadPngTextureResource(ren, 102 + i);
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   const char* font = "C:\\Windows\\Fonts\\segoeui.ttf";
-  if (fs::exists(font)) io.Fonts->AddFontFromFileTTF(font, 18.0f);
+  if (fs::exists(font)) io.FontDefault = io.Fonts->AddFontFromFileTTF(font, 20.0f);
+  const char* semibold_font = "C:\\Windows\\Fonts\\seguisb.ttf";
+  if (fs::exists(semibold_font))
+    g_font_semibold = io.Fonts->AddFontFromFileTTF(semibold_font, 20.0f);
   ApplyStyle();
+  const ImGuiStyle base_style = ImGui::GetStyle();
   ImGui_ImplSDL3_InitForSDLRenderer(win, ren);
   ImGui_ImplSDLRenderer3_Init(ren);
 
@@ -927,49 +1229,90 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
+    const ImVec2 display_size = ImGui::GetIO().DisplaySize;
+    g_ui_scale = std::clamp(std::min(display_size.x / 1040.0f, display_size.y / 680.0f),
+                            0.82f, 1.65f);
+    ImGuiStyle& frame_style = ImGui::GetStyle();
+    frame_style = base_style;
+    frame_style.ScaleAllSizes(g_ui_scale);
+    frame_style.FontScaleMain = base_style.FontScaleMain * g_ui_scale;
+
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
     ImGui::Begin("##main", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
-    ImGui::PushFont(nullptr, 28.0f);
-    ImGui::TextUnformatted("Rink");
-    ImGui::SameLine(0, 0);
-    ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Side");
-    ImGui::PopFont();
+    if (g_logo_texture) {
+      ImGui::Image((ImTextureID)(intptr_t)g_logo_texture, ImVec2(UI(190), UI(40)));
+    } else {
+      ImGui::PushFont(nullptr, 27.0f);
+      ImGui::TextColored(ImVec4(0.31f, 0.82f, 0.86f, 1), "RINK");
+      ImGui::SameLine(0, UI(2));
+      ImGui::TextUnformatted("SIDE");
+      ImGui::PopFont();
+    }
     if (!g_cfg.token.empty()) {
-      ImGui::SameLine(ImGui::GetWindowWidth() - 200);
-      ImGui::TextDisabled("%s", g_cfg.username.c_str());
+      ImGui::SameLine(ImGui::GetWindowWidth() - UI(224));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(UI(12), UI(8)));
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065f, 0.095f, 0.14f, 1.0f));
+      ImGui::BeginChild("account_chip", ImVec2(UI(204), UI(42)), true,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      ImGui::TextColored(ImVec4(0.40f, 0.84f, 0.68f, 1.0f), "●");
+      ImGui::SameLine(0, UI(8));
+      if (g_font_semibold) ImGui::PushFont(g_font_semibold);
+      ImGui::TextUnformatted(g_cfg.username.c_str());
+      if (g_font_semibold) ImGui::PopFont();
+      ImGui::EndChild();
+      ImGui::PopStyleColor();
+      ImGui::PopStyleVar();
     }
     if (FinishUpdate()) quit = true;
     if (g_update_job.Busy()) {
-      ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Updating... %d%%", int(g_update_progress * 100));
+      ImGui::TextColored(ImVec4(0.31f, 0.82f, 0.86f, 1), "Updating... %d%%", int(g_update_progress * 100));
     } else if (!g_toast.empty() && Clock::now() - g_toast_at < std::chrono::seconds(8)) {
       ImGui::TextColored(ImVec4(0.85f, 0.80f, 0.45f, 1), "%s", g_toast.c_str());
-    } else {
-      ImGui::NewLine();
+    }
+    ImGui::Separator();
+
+    // Keep the developer screenshot hook useful while switching to persistent navigation.
+    static const char* start_tab = std::getenv("NHLLAUNCHER_TAB");
+    static int tab_frames = 0;
+    if (start_tab && tab_frames++ < 3) {
+      std::string requested = start_tab;
+      if (requested == "Home" || requested == "Online") requested = "Play";
+      if (requested == "Stats") requested = "Profile";
+      g_page = requested;
     }
 
-    if (g_cfg.token.empty() && !g_cfg.offline) {
-      AccountScreen();
-    } else if (ImGui::BeginTabBar("tabs")) {
-      // NHLLAUNCHER_TAB=<name>: open on that tab (with NHLLAUNCHER_SHOT, UI review).
-      static const char* start_tab = std::getenv("NHLLAUNCHER_TAB");
-      static int tab_frames = 0;
-      const bool pick = start_tab && ++tab_frames < 3;
-      auto tab = [pick](const char* name) {
-        return ImGui::BeginTabItem(name, nullptr,
-                                   pick && std::strcmp(name, start_tab) == 0 ? ImGuiTabItemFlags_SetSelected : 0);
-      };
-      if (tab("Play")) { PlayTab(); ImGui::EndTabItem(); }
-      if (tab("Online")) { OnlineTab(); ImGui::EndTabItem(); }
-      if (tab("Install")) { InstallTab(); ImGui::EndTabItem(); }
-      if (tab("Friends")) { FriendsTab(); ImGui::EndTabItem(); }
-      if (tab("Stats")) { StatsTab(); ImGui::EndTabItem(); }
-      if (tab("Settings")) { SettingsTab(); ImGui::EndTabItem(); }
-      ImGui::EndTabBar();
+    ImGui::BeginChild("navigation", ImVec2(UI(170), 0), true);
+    ImGui::TextDisabled("RINKSIDE");
+    ImGui::Spacing();
+    NavButton("Install");
+    NavButton("Play");
+    NavButton("Profile");
+    NavButton("Friends");
+    ImGui::Spacing();
+    ImGui::Separator();
+    NavButton("Settings");
+    if (g_cfg.token.empty()) NavButton("Account");
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+    ImGui::BeginChild("page", ImVec2(0, 0), true);
+    if (g_page == "Install") InstallTab();
+    else if (g_page == "Play") PlayPage();
+    else if (g_page == "Friends") FriendsTab();
+    else if (g_page == "Profile") ProfileTab();
+    else if (g_page == "Stats") ProfileTab();
+    else if (g_page == "Settings") SettingsTab();
+    else if (g_page == "Account") AccountScreen();
+    else {
+      g_page = Installed() ? "Play" : "Install";
+      if (g_page == "Play") PlayPage();
+      else InstallTab();
     }
+    ImGui::EndChild();
     ImGui::End();
 
     ImGui::Render();
@@ -992,8 +1335,13 @@ int main(int argc, char** argv) {
   ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
+  if (g_logo_texture) SDL_DestroyTexture(g_logo_texture);
+  for (SDL_Texture*& texture : g_rank_textures) {
+    if (texture) SDL_DestroyTexture(texture);
+  }
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);
   SDL_Quit();
+  if (SUCCEEDED(com_result)) CoUninitialize();
   return 0;
 }
