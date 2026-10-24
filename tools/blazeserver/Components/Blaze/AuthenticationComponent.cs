@@ -10,6 +10,8 @@ namespace Zamboni3.Components.Blaze;
 
 internal class AuthenticationComponent : AuthenticationComponentBase.Server
 {
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
     // Xbox 360 (NHL Legacy recomp): xboxLogin carries the XUID and gamertag the
     // recomp's emulated Live hands out; there is no ticket to verify.
     public override Task<ConsoleLoginResponse> XboxLoginAsync(XboxLoginRequest request, BlazeRpcContext context)
@@ -48,6 +50,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
         };
 
         new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
+        Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
 
         return Task.FromResult(new ConsoleLoginResponse
         {

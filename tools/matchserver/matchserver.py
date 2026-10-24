@@ -24,6 +24,8 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
+    POST   /api/reports  (auth, text body <= 4 MB)       -> {"report"}: a player's game log, kept in
+           reports/ next to the database (the newest MAX_REPORTS)
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
 
@@ -84,6 +86,8 @@ RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
 ELO_K = 32.0
 MAX_DATAGRAM = 1200
+MAX_REPORT = 4 * 1024 * 1024
+MAX_REPORTS = 200
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -638,7 +642,7 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
 
 
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
-                 server_key: str | None = None):
+                 server_key: str | None = None, reports_dir: pathlib.Path | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -677,6 +681,23 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
             return True
+
+        def _report(self) -> str:
+            """Saves a player's game log ("Report a problem" in the launcher)."""
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_REPORT:
+                raise ApiError(413, "log too large")
+            data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
+            _, username = self._user()
+            if reports_dir is None:
+                raise ApiError(404, "reports are off")
+            reports_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{time.strftime('%Y%m%d-%H%M%S')}-{username}.log"
+            (reports_dir / name).write_bytes(data)
+            for old in sorted(reports_dir.glob("*.log"))[:-MAX_REPORTS]:
+                old.unlink(missing_ok=True)
+            log.info("report %s (%d bytes)", name, len(data))
+            return name
 
         def _rosters_info(self) -> bool:
             """The pack's identity, so launchers update only when it changed."""
@@ -766,6 +787,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
+                elif method == "POST" and path == "/api/reports":
+                    self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/server/results":
                     b = self._body()  # read first: a reply before the body resets the connection
                     given = self.headers.get("X-Server-Key", "")
@@ -813,7 +836,8 @@ class MatchServer:
         self.tunnel = Tunnel(host, tunnel_port)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
-                                                                     self.records, rosters, server_key))
+                                                                     self.records, rosters, server_key,
+                                                                     pathlib.Path(db).resolve().parent / "reports"))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:

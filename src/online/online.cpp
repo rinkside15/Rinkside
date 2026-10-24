@@ -146,7 +146,7 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
     if (s != INVALID_SOCKET) ::closesocket(s);
     return 0;
   }
-  DWORD timeout_ms = 1000;
+  DWORD timeout_ms = 1500;
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   const uint32_t nonce = std::random_device{}();
   const uint64_t xuid = TunnelXuid();
@@ -154,7 +154,9 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
   std::memcpy(hello + 8, &nonce, 4);
   std::memcpy(hello + 12, &xuid, 8);
   uint32_t vip = 0;
-  for (int attempt = 0; attempt < 4 && !vip; ++attempt) {
+  // Patient: a slow network at startup would otherwise mean playing direct,
+  // which fails across the internet.
+  for (int attempt = 0; attempt < 8 && !vip; ++attempt) {
     ::send(s, hello, sizeof(hello), 0);
     char reply[64];
     const int n = ::recv(s, reply, sizeof(reply), 0);
@@ -385,9 +387,9 @@ NHL_TRACE_IMPORT(NetDll_WSARecv, 2)
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosListen, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosRelease, 1)
-NHL_TRACE_IMPORT(XMsgStartIORequest, 1)
-NHL_TRACE_IMPORT(XMsgStartIORequestEx, 1)
-NHL_TRACE_IMPORT(XMsgInProcessCall, 1)
+NHL_TRACE_IMPORT(XMsgStartIORequest, 2)
+NHL_TRACE_IMPORT(XMsgStartIORequestEx, 2)
+NHL_TRACE_IMPORT(XMsgInProcessCall, 2)
 NHL_TRACE_IMPORT(XMsgCancelIORequest, 1)
 NHL_TRACE_IMPORT(XamShowSigninUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUI, 1)
@@ -685,7 +687,7 @@ REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
   const uint32_t user = ctx.r3.u32, priv = ctx.r4.u32, out = ctx.r5.u32;
   CallSdk();
   if (Cfg().enabled && ctx.r3.u32 == 0 && out) StoreBE32(base + out, 1);
-  if (Cfg().trace) REXLOG_INFO("[online] XamUserCheckPrivilege(user {}, priv {})", user, priv);
+  if (Cfg().trace > 1) REXLOG_INFO("[online] XamUserCheckPrivilege(user {}, priv {})", user, priv);
 }
 
 // DWORD XamCreateEnumeratorHandle(user, app, open_msg, close_msg, extra_size,

@@ -36,6 +36,12 @@ internal class GameManager : GameManagerBase.Server
         foreach (var group in grouped)
         {
             var users = group.ToList();
+            // A search whose game went away (crash, closed window) must not be matched.
+            foreach (var dead in users.Where(u => !ServerManager.IsConnected(u.ServerPlayer)).ToList())
+            {
+                ServerManager.RemoveQueuedPlayerByUserId(dead.ServerPlayer.UserIdentification.mAccountId);
+                users.Remove(dead);
+            }
 
             while (users.Count >= 2)
             {
@@ -46,6 +52,8 @@ internal class GameManager : GameManagerBase.Server
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerA.ServerPlayer.UserIdentification.mAccountId);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerB.ServerPlayer.UserIdentification.mAccountId);
 
+                Logger.Info($"match: {queuedPlayerA.ServerPlayer.UserIdentification.mName} (host) vs " +
+                            $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}");
                 _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest);
             }
         }
@@ -66,9 +74,11 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
-    private static string Rule(QueuedPlayer player, string name)
+    private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
+
+    private static string Rule(StartMatchmakingRequest request, string name)
     {
-        var prefs = player.StartMatchmakingRequest.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
+        var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
         return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
     }
 
@@ -88,9 +98,12 @@ internal class GameManager : GameManagerBase.Server
         GenericRulePrefs genericRulePrefs = request.mCriteriaData.mGenericRulePrefsList.Find(prefs => prefs.mRuleName.Equals("OSDK_gameMode"));
         // Players are paired by OSDK_gameMode (see the queue grouping); the PS3
         // build only allowed mode 6, the Xbox build searches ranked as mode 1.
-        Logger.Info("startMatchmaking OSDK_gameMode " + genericRulePrefs.mDesiredValues[0]);
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // Searching again after a failed match: leave that game first.
+        ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
+        Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
+                    $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
         var queuedPlayer = new QueuedPlayer(serverPlayer, request);
 
@@ -223,6 +236,9 @@ internal class GameManager : GameManagerBase.Server
         foreach (var playerConnectionStatus in request.mMeshConnectionStatusList)
         {
             var target = playerConnectionStatus.mTargetPlayer == 123 ? serverPlayer.UserIdentification.mBlazeId : playerConnectionStatus.mTargetPlayer;
+            Logger.Info($"{serverPlayer?.UserIdentification.mName}: connection to " +
+                        $"{ServerManager.GetServerPlayerByUserId(target)?.UserIdentification.mName ?? target.ToString()} " +
+                        $"{playerConnectionStatus.mPlayerNetConnectionStatus} (game {request.mGameId})");
             // var target =  playerConnectionStatus.mTargetPlayer;
 
             switch (playerConnectionStatus.mPlayerNetConnectionStatus)
@@ -263,7 +279,8 @@ internal class GameManager : GameManagerBase.Server
                 }
                 case PlayerNetConnectionStatus.DISCONNECTED:
                 {
-                    serverGame.RemoveGameParticipant(ServerManager.GetServerPlayerByUserId(target), PlayerRemovedReason.PLAYER_CONN_LOST);
+                    var lost = ServerManager.GetServerPlayerByUserId(target);
+                    if (lost != null) serverGame.RemoveGameParticipant(lost, PlayerRemovedReason.PLAYER_CONN_LOST);
                     break;
                 }
                 default:

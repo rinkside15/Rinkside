@@ -225,6 +225,22 @@ class MatchServerTest(unittest.TestCase):
         a.close()
         b.close()
 
+    def test_reports(self):
+        token = self.register("Reporter1")
+        req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"line 1\nline 2\n")
+        req.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            name = json.loads(r.read())["report"]
+        self.assertTrue(name.endswith("-Reporter1.log"))
+        saved = os.path.join(self.tmp.name, "reports", name)
+        with open(saved, "rb") as f:
+            self.assertEqual(f.read(), b"line 1\nline 2\n")
+        req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"x")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 401)
+        cm.exception.close()
+
     def test_website_served(self):
         req = urllib.request.Request(self.base + "/")
         with urllib.request.urlopen(req, timeout=5) as r:

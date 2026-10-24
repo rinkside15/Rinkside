@@ -1,20 +1,30 @@
 using System.Collections.Concurrent;
 using Blaze3SDK.Blaze;
+using Blaze3SDK.Blaze.GameManager;
 using Blaze3SDK.Components;
+using NLog;
 
 namespace Zamboni3;
 
 public static class ServerManager
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private static readonly ConcurrentDictionary<long, ServerPlayer> ServerPlayers = new();
     private static readonly ConcurrentDictionary<long, QueuedPlayer> QueuedPlayers = new();
     private static readonly ConcurrentDictionary<ulong, ServerGame> ServerGames = new();
 
     public static void AddServerPlayer(long userId, ServerPlayer serverPlayer)
     {
-        var existing = GetServerPlayerByName(serverPlayer.UserIdentification.mName);
-        if (existing != null) RemoveServerPlayerByUserId(existing.UserIdentification.mAccountId);
-        ServerPlayers.TryAdd(userId, serverPlayer);
+        // Logging in again (a restarted game) while the old session is still
+        // here: drop it completely, or its queue entry and game membership
+        // linger on a dead connection and pair others with a ghost.
+        var existing = GetServerPlayerByName(serverPlayer.UserIdentification.mName) ?? GetServerPlayerByUserId(userId);
+        if (existing != null)
+        {
+            Logger.Info($"{existing.UserIdentification.mName}: logged in again, old session dropped");
+            ForgetPlayer(existing, PlayerRemovedReason.BLAZESERVER_CONN_LOST);
+        }
+        ServerPlayers[userId] = serverPlayer;
 
         UserSessionsBase.Server.NotifyUserAuthenticated(serverPlayer.BlazeServerConnection, new NotifyUserAuthenticated
         {
@@ -36,7 +46,31 @@ public static class ServerManager
 
     public static void AddQueuedPlayer(long userId, QueuedPlayer queuedPlayer)
     {
-        QueuedPlayers.TryAdd(userId, queuedPlayer);
+        QueuedPlayers[userId] = queuedPlayer;  // a new search replaces an old one
+    }
+
+    // A player whose session ends (disconnect, or a new login): out of the
+    // player list, the matchmaking queue and any game.
+    public static void ForgetPlayer(ServerPlayer player, PlayerRemovedReason reason)
+    {
+        var id = player.UserIdentification.mAccountId;
+        if (ServerPlayers.TryGetValue(id, out var current) && ReferenceEquals(current, player))
+            ServerPlayers.TryRemove(id, out _);
+        if (QueuedPlayers.TryGetValue(id, out var queued) && ReferenceEquals(queued.ServerPlayer, player))
+            QueuedPlayers.TryRemove(id, out _);
+        GetServerGame(player)?.RemoveGameParticipant(player, reason);
+    }
+
+    public static bool IsConnected(ServerPlayer player)
+    {
+        try
+        {
+            return player.BlazeServerConnection.ProtoFireConnection.Socket.Connected;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     public static void AddServerGame(ulong gameId, ServerGame serverGame)

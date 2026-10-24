@@ -47,9 +47,11 @@ inline std::string Narrow(const std::wstring& w) {
 }
 
 // method: "GET" / "POST" / "DELETE"; base: "http(s)://host[:port]"; path: "/api/...".
+// `raw` (with its content type) is sent as is instead of a JSON body.
 inline HttpResult Request(const std::string& method, const std::string& base,
                           const std::string& path, const json* body = nullptr,
-                          const std::string& token = {}) {
+                          const std::string& token = {}, const std::string* raw = nullptr,
+                          const wchar_t* content_type = L"application/json") {
   HttpResult r;
   std::wstring url = Widen(base + path);
   URL_COMPONENTS uc{sizeof(uc)};
@@ -72,9 +74,9 @@ inline HttpResult Request(const std::string& method, const std::string& base,
                                             https ? WINHTTP_FLAG_SECURE : 0)
                        : nullptr;
   if (req) WinHttpSetTimeouts(req, 5000, 5000, 10000, 60000);
-  std::wstring headers = L"Content-Type: application/json\r\n";
+  std::wstring headers = std::wstring(L"Content-Type: ") + content_type + L"\r\n";
   if (!token.empty()) headers += L"Authorization: Bearer " + Widen(token) + L"\r\n";
-  std::string payload = body ? body->dump() : std::string();
+  std::string payload = raw ? *raw : body ? body->dump() : std::string();
   bool sent = req && WinHttpSendRequest(req, headers.c_str(), DWORD(-1L),
                                         payload.empty() ? WINHTTP_NO_REQUEST_DATA : payload.data(),
                                         DWORD(payload.size()), DWORD(payload.size()), 0) &&

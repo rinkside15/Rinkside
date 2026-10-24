@@ -190,6 +190,47 @@ HANDLE g_proc = nullptr;
 // Rosters.
 Job g_roster_job;
 
+// "Report a problem": the newest game log, sent to the server.
+Job g_report_job;
+
+fs::path NewestGameLog() {
+  fs::path newest;
+  fs::file_time_type when{};
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(fs::path(Widen(g_cfg.install_dir)) / L"logs", ec)) {
+    if (e.path().extension() != L".log") continue;
+    const auto t = e.last_write_time(ec);
+    if (newest.empty() || t > when) newest = e.path(), when = t;
+  }
+  return newest;
+}
+
+void ReportProblemButton() {
+  ImGui::BeginDisabled(g_report_job.Busy() || g_cfg.token.empty() || !Installed());
+  if (ImGui::Button("Report a problem")) {
+    const fs::path log = NewestGameLog();
+    std::string text;
+    if (log.empty() || !ReadAll(log, &text)) {
+      Toast("No game log yet - play first, then report");
+    } else {
+      constexpr size_t kMax = 3 * 1024 * 1024;  // the end of the log is what matters
+      if (text.size() > kMax) text.erase(0, text.size() - kMax);
+      text = "launcher: user " + g_cfg.username + ", server " + g_cfg.server + ", log " +
+             Narrow(log.filename().wstring()) + "\n" + text;
+      g_report_job.Run([text] {
+        return Request("POST", g_cfg.server, "/api/reports", nullptr, g_cfg.token, &text,
+                       L"text/plain; charset=utf-8");
+      });
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled(g_report_job.Busy() ? "Sending..." : "Sends your last game's log to the server admins.");
+  if (auto r = g_report_job.Take()) {
+    Toast(r->ok() ? "Report sent (" + r->body.value("report", "") + ") - thanks!" : r->error);
+  }
+}
+
 // Play buttons: rosters are brought up to date first (auto_rosters), then the game
 // starts with these extra environment variables.
 Job g_launch_job;
@@ -347,6 +388,8 @@ void OnlineTab() {
     env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
     // Peer traffic through the server's game tunnel: no router setup for anyone.
     env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
+    // Connection details in the game's log, for "Report a problem".
+    env[L"NHL_ONLINE_TRACE"] = L"1";
     StartGame(std::move(env), true);
   }
   ImGui::EndDisabled();
@@ -354,6 +397,10 @@ void OnlineTab() {
   FinishGameStart();
   ImGui::SameLine();
   ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
+  Section("TROUBLE CONNECTING?");
+  ImGui::TextWrapped("Close the game and click Play online again. If it keeps happening, report it "
+                     "right after it happens:");
+  ReportProblemButton();
 }
 
 void InstallTab() {
