@@ -18,6 +18,7 @@
 
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_settings.h"
+#include "src/online/online.h"
 
 // SDK GPU cvars driven by the cheap-win knobs. draw_resolution_scale_* are
 // defined in the SDK texture cache and read at backend init (VulkanTextureCache::
@@ -139,6 +140,47 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   analog(ImGuiKey_GamepadLStickDown, -pad.ly);
 }
 
+// A friend's game invite (src/online): A accepts, B declines. The game gets no
+// controller input while it shows, nor until the answering button is let go
+// (it would otherwise act on that press too). True while it holds the screen.
+bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
+  static bool answered = false;  // waiting for the buttons to be let go
+  static uint16_t prev = 0xFFFF; // so a button held when the invite arrives doesn't answer it
+  std::string from;
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
+  if (!pending && !answered) {
+    prev = 0xFFFF;
+    return false;
+  }
+  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
+  const uint16_t pressed = pad.buttons & ~prev;
+  prev = pad.buttons;
+  if (answered) {
+    if (!(pad.buttons & (kPadA | kPadB))) answered = false;
+    return true;
+  }
+  if (pressed & (kPadA | kPadB)) {
+    nhl::online::AnswerInvite((pressed & kPadA) != 0);
+    answered = true;
+    return true;
+  }
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowBgAlpha(0.92f);
+  ImGui::Begin("##nhl_invite", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                   ImGuiWindowFlags_NoNav);
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::Text("%s invited you to play", from.c_str());
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A) Accept");
+  ImGui::SameLine(0, 40);
+  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B) Decline");
+  ImGui::End();
+  return true;
+}
+
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered). Poll the pad
   // and toggle on the Guide/PS button's rising edge — this works while hidden, so
@@ -159,6 +201,9 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // running but ignores the pad — see src/input_block.cpp). Set every frame so it
   // clears as soon as the overlay closes.
   nhl::g_block_guest_input.store(visible_, std::memory_order_relaxed);
+  if (!visible_ && DrawInvitePrompt(io, pad)) {
+    return;
+  }
   if (!visible_) {
     return;
   }

@@ -8,6 +8,15 @@ public class ZamboniCoreServer(BlazeServerConfiguration settings) : BlazeServer(
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    // GameManager::joinGame arrives raw here too (hex in the log), to see every
+    // field the client sends, including any this SDK's request type lacks.
+    public override Task OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet)
+    {
+        if (packet.Frame.Component == 0x0004 && packet.Frame.Command == 0x0009)
+            Logger.Info($"{connection.ID}: joinGame raw {Convert.ToHexString(packet.Data)}");
+        return base.OnProtoFirePacketReceivedAsync(connection, packet);
+    }
+
     public override Task OnProtoFireDisconnectAsync(ProtoFireConnection connection)
     {
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(connection.ID);

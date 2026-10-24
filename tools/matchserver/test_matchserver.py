@@ -225,6 +225,62 @@ class MatchServerTest(unittest.TestCase):
         a.close()
         b.close()
 
+    def test_friends(self):
+        ta, tb, tc = self.register("Alice"), self.register("Bob"), self.register("Cara")
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "nobody"}, token=ta)[0], 404)
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "alice"}, token=ta)[0], 400)
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "bob"}, token=ta)[1]["status"], "requested")
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], ["Bob"])
+        self.assertEqual(self.call("GET", "/api/friends", token=tb)[1]["incoming"], ["Alice"])
+        # Asking back accepts.
+        self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
+        listing = self.call("GET", "/api/friends", token=ta)[1]
+        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False}], "incoming": [], "outgoing": []})
+        self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
+        self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
+
+    def test_tunnel_friends_and_invites(self):
+        import struct
+        port = self.server.tunnel.port
+        ta, tb = self.register("Alice"), self.register("Bob")
+        self.register("Cara")
+        self.call("POST", "/api/friends", {"username": "Bob"}, token=ta)
+        self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)
+        xa, xb, xc = (matchserver.xuid_for(n) for n in ("Alice", "Bob", "Cara"))
+
+        def client(xuid):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(3)
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            s.recvfrom(64)
+            return s
+
+        a, b, c = client(xa), client(xb), client(xc)
+        a.sendto(b"NHLT" + bytes((5, 0, 0, 0)) + struct.pack("<I", 42), ("127.0.0.1", port))
+        data = a.recvfrom(4096)[0]
+        self.assertEqual(data[4], 6)
+        nonce, count = struct.unpack_from("<IB", data, 8)
+        self.assertEqual((nonce, count), (42, 1))
+        xuid, flags = struct.unpack_from("<QB", data, 13)
+        self.assertEqual((xuid, flags, data[22:38].rstrip(b"\0")), (xb, 1, b"Bob"))
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"],
+                         [{"username": "Bob", "online": True}])
+
+        info = bytes(range(60))
+        a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 5, xb, len(info)) + info, ("127.0.0.1", port))
+        data = b.recvfrom(4096)[0]
+        self.assertEqual(data[4], 8)
+        invite_id, from_xuid = struct.unpack_from("<IQ", data, 8)
+        self.assertEqual((invite_id, from_xuid, data[20:36].rstrip(b"\0")), (5, xa, b"Alice"))
+        self.assertEqual(data[37:37 + data[36]], info)
+        self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 5, 0))
+        # Not friends: refused.
+        c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 6, xa, 0), ("127.0.0.1", port))
+        self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 6, 2))
+        for s in (a, b, c):
+            s.close()
+
     def test_reports(self):
         token = self.register("Reporter1")
         req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"line 1\nline 2\n")

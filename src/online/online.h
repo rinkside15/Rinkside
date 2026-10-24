@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace nhl::online {
 
@@ -30,5 +31,14 @@ bool PinnedLocalAddr();
 
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);
+
+}  // namespace nhl::online
+
+namespace nhl::online {
+
+// A game invite from a friend waiting for an answer (the overlay asks): who sent it.
+bool PendingInvite(std::string* from);
+// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
+void AnswerInvite(bool accept);
 
 }  // namespace nhl::online

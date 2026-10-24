@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -255,6 +256,15 @@ void StoreBE32(uint8_t* p, uint32_t v) {
   v = std::byteswap(v);
   std::memcpy(p, &v, 4);
 }
+uint64_t LoadBE64(const uint8_t* p) {
+  uint64_t v;
+  std::memcpy(&v, p, 8);
+  return std::byteswap(v);
+}
+void StoreBE64(uint8_t* p, uint64_t v) {
+  v = std::byteswap(v);
+  std::memcpy(p, &v, 8);
+}
 void StoreBE16(uint8_t* p, uint16_t v) {
   v = std::byteswap(v);
   std::memcpy(p, &v, 2);
@@ -387,9 +397,48 @@ NHL_TRACE_IMPORT(NetDll_WSARecv, 2)
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosListen, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosRelease, 1)
-NHL_TRACE_IMPORT(XMsgStartIORequest, 2)
-NHL_TRACE_IMPORT(XMsgStartIORequestEx, 2)
-NHL_TRACE_IMPORT(XMsgInProcessCall, 2)
+namespace {
+void OnSessionRequest(uint8_t* base, uint32_t msg, uint32_t buffer);  // Friends and invites
+}  // namespace
+
+// XLIVEBASE (0xFC) requests are the Live services; traced, and at level 2 with
+// their caller and data (a pointer to the game's marshalled request comes first).
+void TraceLiveRequest(const char* name, PPCContext& ctx, uint8_t* base, const uint32_t (&a)[6]) {
+  if (a[0] != 0xFC || !Cfg().trace) {
+    if (Cfg().trace >= 2) TraceCall(name, a, ctx.r3.u32);
+    return;
+  }
+  TraceCall(name, a, ctx.r3.u32);
+  if (Cfg().trace < 2) return;
+  auto dump = [&](const char* what, uint32_t addr, uint32_t len) {
+    if (addr < 0x10000 || addr >= 0xF0000000u) return;
+    std::string hex;
+    for (uint32_t i = 0; i < len; ++i) hex += fmt::format("{:02X}{}", base[addr + i], (i % 16 == 15) ? " | " : " ");
+    REXLOG_INFO("[online]   {} @{:08X}: {}", what, addr, hex);
+  };
+  REXLOG_INFO("[online]   caller {:08X}", uint32_t(ctx.lr));
+  dump("buffer", a[3], std::min<uint32_t>(a[4] ? a[4] : 64, 64));
+  if (a[3] >= 0x10000 && a[3] < 0xF0000000u) dump("request", LoadBE32(base + a[3]), 512);
+}
+
+REX_HOOK_RAW(__imp__XMsgStartIORequest) {
+  NHL_SDK(XMsgStartIORequest);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
+  const uint64_t lr = ctx.lr;
+  CallSdk();
+  ctx.lr = lr;
+  TraceLiveRequest("XMsgStartIORequest", ctx, base, a);
+}
+REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
+  NHL_SDK(XMsgStartIORequestEx);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
+  const uint64_t lr = ctx.lr;
+  CallSdk();
+  ctx.lr = lr;
+  TraceLiveRequest("XMsgStartIORequestEx", ctx, base, a);
+}
 NHL_TRACE_IMPORT(XMsgCancelIORequest, 1)
 NHL_TRACE_IMPORT(XamShowSigninUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUI, 1)
@@ -790,15 +839,22 @@ uint16_t LocalPort(SOCKET native) {
   return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
 }
 
+void OnTunnelLive(const char* p, int n);
+
 void TunnelReceive() {
-  std::vector<char> buf(2048);
+  std::vector<char> buf(4096);
   for (;;) {
     const int n = ::recv(Cfg().tunnel, buf.data(), int(buf.size()), 0);
     if (n < 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       continue;
     }
-    if (n < 16 || std::memcmp(buf.data(), "NHLT", 4) != 0 || buf[4] != 4) continue;
+    if (n < 8 || std::memcmp(buf.data(), "NHLT", 4) != 0) continue;
+    if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9) {
+      OnTunnelLive(buf.data(), n);
+      continue;
+    }
+    if (n < 16 || buf[4] != 4) continue;
     TunnelPacket packet;
     uint16_t dport;
     std::memcpy(&packet.ip, buf.data() + 8, 4);
@@ -823,6 +879,303 @@ bool TunnelPending(uint16_t port) {
   auto it = g_tunnel_in.find(port);
   return it != g_tunnel_in.end() && !it->second.empty();
 }
+
+// --- Friends and invites -------------------------------------------------------
+// Live's friends list and game invites, served by the match server through the
+// game tunnel (tools/matchserver, Tunnel: kinds 5-9), which knows the account
+// behind each XUID and who is in the game right now.
+//
+// XFriendsCreateEnumerator is XMsgInProcessCall(XLIVEBASE 0xFC, 0x58020, work
+// buffer, args); the SDK fails it, so the game said "your friends list is
+// empty". The args block (the game's XOnline marshaller, sub_830D7330) holds
+// 16-byte entries {u32 kind, pad, u64 value} whose values are the addresses of
+// user index, starting index, count, then pcbBuffer and phEnum themselves.
+// Items are XONLINE_FRIEND, 0xC4 bytes (the game sizes its buffer 100 * 196).
+constexpr uint32_t kXLiveBase = 0xFC;
+constexpr uint32_t kFriendsEnumerate = 0x58020;
+constexpr size_t kFriendSize = 0xC4;
+constexpr uint32_t kTitleId = 0x454109EC;
+constexpr uint32_t kFriendOnline = 0x1, kFriendPlaying = 0x2, kFriendJoinable = 0x10;
+constexpr uint32_t kNotifyInviteAccepted = 0x02000002;  // XN_LIVE_INVITE_ACCEPTED
+constexpr size_t kSessionInfoSize = 60;                 // XSESSION_INFO
+
+struct Friend {
+  uint64_t xuid = 0;
+  std::string name;  // also the gamertag
+  bool online = false;
+};
+
+struct Invite {
+  uint32_t id = 0;
+  uint64_t from = 0;
+  std::string name;
+  std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
+};
+
+std::mutex g_live_mutex;
+std::condition_variable g_live_cv;
+std::vector<Friend> g_friends;            // the last list the server sent
+uint32_t g_friends_nonce = 0;             // ... in answer to this request
+std::deque<Invite> g_invites;             // received, waiting for an answer
+std::optional<Invite> g_accepted;         // for XInviteGetAcceptedInfo
+std::unordered_set<uint64_t> g_seen_invites;
+std::unordered_map<uint32_t, uint8_t> g_invite_acks;
+std::unordered_map<uint32_t, std::vector<uint8_t>> g_sessions;  // guest session -> XSESSION_INFO
+uint32_t g_presence_session = 0;
+
+// Same derivation as profile.cpp's signed-in XUID (and the server's xuid_for).
+uint64_t XuidForName(std::string name) {
+  name.resize(std::min<size_t>(name.size(), 15));
+  uint32_t h = 2166136261u;
+  for (char ch : name) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
+  return 0x0009000000000000ull | h;
+}
+
+void TunnelSend(uint8_t kind, const void* body, size_t len) {
+  std::vector<char> packet(8 + len);
+  std::memcpy(packet.data(), "NHLT", 4);
+  packet[4] = char(kind);
+  if (len) std::memcpy(packet.data() + 8, body, len);
+  ::send(Cfg().tunnel, packet.data(), int(packet.size()), 0);
+}
+
+// Tunnel kinds 6, 8 and 9 (TunnelReceive hands them here).
+void OnTunnelLive(const char* p, int n) {
+  const uint8_t kind = uint8_t(p[4]);
+  std::lock_guard lock(g_live_mutex);
+  if (kind == 6 && n >= 13) {
+    std::vector<Friend> list;
+    const int count = uint8_t(p[12]);
+    for (int i = 0; i < count && 13 + (i + 1) * 25 <= n; ++i) {
+      const char* e = p + 13 + i * 25;
+      Friend f;
+      std::memcpy(&f.xuid, e, 8);
+      f.online = (e[8] & 1) != 0;
+      f.name.assign(e + 9, strnlen(e + 9, 16));
+      list.push_back(std::move(f));
+    }
+    g_friends = std::move(list);
+    std::memcpy(&g_friends_nonce, p + 8, 4);
+  } else if (kind == 8 && n >= 37) {
+    Invite inv;
+    std::memcpy(&inv.id, p + 8, 4);
+    std::memcpy(&inv.from, p + 12, 8);
+    inv.name.assign(p + 20, strnlen(p + 20, 16));
+    const int len = std::min(uint8_t(p[36]), uint8_t(n - 37));
+    inv.info.assign(p + 37, p + 37 + len);
+    // The sender repeats an invite until it hears back; show it once.
+    if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
+      REXLOG_INFO("[online] {} invited you", inv.name);
+      g_invites.push_back(std::move(inv));
+    }
+  } else if (kind == 9 && n >= 13) {
+    uint32_t id;
+    std::memcpy(&id, p + 8, 4);
+    g_invite_acks[id] = uint8_t(p[12]);
+  }
+  g_live_cv.notify_all();
+}
+
+// Dev/test override: NHL_ONLINE_FRIENDS=Name1,Name2 (all shown online).
+std::vector<Friend> FriendList() {
+  if (const char* env = std::getenv("NHL_ONLINE_FRIENDS"); env && *env) {
+    std::vector<Friend> out;
+    std::string list = env;
+    for (size_t at = 0; at < list.size();) {
+      size_t comma = list.find(',', at);
+      if (comma == std::string::npos) comma = list.size();
+      if (comma > at) out.push_back({XuidForName(list.substr(at, comma - at)), list.substr(at, comma - at), true});
+      at = comma + 1;
+    }
+    return out;
+  }
+  if (!Tunneled()) return {};
+  StartTunnelReceiver();
+  const uint32_t nonce = std::random_device{}() | 1;
+  TunnelSend(5, &nonce, 4);
+  std::unique_lock lock(g_live_mutex);
+  if (!g_live_cv.wait_for(lock, std::chrono::milliseconds(1500), [&] { return g_friends_nonce == nonce; }))
+    REXLOG_WARN("[online] the server did not send the friends list; showing the last one");
+  return g_friends;
+}
+
+void WriteFriend(uint8_t* item, const Friend& f) {
+  std::memset(item, 0, kFriendSize);
+  StoreBE64(item + 0x00, f.xuid);
+  std::memcpy(item + 0x08, f.name.data(), std::min<size_t>(f.name.size(), 15));
+  StoreBE32(item + 0x18, f.online ? kFriendOnline | kFriendPlaying | kFriendJoinable : 0);
+  StoreBE32(item + 0x24, f.online ? kTitleId : 0);
+  static const char presence[] = "Playing RinkSide";
+  if (f.online) {
+    StoreBE32(item + 0x40, uint32_t(sizeof(presence)));
+    for (size_t i = 0; i < sizeof(presence); ++i) StoreBE16(item + 0x44 + i * 2, uint8_t(presence[i]));
+  }
+}
+
+uint32_t ArgAddress(uint8_t* base, uint32_t args, int index) {
+  return uint32_t(LoadBE64(base + args + index * 16 + 8));
+}
+
+REX_HOOK_RAW(__imp__XMsgInProcessCall) {
+  NHL_SDK(XMsgInProcessCall);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  if (!Cfg().enabled || a[0] != kXLiveBase || a[1] != kFriendsEnumerate || !a[3]) {
+    CallSdk();
+    if (Cfg().trace >= (a[0] == kXLiveBase ? 1 : 2)) TraceCall("XMsgInProcessCall", a, ctx.r3.u32);
+    return;
+  }
+  const uint32_t args = a[3];
+  const uint32_t user = LoadBE32(base + ArgAddress(base, args, 0));
+  const uint32_t start = LoadBE32(base + ArgAddress(base, args, 1));
+  const uint32_t count = LoadBE32(base + ArgAddress(base, args, 2));
+  const uint32_t size_out = ArgAddress(base, args, 3), handle_out = ArgAddress(base, args, 4);
+  const std::vector<Friend> friends = FriendList();
+  using namespace rex::system;
+  auto e = make_object<XStaticUntypedEnumerator>(REX_KERNEL_STATE(), count ? count : 1, kFriendSize);
+  const rex::X_STATUS st = e->Initialize(user, kXLiveBase, kFriendsEnumerate, 0, 0, 0, nullptr);
+  if (XFAILED(st)) {
+    ctx.r3.u64 = st;
+    return;
+  }
+  for (size_t i = start; i < friends.size() && i - start < count; ++i) WriteFriend(e->AppendItem(), friends[i]);
+  if (size_out) StoreBE32(base + size_out, uint32_t(count * kFriendSize));
+  if (handle_out) StoreBE32(base + handle_out, e->handle());
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XFriendsCreateEnumerator(user {}, start {}, count {}) -> {} friends", user, start,
+                count, e->item_count());
+  ctx.r3.u64 = 0;
+}
+
+// XSessionCreate / XSessionDelete (XGI 0xFB, 0xB0010 / 0xB0011): the SDK
+// creates nothing, so a hosted session has no XSESSION_INFO. A host's gets one
+// here (a new online-peer XNKID, this console's XNADDR, a key), which is what
+// an invite to it carries.
+constexpr uint32_t kSessionCreate = 0xB0010, kSessionDelete = 0xB0011;
+constexpr uint32_t kSessionHost = 0x1, kSessionPresence = 0x2;
+
+void OnSessionRequest(uint8_t* base, uint32_t msg, uint32_t buffer) {
+  if ((msg != kSessionCreate && msg != kSessionDelete) || !buffer) return;
+  const uint32_t session = LoadBE32(base + buffer);
+  std::lock_guard lock(g_live_mutex);
+  if (msg == kSessionDelete) {
+    g_sessions.erase(session);
+    if (g_presence_session == session) g_presence_session = 0;
+    return;
+  }
+  const uint32_t flags = LoadBE32(base + buffer + 4), info = LoadBE32(base + buffer + 20);
+  const uint32_t nonce = LoadBE32(base + buffer + 24);
+  if (!info) return;
+  uint8_t* x = base + info;
+  static const uint8_t zero[8] = {};
+  if ((flags & kSessionHost) && std::memcmp(x, zero, 8) == 0) {
+    std::random_device rd;
+    for (int i = 0; i < 8; ++i) x[i] = uint8_t(rd());
+    x[0] = uint8_t((x[0] & 0x1F) | 0x80);  // XNET_XNKID_ONLINE_PEER
+    FillXnAddr(x + 8);
+    for (int i = 44; i < 60; ++i) x[i] = uint8_t(rd());
+    if (nonce) StoreBE64(base + nonce, (uint64_t(rd()) << 32) | rd());
+  }
+  g_sessions[session].assign(x, x + kSessionInfoSize);
+  if ((flags & kSessionPresence) || !g_presence_session) g_presence_session = session;
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XSessionCreate(flags {:X}) session {:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                flags, x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
+}
+
+// XInviteSend(user, count, const XUID* invitees, const WCHAR* text, XOVERLAPPED*):
+// the game's wrapper marshals it for Live; the server delivers it instead (the
+// game shows the invited player's answer through the session, not this call).
+REX_EXTERN(__imp__sub_830D75F0);
+extern "C" REX_FUNC(sub_830D75F0) {
+  if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
+  StartTunnelReceiver();
+  const uint32_t count = ctx.r4.u32, xuids = ctx.r5.u32, overlapped = ctx.r7.u32;
+  std::vector<uint8_t> info(kSessionInfoSize, 0);
+  {
+    std::lock_guard lock(g_live_mutex);
+    if (auto it = g_sessions.find(g_presence_session); it != g_sessions.end()) info = it->second;
+  }
+  for (uint32_t i = 0; i < count && xuids; ++i) {
+    const uint64_t to = LoadBE64(base + xuids + i * 8);
+    const uint32_t id = std::random_device{}();
+    std::vector<char> body(13 + info.size());
+    std::memcpy(body.data(), &id, 4);
+    std::memcpy(body.data() + 4, &to, 8);
+    body[12] = char(info.size());
+    std::memcpy(body.data() + 13, info.data(), info.size());
+    // Datagrams can be lost: repeat until the server answers.
+    std::thread([id, to, body = std::move(body)] {
+      for (int attempt = 0; attempt < 5; ++attempt) {
+        TunnelSend(7, body.data(), body.size());
+        std::unique_lock lock(g_live_mutex);
+        if (g_live_cv.wait_for(lock, std::chrono::milliseconds(700), [&] { return g_invite_acks.count(id) != 0; })) {
+          static const char* const kStatus[] = {"delivered", "not in the game", "not a friend"};
+          const uint8_t status = g_invite_acks[id];
+          REXLOG_INFO("[online] invite to {:016X}: {}", to, status < 3 ? kStatus[status] : "refused");
+          return;
+        }
+      }
+      REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
+    }).detach();
+  }
+  if (Cfg().trace) REXLOG_INFO("[online] XInviteSend({} players)", count);
+  if (overlapped) {
+    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);
+    ctx.r3.u64 = 997;  // ERROR_IO_PENDING, as the wrapper returns
+  } else {
+    ctx.r3.u64 = 0;
+  }
+}
+
+// XInviteGetAcceptedInfo(user, XINVITE_INFO*): xuidInvitee @0, xuidInviter @8,
+// dwTitleID @16, XSESSION_INFO hostInfo @20, fFromGameInvite @80.
+REX_EXTERN(__imp__sub_830D74C0);
+extern "C" REX_FUNC(sub_830D74C0) {
+  std::optional<Invite> accepted;
+  {
+    std::lock_guard lock(g_live_mutex);
+    accepted = g_accepted;
+  }
+  if (!Cfg().enabled || !accepted || !ctx.r4.u32) return __imp__sub_830D74C0(ctx, base);
+  uint8_t* x = base + ctx.r4.u32;
+  std::memset(x, 0, 84);
+  const char* me = std::getenv("NHL_PROFILE_NAME");
+  StoreBE64(x + 0, XuidForName(me && *me ? me : "Player"));
+  StoreBE64(x + 8, accepted->from);
+  StoreBE32(x + 16, kTitleId);
+  std::memcpy(x + 20, accepted->info.data(), std::min(accepted->info.size(), kSessionInfoSize));
+  StoreBE32(x + 80, 1);
+  if (Cfg().trace) REXLOG_INFO("[online] XInviteGetAcceptedInfo -> invite from {}", accepted->name);
+  ctx.r3.u64 = 0;
+}
+
+}  // namespace
+
+namespace nhl::online {
+
+bool PendingInvite(std::string* from) {
+  std::lock_guard lock(g_live_mutex);
+  if (g_invites.empty()) return false;
+  if (from) *from = g_invites.front().name;
+  return true;
+}
+
+void AnswerInvite(bool accept) {
+  std::optional<Invite> chosen;
+  {
+    std::lock_guard lock(g_live_mutex);
+    if (g_invites.empty()) return;
+    chosen = std::move(g_invites.front());
+    g_invites.pop_front();
+    if (accept) g_accepted = chosen;
+  }
+  REXLOG_INFO("[online] invite from {} {}", chosen->name, accept ? "accepted" : "declined");
+  if (accept) REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+}
+
+}  // namespace nhl::online
+
+namespace {
 
 bool Readable(SOCKET native) {
   fd_set set;

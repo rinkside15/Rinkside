@@ -29,6 +29,12 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
 
+    GET    /api/friends                                  -> {"friends": [{"username", "online"}],
+                                                             "incoming": [names], "outgoing": [names]}
+    POST   /api/friends          {"username"}            -> {"status": "requested" | "friends"}
+                                                            (asking back accepts a request)
+    DELETE /api/friends/<username>                       -> removes a friend or a request either way
+
     Authenticated calls send "Authorization: Bearer <token>".
 
 Results: only the host's game can read the score, so the host reports it and
@@ -185,6 +191,108 @@ class Accounts:
         if not row or row[2] < time.time():
             raise ApiError(401, "not logged in")
         return row[0], row[1]
+
+
+# --------------------------------------------------------------------------
+# Friends
+# --------------------------------------------------------------------------
+
+MAX_FRIENDS = 100  # what the game's friends list holds
+
+
+def xuid_for(username: str) -> int:
+    """The XUID the game signs in with for an account (src/profile.cpp): the Live form
+    of FNV-1a over the lowercased name (at most 15 characters)."""
+    h = 2166136261
+    for ch in username[:15].lower().encode():
+        h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
+    return 0x0009000000000000 | h
+
+
+class Friends:
+    """Friendships are two accepted rows (a->b, b->a); a request is one pending row."""
+
+    def __init__(self, accounts: Accounts):
+        self._db, self._lock = accounts._db, accounts._lock
+        self._by_xuid: dict[int, tuple[int, str]] = {}
+        self._by_xuid_at = 0.0
+        with self._lock, self._db:
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS friends (
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    friend_id INTEGER NOT NULL REFERENCES users(id),
+                    accepted INTEGER NOT NULL DEFAULT 0,
+                    created REAL NOT NULL,
+                    PRIMARY KEY (user_id, friend_id)
+                );
+                """
+            )
+
+    def _id_of(self, username: str) -> tuple[int, str]:
+        row = self._db.execute("SELECT id, username FROM users WHERE username = ?", (username or "",)).fetchone()
+        if not row:
+            raise ApiError(404, "no player with that name")
+        return row[0], row[1]
+
+    def request(self, user_id: int, username: str) -> str:
+        with self._lock, self._db:
+            other, _ = self._id_of(username)
+            if other == user_id:
+                raise ApiError(400, "that's you")
+            mine = self._db.execute("SELECT accepted FROM friends WHERE user_id = ? AND friend_id = ?",
+                                    (user_id, other)).fetchone()
+            if mine and mine[0]:
+                return "friends"
+            count = self._db.execute("SELECT COUNT(*) FROM friends WHERE user_id = ? AND accepted = 1",
+                                     (user_id,)).fetchone()[0]
+            if count >= MAX_FRIENDS:
+                raise ApiError(400, f"you already have {MAX_FRIENDS} friends")
+            theirs = self._db.execute("SELECT accepted FROM friends WHERE user_id = ? AND friend_id = ?",
+                                      (other, user_id)).fetchone()
+            now = time.time()
+            if theirs:  # they asked first: this accepts
+                self._db.execute("UPDATE friends SET accepted = 1 WHERE user_id = ? AND friend_id = ?",
+                                 (other, user_id))
+                self._db.execute("INSERT OR REPLACE INTO friends VALUES (?, ?, 1, ?)", (user_id, other, now))
+                return "friends"
+            self._db.execute("INSERT OR IGNORE INTO friends VALUES (?, ?, 0, ?)", (user_id, other, now))
+            return "requested"
+
+    def remove(self, user_id: int, username: str) -> None:
+        with self._lock, self._db:
+            other, _ = self._id_of(username)
+            self._db.execute("DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR "
+                             "(user_id = ? AND friend_id = ?)", (user_id, other, other, user_id))
+
+    def listing(self, user_id: int) -> dict:
+        with self._lock:
+            friends = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.friend_id "
+                "WHERE f.user_id = ? AND f.accepted = 1 ORDER BY u.username COLLATE NOCASE", (user_id,))]
+            incoming = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.user_id "
+                "WHERE f.friend_id = ? AND f.accepted = 0 ORDER BY f.created", (user_id,))]
+            outgoing = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM friends f JOIN users u ON u.id = f.friend_id "
+                "WHERE f.user_id = ? AND f.accepted = 0 ORDER BY f.created", (user_id,))]
+        return {"friends": friends, "incoming": incoming, "outgoing": outgoing}
+
+    def user_for_xuid(self, xuid: int) -> tuple[int, str] | None:
+        """The account a game's XUID belongs to (XUIDs are derived from names)."""
+        hit = self._by_xuid.get(xuid)
+        if hit is None and time.time() - self._by_xuid_at > 5:
+            with self._lock:
+                rows = self._db.execute("SELECT id, username FROM users").fetchall()
+            self._by_xuid = {xuid_for(name): (uid, name) for uid, name in rows}
+            self._by_xuid_at = time.time()
+            hit = self._by_xuid.get(xuid)
+        return hit
+
+    def are_friends(self, a: int, b: int) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? AND accepted = 1",
+                                    (a, b)).fetchone() is not None
 
 
 # --------------------------------------------------------------------------
@@ -515,19 +623,68 @@ class Matchmaker:
 #   3 KEEPALIVE (keeps the registration; one every few seconds)
 #   4 DATA      out: dest address, u16 dest port, u16 source port, payload
 #               in:  source address, u16 source port, u16 dest port, payload
+#   5 FRIENDS?  u32 nonce                  -> 6 FRIENDS u32 nonce, u8 count, count x
+#               (u64 xuid, u8 flags (1 = in the game now), char name[16])
+#   7 INVITE    out: u32 id, u64 to xuid, u8 n, session info[n]
+#               in (8): u32 id, u64 from xuid, char from name[16], u8 n, session info[n]
+#               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends)
+# The game's friends list and invites (src/online/online.cpp) come from the
+# accounts the XUIDs belong to (Friends).
 
 TUNNEL_MAGIC = b"NHLT"
 TUNNEL_IDLE_TTL = 60.0
+TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
+
+
+def _name16(name: str) -> bytes:
+    return name.encode()[:15].ljust(16, b"\0")
 
 
 class Tunnel(threading.Thread):
-    def __init__(self, host: str, port: int):
+    def __init__(self, host: str, port: int, friends: Friends | None = None):
         super().__init__(daemon=True, name="tunnel")
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((host, port))
         self.port = self.sock.getsockname()[1]
+        self.friends = friends
         self._by_addr = {}      # virtual address (4 bytes) -> [endpoint, last seen]
         self._by_endpoint = {}  # endpoint -> virtual address
+        self._xuid_of = {}      # endpoint -> xuid
+        self._endpoint_of = {}  # xuid -> endpoint
+
+    def online(self, xuid: int) -> bool:
+        endpoint = self._endpoint_of.get(xuid)
+        vip = self._by_endpoint.get(endpoint) if endpoint else None
+        held = self._by_addr.get(vip) if vip else None
+        return bool(held and held[0] == endpoint and time.time() - held[1] <= TUNNEL_ONLINE_TTL)
+
+    def _send(self, kind: int, body: bytes, endpoint) -> None:
+        self.sock.sendto(TUNNEL_MAGIC + bytes((kind, 0, 0, 0)) + body, endpoint)
+
+    def _friends_reply(self, nonce: int, endpoint) -> None:
+        entries = []
+        me = self.friends.user_for_xuid(self._xuid_of.get(endpoint, 0)) if self.friends else None
+        if me:
+            for name in self.friends.listing(me[0])["friends"][:MAX_FRIENDS]:
+                xuid = xuid_for(name)
+                entries.append(struct.pack("<QB", xuid, 1 if self.online(xuid) else 0) + _name16(name))
+        self._send(6, struct.pack("<IB", nonce, len(entries)) + b"".join(entries), endpoint)
+
+    def _invite(self, data: bytes, endpoint) -> None:
+        invite_id, to_xuid, n = struct.unpack_from("<IQB", data, 8)
+        info = data[21:21 + n]
+        from_xuid = self._xuid_of.get(endpoint, 0)
+        sender = self.friends.user_for_xuid(from_xuid) if self.friends else None
+        target = self.friends.user_for_xuid(to_xuid) if self.friends else None
+        status = 2
+        if sender and target and self.friends.are_friends(sender[0], target[0]):
+            status = 1
+            if self.online(to_xuid):
+                self._send(8, struct.pack("<IQ", invite_id, from_xuid) + _name16(sender[1])
+                           + bytes((len(info),)) + info, self._endpoint_of[to_xuid])
+                status = 0
+                log.info("tunnel: %s invited %s", sender[1], target[1])
+        self._send(9, struct.pack("<IB", invite_id, status), endpoint)
 
     def _address_for(self, xuid: int, endpoint) -> bytes:
         """A stable address per player (from the XUID), never one another live endpoint holds."""
@@ -570,6 +727,11 @@ class Tunnel(threading.Thread):
                 self._by_endpoint.pop(stale[0], None)
             self._by_addr[vip] = [endpoint, now]
             self._by_endpoint[endpoint] = vip
+            old = self._endpoint_of.get(xuid)
+            if old is not None and old != endpoint:
+                self._xuid_of.pop(old, None)
+            self._xuid_of[endpoint] = xuid
+            self._endpoint_of[xuid] = endpoint
             self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
             log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
             return
@@ -577,6 +739,12 @@ class Tunnel(threading.Thread):
         if vip is None:
             return
         self._by_addr[vip][1] = now
+        if kind == 5 and len(data) >= 12:
+            self._friends_reply(struct.unpack_from("<I", data, 8)[0], endpoint)
+            return
+        if kind == 7 and len(data) >= 21:
+            self._invite(data, endpoint)
+            return
         if kind == 4 and len(data) >= 16:
             dest = self._by_addr.get(data[8:12])
             if dest and now - dest[1] <= TUNNEL_IDLE_TTL:
@@ -642,7 +810,8 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
 
 
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
-                 server_key: str | None = None, reports_dir: pathlib.Path | None = None):
+                 server_key: str | None = None, reports_dir: pathlib.Path | None = None,
+                 friends: Friends | None = None, tunnel: Tunnel | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -787,6 +956,19 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
+                elif path == "/api/friends" and method in ("GET", "POST") and friends:
+                    uid, _ = self._user()
+                    if method == "POST":
+                        self._send(200, {"status": friends.request(uid, str(self._body().get("username", "")))})
+                    else:
+                        listing = friends.listing(uid)
+                        online = (lambda n: tunnel.online(xuid_for(n))) if tunnel else (lambda n: False)
+                        listing["friends"] = [{"username": n, "online": online(n)} for n in listing["friends"]]
+                        self._send(200, listing)
+                elif path.startswith("/api/friends/") and method == "DELETE" and friends:
+                    uid, _ = self._user()
+                    friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))
+                    self._send(200, {"status": "removed"})
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/server/results":
@@ -831,13 +1013,14 @@ class MatchServer:
                  tunnel_port: int = 47801):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
+        self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
-        self.tunnel = Tunnel(host, tunnel_port)
+        self.tunnel = Tunnel(host, tunnel_port, self.friends)
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
-        self.http = ThreadingHTTPServer((host, http_port), make_handler(self.accounts, self.matchmaker,
-                                                                     self.records, rosters, server_key,
-                                                                     pathlib.Path(db).resolve().parent / "reports"))
+        self.http = ThreadingHTTPServer((host, http_port), make_handler(
+            self.accounts, self.matchmaker, self.records, rosters, server_key,
+            pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:

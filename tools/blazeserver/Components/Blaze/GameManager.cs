@@ -131,7 +131,9 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<JoinGameResponse> JoinGameAsync(JoinGameRequest request, BlazeRpcContext context)
     {
-        var serverGame = ServerManager.GetServerGame(request.mGameId);
+        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
+        Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
+                    $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
@@ -143,9 +145,45 @@ internal class GameManager : GameManagerBase.Server
         UpdateGameLobbies();
         return new JoinGameResponse
         {
-            mGameId = request.mGameId,
+            mGameId = serverGame.ReplicatedGameData.mGameId,
             mJoinState = JoinState.JOINED_GAME
         };
+    }
+
+    // A friend's Xbox invite (or joining a friend) names the player, not the game:
+    // no game id, mUser is the inviter (src/online: XInviteSend through the match server).
+    private static ServerGame? FindByInviter(JoinGameRequest request)
+    {
+        if (request.mGameId != 0 || (request.mJoinMethod != JoinMethod.JOIN_BY_INVITES &&
+                                     request.mJoinMethod != JoinMethod.JOIN_BY_PLAYER)) return null;
+        var user = request.mUser;
+        foreach (var player in ServerManager.GetServerPlayers().Values)
+        {
+            var id = player.UserIdentification;
+            if ((user.mExternalId != 0 && id.mExternalId == user.mExternalId) ||
+                (user.mBlazeId != 0 && id.mBlazeId == user.mBlazeId))
+                return ServerManager.GetServerGame(player);
+        }
+        return null;
+    }
+
+    // A friend's invite carries the host's Xbox session (XSESSION_INFO, which the
+    // host gave the game as mXnetSession); a game joining from one may name the
+    // game by part of that session's XNKID.
+    private static ServerGame? FindByXnetSession(uint id)
+    {
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            var s = game.ReplicatedGameData.mXnetSession;
+            if (s == null || s.Length < 8) continue;
+            for (var at = 0; at + 4 <= 8; at += 4)
+            {
+                var be = (uint)(s[at] << 24 | s[at + 1] << 16 | s[at + 2] << 8 | s[at + 3]);
+                var le = (uint)(s[at + 3] << 24 | s[at + 2] << 16 | s[at + 1] << 8 | s[at]);
+                if (be == id || le == id) return game;
+            }
+        }
+        return null;
     }
 
     public override Task<GetGameListResponse> GetGameListSubscriptionAsync(GetGameListRequest request, BlazeRpcContext context)
@@ -172,6 +210,7 @@ internal class GameManager : GameManagerBase.Server
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
         replicatedGameData.mXnetSession = request.mXnetSession;
+        Logger.Info($"game {request.mGameId:X8}: xbox session {Convert.ToHexString(request.mXnetSession ?? Array.Empty<byte>())}");
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
