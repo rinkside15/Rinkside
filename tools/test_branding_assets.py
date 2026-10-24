@@ -86,6 +86,10 @@ def check(game, cache):
             before, after = unpack(original[name]), unpack(overlay[name])
             assert len(before) == len(after) and before[:96] == after[:96], (relative, name)
             assert before[96:] != after[96:], (relative, name)
+        if relative == "fe/ion/game/components/menu.big":
+            # DXT5 endpoints and selectors all zero: every texel has zero alpha.
+            blocks = linear_bc3(unpack(overlay["118"]), 128)
+            assert all(blocks[i:i + 8] == bytes(8) for i in range(0, len(blocks), 16))
         print("PASS:", relative, f"{len(keys)} EA logo texture(s) redrawn, everything else untouched")
 
     # Boot splash and save/load indicator (.rx2): same size, headers and
@@ -102,6 +106,7 @@ def check(game, cache):
 
 PAUSE = {"111", "119", "123", "127", "131", "135", "139", "141"}
 MENU_SLOTS = {
+    "fe/ion/game/components/menu.big": {"118"},
     "fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big": {"3", "7"},
     "fe/ion/external/ion_sports07/components/stdticker.big": {"64"},
     "fe/ion/game/components/dataviz/pausemenuheader.big": PAUSE,

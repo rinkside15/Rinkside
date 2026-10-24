@@ -613,6 +613,7 @@ enum class Fit {
   kTile,    // logo on a plain panel: repaint the clip in its border colour,
             // art inside it
   kErase,   // as kTile, without art
+  kClear,   // fully transparent, without art
   kPlain,   // the clip filled with its outline's average colour, without art
   kDisc,    // centre-ice disc: the clip is the disc's inner square bound; the
             // disc is repainted (fill colour, or the colour just inside its
@@ -640,6 +641,8 @@ constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.b
                                   "subscreenscenariomodedescription.big",
                      *kSave = "rendering/boot/texlib_3.rx2";
 const Slot kSlots[] = {
+    // Main-menu title above the cup (independent of the press-start logo).
+    {"fe/ion/game/components/menu.big", "118", kTitle, Fit::kClear},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "7", kEmblem, Fit::kStretch},
     // Menu footer "EA SPORTS" (and its reflection): left empty.
@@ -791,6 +794,12 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
   const unsigned rx0 = slot.clip[2] ? slot.clip[0] : 0, ry0 = slot.clip[2] ? slot.clip[1] : 0,
                  rx1 = slot.clip[2] ? slot.clip[2] : img.w,
                  ry1 = slot.clip[2] ? slot.clip[3] : img.h;
+  if (slot.fit == Fit::kClear) {
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; ++x)
+        std::fill_n(img.at(x, y), 4, uint8_t(0));
+    return {rx0, ry0, rx1, ry1};
+  }
   unsigned x0 = rx1, y0 = ry1, x1 = 0, y1 = 0;
   for (unsigned y = ry0; y < ry1; ++y)
     for (unsigned x = rx0; x < rx1; ++x)
