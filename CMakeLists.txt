@@ -130,6 +130,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
+    # Guest frame-rate cap override (NHL_PRESENT_INTERVAL), pass-through otherwise.
+    target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3
