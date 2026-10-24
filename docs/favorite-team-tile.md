@@ -65,7 +65,7 @@ The probe reads BIGF entries, validates/decompresses the inspected 0x10FB RefPac
 
 The script/native call chain is identified; a safe complete replacement is not yet verified. The remaining proof is:
 
-1. Confirm native setter values for both favourite teams with the compiled hooks, including month/day zero-based interpretation and home/away orientation.
+1. Completed in the live diagnostic run below: native values for two favourite teams, month/day interpretation, and home/away orientation.
 2. Establish whether the tile rereads its adapter while stationary or only during a scripted refresh. A worker completing an HTTP request must not invoke the guest VM from the worker thread or leave the tile stuck on the initial fallback.
 3. Establish how to display modern opponents absent from the 30-team assets, particularly Seattle and Vegas, without supplying invalid team IDs or misleading logos. Legacy Arizona-to-Utah and the complete legacy team-ID mapping must be verified, not inferred from alphabetic order.
 4. Verify a bounded date/time string fits both the visible and reflected text fields and respects their encoding/ownership. Reuse the guest string API; never store a host pointer in guest memory.
@@ -75,3 +75,18 @@ Only then add a host-side asynchronous schedule/cache service and apply results 
 ## Repository baseline
 
 Branch `feature/ui`, baseline `42eed2974367a1f8ffeee8bcaf99a3acda4c5c95` (launcher schedule revert). Command-line fetch requested authentication and failed; the authenticated GitHub connector confirmed the remote target branch still points to this exact baseline. Existing unrelated working-tree modifications were preserved.
+
+## Compiled-hook verification (2026-10-24)
+
+The Windows game was rebuilt successfully with the probes and launched using a separate test profile/cache. Its normal language/title screens and menus remained usable. Seven synthetic asset-parser tests pass, and the final parser succeeds on all three real candidate assets.
+
+| Selection | Favourite ID | HOME_TEAM_ID | AWAY_TEAM_ID | DATE |
+| --- | --- | --- | --- | --- |
+| Toronto | 27 | 15 (Montreal) | 27 (Toronto) | 24/10/2015 |
+| Anaheim | 0 | 14 (Minnesota) | 0 (Anaheim) | 24/10/2015 |
+
+Both traces report `TYPE=0`. Toronto's legacy record prefix was `82046474,107,9,23,15,27`; Anaheim's was `82046474,105,9,23,14,0`. Month 9/day 23 produce October 24, confirming zero-based fields. The unused remainder of the 44-byte record contains allocator poison and must not be interpreted as additional initialized fields.
+
+Toronto's provider ran twice at 09:41:06 local time. No further provider calls occurred during the subsequent idle-menu interval; unrelated favourite getter calls did occur. Changing the selection caused more provider calls, including intermediate favourite ID 1 and then Anaheim at 09:42:44. The trace did not hit its 256-event cap.
+
+This proves the normal data-provider entry and values, but **not an asynchronous-completion repaint mechanism**. Do not call the guest VM from the network worker or treat the provider's address alone as proof of a safe refresh callback. The live NHL API/cache service is intentionally not implemented in this diagnostic checkpoint. The remaining diagnostic work is to trace the APT movie's content refresh/invalidation path and its text-field layout/ownership, and verify modern-opponent handling and the complete legacy-ID map before writing a bridge.
