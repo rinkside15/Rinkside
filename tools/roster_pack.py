@@ -91,9 +91,12 @@ PICTURES = ("fe/ion/artassets/", "rendering/")
 
 def mod_files(game):
     """Every file in <game>/_mods (relative, posix), but what a launcher writes itself."""
+    import re
     mods = game / "_mods"
+    # also not the modern teams' logos the game makes itself (src/modern_team_assets.cpp)
     return sorted(p.relative_to(mods).as_posix() for p in mods.rglob("*")
-                  if p.is_file() and p.name not in ("rosterpack.json", "artpacks.json"))
+                  if p.is_file() and p.name not in ("rosterpack.json", "artpacks.json", "art-sources.json")
+                  and not re.fullmatch(r"[tr]9000\d\.big", p.name))
 
 
 def build(game, rels, name, say=print):

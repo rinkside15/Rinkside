@@ -24,7 +24,66 @@ import xpr2
 # DXT3 (the centre ice) is read as such and written as DXT5, the same size: the
 # raster's fetch constant then names DXT5.
 FORMATS = {xpr2.FMT_DXT1: "DXT1", xpr2.FMT_DXT45: "DXT5", xpr2.FMT_DXT23: "DXT5"}
-BLOCK_BYTES = {xpr2.FMT_DXT1: 8, xpr2.FMT_DXT23: 16, xpr2.FMT_DXT45: 16, 49: 16}  # 49: DXN
+FMT_DXN = 49           # two channels (normal maps' X and Y), each a BC4 block like DXT5's alpha
+BLOCK_BYTES = {xpr2.FMT_DXT1: 8, xpr2.FMT_DXT23: 16, xpr2.FMT_DXT45: 16, FMT_DXN: 16}
+
+
+def _bc4_decode(b):
+    """A BC4 block (8 bytes) as 16 values."""
+    a0, a1 = b[0], b[1]
+    if a0 > a1:
+        ramp = [a0, a1] + [((7 - k) * a0 + k * a1) // 7 for k in range(1, 7)]
+    else:
+        ramp = [a0, a1] + [((5 - k) * a0 + k * a1) // 5 for k in range(1, 5)] + [0, 255]
+    bits = int.from_bytes(b[2:8], "little")
+    return [ramp[(bits >> (3 * i)) & 7] for i in range(16)]
+
+
+def _bc4_encode(values):
+    """16 values as a BC4 block (the 8-value ramp between their extremes)."""
+    hi, lo = max(values), min(values)
+    if hi == lo:
+        return bytes((hi, lo)) + bytes(6)
+    ramp = [hi, lo] + [((7 - k) * hi + k * lo) // 7 for k in range(1, 7)]
+    bits = 0
+    for i, v in enumerate(values):
+        best = min(range(8), key=lambda k: abs(ramp[k] - v))
+        bits |= best << (3 * i)
+    return bytes((hi, lo)) + bits.to_bytes(6, "little")
+
+
+def dxn_decode(blocks, w, h):
+    """DXN blocks of a w x h level as a Pillow RGBA picture (X in red, Y in green)."""
+    from PIL import Image
+    bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+    xs, ys = bytearray(bw * bh * 16), bytearray(bw * bh * 16)
+    for by in range(bh):
+        for bx in range(bw):
+            blk = blocks[(by * bw + bx) * 16:(by * bw + bx + 1) * 16]
+            for plane, part in ((xs, blk[0:8]), (ys, blk[8:16])):
+                vals = _bc4_decode(part)
+                for i, v in enumerate(vals):
+                    plane[(by * 4 + i // 4) * bw * 4 + bx * 4 + i % 4] = v
+    size = (bw * 4, bh * 4)
+    red, green = Image.frombytes("L", size, bytes(xs)), Image.frombytes("L", size, bytes(ys))
+    full = Image.new("L", size, 255)
+    return Image.merge("RGBA", (red, green, full, full)).crop((0, 0, w, h))
+
+
+def dxn_encode(img):
+    """A Pillow picture's red and green as DXN blocks."""
+    w, h = img.size
+    bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+    pad = img.convert("RGBA").crop((0, 0, bw * 4, bh * 4))
+    red, green = pad.getchannel("R").tobytes(), pad.getchannel("G").tobytes()
+    out = bytearray()
+    stride = bw * 4
+    for by in range(bh):
+        for bx in range(bw):
+            for plane in (red, green):
+                vals = [plane[(by * 4 + i // 4) * stride + bx * 4 + i % 4] for i in range(16)]
+                out += _bc4_encode(vals)
+    return bytes(out)
 
 
 class Rx2Error(ValueError):
@@ -156,6 +215,8 @@ class Rx2:
         """The raster `name` as a Pillow RGBA picture (the first mipmap)."""
         from PIL import Image
         r = self.rasters[name]
+        if r["xenos"] == FMT_DXN:
+            return dxn_decode(self._level(r, 0), r["width"], r["height"])
         if r["format"] is None:
             raise Rx2Error(f"{name} is not DXT1 or DXT5")
         w, h = r["width"], r["height"]
@@ -173,6 +234,14 @@ class Rx2:
         from PIL import Image
         from legacy_roster.art import dds
         r = self.rasters[name]
+        if r["xenos"] == FMT_DXN:
+            img = img.convert("RGBA")
+            if img.size != (r["width"], r["height"]):
+                img = img.resize((r["width"], r["height"]), Image.LANCZOS)
+            for level in range(r["mips"]):
+                size = (max(1, r["width"] >> level), max(1, r["height"] >> level))
+                self._put_level(r, level, dxn_encode(img if level == 0 else img.resize(size, Image.BOX)))
+            return
         if r["format"] is None:
             raise Rx2Error(f"{name} is not DXT1 or DXT5")
         if coverage is None:

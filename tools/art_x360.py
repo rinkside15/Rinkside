@@ -13,6 +13,7 @@ writes them into <game>/_mods (roster_pack.py ships them).
 """
 import concurrent.futures
 import io
+import json
 import pathlib
 import struct
 
@@ -168,12 +169,28 @@ def write(game, art, say=print, workers=12):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
 
+    # What each file was made from (link + drawing version): an unchanged picture is not drawn again.
+    sources_file = game / "_mods" / "art-sources.json"
+    try:
+        sources = json.loads(sources_file.read_text())
+        adopt = False
+    except (OSError, ValueError):
+        sources, adopt = {}, True  # files of a build before this list existed count as current once
+
+    def current(rels, source):
+        if adopt and all((game / "_mods" / rel).is_file() for rel in rels.values()):
+            sources.update({rel: source for rel in rels.values()})
+            return True
+        return all(sources.get(rel) == source and (game / "_mods" / rel).is_file() for rel in rels.values())
+
     p_templates = {k: read(f"{ART}/{k}/p0_4000/p{PORTRAIT_TEMPLATE}.big") for k in install.PORTRAIT_KINDS}
     pack, cache = PhotoPack.open(), PictureCache()
     jobs = []
     for aid, url in sorted(portraits.items()):
         rels = {k: f"{ART}/{k}/{lab.portrait_folder(aid)}/p{aid}.big" for k in install.PORTRAIT_KINDS}
-        jobs.append((url, lambda u=url: install.make_portrait(u, p_templates, pack, cache), rels))
+        if not current(rels, url + install.PORTRAIT_DRAWING):
+            jobs.append((url + install.PORTRAIT_DRAWING, lambda u=url: install.make_portrait(u, p_templates, pack, cache),
+                         rels))
     for aid, (url, colours) in sorted(logos.items()):
         templates = {}
         for folder, prefix in install.logo_kinds(aid):
@@ -181,7 +198,9 @@ def write(game, art, say=print, workers=12):
             if t:
                 templates[(folder, prefix)] = t
         rels = {(f, p): f"{ART}/{f}/{p}{aid}.big" for f, p in templates}
-        jobs.append((url, lambda u=url, c=colours, t=templates: install.make_logo(u, c, t, pack, cache), rels))
+        if not current(rels, url + install.LOGO_DRAWING):
+            jobs.append((url + install.LOGO_DRAWING,
+                         lambda u=url, c=colours, t=templates: install.make_logo(u, c, t, pack, cache), rels))
     made = failed = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(fn): (url, rels) for url, fn, rels in jobs}
@@ -199,10 +218,13 @@ def write(game, art, say=print, workers=12):
                 continue
             for key, rel in rels.items():
                 put(rel, files[key])
+                sources[rel] = url
             made += 1
             if k % 50 == 0:
                 say(f"pictures: {k} of {len(jobs)}")
-    say(f"pictures: {made} made, {failed} skipped")
+                sources_file.write_text(json.dumps(sources))
+    sources_file.write_text(json.dumps(sources))
+    say(f"pictures: {made} made, {failed} skipped, {len(portraits) + len(logos) - len(jobs)} unchanged")
     fill_missing(game, portraits, say)
     return made, failed
 
