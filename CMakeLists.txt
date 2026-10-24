@@ -117,6 +117,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
+    # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
+    target_sources(nhllegacy PRIVATE src/overtime.cpp)
+    # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
+    target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    target_link_libraries(nhllegacy PRIVATE dbghelp)
     # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
     # Regenerate with tools/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)

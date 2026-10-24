@@ -18,6 +18,7 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game ... --remove
 """
 import argparse
+import re
 import hashlib
 import pathlib
 import sys
@@ -134,16 +135,40 @@ def build_in_place(text, original):
     return bytes(dbh) + index + bytes(table)
 
 
+# The overtime texts of the current NHL rules (src/overtime.cpp plays 3 on 3): the tie
+# break options, their help, and the overtime lines. The texts that name the
+# situation on the ice ("4-ON-4") stay: they are right when the teams are 4 on 4.
+OVERTIME_KEYS = ("5MinThenShootout", "5MINTHENSHOOTOUT", "TXT_5_44_SO", "SingleOt4on4", "SINGLEOT4ON4",
+                 "TXT_SINGLEOT_4", "TXT_SINGLE_OT_4_ON_4", "TieBreak_Desc", "TIEBREAK_DESC",
+                 "Overtime1", "Overtime2", "Overtime3", "Overtime1_ABRV", "Overtime2_ABRV", "Overtime3_ABRV",
+                 "TXT_OTD1", "TXT_OTD2", "TXT_OTD3", "TXT_OTF1", "TXT_OTF2", "TXT_OTF3",
+                 "overtimePage1", "overtimePage2")
+FOUR_ON_FOUR = re.compile(r"4(\s?(?:on|v|vs\.?|-|na|x|gg\.?|contre|gegen|mot|vastaan|на|против)\s?)4", re.I)
+
+
+def overtime_texts(text):
+    """3 on 3 for 4 on 4 in the overtime texts (every language writes it with two 4s)."""
+    changed = 0
+    for e in text.entries:
+        if e[1] in OVERTIME_KEYS and e[2]:
+            new = FOUR_ON_FOUR.sub(lambda m: "3" + m.group(1) + "3", e[2])
+            if new != e[2]:
+                e[2] = new
+                changed += 1
+    return changed
+
+
 def write_names(game, names):
-    """The text databases with the roster's team names, into _mods (as Puck Peak's install_names,
-    but written in place: build_in_place)."""
+    """The text databases with the roster's team names and the overtime texts, into _mods (as
+    Puck Peak's install_names, but written in place: build_in_place)."""
     from legacy_roster.art import loc
     written = 0
     for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
         raw = original.read_bytes()
         text = loc.LocFile(raw)
         limits = text.limits()
-        if not loc.apply_names(text, names):
+        named = loc.apply_names(text, names)
+        if not overtime_texts(text) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold

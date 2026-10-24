@@ -5,6 +5,7 @@
 #pragma once
 
 #include "favorite_schedule.h"
+#include "src/dev_watch.h"
 #include "modern_teams.h"
 #include <cmath>
 #include <cstdint>
@@ -483,6 +484,12 @@ class NhllegacyApp : public rex::ReXApp {
   // guest serves loose files (easy replacement) while its own cache writes stay
   // isolated in cache_dir. (The X360 .big files are EA "EB\0\3" — un-reversed,
   // LZX-compressed — so overlaying loose files is how we avoid repacking them.)
+  void OnPreLaunchModule() override {
+    if (auto* gs = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system());
+        gs && gs->memory())
+      nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
+  }
+
   void OnPostSetup() override {
     namespace fs = rex::filesystem;
     // The SDK titles the window after the app ("nhllegacy <build>").
