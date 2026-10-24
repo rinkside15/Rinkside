@@ -3,6 +3,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <windows.h>
 #include <wincodec.h>
@@ -246,6 +249,54 @@ Bytes WithoutIntroMovie(const Bytes &original) {
     }
   if (!replaced)
     throw std::runtime_error("bootflow helper constants missing");
+  return Repack(original, entries);
+}
+
+// Main-menu notification copy is supplied by tips and online dynamic messages.
+// Normalize it at UpdateBanner, before either source can display a promotion.
+Bytes WithWelcomeMessage(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("menu notification scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  // Reuse UpdateBanner's diagnostic-only string slot for the welcome literal.
+  // Validate the dictionary indices used below against the supported template.
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x03, "mBIsBeAPro"}, {0x0F, ""}, {0x8B, "UpdateBanner"}, {0x8C, "TITLE"},
+           {0x8D, "MESSAGE"}, {0x9B, "objMessage.MESSAGE "},
+           {0x9C, "TYPE"}, {0xA2, "BUTTON_MC"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected menu notification dictionary");
+  }
+  const Bytes trace = {0xAE, 0x00, 0xA2, 0x8B, 0x47, 0x26,
+                       0xA2, 0x99, 0xAE, 0x0D, 0x47, 0x26,
+                       0xA2, 0x9A, 0xB9, 0x02, 0xAF, 0x8C, 0x47, 0x26,
+                       0xA2, 0x9B, 0xB9, 0x02, 0xAF, 0x8D, 0x47, 0x26};
+  const Bytes welcome = {
+      0xAE, 0x03, 0x9D, 0x00, 0x00, 0x00, 0x00, 0x14, // Be a Pro: skip this patch
+      0xB9, 0x02, 0x4C, 0xA2, 0x8D, 0xA2, 0x9B, 0x4F, // MESSAGE = welcome
+      0x4C, 0xA2, 0xA2, 0x75, 0x4F,                   // BUTTON_MC = null (no link)
+      0xA2, 0x9C, 0x75, 0x4F,                         // TYPE = null (plain text)
+      0xB9, 0x02, 0x17};                              // balanced padding
+  const auto found = std::search(actions.begin(), actions.end(), trace.begin(), trace.end());
+  if (found == actions.end() || (found - actions.begin()) % 4 != 0 ||
+      welcome.size() != trace.size() ||
+      std::search(found + 1, actions.end(), trace.begin(), trace.end()) != actions.end())
+    throw std::runtime_error("menu notification UpdateBanner not found");
+  std::copy(welcome.begin(), welcome.end(), found);
+  constexpr char text[] = "Welcome to rinkside!";
+  Store(pool, 32 + 0x9B * 8 + 4, uint32_t(pool.size()));
+  pool.insert(pool.end(), text, text + sizeof(text));
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
   return Repack(original, entries);
 }
 
@@ -1269,6 +1320,14 @@ void PrepareAssets(const std::filesystem::path &root,
                 RedrawMenuLogos(root, cache), std::size(kSlots));
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
+  }
+  try {
+    const std::filesystem::path notification =
+        "fe/ion/game/components/nhl_proshopnotification.big";
+    Write(cache / notification, WithWelcomeMessage(Read(root / notification)));
+    REXLOG_INFO("[branding] menu welcome message ready");
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
   }
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
