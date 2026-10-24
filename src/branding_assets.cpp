@@ -300,6 +300,105 @@ Bytes WithWelcomeMessage(const Bytes &original) {
   return Repack(original, entries);
 }
 
+// Use the pre-game adaptor's player-attribute lookup, leaving GetName() at the
+// call site intact. Account identity and the empty-side label remain strings.
+Bytes WithRankedPlayerNames(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("team-select scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x31, "osdk"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"},
+           {0x91, "mTeamPanels"}, {0xA1, "text"},
+           {0xC1, "GetServerPlayerAttributes"}, {0xCE, "Right side team: "},
+           {0xD1, "Left side team: "}, {0x236, "txtUserName"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected team-select dictionary");
+  }
+  // Same-length replacement of _SetUserName's 49-byte body. Existing GetName()
+  // callers, branch destinations, field geometry and serialized pointers stay put.
+  const Bytes body = {0x96, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x48, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x50, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x54, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x58, 0x4F};
+  // panel[side].txtUserName.text = attributes[name].RS_displayName || name.
+  // Skip the lookup for an empty name. The other branch keeps the plain name
+  // for an older server, unranked match, unavailable rating, or waiting label.
+  const Bytes display = {
+      0x56, 0xAF, 0x91, 0xB9, 3, 0x4E, 0xA2, 0xD1, 0x4E, 0xA2, 0xA1,
+      0xB9, 2, 0x4C, 0x12, 0x9D, 0, 0, 0, 0x1B,
+      0x5A, 0x59, 0xAE, 0x31, 0xAF, 0x33, 0xA2, 0x34, 0x52,
+      0xA2, 0xC1, 0x52, 0xA2, 0xCE, 0x4E, 0x4C,
+      0x9D, 0, 0, 0, 0, 0, 0, 3, 0x17, 0xB9, 2, 0x4F, 0};
+  auto found = std::search(actions.begin(), actions.end(), body.begin(), body.end());
+  if (body.size() != display.size() || found == actions.end() ||
+      (found - actions.begin()) % 4 != 0 ||
+      std::search(found + 1, actions.end(), body.begin(), body.end()) != actions.end())
+    throw std::runtime_error("team-select name binding not found");
+  // _parseStream requires Push literals to consume the constant table in order.
+  // This body no longer consumes its six original literal records. Compact those
+  // records and reindex the remaining Push arrays, retaining every literal value.
+  constexpr unsigned first_removed = 5787, removed = 6;
+  const unsigned count = Word(pool, 24);
+  if (count != 7870 || 32 + size_t(count) * 8 > pool.size())
+    throw std::runtime_error("unexpected team-select literal table");
+  std::vector<size_t> refs(count, actions.size());
+  for (size_t p = 0; p + 12 < actions.size(); ++p) {
+    if (actions[p] != 0x96 && actions[p] != 0x88) continue;
+    const size_t header = (p + 4) & ~size_t(3);
+    const unsigned n = Word(actions, header), array = Word(actions, header + 4);
+    if (!n || n > count || array % 4 || array > actions.size() ||
+        size_t(n) * 4 > actions.size() - array) continue;
+    const unsigned first = Word(actions, array);
+    if (first > count - n) continue;
+    bool sequential = true;
+    for (unsigned i = 0; i < n; ++i)
+      if (Word(actions, array + i * 4) != first + i) { sequential = false; break; }
+    if (!sequential) continue;
+    for (unsigned i = 0; i < n; ++i) {
+      const size_t at = array + i * 4;
+      if (refs[first + i] != actions.size() && refs[first + i] != at)
+        throw std::runtime_error("ambiguous team-select literal reference");
+      refs[first + i] = at;
+    }
+  }
+  if (std::find(refs.begin(), refs.end(), actions.size()) != refs.end())
+    throw std::runtime_error("incomplete team-select literal references");
+  for (unsigned i = first_removed + removed; i < count; ++i)
+    Store(actions, refs[i], i - removed);
+  pool.erase(pool.begin() + 32 + first_removed * 8,
+             pool.begin() + 32 + (first_removed + removed) * 8);
+  Store(pool, 24, count - removed);
+  for (unsigned i = 0; i < count - removed; ++i) {
+    const size_t record = 32 + i * 8;
+    if (Word(pool, record) == 1) {
+      const unsigned offset = Word(pool, record + 4);
+      if (offset < 32 + count * 8)
+        throw std::runtime_error("unexpected team-select string offset");
+      Store(pool, record + 4, offset - removed * 8);
+    }
+  }
+  std::copy(display.begin(), display.end(), found);
+  // Reuse two diagnostic-only dictionary slots as short property-key aliases;
+  // the field's actual name and the original player identity strings are intact.
+  for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0xCE, "RS_displayName"}, {0xD1, "txtUserName"}}) {
+    Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
+    pool.insert(pool.end(), key, key + std::strlen(key) + 1);
+  }
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
 void Write(const std::filesystem::path &output, const Bytes &bytes);
 
 // --- EA logos in menus and broadcast overlays --------------------------------
@@ -1328,6 +1427,14 @@ void PrepareAssets(const std::filesystem::path &root,
     REXLOG_INFO("[branding] menu welcome message ready");
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
+  }
+  try {
+    const std::filesystem::path team_select =
+        "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
+    Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
+    REXLOG_INFO("[branding] ranked team-select display binding ready");
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
   }
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.

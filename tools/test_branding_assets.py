@@ -121,6 +121,9 @@ def check(game, cache):
         assert before[texels:] != after[texels:], relative
         print("PASS:", relative, "texels redrawn, RW4 headers untouched")
 
+    from test_ranked_team_select import check_ranked_team_select
+    check_ranked_team_select(game, cache)
+
 
 PAUSE = {"111", "119", "123", "127", "131", "135", "139", "141"}
 MENU_SLOTS = {
