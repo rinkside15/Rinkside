@@ -120,6 +120,14 @@ MENU_SLOTS = {
     "fe/ion/game/overlays/overlay_29.big": {"54", "57", "59", "62", "66", "70", "73", "75"},
     "fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big": {"26"},
     "fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreenscenariomodedescription.big": {"17", "20"},
+    "fe/ion/ion/component/branded/carouselitemonlinetrophyimage.big": {"92"},
+    "fe/ion/artassets/onlineclubs/eashl_logo_eng.big": {"6"},
+    "fe/ion/artassets/onlineclubs/eashl_logo_fre.big": {"6"},
+    "fe/ion/artassets/onlineclubs/eashllogosmalleng.big": {"4"},
+    "fe/ion/artassets/onlineclubs/eashl_playoffs_eng.big": {"4"},
+    "fe/ion/artassets/onlineclubs/eashl_playoffs_fre.big": {"8"},
+    "fe/ion/artassets/onlineclubs/eashl_joincreateclub_eng.big": {"2"},
+    "fe/ion/artassets/onlineclubs/eashl_joincreateclub_fre.big": {"2"},
 }
 
 

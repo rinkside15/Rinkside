@@ -310,7 +310,10 @@ class LooseTreeEntry final : public fs::Entry {
     // holds it and is rebuilt on a later open; files without EA art are
     // remembered and streamed from disk.
     if (EndsWithCi(name_, ".rx2") && (StartsWithCi(path(), "rendering\\stadium\\") ||
-                                      StartsWithCi(path(), "rendering\\jumbotron\\"))) {
+                                      StartsWithCi(path(), "rendering\\jumbotron\\") ||
+                                      StartsWithCi(path(), "rendering\\icesurface\\") ||
+                                      StartsWithCi(path(), "rendering\\puck\\") ||
+                                      StartsWithCi(path(), "rendering\\banner\\"))) {
       std::lock_guard<std::mutex> guard(branding_mu_);
       auto data = branded_.lock();
       if (!data && !unbranded_) {
