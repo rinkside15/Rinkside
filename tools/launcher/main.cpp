@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstdio>\n#include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
