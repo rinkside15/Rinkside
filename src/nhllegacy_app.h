@@ -7,6 +7,7 @@
 #include "favorite_schedule.h"
 #include "src/dev_watch.h"
 #include "modern_teams.h"
+#include "branding.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -507,6 +508,7 @@ class NhllegacyApp : public rex::ReXApp {
       std::filesystem::remove_all(stale, ec);
     }
     nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
+    nhl::branding::PrepareAssets(loose_root, cache_dir);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
     const bool overlaid = std::filesystem::is_directory(loose_root, ec);
