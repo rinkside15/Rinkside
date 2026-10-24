@@ -34,8 +34,12 @@ community server: both players run their own copy of the game, which keeps
 the two in sync itself.
 
 - Online tab -> "Play online" starts the game; then pick Online Versus in its
-  menu: Ranked Quick Match, or create / browse a game. To play a friend, both
-  start Ranked Quick Match at about the same time.
+  menu: Ranked Quick Match, Custom Match, or Play a Friend.
+- Friends: in the launcher's Friends tab, add your friend by their username;
+  they accept (Friends tab -> Accept). To play them, both of you go to Online
+  Versus; one picks Play a Friend and, on the team screen, presses the right
+  stick and picks the friend. The friend sees "<you> invited you to play" at
+  the bottom of their screen: A to join, B to decline.
 - Rosters stay up to date on their own: each time you click Play, the
   launcher installs the community's current rosters and team names if they
   changed (made from your own game files). Online you're only matched with
