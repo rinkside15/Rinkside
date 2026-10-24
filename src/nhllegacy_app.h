@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "favorite_schedule.h"
+#include "modern_teams.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -159,6 +161,7 @@ class NhllegacyApp : public rex::ReXApp {
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+    nhl::schedule::Initialize(user_data_root());
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
@@ -489,6 +492,7 @@ class NhllegacyApp : public rex::ReXApp {
     std::filesystem::create_directories(cache_dir, ec);
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
+    nhl::modern::PrepareAssets(loose_root, cache_dir);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
     const bool overlaid = std::filesystem::is_directory(loose_root, ec);

@@ -13,6 +13,8 @@ include(generated/rexglue.cmake)
 
 # Sources
 set(NHLLEGACY_SOURCES
+    src/favorite_team_probe.cpp
+    src/favorite_schedule.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
@@ -276,4 +278,15 @@ endif()
 option(NHLLEGACY_BUILD_TRACE_TOOLS "Build the offline .xtr replay tool (nhl-trace-replay)" ON)
 if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
+endif()
+
+set_source_files_properties(src/favorite_schedule.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+target_link_libraries(nhllegacy PRIVATE winhttp)
+
+if(WIN32)
+    enable_language(RC)
+    set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/modern-teams")
+    configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
+    target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
