@@ -9,6 +9,14 @@ production - passwords and tokens travel in request bodies/headers):
 
     POST   /api/register      {"username", "password"}  -> {"token", "username"}
     POST   /api/login         {"username", "password"}  -> {"token", "username"}
+    POST   /api/logout        (auth)                     -> this sign-in ends
+    POST   /api/game-ticket   (auth)                     -> {"ticket"}: the game's proof of the
+                                                            account (game tunnel, Blaze sign-in)
+    GET    /api/server/verify?xuid=&ip= (X-Server-Key)   -> {"verified", "username"}: is a
+                                                            verified game of that account online
+                                                            from that address (Blaze sign-in)
+    POST   /api/password      {"password", "new_password"} (auth) -> {"token"}: every other
+                                                            sign-in ends
     GET    /api/me                                       -> {"username", "user_id"}
     GET    /api/modes                                    -> {"modes": [...]}
     POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
@@ -85,6 +93,7 @@ MODES = ("versus", "ranked_versus")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
+TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
 MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
 RESULT_CONFIRM_TTL = 10 * 60  # unanswered host reports count after this long
@@ -93,6 +102,12 @@ START_RATING = 1000.0
 ELO_K = 32.0
 MAX_DATAGRAM = 1200
 MAX_REPORT = 4 * 1024 * 1024
+# Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
+LOGIN_FAILS_PER_IP = 20
+LOGIN_FAILS_PER_USER = 10
+LOGIN_WINDOW = 15 * 60
+REGISTERS_PER_IP = 5
+REGISTER_WINDOW = 60 * 60
 MAX_REPORTS = 200
 
 RELAY_MAGIC = b"NHLR"
@@ -111,10 +126,51 @@ def relay_packet(key: bytes, match_id: bytes, slot: int, payload: bytes) -> byte
 # Accounts
 # --------------------------------------------------------------------------
 
+class RateLimit:
+    """At most `limit` events per key in a sliding `window` (seconds)."""
+
+    def __init__(self, limit: int, window: float):
+        self.limit, self.window = limit, window
+        self._events: dict[str, collections.deque] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> collections.deque:
+        q = self._events.setdefault(key, collections.deque())
+        while q and now - q[0] > self.window:
+            q.popleft()
+        return q
+
+    def wait(self, key: str) -> int:
+        """Seconds until `key` may try again (0: now)."""
+        now = time.time()
+        with self._lock:
+            q = self._recent(key, now)
+            return int(q[0] + self.window - now) + 1 if len(q) >= self.limit else 0
+
+    def add(self, key: str) -> None:
+        now = time.time()
+        with self._lock:
+            self._recent(key, now).append(now)
+            if len(self._events) > 100000:  # forget idle keys
+                self._events = {k: v for k, v in self._events.items() if v and now - v[-1] <= self.window}
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._events.pop(key, None)
+
+
+def _too_many(seconds: int) -> ApiError:
+    minutes = max(1, (seconds + 59) // 60)
+    return ApiError(429, f"too many attempts; try again in {minutes} minute{'s' if minutes > 1 else ''}")
+
+
 class Accounts:
     def __init__(self, path: str):
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
+        self.login_by_ip = RateLimit(LOGIN_FAILS_PER_IP, LOGIN_WINDOW)
+        self.login_by_user = RateLimit(LOGIN_FAILS_PER_USER, LOGIN_WINDOW)
+        self.register_by_ip = RateLimit(REGISTERS_PER_IP, REGISTER_WINDOW)
         with self._lock, self._db:
             self._db.executescript(
                 """
@@ -130,6 +186,11 @@ class Accounts:
                     user_id INTEGER NOT NULL REFERENCES users(id),
                     expires REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS game_tickets (
+                    ticket_hash BLOB PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    expires REAL NOT NULL
+                );
                 """
             )
 
@@ -141,7 +202,9 @@ class Accounts:
     def _hash_token(token: str) -> bytes:
         return hashlib.sha256(token.encode()).digest()
 
-    def register(self, username: str, password: str) -> str:
+    def register(self, username: str, password: str, ip: str = "") -> str:
+        if wait := self.register_by_ip.wait(ip):
+            raise _too_many(wait)
         if not USERNAME_RE.match(username or ""):
             raise ApiError(400, "username must be 3-15 letters, digits or _")
         if len(password or "") < MIN_PASSWORD:
@@ -157,9 +220,13 @@ class Accounts:
                 user_id = cur.lastrowid
         except sqlite3.IntegrityError:
             raise ApiError(409, "username is taken")
+        self.register_by_ip.add(ip)
         return self._new_session(user_id)
 
-    def login(self, username: str, password: str) -> tuple[str, str]:
+    def login(self, username: str, password: str, ip: str = "") -> tuple[str, str]:
+        user_key = (username or "").lower()
+        if wait := max(self.login_by_ip.wait(ip), self.login_by_user.wait(user_key)):
+            raise _too_many(wait)
         with self._lock:
             row = self._db.execute(
                 "SELECT id, username, pw_salt, pw_hash FROM users WHERE username = ?",
@@ -169,8 +236,37 @@ class Accounts:
         salt = row[2] if row else b"\0" * 16
         candidate = self._hash_password(password or "", salt)
         if not row or not hmac.compare_digest(candidate, row[3]):
+            self.login_by_ip.add(ip)
+            self.login_by_user.add(user_key)
             raise ApiError(401, "wrong username or password")
+        self.login_by_user.clear(user_key)
         return self._new_session(row[0]), row[1]
+
+    def logout(self, token: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (self._hash_token(token),))
+
+    def change_password(self, user_id: int, password: str, new_password: str) -> str:
+        """A new password (the current one must be right); every sign-in ends but a new one,
+        returned."""
+        if len(new_password or "") < MIN_PASSWORD:
+            raise ApiError(400, f"password must be at least {MIN_PASSWORD} characters")
+        key = f"id:{user_id}"
+        if wait := self.login_by_user.wait(key):
+            raise _too_many(wait)
+        with self._lock:
+            salt, pw_hash = self._db.execute("SELECT pw_salt, pw_hash FROM users WHERE id = ?",
+                                             (user_id,)).fetchone()
+        if not hmac.compare_digest(self._hash_password(password or "", salt), pw_hash):
+            self.login_by_user.add(key)
+            raise ApiError(403, "the current password is wrong")
+        salt = secrets.token_bytes(16)
+        with self._lock, self._db:
+            self._db.execute("UPDATE users SET pw_salt = ?, pw_hash = ? WHERE id = ?",
+                             (salt, self._hash_password(new_password, salt), user_id))
+            self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
+        return self._new_session(user_id)
 
     def _new_session(self, user_id: int) -> str:
         token = secrets.token_urlsafe(32)
@@ -180,6 +276,24 @@ class Accounts:
                 (self._hash_token(token), user_id, time.time() + TOKEN_TTL),
             )
         return token
+
+    def new_game_ticket(self, user_id: int) -> str:
+        """A ticket the launcher gives the game: proof of the account for the game tunnel and the
+        Blaze sign-in, good for nothing else (it travels in the tunnel's datagrams)."""
+        ticket = secrets.token_urlsafe(24)
+        now = time.time()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM game_tickets WHERE expires < ?", (now,))
+            self._db.execute("INSERT INTO game_tickets VALUES (?, ?, ?)",
+                             (self._hash_token(ticket), user_id, now + TICKET_TTL_GAME))
+        return ticket
+
+    def user_for_ticket(self, ticket: str) -> tuple[int, str] | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT u.id, u.username, t.expires FROM game_tickets t JOIN users u ON u.id = t.user_id "
+                "WHERE t.ticket_hash = ?", (self._hash_token(ticket),)).fetchone()
+        return (row[0], row[1]) if row and row[2] >= time.time() else None
 
     def authenticate(self, token: str) -> tuple[int, str]:
         with self._lock:
@@ -213,6 +327,7 @@ class Friends:
     """Friendships are two accepted rows (a->b, b->a); a request is one pending row."""
 
     def __init__(self, accounts: Accounts):
+        self.accounts = accounts
         self._db, self._lock = accounts._db, accounts._lock
         self._by_xuid: dict[int, tuple[int, str]] = {}
         self._by_xuid_at = 0.0
@@ -619,7 +734,9 @@ class Matchmaker:
 # tunnel, which forwards them to that game. A game can only send as the address its
 # own endpoint holds. Packets: "NHLT", u8 kind, 3 zero bytes, then (little-endian;
 # addresses as 4 bytes in network order)
-#   1 HELLO     u32 nonce, u64 xuid        -> 2 WELCOME u32 nonce, address
+#   1 HELLO     u32 nonce, u64 xuid[, game ticket] -> 2 WELCOME u32 nonce, address
+#               the ticket (/api/game-ticket) proves the account behind the XUID: friends,
+#               invites and the Blaze sign-in (/api/server/verify) need it
 #   3 KEEPALIVE (keeps the registration; one every few seconds)
 #   4 DATA      out: dest address, u16 dest port, u16 source port, payload
 #               in:  source address, u16 source port, u16 dest port, payload
@@ -651,6 +768,27 @@ class Tunnel(threading.Thread):
         self._by_endpoint = {}  # endpoint -> virtual address
         self._xuid_of = {}      # endpoint -> xuid
         self._endpoint_of = {}  # xuid -> endpoint
+        self._verified = {}     # endpoint -> (user id, username), from its game ticket
+
+    def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
+        """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
+        if endpoint in self._verified or len(data) <= 20 or not self.friends:
+            return
+        user = self.friends.accounts.user_for_ticket(data[20:84].decode("ascii", "ignore").strip("\0"))
+        if user and xuid_for(user[1]) == xuid:
+            self._verified[endpoint] = user
+            log.info("tunnel: %s is %s (verified)", endpoint, user[1])
+
+    def verified_user(self, endpoint) -> tuple[int, str] | None:
+        return self._verified.get(endpoint)
+
+    def verify(self, xuid: int, ip: str) -> str | None:
+        """The username of a verified game of `xuid` online from `ip`, else None."""
+        endpoint = self._endpoint_of.get(xuid)
+        if endpoint is None or endpoint[0] != ip or not self.online(xuid):
+            return None
+        user = self._verified.get(endpoint)
+        return user[1] if user else None
 
     def online(self, xuid: int) -> bool:
         endpoint = self._endpoint_of.get(xuid)
@@ -663,7 +801,7 @@ class Tunnel(threading.Thread):
 
     def _friends_reply(self, nonce: int, endpoint) -> None:
         entries = []
-        me = self.friends.user_for_xuid(self._xuid_of.get(endpoint, 0)) if self.friends else None
+        me = self._verified.get(endpoint)
         if me:
             for name in self.friends.listing(me[0])["friends"][:MAX_FRIENDS]:
                 xuid = xuid_for(name)
@@ -674,7 +812,7 @@ class Tunnel(threading.Thread):
         invite_id, to_xuid, n = struct.unpack_from("<IQB", data, 8)
         info = data[21:21 + n]
         from_xuid = self._xuid_of.get(endpoint, 0)
-        sender = self.friends.user_for_xuid(from_xuid) if self.friends else None
+        sender = self._verified.get(endpoint)
         target = self.friends.user_for_xuid(to_xuid) if self.friends else None
         status = 2
         if sender and target and self.friends.are_friends(sender[0], target[0]):
@@ -718,6 +856,7 @@ class Tunnel(threading.Thread):
             vip = self._by_endpoint.get(endpoint)
             if vip is not None and self._by_addr.get(vip, [None])[0] == endpoint:
                 self._by_addr[vip][1] = now
+                self._check_ticket(data, xuid, endpoint)
                 self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
                 return
             self._by_endpoint.pop(endpoint, None)
@@ -730,8 +869,11 @@ class Tunnel(threading.Thread):
             old = self._endpoint_of.get(xuid)
             if old is not None and old != endpoint:
                 self._xuid_of.pop(old, None)
+                self._verified.pop(old, None)
+            self._verified.pop(endpoint, None)
             self._xuid_of[endpoint] = xuid
             self._endpoint_of[xuid] = endpoint
+            self._check_ticket(data, xuid, endpoint)
             self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
             log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
             return
@@ -912,6 +1054,18 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         def _query(self) -> dict:
             return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
 
+        def _ip(self) -> str:
+            """The client's address; behind the local reverse proxy, the one it forwards."""
+            peer = self.client_address[0]
+            forwarded = self.headers.get("X-Forwarded-For", "")
+            if peer in ("127.0.0.1", "::1") and forwarded:
+                return forwarded.split(",")[-1].strip()
+            return peer
+
+        def _token(self) -> str:
+            auth = self.headers.get("Authorization", "")
+            return auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
+
         def _user(self) -> tuple[int, str]:
             auth = self.headers.get("Authorization", "")
             if not auth.startswith("Bearer "):
@@ -923,12 +1077,36 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if method == "POST" and path == "/api/register":
                     b = self._body()
-                    token = accounts.register(b.get("username"), b.get("password"))
+                    token = accounts.register(b.get("username"), b.get("password"), self._ip())
                     self._send(200, {"token": token, "username": b.get("username")})
                 elif method == "POST" and path == "/api/login":
                     b = self._body()
-                    token, name = accounts.login(b.get("username"), b.get("password"))
+                    token, name = accounts.login(b.get("username"), b.get("password"), self._ip())
                     self._send(200, {"token": token, "username": name})
+                elif method == "POST" and path == "/api/game-ticket":
+                    self._body()
+                    uid, _ = self._user()
+                    self._send(200, {"ticket": accounts.new_game_ticket(uid)})
+                elif method == "GET" and path == "/api/server/verify":
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    q = self._query()
+                    try:
+                        xuid = int(q.get("xuid", "0"))
+                    except ValueError:
+                        raise ApiError(400, "xuid must be a number")
+                    name = tunnel.verify(xuid, q.get("ip", "")) if tunnel else None
+                    self._send(200, {"verified": name is not None, "username": name})
+                elif method == "POST" and path == "/api/logout":
+                    self._body()
+                    accounts.logout(self._token())
+                    self._send(200, {"status": "signed out"})
+                elif method == "POST" and path == "/api/password":
+                    b = self._body()
+                    uid, _ = self._user()
+                    self._send(200, {"token": accounts.change_password(uid, b.get("password"),
+                                                                        b.get("new_password"))})
                 elif method == "GET" and path == "/api/me":
                     uid, name = self._user()
                     self._send(200, {"user_id": uid, "username": name})

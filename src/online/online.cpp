@@ -151,14 +151,22 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   const uint32_t nonce = std::random_device{}();
   const uint64_t xuid = TunnelXuid();
-  char hello[20] = {'N', 'H', 'L', 'T', 1, 0, 0, 0};
+  // HELLO: nonce, XUID, and the launcher's game ticket (NHL_ONLINE_TICKET), which
+  // proves the account to the server (friends, invites, the Blaze sign-in).
+  char hello[84] = {'N', 'H', 'L', 'T', 1, 0, 0, 0};
   std::memcpy(hello + 8, &nonce, 4);
   std::memcpy(hello + 12, &xuid, 8);
+  int hello_len = 20;
+  if (const char* ticket = std::getenv("NHL_ONLINE_TICKET"); ticket && *ticket) {
+    const size_t n = std::min<size_t>(std::strlen(ticket), sizeof(hello) - 20);
+    std::memcpy(hello + 20, ticket, n);
+    hello_len += int(n);
+  }
   uint32_t vip = 0;
   // Patient: a slow network at startup would otherwise mean playing direct,
   // which fails across the internet.
   for (int attempt = 0; attempt < 8 && !vip; ++attempt) {
-    ::send(s, hello, sizeof(hello), 0);
+    ::send(s, hello, hello_len, 0);
     char reply[64];
     const int n = ::recv(s, reply, sizeof(reply), 0);
     uint32_t echoed = 0;
@@ -175,7 +183,7 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
   c.tunnel = s;
   // Re-register now and then: keeps the tunnel's entry (it drops idle ones) and
   // the router's mapping alive; the answers go to the receive thread, which skips them.
-  std::thread([s, hello_copy = std::string(hello, sizeof(hello))] {
+  std::thread([s, hello_copy = std::string(hello, size_t(hello_len))] {
     for (;;) {
       std::this_thread::sleep_for(std::chrono::seconds(10));
       ::send(s, hello_copy.data(), int(hello_copy.size()), 0);

@@ -331,12 +331,20 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
   const fs::path install = Widen(g_cfg.install_dir);
   const std::string server = g_cfg.server;
   const bool sync = g_cfg.auto_rosters;
-  g_launch_job.Run([install, server, sync] {
+  const std::string token = online ? g_cfg.token : std::string();
+  g_launch_job.Run([install, server, sync, token] {
     HttpResult r;
     r.status = 200;
     bool updated = false;
     if (sync) r.error = SyncRosterPack(server, install, &updated);
     r.body = json{{"updated", updated}};
+    // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
+    if (!token.empty()) {
+      const json none = json::object();
+      HttpResult t = Request("POST", server, "/api/game-ticket", &none, token);
+      if (t.status == 401) return t;
+      r.body["ticket"] = t.ok() ? t.body.value("ticket", "") : "";
+    }
     return r;
   });
 }
@@ -345,6 +353,12 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
 void FinishGameStart() {
   auto r = g_launch_job.Take();
   if (!r) return;
+  if (SignedOut(*r)) {
+    Toast("Sign in again to play online");
+    return;
+  }
+  if (const std::string ticket = r->body.value("ticket", ""); !ticket.empty())
+    g_launch_env[L"NHL_ONLINE_TICKET"] = Widen(ticket);
   std::string note;
   if (!r->error.empty()) note = " (rosters not updated: " + r->error + ")";
   else if (r->body.value("updated", false)) note = " with the latest rosters";
@@ -859,8 +873,47 @@ void SettingsTab() {
   } else {
     ImGui::Text("Signed in as %s", g_cfg.username.c_str());
     if (ImGui::Button("Sign out")) {
+      // Ends the sign-in on the server too (fire and forget: signed out here either way).
+      const std::string server = g_cfg.server, token = g_cfg.token;
+      std::thread([server, token] {
+        const json body = json::object();
+        Request("POST", server, "/api/logout", &body, token);
+      }).detach();
       g_cfg.token.clear();
       g_cfg.Save();
+      return;
+    }
+    // A new password signs out every other PC; this one gets a fresh sign-in.
+    static Job password_job;
+    static char current[64] = {}, fresh[64] = {}, again[64] = {};
+    ImGui::Spacing();
+    ImGui::TextDisabled("Change password");
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_now", "Current password", current, sizeof(current), ImGuiInputTextFlags_Password);
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_new", "New password (8+ characters)", fresh, sizeof(fresh),
+                             ImGuiInputTextFlags_Password);
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputTextWithHint("##pw_again", "New password again", again, sizeof(again), ImGuiInputTextFlags_Password);
+    ImGui::BeginDisabled(password_job.Busy() || !current[0] || !fresh[0]);
+    if (ImGui::Button("Change password")) {
+      if (std::strcmp(fresh, again) != 0) {
+        Toast("The new passwords don't match");
+      } else {
+        const json body = {{"password", std::string(current)}, {"new_password", std::string(fresh)}};
+        password_job.Run([body] { return Api("POST", "/api/password", &body); });
+      }
+    }
+    ImGui::EndDisabled();
+    if (auto r = password_job.Take()) {
+      if (r->ok()) {
+        g_cfg.token = r->body.value("token", "");
+        g_cfg.Save();
+        current[0] = fresh[0] = again[0] = 0;
+        Toast("Password changed - every other PC is signed out");
+      } else if (!SignedOut(*r)) {
+        Toast(r->error);
+      }
     }
   }
 }

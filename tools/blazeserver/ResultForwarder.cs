@@ -60,6 +60,37 @@ public static class ResultForwarder
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload);
     }
 
+    // The account behind a sign-in: the match server knows which accounts' games are
+    // online through its game tunnel with a valid game ticket (/api/server/verify).
+    // Null when not verified (or the match server is unreachable).
+    public static async Task<string?> VerifiedName(ulong xuid, string ip)
+    {
+        var config = Program.ZamboniConfig;
+        var url = $"{config.MatchServerUrl.TrimEnd('/')}/api/server/verify?xuid={xuid}&ip={Uri.EscapeDataString(ip)}";
+        // The game registers with the tunnel as it starts; give a sign-in right after a moment.
+        for (var attempt = 0; attempt < 4; ++attempt)
+        {
+            try
+            {
+                using var message = new HttpRequestMessage(HttpMethod.Get, url);
+                message.Headers.Add("X-Server-Key", config.MatchServerKey);
+                var response = await Http.SendAsync(message);
+                if (response.IsSuccessStatusCode)
+                {
+                    var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                    if (body.TryGetProperty("verified", out var v) && v.GetBoolean())
+                        return body.GetProperty("username").GetString();
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Warn($"sign-in check failed: {e.Message}");
+            }
+            await Task.Delay(1000);
+        }
+        return null;
+    }
+
     private static async Task Send(string url, string key, object payload)
     {
         try
