@@ -233,115 +233,6 @@ HANDLE g_lan_proc = nullptr;
 Job g_stats_job;
 json g_stats;
 
-// Live NHL schedule shown on the Play tab. Keep the request off the UI thread.
-void Section(const char* title);
-
-struct NhlGame {
-  std::string date;
-  std::string sort_key;
-  std::string time;
-  std::string away;
-  std::string home;
-};
-
-Job g_nhl_schedule_job;
-std::vector<NhlGame> g_nhl_games;
-bool g_nhl_schedule_loaded = false;
-std::string g_nhl_schedule_error;
-Clock::time_point g_nhl_schedule_last_fetch;
-
-std::string EasternTime(const std::string& utc, const std::string& offset) {
-  int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-  if (std::sscanf(utc.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day,
-                  &hour, &minute, &second) != 6) return {};
-  const int offset_start = (!offset.empty() && (offset[0] == '-' || offset[0] == '+')) ? 1 : 0;
-  int offset_hour = 0, offset_minute = 0;
-  if (std::sscanf(offset.c_str() + offset_start, "%d:%d", &offset_hour, &offset_minute) != 2) return {};
-  const int sign = !offset.empty() && offset[0] == '-' ? -1 : 1;
-  int minutes = hour * 60 + minute + sign * (offset_hour * 60 + offset_minute);
-  while (minutes < 0) minutes += 24 * 60;
-  while (minutes >= 24 * 60) minutes -= 24 * 60;
-  int hour12 = (minutes / 60) % 12;
-  if (hour12 == 0) hour12 = 12;
-  const char* suffix = minutes / 60 >= 12 ? "PM" : "AM";
-  char text[32];
-  std::snprintf(text, sizeof(text), "%d:%02d %s ET", hour12, minutes % 60, suffix);
-  return text;
-}
-
-void StartNhlScheduleFetch() {
-  g_nhl_schedule_job.Run([] {
-    return Request("GET", "https://api-web.nhle.com", "/v1/schedule/now");
-  });
-  g_nhl_schedule_last_fetch = Clock::now();
-}
-
-void UpdateNhlSchedule() {
-  if (!g_nhl_schedule_loaded ||
-      Clock::now() - g_nhl_schedule_last_fetch > std::chrono::hours(6)) {
-    if (!g_nhl_schedule_job.Busy()) StartNhlScheduleFetch();
-  }
-  auto result = g_nhl_schedule_job.Take();
-  if (!result) return;
-  g_nhl_schedule_loaded = true;
-  g_nhl_schedule_error.clear();
-  g_nhl_games.clear();
-  if (!result->ok() || !result->body.is_object()) {
-    g_nhl_schedule_error = result->error.empty() ? "Schedule response was invalid" : result->error;
-    return;
-  }
-
-  const auto weeks = result->body.value("gameWeek", json::array());
-  for (const auto& week : weeks) {
-    if (!week.is_object()) continue;
-    const std::string week_date = week.value("date", "");
-    const auto games = week.value("games", json::array());
-    for (const auto& game : games) {
-      if (!game.is_object() || game.value("gameType", 0) != 2 ||
-          game.value("gameState", "") != "FUT") continue;
-      const std::string utc = game.value("startTimeUTC", "");
-      const std::string offset = game.value("easternUTCOffset", "");
-      const auto away = game.value("awayTeam", json::object());
-      const auto home = game.value("homeTeam", json::object());
-      const std::string away_abbrev = away.value("abbrev", "");
-      const std::string home_abbrev = home.value("abbrev", "");
-      const std::string time = EasternTime(utc, offset);
-      if (away_abbrev.empty() || home_abbrev.empty() || time.empty()) continue;
-      g_nhl_games.push_back({week_date, utc, time, away_abbrev, home_abbrev});
-    }
-  }
-  std::sort(g_nhl_games.begin(), g_nhl_games.end(),
-            [](const NhlGame& a, const NhlGame& b) { return a.sort_key < b.sort_key; });
-}
-
-void UpcomingNhlGames() {
-  UpdateNhlSchedule();
-  Section("UPCOMING NHL GAMES");
-  if (!g_nhl_schedule_error.empty()) {
-    ImGui::TextDisabled("NHL schedule unavailable: %s", g_nhl_schedule_error.c_str());
-    if (ImGui::SmallButton("Retry NHL schedule")) {
-      g_nhl_schedule_loaded = false;
-      StartNhlScheduleFetch();
-    }
-    return;
-  }
-  if (!g_nhl_schedule_loaded) {
-    ImGui::TextDisabled("Loading this season's NHL schedule...");
-    return;
-  }
-  if (g_nhl_games.empty()) {
-    ImGui::TextDisabled("No upcoming regular-season games are listed right now.");
-    return;
-  }
-  int shown = 0;
-  for (const auto& game : g_nhl_games) {
-    ImGui::BulletText("%s  %s @ %s   %s", game.date.c_str(), game.away.c_str(),
-                      game.home.c_str(), game.time.c_str());
-    if (++shown == 6) break;
-  }
-  ImGui::TextDisabled("Live NHL schedule • regular season • Eastern Time");
-}
-
 // --------------------------------------------------------------- screens --
 
 void Section(const char* title) {
@@ -402,7 +293,6 @@ void AccountScreen() {
 
 void PlayTab() {
   Section("PLAY");
-  UpcomingNhlGames();
   if (!Installed()) {
     ImGui::TextWrapped("The game isn't installed yet. Go to Install and pick your NHL Legacy ISO.");
     return;
