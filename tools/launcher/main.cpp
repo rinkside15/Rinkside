@@ -190,6 +190,17 @@ HANDLE g_proc = nullptr;
 // Rosters.
 Job g_roster_job;
 
+// A sign-in the server no longer accepts (another server, expired): back to the
+// sign-in screen. Returns true when that happened.
+bool SignedOut(const HttpResult& r) {
+  if (r.status != 401) return false;
+  g_cfg.token.clear();
+  g_cfg.offline = false;
+  g_cfg.Save();
+  Toast("Please sign in to " + g_cfg.server + " again");
+  return true;
+}
+
 // "Report a problem": the newest game log, sent to the server.
 Job g_report_job;
 
@@ -227,7 +238,8 @@ void ReportProblemButton() {
   ImGui::SameLine();
   ImGui::TextDisabled(g_report_job.Busy() ? "Sending..." : "Sends your last game's log to the server admins.");
   if (auto r = g_report_job.Take()) {
-    Toast(r->ok() ? "Report sent (" + r->body.value("report", "") + ") - thanks!" : r->error);
+    if (!SignedOut(*r))
+      Toast(r->ok() ? "Report sent (" + r->body.value("report", "") + ") - thanks!" : r->error);
   }
 }
 
@@ -591,7 +603,7 @@ void StatsTab() {
   }
   if (auto r = g_stats_job.Take()) {
     if (r->ok()) g_stats = r->body;
-    else Toast(r->error);
+    else if (!SignedOut(*r)) Toast(r->error);
   }
   if (g_stats.is_object()) {
     auto stat = [](const char* label, int v) {
@@ -639,9 +651,17 @@ void SettingsTab() {
   ImGui::SetNextItemWidth(360);
   ImGui::InputText("Server", server, sizeof(server));
   if (ImGui::Button("Save")) {
-    g_cfg.server = server;
-    g_cfg.Save();
-    Toast("Settings saved");
+    if (g_cfg.server != server) {
+      // Accounts live on a server: a sign-in from the old one is not valid here.
+      g_cfg.server = server;
+      g_cfg.token.clear();
+      g_cfg.offline = false;
+      g_cfg.Save();
+      Toast("Server changed - sign in (or create your account) on " + g_cfg.server);
+    } else {
+      g_cfg.Save();
+      Toast("Settings saved");
+    }
   }
   Section("ACCOUNT");
   if (g_cfg.token.empty()) {
