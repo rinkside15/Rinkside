@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -746,17 +747,38 @@ void FriendAction(const std::string& method, const std::string& name) {
   });
 }
 
-void FriendsTab() {
-  if (NeedsAccount()) return;
-  const bool stale = Clock::now() - g_friends_at > std::chrono::seconds(15);
-  if ((stale || g_friends.is_null()) && !g_friends_job.Busy()) {
+// Polled every frame while signed in: the list every 15 s on the Friends tab, every
+// minute elsewhere, so a new friend request shows up (a notice, "Friends (1)").
+void PollFriends(bool on_tab) {
+  if (g_cfg.token.empty()) return;
+  const auto every = on_tab ? std::chrono::seconds(15) : std::chrono::seconds(60);
+  if ((Clock::now() - g_friends_at > every || g_friends.is_null()) && !g_friends_job.Busy()) {
     g_friends_job.Run([] { return Api("GET", "/api/friends"); });
     g_friends_at = Clock::now();
   }
   if (auto r = g_friends_job.Take()) {
-    if (r->ok()) g_friends = r->body;
-    else if (!SignedOut(*r)) Toast(r->error);
+    if (r->ok()) {
+      static std::set<std::string> known;
+      static bool first = true;
+      for (const auto& n : r->body.value("incoming", json::array())) {
+        const std::string who = n.is_string() ? n.get<std::string>() : "";
+        if (known.insert(who).second && !first && !on_tab) Toast(who + " sent you a friend request (Friends tab)");
+      }
+      first = false;
+      g_friends = r->body;
+    } else if (on_tab && !SignedOut(*r)) {
+      Toast(r->error);
+    }
   }
+}
+
+int IncomingRequests() {
+  return g_friends.is_object() ? int(g_friends.value("incoming", json::array()).size()) : 0;
+}
+
+void FriendsTab() {
+  if (NeedsAccount()) return;
+  PollFriends(true);
   if (auto r = g_friend_action_job.Take()) {
     if (!r->ok()) {
       if (!SignedOut(*r)) Toast(r->error);
@@ -1049,7 +1071,18 @@ int main(int argc, char** argv) {
       if (tab("Play")) { PlayTab(); ImGui::EndTabItem(); }
       if (tab("Online")) { OnlineTab(); ImGui::EndTabItem(); }
       if (tab("Install")) { InstallTab(); ImGui::EndTabItem(); }
-      if (tab("Friends")) { FriendsTab(); ImGui::EndTabItem(); }
+      // "Friends (1)" while a friend request waits; ### keeps the tab the same tab.
+      const int waiting = IncomingRequests();
+      const std::string friends_label =
+          waiting ? "Friends (" + std::to_string(waiting) + ")###Friends" : std::string("Friends###Friends");
+      bool friends_open = false;
+      if (ImGui::BeginTabItem(friends_label.c_str(), nullptr,
+                              pick && std::strcmp("Friends", start_tab) == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+        friends_open = true;
+        FriendsTab();
+        ImGui::EndTabItem();
+      }
+      if (!friends_open) PollFriends(false);
       if (tab("Stats")) { StatsTab(); ImGui::EndTabItem(); }
       if (tab("Settings")) { SettingsTab(); ImGui::EndTabItem(); }
       ImGui::EndTabBar();
