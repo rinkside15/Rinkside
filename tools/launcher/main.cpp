@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -690,6 +691,106 @@ void StatsTab() {
   }
 }
 
+// Friends: added by username here; in the game they show up under Play a Friend
+// (invites go through the server's game tunnel, src/online).
+Job g_friends_job, g_friend_action_job;
+json g_friends;
+Clock::time_point g_friends_at;
+
+void FriendAction(const std::string& method, const std::string& name) {
+  if (g_friend_action_job.Busy()) return;
+  g_friend_action_job.Run([method, name] {
+    if (method == "DELETE") return Api("DELETE", "/api/friends/" + name);
+    const json body = {{"username", name}};
+    return Api("POST", "/api/friends", &body);
+  });
+}
+
+void FriendsTab() {
+  if (NeedsAccount()) return;
+  const bool stale = Clock::now() - g_friends_at > std::chrono::seconds(15);
+  if ((stale || g_friends.is_null()) && !g_friends_job.Busy()) {
+    g_friends_job.Run([] { return Api("GET", "/api/friends"); });
+    g_friends_at = Clock::now();
+  }
+  if (auto r = g_friends_job.Take()) {
+    if (r->ok()) g_friends = r->body;
+    else if (!SignedOut(*r)) Toast(r->error);
+  }
+  if (auto r = g_friend_action_job.Take()) {
+    if (!r->ok()) {
+      if (!SignedOut(*r)) Toast(r->error);
+    } else if (r->body.value("status", "") == "requested") {
+      Toast("Friend request sent");
+    }
+    g_friends_at = {};  // refresh now
+  }
+
+  Section("ADD A FRIEND");
+  static char name[32] = {};
+  ImGui::SetNextItemWidth(260);
+  const bool enter = ImGui::InputTextWithHint("##friend", "Their RinkSide username", name, sizeof(name),
+                                              ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  if ((ImGui::Button("Send request") || enter) && name[0]) {
+    FriendAction("POST", name);
+    name[0] = 0;
+  }
+
+  const json incoming = g_friends.is_object() ? g_friends.value("incoming", json::array()) : json::array();
+  if (!incoming.empty()) {
+    Section("FRIEND REQUESTS");
+    for (const auto& n : incoming) {
+      const std::string who = n.get<std::string>();
+      ImGui::PushID(who.c_str());
+      ImGui::Text("%-16s", who.c_str());
+      ImGui::SameLine(200);
+      if (ImGui::SmallButton("Accept")) FriendAction("POST", who);
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Decline")) FriendAction("DELETE", who);
+      ImGui::PopID();
+    }
+  }
+
+  Section("FRIENDS");
+  const json friends = g_friends.is_object() ? g_friends.value("friends", json::array()) : json::array();
+  if (friends.empty()) ImGui::TextDisabled("No friends yet. Add one above with their username.");
+  for (const auto& f : friends) {
+    const std::string who = f.value("username", "");
+    ImGui::PushID(who.c_str());
+    ImGui::Text("%-16s", who.c_str());
+    ImGui::SameLine(200);
+    if (f.value("online", false)) ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.40f, 1), "in the game");
+    else ImGui::TextDisabled("offline");
+    ImGui::SameLine(340);
+    if (ImGui::SmallButton("Remove")) FriendAction("DELETE", who);
+    ImGui::PopID();
+  }
+
+  const json outgoing = g_friends.is_object() ? g_friends.value("outgoing", json::array()) : json::array();
+  if (!outgoing.empty()) {
+    Section("SENT REQUESTS");
+    for (const auto& n : outgoing) {
+      const std::string who = n.get<std::string>();
+      ImGui::PushID(who.c_str());
+      ImGui::Text("%-16s", who.c_str());
+      ImGui::SameLine(200);
+      ImGui::TextDisabled("waiting");
+      ImGui::SameLine(340);
+      if (ImGui::SmallButton("Cancel")) FriendAction("DELETE", who);
+      ImGui::PopID();
+    }
+  }
+
+  Section("PLAYING A FRIEND");
+  ImGui::TextWrapped(
+      "Both of you: Play online, then Online Versus. The host picks Play a Friend and, on the "
+      "team screen, presses the right stick to invite. The friend gets a box in their game: "
+      "press A to join.");
+  ImGui::Spacing();
+  if (ImGui::Button("Refresh")) g_friends_at = {};
+}
+
 void SettingsTab() {
   Section("SETTINGS");
   static char server[256] = {};
@@ -853,11 +954,20 @@ int main(int argc, char** argv) {
     if (g_cfg.token.empty() && !g_cfg.offline) {
       AccountScreen();
     } else if (ImGui::BeginTabBar("tabs")) {
-      if (ImGui::BeginTabItem("Play")) { PlayTab(); ImGui::EndTabItem(); }
-      if (ImGui::BeginTabItem("Online")) { OnlineTab(); ImGui::EndTabItem(); }
-      if (ImGui::BeginTabItem("Install")) { InstallTab(); ImGui::EndTabItem(); }
-      if (ImGui::BeginTabItem("Stats")) { StatsTab(); ImGui::EndTabItem(); }
-      if (ImGui::BeginTabItem("Settings")) { SettingsTab(); ImGui::EndTabItem(); }
+      // NHLLAUNCHER_TAB=<name>: open on that tab (with NHLLAUNCHER_SHOT, UI review).
+      static const char* start_tab = std::getenv("NHLLAUNCHER_TAB");
+      static int tab_frames = 0;
+      const bool pick = start_tab && ++tab_frames < 3;
+      auto tab = [pick](const char* name) {
+        return ImGui::BeginTabItem(name, nullptr,
+                                   pick && std::strcmp(name, start_tab) == 0 ? ImGuiTabItemFlags_SetSelected : 0);
+      };
+      if (tab("Play")) { PlayTab(); ImGui::EndTabItem(); }
+      if (tab("Online")) { OnlineTab(); ImGui::EndTabItem(); }
+      if (tab("Install")) { InstallTab(); ImGui::EndTabItem(); }
+      if (tab("Friends")) { FriendsTab(); ImGui::EndTabItem(); }
+      if (tab("Stats")) { StatsTab(); ImGui::EndTabItem(); }
+      if (tab("Settings")) { SettingsTab(); ImGui::EndTabItem(); }
       ImGui::EndTabBar();
     }
     ImGui::End();
