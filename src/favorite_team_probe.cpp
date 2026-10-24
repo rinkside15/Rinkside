@@ -1,5 +1,6 @@
-// Read-only diagnostics for the favourite-team TV tile. See
+// Native bridge and opt-in diagnostics for the favourite-team TV tile. See
 // docs/favorite-team-tile.md.
+#include "favorite_schedule.h"
 #include "generated/default/nhllegacy_init.h"
 #include <atomic>
 #include <cstdlib>
@@ -16,6 +17,7 @@ bool Trace() {
   return enabled;
 }
 thread_local unsigned provider_depth = 0;
+thread_local int provider_favorite = -1;
 std::atomic<unsigned> events{0};
 bool Record() {
   return Trace() && events.fetch_add(1, std::memory_order_relaxed) < 256;
@@ -39,23 +41,53 @@ std::string Text(uint8_t *base, uint32_t address, size_t limit) {
 
 // ION_GameSetup registration -> sub_832EFDD0 -> provider vtable +0x28.
 REX_HOOK_RAW(sub_82ACF1A8) {
-  if (!Trace()) {
-    __imp__sub_82ACF1A8(ctx, base);
-    return;
-  }
+  const uint32_t output = ctx.r4.u32;
+  provider_favorite = -1;
   if (Record())
     REXLOG_INFO("[favorite-tile] provider enter lr={:08X} output={:08X}",
                 uint32_t(ctx.lr), ctx.r4.u32);
   ++provider_depth;
   __imp__sub_82ACF1A8(ctx, base);
   --provider_depth;
+  const auto game = nhl::schedule::Current(provider_favorite);
+  if (!game || game->home < 0 || game->away < 0)
+    return;
+  // Side calls stay on the guest thread and use a separate register context.
+  // Reserve an aligned frame; the temporary date is above the callee's stack.
+  // sub_826EAEE0/8247F328 copy it into a refcounted AptValueString.
+  rex::CallFrame call(ctx);
+  call.ctx.r1.u32 -= 256;
+  const uint32_t text = call.ctx.r1.u32 + 128;
+  for (size_t i = 0; i < game->date.size(); ++i)
+    REX_STORE_U8(text + uint32_t(i), uint8_t(game->date[i]));
+  auto integer = [&](uint32_t key, int value) {
+    call.ctx.r3.u32 = output;
+    call.ctx.r4.u32 = key;
+    call.ctx.r5.s32 = value;
+    __imp__sub_826EB0E8(call.ctx, base);
+  };
+  integer(0x8234BA38, 0); // TYPE: regular season matchup
+  integer(0x8203C05C, game->home);
+  integer(0x8203CD54, game->away);
+  call.ctx.r3.u32 = output;
+  call.ctx.r4.u32 = 0x8203C6A8; // DATE
+  call.ctx.r5.u32 = text;
+  __imp__sub_826EB1D8(call.ctx, base);
+  REXLOG_INFO(
+      "[favorite-schedule] applied favorite={} home={} away={} date='{}'",
+      game->favorite, game->home, game->away, game->date.data());
 }
 // Native profile's byte-valued setting getter. Slot 28 is proven by the
 // provider's caller and by observing Anaheim=0 and Toronto=27 in separate
 // menus.
 REX_HOOK_RAW(sub_829F9E18) {
-  const bool favorite = Trace() && ctx.r4.u32 == 28;
+  const bool favorite = ctx.r4.u32 == 28;
   __imp__sub_829F9E18(ctx, base);
+  if (favorite) {
+    nhl::schedule::Request(ctx.r3.s32);
+    if (provider_depth)
+      provider_favorite = ctx.r3.s32;
+  }
   if (favorite && Record())
     REXLOG_INFO("[favorite-tile] profile favourite={}", ctx.r3.s32);
 }

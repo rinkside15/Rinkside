@@ -1,92 +1,78 @@
-# In-game favourite-team TV tile: investigation and diagnostics
+# In-game favourite-team NHL schedule
 
-Status: Phase 1. This change adds read-only, opt-in diagnostics. It does not replace the tile's data, contact the NHL API from the game, or add launcher UI. Do not treat the addresses below as a portable write-hook contract for another executable.
+The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `src/`, not launcher UI. This first implementation has the refresh and missing-art limitations below; it is not a complete modern-team frontend replacement.
 
-## Confirmed path (vanilla supported default.xex)
+## Proven native path
 
-The actual tile is the `mcTeamMatchupContent` component in `fe/ion/game/components/nhlbackgroundmovieplayer.big`, used by `fe/ion/game/background/nhlmainmenubackground.big`. Its ION/APT constant pool names `ION_GameSetup.GetFavouriteTeamScheduleInfo`, `_ShowHomeVsAwayMatchup`, `HOME_TEAM_ID`, `AWAY_TEAM_ID`, `mcDate`, `mcDateText` and `mcDateReflection`. This is separate from `NHLMatchupPanel`, the generic matchup popup, and from Blaze's dynamic ticker.
+The tile is `mcTeamMatchupContent` in `fe/ion/game/components/nhlbackgroundmovieplayer.big`, used by `fe/ion/game/background/nhlmainmenubackground.big`. It contains `mcDateText`, `mcDateReflection`, `imgHomeTeam` and `imgAwayTeam`. It is separate from `NHLMatchupPanel` and Blaze's ticker.
 
-Native registration `sub_833019C8` binds the method-name string at guest `0x82198CB0` to callback `sub_832EFDD0`. That callback resets a result adapter, then calls the schedule-provider interface's vtable slot `+0x28`. Read-only inspection of the running vanilla image resolved the provider to `sub_82ACF1A8`.
+For the supported vanilla `default.xex`, registration `sub_833019C8` binds `ION_GameSetup.GetFavouriteTeamScheduleInfo` to callback `sub_832EFDD0`. The callback resets a result adapter and invokes provider vtable slot `+0x28`, verified live as `sub_82ACF1A8`.
 
-`sub_82ACF1A8` reads the profile's byte-valued setting 28 through vtable slot `+0x18`. The resolved getter `sub_829F9E18` returns the signed byte at `profile + 1972 + setting`. Observed favourite IDs: Anaheim 0, Toronto 27. The profile instance is dynamic; do not hardcode the observed heap pointer.
+The provider reads profile setting 28 through `sub_829F9E18`. This is a signed byte at the dynamic profile object's `1972 + setting` offset. The bridge observes that getter rather than hardcoding a heap address. Anaheim=0 and Toronto=27 were confirmed with separate menu selections. The complete 30-slot abbreviation table is in `src/favorite_schedule.h`; Winnipeg retains Atlanta's slot 1 and legacy Arizona slot 22 requests Utah (`UTA`). Only Anaheim/Toronto were visually verified end-to-end; the remaining mappings need broader team coverage.
 
-The provider calls `sub_82BAC198(team_id, output_record)` to find a legacy schedule entry. `sub_82BA9B78` copies a 44-byte record. The provider consumes record offsets `+8` as a zero-based month, `+12` as a zero-based day, `+16` as the home team and `+20` as the away team. Other fields remain unidentified. The database metadata contains `nhlschedule` and `nhlscheduledebug` tables, but the exact table/query used by this function has not yet been conclusively matched to those metadata names.
+The original provider calls `sub_82BAC198` for a 44-byte legacy schedule record. Offsets +8/+12 are zero-based month/day, +16/+20 home/away IDs; the unused tail contains allocator poison and is not interpreted. The provider explicitly constructs a 2015/2016 date. Baseline Anaheim was away at Minnesota and Toronto away at Montreal, both 24/10/2015.
 
-The provider **explicitly chooses 2015 or 2016** when constructing a date at `sub_82E27EC0`, then formats it with `sub_829FE3C0`. It writes named fields through its result adapter: integer setter `sub_826EB0E8` for `TYPE`, `HOME_TEAM_ID`, `AWAY_TEAM_ID`, and string setter `sub_826EB1D8` for `DATE`. Key-name handles are looked up dynamically by the original routine. The string setter builds a guest-owned string through `sub_826EAEE0` / `sub_8247F328`; it is not a fixed host-owned char array.
+The new bridge first runs the original provider, preserving its fallback. When a matching, future, representable host snapshot exists, it replaces `TYPE`, `HOME_TEAM_ID`, `AWAY_TEAM_ID` and `DATE` through the existing native setters `sub_826EB0E8` / `sub_826EB1D8`. Calls occur on the original guest thread in an isolated `rex::CallFrame`. The bounded ASCII date is placed in a reserved guest stack frame, never represented by a host pointer. `sub_826EAEE0` / `sub_8247F328` copy the NUL-terminated text into an owned, refcounted AptValueString before returning. Native byte-order helpers write the temporary bytes.
 
-Baseline live observations on 2026-10-24: Anaheim versus Minnesota, 24/10/2015; after selecting Toronto, Toronto versus Montreal, 24/10/2015. A separate read of the profile getter's derived byte location changed from 0 to 27. No guest memory was modified during this investigation.
+These addresses are specific to the supported XEX, not a portable contract for other game revisions.
 
-## Run the diagnostic build (PowerShell)
+## Host API and cache
 
-Build the normal Windows target, using the repository's BOOTSTRAP.md prerequisites and scripts. The new source is part of the game target. Do not rebuild the external launcher to test this feature.
+`favorite_schedule.cpp` starts one worker during `OnPreSetup`, using the resolved game user-data directory. The profile getter only signals a selected team; the tile only reads a ready immutable snapshot. Network requests, JSON parsing, disk access and snapshot allocation stay on the worker. Separate per-team snapshots prevent one favourite's response from displacing another's.
 
-From the repository root, substitute your own absolute game path:
+The worker requests `https://api-web.nhle.com/v1/club-schedule-season/{TEAM}/now`. NHL currently returns an HTTP 307 to a season-specific URL; at most two redirects are followed, restricted to the exact HTTPS NHL API host. Normal TLS validation remains enabled. Request stages have 3-second timeouts, response reading has a deadline, and responses are bounded to 2 MiB. Requests are throttled to once per 15 minutes per selected club.
+
+The season is discovered dynamically. If the returned season has no future scheduled game, the next season is calculated from its validated `currentSeason` field and requested. No fixed season is compiled in. Entries must have a valid UTC timestamp, `FUT`/`PRE` state, `OK` schedule state, and include the selected club. The earliest future entry wins regardless of response order or week. Unknown opponents are not silently skipped in favor of a later match.
+
+Successful schedule JSON is atomically replaced at `<user_data_root>/nhl-schedule/{TEAM}.json`. Existing caches are loaded on the worker at startup, validated again, and used offline while they contain a future game. API failure retains a valid cache; otherwise the original provider remains the fallback. `NHL_SCHEDULE_OFFLINE=1` disables HTTP for reproducible offline tests without changing Windows networking.
+
+The display is `DD/MM HH:MM`, using the Windows PC's local time zone, including its daylight-saving rules. On the tested Toronto-time-zone PC, 23:00Z was displayed as 19:00 and 17:00Z as 13:00. The native tile's away/home layout is retained; the tested away favourite appeared on the left.
+
+## Known limitations / remaining work
+
+* The provider runs on frontend refreshes/favourite changes, not continuously while the menu sits idle. A first uncached result that arrives after the script has read its fields requires another favourite refresh (switch away and back), or a subsequent launch with the warmed disk cache. Returning from an ordinary submenu does not reliably reconstruct the tile. No worker calls into the guest VM. A verified guest-thread APT invalidation bridge is still needed for automatic completion repaint.
+* Seattle and Vegas have no legacy team IDs/art. Their next games retain the original fallback rather than passing invalid IDs or showing a different opponent. A safe neutral/custom logo and text binding remains to be implemented. Utah API lookup uses the Arizona slot, but its visible art is still the legacy Arizona art. This is not modern Utah branding support.
+* Broader mapping coverage, preseason/playoff-specific presentation, and an explicit visible time-zone label remain follow-up work.
+
+## Verification on 2026-10-24
+
+The Windows Vulkan target builds successfully. The in-game menus remained responsive. The user navigated the controller menus; screenshots and native logs verified:
+
+| Favourite | Home | Away | Visible date/time (PC local) |
+| --- | --- | --- | --- |
+| Toronto (27) | Edmonton (11) | Toronto (27) | 24/10 19:00 |
+| Anaheim (0) | Philadelphia (21) | Anaheim (0) | 24/10 13:00 |
+
+Switching Toronto to Anaheim updated the logos and date. Both text and reflected text fit the original tile. Live responses and separate offline-cache processes returned these same games. The offline fallback mechanism was tested independently of the game process; a full offline UI restart remains useful additional coverage.
+
+Standalone tests compile the unchanged production schedule source with only logging stubbed:
 
 ```powershell
-$gameRoot = "C:\path\to\extracted\game"
-$session = Join-Path $PWD "out\favorite-tile-diagnostic"
+.\tools\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
+```
+
+These cover invalid dates/times, finished/postponed entries, out-of-order games, wrong-club entries, unknown opponents, live requests for both clubs, and offline disk-cache reuse. They use a temporary cache, not the player's profile. `tools/test_frontend_asset_probe.py` retains seven passing synthetic BIG/RefPack tests. No game-derived assets or captured memory are committed.
+
+## Diagnostics and further testing
+
+Build normally following `BOOTSTRAP.md`. For an isolated test (replace the game path):
+
+```powershell
+$gameRoot = 'C:\path\to\extracted\game'
+$session = Join-Path $PWD 'out\favorite-tile-test'
 New-Item -ItemType Directory -Force -Path $session | Out-Null
-$env:NHL_VK_BACKEND = "1"
-$env:NHL_FAVORITE_TILE_TRACE = "1"
-$env:NHL_LOG_ASSET_OPENS = "1"
-& ".\out\build\win-amd64-vk-ffx\nhllegacy.exe" `
-  --game_data_root "$gameRoot" `
-  --user_data_root "$session\user" `
-  --cache_root "$session\cache" `
-  --log_file "$session\game.log" `
+$env:NHL_FAVORITE_TILE_TRACE = '1'
+& '.\out\build\win-amd64-vk-ffx\nhllegacy.exe' `
+  --game_data_root "$gameRoot" --user_data_root "$session\user" `
+  --cache_root "$session\cache" --log_file "$session\game.log" `
   --log_flush_interval 1
+Select-String "$session\game.log" -Pattern 'favorite-tile|favorite-schedule'
 ```
 
-This uses a separate diagnostic profile/cache. Reach the main menu, record the selected favourite team and visible tile, wait 20 seconds without navigating, then change favourite team through Customize -> Favorite Team and return. Test Anaheim and Toronto. Record the tile after entering/leaving a submenu as well, to establish the normal refresh triggers.
-
-After exiting, collect the relevant lines:
+`[favorite-schedule] ready` means the host result is available; `applied` means the native provider supplied it to the tile. The optional original-data probe is capped at 256 events. To test offline, restart the same test profile with `$env:NHL_SCHEDULE_OFFLINE = '1'`, then remove that environment variable afterward. To reproduce the read-only asset-symbol evidence:
 
 ```powershell
-Select-String -Path "$session\game.log" -Pattern "\[favorite-tile\]"
-Remove-Item Env:NHL_FAVORITE_TILE_TRACE -ErrorAction SilentlyContinue
-Remove-Item Env:NHL_LOG_ASSET_OPENS -ErrorAction SilentlyContinue
+py .\tools\frontend_asset_probe.py "$gameRoot\_compiled" --output "$session\frontend-symbols.json"
 ```
 
-Log lines include the favourite ID, provider entry/return-address context, legacy record words, and original named integer/date-string setter values. At most 256 diagnostic events are logged per process. All hooks call the original functions unchanged; no network work or file parsing is performed by these hooks. Diagnostic logging is off by default. Existing asset logging is separate and can generate a large log.
-
-## Reproduce the asset-symbol evidence
-
-No external Python dependencies are required:
-
-```powershell
-py .\tools\frontend_asset_probe.py "$gameRoot\_compiled" `
-  --output "$session\frontend-symbols.json"
-py -m unittest discover -s tools -p test_frontend_asset_probe.py
-```
-
-The probe reads BIGF entries, validates/decompresses the inspected 0x10FB RefPack variant, and writes a small symbol/offset report for the three candidate frontend assets. It never writes modified or decompressed game binaries. Tests use synthetic fixtures and contain no game assets.
-
-## Gate before a live-data bridge
-
-The script/native call chain is identified; a safe complete replacement is not yet verified. The remaining proof is:
-
-1. Completed in the live diagnostic run below: native values for two favourite teams, month/day interpretation, and home/away orientation.
-2. Establish whether the tile rereads its adapter while stationary or only during a scripted refresh. A worker completing an HTTP request must not invoke the guest VM from the worker thread or leave the tile stuck on the initial fallback.
-3. Establish how to display modern opponents absent from the 30-team assets, particularly Seattle and Vegas, without supplying invalid team IDs or misleading logos. Legacy Arizona-to-Utah and the complete legacy team-ID mapping must be verified, not inferred from alphabetic order.
-4. Verify a bounded date/time string fits both the visible and reflected text fields and respects their encoding/ownership. Reuse the guest string API; never store a host pointer in guest memory.
-
-Only then add a host-side asynchronous schedule/cache service and apply results at the proven guest-thread refresh point. The NHL endpoint `https://api-web.nhle.com/v1/club-schedule-season/TOR/now` was successfully inspected: it supplies `currentSeason`, `clubTimezone`, game `startTimeUTC`, home/away abbreviations and game state. A future implementation should discover the season from that response, validate/filter/sort future games, handle a season with no remaining games, and persist successful results under the game user-data directory. Cached valid results precede the original legacy fallback. No season number should be compiled into the service.
-
-## Repository baseline
-
-Branch `feature/ui`, baseline `42eed2974367a1f8ffeee8bcaf99a3acda4c5c95` (launcher schedule revert). Command-line fetch requested authentication and failed; the authenticated GitHub connector confirmed the remote target branch still points to this exact baseline. Existing unrelated working-tree modifications were preserved.
-
-## Compiled-hook verification (2026-10-24)
-
-The Windows game was rebuilt successfully with the probes and launched using a separate test profile/cache. Its normal language/title screens and menus remained usable. Seven synthetic asset-parser tests pass, and the final parser succeeds on all three real candidate assets.
-
-| Selection | Favourite ID | HOME_TEAM_ID | AWAY_TEAM_ID | DATE |
-| --- | --- | --- | --- | --- |
-| Toronto | 27 | 15 (Montreal) | 27 (Toronto) | 24/10/2015 |
-| Anaheim | 0 | 14 (Minnesota) | 0 (Anaheim) | 24/10/2015 |
-
-Both traces report `TYPE=0`. Toronto's legacy record prefix was `82046474,107,9,23,15,27`; Anaheim's was `82046474,105,9,23,14,0`. Month 9/day 23 produce October 24, confirming zero-based fields. The unused remainder of the 44-byte record contains allocator poison and must not be interpreted as additional initialized fields.
-
-Toronto's provider ran twice at 09:41:06 local time. No further provider calls occurred during the subsequent idle-menu interval; unrelated favourite getter calls did occur. Changing the selection caused more provider calls, including intermediate favourite ID 1 and then Anaheim at 09:42:44. The trace did not hit its 256-event cap.
-
-This proves the normal data-provider entry and values, but **not an asynchronous-completion repaint mechanism**. Do not call the guest VM from the network worker or treat the provider's address alone as proof of a safe refresh callback. The live NHL API/cache service is intentionally not implemented in this diagnostic checkpoint. The remaining diagnostic work is to trace the APT movie's content refresh/invalidation path and its text-field layout/ownership, and verify modern-opponent handling and the complete legacy-ID map before writing a bridge.
+Branch: `feature/ui`, based on launcher-revert commit `42eed2974367a1f8ffeee8bcaf99a3acda4c5c95`. Command-line fetch required unavailable authentication; the authenticated connector previously confirmed the remote branch at that baseline. Unrelated existing work, including launcher changes, was preserved and excluded from the feature commit.

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "favorite_schedule.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -160,6 +161,7 @@ class NhllegacyApp : public rex::ReXApp {
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+    nhl::schedule::Initialize(user_data_root());
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
