@@ -1,5 +1,5 @@
-NHL Legacy Online
-=================
+RinkSide
+========
 
 A native PC port of NHL Legacy (Xbox 360) with online play, accounts and
 leaderboards. This download contains NO game files: you need your own legally
@@ -13,9 +13,9 @@ Requirements
 
 Getting started
 ---------------
-1. Extract this zip anywhere (e.g. C:\Games\NHL-Legacy-Online) and keep the
+1. Extract this zip anywhere (e.g. C:\Games\RinkSide) and keep the
    files together.
-2. Run "NHL Legacy Online.exe". If Windows SmartScreen warns about an
+2. Run RinkSide.exe. If Windows SmartScreen warns about an
    unrecognized app: More info -> Run anyway.
 3. Create an account: a username (3-15 letters/numbers, it's your gamertag
    online) and a password. The server address is already filled in.

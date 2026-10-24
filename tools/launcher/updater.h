@@ -87,11 +87,23 @@ inline bool WriteFileBytes(const std::filesystem::path& p, const std::string& da
   return bool(out);
 }
 
-// Removes what a previous self-update left behind (the old launcher).
+// The launcher's name before it became RinkSide.exe. Updates still carry it so
+// those launchers update themselves; it then hands over to RinkSide.exe.
+inline const wchar_t* kLegacyLauncher = L"NHL Legacy Online.exe";
+
+inline std::filesystem::path SelfPath() {
+  wchar_t buf[MAX_PATH];
+  GetModuleFileNameW(nullptr, buf, MAX_PATH);
+  return buf;
+}
+
+// Removes what a previous self-update left behind (the old launcher, and the
+// launcher under its old name).
 inline void CleanOldFiles(const std::filesystem::path& dir) {
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(dir, ec))
     if (e.path().extension() == L".old") std::filesystem::remove(e.path(), ec);
+  if (SelfPath().filename() != kLegacyLauncher) std::filesystem::remove(dir / kLegacyLauncher, ec);
 }
 
 // Brings the launcher folder (`app_dir`) and the game install (`install`, may be
@@ -109,9 +121,7 @@ inline UpdateResult RunUpdate(const std::string& server, const std::filesystem::
   r.version = m.body.value("version", "");
   const json files = m.body.value("files", json::array());
   HashCache hashes(cache_file);
-  wchar_t self_buf[MAX_PATH];
-  GetModuleFileNameW(nullptr, self_buf, MAX_PATH);
-  const std::filesystem::path self = self_buf;
+  const std::filesystem::path self = SelfPath();
 
   // 1. Download what differs, next to its target as <name>.new, checked.
   std::vector<std::pair<std::filesystem::path, std::filesystem::path>> staged;  // .new -> target
@@ -120,6 +130,7 @@ inline UpdateResult RunUpdate(const std::string& server, const std::filesystem::
     const std::string rel = f.value("path", ""), sha = f.value("sha256", "");
     if (progress) *progress = float(done++) / float(std::max<size_t>(files.size(), 1));
     if (rel.empty() || rel.find("..") != std::string::npos) continue;
+    if (Widen(rel) == kLegacyLauncher && self.filename() != kLegacyLauncher) continue;
     const std::filesystem::path target = app_dir / Widen(rel);
     if (hashes.Sha(target) == sha) continue;
     HttpResult d = Request("GET", server, "/updates/" + UrlPath(r.version + "/" + rel));

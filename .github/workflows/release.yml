@@ -1,0 +1,55 @@
+# Release: builds the game and launcher on the self-hosted release machine (the
+# runner labelled nhl-release, set up with tools/deploy/setup_runner.ps1),
+# publishes the update every launcher installs on its next start, puts the install
+# zip on the server, and attaches it to a GitHub release.
+#
+# Start it by pushing a version tag (git tag v0.8.6 && git push origin v0.8.6),
+# or from Actions > Release > Run workflow with a version.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (e.g. 0.8.6)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, windows, nhl-release]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false  # keep the build directories: later builds are incremental
+      - name: Version
+        id: v
+        shell: powershell
+        run: |
+          $v = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${{ github.ref_name }}".TrimStart("v") }
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$v`n")  # UTF-8, no BOM
+      - name: Build, package and publish
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version ${{ steps.v.outputs.version }}
+      - name: GitHub release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $zip = "out\release\RinkSide-$v.zip"
+          cmd /c "gh release view v$v >nul 2>&1"
+          if ($LASTEXITCODE) {
+            gh release create "v$v" $zip --target "${{ github.sha }}" --title "RinkSide $v" --notes "Launchers update to $v automatically on their next start. New players: download the zip."
+          } else {
+            gh release upload "v$v" $zip --clobber
+          }

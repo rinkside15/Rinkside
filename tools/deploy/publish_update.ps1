@@ -5,18 +5,21 @@
 # launchers download only what changed (tools/launcher/updater.h).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
-#     -Stage  <dir>        the unpacked release (default out\release\NHL-Legacy-Online-<Version>)
+#     -Stage  <dir>        the unpacked release (default out\release\RinkSide-<Version>)
 #     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
 #     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
+#     -Zip    <file>       also the install zip for new players, served at
+#                          https://<server>/updates/download/RinkSide.zip
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Stage = "",
+    [string]$Zip = "",
     [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
     [string]$Key = "$HOME\.ssh\nhl_oracle"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Stage) { $Stage = Join-Path $repo "out\release\NHL-Legacy-Online-$Version" }
+if (-not $Stage) { $Stage = Join-Path $repo "out\release\RinkSide-$Version" }
 if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
 
 $out = Join-Path $repo "out\updates"
@@ -56,7 +59,15 @@ if ($LASTEXITCODE) { throw "upload failed" }
 ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("cd /opt/nhl/updates && rm -rf $Version.new && mkdir $Version.new && " +
     "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | head -n -2 | xargs -r rm -rf")
+    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | grep -v '/download/' | head -n -2 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
+if ($Zip) {
+    scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Zip "${Ssh}:download.zip"
+    if ($LASTEXITCODE) { throw "zip upload failed" }
+    ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p /opt/nhl/updates/download && " +
+        "mv ~/download.zip /opt/nhl/updates/download/RinkSide.zip.new && " +
+        "mv /opt/nhl/updates/download/RinkSide.zip.new /opt/nhl/updates/download/RinkSide.zip")
+    if ($LASTEXITCODE) { throw "installing the zip on the server failed" }
+}
 Write-Host "Published $Version ($($files.Count) files). Launchers update on their next start."

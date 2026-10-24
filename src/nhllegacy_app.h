@@ -482,6 +482,8 @@ class NhllegacyApp : public rex::ReXApp {
   // LZX-compressed — so overlaying loose files is how we avoid repacking them.)
   void OnPostSetup() override {
     namespace fs = rex::filesystem;
+    // The SDK titles the window after the app ("nhllegacy <build>").
+    if (window()) window()->SetTitle("RinkSide");
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);

@@ -1,4 +1,4 @@
-// NHL Legacy Online launcher: account, install from your own ISO, play offline,
+// RinkSide launcher (NHL Legacy online): account, install from your own ISO, play offline,
 // play online (the game's own EA online mode against the community server, see
 // src/online), stats.
 //
@@ -232,10 +232,8 @@ bool FinishUpdate() {
   g_update_note = changed ? "Updated to " + r->body.value("version", "") : "Up to date";
   if (changed) Toast(g_update_note);
   if (!r->body.value("restart", false)) return false;
-  wchar_t self[MAX_PATH];
-  GetModuleFileNameW(nullptr, self, MAX_PATH);
   std::string err;
-  if (HANDLE h = Launch(self, L"", {}, &err)) CloseHandle(h);
+  if (HANDLE h = Launch(SelfPath(), L"", {}, &err)) CloseHandle(h);
   return true;  // quit: the new launcher is starting
 }
 
@@ -716,7 +714,7 @@ void SettingsTab() {
     }
   }
   Section("VERSION");
-  ImGui::Text("NHL Legacy Online %s", ReleaseVersion().c_str());
+  ImGui::Text("RinkSide %s", ReleaseVersion().c_str());
   if (PackagedRelease()) {
     ImGui::SameLine();
     ImGui::BeginDisabled(g_update_job.Busy() || Running(g_proc));
@@ -774,6 +772,15 @@ int main(int argc, char** argv) {
     if (!err.empty()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Roster pack", err.c_str(), nullptr);
     return err.empty() ? 0 : 1;
   }
+  // The launcher under its old name, updated: RinkSide.exe (which the same update
+  // brought) takes over and removes this one.
+  if (SelfPath().filename() == kLegacyLauncher && fs::exists(g_exe_dir / L"RinkSide.exe")) {
+    std::string err;
+    if (HANDLE h = Launch(g_exe_dir / L"RinkSide.exe", L"", {}, &err)) {
+      CloseHandle(h);
+      return 0;
+    }
+  }
   // First run: the release zip's server.txt names the community server.
   if (!fs::exists(Config::Dir() / L"launcher.json")) {
     std::ifstream in(g_exe_dir / L"server.txt");
@@ -793,7 +800,7 @@ int main(int argc, char** argv) {
   StartUpdate();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
-  SDL_Window* win = SDL_CreateWindow("NHL Legacy Online", 900, 640, SDL_WINDOW_RESIZABLE);
+  SDL_Window* win = SDL_CreateWindow("RinkSide", 900, 640, SDL_WINDOW_RESIZABLE);
   g_win = win;
   SDL_Renderer* ren = SDL_CreateRenderer(win, nullptr);
   SDL_SetRenderVSync(ren, 1);
@@ -826,9 +833,9 @@ int main(int argc, char** argv) {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PushFont(nullptr, 28.0f);
-    ImGui::TextUnformatted("NHL Legacy");
-    ImGui::SameLine();
-    ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Online");
+    ImGui::TextUnformatted("Rink");
+    ImGui::SameLine(0, 0);
+    ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Side");
     ImGui::PopFont();
     if (!g_cfg.token.empty()) {
       ImGui::SameLine(ImGui::GetWindowWidth() - 200);

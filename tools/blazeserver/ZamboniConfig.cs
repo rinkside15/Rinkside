@@ -42,6 +42,6 @@ public class ZamboniConfig
     public string MatchServerKey { get; set; } = "";
 
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
-    public string NewsTitle { get; set; } = "NHL Legacy Online";
+    public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
 }

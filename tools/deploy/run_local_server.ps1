@@ -38,7 +38,7 @@ ZamboniTopology: PeerHosted
 StartLocalGameServerProvider: false
 MatchServerUrl: http://127.0.0.1:8470
 MatchServerKey: $([IO.File]::ReadAllText($keyFile))
-NewsTitle: NHL Legacy Online
+NewsTitle: RinkSide
 NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
 "@ | Set-Content -Encoding ascii $config
 }

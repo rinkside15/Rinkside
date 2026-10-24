@@ -80,7 +80,7 @@ set(NHLLEGACY_SOURCES
 )
 
 if(WIN32)
-    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES})
+    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} res/rinkside.rc)
 else()
     add_executable(nhllegacy ${NHLLEGACY_SOURCES})
 endif()
@@ -134,7 +134,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
         if(NOT REXGLUE_SDK_SRC_DIR)
             set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
         endif()
-        add_executable(nhllauncher WIN32 tools/launcher/main.cpp
+        add_executable(nhllauncher WIN32 tools/launcher/main.cpp res/rinkside.rc
             ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
             ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
             ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
@@ -144,7 +144,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
             ${CMAKE_SOURCE_DIR})
         target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
             ws2_32 shell32 ole32 bcrypt)
-        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "NHL Legacy Online")
+        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "RinkSide")
         add_custom_command(TARGET nhllauncher POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
                     "$<TARGET_FILE_DIR:nhllauncher>")
