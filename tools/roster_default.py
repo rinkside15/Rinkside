@@ -66,7 +66,7 @@ def build_roster(pp, db, photos=False):
             print("problem:", p)
         raise SystemExit("the updated roster failed Puck Peak's checks; nothing written")
     from legacy_roster.art import portraits
-    return result.data, portraits.names(result.builder), getattr(result, "art", None)
+    return result.data, portraits.names(result.builder), getattr(result, "art", None), result.builder
 
 
 def build_in_place(text, original):
@@ -188,7 +188,8 @@ def main():
     ap.add_argument("--roster", help="use this roster save (SYS-DATA or Xbox) instead of making one")
     ap.add_argument("--remove", action="store_true", help="go back to the game's own roster")
     ap.add_argument("--photos", action="store_true",
-                    help="also the menu photos and logos (Puck Peak's pictures, tools/art_x360.py)")
+                    help="also the menu photos and logos and Utah's, Seattle's and Vegas's jerseys and ice "
+                         "(Puck Peak's pictures, tools/art_x360.py, tools/looks_x360.py)")
     args = ap.parse_args()
 
     game = pathlib.Path(args.game)
@@ -204,11 +205,11 @@ def main():
         ap.error("--puckpeak is needed (its table code reads and writes the database)")
     pp = load_puckpeak(args.puckpeak)
     db = original.read_bytes()
-    names = art = None
+    names = art = builder = None
     if args.roster:
         roster = pathlib.Path(args.roster).read_bytes()
     else:
-        roster, names, art = build_roster(pp, db, args.photos)
+        roster, names, art, builder = build_roster(pp, db, args.photos)
     out = merge(pp[3], db, roster)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
@@ -217,7 +218,9 @@ def main():
         write_names(game, names)
     if art:
         import art_x360
+        import looks_x360
         art_x360.write(game, art)
+        looks_x360.write(game, roster, builder)
     # The menu patches travel in the same pack.
     import ui_patch
     raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()

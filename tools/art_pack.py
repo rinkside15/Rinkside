@@ -1,4 +1,5 @@
-"""The menu pictures in <game>/_mods/fe/ion/artassets (tools/art_x360.py) as
+"""The menu pictures in <game>/_mods/fe/ion/artassets (tools/art_x360.py) and the 3D
+textures in <game>/_mods/rendering (tools/looks_x360.py) as
 picture packs: ~60 chunks, each a roster-pack-format pack (tools/roster_pack.py)
 of the files of one kind and id range, and an index. Launchers download the
 chunks they don't have yet (tools/launcher/rosterpack.h, SyncArtPacks), so a
@@ -23,10 +24,13 @@ PORTRAITS_PER_CHUNK = 400
 
 
 def chunk_of(rel):
-    """The chunk a picture file belongs to: portraits by id range, logos by kind."""
+    """The chunk a picture file belongs to: portraits by id range, logos and 3D textures
+    (jerseys, ice) by kind."""
     m = re.fullmatch(r"fe/ion/artassets/(playerheads(?:small)?)/[^/]+/p(\d+)\.big", rel)
     if m:
         return f"{m.group(1)}-{int(m.group(2)) // PORTRAITS_PER_CHUNK:03d}"
+    if rel.startswith("rendering/"):
+        return f"3d-{rel.split('/')[1]}"
     return rel.split("/")[3]  # the art kind's folder (teamlogos, teamlogossmall, ...)
 
 

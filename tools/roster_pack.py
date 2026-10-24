@@ -8,7 +8,8 @@ player's _compiled tree with COPY (a range of the original) and DATA (new
 bytes) steps. The SHA-256 of the original and of the result are checked on
 both ends, so every player who applies a pack ends up with identical files,
 and the same roster version online. The launcher applies packs (Install tab).
-The menu pictures (fe/ion/artassets) are left to tools/art_pack.py.
+The menu pictures and 3D textures (fe/ion/artassets, rendering) are left to
+tools/art_pack.py.
 
   python tools/roster_pack.py --game "<...>/NHL Legacy/game" --name "Puck Peak 2026-27" --out rosters.nhlpack
 
@@ -83,9 +84,9 @@ def template_for(game, rel):
     return None
 
 
-# The menu pictures (tools/art_x360.py) travel in their own packs (tools/art_pack.py),
-# so a roster update stays small.
-PICTURES = "fe/ion/artassets/"
+# The menu pictures and 3D textures (tools/art_x360.py, tools/looks_x360.py) travel in
+# their own packs (tools/art_pack.py), so a roster update stays small.
+PICTURES = ("fe/ion/artassets/", "rendering/")
 
 
 def mod_files(game):
