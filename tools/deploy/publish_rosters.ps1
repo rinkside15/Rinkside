@@ -19,7 +19,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $out = Join-Path $repo "out\rosters"
 New-Item -ItemType Directory -Force $out | Out-Null
-$ssh = @("-i", $Key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
+$opts = @("-i", $Key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
 
 python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"
 if ($LASTEXITCODE) { throw "roster pack failed" }
@@ -31,16 +31,16 @@ $tar = Join-Path $out "art.tar"
 Remove-Item $tar -ErrorAction SilentlyContinue
 tar -cf $tar -C $out art
 if ($LASTEXITCODE) { throw "tar failed" }
-scp @ssh $tar "${Ssh}:art.tar"
+scp @opts $tar "${Ssh}:art.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
-ssh @ssh $Ssh ("rm -rf ~/art && tar -xf ~/art.tar -C ~ && rm ~/art.tar && " +
+ssh @opts $Ssh ("rm -rf ~/art && tar -xf ~/art.tar -C ~ && rm ~/art.tar && " +
     "rm -rf /opt/nhl/updates/art.old && (mv /opt/nhl/updates/art /opt/nhl/updates/art.old 2>/dev/null || true) && " +
     "mv ~/art /opt/nhl/updates/art && rm -rf /opt/nhl/updates/art.old")
 if ($LASTEXITCODE) { throw "installing the pictures on the server failed" }
 Remove-Item $tar
 
-scp @ssh "$out\latest.nhlpack" "${Ssh}:latest.nhlpack"
+scp @opts "$out\latest.nhlpack" "${Ssh}:latest.nhlpack"
 if ($LASTEXITCODE) { throw "upload failed" }
-ssh @ssh $Ssh "sudo install -o nhl -g nhl -m 644 ~/latest.nhlpack /opt/nhl/match/latest.nhlpack && rm ~/latest.nhlpack"
+ssh @opts $Ssh "sudo install -o nhl -g nhl -m 644 ~/latest.nhlpack /opt/nhl/match/latest.nhlpack && rm ~/latest.nhlpack"
 if ($LASTEXITCODE) { throw "installing the roster pack on the server failed" }
 Write-Host "Published: launchers pick up the rosters before their next game and the pictures in the background."
