@@ -57,10 +57,14 @@ if (-not (Test-Path $builder)) {
 }
 
 Step "Package $Version"
+# Only the newest release is kept on this PC (each is a few hundred MB).
+Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike "RinkSide-$Version*" } | Remove-Item -Recurse -Force
 & "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 
 Step "Publish the update"
 & "$repo\tools\deploy\publish_update.ps1" -Version $Version -Zip "$repo\out\release\RinkSide-$Version.zip"
+Remove-Item -Recurse -Force "$repo\out\updates" -ErrorAction SilentlyContinue  # the upload's staging copy
 Write-Host "`nRelease $Version is live: launchers update on their next start;"
 Write-Host "new players download $server/updates/download/RinkSide.zip"
