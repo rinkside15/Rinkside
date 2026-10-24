@@ -19,7 +19,7 @@ jobs:
       - name: Match server tests
         run: python -m unittest discover -s tools/matchserver -v
       - name: Python tools compile
-        run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py
+        run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py tools/ui_patch.py tools/xpr2.py tools/art_x360.py tools/art_pack.py
       - name: Deploy script syntax
         run: bash -n tools/deploy/setup.sh
 

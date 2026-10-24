@@ -241,6 +241,31 @@ bool FinishUpdate() {
 // Rosters.
 Job g_roster_job;
 
+// Players' photos and team logos: picture packs, synced in the background (the
+// first download is big; afterwards only changed ones).
+Job g_art_job;
+std::atomic<int> g_art_done{0}, g_art_total{0};
+
+void StartArtSync() {
+  if (g_cfg.install_dir.empty() || !g_cfg.auto_rosters || g_art_job.Busy()) return;
+  const fs::path install = Widen(g_cfg.install_dir);
+  const std::string server = g_cfg.server;
+  g_art_done = g_art_total = 0;
+  g_art_job.Run([install, server] {
+    HttpResult r;
+    r.error = SyncArtPacks(server, install, &g_art_done, &g_art_total);
+    r.status = r.error.empty() ? 200 : 0;
+    return r;
+  });
+}
+
+void FinishArtSync() {
+  if (auto r = g_art_job.Take()) {
+    if (!r->ok()) Toast("Photos and logos not updated: " + r->error);
+    else if (g_art_total) Toast("Player photos and team logos are up to date");
+  }
+}
+
 // A sign-in the server no longer accepts (another server, expired): back to the
 // sign-in screen. Returns true when that happened.
 bool SignedOut(const HttpResult& r) {
@@ -581,6 +606,7 @@ void InstallTab() {
           if (!r.error.empty()) r.status = 0;
           return r;
         });
+        StartArtSync();
       }
     }
   }
@@ -899,6 +925,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 10; ++i, Sleep(1000)) CleanOldFiles(g_exe_dir);
   }).detach();
   StartUpdate();
+  StartArtSync();
 
   if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
   SDL_Window* win = SDL_CreateWindow("RinkSide", 900, 640, SDL_WINDOW_RESIZABLE);
@@ -943,8 +970,12 @@ int main(int argc, char** argv) {
       ImGui::TextDisabled("%s", g_cfg.username.c_str());
     }
     if (FinishUpdate()) quit = true;
+    FinishArtSync();
     if (g_update_job.Busy()) {
       ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Updating... %d%%", int(g_update_progress * 100));
+    } else if (g_art_job.Busy() && g_art_total > 0) {
+      ImGui::TextColored(ImVec4(0.31f, 0.70f, 1, 1), "Downloading player photos and team logos... %d of %d",
+                         g_art_done.load(), g_art_total.load());
     } else if (!g_toast.empty() && Clock::now() - g_toast_at < std::chrono::seconds(8)) {
       ImGui::TextColored(ImVec4(0.85f, 0.80f, 0.45f, 1), "%s", g_toast.c_str());
     } else {

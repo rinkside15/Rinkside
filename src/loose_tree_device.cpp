@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <span>
+#include <unordered_set>
 #include <utility>
 
 #include <rex/filesystem.h>
@@ -45,6 +46,14 @@ bool EndsWithCi(std::string_view s, std::string_view suffix) {
     return std::tolower((unsigned char)a) == std::tolower((unsigned char)b);
   });
 }
+
+std::string Lower(std::string s) {
+  for (char& c : s) c = char(std::tolower((unsigned char)c));
+  return s;
+}
+
+// What the _mods overlay did while the tree was built (logged once).
+size_t g_mods_replaced = 0, g_mods_added = 0;
 
 bool StartsWithCi(std::string_view s, std::string_view prefix) {
   if (s.size() < prefix.size()) return false;
@@ -144,6 +153,7 @@ class LooseTreeEntry final : public fs::Entry {
 
   void Populate() {
     std::error_code ec;
+    std::unordered_set<std::string> names;  // lower case, to find what only _mods has
     for (const auto& de : std::filesystem::directory_iterator(host_, ec)) {
       if (ec) break;
       const bool dir = de.is_directory(ec);
@@ -165,15 +175,39 @@ class LooseTreeEntry final : public fs::Entry {
                    std::filesystem::path(child_rel).make_preferred();
         if (std::filesystem::is_regular_file(mod, mec)) {
           const auto msz = std::filesystem::file_size(mod, mec);
-          if (!mec) {
-            REXLOG_INFO("[mods] {} <- {} ({} bytes)", child_rel, mod.string(), msz);
+          if (!mec && mod != host) {
+            ++g_mods_replaced;
             host = mod;
             sz = static_cast<size_t>(msz);
           }
         }
       }
+      names.insert(Lower(leaf));
       auto child = std::make_unique<LooseTreeEntry>(device_, this, child_rel,
                                                     host, dir, sz);
+      if (dir) child->Populate();
+      children_.push_back(std::move(child));
+    }
+    // Files and folders only _mods has (a new player's photo): added to the tree.
+    const auto mods_dir = static_cast<LooseTreeDevice*>(device_)->mods_root() /
+                          std::filesystem::path(path()).make_preferred();
+    if (mods_dir == host_) return;
+    std::error_code mec;
+    for (const auto& de : std::filesystem::directory_iterator(mods_dir, mec)) {
+      if (mec) break;
+      const std::string leaf = de.path().filename().string();
+      if (names.count(Lower(leaf))) continue;
+      const bool dir = de.is_directory(mec);
+      size_t sz = 0;
+      if (!dir) {
+        std::error_code sec;
+        const auto fsz = de.file_size(sec);
+        if (sec) continue;
+        sz = static_cast<size_t>(fsz);
+        ++g_mods_added;
+      }
+      const std::string child_rel = path().empty() ? leaf : path() + "\\" + leaf;
+      auto child = std::make_unique<LooseTreeEntry>(device_, this, child_rel, de.path(), dir, sz);
       if (dir) child->Populate();
       children_.push_back(std::move(child));
     }
@@ -304,6 +338,9 @@ bool LooseTreeDevice::Initialize() {
                                                /*is_dir=*/true, /*size=*/0);
   root->Populate();
   root_ = std::move(root);
+  if (g_mods_replaced || g_mods_added)
+    REXLOG_INFO("[mods] {}: {} files replace the game's, {} added", mods_root().string(), g_mods_replaced,
+                g_mods_added);
   return true;
 }
 

@@ -8,11 +8,18 @@ player's _compiled tree with COPY (a range of the original) and DATA (new
 bytes) steps. The SHA-256 of the original and of the result are checked on
 both ends, so every player who applies a pack ends up with identical files,
 and the same roster version online. The launcher applies packs (Install tab).
+The menu pictures (fe/ion/artassets) are left to tools/art_pack.py.
 
   python tools/roster_pack.py --game "<...>/NHL Legacy/game" --name "Puck Peak 2026-27" --out rosters.nhlpack
 
+A file the game does not have (a new player's photo, tools/art_x360.py) is
+made from one it has of the same kind (`template_for`: portrait 100, or the
+kind's logo 0), named in the file's "source"; the steps keep that file's parts
+and carry only the new picture.
+
 Format (little-endian): "NHLRPAK1", u32 header length, header JSON (utf-8:
-name, files[path, source_sha256, target_sha256, target_size]), then per file
+name, files[path, source (when not path), source_sha256, target_sha256,
+target_size]), then per file
 its steps: u8 0 = COPY u64 offset u32 length, u8 1 = DATA u32 length bytes,
 u8 2 = end of file.
 """
@@ -64,20 +71,39 @@ def apply(old, ops):
     return bytes(out)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
-    ap.add_argument("--name", required=True, help="the pack's name shown in the launcher")
-    ap.add_argument("--out", required=True)
-    args = ap.parse_args()
-    game = pathlib.Path(args.game)
+def template_for(game, rel):
+    """The game file a new file of `rel`'s kind is made from (see the notes above), or None."""
+    import re
+    m = re.fullmatch(r"(fe/ion/artassets/playerheads(?:small)?)/[^/]+/p\d+\.big", rel)
+    if m:
+        return f"{m.group(1)}/p0_4000/p100.big"
+    m = re.fullmatch(r"(fe/ion/artassets/[^/]+)/([a-z]+)\d+\.big", rel)
+    if m and (game / "_compiled" / f"{m.group(1)}/{m.group(2)}0.big").is_file():
+        return f"{m.group(1)}/{m.group(2)}0.big"
+    return None
+
+
+# The menu pictures (tools/art_x360.py) travel in their own packs (tools/art_pack.py),
+# so a roster update stays small.
+PICTURES = "fe/ion/artassets/"
+
+
+def mod_files(game):
+    """Every file in <game>/_mods (relative, posix), but what a launcher writes itself."""
     mods = game / "_mods"
+    return sorted(p.relative_to(mods).as_posix() for p in mods.rglob("*")
+                  if p.is_file() and p.name not in ("rosterpack.json", "artpacks.json"))
+
+
+def build(game, rels, name, say=print):
+    """The pack (bytes) that makes `rels` (files in <game>/_mods) from the game's files."""
     files, body = [], bytearray()
-    # rosterpack.json is what a launcher writes when it applies a pack.
-    for target in sorted(p for p in mods.rglob("*") if p.is_file() and p.name != "rosterpack.json"):
-        rel = target.relative_to(mods).as_posix()
-        old = (game / "_compiled" / rel).read_bytes()
-        new = target.read_bytes()
+    for rel in rels:
+        source = rel if (game / "_compiled" / rel).is_file() else template_for(game, rel)
+        if source is None:
+            raise SystemExit(f"{rel}: the game has no such file and no template for it")
+        old = (game / "_compiled" / source).read_bytes()
+        new = (game / "_mods" / rel).read_bytes()
         ops = delta(old, new)
         assert apply(old, ops) == new
         for op in ops:
@@ -87,11 +113,24 @@ def main():
                 body += struct.pack("<BI", 1, len(op[1])) + op[1]
         body += b"\x02"
         literal = sum(len(op[1]) for op in ops if op[0] == 1)
-        files.append({"path": rel, "source_sha256": hashlib.sha256(old).hexdigest(),
+        files.append({"path": rel, **({"source": source} if source != rel else {}),
+                      "source_sha256": hashlib.sha256(old).hexdigest(),
                       "target_sha256": hashlib.sha256(new).hexdigest(), "target_size": len(new)})
-        print(f"{rel}: {len(ops)} steps, {literal} new bytes of {len(new)}")
-    header = json.dumps({"name": args.name, "files": files}).encode()
-    data = b"NHLRPAK1" + struct.pack("<I", len(header)) + header + body
+        if say:
+            say(f"{rel}: {len(ops)} steps, {literal} new bytes of {len(new)}")
+    header = json.dumps({"name": name, "files": files}).encode()
+    return b"NHLRPAK1" + struct.pack("<I", len(header)) + header + body
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
+    ap.add_argument("--name", required=True, help="the pack's name shown in the launcher")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+    game = pathlib.Path(args.game)
+    rels = [r for r in mod_files(game) if not r.startswith(PICTURES)]
+    data = build(game, rels, args.name)
     pathlib.Path(args.out).write_bytes(data)
     print(f"wrote {args.out} ({len(data)} bytes)")
 

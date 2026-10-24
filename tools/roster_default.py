@@ -35,17 +35,30 @@ def parse_db(tdb, data):
     return f
 
 
-def build_roster(pp, db):
-    """(SYS-DATA bytes, menu team names): the game's own roster brought up to date by Puck Peak
-    (offline). No photos: their plan writes this PC's portrait numbers into the roster, which
-    would give every PC its own roster version online."""
+# Portrait numbers given out (Puck Peak's art.portraits.Registry), kept with the
+# repo so every build gives a player the same number: the roster pack ships the
+# roster and the pictures together, so every player has the same roster online.
+PORTRAIT_IDS = pathlib.Path(__file__).resolve().parent / "data" / "portrait_ids.json"
+
+
+def build_roster(pp, db, photos=False):
+    """(SYS-DATA bytes, menu team names, art plan or None): the game's own roster brought up to
+    date by Puck Peak (offline). `photos`: players get portrait numbers (PORTRAIT_IDS) and the
+    plan lists the photos and logos to draw (tools/art_x360.py)."""
     datasource, pipeline, stock, _ = pp
     from legacy_roster.roster import Roster
     src = stock.save_from_database(db)
     pack = datasource.load_pack(print, True)
     steps = pipeline.default_steps(pack)
     data = datasource.gather(Roster(src), set(steps), pack, print, True)
-    result = pipeline.build(src, data, steps, print)
+    registry = None
+    if photos:
+        from legacy_roster.art import portraits as art_portraits
+        PORTRAIT_IDS.parent.mkdir(parents=True, exist_ok=True)
+        registry = art_portraits.Registry(str(PORTRAIT_IDS))
+    result = pipeline.build(src, data, steps, print, art_registry=registry)
+    if registry is not None:
+        registry.save()
     for line in result.summary():
         print(line)
     if not result.ok:
@@ -53,7 +66,7 @@ def build_roster(pp, db):
             print("problem:", p)
         raise SystemExit("the updated roster failed Puck Peak's checks; nothing written")
     from legacy_roster.art import portraits
-    return result.data, portraits.names(result.builder)
+    return result.data, portraits.names(result.builder), getattr(result, "art", None)
 
 
 def build_in_place(text, original):
@@ -174,6 +187,8 @@ def main():
     ap.add_argument("--puckpeak", help="the Puck Peak roster updater repo")
     ap.add_argument("--roster", help="use this roster save (SYS-DATA or Xbox) instead of making one")
     ap.add_argument("--remove", action="store_true", help="go back to the game's own roster")
+    ap.add_argument("--photos", action="store_true",
+                    help="also the menu photos and logos (Puck Peak's pictures, tools/art_x360.py)")
     args = ap.parse_args()
 
     game = pathlib.Path(args.game)
@@ -189,17 +204,20 @@ def main():
         ap.error("--puckpeak is needed (its table code reads and writes the database)")
     pp = load_puckpeak(args.puckpeak)
     db = original.read_bytes()
-    names = None
+    names = art = None
     if args.roster:
         roster = pathlib.Path(args.roster).read_bytes()
     else:
-        roster, names = build_roster(pp, db)
+        roster, names, art = build_roster(pp, db, args.photos)
     out = merge(pp[3], db, roster)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
     if names:
         write_names(game, names)
+    if art:
+        import art_x360
+        art_x360.write(game, art)
     # The menu patches travel in the same pack.
     import ui_patch
     raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()
