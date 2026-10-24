@@ -13,7 +13,7 @@ def entries(path):
     data = path.read_bytes()
     assert data[:4] == b"BIGF", path
     count, end = struct.unpack_from(">II", data, 8)
-    assert 0 < count <= 64 and 16 <= end <= len(data), path
+    assert 0 < count <= 256 and 16 <= end <= len(data), path
     out = {}
     pos = 16
     for _ in range(count):
@@ -73,6 +73,47 @@ def check(game, cache):
     assert before.replace(b"BOOTFLOW_MOVIES\0", b"BOOTFLOW_MOVIEX\0") == after
     assert b"BOOTFLOW_MOVIES\0" not in after and b"EAlogo.vp6\0" in after
     print("PASS:", relative, "EA intro movie unbound, everything else untouched")
+
+    # Menu and overlay EA logos (kSlots in src/branding_assets.cpp): only the
+    # listed textures change, each keeps its XPR2 header, and each now differs.
+    for relative, keys in MENU_SLOTS.items():
+        original = entries(game / "_compiled" / relative)
+        overlay = entries(cache / "guest" / relative)
+        assert original.keys() == overlay.keys(), relative
+        for name in original.keys() - keys:
+            assert original[name] == overlay[name], (relative, name)
+        for name in keys:
+            before, after = unpack(original[name]), unpack(overlay[name])
+            assert len(before) == len(after) and before[:96] == after[:96], (relative, name)
+            assert before[96:] != after[96:], (relative, name)
+        print("PASS:", relative, f"{len(keys)} EA logo texture(s) redrawn, everything else untouched")
+
+    # Boot splash and save/load indicator (.rx2): same size, headers and
+    # dictionary untouched (everything before the texel section), texels changed.
+    for name in ("texlib_0", "texlib_1", "texlib_3", "texlib_5", "texlib_6"):
+        relative = f"rendering/boot/{name}.rx2"
+        before = (game / "_compiled" / relative).read_bytes()
+        after = (cache / "guest" / relative).read_bytes()
+        texels = struct.unpack_from(">I", before, 0x44)[0]
+        assert len(before) == len(after) and before[:texels] == after[:texels], relative
+        assert before[texels:] != after[texels:], relative
+        print("PASS:", relative, "texels redrawn, RW4 headers untouched")
+
+
+PAUSE = {"111", "119", "123", "127", "131", "135", "139", "141"}
+MENU_SLOTS = {
+    "fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big": {"3", "7"},
+    "fe/ion/external/ion_sports07/components/stdticker.big": {"64"},
+    "fe/ion/game/components/dataviz/pausemenuheader.big": PAUSE,
+    "fe/ion/game/components/nhlmatchuppanel.big": {"44", "52", "56", "60", "64", "68", "72", "74"},
+    "fe/ion/game/overlays/overlay_17.big": {"42", "45", "47", "50", "54", "58", "61", "63"},
+    "fe/ion/game/overlays/overlay_23.big": {"22"},
+    "fe/ion/game/overlays/overlay_27.big": {"93", "96", "98", "101", "105", "109", "112", "114"},
+    "fe/ion/game/overlays/overlay_33.big": {"43"},
+    "fe/ion/game/screens/playnow/loadingscreen/loadingscreenhub.big": {"59"},
+    "fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreendynamicmsg.big": {"15"},
+    "fe/ion/online/components/gameinfocomponent.big": {"13"},
+}
 
 
 if __name__ == "__main__":
