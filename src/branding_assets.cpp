@@ -613,6 +613,7 @@ enum class Fit {
   kTile,    // logo on a plain panel: repaint the clip in its border colour,
             // art inside it
   kErase,   // as kTile, without art
+  kPlain,   // the clip filled with its outline's average colour, without art
   kDisc,    // centre-ice disc: the clip is the disc's inner square bound; the
             // disc is repainted (fill colour, or the colour just inside its
             // rim) and the art drawn inside
@@ -641,7 +642,12 @@ constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.b
 const Slot kSlots[] = {
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "7", kEmblem, Fit::kStretch},
-    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kContain},
+    // Menu footer: the text sits in the top half (the menu shows only that),
+    // a faded reflection of it in the bottom half.
+    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kContain,
+     false, {0, 0, 128, 16}},
+    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kEmblem, Fit::kErase,
+     false, {0, 16, 128, 32}},
     {kPause, "111", kEmblem, Fit::kStretch}, {kPause, "119", kEmblem, Fit::kStretch},
     {kPause, "123", kEmblem, Fit::kStretch}, {kPause, "127", kEmblem, Fit::kStretch},
     {kPause, "131", kEmblem, Fit::kStretch}, {kPause, "135", kEmblem, Fit::kStretch},
@@ -794,8 +800,23 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
       if (img.at(x, y)[3] > 40)
         x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1),
         y1 = std::max(y1, y + 1);
-  if (x1 <= x0)
+  if (x1 <= x0 && slot.fit != Fit::kErase && slot.fit != Fit::kPlain)
     throw std::runtime_error("texture holds no logo");
+  if (slot.fit == Fit::kPlain) {
+    unsigned sum[4] = {}, n = 0;
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; x += (y == ry0 || y + 1 == ry1) ? 1 : rx1 - rx0 - 1, ++n)
+        for (unsigned c = 0; c < 4; ++c)
+          sum[c] += img.at(x, y)[c];
+    if (slot.fill)
+      sum[0] = (slot.fill >> 16 & 255) * n, sum[1] = (slot.fill >> 8 & 255) * n,
+      sum[2] = (slot.fill & 255) * n, sum[3] = 255 * n;
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; ++x)
+        for (unsigned c = 0; c < 4; ++c)
+          img.at(x, y)[c] = uint8_t(sum[c] / n);
+    return {rx0, ry0, rx1, ry1};
+  }
   if (slot.fit == Fit::kDisc) {
     const float cx = (rx0 + rx1) / 2.f, cy = (ry0 + ry1) / 2.f, r = (rx1 - rx0) / 2.f;
     uint8_t colour[3] = {uint8_t(slot.fill >> 16), uint8_t(slot.fill >> 8), uint8_t(slot.fill)};
@@ -1003,10 +1024,6 @@ struct ArenaSlot {
   Slot slot;
 };
 constexpr unsigned kStrip = 128; // board strips: 512x2048 of 16 ads, one per 128 rows
-constexpr ArenaSlot Strip(uint64_t hash, unsigned tile) {
-  return {hash, {nullptr, nullptr, kWordmark, Fit::kTile, false,
-                 {0, kStrip * tile, 512, kStrip * tile + kStrip}}};
-}
 constexpr ArenaSlot Tile(uint64_t hash, ArtId art, unsigned x0, unsigned y0, unsigned x1,
                          unsigned y1) {
   return {hash, {nullptr, nullptr, art, Fit::kTile, false, {x0, y0, x1, y1}}};
@@ -1027,18 +1044,26 @@ constexpr ArenaSlot Contain(uint64_t hash, ArtId art) {
 }
 // Hashes and rectangles from the arena texture inventory; the comment names
 // the first file holding each texture.
+// Dasher-board ad strips (512x2048, 16 ads of 128 rows each, shared by every
+// arena): all ads cleared to a plain board, with the RinkSide wordmark on
+// kBoardLogoTiles only.
+const uint64_t kBoardStrips[] = {
+    0xC6EDD4DCC8876D38ull, // stadium_0 r6
+    0x35104FF1D49DB384ull, // stadium_145 r4
+    0x4E6D7072BD947133ull, // stadium_197 r6
+    0x5576B87EA0C33A93ull, // stadium_252 r4
+    0x98EB46DAF7329D82ull, // stadium_321 r8
+    0x39CB1E63C34FB042ull, // stadium_361 r4
+    0x7B1C6F7F358BE69Full, // stadium_47 r4
+    0x6A6AF21243D50784ull, // stadium_507 r4
+    0x48CFC54ECB439E50ull, // stadium_514 r4
+    0x898AA81130AF2C64ull, // stadium_600 r4
+    0xC99490BA0ED77AAEull, // stadium_66 r6
+    0xCF3D32A296D10F07ull, // stadium_87 r4
+};
+constexpr unsigned kBoardLogoTiles[] = {0, 8};
+constexpr uint32_t kBoardWhite = 0xE6E6E4;
 const ArenaSlot kArenaSlots[] = {
-    // Rotating ad strips: the "EA NHL" ad becomes the wordmark.
-    Strip(0xCF3D32A296D10F07ull, 4),   // stadium_87 r4
-    Strip(0xC99490BA0ED77AAEull, 4),   // stadium_66 r6 ("EA NHL14")
-    Strip(0x898AA81130AF2C64ull, 3),   // stadium_600 r4
-    Strip(0x6A6AF21243D50784ull, 9), Strip(0x6A6AF21243D50784ull, 10), // stadium_507 r4
-    Strip(0x7B1C6F7F358BE69Full, 8),   // stadium_47 r4
-    Strip(0x39CB1E63C34FB042ull, 3),   // stadium_361 r4
-    Strip(0x98EB46DAF7329D82ull, 8),   // stadium_321 r8
-    Strip(0x5576B87EA0C33A93ull, 0), Strip(0x5576B87EA0C33A93ull, 3),
-    Strip(0x5576B87EA0C33A93ull, 15),  // stadium_252 r4
-    Strip(0x4E6D7072BD947133ull, 4),   // stadium_197 r6
     // EA SPORTS hockey league jumbotron screens (with an "EA.com" tag).
     Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 16, 1016, 496, 520, 1024),
     Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 528, 1016, 1008, 520, 1024),
@@ -1276,9 +1301,21 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
       const uint64_t hash = Fnv1a(rx2.data() + layout.data, layout.size);
       Image img;
       unsigned x0 = layout.w, y0 = layout.h, x1 = 0, y1 = 0;
-      for (const auto &entry : kArenaSlots) {
-        if (entry.hash != hash)
-          continue;
+      std::vector<ArenaSlot> slots;
+      for (const auto &entry : kArenaSlots)
+        if (entry.hash == hash)
+          slots.push_back(entry);
+      if (std::find(std::begin(kBoardStrips), std::end(kBoardStrips), hash) !=
+          std::end(kBoardStrips))
+        for (unsigned tile = 0; tile < 16; ++tile) {
+          const unsigned top = kStrip * tile;
+          slots.push_back({hash, {nullptr, nullptr, kEmblem, Fit::kPlain, false,
+                                  {0, top, 512, top + kStrip}, {}, kBoardWhite}});
+          if (std::find(std::begin(kBoardLogoTiles), std::end(kBoardLogoTiles), tile) !=
+              std::end(kBoardLogoTiles))
+            slots.push_back(Tile(hash, kWordmark, 72, top + 24, 440, top + 104));
+        }
+      for (const auto &entry : slots) {
         auto &art = SharedArt();
         std::lock_guard<std::mutex> guard(art.draw);
         if (!out)
