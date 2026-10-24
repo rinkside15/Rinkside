@@ -13,6 +13,13 @@ int main(int argc, char **argv) {
   assert(ParseTime("2026-10-24T24:00:00Z") == 0);
   assert(ParseTime("2026-10-24T00:00:00+01:00") == 0);
   assert(Club("TOR") == 27 && Club("ANA") == 0 && Club("UTA") == 22);
+  assert(Club("SEA") == 30 && Club("VGK") == 31);
+  SetExtraFavorite(30);
+  assert(ExtraFavorite() == 30);
+  SetExtraFavorite(31);
+  assert(ExtraFavorite() == 31);
+  SetExtraFavorite(999);
+  assert(ExtraFavorite() == -1);
   Json first = {{"gameState", "FUT"},
                 {"gameScheduleState", "OK"},
                 {"startTimeUTC", "2026-10-25T23:00:00Z"},
@@ -35,8 +42,16 @@ int main(int argc, char **argv) {
   first["gameScheduleState"] = "OK";
   first["awayTeam"]["abbrev"] = "SEA";
   game = Select(Json{{"games", Json::array({later, first})}}, 27, now);
-  assert(game &&
-         game->away == -1); // Do not silently skip an unsupported opponent.
+  assert(game && game->away == 30);
+  first["awayTeam"]["abbrev"] = "VGK";
+  game = Select(Json{{"games", Json::array({later, first})}}, 27, now);
+  assert(game && game->away == 31);
+  first["awayTeam"]["abbrev"] = "UTA";
+  game = Select(Json{{"games", Json::array({later, first})}}, 27, now);
+  assert(game && game->away == 22);
+  first["awayTeam"]["abbrev"] = "XXX";
+  game = Select(Json{{"games", Json::array({later, first})}}, 27, now);
+  assert(game && game->away == -1); // Do not silently skip an unknown opponent.
   assert(!Select(Json{{"games", Json::array({Json{{"bad", true}}})}}, 27, now));
   std::cout << "Parser checks passed\n";
   if (argc == 3) {
@@ -46,7 +61,10 @@ int main(int argc, char **argv) {
     Request(favorite);
     for (int i = 0; i < 300; ++i) {
       if (const auto current = Current(favorite)) {
-        assert(!Current((favorite + 1) % 30));
+        const int other = (favorite + 1) % int(kClubs.size());
+        const auto other_game = Current(other);
+        assert(!other_game || other_game->favorite == other);
+        assert(!Current(-1) && !Current(32));
         std::cout << "Worker result: " << current->favorite
                   << " home=" << current->home << " away=" << current->away
                   << " date=" << current->date.data() << '\n';

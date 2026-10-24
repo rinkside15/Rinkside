@@ -16,7 +16,7 @@ if ($LASTEXITCODE) { throw 'Schedule test compilation failed' }
 & $exe
 if ($LASTEXITCODE) { throw 'Schedule parser tests failed' }
 if ($Live) {
-  foreach ($club in @('ANA', 'TOR')) {
+  foreach ($club in @('ANA', 'TOR', 'SEA', 'VGK', 'UTA')) {
     $cache = Join-Path $out $club
     & $exe $cache $club
     if ($LASTEXITCODE) { throw "Live request failed: $club" }

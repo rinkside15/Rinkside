@@ -295,3 +295,11 @@ endif()
 
 set_source_files_properties(src/favorite_schedule.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
+
+if(WIN32)
+    enable_language(RC)
+    set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/modern-teams")
+    configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
+    target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
+endif()

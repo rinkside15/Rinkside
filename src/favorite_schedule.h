@@ -6,11 +6,12 @@
 #include <string_view>
 
 namespace nhl::schedule {
-// NHL 15's internal franchise slots (Winnipeg retains Atlanta's slot).
-inline constexpr std::array<std::string_view, 30> kClubs = {
-    "ANA", "WPG", "BOS", "BUF", "CGY", "CAR", "CHI", "COL", "CBJ", "DAL",
-    "DET", "EDM", "FLA", "LAK", "MIN", "MTL", "NSH", "NJD", "NYI", "NYR",
-    "OTT", "PHI", "UTA", "PIT", "SJS", "STL", "TBL", "TOR", "VAN", "WSH"};
+// First 30 entries are legacy franchise slots; Winnipeg retains Atlanta's slot.
+// Last two are host schedule indices, translated to virtual frontend IDs.
+inline constexpr std::array<std::string_view, 32> kClubs = {
+    "ANA", "WPG", "BOS", "BUF", "CGY", "CAR", "CHI", "COL", "CBJ", "DAL", "DET",
+    "EDM", "FLA", "LAK", "MIN", "MTL", "NSH", "NJD", "NYI", "NYR", "OTT", "PHI",
+    "UTA", "PIT", "SJS", "STL", "TBL", "TOR", "VAN", "WSH", "SEA", "VGK"};
 struct Game {
   int favorite = -1, home = -1, away = -1;
   int64_t start = 0;
@@ -20,4 +21,8 @@ void Initialize(const std::filesystem::path &user_root);
 // Nonblocking: signals the worker only when the selected club changes.
 void Request(int favorite);
 std::shared_ptr<const Game> Current(int favorite);
+// Extra favourites live in host user-data, never in the native roster ID byte.
+// Returns schedule index 30/31, or -1 for the game's normal profile choice.
+int ExtraFavorite();
+void SetExtraFavorite(int schedule_index);
 } // namespace nhl::schedule

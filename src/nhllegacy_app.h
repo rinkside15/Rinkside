@@ -5,6 +5,7 @@
 #pragma once
 
 #include "favorite_schedule.h"
+#include "modern_teams.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -491,6 +492,7 @@ class NhllegacyApp : public rex::ReXApp {
     std::filesystem::create_directories(cache_dir, ec);
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
+    nhl::modern::PrepareAssets(loose_root, cache_dir);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
     const bool overlaid = std::filesystem::is_directory(loose_root, ec);

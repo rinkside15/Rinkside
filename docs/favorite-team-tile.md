@@ -1,6 +1,6 @@
 # In-game favourite-team NHL schedule
 
-The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `src/`, not launcher UI. This first implementation has the refresh and missing-art limitations below; it is not a complete modern-team frontend replacement.
+The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `src/`, not launcher UI. Seattle/Vegas favourite choices and current Utah branding are now supported; see [modern favourite teams](modern-favorite-teams.md) for native bindings, assets and verification. The refresh limitation below remains.
 
 ## Proven native path
 
@@ -8,7 +8,7 @@ The tile is `mcTeamMatchupContent` in `fe/ion/game/components/nhlbackgroundmovie
 
 For the supported vanilla `default.xex`, registration `sub_833019C8` binds `ION_GameSetup.GetFavouriteTeamScheduleInfo` to callback `sub_832EFDD0`. The callback resets a result adapter and invokes provider vtable slot `+0x28`, verified live as `sub_82ACF1A8`.
 
-The provider reads profile setting 28 through `sub_829F9E18`. This is a signed byte at the dynamic profile object's `1972 + setting` offset. The bridge observes that getter rather than hardcoding a heap address. Anaheim=0 and Toronto=27 were confirmed with separate menu selections. The complete 30-slot abbreviation table is in `src/favorite_schedule.h`; Winnipeg retains Atlanta's slot 1 and legacy Arizona slot 22 requests Utah (`UTA`). Only Anaheim/Toronto were visually verified end-to-end; the remaining mappings need broader team coverage.
+The provider reads profile setting 28 through `sub_829F9E18`. This is a signed byte at the dynamic profile object's `1972 + setting` offset. The bridge observes that getter rather than hardcoding a heap address. Anaheim=0 and Toronto=27 were confirmed with separate menu selections. The legacy 30-slot abbreviation table (plus two host-only indices for Seattle/Vegas) is in `src/favorite_schedule.h`; Winnipeg retains Atlanta's slot 1 and legacy Arizona slot 22 requests Utah (`UTA`). Only Anaheim/Toronto were visually verified end-to-end; the remaining mappings need broader team coverage.
 
 The original provider calls `sub_82BAC198` for a 44-byte legacy schedule record. Offsets +8/+12 are zero-based month/day, +16/+20 home/away IDs; the unused tail contains allocator poison and is not interpreted. The provider explicitly constructs a 2015/2016 date. Baseline Anaheim was away at Minnesota and Toronto away at Montreal, both 24/10/2015.
 
@@ -31,7 +31,7 @@ The display is `DD/MM HH:MM`, using the Windows PC's local time zone, including 
 ## Known limitations / remaining work
 
 * The provider runs on frontend refreshes/favourite changes, not continuously while the menu sits idle. A first uncached result that arrives after the script has read its fields requires another favourite refresh (switch away and back), or a subsequent launch with the warmed disk cache. Returning from an ordinary submenu does not reliably reconstruct the tile. No worker calls into the guest VM. A verified guest-thread APT invalidation bridge is still needed for automatic completion repaint.
-* Seattle and Vegas have no legacy team IDs/art. Their next games retain the original fallback rather than passing invalid IDs or showing a different opponent. A safe neutral/custom logo and text binding remains to be implemented. Utah API lookup uses the Arizona slot, but its visible art is still the legacy Arizona art. This is not modern Utah branding support.
+* Seattle/Vegas now have isolated frontend identities and local logo assets; Utah uses current Mammoth branding. This adds favourite/tile support, not modern playable rosters. See [implementation and tests](modern-favorite-teams.md).
 * Broader mapping coverage, preseason/playoff-specific presentation, and an explicit visible time-zone label remain follow-up work.
 
 ## Verification on 2026-10-24

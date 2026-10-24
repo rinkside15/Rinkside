@@ -19,6 +19,8 @@ namespace nhl::schedule {
 namespace {
 using Json = nlohmann::json;
 constexpr size_t kLimit = 2 * 1024 * 1024;
+std::atomic<int> extra_favorite{-1};
+std::atomic<int> pending_favorite{-2};
 int64_t Now() { return std::time(nullptr); }
 int Club(std::string_view name) {
   for (size_t i = 0; i < kClubs.size(); ++i)
@@ -180,7 +182,7 @@ std::optional<Json> Fetch(const std::wstring &path, unsigned redirects = 0) {
 struct Service {
   std::filesystem::path root;
   std::atomic<int> requested{-1};
-  std::array<std::atomic<std::shared_ptr<const Game>>, 30> current;
+  std::array<std::atomic<std::shared_ptr<const Game>>, kClubs.size()> current;
   std::mutex mutex;
   std::condition_variable_any wake;
   std::jthread worker;
@@ -200,7 +202,17 @@ struct Service {
         game->favorite, game->home, game->away, game->date.data());
   }
   void Run(std::stop_token stop) {
-    std::array<int64_t, 30> attempted{};
+    std::array<int64_t, kClubs.size()> attempted{};
+    // Load the additional frontend preference on this worker, not the guest.
+    {
+      std::ifstream file(root / "favorite-choice.txt");
+      int value = -1;
+      if (file >> value; file && (value == 30 || value == 31) &&
+                         pending_favorite.load() == -2) {
+        int expected = -1;
+        extra_favorite.compare_exchange_strong(expected, value);
+      }
+    }
     // Warm all existing disk caches before the first menu query. No HTTP here.
     for (int team = 0; team < int(kClubs.size()); ++team) {
       try {
@@ -217,15 +229,35 @@ struct Service {
       }
     }
     int selected = -1;
+    int warmup =
+        30; // These new choices should be ready before the picker opens.
     while (!stop.stop_requested()) {
       {
         std::unique_lock lock(mutex);
-        wake.wait_for(lock, stop, std::chrono::seconds(1),
-                      [&] { return requested.load() != selected; });
+        wake.wait_for(lock, stop, std::chrono::seconds(1), [&] {
+          return requested.load() != selected || pending_favorite.load() != -2;
+        });
       }
       if (stop.stop_requested())
         break;
+      if (const int preference = pending_favorite.exchange(-2);
+          preference != -2) {
+        std::error_code error;
+        std::filesystem::create_directories(root, error);
+        const auto temporary =
+            root / ("favorite-choice." + std::to_string(GetCurrentProcessId()) +
+                    ".tmp");
+        std::ofstream file(temporary, std::ios::trunc);
+        file << preference << '\n';
+        file.close();
+        if (file)
+          MoveFileExW(temporary.c_str(), (root / "favorite-choice.txt").c_str(),
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        std::filesystem::remove(temporary, error);
+      }
       selected = requested.load();
+      if (warmup < 32 && (selected < 0 || Now() - attempted[selected] < 900))
+        selected = warmup++;
       if (selected < 0 || selected >= int(kClubs.size()))
         continue;
       const auto now = Now();
@@ -304,5 +336,14 @@ std::shared_ptr<const Game> Current(int favorite) {
   auto game = service->current[favorite].load();
   return game && game->favorite == favorite && game->start > Now() ? game
                                                                    : nullptr;
+}
+int ExtraFavorite() { return extra_favorite.load(); }
+void SetExtraFavorite(int schedule_index) {
+  if (schedule_index != 30 && schedule_index != 31)
+    schedule_index = -1;
+  extra_favorite.store(schedule_index);
+  pending_favorite.store(schedule_index);
+  if (service)
+    service->wake.notify_all();
 }
 } // namespace nhl::schedule
