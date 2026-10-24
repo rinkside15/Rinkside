@@ -1,7 +1,7 @@
 """Read-only BIGF/RefPack symbol probe for the in-game favourite-team tile.
 
 No guest code is patched. Requires the user's extracted assets, not the ISO.
-Writes a small JSON symbol report, never extracted game binaries.
+Emits a small JSON symbol report on stdout; never writes files.
 """
 import argparse
 import json
@@ -112,13 +112,10 @@ def inspect(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("asset_root", type=Path, help="Extracted game/_compiled directory")
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     root = args.asset_root / "fe" / "ion"
     result = {"version": 1, "assets": {name: inspect(root / name) for name in ASSETS}}
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"Wrote frontend symbols to {args.output}")
+    print(json.dumps(result, indent=2))
 
 if __name__ == "__main__":
     main()
