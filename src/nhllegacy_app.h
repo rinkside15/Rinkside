@@ -288,11 +288,12 @@ class NhllegacyApp : public rex::ReXApp {
     // The 360 renders at 1280x720. draw_resolution_scale is an integer
     // multiplier (1 => native 720p, 2 => 1440p supersampled), so there is no
     // exact 1080p internal render. Use native 720p internal (much lower GPU
-    // cost than the prior 2x2) and target a 1920x1080 window.
+    // cost than the prior 2x2) and target a 1920x1080 window (or the launcher's
+    // window size).
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
-    REXCVAR_SET(window_width, 1920);
-    REXCVAR_SET(window_height, 1080);
+    REXCVAR_SET(window_width, nhl::LoadWindowWidth(1920));
+    REXCVAR_SET(window_height, nhl::LoadWindowHeight(1080));
 
     // Display mode + monitor: apply the persisted overlay choices (and optional
     // dev env overrides) at launch. Both SDK cvars are read once during

@@ -120,6 +120,12 @@ inline void SaveShadowSoftness(int v) {
   SaveSetting("shadow_softness", std::to_string(v));
 }
 
+// Window size in windowed mode (SDK window_width/height cvars; the guest still
+// renders 1280x720 x supersampling and is scaled to the window). Set from the
+// launcher. Restart-required.
+inline int LoadWindowWidth(int fallback) { return LoadInt("window_width", fallback, 640, 7680); }
+inline int LoadWindowHeight(int fallback) { return LoadInt("window_height", fallback, 360, 4320); }
+
 // Borderless-fullscreen vs windowed (the SDK's "fullscreen" cvar is borderless).
 inline bool LoadFullscreen(bool fallback) { return LoadBool("fullscreen", fallback); }
 inline void SaveFullscreen(bool v) { SaveSetting("fullscreen", v ? "1" : "0"); }

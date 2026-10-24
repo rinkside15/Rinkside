@@ -36,6 +36,7 @@
 
 #include "tools/launcher/subprocess.h"
 #include "tools/launcher/config.h"
+#include "tools/launcher/game_settings.h"
 #include "tools/launcher/http.h"
 #include "tools/launcher/rosterpack.h"
 #include "tools/launcher/updater.h"
@@ -441,6 +442,98 @@ void AccountScreen() {
   }
 }
 
+// Graphics options, written to the game's settings file (game_settings.h) and
+// applied the next time the game starts. The in-game overlay (F1) edits the same
+// file, so the file is re-read every couple of seconds.
+void GraphicsSection() {
+  Section("GRAPHICS");
+  static std::optional<GameSettings> settings;
+  static std::string loaded_for;
+  static Clock::time_point loaded_at;
+  if (!settings || loaded_for != g_cfg.install_dir || Clock::now() - loaded_at > std::chrono::seconds(2)) {
+    settings.emplace(fs::path(Widen(g_cfg.install_dir)));
+    loaded_for = g_cfg.install_dir;
+    loaded_at = Clock::now();
+  }
+  GameSettings& s = *settings;
+  bool changed = false;
+  const float label_x = 170, combo_w = 300;
+  auto label = [&](const char* text) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+    ImGui::SameLine(label_x);
+    ImGui::SetNextItemWidth(combo_w);
+  };
+
+  // Frame rate (src/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
+  static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
+  static const char* const kCapNames[] = {"Game default (30 / 60)", "60 fps", "120 fps", "144 fps",
+                                          "165 fps", "240 fps", "Uncapped"};
+  int cap = 0;
+  for (int i = 0; i < IM_ARRAYSIZE(kCaps); ++i)
+    if (kCaps[i] == s.Int("fps_cap", 0)) cap = i;
+  label("Frame rate");
+  if (ImGui::Combo("##fps", &cap, kCapNames, IM_ARRAYSIZE(kCapNames))) {
+    s.Set("fps_cap", kCaps[cap]);
+    changed = true;
+  }
+
+  // Display: borderless fullscreen at the monitor's resolution, or a window.
+  int display = s.Bool("fullscreen", false) ? 1 : 0;
+  static const char* const kDisplays[] = {"Windowed", "Fullscreen (borderless)"};
+  label("Display");
+  if (ImGui::Combo("##display", &display, kDisplays, IM_ARRAYSIZE(kDisplays))) {
+    s.Set("fullscreen", display == 1);
+    changed = true;
+  }
+
+  // Window size: common 16:9 sizes that fit this screen.
+  struct Size { int w, h; const char* name; };
+  static const Size kSizes[] = {{1280, 720, "1280 x 720"},   {1600, 900, "1600 x 900"},
+                                {1920, 1080, "1920 x 1080"}, {2560, 1440, "2560 x 1440"},
+                                {3840, 2160, "3840 x 2160"}};
+  int screen_w = 7680, screen_h = 4320;
+  if (const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(g_win))) {
+    screen_w = m->w;
+    screen_h = m->h;
+  }
+  const int cur_w = s.Int("window_width", 1920), cur_h = s.Int("window_height", 1080);
+  ImGui::BeginDisabled(display == 1);
+  label("Window size");
+  char preview[32];
+  std::snprintf(preview, sizeof(preview), "%d x %d", cur_w, cur_h);
+  if (ImGui::BeginCombo("##size", preview)) {
+    for (const Size& sz : kSizes) {
+      if (sz.w > screen_w || sz.h > screen_h) continue;
+      if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
+        s.Set("window_width", sz.w);
+        s.Set("window_height", sz.h);
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
+
+  // Render resolution: the game draws at the console's 1280x720; 2x supersampling
+  // draws at 2560x1440 and scales down (sharper, ~4x the GPU work). Capped at 2x
+  // (renderer/core/nhl_settings.h).
+  int render = s.Int("supersampling", 1) >= 2 ? 1 : 0;
+  static const char* const kRenders[] = {"720p (console native)", "1440p (sharper, needs a stronger GPU)"};
+  label("Render resolution");
+  if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
+    s.Set("supersampling", render + 1);
+    changed = true;
+  }
+
+  if (changed) {
+    if (s.Save()) Toast(Running(g_proc) ? "Saved - restart the game to apply" : "Saved");
+    else Toast("Couldn't save the game's settings (is the install folder writable?)");
+    loaded_at = Clock::now();
+  }
+  ImGui::TextDisabled("Applied when the game starts. The game speed doesn't change with the frame rate.");
+}
+
 void PlayTab() {
   Section("PLAY");
   if (!Installed()) {
@@ -456,6 +549,7 @@ void PlayTab() {
   ImGui::SameLine();
   ImGui::TextDisabled("Saves are kept per account.");
 
+  GraphicsSection();
 }
 
 // Online and Stats need an account; offline mode shows this instead.
