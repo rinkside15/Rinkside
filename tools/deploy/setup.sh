@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Installs / updates the NHL Legacy online server on a Linux VM (Ubuntu 22.04+,
 # x64 or ARM), from the package tools/deploy/build_package.ps1 makes. Run as root
-# from the unpacked package:   sudo ./setup.sh
+# from the unpacked package:   sudo ./setup.sh [domain]
+#
+# With a domain (e.g. nhllegacy.duckdns.org, pointing at this machine; ports 80
+# and 443 open), Caddy serves the match server over HTTPS on it with a Let's
+# Encrypt certificate it renews itself; launchers then use https://<domain>.
 #
 # Installs into /opt/nhl:
 #   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
@@ -13,6 +17,7 @@
 # the data (accounts database, config, shared key).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+domain="${1:-}"
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo ./setup.sh)"; exit 1; }
 
 case "$(uname -m)" in
@@ -93,7 +98,22 @@ open_port tcp 8470
 open_port tcp 42124
 open_port tcp 16767
 open_port udp 47801
+if [ -n "$domain" ]; then
+  open_port tcp 80
+  open_port tcp 443
+fi
 if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/dev/null; fi
+
+if [ -n "$domain" ]; then
+  command -v caddy >/dev/null || { apt-get update -qq && apt-get install -y caddy; }
+  cat > /etc/caddy/Caddyfile <<EOF
+$domain {
+	reverse_proxy 127.0.0.1:8470
+}
+EOF
+  systemctl enable caddy >/dev/null 2>&1 || true
+  systemctl restart caddy
+fi
 
 systemctl daemon-reload
 systemctl enable --now nhl-match nhl-blaze
@@ -101,5 +121,9 @@ sleep 3
 systemctl --no-pager --lines=0 status nhl-match nhl-blaze || true
 ip="$(curl -s https://checkip.amazonaws.com || true)"
 echo
-echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
+if [ -n "$domain" ]; then
+  echo "Done. Launcher server address: https://$domain"
+else
+  echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
+fi
 echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"

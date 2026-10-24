@@ -43,6 +43,16 @@ ports, and starts both services at boot. Re-run it with a new package to update
 (accounts and config are kept). Players set the launcher's server to
 `http://<ip>:8470`; a release names it in `server.txt` (`package_online.ps1 -Server`).
 
+### A name and HTTPS (recommended)
+
+Point a name at the VM (a free DuckDNS subdomain works: duckdns.org, add a
+subdomain, set its IP to the VM's), open TCP 80 and 443 too, and run
+`sudo nhl-server/setup.sh <name>`: Caddy then serves the match server on
+`https://<name>` with a Let's Encrypt certificate it renews itself, and the
+launcher's server is `https://<name>` (the game reaches the Blaze server and the
+tunnel by the same name). Moving the server later only means pointing the name
+at the new VM. Live: `https://nhllegacy.duckdns.org` (AWS, us-east-2).
+
 Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
 Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then
 `sudo systemctl restart nhl-blaze`.
