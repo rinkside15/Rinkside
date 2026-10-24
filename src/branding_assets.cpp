@@ -642,12 +642,9 @@ constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.b
 const Slot kSlots[] = {
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "7", kEmblem, Fit::kStretch},
-    // Menu footer: the text sits in the top half (the menu shows only that),
-    // a faded reflection of it in the bottom half.
-    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kContain,
-     false, {0, 0, 128, 16}},
+    // Menu footer "EA SPORTS" (and its reflection): left empty.
     {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kEmblem, Fit::kErase,
-     false, {0, 16, 128, 32}},
+     false, {0, 0, 128, 32}},
     {kPause, "111", kEmblem, Fit::kStretch}, {kPause, "119", kEmblem, Fit::kStretch},
     {kPause, "123", kEmblem, Fit::kStretch}, {kPause, "127", kEmblem, Fit::kStretch},
     {kPause, "131", kEmblem, Fit::kStretch}, {kPause, "135", kEmblem, Fit::kStretch},
