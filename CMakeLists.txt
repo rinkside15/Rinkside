@@ -13,6 +13,7 @@ include(generated/rexglue.cmake)
 
 # Sources
 set(NHLLEGACY_SOURCES
+    src/favorite_team_probe.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
