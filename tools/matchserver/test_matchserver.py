@@ -281,6 +281,24 @@ class MatchServerTest(unittest.TestCase):
         for s in (a, b, c):
             s.close()
 
+    def test_server_result_chunked(self):
+        """The Blaze server's HttpClient may send the body chunked (no Content-Length)."""
+        import http.client
+        self.register("Alice")
+        self.register("Bob")
+        body = json.dumps({"match_id": "m-chunk", "mode": "ranked_versus", "host": "Alice", "guest": "Bob",
+                           "host_score": 3, "guest_score": 2}).encode()
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+        conn.putrequest("POST", "/api/server/results")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("X-Server-Key", "blaze-key")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        conn.send(b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n")
+        reply = conn.getresponse()
+        self.assertEqual((reply.status, json.loads(reply.read())["status"]), (200, "confirmed"))
+        conn.close()
+
     def test_reports(self):
         token = self.register("Reporter1")
         req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"line 1\nline 2\n")

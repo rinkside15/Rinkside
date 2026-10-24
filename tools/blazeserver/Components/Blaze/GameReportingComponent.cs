@@ -37,4 +37,11 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
 
         return new NullStruct();
     }
+
+    // A game against the CPU played while signed in sends its report here: nothing to
+    // record (the leaderboard is online games), but it must not fail.
+    public override Task<NullStruct> SubmitOfflineGameReportAsync(NullStruct request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new NullStruct());
+    }
 }

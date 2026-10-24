@@ -826,12 +826,27 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
 
-        def _body(self) -> dict:
+        def _raw_body(self, limit: int) -> bytes:
+            """The request body, also when it is sent chunked (no Content-Length)."""
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                data = b""
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size == 0:
+                        self.rfile.readline()
+                        return data
+                    if len(data) + size > limit:
+                        raise ApiError(413, "request too large")
+                    data += self.rfile.read(size)
+                    self.rfile.readline()
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 4096:
+            if n > limit:
                 raise ApiError(413, "request too large")
+            return self.rfile.read(n)
+
+        def _body(self) -> dict:
             try:
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = json.loads(self._raw_body(4096) or b"{}")
             except json.JSONDecodeError:
                 raise ApiError(400, "invalid JSON")
             if not isinstance(body, dict):

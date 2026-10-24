@@ -64,9 +64,12 @@ public static class ResultForwarder
     {
         try
         {
+            // A plain body with its length: JsonContent streams it chunked, which the match
+            // server (Python's http.server) reads as empty ("unknown mode").
             using var message = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/server/results")
             {
-                Content = JsonContent.Create(payload)
+                Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(payload),
+                                            System.Text.Encoding.UTF8, "application/json")
             };
             message.Headers.Add("X-Server-Key", key);
             var response = await Http.SendAsync(message);
