@@ -499,6 +499,28 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
 }
 
 // DWORD XNetGetTitleXnAddr(caller, XNADDR*)
+// Dev: NHL_FIND_STRING=<text> logs where the game image holds that text (to
+// find the code that uses it).
+void FindStringOnce(uint8_t* base) {
+  static std::once_flag once;
+  std::call_once(once, [base] {
+    const char* want = std::getenv("NHL_FIND_STRING");
+    if (!want || !*want) return;
+    const size_t n = std::strlen(want);
+    for (uint32_t page = 0x82000000u; page < 0x84000000u; page += 0x10000) {
+      MEMORY_BASIC_INFORMATION mbi{};
+      if (!VirtualQuery(base + page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+          (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        continue;
+      const uint8_t* p = base + page;
+      for (uint32_t i = 0; i + n <= 0x10000; ++i)
+        if (p[i] == uint8_t(want[0]) && std::memcmp(p + i, want, n) == 0)
+          REXLOG_INFO("[online] '{}' at {:08X}", want, page + i);
+    }
+    REXLOG_INFO("[online] searched the game image for '{}'", want);
+  });
+}
+
 REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
   NHL_SDK(NetDll_XNetGetTitleXnAddr);
   if (!Cfg().enabled) return CallSdk();
@@ -723,6 +745,7 @@ REX_HOOK_RAW(__imp__XNetLogonGetTitleID) {
 
 // DWORD XamUserGetSigninState(user): 2 = signed in to Live.
 REX_HOOK_RAW(__imp__XamUserGetSigninState) {
+  FindStringOnce(base);
   NHL_SDK(XamUserGetSigninState);
   const uint32_t user = ctx.r3.u32;
   CallSdk();

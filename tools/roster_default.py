@@ -200,6 +200,12 @@ def main():
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
     if names:
         write_names(game, names)
+    # The menu patches travel in the same pack.
+    import ui_patch
+    raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()
+    patched, _, _ = ui_patch.patch_matchmaking(raw)
+    (game / "_mods" / ui_patch.MATCHMAKING).parent.mkdir(parents=True, exist_ok=True)
+    (game / "_mods" / ui_patch.MATCHMAKING).write_bytes(patched)
 
 
 if __name__ == "__main__":

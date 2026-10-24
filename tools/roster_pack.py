@@ -1,4 +1,5 @@
-"""Build a roster pack: the files tools/roster_default.py put in <game>/_mods,
+"""Build a roster pack: the files tools/roster_default.py (rosters, team names)
+and tools/ui_patch.py (menus) put in <game>/_mods,
 as patches against the player's own game files.
 
 A pack carries only what changed (the roster's records, the team names), not
@@ -72,7 +73,8 @@ def main():
     game = pathlib.Path(args.game)
     mods = game / "_mods"
     files, body = [], bytearray()
-    for target in sorted(p for p in mods.rglob("*") if p.is_file()):
+    # rosterpack.json is what a launcher writes when it applies a pack.
+    for target in sorted(p for p in mods.rglob("*") if p.is_file() and p.name != "rosterpack.json"):
         rel = target.relative_to(mods).as_posix()
         old = (game / "_compiled" / rel).read_bytes()
         new = target.read_bytes()
