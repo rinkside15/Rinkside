@@ -345,6 +345,17 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 429, body)
         self.assertIn("try again", body["error"])
 
+    def test_summary(self):
+        self.register("Alice")
+        self.register("Bob")
+        self.call("POST", "/api/server/results", {"match_id": "s1", "mode": "ranked_versus", "host": "Alice",
+                                                  "guest": "Bob", "host_score": 4, "guest_score": 1},
+                  headers={"X-Server-Key": "blaze-key"})
+        status, body = self.call("GET", "/api/summary")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["players"], body["games"], body["online"]), (2, 1, 0))
+        self.assertEqual((body["recent"][0]["host"], body["recent"][0]["host_score"]), ("Alice", 4))
+
     def test_reports(self):
         token = self.register("Reporter1")
         req = urllib.request.Request(self.base + "/api/reports", method="POST", data=b"line 1\nline 2\n")

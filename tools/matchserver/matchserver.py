@@ -29,6 +29,8 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [...]}
     GET    /api/players/<username>                       -> stats + recent matches
+    GET    /api/summary                                  -> {"players", "games", "online",
+                                                            "recent": [last games]} (website)
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
@@ -583,6 +585,16 @@ class Records:
                 "goals_against")
         return [dict(zip(keys, r), rating=round(r[1])) for r in rows]
 
+    def summary(self) -> dict:
+        """Accounts, counted games and the latest results (the website's front page)."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            players = self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            games = self._db.execute("SELECT COUNT(*) FROM matches WHERE status = 'confirmed'").fetchone()[0]
+            recent = self._db.execute(MATCH_SELECT + " WHERE m.status = 'confirmed' ORDER BY m.created DESC "
+                                      "LIMIT 8").fetchall()
+        return {"players": players, "games": games, "recent": [dict(zip(MATCH_COLS, r)) for r in recent]}
+
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
@@ -789,6 +801,11 @@ class Tunnel(threading.Thread):
             return None
         user = self._verified.get(endpoint)
         return user[1] if user else None
+
+    def online_count(self) -> int:
+        """Games in the tunnel right now (registered within TUNNEL_ONLINE_TTL)."""
+        now = time.time()
+        return sum(1 for endpoint, seen in list(self._by_addr.values()) if now - seen <= TUNNEL_ONLINE_TTL)
 
     def online(self, xuid: int) -> bool:
         endpoint = self._endpoint_of.get(xuid)
@@ -1146,6 +1163,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     except ValueError:
                         raise ApiError(400, "limit must be a number")
                     self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit)})
+                elif method == "GET" and path == "/api/summary":
+                    out = records.summary()
+                    out["online"] = tunnel.online_count() if tunnel else 0
+                    self._send(200, out)
                 elif method == "GET" and path.startswith("/api/players/"):
                     name = urllib.parse.unquote(path[len("/api/players/"):])
                     self._send(200, records.player(name))
