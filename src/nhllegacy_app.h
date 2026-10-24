@@ -6,6 +6,8 @@
 
 #include "favorite_schedule.h"
 #include "src/dev_watch.h"
+#include "src/frame_pacing.h"
+#include "src/shader_seed.h"
 #include "modern_teams.h"
 #include <cmath>
 #include <cstdint>
@@ -316,6 +318,12 @@ class NhllegacyApp : public rex::ReXApp {
       // V-Sync: restart-required SDK cvar. Apply the persisted overlay choice;
       // an absent key leaves the SDK default (true) untouched.
       REXCVAR_SET(vsync, nhl::LoadVsync(REXCVAR_GET(vsync)));
+
+#ifdef NHL_HAVE_VULKAN_BACKEND
+      // Frame-rate cap: restart-required (sets the guest vblank rate, read once
+      // at GPU setup). 0 = the game's own pacing.
+      nhl::frame_pacing::Configure(nhl::LoadFpsCap(/*fallback=*/0));
+#endif
     }
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Enhancement A (docs/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
@@ -497,6 +505,10 @@ class NhllegacyApp : public rex::ReXApp {
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);
+#ifdef NHL_HAVE_VULKAN_BACKEND
+    // Before the SDK opens shader storage (after OnPostSetup).
+    nhl::shader_seed::Merge(rex::filesystem::GetExecutableFolder(), cache_root());
+#endif
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
     // The modern teams' logo wrappers go into _mods, which the loose tree merges

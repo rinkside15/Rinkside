@@ -33,7 +33,8 @@ param(
     [switch]$SkipBuild,              # package a PREBUILT dir (e.g. the Vulkan PGO build) as-is
     [string]$BuildDirOverride = "",  # use this build dir instead of out\build\<Preset>
     [string]$FfmpegExe = (Join-Path $PSScriptRoot "vendor\ffmpeg\ffmpeg.exe"), # VP6 bridge decoder
-    [switch]$NoFfmpeg                # skip bundling ffmpeg (VP6 movies won't decode for users w/o it)
+    [switch]$NoFfmpeg,               # skip bundling ffmpeg (VP6 movies won't decode for users w/o it)
+    [string]$ShaderSeedDir = ""      # shader storage to ship as shader_seed.* (src/shader_seed.cpp)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -186,6 +187,18 @@ $PayloadTracy = Join-Path $BuildDir $TracyDll
 if (Test-Path $PayloadTracy) { Copy-Item $PayloadTracy $Payload }
 $FfxDlls | ForEach-Object { Copy-Item $_.FullName $Payload }
 Set-Content -Path (Join-Path $Payload "manifest.toml") -Value $ManifestText -Encoding ascii
+
+# Optional shader/pipeline seed (src/shader_seed.cpp): a well-played cache's
+# <cache_root>\shaders\shareable\*.xsh / *.xpso, recorded with THIS build's SDK
+# (the format version is in the file header). Shipped as shader_seed.<name> so
+# a first launch creates the pipelines at boot instead of hitching mid-game.
+# The .xsh holds the game's shader microcode - not tracked in git.
+if ($ShaderSeedDir) {
+    $Seeds = Get-ChildItem $ShaderSeedDir -File | Where-Object { $_.Extension -in '.xsh', '.xpso' }
+    if (-not $Seeds) { throw "no .xsh/.xpso files in -ShaderSeedDir '$ShaderSeedDir'" }
+    $Seeds | ForEach-Object { Copy-Item $_.FullName (Join-Path $Payload "shader_seed.$($_.Name)") }
+    Write-Host "Bundled shader seed ($($Seeds.Count) files) -> payload\"
+}
 
 # ffmpeg.exe for the VP6 host-decode bridge (src/vp6_bridge.cpp). The bridge spawns
 # "ffmpeg.exe" with a NULL application name, so CreateProcess finds it beside

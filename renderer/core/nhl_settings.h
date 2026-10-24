@@ -129,6 +129,12 @@ inline void SaveFullscreen(bool v) { SaveSetting("fullscreen", v ? "1" : "0"); }
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }
 inline void SaveVsync(bool v) { SaveSetting("vsync", v ? "1" : "0"); }
 
+// Frame-rate cap (src/frame_pacing.cpp): 0 = the game's own pacing, -1 = uncapped,
+// otherwise frames per second. Restart-required (the guest vblank rate is read
+// once at GPU setup).
+inline int LoadFpsCap(int fallback) { return LoadInt("fps_cap", fallback, -1, 500); }
+inline void SaveFpsCap(int v) { SaveSetting("fps_cap", std::to_string(v)); }
+
 // Monitor index: 0 = default (current), 1.. = a specific display.
 inline int LoadMonitor(int fallback) { return LoadInt("monitor", fallback, 0, 16); }
 inline void SaveMonitor(int v) {
