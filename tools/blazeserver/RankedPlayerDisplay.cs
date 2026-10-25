@@ -82,42 +82,6 @@ public static class RankedPlayerDisplay
         }
     }
 
-    public sealed record HeadToHead(int Wins, int Losses, int Draws)
-    {
-        public int Games => Wins + Losses + Draws;
-        // Appended to a player's label: their record against the other player.
-        public string Suffix => Games == 0 ? "" :
-            $" H2H {Wins.ToString(CultureInfo.InvariantCulture)}-{Losses.ToString(CultureInfo.InvariantCulture)}" +
-            (Draws == 0 ? "" : $"-{Draws.ToString(CultureInfo.InvariantCulture)}");
-    }
-
-    public static Task<HeadToHead?> FetchHeadToHeadAsync(string baseUrl, string name, string opponent) =>
-        FetchHeadToHeadAsync(Http, baseUrl, name, opponent);
-
-    // GET /api/players/<name>/vs/<opponent>: counted games between the two.
-    public static async Task<HeadToHead?> FetchHeadToHeadAsync(HttpClient http, string baseUrl, string name, string opponent)
-    {
-        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrEmpty(name) || string.IsNullOrEmpty(opponent)) return null;
-        try
-        {
-            using var response = await http.GetAsync(
-                $"{baseUrl.TrimEnd('/')}/api/players/{Uri.EscapeDataString(name)}/vs/{Uri.EscapeDataString(opponent)}");
-            if (!response.IsSuccessStatusCode) return null;
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            if (body.ValueKind != JsonValueKind.Object ||
-                !body.TryGetProperty("player", out var player) || player.ValueKind != JsonValueKind.String ||
-                !string.Equals(player.GetString(), name, StringComparison.OrdinalIgnoreCase)) return null;
-            int Count(string key) => body.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number &&
-                                     v.TryGetInt32(out var n) && n >= 0 ? n : -1;
-            int wins = Count("wins"), losses = Count("losses"), draws = Count("draws");
-            return wins < 0 || losses < 0 || draws < 0 ? null : new HeadToHead(wins, losses, draws);
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException or UriFormatException or InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
     private static int? Rgb(JsonElement tag, string key) =>
         tag.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number &&
         v.TryGetInt32(out var rgb) && rgb is >= 0 and <= 0xFFFFFF ? rgb : null;
