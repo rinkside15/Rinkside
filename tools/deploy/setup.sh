@@ -62,14 +62,30 @@ if [ ! -f /opt/nhl/blaze/game-server-provider-config.yml ]; then
   cat > /opt/nhl/blaze/game-server-provider-config.yml <<EOF
 MatchmakingServers:
 - 127.0.0.1
-PublicIp: 127.0.0.1
+PublicIp: auto
 ZProtocolPort: 3737
 PortRangeStart: 17600
 PortRangeEnd: 17700
 EOF
 fi
+# Players reach the Online Team Play game servers at this machine's public address
+# ("auto": the provider looks it up); older configs said 127.0.0.1.
+sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' /opt/nhl/blaze/game-server-provider-config.yml
+
+# Hockey Ultimate Team keeps its clubs in PostgreSQL (database rinkside, user nhl).
+command -v psql >/dev/null || { apt-get update -qq && apt-get install -y postgresql; }
+systemctl enable --now postgresql >/dev/null 2>&1 || true
+[ -f /opt/nhl/db.key ] || python3 -c "import secrets; print(secrets.token_hex(16))" > /opt/nhl/db.key
+dbkey="$(cat /opt/nhl/db.key)"
+sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname='nhl'" | grep -q 1 ||
+  sudo -u postgres psql -qc "CREATE ROLE nhl LOGIN PASSWORD '$dbkey'"
+sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='rinkside'" | grep -q 1 ||
+  sudo -u postgres psql -qc "CREATE DATABASE rinkside OWNER nhl"
+grep -q '^DatabaseConnectionString:' /opt/nhl/blaze/zamboni-config.yml ||
+  echo "DatabaseConnectionString: Host=127.0.0.1;Port=5432;Username=nhl;Password=$dbkey;Database=rinkside" >> /opt/nhl/blaze/zamboni-config.yml
+
 chown -R nhl:nhl /opt/nhl
-chmod 600 /opt/nhl/server.key
+chmod 600 /opt/nhl/server.key /opt/nhl/db.key
 
 cat > /etc/systemd/system/nhl-blaze.service <<EOF
 [Unit]
@@ -129,7 +145,7 @@ if [ -n "$domain" ]; then
   chmod 755 /opt/nhl/updates
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
-	# Short link for new players: the current install zip.
+	# Short links for new players: the setup program, and the install zip.
 	redir /download /updates/download/RinkSide-Setup.exe 302
 	redir /download.zip /updates/download/RinkSide.zip 302
 	header {
