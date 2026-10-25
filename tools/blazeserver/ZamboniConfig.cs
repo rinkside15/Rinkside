@@ -47,9 +47,15 @@ public class ZamboniConfig
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
-    public string HutNewsText { get; set; } = "Ultimate Team with this season's players. Coins are on the house: open as many packs as you like.";
-    // Hockey Ultimate Team: credits a club never goes below (0: the game's own economy).
-    public int HutMinimumCredits { get; set; } = 9_999_999;
+    public string HutNewsText { get; set; } = "Ultimate Team with this season's players. Start with 20,000 coins, earn more every game, and try the Legacy Pack.";
+    // Hockey Ultimate Team: credits a club never goes below (0: off, the club spends what it earns).
+    public int HutMinimumCredits { get; set; } = 0;
+    // The credits of a new club, and of every game by its result (besides the game's own award;
+    // online games pay double).
+    public int HutStartingCredits { get; set; } = 20_000;
+    public int HutWinCredits { get; set; } = 600;
+    public int HutDrawCredits { get; set; } = 400;
+    public int HutLossCredits { get; set; } = 300;
 
     // The ticker along the bottom of the menus (Components/Blaze/TickerComponent.cs).
     public List<string> TickerMessages { get; set; } = new()

@@ -30,7 +30,10 @@ public class UltimateTeamHost : IServerProvider
             var staticDir = Path.Combine(hutDir, "Static");
             LoadStaticTables(connectionString, staticDir);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
-            UltimateTeam.MinimumCredits = Math.Max(0, Program.ZamboniConfig.HutMinimumCredits);
+            var config = Program.ZamboniConfig;
+            UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
+            UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
+            UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
             Logger.Info("Hockey Ultimate Team on");
             return true;
         }

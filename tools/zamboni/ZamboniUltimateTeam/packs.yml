@@ -106,8 +106,8 @@ Packs:
             rare: 0
   #Peewee pack
   - PackId: 2
-    PackStoreId: 1
-    CoinCost: 350
+    PackStoreId: 60
+    CoinCost: 250
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -116,7 +116,7 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Peewee Pack"
-    Description: "5 items, mostly bronze."
+    Description: "7 items: 4 players and 3 more (players, training, contracts)."
     Folder: 1
     Category: 0
     ArtId: 0
@@ -162,8 +162,8 @@ Packs:
                   RangeEnd: 0
   #Standard pack
   - PackId: 5
-    PackStoreId: 4
-    CoinCost: 1000
+    PackStoreId: 61
+    CoinCost: 600
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -172,9 +172,9 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Standard Pack"
-    Description: "5 items with at least one silver."
+    Description: "12 items: 6 players and 6 more (training, contracts, jerseys, logos)."
     Folder: 1
-    Category: 1
+    Category: 0
     ArtId: 1
     Loot:
       Guaranteed:
@@ -221,8 +221,8 @@ Packs:
               CardType: Badge
   #Premium pack
   - PackId: 8
-    PackStoreId: 7
-    CoinCost: 2500
+    PackStoreId: 62
+    CoinCost: 1200
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -231,9 +231,9 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Premium Pack"
-    Description: "9 items, more gold."
+    Description: "14 items with at least 4 players rated 73 or more."
     Folder: 1
-    Category: 2
+    Category: 0
     ArtId: 2
     Loot:
       Limits:
@@ -350,8 +350,8 @@ Packs:
               CardType: Badge
   #Jumbo pack
   - PackId: 9
-    PackStoreId: 8
-    CoinCost: 5000
+    PackStoreId: 63
+    CoinCost: 2500
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -360,9 +360,9 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Jumbo Pack"
-    Description: "12 items."
+    Description: "22 items with at least 6 players rated 74 or more."
     Folder: 1
-    Category: 3
+    Category: 0
     ArtId: 3
     Loot:
       Limits:
@@ -480,8 +480,8 @@ Packs:
               CardType: Badge
   #Consumable pack
   - PackId: 13
-    PackStoreId: 12
-    CoinCost: 250
+    PackStoreId: 64
+    CoinCost: 150
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -490,9 +490,9 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Consumables Pack"
-    Description: "Contracts and training."
+    Description: "6 consumables: training, contracts and healing."
     Folder: 1
-    Category: 4
+    Category: 0
     ArtId: 4
     Loot:
       Randomized:
@@ -560,8 +560,8 @@ Packs:
                   RangeEnd: 4
   #Team items pack
   - PackId: 25
-    PackStoreId: 24
-    CoinCost: 400
+    PackStoreId: 65
+    CoinCost: 250
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -570,9 +570,9 @@ Packs:
     SaleType: 0
     State: 1
     Name: "Team Items Pack"
-    Description: "Jerseys, logos and arenas."
+    Description: "8 team items: jerseys, logos, coaches and arenas."
     Folder: 1
-    Category: 5
+    Category: 0
     ArtId: 5
     Loot:
       Limits:
@@ -621,8 +621,8 @@ Packs:
                   RangeEnd: 4
   #Legacy pack: NHL Legacy's own 2014 players (their ratings and teams then) and the legends
   - PackId: 38
-    PackStoreId: 37
-    CoinCost: 2500
+    PackStoreId: 66
+    CoinCost: 1500
     Attributes: 0
     Availability: 1
     StartDate: 0
@@ -633,7 +633,7 @@ Packs:
     Name: "Legacy Pack"
     Description: "5 players as they were in NHL Legacy, at least one gold. Legends inside."
     Folder: 1
-    Category: 2
+    Category: 0
     ArtId: 6
     Loot:
       Guaranteed:

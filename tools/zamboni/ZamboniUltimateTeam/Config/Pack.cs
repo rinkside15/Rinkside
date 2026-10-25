@@ -31,8 +31,9 @@ namespace ZamboniUltimateTeam.Config
         [YamlIgnore]
         public StorePackTypeData StorePackTypeData => new()
         {
-            // NHL Legacy buys a pack by this id (createPack's PTYP): the pack type.
-            mId = (StorePackId)PackId,
+            // NHL Legacy buys a pack by this id (createPack's PTYP). Ids of its own packs show
+            // its names for them (and some no pack): the store's ids are past them.
+            mId = (StorePackId)PackStoreId,
             mCoinCost = CoinCost,
             mAttributes = (StorePackAttribute)Attributes,
             mAvailability = (StorePackAvailability)Availability,
@@ -49,7 +50,7 @@ namespace ZamboniUltimateTeam.Config
             mCategory = (byte)Category,
             mArtId = (ushort)ArtId,
             mAssetId = (uint)ArtId,
-            mPackId = (short)PackId,
+            mPackId = (short)PackStoreId,
             mPackTypeId = (short)PackId,
             mPremium = (byte)Premium,
         };

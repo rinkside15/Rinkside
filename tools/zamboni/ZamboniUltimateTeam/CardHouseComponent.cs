@@ -128,7 +128,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         if (generalInfo == null)
         {
             int credits = 0;
-            if (await HutManager.IsFirstTeam(userId)) credits = 1000;
+            if (await HutManager.IsFirstTeam(userId)) credits = UltimateTeam.StartingCredits;
             generalInfo = await HutManager.SetGeneralInfo(new GeneralInfo
             {
                 mCredits = credits,
@@ -1107,9 +1107,16 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         {
             if (_userIdStartedTimeStampMap.TryRemove(userId, out var startedTimeStamp))
             {
-                if (UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 600)
+                // A game of 4 minutes at least (short periods count; quitting at once does not).
+                if (UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
                 {
-                    int credits = request.mCredits;
+                    int credits = request.mCredits + request.mMatchResult switch
+                    {
+                        MatchResult.CARDHOUSE_MATCHRESULT_WON or MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP => UltimateTeam.GameCredits.Won,
+                        MatchResult.CARDHOUSE_MATCHRESULT_DRAW => UltimateTeam.GameCredits.Draw,
+                        MatchResult.CARDHOUSE_MATCHRESULT_LOST or MatchResult.CARDHOUSE_MATCHRESULT_LOST_CUP => UltimateTeam.GameCredits.Lost,
+                        _ => 0,
+                    };
                     if (_onlineGames.TryRemove(userId, out bool isOnline))
                     {
                         if (isOnline)
@@ -1226,7 +1233,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
 
-        var pack = UltimateTeam.PackConfig.Packs.FirstOrDefault(pack => pack.PackId.Equals((int)request.mPackType));
+        // A pack of the store by its store id; one off the shelf (the starter pack) by its type.
+        var packs = UltimateTeam.PackConfig.Packs;
+        var pack = packs.FirstOrDefault(pack => pack.State != 0 && pack.PackStoreId == (int)request.mPackType)
+                   ?? packs.FirstOrDefault(pack => pack.PackId == (int)request.mPackType);
         if (pack == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_IMPLEMENTED);
 
         if (!await HutHelper.Withdraw(userId, pack.StorePackTypeData.mCoinCost))

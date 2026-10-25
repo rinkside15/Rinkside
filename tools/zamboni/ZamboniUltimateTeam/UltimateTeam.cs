@@ -14,6 +14,10 @@ public static class UltimateTeam
     // RinkSide: a club never has fewer credits than this (0: off). Spending still
     // works; the balance is topped back up when it is read.
     public static int MinimumCredits { get; set; }
+    // RinkSide: the credits of a new club, and of a game (by its result: won, a draw or lost in
+    // overtime, lost) besides the game's own award.
+    public static int StartingCredits { get; set; } = 1000;
+    public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     private static string _packConfigPath;
     private static string _tournamentConfigPath;
     private static string _hutConfigConfigPath;
