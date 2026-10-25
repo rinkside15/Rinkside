@@ -775,6 +775,7 @@ enum class Fit {
   kDisc,    // centre-ice disc: the clip is the disc's inner square bound; the
             // disc is repainted (fill colour, or the colour just inside its
             // rim) and the art drawn inside
+  kBareDisc, // as kDisc, without art: plain ice where the logo was
 };
 struct Slot {
   const char *archive, *entry;
@@ -980,7 +981,7 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
           img.at(x, y)[c] = uint8_t(sum[c] / n);
     return {rx0, ry0, rx1, ry1};
   }
-  if (slot.fit == Fit::kDisc) {
+  if (slot.fit == Fit::kDisc || slot.fit == Fit::kBareDisc) {
     const float cx = (rx0 + rx1) / 2.f, cy = (ry0 + ry1) / 2.f, r = (rx1 - rx0) / 2.f;
     uint8_t colour[3] = {uint8_t(slot.fill >> 16), uint8_t(slot.fill >> 8), uint8_t(slot.fill)};
     if (!slot.fill)
@@ -991,6 +992,8 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
         if (dx * dx + dy * dy <= r * r)
           std::copy_n(colour, 3, img.at(x, y));
       }
+    if (slot.fit == Fit::kBareDisc)
+      return {rx0, ry0, rx1, ry1};
     // The art in the disc's inscribed square, slightly inset.
     const unsigned half = unsigned(r * 0.68f);
     x0 = unsigned(cx) - half, x1 = unsigned(cx) + half;
@@ -1200,7 +1203,10 @@ constexpr ArenaSlot Backdrop(uint64_t hash, ArtId art, unsigned x0, unsigned y0,
                  {ax0, 0, ax1, ax1 ? 1u : 0u}}};
 }
 constexpr ArenaSlot Disc(uint64_t hash, uint32_t fill = 0) {
-  return {hash, {nullptr, nullptr, kTitle, Fit::kDisc, false, {144, 144, 880, 880}, {}, fill}};
+  return {hash, {nullptr, nullptr, kTitle, Fit::kBareDisc, false, {144, 144, 880, 880}, {}, fill}};
+}
+constexpr ArenaSlot Clear(uint64_t hash) {
+  return {hash, {nullptr, nullptr, kEmblem, Fit::kClear}};
 }
 constexpr ArenaSlot Contain(uint64_t hash, ArtId art) {
   return {hash, {nullptr, nullptr, art, Fit::kContain}};
@@ -1303,14 +1309,16 @@ const ArenaSlot kArenaSlots[] = {
     Tile(0xE6C31E7F72275F43ull, kEmblem, 40, 296, 216, 472), Tile(0xE6C31E7F72275F43ull, kEmblem, 24, 24, 232, 232),
     Erase(0xE6C31E7F72275F43ull, 0, 10, 96, 38),                 // puck_777
     Tile(0xEB79BEF60ABE4CCCull, kEmblem, 40, 296, 216, 472), Erase(0xEB79BEF60ABE4CCCull, 0, 10, 96, 38), // puck_77
-    // Centre-ice discs (1024x1024, centre 512, rim at about 380).
+    // Centre-ice discs (1024x1024, centre 512, rim at about 380): left as
+    // plain ice, no logo.
     Disc(0x8E24C5083AC16F13ull, 0xE6E8E6),                       // centerlogo_254 EA SPORTS
     Disc(0xCEF2C0C7F450B812ull, 0xE6E8E6),                       // centerlogo_500 EA SPORTS
     Disc(0x547ADADE3611E0A2ull),                                 // centerlogo_515 EA SPORTS (cyan)
     Disc(0x136283D2BF8608C3ull), Disc(0x3A643B2D5C056C43ull),    // centerlogo_507/508 Hockey UT
     Disc(0x5CB66B3169902891ull), Disc(0xA06C90D480BDACE3ull),    // centerlogo_510/511 Hockey League
-    // Ice decals and rafter banners (transparent): replaced whole.
-    Contain(0x9B07E660056DEB91ull, kEmblem), Contain(0xF7DC62B66FBEC51Dull, kEmblem),      // EA SPORTS
+    // Ice decals and rafter banners (transparent): replaced whole; the
+    // EA SPORTS ice decals are cleared.
+    Clear(0x9B07E660056DEB91ull), Clear(0xF7DC62B66FBEC51Dull),                            // EA SPORTS
     Contain(0x9EF93951A99F30FBull, kTitle), Contain(0x0CEA32D201B13A78ull, kTitle),        // league shields
     Contain(0x86149EF951A45730ull, kTitle), Contain(0xC22E924EC14B802Cull, kTitle),
     Contain(0xD5C810EED81DF127ull, kWordmark), Contain(0x48AE31AE7475CCE8ull, kWordmark), // EASHL playoffs
@@ -1318,6 +1326,65 @@ const ArenaSlot kArenaSlots[] = {
     Contain(0x6838F7DFE74CF19Cull, kWordmark), Contain(0xF3BCE74BAF53ECD7ull, kWordmark), // series LHEAS
     Contain(0xA631C1C9A271D51Aull, kWordmark), Contain(0xA1C4DF60C063660Full, kWordmark), // champions LHEAS
     Contain(0x9C29BD410EE5EB84ull, kWordmark), Contain(0x2C3EF34A758309B1ull, kWordmark), // banners
+    // Sponsor ads on the ice (rendering/icesurface ice_hotspot_*; _0_ 512x512
+    // and _1_ 512x256 copies): cleared to plain ice.
+    Clear(0x43ECD786A32DEE93ull), // ice_hotspot_0_26 Teleclub
+    Clear(0x95F72BD28B9E3BB2ull), // ice_hotspot_0_36 orange
+    Clear(0x0D9C2A37CA6E615Aull), // ice_hotspot_0_37 Blick am Abend
+    Clear(0x4261CBAE627226D5ull), // ice_hotspot_0_3 Subway
+    Clear(0xE4751E3A2134D311ull), // ice_hotspot_0_40 Vaillant Arena
+    Clear(0x09B7FFCD14E6D204ull), // ice_hotspot_0_42 Kolping Arena
+    Clear(0x9DB7A2C52B1744B6ull), // ice_hotspot_0_43 PostFinance Arena
+    Clear(0x490DEE5EC3DA0018ull), // ice_hotspot_0_44 Diners Club Arena
+    Clear(0x82E4112E2D0B8811ull), // ice_hotspot_0_48 Honda
+    Clear(0x584A5AF207144401ull), // ice_hotspot_0_4 Old Dutch
+    Clear(0x487E847AE116C54Aull), // ice_hotspot_0_50 Verizon
+    Clear(0x867274E535E90D65ull), // ice_hotspot_0_53 Honda
+    Clear(0x3FA1628ED93AA9BDull), // ice_hotspot_0_54 Subway
+    Clear(0x97D47CEBBB263B8Full), // ice_hotspot_0_55 Tim Hortons
+    Clear(0x7B98875F2FD9AD96ull), // ice_hotspot_0_56 Subaru
+    Clear(0x9C2545B8DAE5A027ull), // ice_hotspot_0_57 BCF Arena
+    Clear(0xE8064E827DD14DEFull), // ice_hotspot_0_58 The Red Bulletin
+    Clear(0xA26B3A64681D9B83ull), // ice_hotspot_0_59 Bossard Arena
+    Clear(0x325CB20F5C16360Dull), // ice_hotspot_0_65 Radio Sunshine
+    Clear(0x2B0FA065499296AAull), // ice_hotspot_0_66 Radio Central
+    Clear(0xB80F19E537376B90ull), // ice_hotspot_0_68 Davos Klosters
+    Clear(0x82DDC6DF165CBF9Aull), // ice_hotspot_0_69 BMO
+    Clear(0x70DBC573000B14F7ull), // ice_hotspot_0_70 BMO
+    Clear(0xFBCD541ACEED0CAAull), // ice_hotspot_0_71 MasterCard
+    Clear(0xB0EDC7F121E612BAull), // ice_hotspot_0_72 Gatorade
+    Clear(0x7C5995A5610BA0ACull), // ice_hotspot_0_74 Rogers
+    Clear(0x6B5849F8D2CA863Aull), // ice_hotspot_0_75 Sportal HD
+    Clear(0xD7A7920E684EB03Bull), // ice_hotspot_0_76 Zattoo
+    Clear(0x1F431B896002C9A3ull), // ice_hotspot_1_26 Teleclub
+    Clear(0x28533EC7B9D7EFE9ull), // ice_hotspot_1_36 orange
+    Clear(0x68D7F500FA05FB07ull), // ice_hotspot_1_37 Blick am Abend
+    Clear(0x53C88B73A0AF13E8ull), // ice_hotspot_1_3 Subway
+    Clear(0xA8A0106B9D151C45ull), // ice_hotspot_1_40 Vaillant Arena
+    Clear(0x3DD41C57B58EB9DAull), // ice_hotspot_1_42 Kolping Arena
+    Clear(0x1B94832F64A5639Cull), // ice_hotspot_1_43 PostFinance Arena
+    Clear(0x9C9CA80109096D9Aull), // ice_hotspot_1_44 Diners Club Arena
+    Clear(0xE6D9790A32184112ull), // ice_hotspot_1_48 Honda
+    Clear(0xED96631AA26EDC24ull), // ice_hotspot_1_4 Old Dutch
+    Clear(0xEF4AB38830FB332Aull), // ice_hotspot_1_50 Verizon
+    Clear(0xE67838EA30402918ull), // ice_hotspot_1_52 20 Minuten
+    Clear(0x33B896BB4ACAD247ull), // ice_hotspot_1_53 Honda
+    Clear(0x00B9BEB683126555ull), // ice_hotspot_1_54 Subway
+    Clear(0x5094ADE14FCC6D69ull), // ice_hotspot_1_55 Tim Hortons
+    Clear(0xEBE8EE49674CBFA8ull), // ice_hotspot_1_56 Subaru
+    Clear(0xFFDD47827C311631ull), // ice_hotspot_1_57 BCF Arena
+    Clear(0x6B6EA4C2009D99CCull), // ice_hotspot_1_58 The Red Bulletin
+    Clear(0xC73EFA245C4D96EEull), // ice_hotspot_1_59 Bossard Arena
+    Clear(0x4D9070743E6E7749ull), // ice_hotspot_1_65 Radio Sunshine
+    Clear(0xC914072B256E298Full), // ice_hotspot_1_66 Radio Central
+    Clear(0xABE0962951D994A2ull), // ice_hotspot_1_68 Davos Klosters
+    Clear(0xB7620E69128D5EA4ull), // ice_hotspot_1_69 BMO
+    Clear(0x724C19CD9407E9D6ull), // ice_hotspot_1_70 BMO
+    Clear(0x02FAA37F587DA781ull), // ice_hotspot_1_71 MasterCard
+    Clear(0x409F1F3A19257187ull), // ice_hotspot_1_72 Gatorade
+    Clear(0x21D95EC4704A9C25ull), // ice_hotspot_1_74 Rogers
+    Clear(0x3AC4D2705C7667A3ull), // ice_hotspot_1_75 Sportal HD
+    Clear(0xF6560C22C18E3832ull), // ice_hotspot_1_76 Zattoo
 };
 uint64_t Fnv1a(const uint8_t *p, size_t n) {
   uint64_t h = 0xCBF29CE484222325ull;
