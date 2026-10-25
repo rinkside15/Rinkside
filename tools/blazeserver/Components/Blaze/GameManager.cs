@@ -27,6 +27,11 @@ internal class GameManager : GameManagerBase.Server
 
     private static void OnTimedEvent(object sender, ElapsedEventArgs e)
     {
+        if (ServerManager.GetQueuedPlayers().IsEmpty) return;
+
+        // A search first fills an open lobby of its mode (an Online Team Play game
+        // takes up to 12; a host can make a Play With Friends lobby public).
+        JoinOpenGames();
         if (ServerManager.GetQueuedPlayers().Count <= 1) return;
 
         // Same mode and, as the client demands (OSDK_matchExact), the same
@@ -56,6 +61,51 @@ internal class GameManager : GameManagerBase.Server
                             $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}");
                 _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest);
             }
+        }
+    }
+
+    private static void JoinOpenGames()
+    {
+        var reserved = new Dictionary<ulong, int>();
+        foreach (var queued in ServerManager.GetQueuedPlayers().Values.ToList())
+        {
+            if (!ServerManager.IsConnected(queued.ServerPlayer)) continue;
+            var game = ServerManager.GetServerGames().Values.FirstOrDefault(g => IsOpenFor(g, queued, reserved));
+            if (game == null) continue;
+
+            var id = game.ReplicatedGameData.mGameId;
+            reserved[id] = reserved.GetValueOrDefault(id) + 1;
+            ServerManager.RemoveQueuedPlayerByUserId(queued.ServerPlayer.UserIdentification.mAccountId);
+            Logger.Info($"match: {queued.ServerPlayer.UserIdentification.mName} joins open game {id}");
+            _ = JoinOpenGame(game, queued);
+        }
+    }
+
+    private static bool IsOpenFor(ServerGame game, QueuedPlayer queued, Dictionary<ulong, int> reserved)
+    {
+        var data = game.ReplicatedGameData;
+        if (!data.mGameSettings.HasFlag(GameSettings.OpenToMatchmaking)) return false;
+        if (data.mGameState != GameState.INITIALIZING && data.mGameState != GameState.PRE_GAME) return false;
+        if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
+        if (data.mGameAttribs == null ||
+            data.mGameAttribs.GetValueOrDefault("OSDK_gameMode") != Rule(queued, "OSDK_gameMode") ||
+            data.mGameAttribs.GetValueOrDefault("OSDK_rosterVersion") != Rule(queued, "OSDK_rosterVersion"))
+            return false;
+        var capacity = data.mSlotCapacities.Sum(c => (int)c);
+        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) < capacity;
+    }
+
+    private static async Task JoinOpenGame(ServerGame game, QueuedPlayer queued)
+    {
+        try
+        {
+            await game.AddGameParticipant(queued.ServerPlayer,
+                ServerGame.MatchmakingReason(queued.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+            UpdateGameLobbies();
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"{queued.ServerPlayer.UserIdentification.mName} could not join game {game.ReplicatedGameData.mGameId}: {e.Message}");
         }
     }
 
