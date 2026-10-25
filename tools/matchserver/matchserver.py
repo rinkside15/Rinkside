@@ -626,6 +626,19 @@ class Records:
                 "goals_against")
         return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
 
+    def players(self) -> list[dict]:
+        """Every account with its rating and record, best rating first (the game's
+        Community leaderboard and player list)."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            rows = self._db.execute(
+                "SELECT u.username, COALESCE(s.rating, ?), COALESCE(s.games, 0), COALESCE(s.wins, 0), "
+                "COALESCE(s.losses, 0), COALESCE(s.draws, 0) FROM users u LEFT JOIN stats s ON s.user_id = u.id "
+                "ORDER BY COALESCE(s.rating, ?) DESC, u.username COLLATE NOCASE",
+                (START_RATING, START_RATING)).fetchall()
+        keys = ("username", "rating", "games", "wins", "losses", "draws")
+        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
+
     def summary(self) -> dict:
         """Accounts, counted games and the latest results (the website's front page)."""
         with self._lock, self._db:
@@ -1205,6 +1218,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     except ValueError:
                         raise ApiError(400, "limit must be a number")
                     self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit)})
+                elif method == "GET" and path == "/api/players":
+                    self._send(200, {"players": records.players()})
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
                     out["online"] = tunnel.online_count() if tunnel else 0
