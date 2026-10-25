@@ -322,10 +322,10 @@ def check_ranked_team_select(game, cache):
     assert len(before) == len(after)
     old_pool, pool = unpack(original["1"]), unpack(overlay["1"])
     old_values, values = constant_values(old_pool), constant_values(pool)
-    # Push literals replaced by dictionary opcodes: _UpdateUserDisplay's except
-    # its OPPONENT_USERNAME Push (5511..5515), and _SetUserName's six. Every
-    # remaining literal keeps its value and position in the loader's sequence.
-    removed = [*range(5468, 5511), *range(5516, 5549), *range(5787, 5793)]
+    # Push literals replaced by dictionary opcodes: all 81 of _UpdateUserDisplay's
+    # and _SetUserName's six. Every remaining literal keeps its value and position
+    # in the loader's sequence.
+    removed = [*range(5468, 5549), *range(5787, 5793)]
     assert len(old_values) == 7870 and len(values) == 7870 - len(removed)
     expected_values = [v for i, v in enumerate(old_values) if i not in set(removed)]
     for index, key in ((0xCE, "RS_displayName"), (0xD1, "txtUserName"), (0x4E, "RS_nameColor"),

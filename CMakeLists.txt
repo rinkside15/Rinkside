@@ -15,6 +15,8 @@ include(generated/rexglue.cmake)
 set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
+    src/name_tags.cpp
+    src/name_tag_hooks.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
@@ -299,7 +301,7 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(src/favorite_schedule.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
 
 if(WIN32)

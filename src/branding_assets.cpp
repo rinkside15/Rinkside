@@ -357,7 +357,7 @@ private:
 // 5 group, 6 guest total, 7 user count, 8 group count. Before the guest loop,
 // 4 is the name, 6 the server attributes and 7 the name field. Dictionary
 // indices are validated by WithRankedPlayerNames.
-Bytes UserDisplayWithTags(const Bytes &actions, size_t base, size_t size, size_t kept_header) {
+Bytes UserDisplayWithTags(size_t base, size_t size) {
   Asm a(base);
   const unsigned loop = a.Label(), end = a.Label(), has_user = a.Label(),
                  named = a.Label(), no_attributes = a.Label(), label = a.Label(),
@@ -438,10 +438,10 @@ Bytes UserDisplayWithTags(const Bytes &actions, size_t base, size_t size, size_t
   a({0xB9, 0x03, 0x59, 0x59, 0x59, 0xB9, 0x01, 0xAF, 0x44, 0xA2, 0xBF, 0x52,
      0xA3, 0x01, 0x4F, 0x52, 0xA3, 0x01, 0x50, 0x52, 0x49});
   a.Branch(0x9D, next);
-  a({0x96});  // the kept Push: its loader literal array is unchanged
-  a.Align();
-  a.Raw(std::span(actions).subspan(kept_header, 8));
-  a({0x4E, 0xA2, 0x8B, 0x52, 0x17});
+  // The original Push's value is undefined (literal type 3); (0).RS_nameColor is
+  // undefined too, without a Push (this archive's loader resolves Pushes in place).
+  a({0x59, 0xAF, 0x4E, 0xA2, 0x8A, 0xB5, 0x02, 0xB9, 0x02, 0xAF, 0x14,
+     0xA2, 0x8B, 0x52, 0x17});
   a.Bind(next);
   a({0xB9, 0x03, 0x50});
   a.Store(3);
@@ -568,7 +568,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
            {0xC1, "GetServerPlayerAttributes"}, {0xCE, "Right side team: "},
            {0xD1, "Left side team: "}, {0x236, "txtUserName"},
            // _UpdateUserDisplay's calls and the trace text reused for tag keys.
-           {0x44, "mSession"}, {0x8B, "setAttribute"}, {0xA3, "ltxt"},
+           {0x14, "gEaso"}, {0x44, "mSession"}, {0x8A, "OPPONENT_USERNAME"},
+           {0x8B, "setAttribute"}, {0xA3, "ltxt"},
            {0xAF, "GetGroupCount"}, {0xBC, "GetGroupAtIndex"}, {0xBF, "GetLocalUser"},
            {0xC0, "GetName"}, {0xFF, "GetUserCount"}, {0x14F, "GetGroup"},
            {0x150, "GetIndexInSession"}, {0x19D, "GetUserAtIndex"},
@@ -619,23 +620,23 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
       actions[user_display + update_kept] != 0x96)
     throw std::runtime_error("team-select user display not found");
   // _parseStream requires Push literals to consume the constant table in order.
-  // The rewritten bodies no longer consume most of their literal records. Compact
-  // those records and reindex the remaining Push arrays, retaining every value.
-  // _UpdateUserDisplay keeps one Push (the OPPONENT_USERNAME reset value).
-  constexpr unsigned update_first = 5468, update_count = 81, kept_first = 5511,
-                     kept_count = 5;
-  const std::array<std::pair<unsigned, unsigned>, 3> removed_ranges = {
-      {{update_first, kept_first},
-       {kept_first + kept_count, update_first + update_count},
-       {5787, 5793}}};
+  // The rewritten bodies consume none of their literal records (no Push is left
+  // in them). Compact those records and reindex the remaining Push arrays,
+  // retaining every value.
+  constexpr unsigned update_first = 5468, update_count = 81;
+  const char *ab_skip = std::getenv("NHL_BRANDING_SKIP");  // TEMP A/B
+  const bool rewrite_display =
+      !(ab_skip && std::string_view(ab_skip).find("userdisplay") != std::string_view::npos);
+  std::vector<std::pair<unsigned, unsigned>> removed_ranges = {{5787, 5793}};
+  if (rewrite_display)
+    removed_ranges.insert(removed_ranges.begin(), {update_first, update_first + update_count});
   unsigned removed = 0;
   for (const auto &[from, to] : removed_ranges) removed += to - from;
   const unsigned count = Word(pool, 24);
   if (count != 7870 || 32 + size_t(count) * 8 > pool.size())
     throw std::runtime_error("unexpected team-select literal table");
   const size_t kept_header = (user_display + update_kept + 4) & ~size_t(3);
-  if (Word(actions, kept_header) != kept_count ||
-      Word(actions, Word(actions, kept_header + 4)) != kept_first)
+  if (Word(actions, kept_header) != 5 || Word(actions, Word(actions, kept_header + 4)) != 5511)
     throw std::runtime_error("unexpected team-select user display literals");
   std::vector<size_t> refs(count, actions.size());
   for (size_t p = 0; p + 12 < actions.size(); ++p) {
@@ -683,8 +684,9 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
     }
   }
   std::copy(display.begin(), display.end(), found);
-  std::copy_n(UserDisplayWithTags(actions, user_display, update_size, kept_header).begin(),
-              update_size, actions.begin() + user_display);
+  if (rewrite_display)
+    std::copy_n(UserDisplayWithTags(user_display, update_size).begin(), update_size,
+                actions.begin() + user_display);
   // Reuse diagnostic-only dictionary slots (trace text) as property-key aliases;
   // the field's actual name and the original player identity strings are intact.
   for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
@@ -1728,19 +1730,38 @@ void PrepareAssets(const std::filesystem::path &root,
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
   }
+  // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
+  const auto skipped = [](std::string_view name) {
+    const char *skip = std::getenv("NHL_BRANDING_SKIP");
+    return skip && std::string_view(skip).find(name) != std::string_view::npos;
+  };
   try {
     const std::filesystem::path team_select =
         "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
-    Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
-    REXLOG_INFO("[branding] ranked team-select display binding ready");
+    // Off unless NHL_TEAM_SELECT_TAGS=1: the patched archive crashes the game when
+    // an online team select loads (seen with scripts\online_test.ps1), even with
+    // only the original _SetUserName Elo label. Its loader may not accept the
+    // dictionary opcodes in this push-only archive; under investigation.
+    const char *opt_in = std::getenv("NHL_TEAM_SELECT_TAGS");
+    if (skipped("teamselect") || !opt_in || *opt_in != '1') {
+      std::filesystem::remove(cache / team_select);
+      REXLOG_INFO("[branding] ranked team-select display off (NHL_TEAM_SELECT_TAGS=1 enables)");
+    } else {
+      Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
+      REXLOG_INFO("[branding] ranked team-select display binding ready");
+    }
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
   }
   try {
     const std::filesystem::path save_load =
         "fe/ion/external/fesaveload/main/saveloadmain.big";
-    Write(cache / save_load, WithoutAutosaveNotice(Read(root / save_load)));
-    REXLOG_INFO("[branding] autosave notice skipped");
+    if (skipped("autosave")) {
+      std::filesystem::remove(cache / save_load);
+    } else {
+      Write(cache / save_load, WithoutAutosaveNotice(Read(root / save_load)));
+      REXLOG_INFO("[branding] autosave notice skipped");
+    }
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] autosave notice kept: {}", e.what());
   }

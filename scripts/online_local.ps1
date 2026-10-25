@@ -13,6 +13,8 @@
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
 #   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2
+#   -DevPad           give each copy a scripted controller (src/dev_pad.cpp):
+#                     out\online-local\p<N>\pad.txt
 #   With two copies, only the window in front reads the controller.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
@@ -21,7 +23,8 @@ param(
     [string]$Server = "127.0.0.1",
     [int]$Trace = 1,
     [string]$Tunnel = "",
-    [string]$Tickets = ""
+    [string]$Tickets = "",
+    [switch]$DevPad
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -42,6 +45,12 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_ONLINE_TICKET = if ($Tickets) { ($Tickets -split ",")[$i - 1] } else { "" }
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1) { "1" } else { "0" }
+    if ($DevPad) {
+        $env:NHL_DEV_PAD = Join-Path $dir "pad.txt"
+        Set-Content -Encoding ascii $env:NHL_DEV_PAD ""
+    } else {
+        Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue
+    }
     Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
