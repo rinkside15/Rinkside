@@ -116,6 +116,25 @@ def rank_for_rating(rating: float) -> str:
     if rating >= 900:
         return "Prospect"
     return "Rookie"
+
+
+# Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
+ROLES = ("dev", "donator")
+# In-game gamertag style: text color and an optional glow color (0xRRGGBB).
+NAME_TAGS = {
+    "Rookie": (0xFFFFFF, None),
+    "Prospect": (0xD9935A, None),
+    "Starter": (0xC9D3DF, None),
+    "All-Star": (0xF2C94C, 0xF2C94C),
+    "Hall of Fame": (0x8FE3FF, 0x3FB8FF),
+    "dev": (0xFF4848, 0xFF1A1A),
+    "donator": (0x5CFF7A, 0x1AFF4A),
+}
+
+
+def name_tag(rank: str, role: str = "") -> dict:
+    color, glow = NAME_TAGS[role or rank]
+    return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
 # Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
 LOGIN_FAILS_PER_IP = 20
@@ -208,6 +227,21 @@ class Accounts:
                 );
                 """
             )
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
+            if "role" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+
+    def set_role(self, username: str, role: str) -> str:
+        """Grant a role from ROLES, or clear it with "". Returns the stored username."""
+        if role and role not in ROLES:
+            raise ApiError(400, "role must be one of: " + ", ".join(ROLES))
+        with self._lock, self._db:
+            row = self._db.execute("SELECT username FROM users WHERE username = ?",
+                                   (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
+        return row[0]
 
     @staticmethod
     def _hash_password(password: str, salt: bytes) -> bytes:
@@ -639,7 +673,7 @@ class Records:
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
-            u = self._db.execute("SELECT id, username, created FROM users WHERE username = ?",
+            u = self._db.execute("SELECT id, username, created, role FROM users WHERE username = ?",
                                  (username,)).fetchone()
             if not u:
                 raise ApiError(404, "no such player")
@@ -650,8 +684,10 @@ class Records:
                 PLAYER_MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
                 "AND m.status IN ('confirmed', 'reported', 'disputed') "
                 "ORDER BY m.created DESC LIMIT 20", (START_RATING, START_RATING, u[0], u[0])).fetchall()
+        rank = rank_for_rating(s[0])
         return {
-            "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank_for_rating(s[0]),
+            "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
+            "role": u[3], "tag": name_tag(rank, u[3]),
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
@@ -1302,10 +1338,21 @@ def main() -> None:
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("--server-key-file", help="read --server-key from this file")
+    ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
+                    help="give a player a gamertag role (" + ", ".join(ROLES) +
+                    ", or none to clear) in --db, then exit")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.set_role:
+        username, role = args.set_role
+        try:
+            name = Accounts(args.db).set_role(username, "" if role == "none" else role)
+        except ApiError as e:
+            ap.error(e.message)
+        print(f"{name}: {role}")
+        return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,

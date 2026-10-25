@@ -190,7 +190,7 @@ public class ServerGame
     {
         // Complete the bounded lookup before reserving a slot. The label is
         // published in both setup and player-joining notifications, never in identity.
-        string? rankedDisplay = null;
+        RankedPlayerDisplay.Display? rankedDisplay = null;
         if (ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked) &&
             ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "1")
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
@@ -220,8 +220,7 @@ public class ServerGame
                 throw new ArgumentOutOfRangeException();
         }
 
-        if (rankedDisplay != null)
-            replicatedGamePlayer.mPlayerAttribs[RankedPlayerDisplay.Attribute] = rankedDisplay;
+        rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
 
         ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
 

@@ -121,6 +121,37 @@ def check(game, cache):
         assert before[texels:] != after[texels:], relative
         print("PASS:", relative, "texels redrawn, RW4 headers untouched")
 
+    # Boot autosave notice: Handle_DialogBox answers the localized
+    # SL_AutoSaveAlwaysOn text as its Okay button would; other dialogs still show
+    # with the same popup object (now built with one InitObject).
+    relative = "fe/ion/external/fesaveload/main/saveloadmain.big"
+    original = entries(game / "_compiled" / relative)
+    overlay = entries(cache / "guest" / relative)
+    assert original.keys() == overlay.keys()
+    for name in original.keys() - {"0", "1"}:
+        assert original[name] == overlay[name], (relative, name)
+    before, after = unpack(original["0"]), unpack(overlay["0"])
+    handler = bytes.fromhex(
+        "a21db908ae1eb907b50342472659b901af05a20e5212129d00000003a20f26"
+        "59b901a20152870000000000061759a21f408700000000000317b905af20"
+        "8700000000000417b903a214ae004fb903a216734fb903a218744fb903"
+        "a215b9074fb903a219b9044fb903a21ab9084f")
+    patched = bytes.fromhex(
+        "b907a21d5ab901a20f5249129d00000000000013"            # text == ltxt(key)?
+        "59b901af05a2995259b502b901af24b225593e"              # NotifyUserSelection; return
+        "59b901a201528700000000000617" "b905af208700000000000417"
+        "a214ae00a21673a21874a215b907a219b904a21ab908b50643"  # InitObject
+        "87000000000317" + "5917" * 6)
+    assert before.count(handler) == 1 and before.index(handler) == 0x294
+    assert len(handler) == len(patched) and before.replace(handler, patched) == after
+    before, after = unpack(original["1"]), unpack(overlay["1"])
+    expected = bytearray(before)
+    for index, text in ((0x1D, b"SL_AutoSaveAlwaysOn\0"), (0x0F, b"ltxt\0")):
+        struct.pack_into(">I", expected, 32 + index * 8 + 4, len(expected))
+        expected += text
+    assert bytes(expected) == after
+    print("PASS:", relative, "boot autosave notice answered, other dialogs untouched")
+
     from test_ranked_team_select import check_ranked_team_select
     check_ranked_team_select(game, cache)
 

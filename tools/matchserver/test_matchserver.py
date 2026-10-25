@@ -170,6 +170,30 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
 
+    def test_name_tags(self):
+        self.register("Rookie1")
+        self.register("Staffer")
+        player = self.call("GET", "/api/players/Rookie1")[1]
+        # A new account starts at 1000: Prospect bronze, no glow.
+        self.assertEqual((player["rank"], player["role"], player["tag"]),
+                         ("Prospect", "", {"color": 0xD9935A, "glow": None}))
+        accounts = self.server.accounts
+        self.assertEqual(accounts.set_role("staffer", "dev"), "Staffer")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
+                         {"color": 0xFF4848, "glow": 0xFF1A1A})
+        accounts.set_role("Staffer", "donator")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
+                         {"color": 0x5CFF7A, "glow": 0x1AFF4A})
+        accounts.set_role("Staffer", "")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["role"], "")
+        with self.assertRaises(matchserver.ApiError):
+            accounts.set_role("Staffer", "admin")
+        with self.assertRaises(matchserver.ApiError):
+            accounts.set_role("Nobody", "dev")
+        self.assertEqual(matchserver.name_tag("Hall of Fame"), {"color": 0x8FE3FF, "glow": 0x3FB8FF})
+        self.assertEqual(matchserver.name_tag("All-Star"), {"color": 0xF2C94C, "glow": 0xF2C94C})
+        self.assertEqual(matchserver.name_tag("Hall of Fame", "dev"), {"color": 0xFF4848, "glow": 0xFF1A1A})
+
     def test_server_results(self):
         self.register("Home1")
         self.register("Away1")

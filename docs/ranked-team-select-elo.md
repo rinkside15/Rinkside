@@ -21,6 +21,34 @@ or the original string. Empty and waiting-side strings retain their fallback.
 The APT loader's sequential Push literal indices are compacted after replacing
 the function body; all surviving literal values and archive siblings are checked.
 
+## Gamertag tags
+
+The match server's player record also carries `tag` (`{"color", "glow"}`, 0xRRGGBB;
+glow may be null) from its rank, or from a staff/supporter role, which wins:
+
+| Tag | Text | Glow |
+|---|---|---|
+| Rookie / Prospect / Starter | white / bronze / silver | none |
+| All-Star | gold | gold |
+| Hall of Fame | ice blue | blue |
+| dev | red | red |
+| donator | green | green |
+
+Roles are granted on the match server host:
+`python matchserver.py --db matchserver.db --set-role <username> dev` (`donator`,
+or `none` to clear). The Blaze server publishes the tag as `RS_nameColor` and
+`RS_nameGlow` (decimal text) beside `RS_displayName`, with the same protection
+from client-supplied values.
+
+The team-select names are set by `_UpdateUserDisplay`, rewritten in the same
+archive with dictionary opcodes (its original behavior kept, including the
+waiting label, guest counts and the `OPPONENT_USERNAME` reset). For each panel it
+sets the label, `textColor` (the field's original color when there is no tag) and
+`filters` (a `flash.filters.GlowFilter`, blur 8, strength 2, when there is a glow).
+Only its `OPPONENT_USERNAME` Push keeps loader literals; the others are compacted.
+Glow on a TextField, `GlowFilter` construction, string-to-number color coercion
+and `getvariable` were confirmed in-game on the main-menu welcome banner.
+
 ## Validation
 
 - Client build: `scripts\_build_vkffx_incr.bat` through the System32 cmd.exe.
