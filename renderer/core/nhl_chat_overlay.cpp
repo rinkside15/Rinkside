@@ -30,7 +30,18 @@ constexpr int kCyan[3] = {63, 184, 240};
 
 constexpr int kShownClosed = 5;   // lines shown while the box is closed
 constexpr int kShownOpen = 8;     // and while typing
-constexpr float kHoldSeconds = 8.0f, kFadeSeconds = 2.0f;
+// Rocket League-style: lines hide themselves soon after arriving, and an
+// empty box closes itself when the player stops typing.
+constexpr float kHoldSeconds = 5.0f, kFadeSeconds = 1.5f, kIdleCloseSeconds = 8.0f;
+
+// Text with a soft drop shadow so it reads on ice without a solid backing.
+void ShadowText(ImDrawList* draw, ImFont* font, float size, ImVec2 at, ImU32 color, float alpha,
+                const char* text, float wrap = 0.0f) {
+  const float o = std::max(1.0f, size * 0.07f);
+  const ImU32 shadow = IM_COL32(0, 0, 0, int(170 * alpha));
+  draw->AddText(font, size, ImVec2(at.x + o, at.y + o), shadow, text, nullptr, wrap);
+  draw->AddText(font, size, at, color, text, nullptr, wrap);
+}
 
 ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
   // The sender's gamertag color (rank / role, src/name_tags.h) when known.
@@ -72,6 +83,11 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
     open_ = true;
     focus_pending_ = true;
     buffer_[0] = 0;
+    last_typed_ = ImGui::GetTime();
+  }
+  if (open_ && buffer_[0] == 0 && ImGui::GetTime() - last_typed_ > kIdleCloseSeconds) {
+    open_ = false;
+    closed_frame_ = frame;
   }
   nhl::g_chat_typing.store(open_, std::memory_order_relaxed);
 
@@ -122,7 +138,7 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     for (const Line& l : lines) total += l.height;
     const float header = 26.0f * scale;
     const float top = bottom - total - header - 6.0f * scale;
-    draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.80f));
+    draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.45f));
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, top + 2.0f * scale),
                         Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
     draw->AddText(font, size * 0.8f, ImVec2(x + pad_x, top + 6.0f * scale), Rgba(255, 255, 255, 0.95f), "CHAT");
@@ -136,17 +152,17 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     if (!open_) {
       // Each line on its own strip so it reads over the ice.
       draw->AddRectFilled(ImVec2(x, top), ImVec2(x + accent + l.text_width + 2 * pad_x, y - 2.0f * scale),
-                          Rgba(kNavy[0], kNavy[1], kNavy[2], 0.70f * l.alpha));
+                          Rgba(kNavy[0], kNavy[1], kNavy[2], 0.22f * l.alpha));
     }
     const int* bar = l.m->mine ? kCyan : kOrange;
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + accent, y - 2.0f * scale), Rgba(bar[0], bar[1], bar[2], l.alpha));
     // Name in the sender's tag color, then the text after it (wrapping in the
     // space left on the line).
     const ImVec2 at(x + accent + pad_x, top + pad_y);
-    draw->AddText(font, size, at, NameColor(*l.m, l.alpha), l.name.c_str());
+    ShadowText(draw, font, size, at, NameColor(*l.m, l.alpha), l.alpha, l.name.c_str());
     const ImVec2 name_size = font->CalcTextSizeA(size, FLT_MAX, 0, l.name.c_str());
-    draw->AddText(font, size, ImVec2(at.x + name_size.x, at.y), Rgba(255, 255, 255, l.alpha), l.m->text.c_str(),
-                  nullptr, wrap - name_size.x);
+    ShadowText(draw, font, size, ImVec2(at.x + name_size.x, at.y), Rgba(255, 255, 255, l.alpha), l.alpha,
+               l.m->text.c_str(), wrap - name_size.x);
     y = top;
   }
 }
@@ -161,7 +177,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
   // The menus' selected-item look: white bar, navy text.
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(236, 240, 245, 245));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(236, 240, 245, 200));
   ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(kNavy[0], kNavy[1], kNavy[2], 255));
   ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, IM_COL32(kCyan[0], kCyan[1], kCyan[2], 110));
@@ -193,6 +209,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   const bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::Connected() ? "Type a message" : "Chat connects in an online game",
                                              buffer_, nhl::chat::kMaxLength + 1,
                                              ImGuiInputTextFlags_EnterReturnsTrue);
+  if (ImGui::IsItemEdited()) last_typed_ = ImGui::GetTime();
   ImGui::SameLine();
   ImGui::SetCursorPosY((height - count_size.y) / 2);
   ImGui::TextColored(ImVec4(0.45f, 0.5f, 0.58f, 1.0f), "%s", count);

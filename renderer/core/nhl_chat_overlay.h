@@ -2,9 +2,10 @@
 //
 // Enter opens a text box in the lower-left corner, Enter sends, Esc cancels;
 // the game ignores the controller while the box is open. Recent lines show
-// above it and fade out after a few seconds while the box is closed, so they
-// stay out of the way of play. Styled after the game's menus: dark navy panels,
-// an orange accent, white input bar, condensed type (Windows' Bahnschrift).
+// above it, see-through, and hide themselves a few seconds after arriving
+// (an empty box closes itself too), so they stay out of the way of play.
+// Styled after the game's menus: navy panels, an orange accent, white input
+// bar, condensed type (Windows' Bahnschrift).
 #pragma once
 
 #include <cstdint>
@@ -35,6 +36,7 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
   bool open_ = false;
   bool focus_pending_ = false;
   int closed_frame_ = -1;  // the frame the box closed (its Enter must not reopen it)
+  double last_typed_ = 0;  // ImGui time of the last keystroke (idle close)
   char buffer_[128] = {};
 };
 
