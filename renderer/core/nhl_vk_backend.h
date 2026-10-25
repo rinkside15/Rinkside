@@ -101,6 +101,9 @@ class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcess
   uint64_t window_draws_ = 0;
   uint64_t frames_total_ = 0;
   std::chrono::steady_clock::time_point window_start_{};
+  // Previous swap and the longest frame of the current window (hitch tracking).
+  std::chrono::steady_clock::time_point last_swap_{};
+  double window_max_ms_ = 0.0;
   bool started_ = false;
 
   // F9 hotkey streaming capture (NHL_HOTKEY_CAPTURE=1): press F9 in-scene to

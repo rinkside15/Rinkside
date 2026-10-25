@@ -21,6 +21,7 @@ struct Config {
   std::string last_iso;
   bool offline = false;  // "Play offline (no account)": skip sign-in until asked
   bool auto_rosters = true;  // keep the server's roster pack installed (Install tab)
+  bool auto_update = true;   // install the server's release on start (off: a local build stays)
 
   static std::filesystem::path Dir() {
     PWSTR appdata = nullptr;
@@ -44,13 +45,14 @@ struct Config {
     last_iso = j.value("last_iso", last_iso);
     offline = j.value("offline", offline);
     auto_rosters = j.value("auto_rosters", auto_rosters);
+    auto_update = j.value("auto_update", auto_update);
   }
 
   void Save() const {
     json j = {{"server", server},           {"token", token},
               {"username", username},       {"install_dir", install_dir},
               {"last_iso", last_iso},       {"offline", offline},
-              {"auto_rosters", auto_rosters}};
+              {"auto_rosters", auto_rosters}, {"auto_update", auto_update}};
     std::ofstream(Dir() / L"launcher.json") << j.dump(2);
   }
 };

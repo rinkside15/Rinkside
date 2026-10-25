@@ -255,9 +255,19 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   if (!started_) {
     started_ = true;
     window_start_ = now;
+    last_swap_ = now;
     window_frames_ = 0;
     window_draws_ = 0;
     return;
+  }
+
+  // Single long frames (stutter) vanish in the 1 s average; log each one.
+  const double swap_ms = std::chrono::duration<double, std::milli>(now - last_swap_).count();
+  last_swap_ = now;
+  window_max_ms_ = std::max(window_max_ms_, swap_ms);
+  if (swap_ms >= 50.0) {
+    REXLOG_INFO("[nhl-vk-hitch] frame_ms={:.1f} draws={} frames_total={}", swap_ms,
+                last_frame_draws_, frames_total_);
   }
 
   const double elapsed = std::chrono::duration<double>(now - window_start_).count();
@@ -266,9 +276,10 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
     const double frame_ms = 1000.0 * elapsed / double(window_frames_);
     const double avg_draws = double(window_draws_) / double(window_frames_);
     REXLOG_INFO(
-        "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} draws/frame={:.0f} (last_frame_draws={}) "
-        "frames_total={}",
-        fps, frame_ms, avg_draws, last_frame_draws_, frames_total_);
+        "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} "
+        "(last_frame_draws={}) frames_total={}",
+        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_);
+    window_max_ms_ = 0.0;
     // Publish for the enhancements overlay's perf HUD.
     PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
     if (std::getenv("NHL_VK_DRAWLOG")) {

@@ -107,6 +107,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
     target_sources(nhllegacy PRIVATE src/input_block.cpp)
+    # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
+    target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
@@ -130,6 +132,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
+    # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
+    target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
+    # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
+    target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3
