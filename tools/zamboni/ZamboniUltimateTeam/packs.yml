@@ -7,625 +7,495 @@
 # Zcat: db sub-category column used to separate card tiers within a CardType
 # Zrating, zvictory, zlegendary, filter on real rating or card visuals
 # CardTypes: Player, Coach, Kit, Badge, Stadium, Contract, Training, Healing
+# Jerseys, logos and arenas are left out: NHL Legacy never finishes showing those cards.
 Packs:
-  #Starer pack
-  - PackId: 1
-    PackStoreId: 0
-    CoinCost: 0
-    Attributes: 0
-    Availability: 0
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 0
-    Name: "Starter Pack"
-    Description: "Your first team."
-    Folder: 1
-    Category: 0
-    ArtId: 0
-    Loot:
-      Guaranteed:
-        # No jerseys, logo or arena: a starter pack holding them never finishes opening.
-        - CardType: Training
-          Count: 1
-          Filters:
-            Zcat:
-              RangeStart: 0
-              RangeEnd: 0
-        - CardType: Contract
-          Count: 1
-          Filters:
-            Zcat:
-              RangeStart: 0
-              RangeEnd: 0
-        - CardType: Player
-          Count: 2
-          Filters:
-            PreferredPosition: 5
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            Rare: 0
-        - CardType: Player
-          Count: 4
-          Filters:
-            PreferredPosition: 4
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            Rare: 0
-        - CardType: Player
-          Count: 3
-          Filters:
-            PreferredPosition: 3
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            Rare: 0
-        - CardType: Player
-          Count: 4
-          Filters:
-            PreferredPosition: 2
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            Rare: 0
-        - CardType: Player
-          Count: 4
-          Filters:
-            PreferredPosition: 1
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            Rare: 0
-        - CardType: Player
-          Count: 5
-          Filters:
-            PreferredPosition: 0
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 80
-            rare: 0
-  #Peewee pack
-  - PackId: 2
-    PackStoreId: 60
-    CoinCost: 250
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Peewee Pack"
-    Description: "7 items: 4 players and 3 more (players, training, contracts)."
-    Folder: 1
-    Category: 0
-    ArtId: 0
-    Loot:
-      Guaranteed:
-        - CardType: Player
-          Count: 4
-          Filters:
-            ZRating:
-              RangeStart: 0
-              RangeEnd: 77
-      Randomized:
-        - Count: 3
-          Weights:
-            Player: 25
-            Training: 35
-            Healing: 5
-            Contract: 35
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 70
-                  RangeEnd: 77
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 1
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 1
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 0
-  #Standard pack
-  - PackId: 5
-    PackStoreId: 61
-    CoinCost: 600
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Standard Pack"
-    Description: "12 items: 6 players and 6 more (training, contracts, jerseys, logos)."
-    Folder: 1
-    Category: 0
-    ArtId: 1
-    Loot:
-      Guaranteed:
-        - CardType: Player
-          Count: 6
-          Filters:
-            ZRating:
-              RangeStart: 68
-              RangeEnd: 84
-            Rare: 0
-      Randomized:
-        - Count: 6
-          Weights:
-            Player: 12
-            Training: 29
-            Contract: 29
-            Kit: 15
-            Badge: 15
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 0
-                  RangeEnd: 82
-                Rare: 1
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 2
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 1
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: false
-            - Category: Badge
-              CardType: Badge
-  #Premium pack
-  - PackId: 8
-    PackStoreId: 62
-    CoinCost: 1200
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Premium Pack"
-    Description: "14 items with at least 4 players rated 73 or more."
-    Folder: 1
-    Category: 0
-    ArtId: 2
-    Loot:
-      Limits:
+- PackId: 1
+  PackStoreId: 0
+  CoinCost: 0
+  Attributes: 0
+  Availability: 0
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 0
+  Name: Starter Pack
+  Description: Your first team.
+  Folder: 1
+  Category: 0
+  ArtId: 0
+  Loot:
+    Guaranteed:
+    - CardType: Training
+      Count: 1
+      Filters:
+        Zcat:
+          RangeStart: 0
+          RangeEnd: 0
+    - CardType: Contract
+      Count: 1
+      Filters:
+        Zcat:
+          RangeStart: 0
+          RangeEnd: 0
+    - CardType: Player
+      Count: 2
+      Filters:
+        PreferredPosition: 5
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        Rare: 0
+    - CardType: Player
+      Count: 4
+      Filters:
+        PreferredPosition: 4
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        Rare: 0
+    - CardType: Player
+      Count: 3
+      Filters:
+        PreferredPosition: 3
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        Rare: 0
+    - CardType: Player
+      Count: 4
+      Filters:
+        PreferredPosition: 2
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        Rare: 0
+    - CardType: Player
+      Count: 4
+      Filters:
+        PreferredPosition: 1
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        Rare: 0
+    - CardType: Player
+      Count: 5
+      Filters:
+        PreferredPosition: 0
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 80
+        rare: 0
+- PackId: 2
+  PackStoreId: 60
+  CoinCost: 250
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Peewee Pack
+  Description: '7 items: 4 players and 3 more (players, training, contracts).'
+  Folder: 1
+  Category: 0
+  ArtId: 0
+  Loot:
+    Guaranteed:
+    - CardType: Player
+      Count: 4
+      Filters:
+        ZRating:
+          RangeStart: 0
+          RangeEnd: 77
+    Randomized:
+    - Count: 3
+      Weights:
+        Player: 25
+        Training: 35
+        Healing: 5
+        Contract: 35
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 70
+            RangeEnd: 77
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 1
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 1
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 0
+- PackId: 5
+  PackStoreId: 61
+  CoinCost: 600
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Standard Pack
+  Description: '12 items: 6 players and 6 more (training, contracts).'
+  Folder: 1
+  Category: 0
+  ArtId: 1
+  Loot:
+    Guaranteed:
+    - CardType: Player
+      Count: 6
+      Filters:
+        ZRating:
+          RangeStart: 68
+          RangeEnd: 84
+        Rare: 0
+    Randomized:
+    - Count: 6
+      Weights:
+        Player: 12
+        Training: 29
+        Contract: 29
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 0
+            RangeEnd: 82
+          Rare: 1
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 2
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 1
+- PackId: 8
+  PackStoreId: 62
+  CoinCost: 1200
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Premium Pack
+  Description: 14 items with at least 4 players rated 73 or more.
+  Folder: 1
+  Category: 0
+  ArtId: 2
+  Loot:
+    Limits:
+      Coach: 1
+      Stadium: 1
+    Guaranteed:
+    - CardType: Player
+      Count: 4
+      Filters:
+        ZRating:
+          RangeStart: 70
+          RangeEnd: 84
+    Randomized:
+    - Count: 6
+      Weights:
+        Player: 45
+        Training: 20
+        Healing: 6
+        Contract: 20
+        Coach: 1.5
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 70
+            RangeEnd: 84
+          Rare: 0
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 2
+            RangeEnd: 3
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 2
+            RangeEnd: 3
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 1
+            RangeEnd: 3
+      - Category: Coach
+        CardType: Coach
+        Filters:
+          Rare: 0
+    - Count: 4
+      Weights:
+        Player: 17
+        Training: 35
+        Healing: 10
+        Contract: 23
         Coach: 1
-        Stadium: 1
-      Guaranteed:
-        - CardType: Player
-          Count: 4
-          Filters:
-            ZRating:
-              RangeStart: 70
-              RangeEnd: 84
-      Randomized:
-        - Count: 6
-          Weights:
-            Player: 45
-            Training: 20
-            Healing: 6
-            Contract: 20
-            Coach: 1.5
-            Stadium: 1.5
-            Kit: 3
-            Badge: 3
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 70
-                  RangeEnd: 84
-                Rare: 0
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 2
-                  RangeEnd: 3
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 2
-                  RangeEnd: 3
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 1
-                  RangeEnd: 3
-            - Category: Coach
-              CardType: Coach
-              Filters:
-                Rare: 0
-            - Category: Stadium
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 3
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: false
-        - Count: 4
-          Weights:
-            Player: 17
-            Training: 35
-            Healing: 10
-            Contract: 23
-            Coach: 1
-            Stadium: 0.1
-            Kit: 13.9
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 0
-                  RangeEnd: 84
-                Rare: 1
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Coach
-              CardType: Coach
-              Filters:
-                Rare: 1
-            - Category: Stadium
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: true
-            - Category: Badge
-              CardType: Badge
-  #Jumbo pack
-  - PackId: 9
-    PackStoreId: 63
-    CoinCost: 2500
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Jumbo Pack"
-    Description: "22 items with at least 6 players rated 74 or more."
-    Folder: 1
-    Category: 0
-    ArtId: 3
-    Loot:
-      Limits:
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 0
+            RangeEnd: 84
+          Rare: 1
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Coach
+        CardType: Coach
+        Filters:
+          Rare: 1
+- PackId: 9
+  PackStoreId: 63
+  CoinCost: 2500
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Jumbo Pack
+  Description: 22 items with at least 6 players rated 74 or more.
+  Folder: 1
+  Category: 0
+  ArtId: 3
+  Loot:
+    Limits:
+      Coach: 1
+      Stadium: 1
+    Guaranteed:
+    - CardType: Player
+      Count: 6
+      Filters:
+        ZRating:
+          RangeStart: 71
+          RangeEnd: 88
+        Rare: 0
+    Randomized:
+    - Count: 12
+      Weights:
+        Player: 34
+        Training: 22
+        Healing: 13
+        Contract: 22
+        Coach: 1.5
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 73
+            RangeEnd: 84
+        Rare: 0
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 2
+            RangeEnd: 3
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 2
+            RangeEnd: 3
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 1
+            RangeEnd: 3
+      - Category: Coach
+        CardType: Coach
+        Filters:
+          Rare: 0
+    - Count: 4
+      Weights:
+        Player: 28.5
+        Training: 37
+        Healing: 8
+        Contract: 20
         Coach: 1
-        Stadium: 1
-      Guaranteed:
-        - CardType: Player
-          Count: 6
-          Filters:
-            ZRating:
-              RangeStart: 71
-              RangeEnd: 88
-            Rare: 0
-      Randomized:
-        - Count: 12
-          Weights:
-            Player: 34
-            Training: 22
-            Healing: 13
-            Contract: 22
-            Coach: 1.5
-            Stadium: 1.5
-            Kit: 3
-            Badge: 3
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 73
-                  RangeEnd: 84
-              Rare: 0
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 2
-                  RangeEnd: 3
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 2
-                  RangeEnd: 3
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 1
-                  RangeEnd: 3
-            - Category: Coach
-              CardType: Coach
-              Filters:
-                Rare: 0
-            - Category: Stadium
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 3
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: false
-        - Count: 4
-          Weights:
-            Player: 28.5
-            Training: 37
-            Healing: 8
-            Contract: 20
-            Coach: 1
-            Stadium: 0.5
-            Kit: 5
-          Items:
-            - Category: Player
-              CardType: Player
-              Filters:
-                ZRating:
-                  RangeStart: 80
-                  RangeEnd: 100
-                Rare: 1
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Coach
-              CardType: Coach
-              Filters:
-                Rare: 1
-            - Category: Stadium
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: true
-            - Category: Badge
-              CardType: Badge
-  #Consumable pack
-  - PackId: 13
-    PackStoreId: 64
-    CoinCost: 150
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Consumables Pack"
-    Description: "6 consumables: training, contracts and healing."
-    Folder: 1
-    Category: 0
-    ArtId: 4
-    Loot:
-      Randomized:
-        - Count: 4
-          Weights:
-            Training: 50
-            Healing: 10
-            Contract: 40
-          Items:
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 2
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 2
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 2
-        - Count: 2
-          Weights:
-            Training: 50
-            Training4: 5
-            TrainingPos: 15
-            Healing: 10
-            Contract: 20
-          Items:
-            - Category: Training
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 2
-            - Category: Training4
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-            - Category: TrainingPos
-              CardType: Training
-              Filters:
-                Zcat:
-                  RangeStart: 3
-                  RangeEnd: 3
-            - Category: Healing
-              CardType: Healing
-              Filters:
-                Zcat:
-                  RangeStart: 3
-                  RangeEnd: 4
-            - Category: Contract
-              CardType: Contract
-              Filters:
-                Zcat:
-                  RangeStart: 3
-                  RangeEnd: 4
-  #Team items pack
-  - PackId: 25
-    PackStoreId: 65
-    CoinCost: 250
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Team Items Pack"
-    Description: "8 team items: jerseys, logos, coaches and arenas."
-    Folder: 1
-    Category: 0
-    ArtId: 5
-    Loot:
-      Limits:
-        Coach: 1
-        Stadium: 1
-      Randomized:
-        - Count: 8
-          Weights:
-            Kit: 30
-            KitAlternative: 15
-            Badge: 45
-            Coach: 3
-            CoachRare: 2
-            Stadium: 4.9
-            StadiumRare: 0.1
-          Items:
-            - Category: Kit
-              CardType: Kit
-              Filters:
-                Alternative: false
-            - Category: KitAlternative
-              CardType: Kit
-              Filters:
-                Alternative: true
-            - Category: Badge
-              CardType: Badge
-            - Category: Coach
-              CardType: Coach
-              Filters:
-                Rare: 0
-            - Category: CoachRare
-              CardType: Coach
-              Filters:
-                Rare: 1
-            - Category: Stadium
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 0
-                  RangeEnd: 3
-            - Category: StadiumRare
-              CardType: Stadium
-              Filters:
-                Zcat:
-                  RangeStart: 4
-                  RangeEnd: 4
-  #Legacy pack: NHL Legacy's own 2014 players (their ratings and teams then) and the legends
-  - PackId: 38
-    PackStoreId: 66
-    CoinCost: 1500
-    Attributes: 0
-    Availability: 1
-    StartDate: 0
-    EndDate: 0
-    Quantity: 0
-    SaleType: 0
-    State: 1
-    Name: "Legacy Pack"
-    Description: "5 players as they were in NHL Legacy, at least one gold. Legends inside."
-    Folder: 1
-    Category: 0
-    ArtId: 6
-    Loot:
-      Guaranteed:
-        - CardType: Player
-          Count: 1
-          Filters:
-            Legacy: true
-            Rare: 1
-        - CardType: Player
-          Count: 4
-          Filters:
-            Legacy: true
+      Items:
+      - Category: Player
+        CardType: Player
+        Filters:
+          ZRating:
+            RangeStart: 80
+            RangeEnd: 100
+          Rare: 1
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: Coach
+        CardType: Coach
+        Filters:
+          Rare: 1
+- PackId: 13
+  PackStoreId: 64
+  CoinCost: 150
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Consumables Pack
+  Description: '6 consumables: training, contracts and healing.'
+  Folder: 1
+  Category: 0
+  ArtId: 4
+  Loot:
+    Randomized:
+    - Count: 4
+      Weights:
+        Training: 50
+        Healing: 10
+        Contract: 40
+      Items:
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 2
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 2
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 2
+    - Count: 2
+      Weights:
+        Training: 50
+        Training4: 5
+        TrainingPos: 15
+        Healing: 10
+        Contract: 20
+      Items:
+      - Category: Training
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 0
+            RangeEnd: 2
+      - Category: Training4
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 4
+            RangeEnd: 4
+      - Category: TrainingPos
+        CardType: Training
+        Filters:
+          Zcat:
+            RangeStart: 3
+            RangeEnd: 3
+      - Category: Healing
+        CardType: Healing
+        Filters:
+          Zcat:
+            RangeStart: 3
+            RangeEnd: 4
+      - Category: Contract
+        CardType: Contract
+        Filters:
+          Zcat:
+            RangeStart: 3
+            RangeEnd: 4
+- PackId: 38
+  PackStoreId: 66
+  CoinCost: 1500
+  Attributes: 0
+  Availability: 1
+  StartDate: 0
+  EndDate: 0
+  Quantity: 0
+  SaleType: 0
+  State: 1
+  Name: Legacy Pack
+  Description: 5 players as they were in NHL Legacy, at least one gold. Legends inside.
+  Folder: 1
+  Category: 0
+  ArtId: 6
+  Loot:
+    Guaranteed:
+    - CardType: Player
+      Count: 1
+      Filters:
+        Legacy: true
+        Rare: 1
+    - CardType: Player
+      Count: 4
+      Filters:
+        Legacy: true
