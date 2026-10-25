@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <optional>
 #include <random>
 #include <string>
@@ -343,6 +344,19 @@ bool IsOurXnAddr(const uint8_t* x) {
 }
 
 // Trace helper for pass-through imports.
+// Each import's callers, the first time each one calls (trace 1): what a stuck screen
+// keeps calling, without per-call logging.
+void TraceCaller(const char* name, uint32_t lr) {
+  if (!Cfg().trace) return;
+  static std::mutex m;
+  static std::set<std::pair<const char*, uint32_t>> seen;
+  {
+    std::lock_guard lock(m);
+    if (!seen.emplace(name, lr).second) return;
+  }
+  REXLOG_INFO("[online] caller {:08X} -> {}", lr, name);
+}
+
 void TraceCall(const char* name, const uint32_t (&a)[6], uint32_t ret) {
   REXLOG_INFO("[online] {}({:08X}, {:08X}, {:08X}, {:08X}, {:08X}, {:08X}) -> {:08X}", name, a[0],
               a[1], a[2], a[3], a[4], a[5], ret);
@@ -371,6 +385,7 @@ void ForwardWsaError(PPCContext& ctx, uint8_t* base, int host_error) {
     NHL_SDK(fn);                                                                            \
     const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,                              \
                            ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};                             \
+    TraceCaller(#fn, uint32_t(ctx.lr));                                                     \
     CallSdk();                                                                              \
     if (Cfg().trace >= (level)) TraceCall(#fn, a, ctx.r3.u32);                              \
   }
@@ -530,6 +545,7 @@ void FindStringOnce(uint8_t* base) {
 }
 
 REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
+  TraceCaller("XNetGetTitleXnAddr", uint32_t(ctx.lr));
   NHL_SDK(NetDll_XNetGetTitleXnAddr);
   if (!Cfg().enabled) return CallSdk();
   if (ctx.r4.u32) FillXnAddr(base + ctx.r4.u32);
@@ -539,6 +555,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
 
 // int XNetXnAddrToInAddr(caller, const XNADDR*, const XNKID*, IN_ADDR*)
 REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
+  TraceCaller("XNetXnAddrToInAddr", uint32_t(ctx.lr));
   NHL_SDK(NetDll_XNetXnAddrToInAddr);
   if (!Cfg().enabled) return CallSdk();
   const uint8_t* xna = ctx.r4.u32 ? base + ctx.r4.u32 : nullptr;
@@ -565,19 +582,23 @@ REX_HOOK_RAW(__imp__NetDll_XNetXnAddrToInAddr) {
 
 // int XNetServerToInAddr(caller, IN_ADDR ina, DWORD service_id, IN_ADDR* out)
 REX_HOOK_RAW(__imp__NetDll_XNetServerToInAddr) {
+  TraceCaller("XNetServerToInAddr", uint32_t(ctx.lr));
   if (!Cfg().enabled) {
     ctx.r3.u64 = 0x2726;
     return;
   }
+  // The server's own address (an Online Team Play dedicated server runs on the Blaze
+  // server's machine too); no address: the Blaze server.
   const uint32_t ina = ctx.r4.u32, svc = ctx.r5.u32;
-  if (ctx.r6.u32) std::memcpy(base + ctx.r6.u32, &Cfg().server, 4);
+  const uint32_t out = ina ? std::byteswap(ina) : Cfg().server;
+  if (ctx.r6.u32) std::memcpy(base + ctx.r6.u32, &out, 4);
   if (Cfg().trace)
-    REXLOG_INFO("[online] XNetServerToInAddr({:08X}, svc {:08X}) -> {}", ina, svc,
-                IpStr(Cfg().server));
+    REXLOG_INFO("[online] XNetServerToInAddr({:08X}, svc {:08X}) -> {}", ina, svc, IpStr(out));
   ctx.r3.u64 = 0;
 }
 
 REX_HOOK_RAW(__imp__NetDll_XNetConnect) {
+  TraceCaller("XNetConnect", uint32_t(ctx.lr));
   if (Cfg().trace) REXLOG_INFO("[online] XNetConnect({})", IpStr(std::byteswap(ctx.r4.u32)));
   (void)base;
   ctx.r3.u64 = 0;
@@ -585,6 +606,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetConnect) {
 
 // XNET_CONNECT_STATUS_CONNECTED
 REX_HOOK_RAW(__imp__NetDll_XNetGetConnectStatus) {
+  TraceCaller("XNetGetConnectStatus", uint32_t(ctx.lr));
   (void)base;
   ctx.r3.u64 = Cfg().enabled ? 2 : 0;
 }
@@ -721,6 +743,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetQosServiceLookup) {
 //                   IN_ADDR[], DWORD[], UINT probes, UINT bps, DWORD flags,
 //                   WSAEVENT, XNQOS**)  -- args 9..13 on the stack.
 REX_HOOK_RAW(__imp__NetDll_XNetQosLookup) {
+  TraceCaller("XNetQosLookup", uint32_t(ctx.lr));
   const uint32_t cxna = ctx.r4.u32, cina = ctx.r8.u32;
   const uint32_t event = StackArg(ctx, base, 11), out = StackArg(ctx, base, 12);
   if (out) StoreBE32(base + out, FakeQos(base, cxna + cina));
@@ -1310,13 +1333,17 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
   // address, so 127.0.0.1 is never a peer either.
   const uint32_t loopback = htonl(INADDR_LOOPBACK), peer = g_last_peer.load();
   const uint32_t dest = addr.sin_addr.s_addr;
-  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer)
+  // Ports 17500-17999 are the server's own: QoS and the Online Team Play dedicated
+  // servers (ZamboniGameServerProvider), which really are on the server.
+  const uint16_t dport = ntohs(addr.sin_port);
+  const bool server_port = dport >= 17500 && dport < 18000;
+  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer && !server_port)
     addr.sin_addr.s_addr = peer;
   if (Tunneled() && IsTunnelAddress(addr.sin_addr.s_addr)) {
     std::vector<char> packet(16 + length);
     std::memcpy(packet.data(), "NHLT\x04\0\0\0", 8);
     std::memcpy(packet.data() + 8, &addr.sin_addr.s_addr, 4);
-    const uint16_t dport = ntohs(addr.sin_port), sport = LocalPort(native);
+    const uint16_t sport = LocalPort(native);
     std::memcpy(packet.data() + 12, &dport, 2);
     std::memcpy(packet.data() + 14, &sport, 2);
     std::memcpy(packet.data() + 16, data, length);

@@ -16,6 +16,14 @@ public class ServerGame
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
     private ZamboniTopology ZamboniTopology { get; set; }
+    // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
+    public IpAddress? Instance { get; private set; }
+
+    // The Xbox client reaches a dedicated server as an XLSP server: the site it found with
+    // XTitleServerCreateEnumerator (online.cpp names the Blaze server's site "gos-core") and
+    // the service id DirtySock passes to XNetServerToInAddr. It ignores a plain IP address.
+    private const string XlspSite = "gos-core";
+    private const uint XlspServiceId = 1161889797;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -27,16 +35,24 @@ public class ServerGame
         var updated = game.ReplicatedGameData;
         if (reserveResponse is not null)
         {
+            game.Instance = new IpAddress
+            {
+                mIp = Util.GetIPAddressAsUInt(reserveResponse.GameInstanceInfo.Host),
+                mPort = reserveResponse.GameInstanceInfo.Port
+            };
             updated.mHostNetworkAddressList = new List<NetworkAddress>
             {
-                new NetworkAddress
-                {
-                    IpAddress = new IpAddress
+                zamboniTopology == ZamboniTopology.Dedicated
+                    ? new NetworkAddress
                     {
-                        mIp = Util.GetIPAddressAsUInt(reserveResponse.GameInstanceInfo.Host),
-                        mPort = reserveResponse.GameInstanceInfo.Port
-                    },
-                }
+                        XboxServerAddress = new XboxServerAddress
+                        {
+                            mPort = reserveResponse.GameInstanceInfo.Port,
+                            mSid = XlspServiceId,
+                            mSiteName = XlspSite
+                        }
+                    }
+                    : new NetworkAddress { IpAddress = game.Instance }
             };
 
             if (zamboniTopology == ZamboniTopology.Dedicated)
@@ -200,8 +216,8 @@ public class ServerGame
                 {
                     IpAddress = new IpAddress
                     {
-                        mIp = ReplicatedGameData.mHostNetworkAddressList[0].IpAddress.Value.mIp,
-                        mPort = ReplicatedGameData.mHostNetworkAddressList[0].IpAddress.Value.mPort,
+                        mIp = Instance!.Value.mIp,
+                        mPort = Instance!.Value.mPort,
                     },
                 });
                 break;
