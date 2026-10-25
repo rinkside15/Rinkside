@@ -95,12 +95,15 @@ public class UltimateTeamHost : IServerProvider
                 }
                 Logger.Info($"HUT: loaded {table} ({rows} rows) from {name}");
                 // A club's player card (sub types 0-5: the positions) whose player the new set
-                // lacks would stop HUT loading for that club: it goes.
+                // lacks would stop HUT loading for that club: it goes. The others take their
+                // player's team in the new set.
                 if (table == "public.fcc_playercards")
                 {
                     using var orphans = new NpgsqlCommand(
                         "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
                         "DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); " +
+                        "UPDATE hut_cards h SET team_id = f.teamid FROM fcc_playercards f " +
+                        "WHERE h.sub_type <= 5 AND h.db_id = f.carddbid; " +
                         "END IF; END $$", conn);
                     orphans.ExecuteNonQuery();
                 }

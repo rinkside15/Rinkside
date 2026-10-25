@@ -619,3 +619,30 @@ Packs:
                 Zcat:
                   RangeStart: 4
                   RangeEnd: 4
+  #Legacy pack: NHL Legacy's own 2014 players (their ratings and teams then) and the legends
+  - PackId: 38
+    PackStoreId: 37
+    CoinCost: 2500
+    Attributes: 0
+    Availability: 1
+    StartDate: 0
+    EndDate: 0
+    Quantity: 0
+    SaleType: 0
+    State: 1
+    Name: "Legacy Pack"
+    Description: "5 players as they were in NHL Legacy, at least one gold. Legends inside."
+    Folder: 1
+    Category: 2
+    ArtId: 6
+    Loot:
+      Guaranteed:
+        - CardType: Player
+          Count: 1
+          Filters:
+            Legacy: true
+            Rare: 1
+        - CardType: Player
+          Count: 4
+          Filters:
+            Legacy: true

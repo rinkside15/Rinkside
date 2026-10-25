@@ -139,6 +139,8 @@ namespace ZamboniUltimateTeam
                 if (filters.PreferredPosition.HasValue) clauses.Add($"preferredposition = {filters.PreferredPosition.Value}");
             }
 
+            if (table == "fcc_playercards") clauses.Add($"legacy = {(filters?.Legacy == true ? 1 : 0)}");
+
             var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : "";
             var query = $"SELECT carddbid FROM {table} {where} ORDER BY RANDOM() LIMIT 1";
             Logger.Debug("RollQuery " + query);

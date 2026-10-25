@@ -40,6 +40,9 @@ namespace ZamboniUltimateTeam.Config
         public bool? IsAway { get; set; }
         public bool? Alternative { get; set; }
         public int? PreferredPosition { get; set; }
+        // Player cards: the Legacy Pack's (NHL Legacy's 2014 players, the legends) or, by
+        // default, the current ones.
+        public bool? Legacy { get; set; }
     }
     
 }

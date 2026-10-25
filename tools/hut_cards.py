@@ -51,11 +51,13 @@ OFFSETS = {
     "D": (-2.75, -5.43, -4.77, -3.90, 1.09),
     "G": (-4.03, -2.58, -0.22, -3.58, -4.39),
 }
+LEGACY = 40  # a Legacy card's id: this over the player's id (as the legends' variants)
+LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
 RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones at most 81
 COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
            "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
            "rating", "injury", "fieldpos", "formationid", "attribute4", "attribute2", "attribute3",
-           "injuryduration", "attribute7", "rare", "zrating", "zvictory", "zlegendary")
+           "injuryduration", "attribute7", "rare", "zrating", "zvictory", "zlegendary", "legacy")
 TEXT = {"firstname", "lastname", "commonname"}
 
 
@@ -87,48 +89,89 @@ def art_teams(game):
     return {int(p.name.split("_")[2]) for a in art for p in (a / "jerseys").glob("jersey_*_*_*.big")}
 
 
-def cards(db, old, teams):
+def ratings_of(db):
+    """{player id: the five card category means} from a roster's ratings."""
     from legacy_roster.schema import LIST_SKATER, LIST_GOALIE
-    bio, skaters, goalies = db.tables["cPbu"], db.tables["yvSd"], db.tables["yuHm"]
     ratings = {}
-    for table, groups, fields in ((skaters, SKATER_GROUPS, LIST_SKATER), (goalies, GOALIE_GROUPS, LIST_GOALIE)):
+    for table, groups, fields in ((db.tables["yvSd"], SKATER_GROUPS, LIST_SKATER),
+                                  (db.tables["yuHm"], GOALIE_GROUPS, LIST_GOALIE)):
         for i in range(table.cur_rec):
             ratings[table.get(i, "game_id")] = [
                 sum(table.get(i, fields[n]) + 36 for n in names) / len(names) for names in groups]
+    return ratings
+
+
+def card(bio, i, means, team, card_id, prev, legacy):
+    """A player card. Its team is the roster's team id less one (a card's team counts from 0:
+    Anaheim 0, Winnipeg 1, Boston 2, ...)."""
+    pos = bio.get(i, "position")
+    if pos == 4:
+        card_pos, group = 5, "G"
+    elif pos == 3:
+        card_pos, group = (4 if bio.get(i, "handedness") else 3), "D"
+    else:
+        card_pos, group = pos, "F"
+    weights, bias = OVERALL[group]
+    overall = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
+    attrs = [clamp(m + o) for m, o in zip(means, OFFSETS[group])]
+    return {
+        "carddbid": card_id, "firstname": bio.get(i, "firstname"), "lastname": bio.get(i, "lastname"),
+        "commonname": None, "preferredposition": card_pos, "fieldpos": card_pos, "teamid": team - 1,
+        "nation": bio.get(i, "intlcountry"), "rating": overall,
+        "attribute1": attrs[0], "attribute2": attrs[1], "attribute3": attrs[2], "attribute4": attrs[3],
+        "attribute5": attrs[4], "attribute6": 0,
+        "attribute7": int(prev.get("attribute7", 1)), "attribute8": int(prev.get("attribute8", 80)),
+        "stat1": 0, "stat2": 0, "stat3": 0, "stat4": 0, "stat5": 0, "injury": 0, "injuryduration": 0,
+        "formationid": 1, "rare": int(overall >= RARE_FROM), "zrating": overall - 3,
+        "zvictory": 0, "zlegendary": 0, "legacy": legacy,
+    }
+
+
+def cards(db, old, teams):
+    """The current players' cards (the roster pack's ratings and teams)."""
+    bio, ratings = db.tables["cPbu"], ratings_of(db)
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
         if not pid or not team or team not in teams or pid in have or pid not in ratings or not bio.get(i, "hasportrait"):
             continue
-        pos = bio.get(i, "position")
-        if pos == 4:
-            card_pos, group = 5, "G"
-        elif pos == 3:
-            card_pos, group = (4 if bio.get(i, "handedness") else 3), "D"
-        else:
-            card_pos, group = pos, "F"
-        means = ratings[pid]
-        weights, bias = OVERALL[group]
-        overall = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
-        attrs = [clamp(m + o) for m, o in zip(means, OFFSETS[group])]
-        prev = old.get(pid, {})
-        out.append({
-            "carddbid": pid, "firstname": bio.get(i, "firstname"), "lastname": bio.get(i, "lastname"),
-            "commonname": None, "preferredposition": card_pos, "fieldpos": card_pos, "teamid": team,
-            "nation": bio.get(i, "intlcountry"), "rating": overall,
-            "attribute1": attrs[0], "attribute2": attrs[1], "attribute3": attrs[2], "attribute4": attrs[3],
-            "attribute5": attrs[4], "attribute6": 0,
-            "attribute7": int(prev.get("attribute7", 1)), "attribute8": int(prev.get("attribute8", 80)),
-            "stat1": 0, "stat2": 0, "stat3": 0, "stat4": 0, "stat5": 0, "injury": 0, "injuryduration": 0,
-            "formationid": 1, "rare": int(overall >= RARE_FROM), "zrating": overall - 3,
-            "zvictory": 0, "zlegendary": 0,
-        })
+        out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
         have.add(pid)
-    # The legends (ids above 2^24: a variant over the player's id) whose player the roster has.
+    return out
+
+
+def names_of(db):
+    bio = db.tables["cPbu"]
+    return {bio.get(i, "game_id"): (bio.get(i, "firstname"), bio.get(i, "lastname"), bio.get(i, "hasportrait"))
+            for i in range(bio.cur_rec)}
+
+
+def legacy_cards(orig, db, old, teams):
+    """The Legacy Pack's cards: NHL Legacy's own 2014 NHL players (its teams 1-30) with their
+    ratings and teams of the game's original roster, for those the current roster still has under the same id (a
+    card shows its player's name and headshot from the roster), and the legends."""
+    now = names_of(db)
+    bio, ratings = orig.tables["cPbu"], ratings_of(orig)
+    out, have = [], set()
+    for i in range(bio.cur_rec):
+        pid, team = bio.get(i, "game_id"), bio.get(i, "team")
+        if pid in LEGENDS and pid in ratings and now.get(pid, (None, None, 0))[1] == bio.get(i, "lastname"):
+            team = LEGENDS[pid]
+        elif not pid or not 1 <= team <= 30 or team not in teams or pid not in ratings or pid in have:
+            continue
+        if now.get(pid, (None, None, 0))[:2] != (bio.get(i, "firstname"), bio.get(i, "lastname")) or not now[pid][2]:
+            continue
+        if any(cid & 0xFFFFFF == pid for cid in old if cid >= 1 << 24):
+            continue  # an NHL 12 legend card of his comes below
+        out.append(card(bio, i, ratings[pid], team, LEGACY << 24 | pid, old.get(pid, {}), 1))
+        have.add(pid)
+    # The NHL 12 set's legend cards (ids above 2^24: a variant over the player's id) whose
+    # player the roster has.
     for cid, row in old.items():
-        if cid >= 1 << 24 and (cid & 0xFFFFFF) in ratings:
-            out.append({c: (None if row.get(c) in (None, "\\N") else (row[c] if c in TEXT else int(row[c])))
-                        for c in COLUMNS})
+        if cid >= 1 << 24 and now.get(cid & 0xFFFFFF, (None, None))[1] == row["lastname"]:
+            legend = {c: (None if row.get(c) in (None, "\\N") else (row[c] if c in TEXT else int(row[c])))
+                      for c in COLUMNS if c != "legacy"}
+            out.append({**legend, "legacy": 1})
     return out
 
 
@@ -167,14 +210,15 @@ def filter_dump(src, dst, keep):
 
 def team_cards(game, static):
     """Jersey and logo cards only for teams the game has the art for (a card without it
-    stops HUT's item lists waiting for the picture)."""
+    stops HUT's item lists waiting for the picture; a card's team counts from 0, the art's
+    as the roster's from 1)."""
     art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
     jerseys = art_teams(game)
     logos = {p.stem[1:] for a in art for p in (a / "teamlogos").glob("t*.big")}
     kits = filter_dump(static / "source" / "nhl12_kitcards.sql", static / "fcc12_kitcards.sql",
-                       lambda r: int(r["teamid"]) in jerseys)
+                       lambda r: int(r["teamid"]) + 1 in jerseys)
     badges = filter_dump(static / "source" / "nhl12_badges.sql", static / "fcc12_badges.sql",
-                         lambda r: r["teamid"] in logos)
+                         lambda r: str(int(r["teamid"]) + 1) in logos)
     return kits, badges
 
 
@@ -193,10 +237,14 @@ def main():
     if not roster.exists():
         roster = game / "_compiled" / "db" / "nhlng.db"
     db = roster_default.parse_db(tdb, roster.read_bytes())
-    rows = cards(db, read_dump(OLD_SET), art_teams(game))
+    old, teams = read_dump(OLD_SET), art_teams(game)
+    orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
+    rows = cards(db, old, teams)
+    legacy = legacy_cards(orig, db, old, teams)
+    rows += legacy
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
-    print(f"{len(rows)} player cards ({gold} gold) from {roster} -> {args.out}")
+    print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
     kits, badges = team_cards(game, pathlib.Path(args.out).parent)
     print(f"{kits} jersey cards, {badges} logo cards (teams with art)")
 
