@@ -147,7 +147,7 @@ if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/
 if [ -n "$domain" ]; then
   command -v caddy >/dev/null || { apt-get update -qq && apt-get install -y caddy; }
   mkdir -p /opt/nhl/updates
-  chown "${SUDO_USER:-root}" /opt/nhl/updates  # publish_update.ps1 uploads as the SSH user
+  chown -R "${SUDO_USER:-root}" /opt/nhl/updates  # publish_update.ps1 uploads (and prunes) as the SSH user
   chmod 755 /opt/nhl/updates
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
