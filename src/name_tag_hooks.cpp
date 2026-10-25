@@ -22,6 +22,7 @@
 #include <rex/logging.h>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 namespace {
 constexpr uint32_t kLabelDraw = 0x8365FDC8;
@@ -58,18 +59,41 @@ void ShotForTesting(const std::string &tag) {
   }
 }
 
-void Restyle(PPCContext &ctx, uint8_t *base) {
+// The label texture is glyph coverage in one channel, sampled as black with
+// coverage alpha, so the tint alone can't color it. While a label is styled,
+// its fetch constant's swizzle reads RGB as 1 (alpha stays the coverage), so the
+// text takes the tint color; unstyled labels get their original swizzle back.
+// r29 = label texture object; u32[+0x34] = its D3D header, whose fetch constant
+// starts at +0x1C (dword 3 bits 1..12: swizzle, 3 bits per channel, 5 = one).
+void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
+  static std::mutex mutex;
+  static std::unordered_map<uint32_t, uint32_t> original;  // header -> fetch dword 3
+  const uint32_t header = REX_LOAD_U32(ctx.r29.u32 + 0x34);
+  if (!header || REX_LOAD_U32(ctx.r29.u32 + 0x14) != 20) return;  // a label texture
+  const uint32_t at = header + 0x1C + 12;
+  std::lock_guard lock(mutex);
+  const uint32_t current = REX_LOAD_U32(at);
+  const auto [it, added] = original.try_emplace(header, current);
+  constexpr uint32_t kSwizzleBits = 0xFFFu << 1, kOnesCoverage = (5u | 5u << 3 | 5u << 6) << 1;
+  const uint32_t wanted = styled ? (it->second & ~kSwizzleBits) | kOnesCoverage : it->second;
+  if (current != wanted) REX_STORE_U32(at, wanted);
+}
+
+bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   auto style = nhl::name_tags::TestStyle();
   if (!style) {
     const auto tag = Gamertag(ctx, base);
-    if (tag.empty()) return;
+    if (tag.empty()) return false;
     static std::mutex mutex;
     static std::set<std::string> seen;
     if (std::lock_guard lock(mutex); seen.insert(tag).second)
       REXLOG_INFO("[name-tags] indicator label for gamertag {}", tag);
     style = nhl::name_tags::ForGamertag(tag);
-    if (!style) return;
-    ShotForTesting(tag);
+    if (!style) return false;
+    uint32_t alpha_bits = REX_LOAD_U32(ctx.r9.u32 + 12);  // the label's fade
+    float alpha;
+    std::memcpy(&alpha, &alpha_bits, 4);
+    if (alpha > 0.5f) ShotForTesting(tag);
   }
   for (int channel = 0; channel < 3; ++channel) {
     const float value = float((style->color >> (16 - 8 * channel)) & 0xFF) / 255.0f;
@@ -77,8 +101,53 @@ void Restyle(PPCContext &ctx, uint8_t *base) {
     std::memcpy(&bits, &value, 4);
     REX_STORE_U32(ctx.r9.u32 + 4 * channel, bits);
   }
+  return true;
+}
+
+void Restyle(PPCContext &ctx, uint8_t *base) {
+  const bool styled = RestyleTint(ctx, base);
+  SetLabelSwizzle(ctx, base, styled);
 }
 }  // namespace
+
+// NHL_NAME_TAG_PROBE=1: log where name / gamertag label textures are bound for
+// drawing (caller LR of the texture bind), to find the on-ice label draw.
+namespace {
+std::mutex g_probe_mutex;
+std::set<uint32_t> g_label_textures;
+bool Probing() {
+  static const bool on = std::getenv("NHL_NAME_TAG_PROBE") != nullptr;
+  return on;
+}
+}  // namespace
+
+REX_EXTERN(__imp__sub_83614068);
+extern "C" REX_FUNC(sub_83614068) {
+  const uint32_t owner = ctx.r3.u32;
+  __imp__sub_83614068(ctx, base);
+  if (!Probing()) return;
+  std::lock_guard lock(g_probe_mutex);
+  for (uint32_t i = 0; i < 40; ++i) g_label_textures.insert(REX_LOAD_U32(owner + 6524 + 4 * i));
+  for (uint32_t i = 0; i < 12; ++i) g_label_textures.insert(REX_LOAD_U32(owner + 6684 + 4 * i));
+  g_label_textures.erase(0);
+  REXLOG_INFO("[name-tags] probe: owner {:08X}, {} label textures", owner, g_label_textures.size());
+}
+
+REX_EXTERN(__imp__sub_83610A68);
+extern "C" REX_FUNC(sub_83610A68) {
+  if (Probing()) {
+    static std::set<uint32_t> callers;
+    std::lock_guard lock(g_probe_mutex);
+    if (g_label_textures.count(ctx.r5.u32) && callers.insert(ctx.lr).second) {
+      REXLOG_INFO("[name-tags] probe: label texture {:08X} bound from LR {:08X}", ctx.r5.u32, ctx.lr);
+      std::string words;
+      for (uint32_t i = 0; i < 32; ++i)
+        words += fmt::format("{:08X} ", REX_LOAD_U32(ctx.r5.u32 + 4 * i));
+      REXLOG_INFO("[name-tags] probe: texture object {}", words);
+    }
+  }
+  __imp__sub_83610A68(ctx, base);
+}
 
 REX_EXTERN(__imp__sub_836589C8);
 extern "C" REX_FUNC(sub_836589C8) {

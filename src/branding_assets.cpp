@@ -624,12 +624,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   // in them). Compact those records and reindex the remaining Push arrays,
   // retaining every value.
   constexpr unsigned update_first = 5468, update_count = 81;
-  const char *ab_skip = std::getenv("NHL_BRANDING_SKIP");  // TEMP A/B
-  const bool rewrite_display =
-      !(ab_skip && std::string_view(ab_skip).find("userdisplay") != std::string_view::npos);
-  std::vector<std::pair<unsigned, unsigned>> removed_ranges = {{5787, 5793}};
-  if (rewrite_display)
-    removed_ranges.insert(removed_ranges.begin(), {update_first, update_first + update_count});
+  const std::array<std::pair<unsigned, unsigned>, 2> removed_ranges = {
+      {{update_first, update_first + update_count}, {5787, 5793}}};
   unsigned removed = 0;
   for (const auto &[from, to] : removed_ranges) removed += to - from;
   const unsigned count = Word(pool, 24);
@@ -684,9 +680,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
     }
   }
   std::copy(display.begin(), display.end(), found);
-  if (rewrite_display)
-    std::copy_n(UserDisplayWithTags(user_display, update_size).begin(), update_size,
-                actions.begin() + user_display);
+  std::copy_n(UserDisplayWithTags(user_display, update_size).begin(), update_size,
+              actions.begin() + user_display);
   // Reuse diagnostic-only dictionary slots (trace text) as property-key aliases;
   // the field's actual name and the original player identity strings are intact.
   for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
