@@ -17,6 +17,8 @@ set(NHLLEGACY_SOURCES
     src/favorite_schedule.cpp
     src/name_tags.cpp
     src/name_tag_hooks.cpp
+    src/chat.cpp
+    src/chat_filter.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
@@ -105,6 +107,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_overlay.cpp)
+    # In-game text chat box (src/chat.h); same drawer and input gate.
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
