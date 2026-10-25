@@ -72,6 +72,12 @@ fi
 # ("auto": the provider looks it up); older configs said 127.0.0.1.
 sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' /opt/nhl/blaze/game-server-provider-config.yml
 
+# Small VMs (1 GB, the free tiers) need swap for PostgreSQL and the game servers.
+if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile &&
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 # Hockey Ultimate Team keeps its clubs in PostgreSQL (database rinkside, user nhl).
 command -v psql >/dev/null || { apt-get update -qq && apt-get install -y postgresql; }
 systemctl enable --now postgresql >/dev/null 2>&1 || true
