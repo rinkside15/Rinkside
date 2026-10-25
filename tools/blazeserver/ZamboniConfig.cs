@@ -47,4 +47,10 @@ public class ZamboniConfig
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
+    // The ticker along the bottom of the menus (Components/Blaze/TickerComponent.cs).
+    public List<string> TickerMessages { get; set; } = new()
+    {
+        "Join the RinkSide Discord: discord.gg/cWepfJU5ZM",
+        "Stats and leaderboard: nhllegacy.duckdns.org"
+    };
 }
