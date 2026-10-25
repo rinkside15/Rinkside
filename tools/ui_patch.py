@@ -12,7 +12,15 @@ and the party tile is the last of the four (quick match, custom, friend, party),
 so 3 everywhere drops it, as the PS3 game does. In Apt bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
-Online period lengths: 3 minutes besides 5/10/15/20. onlinehelpers' script
+Play > Online: Online Versus Play, Online Team Play and Online Shootout only.
+mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
+calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}), the
+EA SPORTS Hockey League's (buildEASHLMenu()) and EA SPORTS Arena's
+({cbDynamic: gDynamicArenaMenuCB, ...}) become "push 0, pop" (59 17) of the
+same length.
+
+Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
+native, see src/online/online.cpp; this is the search criteria's list). onlinehelpers' script
 fills ePeriodLength.OPTION_LABELS (text keys) and .OPTIONS (minutes) with two
 initArray blocks; they are rewritten in place (the same length, the spare bytes
 "push 0, pop") with a 3MIN label (a new string in the archive's constant file,
@@ -37,6 +45,32 @@ MATCHMAKING = "fe/ion/online/screens/matchmaking/matchmakingscreen.big"
 # push "PS3" (constant 0x66), Equals2, Not, If: then push 3 / push 4 for the tile count.
 PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
+
+MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
+# The Play > Online items to drop: GM Connected, EA SPORTS Hockey League, EA SPORTS Arena.
+DROPPED_ONLINE_ITEMS = tuple(bytes.fromhex(h) for h in (
+    "a200a231a201ae2caf32b502435aae2ca302c04ea3018c5d",
+    "59a2423d5aae2ca302c04ea3018c5d",
+    "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
+))
+
+
+def no_op(length):
+    """Bytecode of `length` (2 or more) bytes that does nothing: push 0, pop."""
+    if length < 2:
+        raise ValueError("no 1-byte no-op")
+    head = bytes((0xB5, 0, 0x17)) if length % 2 else b""
+    return head + bytes((0x59, 0x17)) * ((length - len(head)) // 2)
+
+
+def drop_online_items(script):
+    """(script without the dropped Play > Online items, how many were found)."""
+    count = 0
+    for item in DROPPED_ONLINE_ITEMS:
+        if script.count(item) == 1:
+            script = script.replace(item, no_op(len(item)))
+            count += 1
+    return script, count
 
 ONLINE_HELPERS = "fe/ion/game/pods/helpers/onlinehelpers.big"
 HELPERS_CONST_SHIFT = 6  # constant index in the script + 6 = item in the constant file
@@ -305,6 +339,14 @@ def patch_online_helpers(raw):
     return raw, 1, f"{how}, constants {how_const}"
 
 
+def patch_main_menu(raw):
+    script, count = drop_online_items(entry_data(raw, "0"))
+    if count != len(DROPPED_ONLINE_ITEMS):
+        raise ValueError("the Play > Online items were not found (unexpected game version?)")
+    out, how = replace_entry(raw, "0", script)
+    return out, count, how
+
+
 def replace_entry(raw, name, patched):
     """(archive with entry `name` decompressing to `patched`, how it was stored). Changed bytes
     that are literals in the compressed stream are changed in place; a stream of the same
@@ -351,6 +393,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena"),
 )
 
 
