@@ -679,6 +679,7 @@ void PlayPage() {
       env[L"NHL_ONLINE"] = L"1";
       env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
       env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
+      env[L"NHL_MATCH_SERVER"] = Widen(g_cfg.server);  // gamertag tags (src/name_tags.h)
       env[L"NHL_ONLINE_TRACE"] = L"1";
       StartGame(std::move(env), true);
     }
@@ -926,12 +927,18 @@ void ProfileTab() {
   if (g_stats.is_object()) {
     const int elo = JsonIntOr(g_stats, "rating", 1000);
     const std::string rank = JsonStringOr(g_stats, "rank", EloRankName(elo));
+    // Placement games first (the match server's PLACEMENT_GAMES): no rank badge yet.
+    const bool placed = rank != "Unranked";
+    std::string placement;
+    if (!placed && g_stats.contains("placement") && g_stats["placement"].is_object())
+      placement = std::to_string(JsonIntOr(g_stats["placement"], "played")) + "/" +
+                  std::to_string(JsonIntOr(g_stats["placement"], "required", 5));
     const std::string username = JsonStringOr(g_stats, "username", g_cfg.username);
     const std::string joined = JsonStringOr(g_stats, "joined");
     Section("PLAYER PROFILE");
     ImGui::BeginChild("profile_summary", ImVec2(0, UI(188)), true);
     ImGui::BeginGroup();
-    if (SDL_Texture* rank_texture = g_rank_textures[EloRankIndex(elo)]) {
+    if (SDL_Texture* rank_texture = placed ? g_rank_textures[EloRankIndex(elo)] : nullptr) {
       ImGui::Image((ImTextureID)(intptr_t)rank_texture, ImVec2(UI(144), UI(144)));
       ImGui::SameLine(0, UI(20));
     }
@@ -949,7 +956,10 @@ void ProfileTab() {
     ImGui::PushFont(nullptr, 38.0f);
     ImGui::Text("%d", elo);
     ImGui::PopFont();
-    ImGui::TextColored(EloRankColor(elo), "%s", rank.c_str());
+    if (placed)
+      ImGui::TextColored(EloRankColor(elo), "%s", rank.c_str());
+    else
+      ImGui::TextDisabled("Placement %s", placement.empty() ? "in progress" : placement.c_str());
     ImGui::EndGroup();
     ImGui::SameLine(ImGui::GetWindowWidth() - UI(185));
     ImGui::BeginGroup();

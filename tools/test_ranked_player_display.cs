@@ -52,6 +52,18 @@ internal static class RankedPlayerDisplayTests
             ++count;
         }
         foreach (var fixture in new[] {
+            ("{\"placement\":{\"played\":2,\"required\":5}}", "Plc [PLACEMENT 2/5]"),
+            ("{\"placement\":{\"played\":5,\"required\":5}}", "Plc [ELO: 1100]"),
+            ("{\"placement\":{\"played\":-1,\"required\":5}}", "Plc [ELO: 1100]"),
+            ("{\"placement\":\"done\"}", "Plc [ELO: 1100]") })
+        {
+            using var handler = new Handler { Body = "{\"username\":\"Plc\",\"rating\":1100," + fixture.Item1.TrimStart('{') };
+            using var http = new HttpClient(handler);
+            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "Plc");
+            Check(actual?.Label == fixture.Item2, "wrong placement label: " + actual?.Label);
+            ++count;
+        }
+        foreach (var fixture in new[] {
             ("{\"color\":16730184,\"glow\":16718362}", (int?)16730184, (int?)16718362),
             ("{\"color\":14259034,\"glow\":null}", 14259034, null),
             ("{\"color\":14259034}", 14259034, null),

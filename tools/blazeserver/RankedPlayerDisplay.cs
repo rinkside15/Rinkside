@@ -62,7 +62,14 @@ public static class RankedPlayerDisplay
                 color = Rgb(tag, "color");
                 glow = color == null ? null : Rgb(tag, "glow");
             }
-            return new Display($"{name} [ELO: {elo.ToString(CultureInfo.InvariantCulture)}]", color, glow);
+            // Still in placement games: no rating shown yet.
+            var label = $"{name} [ELO: {elo.ToString(CultureInfo.InvariantCulture)}]";
+            if (body.TryGetProperty("placement", out var placement) && placement.ValueKind == JsonValueKind.Object &&
+                placement.TryGetProperty("played", out var played) && played.TryGetInt32(out var p) &&
+                placement.TryGetProperty("required", out var required) && required.TryGetInt32(out var r) &&
+                p >= 0 && r > 0 && p < r)
+                label = $"{name} [PLACEMENT {p.ToString(CultureInfo.InvariantCulture)}/{r.ToString(CultureInfo.InvariantCulture)}]";
+            return new Display(label, color, glow);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException or UriFormatException or InvalidOperationException)
         {

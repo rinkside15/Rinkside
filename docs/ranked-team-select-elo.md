@@ -21,6 +21,21 @@ or the original string. Empty and waiting-side strings retain their fallback.
 The APT loader's sequential Push literal indices are compacted after replacing
 the function body; all surviving literal values and archive siblings are checked.
 
+## Placement and forfeits
+
+A player has no rank (`"rank": "Unranked"`, plain white tag) until
+`PLACEMENT_GAMES` (5) ranked games are counted; their rating moves during
+placement, and only placed players appear on the ranked leaderboard. The player
+record carries `placement: {played, required}`, team select labels an unplaced
+player `[PLACEMENT 2/5]`, and the launcher shows the progress instead of a badge.
+
+The Blaze server notes when a game enters `IN_GAME`. A player who leaves or drops
+during play is sent to `POST /api/server/forfeit`: within
+`EARLY_DISCONNECT_GRACE` (60 s) the match is voided for both players; after it the
+quitter loses 0-1 (rating and record). Forfeits use the game's UUID as match id,
+so whichever of the forfeit and the games' own end-of-match result arrives first
+is the one that counts.
+
 ## Gamertag tags
 
 The match server's player record also carries `tag` (`{"color", "glow"}`, 0xRRGGBB;
@@ -28,9 +43,10 @@ glow may be null) from its rank, or from a staff/supporter role, which wins:
 
 | Tag | Text | Glow |
 |---|---|---|
-| Rookie / Prospect / Starter | white / bronze / silver | none |
-| All-Star | gold | gold |
-| Hall of Fame | ice blue | blue |
+| Unranked (placement) | white | none |
+| Rookie / Prospect / Starter | grey-blue / mint / blue (launcher colors) | none |
+| All-Star | purple | purple |
+| Hall of Fame | gold | gold |
 | dev | red | red |
 | donator | green | green |
 

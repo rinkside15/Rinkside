@@ -38,6 +38,9 @@ production - passwords and tokens travel in request bodies/headers):
            reports/ next to the database (the newest MAX_REPORTS)
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
+    POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
+           {"match_id", "mode", "quitter", "opponent", "elapsed"} -> {"status": "voided"
+           (within EARLY_DISCONNECT_GRACE seconds) | "forfeit" (quitter loses 0-1)}
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -105,6 +108,16 @@ ELO_K = 32.0
 MAX_DATAGRAM = 1200
 
 
+PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
+UNRANKED = "Unranked"
+EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
+
+
+def rank_for(rating: float, ranked_games: int) -> str:
+    """The rank shown for a player: none until placement games are done."""
+    return rank_for_rating(rating) if ranked_games >= PLACEMENT_GAMES else UNRANKED
+
+
 def rank_for_rating(rating: float) -> str:
     """Five hockey-themed Elo tiers; the starting 1000 rating is Prospect."""
     if rating >= 1500:
@@ -120,13 +133,15 @@ def rank_for_rating(rating: float) -> str:
 
 # Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
 ROLES = ("dev", "donator")
-# In-game gamertag style: text color and an optional glow color (0xRRGGBB).
+# In-game gamertag style: text color and an optional glow color (0xRRGGBB). Rank
+# colors are the launcher's (tools/launcher/main.cpp EloRankColor).
 NAME_TAGS = {
-    "Rookie": (0xFFFFFF, None),
-    "Prospect": (0xD9935A, None),
-    "Starter": (0xC9D3DF, None),
-    "All-Star": (0xF2C94C, 0xF2C94C),
-    "Hall of Fame": (0x8FE3FF, 0x3FB8FF),
+    UNRANKED: (0xFFFFFF, None),
+    "Rookie": (0xA6B8CC, None),
+    "Prospect": (0x66D6AD, None),
+    "Starter": (0x66B8FF, None),
+    "All-Star": (0xC294F5, 0xC294F5),
+    "Hall of Fame": (0xF0BF59, 0xF0BF59),
     "dev": (0xFF4848, 0xFF1A1A),
     "donator": (0x5CFF7A, 0x1AFF4A),
 }
@@ -529,6 +544,8 @@ class Records:
                 self._db.execute("ALTER TABLE matches ADD COLUMN host_elo_after REAL")
             if "guest_elo_after" not in match_columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN guest_elo_after REAL")
+            if "forfeit_by" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN forfeit_by INTEGER")
 
     def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
         with self._lock, self._db:
@@ -601,6 +618,40 @@ class Records:
             self._apply_locked(self._row(match_id))
             return "confirmed"
 
+    def server_forfeit(self, match_id: str, mode: str, quitter: str, opponent: str, elapsed) -> str:
+        """A player the Blaze server saw leave (or drop) mid-game. Before
+        EARLY_DISCONNECT_GRACE seconds of play the match is voided for both; after it,
+        the quitter loses 0-1. A result already recorded for the match stands."""
+        if mode not in MODES:
+            raise ApiError(400, "unknown mode")
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
+            raise ApiError(400, "elapsed must be a non-negative number of seconds")
+        with self._lock, self._db:
+            ids = {}
+            for name in (quitter, opponent):
+                row = self._db.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+                                       (name,)).fetchone()
+                if not row:
+                    return f"no account {name}"
+                ids[name] = row[0]
+            if ids[quitter] == ids[opponent]:
+                raise ApiError(400, "a player can't play themselves")
+            if self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
+                return "already recorded"
+            now = time.time()
+            if elapsed < EARLY_DISCONNECT_GRACE:
+                self._db.execute(
+                    "INSERT INTO matches (id, mode, host_id, guest_id, created, status, resolved_at, "
+                    "forfeit_by) VALUES (?, ?, ?, ?, ?, 'voided', ?, ?)",
+                    (match_id, mode, ids[opponent], ids[quitter], now, now, ids[quitter]))
+                return "voided"
+            self._db.execute(
+                "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, "
+                "guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', 1, 0, ?, ?)",
+                (match_id, mode, ids[opponent], ids[quitter], now, now, ids[quitter]))
+            self._apply_locked(self._row(match_id))
+            return "forfeit"
+
     def _settle_stale_locked(self) -> None:
         """Counts host reports the guest never answered."""
         rows = self._db.execute(
@@ -649,7 +700,7 @@ class Records:
     def leaderboard(self, mode: str, limit: int) -> list[dict]:
         ranked = mode in RANKED_MODES
         order = "s.rating DESC" if ranked else "s.wins DESC, (s.goals_for - s.goals_against) DESC"
-        where = "s.ranked_games > 0" if ranked else "s.games > 0"
+        where = f"s.ranked_games >= {PLACEMENT_GAMES}" if ranked else "s.games > 0"
         with self._lock, self._db:
             self._settle_stale_locked()
             rows = self._db.execute(
@@ -678,15 +729,16 @@ class Records:
             if not u:
                 raise ApiError(404, "no such player")
             s = self._db.execute(
-                "SELECT rating, games, wins, losses, draws, goals_for, goals_against FROM stats "
-                "WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0)
+                "SELECT rating, games, wins, losses, draws, goals_for, goals_against, ranked_games "
+                "FROM stats WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0, 0)
             recent = self._db.execute(
                 PLAYER_MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
                 "AND m.status IN ('confirmed', 'reported', 'disputed') "
                 "ORDER BY m.created DESC LIMIT 20", (START_RATING, START_RATING, u[0], u[0])).fetchall()
-        rank = rank_for_rating(s[0])
+        rank = rank_for(s[0], s[7])
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
+            "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
             "role": u[3], "tag": name_tag(rank, u[3]),
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
@@ -1271,6 +1323,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                elif method == "POST" and path == "/api/server/forfeit":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"status": records.server_forfeit(
+                        str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
+                        str(b.get("opponent", "")), b.get("elapsed"))})
                 elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
                     pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
