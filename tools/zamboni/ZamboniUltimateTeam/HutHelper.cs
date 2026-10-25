@@ -37,7 +37,20 @@ public static class HutHelper
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
+        if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
         return cardData;
+    }
+
+    // What quick selling a card pays (the game shows it, and sends it back with discardCard):
+    // players by grade, bronze 30 / silver 60 / gold 120, double when rare; every other card
+    // 15 (30 rare); trophies nothing.
+    public static short QuickSellPrice(CardData card)
+    {
+        if (CardHouseComponent.TrophyTypes.Contains(card.mCardSubTypeId)) return 0;
+        var rare = card.mRareFlag != 0 ? 2 : 1;
+        if ((short)card.mCardSubTypeId <= (short)CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
+            return (short)(rare * Grade(card.mRating, card.mRareFlag) switch { 3 => 120, 2 => 60, _ => 30 });
+        return (short)(15 * rare);
     }
 
     // Gold from 80 (as the card set's rare cards), silver from 70, else bronze; items (no

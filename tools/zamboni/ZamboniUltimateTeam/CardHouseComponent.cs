@@ -238,14 +238,16 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             default: throw new NotImplementedException();
         }
 
+        // The card's own quick sell price, not the one the client sends.
+        var credits = Math.Max(0, (int)cardData.Card.mDiscardPrice);
         await HutManager.HardDelete(userId, cardData.Card.mCardId);
-        await HutHelper.Deposit(userId, request.mCredits);
+        await HutHelper.Deposit(userId, credits);
 
         var versionInfo = await HutManager.GetVersionInfo(userId);
 
         return new DiscardCardResponse
         {
-            mCredits = request.mCredits,
+            mCredits = credits,
             mVersionInfo = versionInfo.Value
         };
     }

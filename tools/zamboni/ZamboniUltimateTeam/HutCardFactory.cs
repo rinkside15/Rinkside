@@ -18,7 +18,7 @@ public static class HutCardFactory
 
         var cardData = new CardData()
         {
-            mAttributes = new List<byte>(),
+            mAttributes = await ConsumableAttributes(dbId, cardSubType),
             mCardStateId = cardState,
             mCardId = 0,
             mCardDbId = dbId,
@@ -43,6 +43,22 @@ public static class HutCardFactory
             mUsesRemaining = (byte)(CardHouseComponent.TrophyTypes.Contains(cardSubType) ? 1 : 0)
         };
         return await CreateOrUpdateCard(cardData, owner, deckType);
+    }
+
+    // A consumable shows its amount from its attributes (a contract's games for gold, silver
+    // and bronze players, a training or healing card's points): every slot holds it.
+    private static async Task<List<byte>> ConsumableAttributes(uint dbId, CardSubType subType)
+    {
+        int amount;
+        if (subType is CardSubType.CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER or CardSubType.CARDHOUSE_CARD_TYPE_CONTRACT_STAFF)
+            amount = (await UltimateDatabase.GetContractCardByDbIdAsync(dbId)).Value;
+        else if (CardHouseComponent.TrainingTypes.Contains(subType))
+            amount = (await UltimateDatabase.GetTrainingCardByDbIdAsync(dbId)).Amount;
+        else if (CardHouseComponent.HealingTypes.Contains(subType))
+            amount = (await UltimateDatabase.GetHealingCardByDbIdAsync(dbId)).Amount;
+        else
+            return new List<byte>();
+        return Enumerable.Repeat((byte)Math.Clamp(amount, 0, 255), 8).ToList();
     }
 
     public static async Task<CardData> CreatePlayerCard(long owner, uint dbId)

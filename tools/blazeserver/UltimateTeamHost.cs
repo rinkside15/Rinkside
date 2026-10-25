@@ -29,6 +29,7 @@ public class UltimateTeamHost : IServerProvider
                 if (!File.Exists(Path.GetFileName(yml))) File.Copy(yml, Path.GetFileName(yml));
             var staticDir = Path.Combine(hutDir, "Static");
             LoadStaticTables(connectionString, staticDir);
+            FillConsumableAttributes(connectionString);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
@@ -47,6 +48,24 @@ public class UltimateTeamHost : IServerProvider
             Logger.Error($"Hockey Ultimate Team off: {e.Message}");
             return false;
         }
+    }
+
+    // Contracts, training and healing cards made before they carried their amount (as
+    // HutCardFactory gives it: every attribute slot) showed "+0": they get it now.
+    private static void FillConsumableAttributes(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+            "UPDATE hut_cards h SET attributes = array_fill(LEAST(c.value, 255), ARRAY[8])::smallint[] " +
+            "  FROM fcc_contractcards c WHERE c.carddbid = h.db_id AND h.sub_type IN (86, 201) AND cardinality(h.attributes) = 0; " +
+            "UPDATE hut_cards h SET attributes = array_fill(LEAST(t.amount, 255), ARRAY[8])::smallint[] " +
+            "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0; " +
+            "UPDATE hut_cards h SET attributes = array_fill(LEAST(x.amount, 255), ARRAY[8])::smallint[] " +
+            "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0; " +
+            "END IF; END $$", conn);
+        cmd.ExecuteNonQuery();
     }
 
     // Each dump: its CREATE TABLE, then the rows between "COPY ... FROM stdin;" and "\.".
