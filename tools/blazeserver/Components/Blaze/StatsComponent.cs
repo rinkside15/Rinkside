@@ -47,10 +47,11 @@ internal class StatsComponent : StatsComponentBase.Server
 
     // mKind is the column kind the game's leaderboard adaptor knows ("~num", "~nam", ...);
     // mMetadata is "alignment|width" (the adaptor splits it at "|").
-    private static StatDescSummary Column(string name, string desc, int width = 110) => new()
+    private static StatDescSummary Column(string name, string desc, string kind = "~num", int width = 62,
+                                          string align = "center") => new()
     {
         mName = name, mShortDesc = desc, mLongDesc = desc, mCategory = "RinkSide", mDefaultValue = "0",
-        mFormat = "%d", mKind = "~num", mMetadata = $"center|{width}", mType = 0
+        mFormat = "%d", mKind = kind, mMetadata = $"{align}|{width}", mType = 0
     };
 
     public override async Task<LeaderboardGroupResponse> GetLeaderboardGroupAsync(LeaderboardGroupRequest request, BlazeRpcContext context)
@@ -64,6 +65,7 @@ internal class StatsComponent : StatsComponentBase.Server
             mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
             mStatKeyColumns = new List<StatDescSummary>
             {
+                Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 200, "left"),
                 Column("rating", "Elo"), Column("wins", "W"), Column("losses", "L"),
                 Column("draws", "D"), Column("games", "GP")
             }
@@ -86,7 +88,7 @@ internal class StatsComponent : StatsComponentBase.Server
         mRankedStat = p.Rating.ToString(),
         mOtherStats = new List<string>
         {
-            p.Rating.ToString(), p.Wins.ToString(), p.Losses.ToString(), p.Draws.ToString(), p.Games.ToString()
+            rank.ToString(), p.Name, p.Rating.ToString(), p.Wins.ToString(), p.Losses.ToString(), p.Draws.ToString(), p.Games.ToString()
         },
         mOtherRawStats = new List<StatRawValue>()
     };
