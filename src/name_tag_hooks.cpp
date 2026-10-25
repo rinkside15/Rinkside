@@ -87,9 +87,9 @@ void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
 
 // Glow: the label routine sets constants (sub_836589C8), binds the texture,
 // applies the pass (sub_82E302D0) and draws (sub_82E2CE90). For a label with a
-// glow color, the draw hook first replays constants + pass + draw for 8 copies
-// offset around the text in the glow color at low alpha, then restores the
-// text's constants and pass and lets the real draw go on top.
+// glow color, the draw hook first replays constants + texture + pass + draw for
+// two rings of copies around the text in the glow color at low alpha, then restores
+// the text's constants, texture and pass and lets the real draw go on top.
 constexpr uint32_t kLabelBind = 0x8365FDF4, kLabelApply = 0x8365FE08, kLabelSubmit = 0x8365FE18;
 struct GlowDraw {
   bool pending = false, have_bind = false, have_apply = false;
@@ -97,6 +97,17 @@ struct GlowDraw {
   PPCContext setup, bind, apply;
 };
 thread_local GlowDraw g_glow;
+// Halo: two rings of 8 copies, outer and fainter first. Radii are in screen
+// units of height (f2 spans -1..1 over the screen); x is scaled by 9/16 so the
+// rings are round on a 16:9 screen.
+struct Ring {
+  float radius, alpha;
+};
+constexpr Ring kRings[] = {{0.016f, 0.05f}, {0.008f, 0.12f}};
+constexpr float kAspect = 9.0f / 16.0f, kDiagonal = 0.7071f;
+constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
+                               {kDiagonal, kDiagonal}, {-kDiagonal, kDiagonal},
+                               {kDiagonal, -kDiagonal}, {-kDiagonal, -kDiagonal}};
 
 void SetTint(PPCContext &ctx, uint8_t *base, uint32_t rgb, std::optional<float> alpha) {
   for (int channel = 0; channel < 3; ++channel) {
@@ -137,9 +148,11 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
     ShotForTesting(tag);
   }
   SetTint(ctx, base, style->color, std::nullopt);
-  // EXPERIMENTAL (NHL_NAME_TAG_GLOW=1): the halo replay currently stops the label
-  // itself from drawing in-game, so it is off by default.
-  static const bool glow_on = std::getenv("NHL_NAME_TAG_GLOW") != nullptr;
+  // NHL_NAME_TAG_GLOW=0 turns the halo off (color only).
+  static const bool glow_on = [] {
+    const char *v = std::getenv("NHL_NAME_TAG_GLOW");
+    return !v || std::strcmp(v, "0") != 0;
+  }();
   if (style->glow && glow_on) {
     g_glow.pending = true;
     g_glow.have_bind = g_glow.have_apply = false;
@@ -149,41 +162,39 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   return true;
 }
 
-void DrawGlow(PPCContext &submit, uint8_t *base) {
+// Runs before the text's own draw: two rings of copies around it in the glow color
+// at low alpha, then the text's constants, texture and pass again so the real
+// draw lands on top of its halo.
+void DrawGlow(const PPCContext &submit, uint8_t *base) {
   GlowDraw glow = g_glow;
   g_glow.pending = false;
   if (!glow.pending || !glow.have_bind || !glow.have_apply) return;
-  PPCContext setup = glow.setup;
-  const uint32_t tint = setup.r9.u32;
+  const uint32_t tint = glow.setup.r9.u32;
   uint32_t saved[4];
   for (int i = 0; i < 4; ++i) saved[i] = REX_LOAD_U32(tint + 4 * i);
   float alpha;
   std::memcpy(&alpha, &saved[3], 4);
   if (alpha <= 0.0f) return;
-  constexpr float kRadius = 0.0035f, kDiagonal = 1.4142f;  // position is in screen units (-1..1)
-  static constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
-                                        {kDiagonal / 2, kDiagonal / 2}, {-kDiagonal / 2, kDiagonal / 2},
-                                        {kDiagonal / 2, -kDiagonal / 2}, {-kDiagonal / 2, -kDiagonal / 2}};
-  for (const auto &tap : kTaps) {
-    PPCContext c = glow.setup;
-    c.f1.f64 += tap[0] * kRadius;
-    c.f2.f64 += tap[1] * kRadius;
-    SetTint(c, base, glow.color, alpha * 0.3f);
+  const auto replay = [&](PPCContext c) {
     __imp__sub_836589C8(c, base);
     PPCContext t = glow.bind;
     __imp__sub_83610A68(t, base);
     PPCContext a = glow.apply;
     __imp__sub_82E302D0(a, base);
-    PPCContext s = submit;
-    __imp__sub_82E2CE90(s, base);
+  };
+  for (const Ring &ring : kRings) {
+    for (const auto &tap : kTaps) {
+      PPCContext c = glow.setup;
+      c.f1.f64 += tap[0] * ring.radius * kAspect;
+      c.f2.f64 += tap[1] * ring.radius;
+      SetTint(c, base, glow.color, alpha * ring.alpha);
+      replay(c);
+      PPCContext s = submit;
+      __imp__sub_82E2CE90(s, base);
+    }
   }
   for (int i = 0; i < 4; ++i) REX_STORE_U32(tint + 4 * i, saved[i]);
-  PPCContext c = glow.setup;
-  __imp__sub_836589C8(c, base);
-  PPCContext t = glow.bind;
-  __imp__sub_83610A68(t, base);
-  PPCContext a = glow.apply;
-  __imp__sub_82E302D0(a, base);
+  replay(glow.setup);
 }
 
 void Restyle(PPCContext &ctx, uint8_t *base) {
@@ -243,11 +254,8 @@ extern "C" REX_FUNC(sub_82E302D0) {
 }
 
 extern "C" REX_FUNC(sub_82E2CE90) {
-  if (ctx.lr != kLabelSubmit || !g_glow.pending) return __imp__sub_82E2CE90(ctx, base);
-  // Text first, then its halo (each glow copy redoes constants, texture, pass, draw).
-  PPCContext submit = ctx;
+  if (ctx.lr == kLabelSubmit && g_glow.pending) DrawGlow(ctx, base);
   __imp__sub_82E2CE90(ctx, base);
-  DrawGlow(submit, base);
 }
 
 extern "C" REX_FUNC(sub_836589C8) {
