@@ -6,6 +6,8 @@
 
 #include "favorite_schedule.h"
 #include "src/dev_watch.h"
+#include "src/frame_pacing.h"
+#include "src/shader_seed.h"
 #include "modern_teams.h"
 #include "branding.h"
 #include <cmath>
@@ -287,11 +289,12 @@ class NhllegacyApp : public rex::ReXApp {
     // The 360 renders at 1280x720. draw_resolution_scale is an integer
     // multiplier (1 => native 720p, 2 => 1440p supersampled), so there is no
     // exact 1080p internal render. Use native 720p internal (much lower GPU
-    // cost than the prior 2x2) and target a 1920x1080 window.
+    // cost than the prior 2x2) and target a 1920x1080 window (or the launcher's
+    // window size).
     REXCVAR_SET(draw_resolution_scale_x, 1);
     REXCVAR_SET(draw_resolution_scale_y, 1);
-    REXCVAR_SET(window_width, 1920);
-    REXCVAR_SET(window_height, 1080);
+    REXCVAR_SET(window_width, nhl::LoadWindowWidth(1920));
+    REXCVAR_SET(window_height, nhl::LoadWindowHeight(1080));
 
     // Display mode + monitor: apply the persisted overlay choices (and optional
     // dev env overrides) at launch. Both SDK cvars are read once during
@@ -317,6 +320,12 @@ class NhllegacyApp : public rex::ReXApp {
       // V-Sync: restart-required SDK cvar. Apply the persisted overlay choice;
       // an absent key leaves the SDK default (true) untouched.
       REXCVAR_SET(vsync, nhl::LoadVsync(REXCVAR_GET(vsync)));
+
+#ifdef NHL_HAVE_VULKAN_BACKEND
+      // Frame-rate cap: restart-required (sets the guest vblank rate, read once
+      // at GPU setup). 0 = the game's own pacing.
+      nhl::frame_pacing::Configure(nhl::LoadFpsCap(/*fallback=*/0));
+#endif
     }
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Enhancement A (docs/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
@@ -498,6 +507,10 @@ class NhllegacyApp : public rex::ReXApp {
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);
+#ifdef NHL_HAVE_VULKAN_BACKEND
+    // Before the SDK opens shader storage (after OnPostSetup).
+    nhl::shader_seed::Merge(rex::filesystem::GetExecutableFolder(), cache_root());
+#endif
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
     // The modern teams' logo wrappers go into _mods, which the loose tree merges

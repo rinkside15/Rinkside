@@ -1,0 +1,208 @@
+// Scripted controller for unattended test runs: NHL_DEV_PAD=<command file>.
+//
+// A host thread polls the command file every 50 ms; whatever it holds is run in
+// order and the file is emptied, so a driver script can append commands while
+// the game runs. Pad 0 then reads the scripted state merged over the real
+// controller. One command per line:
+//   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB [ms]
+//                       tap a button (held 120 ms by default)
+//   LT | RT [ms]        pull a trigger fully
+//   LX | LY | RX | RY <v> [ms]
+//                       hold a stick axis at v (-32768..32767), 500 ms default
+//   wait <ms>           do nothing for ms
+//   shot <name>         write the game's presented image to <name>.png beside
+//                       the command file
+//   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
+// Unset = pass-through.
+
+#include "src/dev_pad.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <rex/graphics/graphics_system.h>
+#include <rex/input/input_system.h>
+#include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/system/kernel_state.h>
+#include <rex/ui/presenter.h>
+
+#include "tools/replay/src/image_dump.h"
+
+namespace nhl::dev_pad {
+namespace {
+
+constexpr uint32_t kXErrorSuccess = 0x0;
+
+struct Scripted {
+  std::atomic<uint16_t> buttons{0};
+  std::atomic<uint8_t> lt{0}, rt{0};
+  std::atomic<int16_t> lx{0}, ly{0}, rx{0}, ry{0};
+  std::atomic<uint32_t> packet{0};
+};
+Scripted g_pad;
+
+const std::string& CommandFile() {
+  static const std::string path = [] {
+    const char* v = std::getenv("NHL_DEV_PAD");
+    return std::string(v ? v : "");
+  }();
+  return path;
+}
+
+void Bump() { g_pad.packet.fetch_add(1, std::memory_order_relaxed); }
+
+void Hold(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+void Shot(const std::string& name) {
+  auto* gs = static_cast<rex::graphics::GraphicsSystem*>(
+      REX_KERNEL_STATE()->emulator()->graphics_system());
+  auto* presenter = gs ? gs->presenter() : nullptr;
+  rex::ui::RawImage img;
+  if (!presenter || !presenter->CaptureGuestOutput(img) || !img.width || !img.height) {
+    REXLOG_WARN("[dev-pad] shot {}: no guest output", name);
+    return;
+  }
+  std::vector<uint8_t> rgba(size_t(img.width) * img.height * 4);
+  for (uint32_t y = 0; y < img.height; ++y) {
+    for (uint32_t x = 0; x < img.width; ++x) {
+      const uint8_t* src = img.data.data() + size_t(y) * img.stride + x * 4;
+      uint8_t* dst = rgba.data() + (size_t(y) * img.width + x) * 4;
+      dst[0] = src[0];
+      dst[1] = src[1];
+      dst[2] = src[2];
+      dst[3] = 255;
+    }
+  }
+  auto path = std::filesystem::path(CommandFile()).parent_path() / (name + ".png");
+  nhl::replay::WritePng(path.string(), img.width, img.height, rgba.data());
+  REXLOG_INFO("[dev-pad] shot {}", path.string());
+}
+
+uint16_t ButtonBit(const std::string& c) {
+  using namespace rex::input;
+  if (c == "A") return X_INPUT_GAMEPAD_A;
+  if (c == "B") return X_INPUT_GAMEPAD_B;
+  if (c == "X") return X_INPUT_GAMEPAD_X;
+  if (c == "Y") return X_INPUT_GAMEPAD_Y;
+  if (c == "START") return X_INPUT_GAMEPAD_START;
+  if (c == "BACK") return X_INPUT_GAMEPAD_BACK;
+  if (c == "UP") return X_INPUT_GAMEPAD_DPAD_UP;
+  if (c == "DOWN") return X_INPUT_GAMEPAD_DPAD_DOWN;
+  if (c == "LEFT") return X_INPUT_GAMEPAD_DPAD_LEFT;
+  if (c == "RIGHT") return X_INPUT_GAMEPAD_DPAD_RIGHT;
+  if (c == "LB") return X_INPUT_GAMEPAD_LEFT_SHOULDER;
+  if (c == "RB") return X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+  return 0;
+}
+
+void Run(const std::string& line) {
+  std::istringstream in(line);
+  std::string cmd;
+  if (!(in >> cmd)) return;
+  if (cmd == "wait") {
+    uint32_t ms = 0;
+    in >> ms;
+    Hold(ms);
+  } else if (cmd == "shot") {
+    std::string name;
+    in >> name;
+    Shot(name.empty() ? "shot" : name);
+  } else if (cmd == "mark") {
+    std::string rest;
+    std::getline(in, rest);
+    REXLOG_INFO("[dev-pad] mark{}", rest);
+  } else if (cmd == "LT" || cmd == "RT") {
+    uint32_t ms = 120;
+    in >> ms;
+    auto& t = cmd == "LT" ? g_pad.lt : g_pad.rt;
+    t = 255;
+    Bump();
+    Hold(ms);
+    t = 0;
+    Bump();
+  } else if (cmd == "LX" || cmd == "LY" || cmd == "RX" || cmd == "RY") {
+    int v = 0;
+    uint32_t ms = 500;
+    in >> v >> ms;
+    auto& a = cmd == "LX" ? g_pad.lx : cmd == "LY" ? g_pad.ly : cmd == "RX" ? g_pad.rx : g_pad.ry;
+    a = int16_t(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+    Bump();
+    Hold(ms);
+    a = 0;
+    Bump();
+  } else if (uint16_t bit = ButtonBit(cmd)) {
+    uint32_t ms = 120;
+    in >> ms;
+    g_pad.buttons |= bit;
+    Bump();
+    Hold(ms);
+    g_pad.buttons &= uint16_t(~bit);
+    Bump();
+  } else {
+    REXLOG_WARN("[dev-pad] unknown command: {}", line);
+  }
+}
+
+void Worker() {
+  const std::string path = CommandFile();
+  REXLOG_INFO("[dev-pad] reading commands from {}", path);
+  for (;;) {
+    std::vector<std::string> lines;
+    {
+      std::ifstream f(path);
+      for (std::string l; std::getline(f, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (!l.empty()) lines.push_back(l);
+      }
+    }
+    if (!lines.empty()) {
+      std::ofstream(path, std::ios::trunc);
+      for (const auto& l : lines) Run(l);
+    }
+    Hold(50);
+  }
+}
+
+bool Enabled() {
+  static const bool on = [] {
+    if (CommandFile().empty()) return false;
+    std::thread(Worker).detach();
+    return true;
+  }();
+  return on;
+}
+
+}  // namespace
+
+bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* result) {
+  if (!Enabled() || user_index != 0) return false;
+  auto* is = static_cast<rex::input::InputSystem*>(
+      REX_KERNEL_STATE()->emulator()->input_system());
+  rex::input::X_INPUT_STATE real{};
+  if (is->GetState(0, &real) != kXErrorSuccess) std::memset(&real, 0, sizeof(real));
+  std::memset(out, 0, sizeof(*out));
+  out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed);
+  out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load());
+  out->gamepad.left_trigger = std::max(real.gamepad.left_trigger, g_pad.lt.load());
+  out->gamepad.right_trigger = std::max(real.gamepad.right_trigger, g_pad.rt.load());
+  auto axis = [](int16_t r, int16_t s) { return s ? s : r; };
+  out->gamepad.thumb_lx = axis(real.gamepad.thumb_lx, g_pad.lx.load());
+  out->gamepad.thumb_ly = axis(real.gamepad.thumb_ly, g_pad.ly.load());
+  out->gamepad.thumb_rx = axis(real.gamepad.thumb_rx, g_pad.rx.load());
+  out->gamepad.thumb_ry = axis(real.gamepad.thumb_ry, g_pad.ry.load());
+  *result = kXErrorSuccess;
+  return true;
+}
+
+}  // namespace nhl::dev_pad

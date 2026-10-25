@@ -1,0 +1,82 @@
+// Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP=<fps|-1>).
+//
+// The game caps itself through the 360 D3D presentation interval, not a timer
+// of its own: D3D Swap (sub_827F0F38) packs the device's PRESENTINTERVAL render
+// state (device+14000) into bits 8-11 of a swap descriptor and queues
+// sub_827F0D88 to run when the GPU reaches the swap. That function computes the
+// vblank the flip may happen on (last flip vblank + interval) and queues the
+// flip; the vblank interrupt (sub_827F0C58) performs it and wakes the waiting
+// Present. NHL Legacy uses interval 2 in menus (30 fps at the 60 Hz guest
+// vblank) and 1 in gameplay.
+//
+// A cap is applied by running the guest vblank at a multiple of it (the SDK
+// guest_vblank_rate cvar) and rewriting the interval bits to that multiple.
+// The multiple (2) keeps the cap but halves the step a late frame falls back
+// by: with a 120 fps cap a 10 ms frame waits for the third 240 Hz vblank
+// (80 fps) instead of the second 120 Hz one (60 fps). Uncapped = interval 1 at
+// a 1000 Hz vblank.
+//
+// Simulation speed does not follow the frame rate: the game times play from
+// the guest clock. Checked with CPU-vs-CPU Play Now games: the game clock ran
+// 6.0 game-s per real second at the stock cap and with a 120 fps cap while the
+// frame rate moved between 65 and 99 fps.
+//
+// 0 = pass-through.
+
+#include "src/frame_pacing.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "generated/default/nhllegacy_init.h"
+
+#include <rex/cvar.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+
+REXCVAR_DECLARE(int32_t, guest_vblank_rate);
+
+namespace {
+
+constexpr uint32_t kIntervalShift = 8;
+constexpr uint32_t kIntervalMask = 0xFu << kIntervalShift;
+constexpr int32_t kVblanksPerFrame = 2;
+constexpr int32_t kMaxVblankRate = 1000;
+
+// -1 = leave the guest's interval alone.
+int32_t g_interval = -1;
+
+}  // namespace
+
+namespace nhl::frame_pacing {
+
+void Configure(int32_t fps_cap) {
+  if (const char* e = std::getenv("NHL_FPS_CAP"); e && *e) {
+    fps_cap = int32_t(std::strtol(e, nullptr, 10));
+  }
+  if (fps_cap == 0) return;
+  int32_t vblank_rate = kMaxVblankRate;
+  g_interval = 1;
+  if (fps_cap > 0) {
+    if (fps_cap * kVblanksPerFrame <= kMaxVblankRate) {
+      g_interval = kVblanksPerFrame;
+    }
+    vblank_rate = fps_cap * g_interval;
+    if (vblank_rate > kMaxVblankRate) vblank_rate = kMaxVblankRate;
+  }
+  REXCVAR_SET(guest_vblank_rate, vblank_rate);
+  REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
+              fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
+}
+
+}  // namespace nhl::frame_pacing
+
+// Swap queue (r3 = swap descriptor; interval in bits 8-11).
+REX_HOOK_RAW(sub_827F0D88) {
+  if (g_interval >= 0) {
+    const uint32_t desc = ctx.r3.u32;
+    ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);
+  }
+  __imp__sub_827F0D88(ctx, base);
+}

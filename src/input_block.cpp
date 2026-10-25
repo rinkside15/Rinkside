@@ -27,6 +27,7 @@
 #include <rex/system/kernel_state.h>  // REX_KERNEL_STATE
 
 #include "renderer/core/nhl_input_gate.h"
+#include "src/dev_pad.h"
 #include "src/netplay.h"
 
 namespace {
@@ -71,7 +72,8 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   if (input_state) {
     uint32_t result = 0;
     rex::input::X_INPUT_STATE* dst = input_state;
-    if (nhl::netplay::GetState(actual_user_index, dst, &result)) {
+    if (nhl::netplay::GetState(actual_user_index, dst, &result) ||
+        nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
       return result;
     }
   }

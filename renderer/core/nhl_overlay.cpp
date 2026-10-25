@@ -293,6 +293,26 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       ImGui::SameLine();
       ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
 
+      // Frame-rate cap (src/frame_pacing.cpp). Game speed is clock-driven, so
+      // a higher cap only adds frames. Saved; applies on the next launch.
+      {
+        static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
+        static const char* const kCapNames[] = {"Game default (30/60)", "60", "120", "144",
+                                                "165", "240", "Uncapped"};
+        static int cap_index = [] {
+          const int saved = nhl::LoadFpsCap(0);
+          for (int i = 0; i < int(std::size(kCaps)); ++i) {
+            if (kCaps[i] == saved) return i;
+          }
+          return 0;
+        }();
+        if (ImGui::Combo("Frame rate cap", &cap_index, kCapNames, int(std::size(kCapNames)))) {
+          nhl::SaveFpsCap(kCaps[cap_index]);
+        }
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
+      }
+
       // Soften shadows: restore bilinear filtering on the guest's depth/shadow
       // maps. Read per-draw in the texture cache, so this is live (no restart).
       bool soften_shadows = REXCVAR_GET(shadow_filter_linear);
