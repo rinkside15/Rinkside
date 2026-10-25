@@ -47,9 +47,10 @@ jobs:
         run: |
           $v = "${{ steps.v.outputs.version }}"
           $zip = "out\release\RinkSide-$v.zip"
+          $setup = "out\release\RinkSide-Setup.exe"
           cmd /c "gh release view v$v >nul 2>&1"
           if ($LASTEXITCODE) {
-            gh release create "v$v" $zip --target "${{ github.sha }}" --title "RinkSide $v" --notes "Launchers update to $v automatically on their next start. New players: download the zip."
+            gh release create "v$v" $setup $zip --target "${{ github.sha }}" --title "RinkSide $v" --notes "Launchers update to $v automatically on their next start. New players: download RinkSide-Setup.exe (one file: it installs RinkSide and opens the launcher)."
           } else {
-            gh release upload "v$v" $zip --clobber
+            gh release upload "v$v" $setup $zip --clobber
           }

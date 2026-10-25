@@ -130,7 +130,8 @@ if [ -n "$domain" ]; then
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
 	# Short link for new players: the current install zip.
-	redir /download /updates/download/RinkSide.zip 302
+	redir /download /updates/download/RinkSide-Setup.exe 302
+	redir /download.zip /updates/download/RinkSide.zip 302
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff

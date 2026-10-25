@@ -181,6 +181,13 @@ if(NHLLEGACY_VULKAN_BACKEND)
     else()
         message(STATUS "nhllauncher: SDL3 not fetched (run tools/fetch_sdl3.ps1) - launcher not built")
     endif()
+    # RinkSide-Setup.exe: the single file players share (downloads the release, see
+    # tools/setup/main.cpp). Static C runtime, so it needs nothing installed.
+    add_executable(rinksidesetup WIN32 tools/setup/main.cpp res/rinkside.rc)
+    target_compile_definitions(rinksidesetup PRIVATE UNICODE _UNICODE)
+    target_link_libraries(rinksidesetup PRIVATE winhttp comctl32 shell32 ole32)
+    set_target_properties(rinksidesetup PROPERTIES OUTPUT_NAME "RinkSide-Setup"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded")
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
 endif()

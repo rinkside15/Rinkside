@@ -10,10 +10,13 @@
 #     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
+#     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at
+#                          https://<server>/updates/download/RinkSide-Setup.exe
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Stage = "",
     [string]$Zip = "",
+    [string]$Setup = "",
     [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
     [string]$Key = "$HOME\.ssh\nhl_oracle"
 )
@@ -69,5 +72,13 @@ if ($Zip) {
         "mv ~/download.zip /opt/nhl/updates/download/RinkSide.zip.new && " +
         "mv /opt/nhl/updates/download/RinkSide.zip.new /opt/nhl/updates/download/RinkSide.zip")
     if ($LASTEXITCODE) { throw "installing the zip on the server failed" }
+}
+if ($Setup) {
+    scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Setup "${Ssh}:setup.exe"
+    if ($LASTEXITCODE) { throw "setup upload failed" }
+    ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p /opt/nhl/updates/download && " +
+        "mv ~/setup.exe /opt/nhl/updates/download/RinkSide-Setup.exe.new && " +
+        "mv /opt/nhl/updates/download/RinkSide-Setup.exe.new /opt/nhl/updates/download/RinkSide-Setup.exe")
+    if ($LASTEXITCODE) { throw "installing the setup on the server failed" }
 }
 Write-Host "Published $Version ($($files.Count) files). Launchers update on their next start."

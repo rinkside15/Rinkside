@@ -102,4 +102,6 @@ $size = [math]::Round((Get-Item $zip).Length / 1MB)
 # name: the update (not the zip) also carries the launcher under that name; it
 # hands over to RinkSide.exe, which then removes it.
 Copy-Item "$stage\RinkSide.exe" "$stage\NHL Legacy Online.exe"
-Write-Host "Packaged $zip ($size MB)"
+# The one file players share: downloads this zip from the server (tools/setup).
+Copy-Item (Need "$opt\RinkSide-Setup.exe") (Join-Path $out "RinkSide-Setup.exe")
+Write-Host "Packaged $zip ($size MB) and RinkSide-Setup.exe"
