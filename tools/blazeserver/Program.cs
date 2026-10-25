@@ -153,7 +153,7 @@ internal class Program
         core.AddComponent<SurveyComponent>();
         core.AddComponent<OSDKSettingsComponent>();
         core.AddComponent<OsdkOnlinePassComponent>();
-        core.AddComponent<OsdkTicker2Component>();
+        core.AddComponent<TickerComponent>();  // empty ticker (no Zamboni.gg / HUT lines)
 
         // Ultimate Team (ZamboniUltimateTeam) is left out: it needs the Zamboni
         // fork of BlazeSDK and is not part of head-to-head play.
