@@ -155,8 +155,10 @@ internal class Program
         core.AddComponent<OsdkOnlinePassComponent>();
         core.AddComponent<TickerComponent>();
 
-        // Ultimate Team (ZamboniUltimateTeam) is left out: it needs the Zamboni
-        // fork of BlazeSDK and is not part of head-to-head play.
+        // Hockey Ultimate Team (UltimateTeamHost): needs the PostgreSQL database.
+        if (!string.IsNullOrEmpty(ZamboniConfig.DatabaseConnectionString) && Database.isEnabled &&
+            UltimateTeamHost.Start(ZamboniConfig.DatabaseConnectionString))
+            core.AddComponent<ZamboniUltimateTeam.CardHouseComponent>();
 
         tdfFactory.RegisterTdfType(typeof(Report));
         tdfFactory.RegisterTdfType(typeof(ClubReportVersusGame));

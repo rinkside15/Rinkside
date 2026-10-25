@@ -445,10 +445,33 @@ void TraceLiveRequest(const char* name, PPCContext& ctx, uint8_t* base, const ui
   if (a[3] >= 0x10000 && a[3] < 0xF0000000u) dump("request", LoadBE32(base + a[3]), 512);
 }
 
+constexpr uint32_t kStringVerify = 0x5000C;  // XLIVEBASE message
+
 REX_HOOK_RAW(__imp__XMsgStartIORequest) {
   NHL_SDK(XMsgStartIORequest);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   if (Cfg().enabled && a[0] == 0xFB) OnSessionRequest(base, a[1], a[3]);
+  // XStringVerify (Live's text check, e.g. a new Ultimate Team club's name):
+  // every string passes. The SDK leaves the request failing, which the game
+  // shows as a prohibited name. The request block (first word of the message)
+  // holds the result buffer at +0x2C and its size (6 + 4 per string) at +0x30;
+  // the result is packed: WORD count, HRESULT* results (at +2), the HRESULTs at +6.
+  if (Cfg().enabled && a[0] == 0xFC && a[1] == kStringVerify && a[3]) {
+    const uint32_t block = LoadBE32(base + a[3]);
+    const uint32_t results = LoadBE32(base + block + 0x2C), size = LoadBE32(base + block + 0x30);
+    const uint32_t count = size >= 6 ? (size - 6) / 4 : 0;
+    if (results && count) {
+      std::memset(base + results, 0, size);  // S_OK for each string
+      base[results] = uint8_t(count >> 8);
+      base[results + 1] = uint8_t(count);
+      const uint32_t array = results + 6;
+      for (int i = 0; i < 4; ++i) base[results + 2 + i] = uint8_t(array >> (24 - 8 * i));
+    }
+    if (a[2]) REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(a[2], 0, 0, size);  // length: the result
+    if (Cfg().trace) REXLOG_INFO("[online] XStringVerify: {} string(s) pass", count);
+    ctx.r3.u64 = a[2] ? 997 : 0;  // ERROR_IO_PENDING with an overlapped, as Live answers
+    return;
+  }
   const uint64_t lr = ctx.lr;
   CallSdk();
   ctx.lr = lr;
