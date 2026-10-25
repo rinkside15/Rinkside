@@ -26,24 +26,7 @@ Packs:
     ArtId: 0
     Loot:
       Guaranteed:
-        - CardType: Kit
-          Count: 1
-          Filters:
-            IsAway: true
-            Alternative: false
-        - CardType: Kit
-          Count: 1
-          Filters:
-            IsAway: false
-            Alternative: false
-        - CardType: Badge
-          Count: 1
-        - CardType: Stadium
-          Count: 1
-          Filters:
-            Zcat:
-              RangeStart: 0
-              RangeEnd: 0
+        # No jerseys, logo or arena: a starter pack holding them never finishes opening.
         - CardType: Training
           Count: 1
           Filters:
