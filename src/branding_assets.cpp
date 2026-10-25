@@ -353,123 +353,6 @@ private:
   std::vector<std::pair<size_t, unsigned>> fixups_;
 };
 
-// _UpdateUserDisplay with each team panel's name styled inline. Registers as
-// in the original: 1 this, 2 _global, 3 group index, 4 user/guest index,
-// 5 group, 6 guest total, 7 user count, 8 group count. Before the guest loop,
-// 4 is the name, 6 the server attributes and 7 the name field. Dictionary
-// indices are validated by WithRankedPlayerNames.
-Bytes UserDisplayWithTags(size_t base, size_t size) {
-  Asm a(base);
-  const unsigned loop = a.Label(), end = a.Label(), has_user = a.Label(),
-                 named = a.Label(), no_attributes = a.Label(), label = a.Label(),
-                 has_base = a.Label(), tinted = a.Label(), plain = a.Label(),
-                 glow = a.Label(), styled = a.Label(), has_guests = a.Label(),
-                 next = a.Label(), guests = a.Label(), counted = a.Label();
-  a.BindAt(end, size);
-  a({0x59, 0xB9, 0x01, 0xAF, 0x44, 0xA2, 0xAF, 0x52});  // this.mSession.GetGroupCount()
-  a.Store(8);
-  a({0x59});
-  a.Store(3);
-  a.Bind(loop);
-  a({0xB9, 0x03, 0xB9, 0x08, 0x48, 0x12});  // !(group < count)
-  a.Branch(0x9D, end);
-  a({0xB9, 0x03, 0x5A, 0xB9, 0x01, 0xAF, 0x44, 0xA2, 0xBC, 0x52});  // GetGroupAtIndex(group)
-  a.Store(5);
-  a({0x59, 0xB9, 0x05, 0xA2, 0xFF, 0x52});  // group.GetUserCount()
-  a.Store(7);
-  // Name: ltxt("OSDK_WAIT_FOR_OPP") for an empty group, else its first user's.
-  a({0xB9, 0x07, 0x59, 0x49, 0x12});
-  a.Branch(0x9D, has_user);
-  a({0xA3, 0x02, 0x20, 0x5A, 0xB9, 0x02, 0xA2, 0xA3, 0x52});
-  a.Branch(0x99, named);
-  a.Bind(has_user);
-  a({0x59, 0x59, 0x5A, 0xB9, 0x05, 0xA3, 0x01, 0x9D, 0x52, 0xA2, 0xC0, 0x52});
-  a.Bind(named);
-  a.Store(4);
-  // attributes = name ? osdk.Adaptor.GetPreGame().GetServerPlayerAttributes(name) : 0
-  a({0x59});
-  a.Store(6);
-  a({0xB9, 0x04, 0x12});
-  a.Branch(0x9D, no_attributes);
-  a({0xB9, 0x04, 0x5A, 0x59, 0xAE, 0x31, 0xAF, 0x33, 0xA2, 0x34, 0x52, 0xA2, 0xC1, 0x52});
-  a.Store(6);
-  a.Bind(no_attributes);
-  a({0xB9, 0x01, 0xAF, 0x91, 0xB9, 0x03, 0x4E, 0xAF, 0xD1});  // mTeamPanels[group].txtUserName
-  a.Store(7);
-  // field.text = attributes.RS_displayName || name
-  a({0xB9, 0x07, 0xA2, 0xA1, 0xB9, 0x06, 0xAF, 0xCE, 0x4C});
-  a.Branch(0x9D, label);
-  a({0x17, 0xB9, 0x04});
-  a.Bind(label);
-  a({0x4F});
-  // The field's own color, kept on the screen, is the untagged color.
-  a({0xB9, 0x01, 0xAF, 0xF4});
-  a.Branch(0x9D, has_base);
-  a({0xB9, 0x01, 0xA2, 0xF4, 0xB9, 0x07, 0xA3, 0x01, 0x1A, 0x4E, 0x4F});
-  a.Bind(has_base);
-  // field.textColor = attributes.RS_nameColor ? Number(it) : this.RS_baseColor
-  a({0xB9, 0x07, 0xA3, 0x01, 0x1A, 0xB9, 0x06, 0xAF, 0x4E, 0x4C});
-  a.Branch(0x9D, tinted);
-  a({0x17, 0xB9, 0x01, 0xAF, 0xF4});
-  a.Branch(0x99, plain);
-  a.Bind(tinted);
-  a({0x59, 0x0B});
-  a.Bind(plain);
-  a({0x4F});
-  // field.filters = attributes.RS_nameGlow
-  //   ? [new flash.filters.GlowFilter(Number(it), 1, 8, 8, 2, 2)] : []
-  a({0xB9, 0x07, 0xA3, 0x01, 0x1B, 0xB9, 0x06, 0xAF, 0x52, 0x4C});
-  a.Branch(0x9D, glow);
-  a({0x17, 0x59, 0x42});
-  a.Branch(0x99, styled);
-  a.Bind(glow);
-  a({0x59, 0x0B});
-  a.Store(4);
-  a({0xB5, 0x02, 0xB5, 0x02, 0xB5, 0x08, 0xB5, 0x08, 0xB5, 0x01, 0xB9, 0x04, 0xB5, 0x06,
-     0xA3, 0x01, 0x06, 0x1C, 0xA3, 0x01, 0x1B, 0x4E, 0xA3, 0x01, 0xFA, 0x53, 0xB5, 0x01, 0x42});
-  a.Bind(styled);
-  a({0x4F});
-  a({0x59, 0xB9, 0x05, 0xA2, 0xFF, 0x52});  // user count again
-  a.Store(7);
-  a({0xB9, 0x07, 0x59, 0x49, 0x12});
-  a.Branch(0x9D, has_guests);
-  // Empty group: this._SetGuestVisibility(group, false); then, unless it is the
-  // local user's group, gEaso.setAttribute("OPPONENT_USERNAME", <original value>).
-  a({0x74, 0xB9, 0x03, 0xB5, 0x02, 0xB9, 0x01, 0xA3, 0x02, 0x22, 0x52, 0x17});
-  a({0xB9, 0x03, 0x59, 0x59, 0x59, 0xB9, 0x01, 0xAF, 0x44, 0xA2, 0xBF, 0x52,
-     0xA3, 0x01, 0x4F, 0x52, 0xA3, 0x01, 0x50, 0x52, 0x49});
-  a.Branch(0x9D, next);
-  // The original Push's value is undefined (literal type 3); (0).RS_nameColor is
-  // undefined too, without a Push (this archive's loader resolves Pushes in place).
-  a({0x59, 0xAF, 0x4E, 0xA2, 0x8A, 0xB5, 0x02, 0xB9, 0x02, 0xAF, 0x14,
-     0xA2, 0x8B, 0x52, 0x17});
-  a.Bind(next);
-  a({0xB9, 0x03, 0x50});
-  a.Store(3);
-  a.Branch(0x99, loop);
-  // Users: total their guests, then this._SetGuestText(group, total) and
-  // this._SetGuestVisibility(group, true).
-  a.Bind(has_guests);
-  a({0x59});
-  a.Store(6);
-  a({0x59});
-  a.Store(4);
-  a.Bind(guests);
-  a({0xB9, 0x04, 0xB9, 0x07, 0x48, 0x12});
-  a.Branch(0x9D, counted);
-  a({0xB9, 0x06, 0x59, 0xB9, 0x04, 0x5A, 0xB9, 0x05, 0xA3, 0x01, 0x9D, 0x52,
-     0xA3, 0x02, 0x23, 0x52, 0x47});
-  a.Store(6);
-  a({0xB9, 0x04, 0x50});
-  a.Store(4);
-  a.Branch(0x99, guests);
-  a.Bind(counted);
-  a({0xB9, 0x06, 0xB9, 0x03, 0xB5, 0x02, 0xB9, 0x01, 0xA3, 0x02, 0x24, 0x52, 0x17});
-  a({0x73, 0xB9, 0x03, 0xB5, 0x02, 0xB9, 0x01, 0xA3, 0x02, 0x22, 0x52, 0x17});
-  a.Branch(0x99, next);
-  return a.Finish(size);
-}
-
 // The save system's boot flow shows the Xbox 360 autosave notice (localized
 // SL_AutoSaveAlwaysOn, one "Okay" button) through Handle_DialogBox. Answer it as
 // its Okay button does (saveload's own boot callbacks do the same), without
@@ -552,8 +435,162 @@ Bytes WithoutAutosaveNotice(const Bytes &original) {
   return Repack(original, entries);
 }
 
-// Use the pre-game adaptor's player-attribute lookup, leaving GetName() at the
-// call site intact. Account identity and the empty-side label remain strings.
+// "Apt Data:1:8" archives (team select) take no EA dictionary opcodes: values
+// come only from Push (0x96), whose operands are records of the constant file
+// that the loader hands out in stream order. A record is (kind, value): 3
+// undefined, 4 register, 5 boolean, 6 zero, 7 integer, 8 the string record of
+// that index.
+struct Literal {
+  uint32_t kind, value;
+};
+constexpr Literal Undef() { return {3, 0}; }
+constexpr Literal Reg(uint32_t n) { return {4, n}; }
+constexpr Literal Bool(bool b) { return {5, b}; }
+constexpr Literal Int(uint32_t n) { return {n ? 7u : 6u, n}; }
+constexpr Literal Str(uint32_t record) { return {8, record}; }
+
+class PushAsm : public Asm {
+public:
+  using Asm::Asm;
+  void Push(std::initializer_list<Literal> items) {
+    (*this)({0x96});
+    Align();
+    sites_.push_back({size(), unsigned(literals_.size()), unsigned(items.size())});
+    (*this)({0, 0, 0, 0, 0, 0, 0, 0});  // count, array: filled by Link
+    literals_.insert(literals_.end(), items.begin(), items.end());
+  }
+  // Points each Push at consecutive records from `first`, its array words at
+  // `arrays` (+4 per literal), and writes those arrays into `actions`.
+  void Link(Bytes &code, Bytes &actions, uint32_t first, size_t arrays) const {
+    for (const auto &[at, offset, count] : sites_) {
+      nhl::branding::Store(code, at, count);  // the free Store, not Asm::Store
+      nhl::branding::Store(code, at + 4, uint32_t(arrays + 4 * offset));
+      for (unsigned i = 0; i < count; ++i)
+        nhl::branding::Store(actions, arrays + 4 * (offset + i), first + offset + i);
+    }
+  }
+  const std::vector<Literal> &literals() const { return literals_; }
+
+private:
+  struct Site {
+    size_t at;
+    unsigned offset, count;
+  };
+  std::vector<Site> sites_;
+  std::vector<Literal> literals_;
+};
+
+// _UpdateUserDisplay in 1:8 form, with each team panel's name styled. Registers:
+// 1 this, 2 _global, 3 side, 4 name / guest index, 5 group then name field,
+// 6 guest total then server attributes, 7 user count. Both sides (versus has
+// two) are always drawn. String record numbers are checked by
+// WithRankedPlayerNames; 0xCE / 0x4E / 0x11A are renamed RS_displayName /
+// RS_nameColor / textColor.
+void UserDisplayV8(PushAsm &a, size_t size) {
+  constexpr uint8_t kGetMember = 0x4E, kSetMember = 0x4F, kCallMethod = 0x52, kPop = 0x17,
+                    kNot = 0x12, kLess = 0x48, kInc = 0x50, kAdd = 0x47, kDup = 0x4C,
+                    kGetVar = 0x1C, kSub = 0x0B, kIf = 0x9D, kJump = 0x99;
+  const unsigned loop = a.Label(), end = a.Label(), users = a.Label(), guests = a.Label(),
+                 counted = a.Label(), style = a.Label(), label = a.Label(), next = a.Label();
+  a.BindAt(end, size);
+  a.Push({Int(0)});
+  a.Store(3);
+  a.Bind(loop);  // while (side < 2)
+  a.Push({Reg(3), Int(2)});
+  a({kLess, kNot});
+  a.Branch(kIf, end);
+  a.Push({Reg(3), Int(1), Reg(1), Str(0x44)});  // group = this.mSession.GetGroupAtIndex(side)
+  a({kGetMember});
+  a.Push({Str(0xBC)});
+  a({kCallMethod});
+  a.Store(5);
+  a.Push({Int(0), Reg(5), Str(0xFF)});  // users = group.GetUserCount()
+  a({kCallMethod});
+  a.Store(7);
+  a.Push({Int(0), Reg(7)});
+  a({kLess});
+  a.Branch(kIf, users);
+  // Empty side: this._SetGuestVisibility(side, false); name = ltxt("OSDK_WAIT_FOR_OPP")
+  a.Push({Bool(false), Reg(3), Int(2), Reg(1), Str(0x222)});
+  a({kCallMethod, kPop});
+  a.Push({Str(0x220), Int(1), Reg(2), Str(0xA3)});
+  a({kCallMethod});
+  a.Store(4);
+  a.Branch(kJump, style);
+  // Users: total their guests; _SetGuestText(side, total); _SetGuestVisibility(side, true);
+  // name = group.GetUserAtIndex(0).GetName()
+  a.Bind(users);
+  a.Push({Int(0), Int(0)});
+  a.Store(4);
+  a.Store(6);
+  a.Bind(guests);
+  a.Push({Reg(4), Reg(7)});
+  a({kLess, kNot});
+  a.Branch(kIf, counted);
+  a.Push({Reg(6), Int(0), Reg(4), Int(1), Reg(5), Str(0x19D)});
+  a({kCallMethod});
+  a.Push({Str(0x223)});
+  a({kCallMethod, kAdd});
+  a.Store(6);
+  a.Push({Reg(4)});
+  a({kInc});
+  a.Store(4);
+  a.Branch(kJump, guests);
+  a.Bind(counted);
+  a.Push({Reg(6), Reg(3), Int(2), Reg(1), Str(0x224)});
+  a({kCallMethod, kPop});
+  a.Push({Bool(true), Reg(3), Int(2), Reg(1), Str(0x222)});
+  a({kCallMethod, kPop});
+  a.Push({Int(0), Int(0), Int(1), Reg(5), Str(0x19D)});
+  a({kCallMethod});
+  a.Push({Str(0xC0)});
+  a({kCallMethod});
+  a.Store(4);
+  // attributes = osdk.api.Adaptor.GetPreGame().GetServerPlayerAttributes(name)
+  a.Bind(style);
+  a.Push({Reg(4), Int(1), Int(0), Str(0x31)});
+  a({kGetVar});
+  a.Push({Str(0x32)});
+  a({kGetMember});
+  a.Push({Str(0x33)});
+  a({kGetMember});
+  a.Push({Str(0x34)});
+  a({kCallMethod});
+  a.Push({Str(0xC1)});
+  a({kCallMethod});
+  a.Store(6);
+  a.Push({Reg(1), Str(0x91)});  // field = this.mTeamPanels[side].txtUserName
+  a({kGetMember});
+  a.Push({Reg(3)});
+  a({kGetMember});
+  a.Push({Str(0x236)});
+  a({kGetMember});
+  a.Store(5);
+  // field.text = attributes.RS_displayName || name
+  a.Push({Reg(5), Str(0xA1), Reg(6), Str(0xCE)});
+  a({kGetMember, kDup});
+  a.Branch(kIf, label);
+  a({kPop});
+  a.Push({Reg(4)});
+  a.Bind(label);
+  a({kSetMember});
+  // if (attributes.RS_nameColor) field.textColor = attributes.RS_nameColor - 0
+  a.Push({Reg(6), Str(0x4E)});
+  a({kGetMember, kNot});
+  a.Branch(kIf, next);
+  a.Push({Reg(5), Str(0x11A), Reg(6), Str(0x4E)});
+  a({kGetMember});
+  a.Push({Int(0)});
+  a({kSub, kSetMember});
+  a.Bind(next);
+  a.Push({Reg(3)});
+  a({kInc});
+  a.Store(3);
+  a.Branch(kJump, loop);
+}
+
+// panel[side].txtUserName: the server's label (name and Elo or placement) and the
+// rank / role text color published by the Blaze server (RankedPlayerDisplay).
 Bytes WithRankedPlayerNames(const Bytes &original) {
   auto entries = Parse(original);
   auto apt = std::find_if(entries.begin(), entries.end(),
@@ -563,23 +600,18 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   if (apt == entries.end() || constants == entries.end())
     throw std::runtime_error("team-select scripts missing");
   auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  if (actions.size() < 16 || std::memcmp(actions.data(), "Apt Data:1:8", 12) != 0)
+    throw std::runtime_error("unexpected team-select APT version");
   for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
-           {0x31, "osdk"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"},
-           {0x91, "mTeamPanels"}, {0xA1, "text"},
-           {0xC1, "GetServerPlayerAttributes"}, {0xCE, "Right side team: "},
-           {0xD1, "Left side team: "}, {0x236, "txtUserName"},
-           // _UpdateUserDisplay's calls and the trace text reused for tag keys.
-           {0x14, "gEaso"}, {0x44, "mSession"}, {0x8A, "OPPONENT_USERNAME"},
-           {0x8B, "setAttribute"}, {0xA3, "ltxt"},
-           {0xAF, "GetGroupCount"}, {0xBC, "GetGroupAtIndex"}, {0xBF, "GetLocalUser"},
-           {0xC0, "GetName"}, {0xFF, "GetUserCount"}, {0x14F, "GetGroup"},
-           {0x150, "GetIndexInSession"}, {0x19D, "GetUserAtIndex"},
-           {0x220, "OSDK_WAIT_FOR_OPP"}, {0x222, "_SetGuestVisibility"},
-           {0x223, "GetGuestCount"}, {0x224, "_SetGuestText"},
-           {0x4E, ", hut game mode"}, {0x52, ", versus game mode"}, {0xF4, ", index = "},
-           {0x106, "::OnLeaveSessionCompletehandleBackout "},
-           {0x11A, "menu is not active"}, {0x11B, "no pending invite"},
-           {0x1FA, "::setState: newState = "}}) {
+           {0x31, "osdk"}, {0x32, "api"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"}, {0x44, "mSession"},
+           {0x91, "mTeamPanels"}, {0xA1, "text"}, {0xA3, "ltxt"}, {0xBC, "GetGroupAtIndex"},
+           {0xC0, "GetName"}, {0xC1, "GetServerPlayerAttributes"}, {0xFF, "GetUserCount"},
+           {0x19D, "GetUserAtIndex"}, {0x220, "OSDK_WAIT_FOR_OPP"},
+           {0x222, "_SetGuestVisibility"}, {0x223, "GetGuestCount"},
+           {0x224, "_SetGuestText"}, {0x236, "txtUserName"},
+           // Trace-only text, renamed to the tag keys.
+           {0xCE, "Right side team: "}, {0x4E, ", hut game mode"},
+           {0x11A, "menu is not active"}}) {
     const size_t record = 32 + index * 8;
     const size_t offset = Word(pool, record + 4), length = std::strlen(name);
     if (Word(pool, record) != 1 || offset >= pool.size() ||
@@ -587,54 +619,23 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
         !std::equal(name, name + length + 1, pool.begin() + offset))
       throw std::runtime_error("unexpected team-select dictionary");
   }
-  // Same-length replacement of _SetUserName's 49-byte body. Existing GetName()
-  // callers, branch destinations, field geometry and serialized pointers stay put.
-  const Bytes body = {0x96, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x48, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x50, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x54, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x58, 0x4F};
-  // panel[side].txtUserName.text = attributes[name].RS_displayName || name.
-  // Skip the lookup for an empty name. The other branch keeps the plain name
-  // for an older server, unranked match, unavailable rating, or waiting label.
-  const Bytes display = {
-      0x56, 0xAF, 0x91, 0xB9, 3, 0x4E, 0xA2, 0xD1, 0x4E, 0xA2, 0xA1,
-      0xB9, 2, 0x4C, 0x12, 0x9D, 0, 0, 0, 0x1B,
-      0x5A, 0x59, 0xAE, 0x31, 0xAF, 0x33, 0xA2, 0x34, 0x52,
-      0xA2, 0xC1, 0x52, 0xA2, 0xCE, 0x4E, 0x4C,
-      0x9D, 0, 0, 0, 0, 0, 0, 3, 0x17, 0xB9, 2, 0x4F, 0};
-  auto found = std::search(actions.begin(), actions.end(), body.begin(), body.end());
-  if (body.size() != display.size() || found == actions.end() ||
-      (found - actions.begin()) % 4 != 0 ||
-      std::search(found + 1, actions.end(), body.begin(), body.end()) != actions.end())
-    throw std::runtime_error("team-select name binding not found");
-  // _UpdateUserDisplay (its only caller) is rewritten with dictionary opcodes,
-  // which frees room in its body to style each name inline.
   const Bytes update_start = {0x96, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0xD8, 0xEC, 0x4E,
                               0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xD8, 0xF8, 0x52, 0x87};
-  constexpr size_t update_size = 0x21C, update_kept = 0x140;
+  constexpr size_t update_size = 0x21C;
   const auto update = std::search(actions.begin(), actions.end(), update_start.begin(),
                                   update_start.end());
   const size_t user_display = update - actions.begin();
   if (update == actions.end() || user_display % 4 != 0 ||
-      size_t(found - update) != 0xA14 || Word(actions, user_display - 12) != update_size ||
-      Word(actions, user_display - 20) != 0x00090129 ||
-      actions[user_display + update_kept] != 0x96)
+      std::search(update + 1, actions.end(), update_start.begin(), update_start.end()) !=
+          actions.end() ||
+      Word(actions, user_display - 12) != update_size ||
+      Word(actions, user_display - 20) != 0x00090129)
     throw std::runtime_error("team-select user display not found");
-  // _parseStream requires Push literals to consume the constant table in order.
-  // The rewritten bodies consume none of their literal records (no Push is left
-  // in them). Compact those records and reindex the remaining Push arrays,
-  // retaining every value.
   constexpr unsigned update_first = 5468, update_count = 81;
-  const std::array<std::pair<unsigned, unsigned>, 2> removed_ranges = {
-      {{update_first, update_first + update_count}, {5787, 5793}}};
-  unsigned removed = 0;
-  for (const auto &[from, to] : removed_ranges) removed += to - from;
   const unsigned count = Word(pool, 24);
   if (count != 7870 || 32 + size_t(count) * 8 > pool.size())
     throw std::runtime_error("unexpected team-select literal table");
-  const size_t kept_header = (user_display + update_kept + 4) & ~size_t(3);
-  if (Word(actions, kept_header) != 5 || Word(actions, Word(actions, kept_header + 4)) != 5511)
-    throw std::runtime_error("unexpected team-select user display literals");
+  // Where every record is consumed (the position of its word in a Push array).
   std::vector<size_t> refs(count, actions.size());
   for (size_t p = 0; p + 12 < actions.size(); ++p) {
     if (actions[p] != 0x96 && actions[p] != 0x88) continue;
@@ -657,19 +658,32 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   }
   if (std::find(refs.begin(), refs.end(), actions.size()) != refs.end())
     throw std::runtime_error("incomplete team-select literal references");
-  for (unsigned i = update_first; i < update_first + update_count; ++i)
-    if (refs[i] < user_display + update_size)  // literal arrays follow the code
-      throw std::runtime_error("unexpected team-select literal array");
-  for (unsigned i = update_first, gone = 0; i < count; ++i) {
-    const bool drop = std::any_of(removed_ranges.begin(), removed_ranges.end(),
-                                  [i](const auto &r) { return i >= r.first && i < r.second; });
-    if (drop)
-      ++gone;
-    else if (gone)
-      Store(actions, refs[i], i - gone);
+  // The routine's 81 literals sit in one array block after the code.
+  const size_t arrays = refs[update_first];
+  for (unsigned i = 0; i < update_count; ++i)
+    if (refs[update_first + i] != arrays + 4 * i)
+      throw std::runtime_error("unexpected team-select literal arrays");
+  PushAsm a(user_display);
+  UserDisplayV8(a, update_size);
+  const auto &literals = a.literals();
+  if (literals.size() > update_count)
+    throw std::runtime_error("team-select user display uses too many literals");
+  const unsigned removed = update_count - unsigned(literals.size());
+  Bytes code = a.Finish(update_size);
+  // Later Pushes take the records after ours; their numbers drop by `removed`.
+  for (unsigned i = update_first + update_count; i < count; ++i)
+    Store(actions, refs[i], i - removed);
+  a.Link(code, actions, update_first, arrays);
+  std::copy(code.begin(), code.end(), actions.begin() + user_display);
+  Bytes records;
+  for (const auto &[kind, value] : literals) {
+    records.resize(records.size() + 8);
+    Store(records, records.size() - 8, kind);
+    Store(records, records.size() - 4, value);
   }
-  for (auto r = removed_ranges.rbegin(); r != removed_ranges.rend(); ++r)
-    pool.erase(pool.begin() + 32 + r->first * 8, pool.begin() + 32 + r->second * 8);
+  const auto at = pool.begin() + 32 + update_first * 8;
+  pool.erase(at, at + update_count * 8);
+  pool.insert(pool.begin() + 32 + update_first * 8, records.begin(), records.end());
   Store(pool, 24, count - removed);
   for (unsigned i = 0; i < count - removed; ++i) {
     const size_t record = 32 + i * 8;
@@ -680,15 +694,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
       Store(pool, record + 4, offset - removed * 8);
     }
   }
-  std::copy(display.begin(), display.end(), found);
-  std::copy_n(UserDisplayWithTags(user_display, update_size).begin(), update_size,
-              actions.begin() + user_display);
-  // Reuse diagnostic-only dictionary slots (trace text) as property-key aliases;
-  // the field's actual name and the original player identity strings are intact.
   for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
-           {0xCE, "RS_displayName"}, {0xD1, "txtUserName"}, {0x4E, "RS_nameColor"},
-           {0x52, "RS_nameGlow"}, {0xF4, "RS_baseColor"}, {0x11A, "textColor"},
-           {0x11B, "filters"}, {0x106, "flash"}, {0x1FA, "GlowFilter"}}) {
+           {0xCE, "RS_displayName"}, {0x4E, "RS_nameColor"}, {0x11A, "textColor"}}) {
     Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
     pool.insert(pool.end(), key, key + std::strlen(key) + 1);
   }
@@ -1738,14 +1745,9 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path team_select =
         "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
-    // Off unless NHL_TEAM_SELECT_TAGS=1: the patched archive crashes the game when
-    // an online team select loads (seen with scripts\online_test.ps1), even with
-    // only the original _SetUserName Elo label. Its loader may not accept the
-    // dictionary opcodes in this push-only archive; under investigation.
-    const char *opt_in = std::getenv("NHL_TEAM_SELECT_TAGS");
-    if (skipped("teamselect") || !opt_in || *opt_in != '1') {
+    if (skipped("teamselect")) {
       std::filesystem::remove(cache / team_select);
-      REXLOG_INFO("[branding] ranked team-select display off (NHL_TEAM_SELECT_TAGS=1 enables)");
+      REXLOG_INFO("[branding] ranked team-select display skipped (NHL_BRANDING_SKIP)");
     } else {
       Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
       REXLOG_INFO("[branding] ranked team-select display binding ready");

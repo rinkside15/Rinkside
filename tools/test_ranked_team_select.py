@@ -157,7 +157,7 @@ def run_user_display(code, pool, start, end, groups, local_group):
         def _SetGuestText(self, group, count):
             calls.append(("guests", group, count))
     this, global_ = Screen(), Global()
-    scope = {"osdk": {"Adaptor": Adaptor()}, "flash": {"filters": {"GlowFilter": GlowFilter}}}
+    scope = {"osdk": {"api": {"Adaptor": Adaptor()}}}
     regs = {1: this, 2: global_}
     def member(obj, key):
         if isinstance(obj, dict):
@@ -183,21 +183,11 @@ def run_user_display(code, pool, start, end, groups, local_group):
         assert start <= pc < end, f"left the function body at {pc:#x}"
         op = code[pc]
         pc += 1
-        if op == 0xB9:
-            stack.append(regs.get(code[pc]))
-            pc += 1
-        elif op in (0xA2, 0xA3, 0xAF, 0xAE):
-            count = 2 if op == 0xA3 else 1
-            key = strings[int.from_bytes(code[pc:pc + count], "big")]
-            pc += count
-            stack.append(scope[key] if op == 0xAE else member(stack.pop(), key) if op == 0xAF else key)
-        elif op == 0xB5:
-            stack.append(code[pc])
-            pc += 1
-        elif op in (0x59, 0x5A):
-            stack.append(op - 0x59)
-        elif op in (0x73, 0x74):
-            stack.append(op == 0x73)
+        # "Apt Data:1:8": no EA dictionary opcodes, values only through Push.
+        assert not 0x56 <= op <= 0x5F and not 0x70 <= op <= 0x76 and not 0xA1 <= op <= 0xB9, \
+            f"EA opcode {op:#x} at {pc - 1:#x} in a 1:8 archive"
+        if False:
+            pass
         elif op == 0x96:
             pc = (pc + 3) & ~3
             n, array = struct.unpack_from(">II", code, pc)
@@ -288,28 +278,24 @@ def constant_values(pool):
 
 
 def check_user_display(code, pool, start, end):
-    dev = {"RS_displayName": "Dev1 [ELO: 1600]", "RS_nameColor": "16730184",
+    dev = {"RS_displayName": "Dev1 [PLACEMENT 2/5]", "RS_nameColor": "16730184",
            "RS_nameGlow": "16718362"}
-    rookie = {"RS_displayName": "New1 [ELO: 880]", "RS_nameColor": "16777215"}
-    # Tagged dev with a guest vs an untagged rookie; then the field is reused for
-    # an older server's plain name and for the waiting label.
+    star = {"RS_displayName": "Star1 [ELO: 1400]", "RS_nameColor": "12752117"}
+    # A tagged dev with a guest vs a tagged All-Star.
     panels, calls = run_user_display(code, pool, start, end,
-                                     [Group([("Dev1", dev, 1)]), Group([("New1", rookie, 0)])], 0)
+                                     [Group([("Dev1", dev, 1)]), Group([("Star1", star, 0)])], 0)
     left, right = panels[0]["txtUserName"], panels[1]["txtUserName"]
-    assert (left.text, left.textColor) == ("Dev1 [ELO: 1600]", 0xFF4848)
-    assert [f.args for f in left.filters] == [(0xFF1A1A, 1, 8, 8, 2, 2)]
-    assert (right.text, right.textColor, right.filters) == ("New1 [ELO: 880]", 0xFFFFFF, [])
+    assert (left.text, left.textColor) == ("Dev1 [PLACEMENT 2/5]", 0xFF4848)
+    assert (right.text, right.textColor) == ("Star1 [ELO: 1400]", 0xC294F5)
     assert calls == [("guests", 0, 1), ("visible", 0, True), ("guests", 1, 0), ("visible", 1, True)]
+    # Plain names (older server, unranked): the field keeps its color. Two users'
+    # guests are totalled; an empty side shows the waiting label.
     panels, calls = run_user_display(code, pool, start, end,
                                      [Group([("Plain", None, 0), ("Guest2", None, 2)]), Group([])], 0)
     field = panels[0]["txtUserName"]
-    assert (field.text, field.textColor, field.filters) == ("Plain", 0xEEEEEE, [])
+    assert (field.text, field.textColor) == ("Plain", 0xEEEEEE)
     assert panels[1]["txtUserName"].text == "Waiting for opponent"
-    assert calls == [("guests", 0, 2), ("visible", 0, True), ("visible", 1, False),
-                     ("setAttribute", "OPPONENT_USERNAME", None)]
-    # The local player's own empty group keeps OPPONENT_USERNAME.
-    _, calls = run_user_display(code, pool, start, end, [Group([])], 0)
-    assert calls == [("visible", 0, False)]
+    assert calls == [("guests", 0, 2), ("visible", 0, True), ("visible", 1, False)]
 
 
 def check_ranked_team_select(game, cache):
@@ -319,46 +305,34 @@ def check_ranked_team_select(game, cache):
     for key in original.keys() - {"0", "1"}:
         assert original[key] == overlay[key], (rel, key)
     before, after = unpack(original["0"]), unpack(overlay["0"])
-    assert len(before) == len(after)
+    assert before.startswith(b"Apt Data:1:8") and len(before) == len(after)
     old_pool, pool = unpack(original["1"]), unpack(overlay["1"])
     old_values, values = constant_values(old_pool), constant_values(pool)
-    # Push literals replaced by dictionary opcodes: all 81 of _UpdateUserDisplay's
-    # and _SetUserName's six. Every remaining literal keeps its value and position
-    # in the loader's sequence.
-    removed = [*range(5468, 5549), *range(5787, 5793)]
-    assert len(old_values) == 7870 and len(values) == 7870 - len(removed)
-    expected_values = [v for i, v in enumerate(old_values) if i not in set(removed)]
-    for index, key in ((0xCE, "RS_displayName"), (0xD1, "txtUserName"), (0x4E, "RS_nameColor"),
-                       (0x52, "RS_nameGlow"), (0xF4, "RS_baseColor"), (0x11A, "textColor"),
-                       (0x11B, "filters"), (0x106, "flash"), (0x1FA, "GlowFilter")):
-        assert old_values[index][0] == 1 and (" " in old_values[index][1] or
-                                              index == 0xD1), old_values[index]
+    # _UpdateUserDisplay's 81 literal records (5468..5548) become the rewrite's;
+    # every other record keeps its value and its place in the loader's sequence.
+    first, old_count = 5468, 81
+    new_count = len(values) - (len(old_values) - old_count)
+    assert len(old_values) == 7870 and 0 < new_count <= old_count
+    shift = old_count - new_count
+    expected_values = list(old_values)
+    for index, key in ((0xCE, "RS_displayName"), (0x4E, "RS_nameColor"), (0x11A, "textColor")):
+        assert old_values[index][0] == 1 and " " in old_values[index][1], old_values[index]
         expected_values[index] = (1, key)
+    expected_values[first:first + old_count] = values[first:first + new_count]
     assert values == expected_values
+    assert all(kind in (3, 4, 5, 6, 7, 8) for kind, _ in values[first:first + new_count])
     refs = literal_references(before, len(old_values))
-    literal_references(after, len(values))
-    expected = bytearray(before)
-    for index in range(5468, len(old_values)):
-        if index not in set(removed):
-            struct.pack_into(">I", expected, refs[index], index - sum(r < index for r in removed))
+    new_refs = literal_references(after, len(values))
     display, display_end = 0x13488, 0x13488 + 0x21C
     assert struct.unpack_from(">I", before, display - 12)[0] == 0x21C
+    expected = bytearray(before)
+    for index in range(first + old_count, len(old_values)):
+        struct.pack_into(">I", expected, refs[index], index - shift)
+    arrays = refs[first]
+    for i in range(new_count):  # the rewrite's Push arrays reuse the original block
+        assert new_refs[first + i] == arrays + 4 * i
+        struct.pack_into(">I", expected, arrays + 4 * i, first + i)
     expected[display:display_end] = after[display:display_end]
-    expected[0x13E9C:0x13ECD] = after[0x13E9C:0x13ECD]
     assert bytes(expected) == after and before != after
     check_user_display(after, pool, display, display_end)
-    code = after[0x13E9C:0x13ECD]
-    panels = [{"txtUserName": {}}, {"txtUserName": {}}]
-    fixtures = [(User("LongestName12345", "LongestName12345 [ELO: 1234]"), 0),
-                (User("GuestB", "GuestB [ELO: 987]"), 1)]
-    for user, side in fixtures:
-        run_name_binding(code, pool, user, side, panels)
-        assert panels[side]["txtUserName"]["text"] == user.display
-        assert user.GetName() == user.name  # Identity remains the real gamertag.
-    assert panels[0]["txtUserName"]["text"] != panels[1]["txtUserName"]["text"]
-    for user, expected in [(User("Unranked"), "Unranked"),
-                           (User("NoRating"), "NoRating"),
-                           ("Waiting for opponent", "Waiting for opponent"), ("", "")]:
-        run_name_binding(code, pool, user, 0, panels)
-        assert panels[0]["txtUserName"]["text"] == expected
-    print("PASS:", rel, "tagged and plain names, glow, waiting/guest flow, other entries untouched")
+    print("PASS:", rel, "1:8-only rewrite: labels, rank/role colors, waiting/guest flow, other entries untouched")

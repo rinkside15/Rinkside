@@ -14,13 +14,19 @@ the plain name. No rating of 1000 is manufactured when the service fails.
 The label survives player attribute updates; client-provided replacements are
 ignored. Team selection, matchmaking rules, physics and scoring are unchanged.
 
-The client cache patch changes `_SetUserName` in
-`fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big`. It queries
-`osdk.Adaptor.GetPreGame().GetServerPlayerAttributes(name)`, then uses the label
-or the original string. Empty and waiting-side strings retain their fallback.
-The APT loader's sequential Push literal indices are compacted after replacing
-the function body; all surviving literal values and archive siblings are checked.
-
+The team-select archive is "Apt Data:1:8": its loader takes no EA dictionary
+opcodes, only Push (0x96) with literal records consumed in stream order. (The
+first version of this patch inserted 1:7 opcodes and crashed the game when an
+online team select loaded.) `_UpdateUserDisplay` is rewritten in that form in
+the same 540 bytes, reusing its 81-record literal block (75 used, later records
+renumbered). For each side it reads
+`osdk.api.Adaptor.GetPreGame().GetServerPlayerAttributes(name)`, sets the label
+to `RS_displayName` (or the plain name) and `textColor` to `RS_nameColor` when
+present. Simplified from the original: both sides are always drawn (versus has
+two), and an emptied side no longer resets `OPPONENT_USERNAME` (used only by the
+post-game feedback popup). Confirmed with two clients (`scripts\online_test.ps1`):
+"Player2 [ELO: 1400]" in All-Star purple and "Player1 [PLACEMENT 0/5]" in dev red,
+and the match starts afterwards. `NHL_BRANDING_SKIP=teamselect` leaves it unpatched.
 ## Placement and forfeits
 
 A player has no rank (`"rank": "Unranked"`, plain white tag) until
