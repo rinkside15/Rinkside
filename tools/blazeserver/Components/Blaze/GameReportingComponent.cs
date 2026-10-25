@@ -26,6 +26,10 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
         }
 
         ResultForwarder.Add(request);
+        // A HUT game's score, for its season record (SportsSeasonsComponent).
+        if (request.mGameReport.mGameTypeName == "gameType6" &&
+            request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report report && report.mPlayerReports != null)
+            SportsSeasonsComponent.NoteScores(report.mPlayerReports.Select(p => ((long)p.Key, (int)p.Value.mSCOR)));
 
         NotifyResultNotificationAsync(context.BlazeConnection, new ResultNotification
         {

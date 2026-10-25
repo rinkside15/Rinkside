@@ -7,6 +7,12 @@
 // write); every write that changes the value is logged with the call chain that
 // made it (host frames, i.e. the sub_XXXXXXXX guest functions, from
 // nhllegacy.pdb). Off unless NHL_WATCH is set.
+//
+//   NHL_SAMPLE=<ms>
+//
+// Every <ms>, each thread running guest code is paused for a moment and its
+// guest call chain logged when it differs from the last one: where a screen
+// that waits forever is waiting.
 
 #include "src/dev_watch.h"
 
@@ -21,6 +27,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -126,9 +133,108 @@ void Arm(DWORD tid) {
   CloseHandle(t);
 }
 
+// The return addresses on a paused thread's stack (RtlVirtualUnwind: no locks or
+// allocation, so the paused thread may hold any of them).
+int Unwind(CONTEXT c, DWORD64* out, int max) {
+  int n = 0;
+  while (n < max && c.Rip) {
+    out[n++] = c.Rip;
+    DWORD64 image = 0;
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+    if (!fn) {  // leaf: the return address is at rsp
+      c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+      c.Rsp += 8;
+      continue;
+    }
+    void* handler_data = nullptr;
+    DWORD64 frame = 0;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+  }
+  return n;
+}
+
+void StartSample() {
+  const char* env = std::getenv("NHL_SAMPLE");
+  const int ms = env ? std::atoi(env) : 0;
+  if (ms <= 0) return;
+  REXLOG_INFO("[sample] every {} ms", ms);
+  std::thread([ms] {
+    const DWORD self = GetCurrentThreadId();
+    const HMODULE exe = GetModuleHandleW(nullptr);
+    std::unordered_map<DWORD, std::string> last;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+      HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+      THREADENTRY32 te{sizeof(te)};
+      std::vector<DWORD> tids;
+      if (snap != INVALID_HANDLE_VALUE && Thread32First(snap, &te)) {
+        do {
+          if (te.th32OwnerProcessID == GetCurrentProcessId() && te.th32ThreadID != self)
+            tids.push_back(te.th32ThreadID);
+        } while (Thread32Next(snap, &te));
+      }
+      if (snap != INVALID_HANDLE_VALUE) CloseHandle(snap);
+      for (DWORD tid : tids) {
+        HANDLE t = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, tid);
+        if (!t) continue;
+        DWORD64 pcs[96];
+        int n = 0;
+        if (SuspendThread(t) != DWORD(-1)) {
+          CONTEXT c{};
+          c.ContextFlags = CONTEXT_FULL;
+          if (GetThreadContext(t, &c)) n = Unwind(c, pcs, 96);
+          ResumeThread(t);
+        }
+        CloseHandle(t);
+        std::string chain;
+        int guest = 0;
+        for (int i = 0; i < n && guest < 24; ++i) {
+          HMODULE mod = nullptr;
+          if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                  reinterpret_cast<LPCWSTR>(pcs[i]), &mod) || mod != exe)
+            continue;
+          std::string name = SymbolOf(pcs[i]);
+          if (const size_t plus = name.find('+'); plus != std::string::npos) name.resize(plus);
+          if (name.rfind("__imp__", 0) == 0) name = name.substr(7);
+          if (name.rfind("sub_", 0) != 0) continue;
+          chain += (chain.empty() ? "" : " <- ") + name;
+          ++guest;
+        }
+        if (chain.empty() || last[tid] == chain) continue;
+        last[tid] = chain;
+        REXLOG_INFO("[sample] t{}: {}", tid, chain);
+      }
+    }
+  }).detach();
+}
+
 }  // namespace
 
+std::string GuestCallers(int max) {
+  CONTEXT c{};
+  RtlCaptureContext(&c);
+  DWORD64 pcs[96];
+  const int n = Unwind(c, pcs, 96);
+  const HMODULE exe = GetModuleHandleW(nullptr);
+  std::string chain;
+  int guest = 0;
+  for (int i = 0; i < n && guest < max; ++i) {
+    HMODULE mod = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(pcs[i]), &mod) || mod != exe)
+      continue;
+    std::string name = SymbolOf(pcs[i]);
+    if (const size_t plus = name.find('+'); plus != std::string::npos) name.resize(plus);
+    if (name.rfind("__imp__", 0) == 0) name = name.substr(7);
+    if (name.rfind("sub_", 0) != 0) continue;
+    chain += (chain.empty() ? "" : " <- ") + name;
+    ++guest;
+  }
+  return chain;
+}
+
 void StartWatch(uint8_t* guest_base) {
+  StartSample();
   const char* env = std::getenv("NHL_WATCH");
   if (!env || !*env || !guest_base) return;
   std::string list = env;

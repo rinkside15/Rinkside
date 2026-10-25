@@ -20,9 +20,15 @@
       <ProjectReference Include="..\..\..\BlazeSDK\Blaze3SDK\Blaze3SDK.csproj" />
       <ProjectReference Include="..\..\..\BlazeSDK\Tdf\Tdf.csproj" />
       <ProjectReference Include="..\..\..\ZamboniCommonComponents\ZamboniCommonComponents.csproj" />
-      <ProjectReference Include="..\..\..\ZamboniGameServerProvider\ZamboniGameServerProvider.csproj" />
+      <ProjectReference Include="..\zamboni\ZamboniGameServerProvider\ZamboniGameServerProvider.csproj" />
+      <ProjectReference Include="..\zamboni\ZamboniUltimateTeam\ZamboniUltimateTeam.csproj" />
     </ItemGroup>
 
     
     
+  <ItemGroup>
+    <!-- Hockey Ultimate Team: its card tables and default packs / tournaments / settings. -->
+    <None Include="..\zamboni\ZamboniUltimateTeam\Static\*.sql" Link="hut\Static\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\zamboni\ZamboniUltimateTeam\*.yml" Link="hut\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

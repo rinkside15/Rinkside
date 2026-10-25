@@ -178,9 +178,10 @@ internal class UtilComponent : UtilComponentBase.Server
     public override Task<LocalizeStringsResponse> LocalizeStringsAsync(LocalizeStringsRequest request, BlazeRpcContext context)
     {
         var retList = new SortedDictionary<string, string>();
-        foreach (var variable in request.mStringIds)
+        // A request can name no strings (no LSID): nothing to localize.
+        foreach (var variable in request.mStringIds ?? new List<string>())
         {
-            retList.Add(variable, variable);
+            retList.TryAdd(variable, variable);
         }
 
         return Task.FromResult(new LocalizeStringsResponse

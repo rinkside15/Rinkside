@@ -60,6 +60,11 @@ class LooseTreeDevice : public rex::filesystem::Device {
   // _compiled/<rel> (e.g. db/nhlng.db with an updated built-in roster, see
   // tools/roster_default.py). Removing the file restores the original.
   std::filesystem::path mods_root() const { return compiled_root_.parent_path() / "_mods"; }
+  // Files generated at startup (src/branding_assets.cpp), served over _mods the
+  // same way: file by file, so they never hide the rest of their folder.
+  static void SetGeneratedRoot(std::filesystem::path root);
+  // Replacement roots, the first that has a file wins: generated, then _mods.
+  std::vector<std::filesystem::path> overlay_roots() const;
   std::mutex& synth_mutex() { return synth_mu_; }
 
  private:

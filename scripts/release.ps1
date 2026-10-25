@@ -49,7 +49,7 @@ $log | Select-Object -Last 15
 if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 
 Step "Build the launcher"
-cmd /c "call scripts\_env.bat && cmake --build `"$opt`" --target nhllauncher 2>&1"
+cmd /c "call scripts\_env.bat && cmake --build `"$opt`" --target nhllauncher rinksidesetup 2>&1"
 if ($LASTEXITCODE) { throw "launcher build failed" }
 # The installer (nhl-legacy-builder) is not part of the optimized configuration.
 $builder = "$opt\tools\packager\nhl-legacy-builder.exe"
@@ -66,7 +66,7 @@ Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 
 Step "Publish the update"
-& "$repo\tools\deploy\publish_update.ps1" -Version $Version -Zip "$repo\out\release\RinkSide-$Version.zip"
+& "$repo\tools\deploy\publish_update.ps1" -Version $Version -Zip "$repo\out\release\RinkSide-$Version.zip" -Setup "$repo\out\release\RinkSide-Setup.exe"
 Remove-Item -Recurse -Force "$repo\out\updates" -ErrorAction SilentlyContinue  # the upload's staging copy
 Write-Host "`nRelease $Version is live: launchers update on their next start;"
-Write-Host "new players download $server/updates/download/RinkSide.zip"
+Write-Host "new players download $server/download (RinkSide-Setup.exe)"

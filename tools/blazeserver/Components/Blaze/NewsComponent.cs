@@ -27,7 +27,22 @@ internal class NewsComponent : OsdkDynamicMessagingComponentBase.Server
     {
         var config = Program.ZamboniConfig;
         var messages = new List<MessageItem>();
-        if (!string.IsNullOrWhiteSpace(config.NewsText))
+        if (request.mMode?.StartsWith("HUT_") == true)
+        {
+            // Ultimate Team (its hub, its store) shows its news with a link (its hint reads "undefined"
+            // without one): the card store.
+            messages.Add(new MessageItem
+            {
+                mFormat = DynamicMessageFormat.DYNAMICMESSAGE_FORMAT_PLAINTEXT,
+                mLinkType = DynamicMessageType.DYNAMICMESSAGE_TYPE_MARKETPLACE,
+                mLinkData = "STORE",
+                mLinkHint = "Open the Store",
+                mMessageId = 2,
+                mTitle = config.NewsTitle,
+                mText = new List<MessagePart> { new MessagePart { mData = config.HutNewsText, mDuration = 100 } }
+            });
+        }
+        else if (!string.IsNullOrWhiteSpace(config.NewsText))
         {
             messages.Add(new MessageItem
             {

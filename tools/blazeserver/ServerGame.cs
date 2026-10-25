@@ -16,9 +16,20 @@ public class ServerGame
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
     private ZamboniTopology ZamboniTopology { get; set; }
+    // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
+    public IpAddress? Instance { get; private set; }
+
+    // The Xbox client reaches a dedicated server as an XLSP server: the site it found with
+    // XTitleServerCreateEnumerator (online.cpp names the Blaze server's site "gos-core") and
+    // the service id DirtySock passes to XNetServerToInAddr. It ignores a plain IP address.
+    private const string XlspSite = "gos-core";
+    private const uint XlspServiceId = 1161889797;
+
     // When the game last entered IN_GAME (null outside play): a player leaving
     // during play is reported as a forfeit (ResultForwarder.Forfeit).
     public DateTime? InGameSince { get; set; }
+    // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
+    public bool Matchmade { get; private set; }
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -30,16 +41,24 @@ public class ServerGame
         var updated = game.ReplicatedGameData;
         if (reserveResponse is not null)
         {
+            game.Instance = new IpAddress
+            {
+                mIp = Util.GetIPAddressAsUInt(reserveResponse.GameInstanceInfo.Host),
+                mPort = reserveResponse.GameInstanceInfo.Port
+            };
             updated.mHostNetworkAddressList = new List<NetworkAddress>
             {
-                new NetworkAddress
-                {
-                    IpAddress = new IpAddress
+                zamboniTopology == ZamboniTopology.Dedicated
+                    ? new NetworkAddress
                     {
-                        mIp = Util.GetIPAddressAsUInt(reserveResponse.GameInstanceInfo.Host),
-                        mPort = reserveResponse.GameInstanceInfo.Port
-                    },
-                }
+                        XboxServerAddress = new XboxServerAddress
+                        {
+                            mPort = reserveResponse.GameInstanceInfo.Port,
+                            mSid = XlspServiceId,
+                            mSiteName = XlspSite
+                        }
+                    }
+                    : new NetworkAddress { IpAddress = game.Instance }
             };
 
             if (zamboniTopology == ZamboniTopology.Dedicated)
@@ -67,6 +86,13 @@ public class ServerGame
     }
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, StartMatchmakingRequest request, ZamboniTopology zamboniTopology)
+    {
+        var game = await CreateMatchmadeAsync(creator, request, zamboniTopology);
+        game.Matchmade = true;
+        return game;
+    }
+
+    private static async Task<ServerGame> CreateMatchmadeAsync(ServerPlayer creator, StartMatchmakingRequest request, ZamboniTopology zamboniTopology)
     {
         return await CreateAsync(creator, new CreateGameRequest
         {
@@ -139,11 +165,12 @@ public class ServerGame
             mNetworkTopology = ToBlazeNetworkTopology(zamboniTopology),
             mPingSiteAlias = host.ExtendedData.mBestPingSiteAlias,
             // The host joins first, so it sits in slot 0; clients pick the host
-            // by this slot, and slot 1 made the joiner act as host.
+            // by this slot, and slot 1 made the joiner act as host. A dedicated
+            // game's creator waits for its own slot here before it connects.
             mPlatformHostInfo = new HostInfo
             {
                 mPlayerId = host.UserIdentification.mBlazeId,
-                mSlotId = HostSlot(zamboniTopology)
+                mSlotId = 0
             },
             mPresenceMode = request.mPresenceMode,
             mQueueCapacity = 3,
@@ -211,8 +238,8 @@ public class ServerGame
                 {
                     IpAddress = new IpAddress
                     {
-                        mIp = ReplicatedGameData.mHostNetworkAddressList[0].IpAddress.Value.mIp,
-                        mPort = ReplicatedGameData.mHostNetworkAddressList[0].IpAddress.Value.mPort,
+                        mIp = Instance!.Value.mIp,
+                        mPort = Instance!.Value.mPort,
                     },
                 });
                 break;

@@ -16,14 +16,22 @@ public static class ResultForwarder
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private static readonly ConcurrentDictionary<string, Pending> Games = new();
+    private static readonly ConcurrentDictionary<ulong, Pending> Games = new();
 
+    // A game's reports, by its reporting id. Its match id and ranked flag come from the
+    // game when the first report arrives: the game may be gone by the second (a second
+    // match id would send the result twice).
     private class Pending
     {
         public readonly Dictionary<ulong, (string Name, int Score, bool Home)> Players = new();
+        public string MatchId = "";
+        public bool Ranked;
         public bool Sent;
         public DateTime Seen = DateTime.UtcNow;
     }
+
+    // Hockey Ultimate Team's games (its report type): not head-to-head results.
+    private const string UltimateTeamReport = "gameType6";
 
     public static void Add(SubmitGameReportRequest request)
     {
@@ -32,13 +40,19 @@ public static class ResultForwarder
         if (request.mFinishedStatus != GameReportPlayerFinishedStatus.GAMEREPORT_FINISHED_STATUS_FINISHED) return;
         if (request.mGameReport.mReport is not Report report || report.mPlayerReports == null) return;
 
-        var gameId = request.mGameReport.mGameReportingId;
-        var game = ServerManager.GetServerGame(gameId);
-        // Game ids restart with the server; the game's UUID keeps match ids unique.
-        var matchId = game != null ? game.ReplicatedGameData.mUUID : $"{gameId}-{DateTime.UtcNow:yyyyMMdd}";
-        var ranked = game != null && game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
+        if (request.mGameReport.mGameTypeName == UltimateTeamReport) return;
 
-        var pending = Games.GetOrAdd(matchId, _ => new Pending());
+        var gameId = request.mGameReport.mGameReportingId;
+        var pending = Games.GetOrAdd(gameId, id =>
+        {
+            var game = ServerManager.GetServerGame(id);
+            // Game ids restart with the server; the game's UUID keeps match ids unique.
+            return new Pending
+            {
+                MatchId = game != null ? game.ReplicatedGameData.mUUID : $"{id}-{DateTime.UtcNow:yyyyMMddHHmmss}",
+                Ranked = game != null && game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked),
+            };
+        });
         object payload;
         lock (pending)
         {
@@ -51,7 +65,7 @@ public static class ResultForwarder
             pending.Sent = true;
             payload = new
             {
-                match_id = matchId, mode = ranked ? "ranked_versus" : "versus",
+                match_id = pending.MatchId, mode = pending.Ranked ? "ranked_versus" : "versus",
                 host = home.Name, guest = away.Name, host_score = home.Score, guest_score = away.Score
             };
         }
@@ -68,6 +82,7 @@ public static class ResultForwarder
         var config = Program.ZamboniConfig;
         if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
         if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponent)) return;
+        if (IsUltimateTeam(game)) return;
         var ranked = game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
         var payload = new
         {
@@ -76,6 +91,11 @@ public static class ResultForwarder
         };
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/forfeit");
     }
+
+    // A Hockey Ultimate Team game (OSDK game mode 6).
+    public static bool IsUltimateTeam(ServerGame game) =>
+        game.ReplicatedGameData.mGameAttribs != null &&
+        game.ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "6";
 
     // The account behind a sign-in: the match server knows which accounts' games are
     // online through its game tunnel with a valid game ticket (/api/server/verify).

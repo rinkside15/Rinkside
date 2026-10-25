@@ -1,0 +1,253 @@
+"""Hockey Ultimate Team player cards from the roster every player has (the roster pack:
+<game>/_mods/db/nhlng.db, else the game's own), so HUT has the current players.
+
+A player card's id is the player's game_id in the roster (the game draws the card from
+the roster entry), so the card set must come from the same roster as the players' games:
+a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
+
+Per player with a headshot (the roster's hasportrait: a card of another shows a silhouette) on a team the game has jersey art for: position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
+country, and from the roster's ratings the five card ratings (skaters: skating,
+shooting, hands, checking, defence; goalies: glove, stick, five hole, rebounds,
+positioning) and an overall, weighted as the game's own NHL 12 card set rates its
+players (fitted on it: within about 3 points). The legends cards of that set (Gretzky,
+Howe, ...) stay when the roster has their player.
+
+Writes a pg_dump-style file (CREATE TABLE + COPY) the Blaze server loads into
+fcc_playercards (tools/blazeserver/UltimateTeamHost.cs):
+
+    python tools/hut_cards.py --game "<...>/NHL Legacy/game" --puckpeak <Puck Peak repo>
+"""
+import argparse
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+DEFAULT_OUT = ROOT / "zamboni" / "ZamboniUltimateTeam" / "Static" / "fcc12_playercards.sql"
+OLD_SET = ROOT / "zamboni" / "ZamboniUltimateTeam" / "Static" / "source" / "nhl12_playercards.sql"
+
+SKATER_GROUPS = (
+    ("Acceleration", "Agility", "Balance", "Speed", "Endurance"),
+    ("Slap Shot Accuracy", "Slap Shot Power", "Wrist Shot Accuracy", "Wrist Shot Power"),
+    ("Deking", "Hand-Eye", "Passing", "Puck Control"),
+    ("Body Checking", "Strength", "Aggressiveness", "Durability"),
+    ("Defensive Awareness", "Shot Blocking", "Stick Checking", "Faceoffs"),
+)
+GOALIE_GROUPS = (
+    ("Glove Side High", "Glove Side Low"),
+    ("Stick Side High", "Stick Side Low"),
+    ("Five Hole", "Angles", "Breakaway"),
+    ("Rebound Control", "Shot Recover", "Poke Check"),
+    ("Vision", "Poise", "Agility", "Speed"),
+)
+# overall = w . (five group means) + b, and card rating k = group mean k + offset k,
+# per forwards / defence / goalies (least squares on the NHL 12 card set).
+OVERALL = {
+    "F": ((0.073, 0.010, 0.342, 0.239, 0.254), 3.439),
+    "D": ((0.255, -0.167, 0.274, 0.098, 0.490), 1.932),
+    "G": ((0.484, -0.186, 0.349, -0.232, 0.570), -2.161),
+}
+OFFSETS = {
+    "F": (-2.19, -4.82, -4.30, -4.93, -2.65),
+    "D": (-2.75, -5.43, -4.77, -3.90, 1.09),
+    "G": (-4.03, -2.58, -0.22, -3.58, -4.39),
+}
+LEGACY = 40  # a Legacy card's id: this over the player's id (as the legends' variants)
+LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
+RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones at most 81
+COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
+           "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
+           "rating", "injury", "fieldpos", "formationid", "attribute4", "attribute2", "attribute3",
+           "injuryduration", "attribute7", "rare", "zrating", "zvictory", "zlegendary", "legacy")
+TEXT = {"firstname", "lastname", "commonname"}
+
+
+def read_dump(path):
+    """{carddbid: {column: value}} of a pg_dump of fcc_playercards."""
+    rows, cols, inside = {}, None, False
+    for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+        if line.startswith("COPY ") and "fcc" in line and "playercards" in line:
+            cols = line[line.index("(") + 1:line.index(")")].replace(" ", "").split(",")
+            inside = True
+            continue
+        if inside:
+            if line == "\\.":
+                break
+            vals = line.split("\t")
+            row = dict(zip(cols, vals))
+            rows[int(row["carddbid"])] = row
+    return rows
+
+
+def clamp(v, lo=40, hi=99):
+    return max(lo, min(hi, int(round(v))))
+
+
+def art_teams(game):
+    """Teams the game has jersey art for (a card of another team stops HUT's lists waiting for
+    its pictures)."""
+    art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
+    return {int(p.name.split("_")[2]) for a in art for p in (a / "jerseys").glob("jersey_*_*_*.big")}
+
+
+def ratings_of(db):
+    """{player id: the five card category means} from a roster's ratings."""
+    from legacy_roster.schema import LIST_SKATER, LIST_GOALIE
+    ratings = {}
+    for table, groups, fields in ((db.tables["yvSd"], SKATER_GROUPS, LIST_SKATER),
+                                  (db.tables["yuHm"], GOALIE_GROUPS, LIST_GOALIE)):
+        for i in range(table.cur_rec):
+            ratings[table.get(i, "game_id")] = [
+                sum(table.get(i, fields[n]) + 36 for n in names) / len(names) for names in groups]
+    return ratings
+
+
+def card(bio, i, means, team, card_id, prev, legacy):
+    """A player card. Its team is the roster's team id less one (a card's team counts from 0:
+    Anaheim 0, Winnipeg 1, Boston 2, ...)."""
+    pos = bio.get(i, "position")
+    if pos == 4:
+        card_pos, group = 5, "G"
+    elif pos == 3:
+        card_pos, group = (4 if bio.get(i, "handedness") else 3), "D"
+    else:
+        card_pos, group = pos, "F"
+    weights, bias = OVERALL[group]
+    overall = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
+    attrs = [clamp(m + o) for m, o in zip(means, OFFSETS[group])]
+    return {
+        "carddbid": card_id, "firstname": bio.get(i, "firstname"), "lastname": bio.get(i, "lastname"),
+        "commonname": None, "preferredposition": card_pos, "fieldpos": card_pos, "teamid": team - 1,
+        "nation": bio.get(i, "intlcountry"), "rating": overall,
+        "attribute1": attrs[0], "attribute2": attrs[1], "attribute3": attrs[2], "attribute4": attrs[3],
+        "attribute5": attrs[4], "attribute6": 0,
+        "attribute7": int(prev.get("attribute7", 1)), "attribute8": int(prev.get("attribute8", 80)),
+        "stat1": 0, "stat2": 0, "stat3": 0, "stat4": 0, "stat5": 0, "injury": 0, "injuryduration": 0,
+        "formationid": 1, "rare": int(overall >= RARE_FROM), "zrating": overall - 3,
+        "zvictory": 0, "zlegendary": 0, "legacy": legacy,
+    }
+
+
+def cards(db, old, teams):
+    """The current players' cards (the roster pack's ratings and teams)."""
+    bio, ratings = db.tables["cPbu"], ratings_of(db)
+    out, have = [], set()
+    for i in range(bio.cur_rec):
+        pid, team = bio.get(i, "game_id"), bio.get(i, "team")
+        if not pid or not team or team not in teams or pid in have or pid not in ratings or not bio.get(i, "hasportrait"):
+            continue
+        out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
+        have.add(pid)
+    return out
+
+
+def names_of(db):
+    bio = db.tables["cPbu"]
+    return {bio.get(i, "game_id"): (bio.get(i, "firstname"), bio.get(i, "lastname"), bio.get(i, "hasportrait"))
+            for i in range(bio.cur_rec)}
+
+
+def legacy_cards(orig, db, old, teams):
+    """The Legacy Pack's cards: NHL Legacy's own 2014 NHL players (its teams 1-30) with their
+    ratings and teams of the game's original roster, for those the current roster still has under the same id (a
+    card shows its player's name and headshot from the roster), and the legends."""
+    now = names_of(db)
+    bio, ratings = orig.tables["cPbu"], ratings_of(orig)
+    out, have = [], set()
+    for i in range(bio.cur_rec):
+        pid, team = bio.get(i, "game_id"), bio.get(i, "team")
+        if pid in LEGENDS and pid in ratings and now.get(pid, (None, None, 0))[1] == bio.get(i, "lastname"):
+            team = LEGENDS[pid]
+        elif not pid or not 1 <= team <= 30 or team not in teams or pid not in ratings or pid in have:
+            continue
+        if now.get(pid, (None, None, 0))[:2] != (bio.get(i, "firstname"), bio.get(i, "lastname")) or not now[pid][2]:
+            continue
+        if any(cid & 0xFFFFFF == pid for cid in old if cid >= 1 << 24):
+            continue  # an NHL 12 legend card of his comes below
+        out.append(card(bio, i, ratings[pid], team, LEGACY << 24 | pid, old.get(pid, {}), 1))
+        have.add(pid)
+    # The NHL 12 set's legend cards (ids above 2^24: a variant over the player's id) whose
+    # player the roster has.
+    for cid, row in old.items():
+        if cid >= 1 << 24 and now.get(cid & 0xFFFFFF, (None, None))[1] == row["lastname"]:
+            legend = {c: (None if row.get(c) in (None, "\\N") else (row[c] if c in TEXT else int(row[c])))
+                      for c in COLUMNS if c != "legacy"}
+            out.append({**legend, "legacy": 1})
+    return out
+
+
+def write_dump(rows, path):
+    def cell(v):
+        if v is None:
+            return "\\N"
+        return str(v).replace("\\", "\\\\").replace("\t", " ").replace("\n", " ")
+    lines = ["-- Hockey Ultimate Team player cards (tools/hut_cards.py)", "",
+             "CREATE TABLE public.fcc_playercards ("]
+    lines += [f"    {c} {'character varying' if c in TEXT else 'integer'}{',' if k < len(COLUMNS) - 1 else ''}"
+              for k, c in enumerate(COLUMNS)]
+    lines += [");", "", f"COPY public.fcc_playercards ({', '.join(COLUMNS)}) FROM stdin;"]
+    lines += ["\t".join(cell(r[c]) for c in COLUMNS) for r in rows]
+    lines += ["\\.", ""]
+    pathlib.Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def filter_dump(src, dst, keep):
+    """A copy of the pg_dump `src` with only the COPY rows keep(row dict) accepts."""
+    out, cols, inside, kept = [], None, False, 0
+    for line in pathlib.Path(src).read_text(encoding="utf-8").splitlines():
+        if line.startswith("COPY "):
+            cols = line[line.index("(") + 1:line.index(")")].replace(" ", "").split(",")
+            inside = True
+        elif inside and line == "\\.":
+            inside = False
+        elif inside:
+            if not keep(dict(zip(cols, line.split("\t")))):
+                continue
+            kept += 1
+        out.append(line)
+    pathlib.Path(dst).write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+    return kept
+
+
+def team_cards(game, static):
+    """Jersey and logo cards only for teams the game has the art for (a card without it
+    stops HUT's item lists waiting for the picture; a card's team counts from 0, the art's
+    as the roster's from 1)."""
+    art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
+    jerseys = art_teams(game)
+    logos = {p.stem[1:] for a in art for p in (a / "teamlogos").glob("t*.big")}
+    kits = filter_dump(static / "source" / "nhl12_kitcards.sql", static / "fcc12_kitcards.sql",
+                       lambda r: int(r["teamid"]) + 1 in jerseys)
+    badges = filter_dump(static / "source" / "nhl12_badges.sql", static / "fcc12_badges.sql",
+                         lambda r: str(int(r["teamid"]) + 1) in logos)
+    return kits, badges
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
+    ap.add_argument("--puckpeak", required=True, help="the Puck Peak roster updater repo (reads the database)")
+    ap.add_argument("--out", default=str(DEFAULT_OUT))
+    args = ap.parse_args()
+    sys.path.insert(0, args.puckpeak)
+    sys.path.insert(0, str(ROOT))
+    from legacy_roster import tdb
+    import roster_default
+    game = pathlib.Path(args.game)
+    roster = game / "_mods" / "db" / "nhlng.db"
+    if not roster.exists():
+        roster = game / "_compiled" / "db" / "nhlng.db"
+    db = roster_default.parse_db(tdb, roster.read_bytes())
+    old, teams = read_dump(OLD_SET), art_teams(game)
+    orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
+    rows = cards(db, old, teams)
+    legacy = legacy_cards(orig, db, old, teams)
+    rows += legacy
+    write_dump(rows, args.out)
+    gold = sum(r["rare"] for r in rows)
+    print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
+    kits, badges = team_cards(game, pathlib.Path(args.out).parent)
+    print(f"{kits} jersey cards, {badges} logo cards (teams with art)")
+
+
+if __name__ == "__main__":
+    main()

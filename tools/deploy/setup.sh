@@ -11,7 +11,8 @@
 #
 # Installs into /opt/nhl:
 #   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
-#            own online mode; TCP 42124 (redirector) and 16767
+#            own online mode; TCP 42124 (redirector) and 16767, and the Online
+#            Team Play game servers it starts on UDP 17600-17700
 #   match/   the match server (tools/matchserver): launcher accounts, stats,
 #            roster packs on TCP 8470, the game tunnel on UDP 47801
 # as the systemd services nhl-blaze and nhl-match (restart on failure, start at
@@ -46,7 +47,7 @@ if [ ! -f /opt/nhl/blaze/zamboni-config.yml ]; then
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
-StartLocalGameServerProvider: false
+StartLocalGameServerProvider: true
 MatchServerUrl: http://127.0.0.1:8470
 MatchServerKey: $key
 NewsTitle: RinkSide
@@ -54,8 +55,43 @@ RequireVerifiedPlayers: true
 NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
 EOF
 fi
+# Online Team Play runs on dedicated game servers this machine starts per game
+# (tools/zamboni); older configs had them off.
+sed -i 's/^StartLocalGameServerProvider: false$/StartLocalGameServerProvider: true/' /opt/nhl/blaze/zamboni-config.yml
+if [ ! -f /opt/nhl/blaze/game-server-provider-config.yml ]; then
+  cat > /opt/nhl/blaze/game-server-provider-config.yml <<EOF
+MatchmakingServers:
+- 127.0.0.1
+PublicIp: auto
+ZProtocolPort: 3737
+PortRangeStart: 17600
+PortRangeEnd: 17700
+EOF
+fi
+# Players reach the Online Team Play game servers at this machine's public address
+# ("auto": the provider looks it up); older configs said 127.0.0.1.
+sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' /opt/nhl/blaze/game-server-provider-config.yml
+
+# Small VMs (1 GB, the free tiers) need swap for PostgreSQL and the game servers.
+if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile &&
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# Hockey Ultimate Team keeps its clubs in PostgreSQL (database rinkside, user nhl).
+command -v psql >/dev/null || { apt-get update -qq && apt-get install -y postgresql; }
+systemctl enable --now postgresql >/dev/null 2>&1 || true
+[ -f /opt/nhl/db.key ] || python3 -c "import secrets; print(secrets.token_hex(16))" > /opt/nhl/db.key
+dbkey="$(cat /opt/nhl/db.key)"
+sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname='nhl'" | grep -q 1 ||
+  sudo -u postgres psql -qc "CREATE ROLE nhl LOGIN PASSWORD '$dbkey'"
+sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='rinkside'" | grep -q 1 ||
+  sudo -u postgres psql -qc "CREATE DATABASE rinkside OWNER nhl"
+grep -q '^DatabaseConnectionString:' /opt/nhl/blaze/zamboni-config.yml ||
+  echo "DatabaseConnectionString: Host=127.0.0.1;Port=5432;Username=nhl;Password=$dbkey;Database=rinkside" >> /opt/nhl/blaze/zamboni-config.yml
+
 chown -R nhl:nhl /opt/nhl
-chmod 600 /opt/nhl/server.key
+chmod 600 /opt/nhl/server.key /opt/nhl/db.key
 
 cat > /etc/systemd/system/nhl-blaze.service <<EOF
 [Unit]
@@ -101,6 +137,7 @@ open_port tcp 8470
 open_port tcp 42124
 open_port tcp 16767
 open_port udp 47801
+open_port udp 17600:17700
 if [ -n "$domain" ]; then
   open_port tcp 80
   open_port tcp 443
@@ -114,8 +151,9 @@ if [ -n "$domain" ]; then
   chmod 755 /opt/nhl/updates
   cat > /etc/caddy/Caddyfile <<EOF
 $domain {
-	# Short link for new players: the current install zip.
-	redir /download /updates/download/RinkSide.zip 302
+	# Short links for new players: the setup program, and the install zip.
+	redir /download /updates/download/RinkSide-Setup.exe 302
+	redir /download.zip /updates/download/RinkSide.zip 302
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
@@ -149,3 +187,5 @@ else
   echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 fi
 echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"
+echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 8470 (or 80/443),"
+echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."

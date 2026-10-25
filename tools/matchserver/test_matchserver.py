@@ -155,6 +155,10 @@ class MatchServerTest(unittest.TestCase):
                          "confirmed")
         board = self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"]
         self.assertEqual([(p["username"], p["rating"]) for p in board], [("HostA", 1016), ("GuestB", 984)])
+        # Every account, also those without games (the game's Community leaderboard).
+        everyone = self.call("GET", "/api/players")[1]["players"]
+        self.assertEqual([(p["username"], p["rating"], p["wins"]) for p in everyone],
+                         [("HostA", 1016, 1), ("GuestC", 1000, 0), ("GuestB", 984, 0)])
 
         # Unranked: counts wins/goals but not rating.
         mid2 = self.play_match("versus", ha, gc)

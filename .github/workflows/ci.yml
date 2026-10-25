@@ -42,19 +42,9 @@ jobs:
           path: ZamboniCommonComponents
       - uses: actions/checkout@v4
         with:
-          repository: ZamboniDevelopment/ZamboniGameServerProvider
-          ref: c16e00a24bebd0b3f249b7c153d218e742d90727
-          path: ZamboniGameServerProvider
-      - uses: actions/checkout@v4
-        with:
           repository: ZamboniDevelopment/ZProtocol
           ref: 5fd7beefbfc9561e70bb22a1f06bc2ea1fb4d640
           path: ZProtocol
-      - uses: actions/checkout@v4
-        with:
-          repository: ZamboniDevelopment/ZamboniDedicated
-          ref: 34ae1a7061057e1b75c3a2328c2771b8dfb9b0ee
-          path: ZamboniDedicated
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"

@@ -171,16 +171,17 @@ class LooseTreeEntry final : public fs::Entry {
       }
       std::filesystem::path host = de.path();
       if (!dir) {
-        std::error_code mec;
-        auto mod = static_cast<LooseTreeDevice*>(device_)->mods_root() /
-                   std::filesystem::path(child_rel).make_preferred();
-        if (std::filesystem::is_regular_file(mod, mec)) {
+        for (const auto& root : static_cast<LooseTreeDevice*>(device_)->overlay_roots()) {
+          std::error_code mec;
+          auto mod = root / std::filesystem::path(child_rel).make_preferred();
+          if (mod == host) break;  // this entry is already an overlay's
+          if (!std::filesystem::is_regular_file(mod, mec)) continue;
           const auto msz = std::filesystem::file_size(mod, mec);
-          if (!mec && mod != host) {
-            ++g_mods_replaced;
-            host = mod;
-            sz = static_cast<size_t>(msz);
-          }
+          if (mec) continue;
+          ++g_mods_replaced;
+          host = mod;
+          sz = static_cast<size_t>(msz);
+          break;
         }
       }
       names.insert(Lower(leaf));
@@ -189,10 +190,14 @@ class LooseTreeEntry final : public fs::Entry {
       if (dir) child->Populate();
       children_.push_back(std::move(child));
     }
-    // Files and folders only _mods has (a new player's photo): added to the tree.
-    const auto mods_dir = static_cast<LooseTreeDevice*>(device_)->mods_root() /
-                          std::filesystem::path(path()).make_preferred();
-    if (mods_dir == host_) return;
+    // Files and folders only an overlay has (a new player's photo): added to the tree.
+    for (const auto& root : static_cast<LooseTreeDevice*>(device_)->overlay_roots()) {
+      const auto mods_dir = root / std::filesystem::path(path()).make_preferred();
+      if (mods_dir != host_) AddOverlayOnly(mods_dir, names);
+    }
+  }
+
+  void AddOverlayOnly(const std::filesystem::path& mods_dir, std::unordered_set<std::string>& names) {
     std::error_code mec;
     for (const auto& de : std::filesystem::directory_iterator(mods_dir, mec)) {
       if (mec) break;
@@ -207,6 +212,7 @@ class LooseTreeEntry final : public fs::Entry {
         sz = static_cast<size_t>(fsz);
         ++g_mods_added;
       }
+      names.insert(Lower(leaf));
       const std::string child_rel = path().empty() ? leaf : path() + "\\" + leaf;
       auto child = std::make_unique<LooseTreeEntry>(device_, this, child_rel, de.path(), dir, sz);
       if (dir) child->Populate();
@@ -356,6 +362,19 @@ LooseTreeDevice::LooseTreeDevice(std::string_view mount_path,
       override_root_(override_root) {}
 
 LooseTreeDevice::~LooseTreeDevice() = default;
+
+namespace {
+std::filesystem::path g_generated_root;
+}  // namespace
+
+void LooseTreeDevice::SetGeneratedRoot(std::filesystem::path root) { g_generated_root = std::move(root); }
+
+std::vector<std::filesystem::path> LooseTreeDevice::overlay_roots() const {
+  std::vector<std::filesystem::path> roots;
+  if (!g_generated_root.empty()) roots.push_back(g_generated_root);
+  roots.push_back(mods_root());
+  return roots;
+}
 
 bool LooseTreeDevice::Initialize() {
   std::error_code ec;
