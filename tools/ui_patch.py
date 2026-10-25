@@ -20,6 +20,12 @@ EA SPORTS Hockey League's (buildEASHLMenu()) and EA SPORTS Arena's
 same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
 (TXT_LOCAL_MEDIA).
 
+Main menu: Leaderboards instead of Community (and so no Player Hub): the root item
+{name: TXT_COMMUNITY, subMenu: arrCommunity} is rewritten in place as Community's
+Leaderboards item {name: "Leaderboards", screenID: "$online$"}. Hockey Ultimate
+Team: no Team of the Week (futmenuitems' item becomes no-ops). Leaderboards: A and R3
+on a row do nothing (no player popup, no Player Hub).
+
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
 native, see src/online/online.cpp; this is the search criteria's list). onlinehelpers' script
 fills ePeriodLength.OPTION_LABELS (text keys) and .OPTIONS (minutes) with two
@@ -57,6 +63,28 @@ DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a200a302d1a20ea20fb502435aae2ca302444ea3018c5d",
     "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
 ))
+# The main menu's Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) becomes
+# Leaderboards ({name: "Leaderboards", screenID: "$online$"}, Community's own item,
+# which the online menu handler opens by its name): no Player Hub in the menus.
+COMMUNITY_ITEM = bytes.fromhex("a200a301c1a201ae2ca302ce4eb50243")
+LEADERBOARDS_ITEM = bytes.fromhex("a200a302d0a20ea20fb50243")
+
+LEADERBOARD = "fe/ion/online/screens/stats/leaderboardscreen.big"
+# The leaderboard's input handler: `input == INPUTCODE.SELECT` (a row's player popup,
+# with View Player HUB) and `input == INPUTCODE.R3` (the Player Hub) compare with a member
+# INPUTCODE does not have (INPUTCODE.INPUTCODE, INPUTCODE.GetSelectedRow): never true, so
+# the rows only show the players.
+LEADERBOARD_INPUTS = (
+    (bytes.fromhex("b902a301454ea301494e669d"), bytes.fromhex("b902a301454ea301454e669d")),
+    (bytes.fromhex("b902a301454eafaa669d"), bytes.fromhex("b902a301454eaf9f669d")),
+    # IsAPUActionEnabled(id), which the player popup asks of every action of a row:
+    # `return false` first (push false, return), so a row offers none.
+    (bytes.fromhex("b903a3016049129d"), bytes.fromhex("743e") + bytes.fromhex("a3016049129d")),
+)
+
+FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
+# Hockey Ultimate Team's Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}).
+TEAM_OF_THE_WEEK_ITEM = bytes.fromhex("f1a201a2f5a20675b502435ab0")
 
 
 def no_op(length):
@@ -347,8 +375,31 @@ def patch_main_menu(raw):
     script, count = drop_menu_items(entry_data(raw, "0"))
     if count != len(DROPPED_MENU_ITEMS):
         raise ValueError("the menu items to drop were not found (unexpected game version?)")
+    if script.count(COMMUNITY_ITEM) != 1:
+        raise ValueError("the Community menu item was not found (unexpected game version?)")
+    script = script.replace(COMMUNITY_ITEM,
+                            no_op(len(COMMUNITY_ITEM) - len(LEADERBOARDS_ITEM)) + LEADERBOARDS_ITEM)
     out, how = replace_entry(raw, "0", script)
-    return out, count, how
+    return out, count + 1, how
+
+
+def patch_leaderboard(raw):
+    script = entry_data(raw, "0")
+    for old, new in LEADERBOARD_INPUTS:
+        if script.count(old) != 1:
+            raise ValueError("the leaderboard's input handler was not found (unexpected game version?)")
+        script = script.replace(old, new)
+    out, how = replace_entry(raw, "0", script)
+    return out, len(LEADERBOARD_INPUTS), how
+
+
+def patch_fut_menu(raw):
+    script = entry_data(raw, "0")
+    if script.count(TEAM_OF_THE_WEEK_ITEM) != 1:
+        raise ValueError("the Team of the Week menu item was not found (unexpected game version?)")
+    script = script.replace(TEAM_OF_THE_WEEK_ITEM, no_op(len(TEAM_OF_THE_WEEK_ITEM)))
+    out, how = replace_entry(raw, "0", script)
+    return out, 1, how
 
 
 def replace_entry(raw, name, patched):
@@ -397,7 +448,9 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena; Community without Lobby and My Highlights"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena; Leaderboards in Community's place"),
+    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week"),
+    (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
 )
 
 
