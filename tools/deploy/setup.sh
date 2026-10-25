@@ -11,7 +11,8 @@
 #
 # Installs into /opt/nhl:
 #   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
-#            own online mode; TCP 42124 (redirector) and 16767
+#            own online mode; TCP 42124 (redirector) and 16767, and the Online
+#            Team Play game servers it starts on UDP 17600-17700
 #   match/   the match server (tools/matchserver): launcher accounts, stats,
 #            roster packs on TCP 8470, the game tunnel on UDP 47801
 # as the systemd services nhl-blaze and nhl-match (restart on failure, start at
@@ -46,12 +47,25 @@ if [ ! -f /opt/nhl/blaze/zamboni-config.yml ]; then
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
-StartLocalGameServerProvider: false
+StartLocalGameServerProvider: true
 MatchServerUrl: http://127.0.0.1:8470
 MatchServerKey: $key
 NewsTitle: RinkSide
 RequireVerifiedPlayers: true
 NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
+EOF
+fi
+# Online Team Play runs on dedicated game servers this machine starts per game
+# (tools/zamboni); older configs had them off.
+sed -i 's/^StartLocalGameServerProvider: false$/StartLocalGameServerProvider: true/' /opt/nhl/blaze/zamboni-config.yml
+if [ ! -f /opt/nhl/blaze/game-server-provider-config.yml ]; then
+  cat > /opt/nhl/blaze/game-server-provider-config.yml <<EOF
+MatchmakingServers:
+- 127.0.0.1
+PublicIp: 127.0.0.1
+ZProtocolPort: 3737
+PortRangeStart: 17600
+PortRangeEnd: 17700
 EOF
 fi
 chown -R nhl:nhl /opt/nhl
@@ -101,6 +115,7 @@ open_port tcp 8470
 open_port tcp 42124
 open_port tcp 16767
 open_port udp 47801
+open_port udp 17600:17700
 if [ -n "$domain" ]; then
   open_port tcp 80
   open_port tcp 443
@@ -149,3 +164,5 @@ else
   echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 fi
 echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"
+echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 8470 (or 80/443),"
+echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."
