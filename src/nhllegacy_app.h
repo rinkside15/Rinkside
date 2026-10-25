@@ -513,15 +513,17 @@ class NhllegacyApp : public rex::ReXApp {
 #endif
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
-    // The modern teams' logo wrappers go into _mods, which the loose tree merges
-    // into its folders. In the scratch cache they hid every other logo: the guest
-    // opens art relative to its folder, and a scratch folder wins as a whole.
-    {
-      const std::filesystem::path stale = cache_dir / "fe" / "ion" / "artassets";
-      std::filesystem::remove_all(stale, ec);
-    }
+    // Files made at startup never go in the scratch cache: the guest opens files
+    // relative to their folder and a scratch folder wins as a whole, so one file
+    // there hid everything else in its folder (new team logos, menu patches in
+    // _mods). The loose tree serves them file by file instead. Older builds' are
+    // removed from the scratch cache (the game writes nothing under fe there).
+    std::filesystem::remove_all(cache_dir / "fe", ec);
+    const std::filesystem::path generated = cache_root() / "generated";
+    std::filesystem::remove_all(generated, ec);
+    nhllegacy::LooseTreeDevice::SetGeneratedRoot(generated);
     nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
-    nhl::branding::PrepareAssets(loose_root, cache_dir);
+    nhl::branding::PrepareAssets(loose_root, generated);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
     const bool overlaid = std::filesystem::is_directory(loose_root, ec);

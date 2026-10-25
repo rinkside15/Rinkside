@@ -1669,6 +1669,36 @@ extern "C" REX_FUNC(sub_831E74F8) {
   if (!*server) ctx.r3.u64 = 1;
 }
 
+// --- Online period lengths ----------------------------------------------------------
+// The online game settings (sub_831ED210) register setting 1, the period
+// length, through sub_831ECC80(settings, id, count, minutes[], label keys[], ...)
+// with 5/10/15/20 minutes. 3 minutes is added in front, labelled by the text
+// key "3MIN" that tools/roster_default.py adds to the text databases.
+REX_EXTERN(__imp__sub_831ECC80);
+extern "C" REX_FUNC(sub_831ECC80) {
+  constexpr uint32_t kPeriodLength = 1, kShort = 3;
+  const uint32_t id = ctx.r4.u32, count = ctx.r5.u32, minutes = ctx.r6.u32, labels = ctx.r7.u32;
+  if (id == kPeriodLength && count == 4 && minutes && labels && LoadBE32(base + minutes) == 5) {
+    // The list outlives the call: one copy, made once.
+    static const uint32_t list = [&] {
+      const uint32_t p = GuestAlloc(5 * 4 + 5 * 4 + 8);
+      if (!p) return 0u;
+      StoreBE32(base + p, kShort);
+      std::memcpy(base + p + 4, base + minutes, 4 * 4);
+      StoreBE32(base + p + 20, p + 40);
+      std::memcpy(base + p + 24, base + labels, 4 * 4);
+      std::memcpy(base + p + 40, "3MIN", 5);
+      return p;
+    }();
+    if (list) {
+      ctx.r5.u64 = 5;
+      ctx.r6.u64 = list;
+      ctx.r7.u64 = list + 20;
+    }
+  }
+  __imp__sub_831ECC80(ctx, base);
+}
+
 // --- Tuner set check -----------------------------------------------------------
 // Before a match the game checks its gameplay tuner set against the server's
 // (OSDK custom data) and, when it is not current, demands a download. The

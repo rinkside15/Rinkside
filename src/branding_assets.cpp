@@ -47,6 +47,13 @@ Bytes Read(const std::filesystem::path &path) {
     throw std::runtime_error("logo template read failed");
   return bytes;
 }
+// A game file as the loose tree serves it: <game>/_mods/<rel> when the menu or
+// roster tools replaced it (the team logo archives), else _compiled/<rel>.
+Bytes Source(const std::filesystem::path &root, const std::filesystem::path &rel) {
+  const auto mod = root.parent_path() / "_mods" / rel;
+  std::error_code ec;
+  return Read(std::filesystem::is_regular_file(mod, ec) ? mod : root / rel);
+}
 Bytes Unpack(std::span<const uint8_t> input) {
   if (input.size() < 5 || input[0] != 0x10 || input[1] != 0xFB)
     return Bytes(input.begin(), input.end());
@@ -1349,7 +1356,7 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
     while (end < std::size(kSlots) && kSlots[end].archive == name)
       ++end;
     try {
-      auto original = Read(root / name);
+      auto original = Source(root, name);
       if (name.ends_with(".rx2")) {
         for (size_t i = first; i < end; ++i)
           Redraw(original, Rx2Raster(original, unsigned(std::stoul(kSlots[i].entry))),
@@ -1399,9 +1406,9 @@ void PrepareAssets(const std::filesystem::path &root,
     const std::filesystem::path secondary =
         "fe/ion/artassets/pressstart/pressstartlogo.big";
     Write(cache / title,
-          Replace(Read(root / title), Resource(10201), "4", 512));
+          Replace(Source(root, title), Resource(10201), "4", 512));
     Write(cache / secondary,
-          Replace(Read(root / secondary), Resource(10202), "2", 256));
+          Replace(Source(root, secondary), Resource(10202), "2", 256));
     REXLOG_INFO("[branding] Rinkside title overlays ready");
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] title overlay unavailable: {}", e.what());
@@ -1409,7 +1416,7 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path helpers =
         "fe/ion/game/pods/helpers/generalhelpers.big";
-    Write(cache / helpers, WithoutIntroMovie(Read(root / helpers)));
+    Write(cache / helpers, WithoutIntroMovie(Source(root, helpers)));
     REXLOG_INFO("[branding] EA intro movie removed from the bootflow");
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] EA intro movie kept: {}", e.what());
@@ -1423,7 +1430,7 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path notification =
         "fe/ion/game/components/nhl_proshopnotification.big";
-    Write(cache / notification, WithWelcomeMessage(Read(root / notification)));
+    Write(cache / notification, WithWelcomeMessage(Source(root, notification)));
     REXLOG_INFO("[branding] menu welcome message ready");
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
@@ -1431,7 +1438,10 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path team_select =
         "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
-    Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
+    // Off unless NHL_RANKED_NAMES=1: with it the versus team-select screen (Play a
+    // Friend's lobby too) crashes the game's script interpreter (sub_8248B590).
+    if (!std::getenv("NHL_RANKED_NAMES")) throw std::runtime_error("off (NHL_RANKED_NAMES=1 turns it on)");
+    Write(cache / team_select, WithRankedPlayerNames(Source(root, team_select)));
     REXLOG_INFO("[branding] ranked team-select display binding ready");
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());

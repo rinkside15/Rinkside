@@ -12,6 +12,16 @@ and the party tile is the last of the four (quick match, custom, friend, party),
 so 3 everywhere drops it, as the PS3 game does. In Apt bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
+Online period lengths: 3 minutes besides 5/10/15/20. onlinehelpers' script
+fills ePeriodLength.OPTION_LABELS (text keys) and .OPTIONS (minutes) with two
+initArray blocks; they are rewritten in place (the same length, the spare bytes
+"push 0, pop") with a 3MIN label (a new string in the archive's constant file,
+the text added by tools/roster_default.py) and 3.
+
+Apt bytecode: push reg b9 nn, push constant a3 hi lo (constant file item = the
+index + 6 in onlinehelpers), push byte b5 nn, getMember 4e, setMember 4f,
+initArray 42, pop 17.
+
 The archive entry is RefPack-compressed. When the bytes to change are all
 literals in the compressed stream they are changed in place (the archive stays
 the same size and nearly every byte the same, which keeps the pack small);
@@ -27,6 +37,75 @@ MATCHMAKING = "fe/ion/online/screens/matchmaking/matchmakingscreen.big"
 # push "PS3" (constant 0x66), Equals2, Not, If: then push 3 / push 4 for the tile count.
 PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
+
+ONLINE_HELPERS = "fe/ion/game/pods/helpers/onlinehelpers.big"
+HELPERS_CONST_SHIFT = 6  # constant index in the script + 6 = item in the constant file
+
+
+def push_reg(n):
+    return bytes((0xB9, n))
+
+
+def push_const(i):
+    return bytes((0xA3, i >> 8, i & 0xFF))
+
+
+def push_byte(v):
+    return bytes((0xB5, v))
+
+
+GET_MEMBER, SET_MEMBER, INIT_ARRAY, POP = bytes((0x4E,)), bytes((0x4F,)), bytes((0x42,)), bytes((0x17,))
+# onlinehelpers' constants: ePeriodLength, OPTION_LABELS, OPTIONS, the labels 20MIN..5MIN
+# and the members TWENTY..FIVE.
+E_PERIOD, LABELS, OPTIONS = 0x151, 0x14C, 0x14D
+PERIOD_LABELS = (0x157, 0x158, 0x159, 0x15A)
+PERIOD_NAMES = (0x155, 0x154, 0x153, 0x152)
+PERIOD_MINUTES = (20, 15, 10, 5)
+E_PERIOD_MEMBER = push_reg(2) + push_const(E_PERIOD) + GET_MEMBER
+
+
+def period_block(labels, options):
+    """ePeriodLength.OPTION_LABELS = [labels], ePeriodLength.OPTIONS = [options] (each pushed
+    code; arrays are pushed last element first)."""
+    out = E_PERIOD_MEMBER + push_const(LABELS) + b"".join(push_const(i) for i in labels)
+    out += push_byte(len(labels)) + INIT_ARRAY + SET_MEMBER
+    out += E_PERIOD_MEMBER + push_const(OPTIONS) + b"".join(options)
+    return out + push_byte(len(options)) + INIT_ARRAY + SET_MEMBER
+
+
+def add_string(const, text):
+    """The constant file with one more string (each later string moves 8 bytes for its item);
+    (file, the new item's index)."""
+    head, count, items = struct.unpack_from(">III", const, 0x14)
+    table = [struct.unpack_from(">II", const, items + 8 * i) for i in range(count)]
+    strings = items + 8 * count
+    if any(t == 1 and v < strings for t, v in table):
+        raise ValueError("constant file strings are not after the items")
+    body = const[strings:]
+    end = strings + 8 + len(body)
+    end += -end % 8
+    out = bytearray(const[:0x14]) + struct.pack(">III", head, count + 1, items) + const[0x20:items]
+    for t, v in table:
+        out += struct.pack(">II", t, v + 8 if t == 1 else v)
+    out += struct.pack(">II", 1, end) + body
+    out += bytes(end - len(out)) + text.encode() + b"\0"
+    return bytes(out), count
+
+
+def three_minute_periods(script, const):
+    """(script, constant file) with a 3 minute period option, or None when already there."""
+    old = period_block(PERIOD_LABELS, [E_PERIOD_MEMBER + push_const(n) + GET_MEMBER for n in PERIOD_NAMES])
+    at = script.find(old)
+    if at < 0:
+        return None
+    const, item = add_string(const, "3MIN")
+    new = period_block(PERIOD_LABELS + (item - HELPERS_CONST_SHIFT,),
+                       [push_byte(m) for m in PERIOD_MINUTES + (3,)])
+    spare = len(old) - len(new)
+    if spare < 0 or spare % 3:
+        raise ValueError("the period options do not fit")
+    new += (push_byte(0) + POP) * (spare // 3)
+    return script[:at] + new + script[at + len(old):], const
 
 
 def refpack_ops(d):
@@ -202,13 +281,39 @@ def drop_party_tile(script):
     return bytes(out), 1
 
 
+def entry_data(raw, name):
+    """An archive entry's data, decompressed."""
+    _, off, size = next(e for e in big_entries(raw) if e[0] == name)
+    return refpack_decode(raw[off:off + size])[0]
+
+
 def patch_matchmaking(raw):
-    name, off, size = next(e for e in big_entries(raw) if e[0] == "0")
-    stream = raw[off:off + size]
-    script, source = refpack_decode(stream)
-    patched, count = drop_party_tile(script)
+    patched, count = drop_party_tile(entry_data(raw, "0"))
     if not count:
         raise ValueError("the carousel's tile count was not found (unexpected game version?)")
+    out, how = replace_entry(raw, "0", patched)
+    return out, count, how
+
+
+def patch_online_helpers(raw):
+    result = three_minute_periods(entry_data(raw, "0"), entry_data(raw, "1"))
+    if result is None:
+        raise ValueError("the period options were not found (unexpected game version?)")
+    script, const = result
+    raw, how = replace_entry(raw, "0", script)
+    raw, how_const = replace_entry(raw, "1", const)
+    return raw, 1, f"{how}, constants {how_const}"
+
+
+def replace_entry(raw, name, patched):
+    """(archive with entry `name` decompressing to `patched`, how it was stored). Changed bytes
+    that are literals in the compressed stream are changed in place; a stream of the same
+    length otherwise gets the copies that produce changed bytes as literals."""
+    name, off, size = next(e for e in big_entries(raw) if e[0] == name)
+    stream = raw[off:off + size]
+    script, source = refpack_decode(stream)
+    if len(script) != len(patched):
+        return big_replace(raw, name, refpack_encode(patched)), "recompressed"
     changed = [i for i in range(len(script)) if script[i] != patched[i]]
     if all(source[i] >= 0 for i in changed):
         stream2 = bytearray(stream)
@@ -217,7 +322,7 @@ def patch_matchmaking(raw):
         if refpack_decode(bytes(stream2))[0] == patched:
             out = bytearray(raw)
             out[off:off + size] = stream2
-            return bytes(out), count, "in place"
+            return bytes(out), "in place"
     # Keep the stream, but write the copies that produce changed bytes (or copy
     # from them) as literals instead, until it decodes to the patched script.
     ops = refpack_ops(stream)
@@ -231,7 +336,7 @@ def patch_matchmaking(raw):
         blob = refpack_build(rebuilt, len(patched))
         got = refpack_decode(blob)[0]
         if got == patched:
-            return big_replace(raw, name, blob), count, f"{len(literal)} copies rewritten"
+            return big_replace(raw, name, blob), f"{len(literal)} copies rewritten"
         bad = next(i for i in range(len(patched)) if got[i] != patched[i])
         at = 0
         for k, op in enumerate(ops):
@@ -240,7 +345,13 @@ def patch_matchmaking(raw):
                 literal.add(k)
                 break
             at += n
-    return big_replace(raw, name, refpack_encode(patched)), count, "recompressed"
+    return big_replace(raw, name, refpack_encode(patched)), "recompressed"
+
+
+PATCHES = (
+    (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
+    (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
+)
 
 
 def main():
@@ -248,12 +359,12 @@ def main():
     ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
     args = ap.parse_args()
     game = pathlib.Path(args.game)
-    raw = (game / "_compiled" / MATCHMAKING).read_bytes()
-    out, count, how = patch_matchmaking(raw)
-    target = game / "_mods" / MATCHMAKING
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(out)
-    print(f"{MATCHMAKING}: Online Versus without the Xbox Live Party tile ({how}) -> {target}")
+    for path, patch, what in PATCHES:
+        out, _, how = patch((game / "_compiled" / path).read_bytes())
+        target = game / "_mods" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(out)
+        print(f"{path}: {what} ({how}) -> {target}")
 
 
 if __name__ == "__main__":

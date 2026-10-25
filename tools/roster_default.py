@@ -158,9 +158,20 @@ def overtime_texts(text):
     return changed
 
 
+def menu_texts(text):
+    """Texts the menu patches (tools/ui_patch.py) add: the 3 minute online period, "3MIN",
+    written as the language writes "5MIN". The number of texts added."""
+    five = text.get("5MIN")
+    if not five or "5" not in five or text.get("3MIN"):
+        return 0
+    text.set("3MIN", five.replace("5", "3"))
+    return 1
+
+
 def write_names(game, names):
-    """The text databases with the roster's team names and the overtime texts, into _mods (as
-    Puck Peak's install_names, but written in place: build_in_place)."""
+    """The text databases with the roster's team names, the overtime texts and the menu
+    patches' texts, into _mods (as Puck Peak's install_names, but written in place:
+    build_in_place)."""
     from legacy_roster.art import loc
     written = 0
     for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
@@ -168,7 +179,7 @@ def write_names(game, names):
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
-        if not overtime_texts(text) and not named:
+        if not overtime_texts(text) + menu_texts(text) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
@@ -248,10 +259,10 @@ def main():
         looks_x360.write(game, roster, builder)
     # The menu patches travel in the same pack.
     import ui_patch
-    raw = (game / "_compiled" / ui_patch.MATCHMAKING).read_bytes()
-    patched, _, _ = ui_patch.patch_matchmaking(raw)
-    (game / "_mods" / ui_patch.MATCHMAKING).parent.mkdir(parents=True, exist_ok=True)
-    (game / "_mods" / ui_patch.MATCHMAKING).write_bytes(patched)
+    for path, patch, _ in ui_patch.PATCHES:
+        patched, _, _ = patch((game / "_compiled" / path).read_bytes())
+        (game / "_mods" / path).parent.mkdir(parents=True, exist_ok=True)
+        (game / "_mods" / path).write_bytes(patched)
 
 
 if __name__ == "__main__":
