@@ -28,6 +28,8 @@ public class ServerGame
     // When the game last entered IN_GAME (null outside play): a player leaving
     // during play is reported as a forfeit (ResultForwarder.Forfeit).
     public DateTime? InGameSince { get; set; }
+    // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
+    public bool Matchmade { get; private set; }
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -84,6 +86,13 @@ public class ServerGame
     }
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, StartMatchmakingRequest request, ZamboniTopology zamboniTopology)
+    {
+        var game = await CreateMatchmadeAsync(creator, request, zamboniTopology);
+        game.Matchmade = true;
+        return game;
+    }
+
+    private static async Task<ServerGame> CreateMatchmadeAsync(ServerPlayer creator, StartMatchmakingRequest request, ZamboniTopology zamboniTopology)
     {
         return await CreateAsync(creator, new CreateGameRequest
         {

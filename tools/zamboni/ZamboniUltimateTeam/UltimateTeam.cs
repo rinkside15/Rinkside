@@ -1,5 +1,6 @@
 using NLog;
 using ZamboniUltimateTeam.Config;
+using ZamboniUltimateTeam.Structs;
 
 namespace ZamboniUltimateTeam;
 
@@ -18,6 +19,10 @@ public static class UltimateTeam
     // overtime, lost) besides the game's own award.
     public static int StartingCredits { get; set; } = 1000;
     public static (int Won, int Draw, int Lost) GameCredits { get; set; }
+    // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
+    // game (its Blaze game id) is a season game, and a season game's result.
+    public static Func<long, long, bool>? IsSeasonGame { get; set; }
+    public static Func<long, MatchResult, Task>? SeasonGameFinished { get; set; }
     private static string _packConfigPath;
     private static string _tournamentConfigPath;
     private static string _hutConfigConfigPath;

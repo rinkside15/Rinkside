@@ -192,6 +192,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         };
     }
 
+    // No live tournaments run: none to come (the hub waits on this list).
+    public override Task<TrnmntsUpcomingResponse> TrnmntsUpcomingAsync(TrnmntsUpcomingRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new TrnmntsUpcomingResponse { mTournaments = new List<UpcomingTournament>() });
+    }
+
     public override async Task<StoreGetPackTypesResponse> StoreGetPackTypesAsync(StoreGetPackTypesRequest request, BlazeRpcContext context)
     {
         return new StoreGetPackTypesResponse
@@ -1028,6 +1034,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     }
 
     private ConcurrentDictionary<long, bool> _onlineGames = new();
+    private ConcurrentDictionary<long, bool> _seasonGames = new();
 
     public override async Task<MatchRegisterStartResponse> MatchRegisterStartAsync(MatchRegisterStartRequest request, BlazeRpcContext context)
     {
@@ -1040,6 +1047,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         {
             _onlineGames[userId] = false;
         }
+        _seasonGames[userId] = request.mOnlineGame == 1 &&
+                               (UltimateTeam.IsSeasonGame?.Invoke(userId, request.mGameId) ?? false);
 
         return new MatchRegisterStartResponse();
     }
@@ -1105,6 +1114,9 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         var created = false;
         if (request.mState == PlayGameState.CARDHOUSE_PGSTATE_ENDING)
         {
+            if (_seasonGames.TryRemove(userId, out var season) && season && UltimateTeam.SeasonGameFinished != null)
+                await UltimateTeam.SeasonGameFinished(userId, request.mMatchResult);
+
             if (_userIdStartedTimeStampMap.TryRemove(userId, out var startedTimeStamp))
             {
                 // A game of 4 minutes at least (short periods count; quitting at once does not).

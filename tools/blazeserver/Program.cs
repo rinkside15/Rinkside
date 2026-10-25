@@ -155,6 +155,7 @@ internal class Program
         core.AddComponent<OSDKSeasonalPlayComponent>();
         core.AddComponent<Components.Blaze.SportsSeasonsComponent>();  // HUT Online Seasons
         core.AddComponent<Components.Blaze.SportsCupsComponent>();
+        core.AddComponent<Components.Blaze.OsdkTournamentsComponent>();
         core.AddComponent<NewsComponent>();
         core.AddComponent<SurveyComponent>();
         core.AddComponent<OSDKSettingsComponent>();

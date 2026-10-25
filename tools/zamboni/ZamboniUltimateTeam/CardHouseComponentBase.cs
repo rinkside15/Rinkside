@@ -58,6 +58,7 @@ public static class CardHouseComponentBase
         tournamentList = 901,
         tournamentSaveData = 903,
         tournamentLoadData = 904,
+        trnmntsUpcoming = 916,  // NHL Legacy: the live tournaments to come (the hub's panel)
         matchRegisterStart = 1000,
         matchRegisterFinish = 1001,
         getUserReliabilityInfo = 1002
@@ -121,6 +122,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.tournamentList => typeof(NullStruct),
             CardHouseComponentCommand.tournamentSaveData => typeof(TournamentSaveDataRequest),
             CardHouseComponentCommand.tournamentLoadData => typeof(TournamentLoadDataRequest),
+            CardHouseComponentCommand.trnmntsUpcoming => typeof(TrnmntsUpcomingRequest),
             CardHouseComponentCommand.matchRegisterStart => typeof(MatchRegisterStartRequest),
             CardHouseComponentCommand.matchRegisterFinish => typeof(MatchRegisterFinishRequest),
             CardHouseComponentCommand.getUserReliabilityInfo => typeof(NumericRequest),
@@ -178,6 +180,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.tournamentList => typeof(TournamentListResponse),
             CardHouseComponentCommand.tournamentSaveData => typeof(TournamentSaveDataResponse),
             CardHouseComponentCommand.tournamentLoadData => typeof(TournamentLoadDataResponse),
+            CardHouseComponentCommand.trnmntsUpcoming => typeof(TrnmntsUpcomingResponse),
             CardHouseComponentCommand.matchRegisterStart => typeof(MatchRegisterStartResponse),
             CardHouseComponentCommand.matchRegisterFinish => typeof(NumericResponse),
             CardHouseComponentCommand.getUserReliabilityInfo => typeof(UserReliabilityInfoResponse),
@@ -504,6 +507,12 @@ public static class CardHouseComponentBase
         
         [BlazeCommand((ushort)CardHouseComponentCommand.tournamentLoadData)]
         public virtual Task<TournamentLoadDataResponse> TournamentLoadDataRequestAsync(TournamentLoadDataRequest request, BlazeRpcContext context)
+        {
+            throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
+        }
+
+        [BlazeCommand((ushort)CardHouseComponentCommand.trnmntsUpcoming)]
+        public virtual Task<TrnmntsUpcomingResponse> TrnmntsUpcomingAsync(TrnmntsUpcomingRequest request, BlazeRpcContext context)
         {
             throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
         }

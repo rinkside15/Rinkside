@@ -34,6 +34,11 @@ public class UltimateTeamHost : IServerProvider
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
             UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
             UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
+            // HUT Online Seasons: a matchmade HUT game is a season game.
+            UltimateTeam.IsSeasonGame = (_, gameId) =>
+                ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game);
+            UltimateTeam.SeasonGameFinished = (userId, result) =>
+                Components.Blaze.SportsSeasonsComponent.RecordResult(userId, (int)result);
             Logger.Info("Hockey Ultimate Team on");
             return true;
         }

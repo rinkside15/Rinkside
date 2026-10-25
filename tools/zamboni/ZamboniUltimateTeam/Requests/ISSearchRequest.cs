@@ -39,6 +39,16 @@ public struct ISSearchRequest
     [TdfMember("MYTR")] 
     public int mMyTrades;
     
+    // NHL Legacy: nationality, rating and style (not searched on).
+    [TdfMember("NAT")]
+    public int mNation;
+
+    [TdfMember("RTNG")]
+    public byte mRating;
+
+    [TdfMember("STYL")]
+    public sbyte mStyle;
+
     [TdfMember("NUMR")] 
     public int mNumRetrieve;
     

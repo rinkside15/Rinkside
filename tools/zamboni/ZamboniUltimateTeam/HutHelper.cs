@@ -64,6 +64,7 @@ public static class HutHelper
             mHighestBid = reader.GetInt32(reader.GetOrdinal("highest_bid")),
             mBuyOutPrice = reader.GetInt32(reader.GetOrdinal("buy_out_price")),
             mSellerName = reader.GetString(reader.GetOrdinal("seller_name")),
+            mSellerId = reader.GetInt64(reader.GetOrdinal("user_id")),
             mTradeState = (TradeState)reader.GetInt32(reader.GetOrdinal("trade_state")),
             mSecondsLeft = secondsLeft,
             // mSellerEstDate = Why?,

@@ -51,6 +51,13 @@ public struct ISTradeInfo
     [TdfMember("STAT")] 
     public TradeState mTradeState;
     
+    // NHL Legacy: the seller's id and the trade's time.
+    [TdfMember("SID")]
+    public long mSellerId;
+
+    [TdfMember("TRTM")]
+    public int mTradeTime;
+
     [TdfMember("TID")] 
     public long mTradeId;
     

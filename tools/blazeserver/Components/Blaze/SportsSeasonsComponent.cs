@@ -102,6 +102,64 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     public Task<NullStruct> ReportGameResultAsync(NullStruct request, BlazeRpcContext context) =>
         Task.FromResult(new NullStruct());
 
+    // A season game's goals, from its HUT game report (which comes before the result), by
+    // the club's Blaze id.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (int For, int Against)> Goals = new();
+
+    public static void NoteScores(IEnumerable<(long BlazeId, int Score)> lines)
+    {
+        var all = lines.ToList();
+        if (all.Count != 2) return;
+        Goals[all[0].BlazeId] = (all[0].Score, all[1].Score);
+        Goals[all[1].BlazeId] = (all[1].Score, all[0].Score);
+    }
+
+    // A season game's result (ZamboniUltimateTeam's MatchResult: won 1, lost 2, a draw 4).
+    // The tenth game ends the season: enough points hold the division (more go up, the
+    // most win its title, too few go down), with that many coins.
+    public static async Task RecordResult(long userId, int matchResult)
+    {
+        var record = await Load(userId);
+        switch (matchResult)
+        {
+            case 1 or 3: record.Wins++; break;
+            case 2 or 5: record.Losses++; break;
+            case 4: record.OvertimeLosses++; break;
+            default: return;
+        }
+        if (Goals.TryRemove(userId, out var goals))
+        {
+            record.GoalsFor += goals.For;
+            record.GoalsAgainst += goals.Against;
+        }
+        var reward = 0;
+        if (record.Games >= GamesPerSeason)
+        {
+            var division = DivisionOf(record.Division);
+            var points = record.Points;
+            var next = record.Division;
+            if (points >= division.mTitlePoints) reward = division.mRewardTitle;
+            if (division.mPromotionPoints > 0 && points >= division.mPromotionPoints)
+            {
+                next = record.Division - 1;
+                reward = Math.Max(reward, division.mRewardPromotion);
+            }
+            else if (points >= division.mHoldPoints) reward = Math.Max(reward, division.mRewardHold);
+            else if (record.Division < Divisions) next = record.Division + 1;
+            record = new Record
+            {
+                Season = record.Season + 1, Division = next,
+                PrevSeason = record.Season, PrevDivision = record.Division, PrevPoints = points,
+                PrevWins = record.Wins, PrevLosses = record.Losses,
+                PrevOvertimeLosses = record.OvertimeLosses, PrevTies = record.Ties,
+            };
+        }
+        await Save(userId, record);
+        if (reward > 0) await ZamboniUltimateTeam.HutHelper.Deposit(userId, reward);
+        Logger.Info($"HUT season: {userId} {(reward > 0 ? $"season over, {reward} coins, " : "")}" +
+                    $"season {record.Season} division {record.Division} {record.Wins}-{record.Losses}-{record.OvertimeLosses}");
+    }
+
     private static long MemberId(SeasonMemberRequest request, BlazeRpcContext context) =>
         request.mMemberId != 0
             ? request.mMemberId
