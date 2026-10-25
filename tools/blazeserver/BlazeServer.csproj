@@ -20,7 +20,7 @@
       <ProjectReference Include="..\..\..\BlazeSDK\Blaze3SDK\Blaze3SDK.csproj" />
       <ProjectReference Include="..\..\..\BlazeSDK\Tdf\Tdf.csproj" />
       <ProjectReference Include="..\..\..\ZamboniCommonComponents\ZamboniCommonComponents.csproj" />
-      <ProjectReference Include="..\..\..\ZamboniGameServerProvider\ZamboniGameServerProvider.csproj" />
+      <ProjectReference Include="..\zamboni\ZamboniGameServerProvider\ZamboniGameServerProvider.csproj" />
     </ItemGroup>
 
     

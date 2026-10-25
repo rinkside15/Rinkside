@@ -152,11 +152,12 @@ public class ServerGame
             mNetworkTopology = ToBlazeNetworkTopology(zamboniTopology),
             mPingSiteAlias = host.ExtendedData.mBestPingSiteAlias,
             // The host joins first, so it sits in slot 0; clients pick the host
-            // by this slot, and slot 1 made the joiner act as host.
+            // by this slot, and slot 1 made the joiner act as host. A dedicated
+            // game's creator waits for its own slot here before it connects.
             mPlatformHostInfo = new HostInfo
             {
                 mPlayerId = host.UserIdentification.mBlazeId,
-                mSlotId = HostSlot(zamboniTopology)
+                mSlotId = 0
             },
             mPresenceMode = request.mPresenceMode,
             mQueueCapacity = 3,

@@ -6,6 +6,7 @@
 // our definition shadows it only for the guest dispatch table).
 
 #include "src/online/online.h"
+#include "src/dev_watch.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -550,7 +551,8 @@ REX_HOOK_RAW(__imp__NetDll_XNetGetTitleXnAddr) {
   if (!Cfg().enabled) return CallSdk();
   if (ctx.r4.u32) FillXnAddr(base + ctx.r4.u32);
   ctx.r3.u64 = kXnAddrStatic | kXnAddrGateway | kXnAddrDns | kXnAddrOnline;
-  if (Cfg().trace > 1) REXLOG_INFO("[online] XNetGetTitleXnAddr -> {}", IpStr(Cfg().local));
+  if (Cfg().trace > 1)
+    REXLOG_INFO("[online] XNetGetTitleXnAddr -> {} from {:08X}", IpStr(Cfg().local), uint32_t(ctx.lr));
 }
 
 // int XNetXnAddrToInAddr(caller, const XNADDR*, const XNKID*, IN_ADDR*)
@@ -599,7 +601,9 @@ REX_HOOK_RAW(__imp__NetDll_XNetServerToInAddr) {
 
 REX_HOOK_RAW(__imp__NetDll_XNetConnect) {
   TraceCaller("XNetConnect", uint32_t(ctx.lr));
-  if (Cfg().trace) REXLOG_INFO("[online] XNetConnect({})", IpStr(std::byteswap(ctx.r4.u32)));
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XNetConnect({}) from {}", IpStr(std::byteswap(ctx.r4.u32)),
+                nhl::dev::GuestCallers(16));
   (void)base;
   ctx.r3.u64 = 0;
 }
@@ -607,6 +611,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetConnect) {
 // XNET_CONNECT_STATUS_CONNECTED
 REX_HOOK_RAW(__imp__NetDll_XNetGetConnectStatus) {
   TraceCaller("XNetGetConnectStatus", uint32_t(ctx.lr));
+  if (Cfg().trace > 1) REXLOG_INFO("[online] XNetGetConnectStatus from {:08X}", uint32_t(ctx.lr));
   (void)base;
   ctx.r3.u64 = Cfg().enabled ? 2 : 0;
 }
@@ -1431,7 +1436,10 @@ REX_HOOK_RAW(__imp__NetDll_socket) {
     }
     StartTunnelReceiver();
   }
-  if (Cfg().trace) TraceCall("NetDll_socket", a, ctx.r3.u32);
+  if (Cfg().trace) {
+    TraceCall("NetDll_socket", a, ctx.r3.u32);
+    REXLOG_INFO("[online]   socket from {}", nhl::dev::GuestCallers(20));
+  }
 }
 
 REX_HOOK_RAW(__imp__NetDll_closesocket) {
