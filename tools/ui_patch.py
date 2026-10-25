@@ -17,7 +17,8 @@ mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
 calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}), the
 EA SPORTS Hockey League's (buildEASHLMenu()) and EA SPORTS Arena's
 ({cbDynamic: gDynamicArenaMenuCB, ...}) become "push 0, pop" (59 17) of the
-same length.
+same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
+(TXT_LOCAL_MEDIA).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
 native, see src/online/online.cpp; this is the search criteria's list). onlinehelpers' script
@@ -47,11 +48,14 @@ PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
 
 MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
-# The Play > Online items to drop: GM Connected, EA SPORTS Hockey League, EA SPORTS Arena.
-DROPPED_ONLINE_ITEMS = tuple(bytes.fromhex(h) for h in (
+# The menu items to drop: Play > Online's GM Connected, EA SPORTS Hockey League and
+# EA SPORTS Arena; Community's Lobby and My Highlights.
+DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a200a231a201ae2caf32b502435aae2ca302c04ea3018c5d",
     "59a2423d5aae2ca302c04ea3018c5d",
     "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
+    "a200a302d1a20ea20fb502435aae2ca302444ea3018c5d",
+    "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
 ))
 
 
@@ -63,10 +67,10 @@ def no_op(length):
     return head + bytes((0x59, 0x17)) * ((length - len(head)) // 2)
 
 
-def drop_online_items(script):
-    """(script without the dropped Play > Online items, how many were found)."""
+def drop_menu_items(script):
+    """(script without the dropped menu items, how many were found)."""
     count = 0
-    for item in DROPPED_ONLINE_ITEMS:
+    for item in DROPPED_MENU_ITEMS:
         if script.count(item) == 1:
             script = script.replace(item, no_op(len(item)))
             count += 1
@@ -340,9 +344,9 @@ def patch_online_helpers(raw):
 
 
 def patch_main_menu(raw):
-    script, count = drop_online_items(entry_data(raw, "0"))
-    if count != len(DROPPED_ONLINE_ITEMS):
-        raise ValueError("the Play > Online items were not found (unexpected game version?)")
+    script, count = drop_menu_items(entry_data(raw, "0"))
+    if count != len(DROPPED_MENU_ITEMS):
+        raise ValueError("the menu items to drop were not found (unexpected game version?)")
     out, how = replace_entry(raw, "0", script)
     return out, count, how
 
@@ -393,7 +397,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena; Community without Lobby and My Highlights"),
 )
 
 
