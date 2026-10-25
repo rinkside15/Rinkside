@@ -98,12 +98,24 @@ public class UltimateTeamHost : IServerProvider
                 }
                 Logger.Info($"HUT: loaded {table} ({rows} rows) from {name}");
                 // A club's player card (sub types 0-5: the positions) whose player the new set
-                // lacks would stop HUT loading for that club: it goes. The others take their
-                // player's team in the new set.
+                // lacks would stop HUT loading for that club. The others take their player's
+                // team in the new set.
                 if (table == "public.fcc_playercards")
                 {
+                    // Rather than leave a hole in its lines, it becomes another player of its
+                    // position, the closest in rating the club lacks.
                     using var orphans = new NpgsqlCommand(
                         "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+                        "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM hut_cards " +
+                        "  WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards)), " +
+                        "p AS (SELECT o.card_id, (SELECT f.carddbid FROM fcc_playercards f " +
+                        "  WHERE f.fieldpos = o.sub_type AND f.legacy = 0 " +
+                        "  AND f.carddbid NOT IN (SELECT db_id FROM hut_cards x WHERE x.user_id = o.user_id) " +
+                        "  ORDER BY abs(f.rating - o.rating), random() LIMIT 1) AS db_id FROM o) " +
+                        "UPDATE hut_cards h SET db_id = f.carddbid, rating = f.rating, rare_flag = f.rare, " +
+                        "  preferred_position_id = f.preferredposition, attributes = ARRAY[f.attribute1, f.attribute2, " +
+                        "  f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] " +
+                        "FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; " +
                         "DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); " +
                         "UPDATE hut_cards h SET team_id = f.teamid FROM fcc_playercards f " +
                         "WHERE h.sub_type <= 5 AND h.db_id = f.carddbid; " +

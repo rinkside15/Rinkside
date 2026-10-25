@@ -1,0 +1,304 @@
+using System.Text.Json;
+using Blaze3SDK;
+using BlazeCommon;
+using NLog;
+using Tdf;
+using static ZamboniCommonComponents.Bases.SportsSeasonsComponentBase;
+
+namespace Zamboni3.Components.Blaze;
+
+// Hockey Ultimate Team Online Seasons (the game's SportsSeasons component, 2070): ten
+// divisions of ten-game seasons; enough points hold a division, more promote, the most
+// win its title. ZamboniCommonComponents only has a stub (no replies); the messages here
+// are NHL Legacy's (their members read from the game's TDF tables). A club's record is a
+// user setting ("HutSeason").
+internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsComponentCommand,
+    SportsSeasonsComponentNotification, Blaze3RpcError>
+{
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    public const int SeasonId = 1;
+    public const int GamesPerSeason = 10;
+    public const int Divisions = 10;
+    public const int PointsWin = 2, PointsOvertimeLoss = 1, PointsTie = 1, PointsLoss = 0;
+    private const string SettingKey = "HutSeason";
+
+    public SportsSeasonsComponent() : base(ZamboniCommonComponents.Bases.SportsSeasonsComponentBase.Id, ZamboniCommonComponents.Bases.SportsSeasonsComponentBase.Name)
+    {
+    }
+
+    // Division 1 is the top. Points (of the season's 20) to stay, to go up, to win the title;
+    // coins for each (more in the higher divisions).
+    public static Division DivisionOf(int id) => new()
+    {
+        mId = id,
+        mName = $"Division {id}",
+        mShortName = $"Div {id}",
+        mAbbreviation = $"D{id}",
+        mSortName = $"{id:00}",
+        mGroupId = 1,
+        mCupId = 0,
+        mNextId = id > 1 ? id - 1 : 0,
+        mPreviousId = id < Divisions ? id + 1 : 0,
+        mHoldPoints = id == Divisions ? 0 : 8,
+        mPromotionPoints = id == 1 ? 0 : 12,
+        mTitlePoints = 16,
+        mLastTitle = id == 1,
+        mRewardHold = 500 + (Divisions - id) * 100,
+        mRewardPromotion = 1000 + (Divisions - id) * 150,
+        mRewardTitle = 2000 + (Divisions - id) * 250,
+        mRewardRelegation = 0,
+    };
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.getSeasonConfig)]
+    public Task<SeasonConfig> GetSeasonConfigAsync(SeasonConfigRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new SeasonConfig
+        {
+            mSeasonId = SeasonId,
+            mMemberType = 0,
+            mMaxGames = GamesPerSeason,
+            mMatchesPerGame = 1,
+            mPointsWin = PointsWin,
+            mPointsOvertimeLoss = PointsOvertimeLoss,
+            mPointsTie = PointsTie,
+            mPointsLoss = PointsLoss,
+            mDivisions = Enumerable.Range(1, Divisions).Select(DivisionOf).ToList(),
+            mGroups = new List<DivisionGroup> { new() { mId = 1, mName = "Hockey Ultimate Team" } },
+            mCups = new List<DivisionGroup>(),
+            mTrophies = new List<SeasonTrophy>(),
+        });
+    }
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.getCurrentSeasonInfo)]
+    public async Task<CurrentSeasonInfo> GetCurrentSeasonInfoAsync(SeasonMemberRequest request, BlazeRpcContext context)
+    {
+        var record = await Load(MemberId(request, context));
+        return record.Info();
+    }
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.getOverallSeasonInfo)]
+    public async Task<CurrentSeasonInfo> GetOverallSeasonInfoAsync(SeasonMemberRequest request, BlazeRpcContext context)
+    {
+        var record = await Load(MemberId(request, context));
+        return record.Info();
+    }
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.getRecentGames)]
+    public Task<RecentGames> GetRecentGamesAsync(SeasonMemberRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new RecentGames { mGames = new List<int>() });
+    }
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.registerMember)]
+    public Task<NullStruct> RegisterMemberAsync(NullStruct request, BlazeRpcContext context) =>
+        Task.FromResult(new NullStruct());
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.deregisterMember)]
+    public Task<NullStruct> DeregisterMemberAsync(NullStruct request, BlazeRpcContext context) =>
+        Task.FromResult(new NullStruct());
+
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.reportGameResult)]
+    public Task<NullStruct> ReportGameResultAsync(NullStruct request, BlazeRpcContext context) =>
+        Task.FromResult(new NullStruct());
+
+    private static long MemberId(SeasonMemberRequest request, BlazeRpcContext context) =>
+        request.mMemberId != 0
+            ? request.mMemberId
+            : ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)?.UserIdentification.mBlazeId ?? 0;
+
+    // A club's season: the current one's games and goals, and how the last one ended.
+    public class Record
+    {
+        public int Season { get; set; } = 1;
+        public int Division { get; set; } = Divisions;
+        public int Wins { get; set; }
+        public int Losses { get; set; }
+        public int OvertimeLosses { get; set; }
+        public int Ties { get; set; }
+        public int GoalsFor { get; set; }
+        public int GoalsAgainst { get; set; }
+        public int PrevSeason { get; set; }
+        public int PrevWins { get; set; }
+        public int PrevLosses { get; set; }
+        public int PrevOvertimeLosses { get; set; }
+        public int PrevTies { get; set; }
+        public int PrevPoints { get; set; }
+        public int PrevDivision { get; set; }
+
+        public int Games => Wins + Losses + OvertimeLosses + Ties;
+        public int Points => Wins * PointsWin + OvertimeLosses * PointsOvertimeLoss + Ties * PointsTie + Losses * PointsLoss;
+
+        public CurrentSeasonInfo Info() => new()
+        {
+            mSeason = Season,
+            mDivision = Division,
+            mWins = Wins,
+            mLosses = Losses,
+            mOvertimeLosses = OvertimeLosses,
+            mTies = Ties,
+            mGamesPlayed = Games,
+            mGoalsFor = GoalsFor,
+            mGoalsAgainst = GoalsAgainst,
+            mSeasonPoints = Points,
+            mRankingPoints = Points,
+            mPrevSeason = PrevSeason,
+            mPrevWins = PrevWins,
+            mPrevLosses = PrevLosses,
+            mPrevOvertimeLosses = PrevOvertimeLosses,
+            mPrevTies = PrevTies,
+            mPrevPoints = PrevPoints,
+            mPrevPlayoffPoints = 0,
+        };
+    }
+
+    public static async Task<Record> Load(long userId)
+    {
+        if (userId == 0 || !Program.Database.isEnabled) return new Record();
+        var json = await Database.GetUserSetting(userId, SettingKey);
+        try
+        {
+            return string.IsNullOrEmpty(json) ? new Record() : JsonSerializer.Deserialize<Record>(json) ?? new Record();
+        }
+        catch (JsonException)
+        {
+            return new Record();
+        }
+    }
+
+    public static Task Save(long userId, Record record) =>
+        userId == 0 || !Program.Database.isEnabled
+            ? Task.CompletedTask
+            : Database.SetUserSetting(userId, SettingKey, JsonSerializer.Serialize(record));
+
+    public override Type GetCommandRequestType(SportsSeasonsComponentCommand command) => command switch
+    {
+        SportsSeasonsComponentCommand.getSeasonConfig => typeof(SeasonConfigRequest),
+        SportsSeasonsComponentCommand.getCurrentSeasonInfo => typeof(SeasonMemberRequest),
+        SportsSeasonsComponentCommand.getOverallSeasonInfo => typeof(SeasonMemberRequest),
+        SportsSeasonsComponentCommand.getRecentGames => typeof(SeasonMemberRequest),
+        _ => typeof(NullStruct)
+    };
+
+    public override Type GetCommandResponseType(SportsSeasonsComponentCommand command) => command switch
+    {
+        SportsSeasonsComponentCommand.getSeasonConfig => typeof(SeasonConfig),
+        SportsSeasonsComponentCommand.getCurrentSeasonInfo => typeof(CurrentSeasonInfo),
+        SportsSeasonsComponentCommand.getOverallSeasonInfo => typeof(CurrentSeasonInfo),
+        SportsSeasonsComponentCommand.getRecentGames => typeof(RecentGames),
+        _ => typeof(NullStruct)
+    };
+
+    public override Type GetCommandErrorResponseType(SportsSeasonsComponentCommand command) => typeof(NullStruct);
+
+    public override Type GetNotificationType(SportsSeasonsComponentNotification notification) => typeof(NullStruct);
+}
+
+[TdfStruct]
+public struct SeasonConfigRequest
+{
+    [TdfMember("SEAS")] public int mSeason;
+}
+
+[TdfStruct]
+public struct SeasonMemberRequest
+{
+    [TdfMember("MID")] public long mMemberId;  // the club (its Blaze id)
+    [TdfMember("SEAS")] public int mSeason;
+}
+
+[TdfStruct]
+public struct CurrentSeasonInfo
+{
+    [TdfMember("CDIV")] public int mDivision;
+    [TdfMember("GA")] public int mGoalsAgainst;
+    [TdfMember("GL")] public int mGoalsFor;
+    [TdfMember("GP")] public int mGamesPlayed;
+    [TdfMember("LOSS")] public int mLosses;
+    [TdfMember("OTL")] public int mOvertimeLosses;
+    [TdfMember("PLOS")] public int mPrevLosses;
+    [TdfMember("POTL")] public int mPrevOvertimeLosses;
+    [TdfMember("PPPT")] public int mPrevPlayoffPoints;
+    [TdfMember("PPTS")] public int mPrevPoints;
+    [TdfMember("PSEA")] public int mPrevSeason;
+    [TdfMember("PTIE")] public int mPrevTies;
+    [TdfMember("PWIN")] public int mPrevWins;
+    [TdfMember("RPTS")] public int mRankingPoints;
+    [TdfMember("SEA")] public int mSeason;
+    [TdfMember("SPTS")] public int mSeasonPoints;
+    [TdfMember("TIE")] public int mTies;
+    [TdfMember("WIN")] public int mWins;
+}
+
+[TdfStruct]
+public struct Division
+{
+    [TdfMember("ABBR")] public string mAbbreviation;
+    [TdfMember("CID")] public int mCupId;
+    [TdfMember("DID")] public int mId;
+    [TdfMember("DNAM")] public string mName;
+    [TdfMember("GID")] public int mGroupId;
+    [TdfMember("HPTS")] public int mHoldPoints;
+    [TdfMember("LTIT")] public bool mLastTitle;
+    [TdfMember("NDID")] public int mNextId;
+    [TdfMember("PDID")] public int mPreviousId;
+    [TdfMember("PPTS")] public int mPromotionPoints;
+    [TdfMember("RWTH")] public int mRewardHold;
+    [TdfMember("RWTP")] public int mRewardPromotion;
+    [TdfMember("RWTR")] public int mRewardRelegation;
+    [TdfMember("RWTT")] public int mRewardTitle;
+    [TdfMember("SNAM")] public string mShortName;
+    [TdfMember("SORN")] public string mSortName;
+    [TdfMember("TPTS")] public int mTitlePoints;
+}
+
+// A division group, and a cup (the same members).
+[TdfStruct]
+public struct DivisionGroup
+{
+    [TdfMember("ASS")] public int mAssetId;
+    [TdfMember("COL")] public int mColor;
+    [TdfMember("ID")] public int mId;
+    [TdfMember("NAM")] public string mName;
+}
+
+[TdfStruct]
+public struct SeasonTrophy
+{
+    [TdfMember("ASS")] public int mAssetId;
+    [TdfMember("DESC")] public string mDescription;
+    [TdfMember("ID")] public int mId;
+    [TdfMember("NAM")] public string mName;
+    [TdfMember("PRIO")] public int mPriority;
+    [TdfMember("STAT")] public string mStatus;
+}
+
+[TdfStruct]
+public struct SeasonConfig
+{
+    [TdfMember("CUPL")] public List<DivisionGroup> mCups;
+    [TdfMember("DIVL")] public List<Division> mDivisions;
+    [TdfMember("GRPL")] public List<DivisionGroup> mGroups;
+    [TdfMember("LASS")] public int mLeagueAssetId;
+    [TdfMember("LSID")] public uint mLeagueSeasonId;
+    [TdfMember("MGMS")] public int mMaxGames;
+    [TdfMember("MPG")] public int mMatchesPerGame;
+    [TdfMember("MTYP")] public int mMemberType;
+    [TdfMember("NRCT")] public int mRecentCount;
+    [TdfMember("PTSL")] public int mPointsLoss;
+    [TdfMember("PTSO")] public int mPointsOvertimeLoss;
+    [TdfMember("PTST")] public int mPointsTie;
+    [TdfMember("PTSW")] public int mPointsWin;
+    [TdfMember("RTHR")] public int mRelegationThreshold;
+    [TdfMember("SID")] public int mSeasonId;
+    [TdfMember("TRCT")] public bool mTrackCups;
+    [TdfMember("TROL")] public List<SeasonTrophy> mTrophies;
+    [TdfMember("ULA")] public bool mUseLeagueAsset;
+    [TdfMember("UREW")] public bool mUseRewards;
+}
+
+[TdfStruct]
+public struct RecentGames
+{
+    [TdfMember("GAML")] public List<int> mGames;
+}
