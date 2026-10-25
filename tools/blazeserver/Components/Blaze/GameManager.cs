@@ -283,6 +283,8 @@ internal class GameManager : GameManagerBase.Server
         replicatedGameData.mGameState = request.mNewGameState;
 
         serverGame.ReplicatedGameData = replicatedGameData;
+        if (request.mNewGameState == GameState.IN_GAME) serverGame.InGameSince ??= DateTime.UtcNow;
+        else serverGame.InGameSince = null;
 
         foreach (var serverPlayer in serverGame.ServerPlayers.Values)
         {

@@ -86,6 +86,165 @@ def run_name_binding(code, pool, user, side, panels):
     raise AssertionError("name binding did not terminate")
 
 
+class FakeField:
+    def __init__(self):
+        self.text, self.textColor, self.filters = "", 0xEEEEEE, []
+
+
+class GlowFilter:
+    def __init__(self, color, alpha, blur_x, blur_y, strength, quality):
+        self.args = (color, alpha, blur_x, blur_y, strength, quality)
+
+
+class Group:
+    def __init__(self, users):
+        self.users = users  # [(name, attributes or None, guest count)]
+
+    def GetUserCount(self):
+        return len(self.users)
+
+    def GetUserAtIndex(self, index):
+        group = self
+        class SessionUser:
+            def GetName(self):
+                return group.users[index][0]
+
+            def GetGuestCount(self):
+                return group.users[index][2]
+        return SessionUser()
+
+
+def run_user_display(code, pool, start, end, groups, local_group):
+    """Execute the generated _UpdateUserDisplay body (code[start:end]) with AVM1
+    stack/branch rules; a function body ends when control reaches its end."""
+    values = constant_values(pool)
+    strings = {i: v for i, (k, v) in enumerate(values) if k == 1}
+    calls = []
+    panels = [{"txtUserName": FakeField()} for _ in groups]
+    attributes = {u[0]: u[1] for g in groups for u in g.users if u[1] is not None}
+    class Pregame:
+        def GetServerPlayerAttributes(self, name):
+            assert isinstance(name, str)
+            return attributes.get(name)
+    class Adaptor:
+        def GetPreGame(self):
+            return Pregame()
+    class Session:
+        def GetGroupCount(self):
+            return len(groups)
+        def GetGroupAtIndex(self, index):
+            return groups[index]
+        def GetLocalUser(self):
+            class Local:
+                def GetGroup(self):
+                    class LocalGroup:
+                        def GetIndexInSession(self):
+                            return local_group
+                    return LocalGroup()
+            return Local()
+    class Easo:
+        def setAttribute(self, key, value):
+            calls.append(("setAttribute", key, value))
+    class Global:
+        gEaso = Easo()
+        def ltxt(self, key):
+            return {"OSDK_WAIT_FOR_OPP": "Waiting for opponent"}[key]
+    class Screen:
+        mSession = Session()
+        mTeamPanels = panels
+        def _SetGuestVisibility(self, group, visible):
+            calls.append(("visible", group, visible))
+        def _SetGuestText(self, group, count):
+            calls.append(("guests", group, count))
+    this, global_ = Screen(), Global()
+    scope = {"osdk": {"api": {"Adaptor": Adaptor()}}}
+    regs = {1: this, 2: global_}
+    def member(obj, key):
+        if isinstance(obj, dict):
+            return obj.get(key)
+        if isinstance(obj, list):
+            return obj[key]
+        return getattr(obj, key, None)
+    def set_member(obj, key, value):
+        if isinstance(obj, dict):
+            obj[key] = value
+        else:
+            setattr(obj, key, value)
+    def number(value):
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else int(value)
+    def literal(index):
+        kind, value = values[index]
+        return {3: None, 4: regs.get(value), 5: bool(value), 6: value, 7: value,
+                8: strings.get(value)}[kind]
+    stack, pc = [], start
+    for _ in range(20000):
+        if pc == end:
+            break
+        assert start <= pc < end, f"left the function body at {pc:#x}"
+        op = code[pc]
+        pc += 1
+        # "Apt Data:1:8": no EA dictionary opcodes, values only through Push.
+        assert not 0x56 <= op <= 0x5F and not 0x70 <= op <= 0x76 and not 0xA1 <= op <= 0xB9, \
+            f"EA opcode {op:#x} at {pc - 1:#x} in a 1:8 archive"
+        if False:
+            pass
+        elif op == 0x96:
+            pc = (pc + 3) & ~3
+            n, array = struct.unpack_from(">II", code, pc)
+            pc += 8
+            stack.extend(literal(i) for i in struct.unpack_from(f">{n}I", code, array))
+        elif op == 0x87:
+            pc = (pc + 3) & ~3
+            regs[struct.unpack_from(">I", code, pc)[0]] = stack[-1]
+            pc += 4
+        elif op in (0x99, 0x9D):
+            pc = (pc + 3) & ~3
+            delta = struct.unpack_from(">i", code, pc)[0]
+            pc += 4
+            if op == 0x99 or stack.pop():
+                pc += delta
+        elif op == 0x4E:
+            key, obj = stack.pop(), stack.pop()
+            stack.append(member(obj, key))
+        elif op == 0x4F:
+            value, key, obj = stack.pop(), stack.pop(), stack.pop()
+            set_member(obj, key, value)
+        elif op == 0x1C:
+            stack.append(scope[stack.pop()])
+        elif op == 0x52 or op == 0x53:
+            name, obj, argc = stack.pop(), stack.pop(), stack.pop()
+            args = [stack.pop() for _ in range(argc)]
+            stack.append(member(obj, name)(*args) if op == 0x53 else getattr(obj, name)(*args))
+        elif op == 0x42:
+            stack.append([stack.pop() for _ in range(stack.pop())])
+        elif op == 0x4C:
+            stack.append(stack[-1])
+        elif op == 0x12:
+            stack.append(not stack.pop())
+        elif op == 0x17:
+            stack.pop()
+        elif op == 0x48:
+            b, a = stack.pop(), stack.pop()
+            stack.append(a < b)
+        elif op == 0x49:
+            b, a = stack.pop(), stack.pop()
+            stack.append(a == b)
+        elif op == 0x47:
+            b, a = stack.pop(), stack.pop()
+            stack.append(a + b)
+        elif op == 0x0B:
+            b, a = stack.pop(), stack.pop()
+            stack.append(number(a) - number(b))
+        elif op == 0x50:
+            stack.append(stack.pop() + 1)
+        else:
+            raise AssertionError(f"unexpected opcode {op:#x} at {pc - 1:#x}")
+    else:
+        raise AssertionError("user display did not terminate")
+    assert not stack, stack
+    return panels, calls
+
+
 def literal_references(actions, count):
     refs = {}
     for pc, op in enumerate(actions[:-12]):
@@ -118,6 +277,27 @@ def constant_values(pool):
     return result
 
 
+def check_user_display(code, pool, start, end):
+    dev = {"RS_displayName": "Dev1 [PLACEMENT 2/5]", "RS_nameColor": "16730184",
+           "RS_nameGlow": "16718362"}
+    star = {"RS_displayName": "Star1 [ELO: 1400]", "RS_nameColor": "12752117"}
+    # A tagged dev with a guest vs a tagged All-Star.
+    panels, calls = run_user_display(code, pool, start, end,
+                                     [Group([("Dev1", dev, 1)]), Group([("Star1", star, 0)])], 0)
+    left, right = panels[0]["txtUserName"], panels[1]["txtUserName"]
+    assert (left.text, left.textColor) == ("Dev1 [PLACEMENT 2/5]", 0xFF4848)
+    assert (right.text, right.textColor) == ("Star1 [ELO: 1400]", 0xC294F5)
+    assert calls == [("guests", 0, 1), ("visible", 0, True), ("guests", 1, 0), ("visible", 1, True)]
+    # Plain names (older server, unranked): the field keeps its color. Two users'
+    # guests are totalled; an empty side shows the waiting label.
+    panels, calls = run_user_display(code, pool, start, end,
+                                     [Group([("Plain", None, 0), ("Guest2", None, 2)]), Group([])], 0)
+    field = panels[0]["txtUserName"]
+    assert (field.text, field.textColor) == ("Plain", 0xEEEEEE)
+    assert panels[1]["txtUserName"].text == "Waiting for opponent"
+    assert calls == [("guests", 0, 2), ("visible", 0, True), ("visible", 1, False)]
+
+
 def check_ranked_team_select(game, cache):
     rel = "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big"
     original, overlay = entries(game / "_compiled" / rel), entries(cache / "guest" / rel)
@@ -125,35 +305,34 @@ def check_ranked_team_select(game, cache):
     for key in original.keys() - {"0", "1"}:
         assert original[key] == overlay[key], (rel, key)
     before, after = unpack(original["0"]), unpack(overlay["0"])
-    assert len(before) == len(after)
+    assert before.startswith(b"Apt Data:1:8") and len(before) == len(after)
     old_pool, pool = unpack(original["1"]), unpack(overlay["1"])
     old_values, values = constant_values(old_pool), constant_values(pool)
-    assert len(old_values) == 7870 and len(values) == 7864
-    # The six removed Push literals are replaced by dictionary opcodes. Every
-    # remaining literal keeps its value and position in the loader's sequence.
-    expected_values = old_values[:5787] + old_values[5793:]
-    expected_values[0xCE] = (1, "RS_displayName")
-    expected_values[0xD1] = (1, "txtUserName")
+    # _UpdateUserDisplay's 81 literal records (5468..5548) become the rewrite's;
+    # every other record keeps its value and its place in the loader's sequence.
+    first, old_count = 5468, 81
+    new_count = len(values) - (len(old_values) - old_count)
+    assert len(old_values) == 7870 and 0 < new_count <= old_count
+    shift = old_count - new_count
+    expected_values = list(old_values)
+    for index, key in ((0xCE, "RS_displayName"), (0x4E, "RS_nameColor"), (0x11A, "textColor")):
+        assert old_values[index][0] == 1 and " " in old_values[index][1], old_values[index]
+        expected_values[index] = (1, key)
+    expected_values[first:first + old_count] = values[first:first + new_count]
     assert values == expected_values
+    assert all(kind in (3, 4, 5, 6, 7, 8) for kind, _ in values[first:first + new_count])
     refs = literal_references(before, len(old_values))
-    literal_references(after, len(values))
+    new_refs = literal_references(after, len(values))
+    display, display_end = 0x13488, 0x13488 + 0x21C
+    assert struct.unpack_from(">I", before, display - 12)[0] == 0x21C
     expected = bytearray(before)
-    for index in range(5793, len(old_values)):
-        struct.pack_into(">I", expected, refs[index], index - 6)
-    expected[0x13E9C:0x13ECD] = after[0x13E9C:0x13ECD]
+    for index in range(first + old_count, len(old_values)):
+        struct.pack_into(">I", expected, refs[index], index - shift)
+    arrays = refs[first]
+    for i in range(new_count):  # the rewrite's Push arrays reuse the original block
+        assert new_refs[first + i] == arrays + 4 * i
+        struct.pack_into(">I", expected, arrays + 4 * i, first + i)
+    expected[display:display_end] = after[display:display_end]
     assert bytes(expected) == after and before != after
-    code = after[0x13E9C:0x13ECD]
-    panels = [{"txtUserName": {}}, {"txtUserName": {}}]
-    fixtures = [(User("LongestName12345", "LongestName12345 [ELO: 1234]"), 0),
-                (User("GuestB", "GuestB [ELO: 987]"), 1)]
-    for user, side in fixtures:
-        run_name_binding(code, pool, user, side, panels)
-        assert panels[side]["txtUserName"]["text"] == user.display
-        assert user.GetName() == user.name  # Identity remains the real gamertag.
-    assert panels[0]["txtUserName"]["text"] != panels[1]["txtUserName"]["text"]
-    for user, expected in [(User("Unranked"), "Unranked"),
-                           (User("NoRating"), "NoRating"),
-                           ("Waiting for opponent", "Waiting for opponent"), ("", "")]:
-        run_name_binding(code, pool, user, 0, panels)
-        assert panels[0]["txtUserName"]["text"] == expected
-    print("PASS:", rel, "both ranked names, plain-name/waiting fallbacks, other entries untouched")
+    check_user_display(after, pool, display, display_end)
+    print("PASS:", rel, "1:8-only rewrite: labels, rank/role colors, waiting/guest flow, other entries untouched")

@@ -1,4 +1,5 @@
 #include "branding.h"
+#include "name_tags.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -261,7 +262,7 @@ Bytes WithoutIntroMovie(const Bytes &original) {
 
 // Main-menu notification copy is supplied by tips and online dynamic messages.
 // Normalize it at UpdateBanner, before either source can display a promotion.
-Bytes WithWelcomeMessage(const Bytes &original) {
+Bytes WithWelcomeMessage(const Bytes &original, const std::string &text) {
   auto entries = Parse(original);
   auto apt = std::find_if(entries.begin(), entries.end(),
                           [](const Entry &e) { return e.name == "0"; });
@@ -299,16 +300,304 @@ Bytes WithWelcomeMessage(const Bytes &original) {
       std::search(found + 1, actions.end(), trace.begin(), trace.end()) != actions.end())
     throw std::runtime_error("menu notification UpdateBanner not found");
   std::copy(welcome.begin(), welcome.end(), found);
-  constexpr char text[] = "Welcome to rinkside!";
   Store(pool, 32 + 0x9B * 8 + 4, uint32_t(pool.size()));
-  pool.insert(pool.end(), text, text + sizeof(text));
+  pool.insert(pool.end(), text.begin(), text.end());
+  pool.push_back(0);
   apt->bytes = Pack(actions);
   constants->bytes = Pack(pool);
   return Repack(original, entries);
 }
 
-// Use the pre-game adaptor's player-attribute lookup, leaving GetName() at the
-// call site intact. Account identity and the empty-side label remain strings.
+// Small APT assembler: labels and aligned branch / StoreRegister encodings,
+// positioned at `base` in the action stream (alignment is absolute).
+class Asm {
+public:
+  explicit Asm(size_t base) : base_(base) {}
+  Asm &operator()(std::initializer_list<uint8_t> ops) {
+    code_.insert(code_.end(), ops);
+    return *this;
+  }
+  unsigned Label() {
+    labels_.push_back(SIZE_MAX);
+    return unsigned(labels_.size() - 1);
+  }
+  void Bind(unsigned label) { labels_.at(label) = code_.size(); }
+  void BindAt(unsigned label, size_t offset) { labels_.at(label) = offset; }
+  void Branch(uint8_t op, unsigned label) {  // 0x99 jump, 0x9D if (pops)
+    code_.push_back(op);
+    Align();
+    fixups_.push_back({code_.size(), label});
+    code_.insert(code_.end(), 4, 0);
+  }
+  void Store(unsigned reg) {  // StoreRegister then Pop
+    code_.push_back(0x87);
+    Align();
+    for (int shift = 24; shift >= 0; shift -= 8) code_.push_back(uint8_t(reg >> shift));
+    code_.push_back(0x17);
+  }
+  void Raw(std::span<const uint8_t> bytes) { code_.insert(code_.end(), bytes.begin(), bytes.end()); }
+  void Align() {
+    while ((base_ + code_.size()) % 4) code_.push_back(0);
+  }
+  Bytes Finish(size_t size) {
+    if (code_.size() > size)
+      throw std::runtime_error("team-select user display does not fit");
+    for (const auto &[at, label] : fixups_) {
+      if (labels_.at(label) == SIZE_MAX)
+        throw std::runtime_error("unbound team-select label");
+      const auto delta = uint32_t(int32_t(labels_[label]) - int32_t(at + 4));
+      for (int i = 0; i < 4; ++i) code_[at + i] = uint8_t(delta >> (24 - 8 * i));
+    }
+    code_.resize(size, 0x17);  // unreachable padding
+    return code_;
+  }
+  size_t size() const { return code_.size(); }
+
+private:
+  size_t base_;
+  Bytes code_;
+  std::vector<size_t> labels_;
+  std::vector<std::pair<size_t, unsigned>> fixups_;
+};
+
+// The save system's boot flow shows the Xbox 360 autosave notice (localized
+// SL_AutoSaveAlwaysOn, one "Okay" button) through Handle_DialogBox. Answer it as
+// its Okay button does (saveload's own boot callbacks do the same), without
+// showing it; every other dialog is shown as before. Room comes from the
+// handler's entry traces and from building its popup object in one InitObject.
+Bytes WithoutAutosaveNotice(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("save-load scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x00, "msgID"}, {0x01, "gGetLastUILevel"}, {0x05, "gSLM"}, {0x0E, "IsActive"},
+           {0x0F, "WARNING! NOT EXPECTING DIALOG FOR SAVE/LOAD OPERATIONS"},
+           {0x14, "strId"}, {0x15, "message"}, {0x16, "isMessageLocalize"},
+           {0x18, "localizeButtons"}, {0x19, "nButtons"}, {0x1A, "defaultBtn"},
+           {0x1D, "Handle_DialogBox::[text, options, defaultBtn] = "}, {0x1E, "options"},
+           {0x1F, "Object"}, {0x20, "length"}, {0x24, "ION_SaveLoad"},
+           {0x25, "NotifyUserSelection"}, {0x99, "GetActiveControllerID"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected save-load dictionary");
+  }
+  // Handle_DialogBox(text: r7, arrOptions: r5, defaultBtn: r8), _global in r1:
+  //   trace("Handle_DialogBox::..." + [defaultBtn, options, text]);
+  //   if (!gSLM.IsActive()) trace("WARNING! ...");
+  //   r6 = gGetLastUILevel(); r3 = new Object(); r4 = arrOptions.length;
+  //   r3.strId = msgID; r3.isMessageLocalize = true; r3.localizeButtons = false;
+  //   r3.message = text; r3.nButtons = r4; r3.defaultBtn = defaultBtn;
+  const Bytes entry = {
+      0xA2, 0x1D, 0xB9, 0x08, 0xAE, 0x1E, 0xB9, 0x07, 0xB5, 0x03, 0x42, 0x47, 0x26,
+      0x59, 0xB9, 0x01, 0xAF, 0x05, 0xA2, 0x0E, 0x52, 0x12, 0x12, 0x9D, 0, 0, 0, 3,
+      0xA2, 0x0F, 0x26, 0x59, 0xB9, 0x01, 0xA2, 0x01, 0x52, 0x87, 0, 0, 0, 0, 0, 6,
+      0x17, 0x59, 0xA2, 0x1F, 0x40, 0x87, 0, 0, 0, 0, 0, 3, 0x17, 0xB9, 0x05, 0xAF,
+      0x20, 0x87, 0, 0, 0, 0, 0, 4, 0x17, 0xB9, 0x03, 0xA2, 0x14, 0xAE, 0x00, 0x4F,
+      0xB9, 0x03, 0xA2, 0x16, 0x73, 0x4F, 0xB9, 0x03, 0xA2, 0x18, 0x74, 0x4F, 0xB9, 0x03,
+      0xA2, 0x15, 0xB9, 0x07, 0x4F, 0xB9, 0x03, 0xA2, 0x19, 0xB9, 0x04, 0x4F, 0xB9, 0x03,
+      0xA2, 0x1A, 0xB9, 0x08, 0x4F};
+  const auto found = std::search(actions.begin(), actions.end(), entry.begin(), entry.end());
+  if (found == actions.end() || (found - actions.begin()) % 4 != 0 ||
+      std::search(found + 1, actions.end(), entry.begin(), entry.end()) != actions.end())
+    throw std::runtime_error("save-load dialog handler not found");
+  Asm a(found - actions.begin());
+  const unsigned shown = a.Label();
+  // if (text == ltxt("SL_AutoSaveAlwaysOn")) {
+  //   ION_SaveLoad.NotifyUserSelection(0, gSLM.GetActiveControllerID()); return 0; }
+  a({0xB9, 0x07, 0xA2, 0x1D, 0x5A, 0xB9, 0x01, 0xA2, 0x0F, 0x52, 0x49, 0x12});
+  a.Branch(0x9D, shown);
+  a({0x59, 0xB9, 0x01, 0xAF, 0x05, 0xA2, 0x99, 0x52,
+     0x59, 0xB5, 0x02, 0xB9, 0x01, 0xAF, 0x24, 0xB2, 0x25, 0x59, 0x3E});
+  a.Bind(shown);
+  a({0x59, 0xB9, 0x01, 0xA2, 0x01, 0x52});  // r6 = gGetLastUILevel()
+  a.Store(6);
+  a({0xB9, 0x05, 0xAF, 0x20});  // r4 = arrOptions.length
+  a.Store(4);
+  // r3 = {strId: msgID, isMessageLocalize: true, localizeButtons: false,
+  //       message: text, nButtons: r4, defaultBtn: defaultBtn}
+  a({0xA2, 0x14, 0xAE, 0x00, 0xA2, 0x16, 0x73, 0xA2, 0x18, 0x74, 0xA2, 0x15, 0xB9, 0x07,
+     0xA2, 0x19, 0xB9, 0x04, 0xA2, 0x1A, 0xB9, 0x08, 0xB5, 0x06, 0x43});
+  a.Store(3);
+  while (a.size() + 2 <= entry.size()) a({0x59, 0x17});  // executed: balanced no-ops
+  if (a.size() != entry.size())
+    throw std::runtime_error("save-load dialog patch does not fit");
+  const Bytes code = a.Finish(entry.size());
+  std::copy(code.begin(), code.end(), found);
+  // The trace-only strings become the notice's key and the localizer's name.
+  for (const auto &[index, text] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x1D, "SL_AutoSaveAlwaysOn"}, {0x0F, "ltxt"}}) {
+    Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
+    pool.insert(pool.end(), text, text + std::strlen(text) + 1);
+  }
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
+// "Apt Data:1:8" archives (team select) take no EA dictionary opcodes: values
+// come only from Push (0x96), whose operands are records of the constant file
+// that the loader hands out in stream order. A record is (kind, value): 3
+// undefined, 4 register, 5 boolean, 6 zero, 7 integer, 8 the string record of
+// that index.
+struct Literal {
+  uint32_t kind, value;
+};
+constexpr Literal Undef() { return {3, 0}; }
+constexpr Literal Reg(uint32_t n) { return {4, n}; }
+constexpr Literal Bool(bool b) { return {5, b}; }
+constexpr Literal Int(uint32_t n) { return {n ? 7u : 6u, n}; }
+constexpr Literal Str(uint32_t record) { return {8, record}; }
+
+class PushAsm : public Asm {
+public:
+  using Asm::Asm;
+  void Push(std::initializer_list<Literal> items) {
+    (*this)({0x96});
+    Align();
+    sites_.push_back({size(), unsigned(literals_.size()), unsigned(items.size())});
+    (*this)({0, 0, 0, 0, 0, 0, 0, 0});  // count, array: filled by Link
+    literals_.insert(literals_.end(), items.begin(), items.end());
+  }
+  // Points each Push at consecutive records from `first`, its array words at
+  // `arrays` (+4 per literal), and writes those arrays into `actions`.
+  void Link(Bytes &code, Bytes &actions, uint32_t first, size_t arrays) const {
+    for (const auto &[at, offset, count] : sites_) {
+      nhl::branding::Store(code, at, count);  // the free Store, not Asm::Store
+      nhl::branding::Store(code, at + 4, uint32_t(arrays + 4 * offset));
+      for (unsigned i = 0; i < count; ++i)
+        nhl::branding::Store(actions, arrays + 4 * (offset + i), first + offset + i);
+    }
+  }
+  const std::vector<Literal> &literals() const { return literals_; }
+
+private:
+  struct Site {
+    size_t at;
+    unsigned offset, count;
+  };
+  std::vector<Site> sites_;
+  std::vector<Literal> literals_;
+};
+
+// _UpdateUserDisplay in 1:8 form, with each team panel's name styled. Registers:
+// 1 this, 2 _global, 3 side, 4 name / guest index, 5 group then name field,
+// 6 guest total then server attributes, 7 user count. Both sides (versus has
+// two) are always drawn. String record numbers are checked by
+// WithRankedPlayerNames; 0xCE / 0x4E / 0x11A are renamed RS_displayName /
+// RS_nameColor / textColor.
+void UserDisplayV8(PushAsm &a, size_t size) {
+  constexpr uint8_t kGetMember = 0x4E, kSetMember = 0x4F, kCallMethod = 0x52, kPop = 0x17,
+                    kNot = 0x12, kLess = 0x48, kInc = 0x50, kAdd = 0x47, kDup = 0x4C,
+                    kGetVar = 0x1C, kSub = 0x0B, kIf = 0x9D, kJump = 0x99;
+  const unsigned loop = a.Label(), end = a.Label(), users = a.Label(), guests = a.Label(),
+                 counted = a.Label(), style = a.Label(), label = a.Label(), next = a.Label();
+  a.BindAt(end, size);
+  a.Push({Int(0)});
+  a.Store(3);
+  a.Bind(loop);  // while (side < 2)
+  a.Push({Reg(3), Int(2)});
+  a({kLess, kNot});
+  a.Branch(kIf, end);
+  a.Push({Reg(3), Int(1), Reg(1), Str(0x44)});  // group = this.mSession.GetGroupAtIndex(side)
+  a({kGetMember});
+  a.Push({Str(0xBC)});
+  a({kCallMethod});
+  a.Store(5);
+  a.Push({Int(0), Reg(5), Str(0xFF)});  // users = group.GetUserCount()
+  a({kCallMethod});
+  a.Store(7);
+  a.Push({Int(0), Reg(7)});
+  a({kLess});
+  a.Branch(kIf, users);
+  // Empty side: this._SetGuestVisibility(side, false); name = ltxt("OSDK_WAIT_FOR_OPP")
+  a.Push({Bool(false), Reg(3), Int(2), Reg(1), Str(0x222)});
+  a({kCallMethod, kPop});
+  a.Push({Str(0x220), Int(1), Reg(2), Str(0xA3)});
+  a({kCallMethod});
+  a.Store(4);
+  a.Branch(kJump, style);
+  // Users: total their guests; _SetGuestText(side, total); _SetGuestVisibility(side, true);
+  // name = group.GetUserAtIndex(0).GetName()
+  a.Bind(users);
+  a.Push({Int(0), Int(0)});
+  a.Store(4);
+  a.Store(6);
+  a.Bind(guests);
+  a.Push({Reg(4), Reg(7)});
+  a({kLess, kNot});
+  a.Branch(kIf, counted);
+  a.Push({Reg(6), Int(0), Reg(4), Int(1), Reg(5), Str(0x19D)});
+  a({kCallMethod});
+  a.Push({Str(0x223)});
+  a({kCallMethod, kAdd});
+  a.Store(6);
+  a.Push({Reg(4)});
+  a({kInc});
+  a.Store(4);
+  a.Branch(kJump, guests);
+  a.Bind(counted);
+  a.Push({Reg(6), Reg(3), Int(2), Reg(1), Str(0x224)});
+  a({kCallMethod, kPop});
+  a.Push({Bool(true), Reg(3), Int(2), Reg(1), Str(0x222)});
+  a({kCallMethod, kPop});
+  a.Push({Int(0), Int(0), Int(1), Reg(5), Str(0x19D)});
+  a({kCallMethod});
+  a.Push({Str(0xC0)});
+  a({kCallMethod});
+  a.Store(4);
+  // attributes = osdk.api.Adaptor.GetPreGame().GetServerPlayerAttributes(name)
+  a.Bind(style);
+  a.Push({Reg(4), Int(1), Int(0), Str(0x31)});
+  a({kGetVar});
+  a.Push({Str(0x32)});
+  a({kGetMember});
+  a.Push({Str(0x33)});
+  a({kGetMember});
+  a.Push({Str(0x34)});
+  a({kCallMethod});
+  a.Push({Str(0xC1)});
+  a({kCallMethod});
+  a.Store(6);
+  a.Push({Reg(1), Str(0x91)});  // field = this.mTeamPanels[side].txtUserName
+  a({kGetMember});
+  a.Push({Reg(3)});
+  a({kGetMember});
+  a.Push({Str(0x236)});
+  a({kGetMember});
+  a.Store(5);
+  // field.text = attributes.RS_displayName || name
+  a.Push({Reg(5), Str(0xA1), Reg(6), Str(0xCE)});
+  a({kGetMember, kDup});
+  a.Branch(kIf, label);
+  a({kPop});
+  a.Push({Reg(4)});
+  a.Bind(label);
+  a({kSetMember});
+  // if (attributes.RS_nameColor) field.textColor = attributes.RS_nameColor - 0
+  a.Push({Reg(6), Str(0x4E)});
+  a({kGetMember, kNot});
+  a.Branch(kIf, next);
+  a.Push({Reg(5), Str(0x11A), Reg(6), Str(0x4E)});
+  a({kGetMember});
+  a.Push({Int(0)});
+  a({kSub, kSetMember});
+  a.Bind(next);
+  a.Push({Reg(3)});
+  a({kInc});
+  a.Store(3);
+  a.Branch(kJump, loop);
+}
+
+// panel[side].txtUserName: the server's label (name and Elo or placement) and the
+// rank / role text color published by the Blaze server (RankedPlayerDisplay).
 Bytes WithRankedPlayerNames(const Bytes &original) {
   auto entries = Parse(original);
   auto apt = std::find_if(entries.begin(), entries.end(),
@@ -318,11 +607,18 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   if (apt == entries.end() || constants == entries.end())
     throw std::runtime_error("team-select scripts missing");
   auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  if (actions.size() < 16 || std::memcmp(actions.data(), "Apt Data:1:8", 12) != 0)
+    throw std::runtime_error("unexpected team-select APT version");
   for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
-           {0x31, "osdk"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"},
-           {0x91, "mTeamPanels"}, {0xA1, "text"},
-           {0xC1, "GetServerPlayerAttributes"}, {0xCE, "Right side team: "},
-           {0xD1, "Left side team: "}, {0x236, "txtUserName"}}) {
+           {0x31, "osdk"}, {0x32, "api"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"}, {0x44, "mSession"},
+           {0x91, "mTeamPanels"}, {0xA1, "text"}, {0xA3, "ltxt"}, {0xBC, "GetGroupAtIndex"},
+           {0xC0, "GetName"}, {0xC1, "GetServerPlayerAttributes"}, {0xFF, "GetUserCount"},
+           {0x19D, "GetUserAtIndex"}, {0x220, "OSDK_WAIT_FOR_OPP"},
+           {0x222, "_SetGuestVisibility"}, {0x223, "GetGuestCount"},
+           {0x224, "_SetGuestText"}, {0x236, "txtUserName"},
+           // Trace-only text, renamed to the tag keys.
+           {0xCE, "Right side team: "}, {0x4E, ", hut game mode"},
+           {0x11A, "menu is not active"}}) {
     const size_t record = 32 + index * 8;
     const size_t offset = Word(pool, record + 4), length = std::strlen(name);
     if (Word(pool, record) != 1 || offset >= pool.size() ||
@@ -330,33 +626,23 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
         !std::equal(name, name + length + 1, pool.begin() + offset))
       throw std::runtime_error("unexpected team-select dictionary");
   }
-  // Same-length replacement of _SetUserName's 49-byte body. Existing GetName()
-  // callers, branch destinations, field geometry and serialized pointers stay put.
-  const Bytes body = {0x96, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x48, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x50, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x54, 0x4E,
-                     0x96, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x58, 0x4F};
-  // panel[side].txtUserName.text = attributes[name].RS_displayName || name.
-  // Skip the lookup for an empty name. The other branch keeps the plain name
-  // for an older server, unranked match, unavailable rating, or waiting label.
-  const Bytes display = {
-      0x56, 0xAF, 0x91, 0xB9, 3, 0x4E, 0xA2, 0xD1, 0x4E, 0xA2, 0xA1,
-      0xB9, 2, 0x4C, 0x12, 0x9D, 0, 0, 0, 0x1B,
-      0x5A, 0x59, 0xAE, 0x31, 0xAF, 0x33, 0xA2, 0x34, 0x52,
-      0xA2, 0xC1, 0x52, 0xA2, 0xCE, 0x4E, 0x4C,
-      0x9D, 0, 0, 0, 0, 0, 0, 3, 0x17, 0xB9, 2, 0x4F, 0};
-  auto found = std::search(actions.begin(), actions.end(), body.begin(), body.end());
-  if (body.size() != display.size() || found == actions.end() ||
-      (found - actions.begin()) % 4 != 0 ||
-      std::search(found + 1, actions.end(), body.begin(), body.end()) != actions.end())
-    throw std::runtime_error("team-select name binding not found");
-  // _parseStream requires Push literals to consume the constant table in order.
-  // This body no longer consumes its six original literal records. Compact those
-  // records and reindex the remaining Push arrays, retaining every literal value.
-  constexpr unsigned first_removed = 5787, removed = 6;
+  const Bytes update_start = {0x96, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0xD8, 0xEC, 0x4E,
+                              0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xD8, 0xF8, 0x52, 0x87};
+  constexpr size_t update_size = 0x21C;
+  const auto update = std::search(actions.begin(), actions.end(), update_start.begin(),
+                                  update_start.end());
+  const size_t user_display = update - actions.begin();
+  if (update == actions.end() || user_display % 4 != 0 ||
+      std::search(update + 1, actions.end(), update_start.begin(), update_start.end()) !=
+          actions.end() ||
+      Word(actions, user_display - 12) != update_size ||
+      Word(actions, user_display - 20) != 0x00090129)
+    throw std::runtime_error("team-select user display not found");
+  constexpr unsigned update_first = 5468, update_count = 81;
   const unsigned count = Word(pool, 24);
   if (count != 7870 || 32 + size_t(count) * 8 > pool.size())
     throw std::runtime_error("unexpected team-select literal table");
+  // Where every record is consumed (the position of its word in a Push array).
   std::vector<size_t> refs(count, actions.size());
   for (size_t p = 0; p + 12 < actions.size(); ++p) {
     if (actions[p] != 0x96 && actions[p] != 0x88) continue;
@@ -379,10 +665,32 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   }
   if (std::find(refs.begin(), refs.end(), actions.size()) != refs.end())
     throw std::runtime_error("incomplete team-select literal references");
-  for (unsigned i = first_removed + removed; i < count; ++i)
+  // The routine's 81 literals sit in one array block after the code.
+  const size_t arrays = refs[update_first];
+  for (unsigned i = 0; i < update_count; ++i)
+    if (refs[update_first + i] != arrays + 4 * i)
+      throw std::runtime_error("unexpected team-select literal arrays");
+  PushAsm a(user_display);
+  UserDisplayV8(a, update_size);
+  const auto &literals = a.literals();
+  if (literals.size() > update_count)
+    throw std::runtime_error("team-select user display uses too many literals");
+  const unsigned removed = update_count - unsigned(literals.size());
+  Bytes code = a.Finish(update_size);
+  // Later Pushes take the records after ours; their numbers drop by `removed`.
+  for (unsigned i = update_first + update_count; i < count; ++i)
     Store(actions, refs[i], i - removed);
-  pool.erase(pool.begin() + 32 + first_removed * 8,
-             pool.begin() + 32 + (first_removed + removed) * 8);
+  a.Link(code, actions, update_first, arrays);
+  std::copy(code.begin(), code.end(), actions.begin() + user_display);
+  Bytes records;
+  for (const auto &[kind, value] : literals) {
+    records.resize(records.size() + 8);
+    Store(records, records.size() - 8, kind);
+    Store(records, records.size() - 4, value);
+  }
+  const auto at = pool.begin() + 32 + update_first * 8;
+  pool.erase(at, at + update_count * 8);
+  pool.insert(pool.begin() + 32 + update_first * 8, records.begin(), records.end());
   Store(pool, 24, count - removed);
   for (unsigned i = 0; i < count - removed; ++i) {
     const size_t record = 32 + i * 8;
@@ -393,11 +701,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
       Store(pool, record + 4, offset - removed * 8);
     }
   }
-  std::copy(display.begin(), display.end(), found);
-  // Reuse two diagnostic-only dictionary slots as short property-key aliases;
-  // the field's actual name and the original player identity strings are intact.
   for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
-           {0xCE, "RS_displayName"}, {0xD1, "txtUserName"}}) {
+           {0xCE, "RS_displayName"}, {0x4E, "RS_nameColor"}, {0x11A, "textColor"}}) {
     Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
     pool.insert(pool.end(), key, key + std::strlen(key) + 1);
   }
@@ -1497,21 +1802,44 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path notification =
         "fe/ion/game/components/nhl_proshopnotification.big";
-    Write(cache / notification, WithWelcomeMessage(Source(root, notification)));
-    REXLOG_INFO("[branding] menu welcome message ready");
+    // A recent ranked game replaces the welcome: a promotion, or the rating change.
+    std::string text = "Welcome to rinkside!";
+    if (const char *name = std::getenv("NHL_PROFILE_NAME"); name && *name)
+      if (auto ranked = nhl::name_tags::LastRankedMessage(name)) text = *ranked;
+    Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
+    REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
   }
+  // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
+  const auto skipped = [](std::string_view name) {
+    const char *skip = std::getenv("NHL_BRANDING_SKIP");
+    return skip && std::string_view(skip).find(name) != std::string_view::npos;
+  };
   try {
     const std::filesystem::path team_select =
         "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
-    // Off unless NHL_RANKED_NAMES=1: with it the versus team-select screen (Play a
-    // Friend's lobby too) crashes the game's script interpreter (sub_8248B590).
-    if (!std::getenv("NHL_RANKED_NAMES")) throw std::runtime_error("off (NHL_RANKED_NAMES=1 turns it on)");
-    Write(cache / team_select, WithRankedPlayerNames(Source(root, team_select)));
-    REXLOG_INFO("[branding] ranked team-select display binding ready");
+    if (skipped("teamselect")) {
+      std::filesystem::remove(cache / team_select);
+      REXLOG_INFO("[branding] ranked team-select display skipped (NHL_BRANDING_SKIP)");
+    } else {
+      Write(cache / team_select, WithRankedPlayerNames(Source(root, team_select)));
+      REXLOG_INFO("[branding] ranked team-select display binding ready");
+    }
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
+  }
+  try {
+    const std::filesystem::path save_load =
+        "fe/ion/external/fesaveload/main/saveloadmain.big";
+    if (skipped("autosave")) {
+      std::filesystem::remove(cache / save_load);
+    } else {
+      Write(cache / save_load, WithoutAutosaveNotice(Read(root / save_load)));
+      REXLOG_INFO("[branding] autosave notice skipped");
+    }
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] autosave notice kept: {}", e.what());
   }
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.

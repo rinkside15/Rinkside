@@ -15,6 +15,8 @@
 #   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2
 #   -Only <N>         start only copy N (e.g. a second copy next to a running first)
 #   -Pad <dir>        scripted pads (NHL_DEV_PAD): copy N reads <dir>\pN.txt
+#   -DevPad           give each copy a scripted controller (src/dev_pad.cpp):
+#                     out\online-local\p<N>\pad.txt
 #   With two copies, only the window in front reads the controller.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
@@ -25,7 +27,8 @@ param(
     [string]$Tunnel = "",
     [string]$Tickets = "",
     [int]$Only = 0,
-    [string]$Pad = ""
+    [string]$Pad = "",
+    [switch]$DevPad
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -47,7 +50,14 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_ONLINE_TICKET = if ($Tickets) { ($Tickets -split ",")[$i - 1] } else { "" }
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1 -and -not $Pad) { "1" } else { "0" }
-    if ($Pad) { $env:NHL_DEV_PAD = Join-Path $Pad "p$i.txt" }
+    if ($Pad) {
+        $env:NHL_DEV_PAD = Join-Path $Pad "p$i.txt"
+    } elseif ($DevPad) {
+        $env:NHL_DEV_PAD = Join-Path $dir "pad.txt"
+        Set-Content -Encoding ascii $env:NHL_DEV_PAD ""
+    } else {
+        Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue
+    }
     Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",

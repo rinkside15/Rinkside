@@ -16,5 +16,8 @@ namespace nhl {
 // Inline so the single definition is shared across the overlay TU and the hook
 // TU without a separate .cpp.
 inline std::atomic<bool> g_block_guest_input{false};
+// Set by the text-chat box (renderer/core/nhl_chat_overlay.cpp) while the player
+// is typing; kept apart so the two overlays don't overwrite each other's flag.
+inline std::atomic<bool> g_chat_typing{false};
 
 }  // namespace nhl

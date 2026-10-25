@@ -25,6 +25,10 @@ public class ServerGame
     private const string XlspSite = "gos-core";
     private const uint XlspServiceId = 1161889797;
 
+    // When the game last entered IN_GAME (null outside play): a player leaving
+    // during play is reported as a forfeit (ResultForwarder.Forfeit).
+    public DateTime? InGameSince { get; set; }
+
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
         var game = new ServerGame(creator, request, zamboniTopology);
@@ -207,7 +211,7 @@ public class ServerGame
     {
         // Complete the bounded lookup before reserving a slot. The label is
         // published in both setup and player-joining notifications, never in identity.
-        string? rankedDisplay = null;
+        RankedPlayerDisplay.Display? rankedDisplay = null;
         if (ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked) &&
             ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "1")
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
@@ -237,8 +241,7 @@ public class ServerGame
                 throw new ArgumentOutOfRangeException();
         }
 
-        if (rankedDisplay != null)
-            replicatedGamePlayer.mPlayerAttribs[RankedPlayerDisplay.Attribute] = rankedDisplay;
+        rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
 
         ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
 
@@ -300,6 +303,15 @@ public class ServerGame
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
+        if (InGameSince is DateTime since && ServerPlayers.Count == 2 &&
+            ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
+        {
+            var opponent = ServerPlayers.Values.First(p => p.UserIdentification.mAccountId != leaver.UserIdentification.mAccountId);
+            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent.UserIdentification.mName,
+                                    (DateTime.UtcNow - since).TotalSeconds);
+            InGameSince = null;  // the remaining player leaving afterwards is not a second forfeit
+        }
+
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mPlayerRemovedTitleContext = 0,

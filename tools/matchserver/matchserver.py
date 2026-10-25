@@ -29,6 +29,12 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
     GET    /api/players/<username>                       -> stats, rank, and recent matches
+    GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
+                                                            (ranked rating after each game)
+    GET    /api/players/<username>/vs/<opponent>         -> head-to-head {"wins", "losses", "draws"}
+    GET    /api/players/<username>/last-ranked           -> latest ranked game: {"change", "rating",
+                                                            "rank_before", "rank", "promoted",
+                                                            "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
     GET    /                                             -> leaderboard website (web/)
@@ -38,6 +44,9 @@ production - passwords and tokens travel in request bodies/headers):
            reports/ next to the database (the newest MAX_REPORTS)
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
+    POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
+           {"match_id", "mode", "quitter", "opponent", "elapsed"} -> {"status": "voided"
+           (within EARLY_DISCONNECT_GRACE seconds) | "forfeit" (quitter loses 0-1)}
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -105,6 +114,20 @@ ELO_K = 32.0
 MAX_DATAGRAM = 1200
 
 
+PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
+UNRANKED = "Unranked"
+EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
+
+
+RANK_THRESHOLDS = ((900, "Prospect"), (1100, "Starter"), (1300, "All-Star"), (1500, "Hall of Fame"))
+RANK_ORDER = (UNRANKED, "Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame")
+
+
+def rank_for(rating: float, ranked_games: int) -> str:
+    """The rank shown for a player: none until placement games are done."""
+    return rank_for_rating(rating) if ranked_games >= PLACEMENT_GAMES else UNRANKED
+
+
 def rank_for_rating(rating: float) -> str:
     """Five hockey-themed Elo tiers; the starting 1000 rating is Prospect."""
     if rating >= 1500:
@@ -116,6 +139,27 @@ def rank_for_rating(rating: float) -> str:
     if rating >= 900:
         return "Prospect"
     return "Rookie"
+
+
+# Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
+ROLES = ("dev", "donator")
+# In-game gamertag style: text color and an optional glow color (0xRRGGBB). Rank
+# colors are the launcher's (tools/launcher/main.cpp EloRankColor).
+NAME_TAGS = {
+    UNRANKED: (0xFFFFFF, None),
+    "Rookie": (0xA6B8CC, None),
+    "Prospect": (0x66D6AD, None),
+    "Starter": (0x66B8FF, None),
+    "All-Star": (0xC294F5, 0xC294F5),
+    "Hall of Fame": (0xF0BF59, 0xF0BF59),
+    "dev": (0xFF4848, 0xFF1A1A),
+    "donator": (0x5CFF7A, 0x1AFF4A),
+}
+
+
+def name_tag(rank: str, role: str = "") -> dict:
+    color, glow = NAME_TAGS[role or rank]
+    return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
 # Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
 LOGIN_FAILS_PER_IP = 20
@@ -208,6 +252,21 @@ class Accounts:
                 );
                 """
             )
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
+            if "role" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+
+    def set_role(self, username: str, role: str) -> str:
+        """Grant a role from ROLES, or clear it with "". Returns the stored username."""
+        if role and role not in ROLES:
+            raise ApiError(400, "role must be one of: " + ", ".join(ROLES))
+        with self._lock, self._db:
+            row = self._db.execute("SELECT username FROM users WHERE username = ?",
+                                   (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
+        return row[0]
 
     @staticmethod
     def _hash_password(password: str, salt: bytes) -> bytes:
@@ -495,6 +554,8 @@ class Records:
                 self._db.execute("ALTER TABLE matches ADD COLUMN host_elo_after REAL")
             if "guest_elo_after" not in match_columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN guest_elo_after REAL")
+            if "forfeit_by" not in match_columns:
+                self._db.execute("ALTER TABLE matches ADD COLUMN forfeit_by INTEGER")
 
     def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
         with self._lock, self._db:
@@ -567,6 +628,40 @@ class Records:
             self._apply_locked(self._row(match_id))
             return "confirmed"
 
+    def server_forfeit(self, match_id: str, mode: str, quitter: str, opponent: str, elapsed) -> str:
+        """A player the Blaze server saw leave (or drop) mid-game. Before
+        EARLY_DISCONNECT_GRACE seconds of play the match is voided for both; after it,
+        the quitter loses 0-1. A result already recorded for the match stands."""
+        if mode not in MODES:
+            raise ApiError(400, "unknown mode")
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
+            raise ApiError(400, "elapsed must be a non-negative number of seconds")
+        with self._lock, self._db:
+            ids = {}
+            for name in (quitter, opponent):
+                row = self._db.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE",
+                                       (name,)).fetchone()
+                if not row:
+                    return f"no account {name}"
+                ids[name] = row[0]
+            if ids[quitter] == ids[opponent]:
+                raise ApiError(400, "a player can't play themselves")
+            if self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
+                return "already recorded"
+            now = time.time()
+            if elapsed < EARLY_DISCONNECT_GRACE:
+                self._db.execute(
+                    "INSERT INTO matches (id, mode, host_id, guest_id, created, status, resolved_at, "
+                    "forfeit_by) VALUES (?, ?, ?, ?, ?, 'voided', ?, ?)",
+                    (match_id, mode, ids[opponent], ids[quitter], now, now, ids[quitter]))
+                return "voided"
+            self._db.execute(
+                "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, "
+                "guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', 1, 0, ?, ?)",
+                (match_id, mode, ids[opponent], ids[quitter], now, now, ids[quitter]))
+            self._apply_locked(self._row(match_id))
+            return "forfeit"
+
     def _settle_stale_locked(self) -> None:
         """Counts host reports the guest never answered."""
         rows = self._db.execute(
@@ -615,7 +710,7 @@ class Records:
     def leaderboard(self, mode: str, limit: int) -> list[dict]:
         ranked = mode in RANKED_MODES
         order = "s.rating DESC" if ranked else "s.wins DESC, (s.goals_for - s.goals_against) DESC"
-        where = "s.ranked_games > 0" if ranked else "s.games > 0"
+        where = f"s.ranked_games >= {PLACEMENT_GAMES}" if ranked else "s.games > 0"
         with self._lock, self._db:
             self._settle_stale_locked()
             rows = self._db.execute(
@@ -649,22 +744,97 @@ class Records:
                                       "LIMIT 8").fetchall()
         return {"players": players, "games": games, "recent": [dict(zip(MATCH_COLS, r)) for r in recent]}
 
+    def _user_id_locked(self, username: str) -> tuple[int, str]:
+        row = self._db.execute("SELECT id, username FROM users WHERE username = ?",
+                               (username,)).fetchone()
+        if not row:
+            raise ApiError(404, "no such player")
+        return row
+
+    def rating_history(self, username: str, limit: int = 100) -> dict:
+        """Rating after each counted ranked game, oldest first (profile graph)."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            uid, name = self._user_id_locked(username)
+            rows = self._db.execute(
+                "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
+                "ELSE m.guest_elo_after END, CASE WHEN m.host_id = ? THEN m.host_elo_change "
+                "ELSE m.guest_elo_change END FROM matches m WHERE (m.host_id = ? OR m.guest_id = ?) "
+                "AND m.status = 'confirmed' AND m.mode IN (%s) ORDER BY m.resolved_at DESC LIMIT ?"
+                % ",".join("?" * len(RANKED_MODES)),
+                (uid, uid, uid, uid, *RANKED_MODES, max(1, min(limit, 500)))).fetchall()
+        return {"username": name, "start": START_RATING, "points": [
+            {"match_id": r[0], "time": r[1], "rating": round(r[2]), "change": round(r[3])}
+            for r in reversed(rows) if r[2] is not None]}
+
+    def head_to_head(self, a: str, b: str) -> dict:
+        """Counted games between two players, from a's side."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            ida, name_a = self._user_id_locked(a)
+            idb, name_b = self._user_id_locked(b)
+            rows = self._db.execute(
+                "SELECT host_id, host_score, guest_score, created FROM matches WHERE status = "
+                "'confirmed' AND ((host_id = ? AND guest_id = ?) OR (host_id = ? AND guest_id = ?)) "
+                "ORDER BY created", (ida, idb, idb, ida)).fetchall()
+        wins = losses = draws = 0
+        for host, hs, gs, _ in rows:
+            mine, theirs = (hs, gs) if host == ida else (gs, hs)
+            wins += mine > theirs
+            losses += mine < theirs
+            draws += mine == theirs
+        return {"player": name_a, "opponent": name_b, "games": len(rows), "wins": wins,
+                "losses": losses, "draws": draws, "last": rows[-1][3] if rows else None}
+
+    def last_ranked(self, username: str) -> dict | None:
+        """The player's latest counted ranked game, for the post-game rating summary
+        and rank-up notices: rating change, rank before and after, and the next tier."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            uid, name = self._user_id_locked(username)
+            row = self._db.execute(
+                "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
+                "ELSE m.guest_elo_after END, CASE WHEN m.host_id = ? THEN m.host_elo_change "
+                "ELSE m.guest_elo_change END, m.forfeit_by FROM matches m WHERE (m.host_id = ? OR "
+                "m.guest_id = ?) AND m.status = 'confirmed' AND m.mode IN (%s) "
+                "ORDER BY m.resolved_at DESC LIMIT 1" % ",".join("?" * len(RANKED_MODES)),
+                (uid, uid, uid, uid, *RANKED_MODES)).fetchone()
+            if not row or row[2] is None:
+                return None
+            games = self._db.execute("SELECT ranked_games FROM stats WHERE user_id = ?",
+                                     (uid,)).fetchone()[0]
+        after, change = row[2], row[3]
+        before_rank = rank_for(after - change, games - 1)
+        after_rank = rank_for(after, games)
+        upcoming = [(t, n) for t, n in RANK_THRESHOLDS if t > after]
+        return {
+            "username": name, "match_id": row[0], "time": row[1], "rating": round(after),
+            "change": round(change), "rank_before": before_rank, "rank": after_rank,
+            "promoted": RANK_ORDER.index(after_rank) > RANK_ORDER.index(before_rank),
+            "forfeit": row[4] is not None,
+            "next_rank": upcoming[0][1] if upcoming and after_rank != UNRANKED else None,
+            "to_next": round(upcoming[0][0] - after) if upcoming and after_rank != UNRANKED else None,
+        }
+
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
-            u = self._db.execute("SELECT id, username, created FROM users WHERE username = ?",
+            u = self._db.execute("SELECT id, username, created, role FROM users WHERE username = ?",
                                  (username,)).fetchone()
             if not u:
                 raise ApiError(404, "no such player")
             s = self._db.execute(
-                "SELECT rating, games, wins, losses, draws, goals_for, goals_against FROM stats "
-                "WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0)
+                "SELECT rating, games, wins, losses, draws, goals_for, goals_against, ranked_games "
+                "FROM stats WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0, 0)
             recent = self._db.execute(
                 PLAYER_MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
                 "AND m.status IN ('confirmed', 'reported', 'disputed') "
                 "ORDER BY m.created DESC LIMIT 20", (START_RATING, START_RATING, u[0], u[0])).fetchall()
+        rank = rank_for(s[0], s[7])
         return {
-            "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank_for_rating(s[0]),
+            "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
+            "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
+            "role": u[3], "tag": name_tag(rank, u[3]),
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
@@ -1225,8 +1395,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     self._send(200, out)
                 elif method == "GET" and path.startswith("/api/players/"):
-                    name = urllib.parse.unquote(path[len("/api/players/"):])
-                    self._send(200, records.player(name))
+                    parts = [urllib.parse.unquote(p) for p in path[len("/api/players/"):].split("/")]
+                    if len(parts) == 1:
+                        self._send(200, records.player(parts[0]))
+                    elif len(parts) == 2 and parts[1] == "history":
+                        self._send(200, records.rating_history(parts[0]))
+                    elif len(parts) == 2 and parts[1] == "last-ranked":
+                        last = records.last_ranked(parts[0])
+                        if last is None:
+                            raise ApiError(404, "no ranked games yet")
+                        self._send(200, last)
+                    elif len(parts) == 3 and parts[1] == "vs":
+                        self._send(200, records.head_to_head(parts[0], parts[2]))
+                    else:
+                        raise ApiError(404, "not found")
                 elif path == "/api/friends" and method in ("GET", "POST") and friends:
                     uid, _ = self._user()
                     if method == "POST":
@@ -1250,6 +1432,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                elif method == "POST" and path == "/api/server/forfeit":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"status": records.server_forfeit(
+                        str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
+                        str(b.get("opponent", "")), b.get("elapsed"))})
                 elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
                     pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
@@ -1317,10 +1507,21 @@ def main() -> None:
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("--server-key-file", help="read --server-key from this file")
+    ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
+                    help="give a player a gamertag role (" + ", ".join(ROLES) +
+                    ", or none to clear) in --db, then exit")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.set_role:
+        username, role = args.set_role
+        try:
+            name = Accounts(args.db).set_role(username, "" if role == "none" else role)
+        except ApiError as e:
+            ap.error(e.message)
+        print(f"{name}: {role}")
+        return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
