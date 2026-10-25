@@ -5,7 +5,7 @@ A player card's id is the player's game_id in the roster (the game draws the car
 the roster entry), so the card set must come from the same roster as the players' games:
 a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
 
-Per player on a team the game has jersey art for: position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
+Per player with a headshot (the roster's hasportrait: a card of another shows a silhouette) on a team the game has jersey art for: position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
 country, and from the roster's ratings the five card ratings (skaters: skating,
 shooting, hands, checking, defence; goalies: glove, stick, five hole, rebounds,
 positioning) and an overall, weighted as the game's own NHL 12 card set rates its
@@ -98,7 +98,7 @@ def cards(db, old, teams):
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
-        if not pid or not team or team not in teams or pid in have or pid not in ratings:
+        if not pid or not team or team not in teams or pid in have or pid not in ratings or not bio.get(i, "hasportrait"):
             continue
         pos = bio.get(i, "position")
         if pos == 4:
