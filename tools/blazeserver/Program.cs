@@ -172,6 +172,21 @@ internal class Program
         tdfFactory.RegisterTdfType(typeof(ClubReportOtpGame));
         tdfFactory.RegisterTdfType(typeof(CustomPlayerReportOtpLeagueGame));
 
+        // Every TDF type up front: TdfFactory registers a type on its first decode, and of two
+        // requests of a new type decoded at once one loses that race and decodes empty (two
+        // players signing in together: a request without its fields, ERR_SYSTEM).
+        var registered = 0;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Type[] types;
+            try { types = assembly.GetTypes(); }
+            catch (System.Reflection.ReflectionTypeLoadException e) { types = e.Types.Where(t => t != null).ToArray()!; }
+            foreach (var type in types)
+                if (type.IsDefined(typeof(TdfStruct), false) || type.BaseType == typeof(TdfUnion))
+                    if (tdfFactory.RegisterTdfType(type)) registered++;
+        }
+        Logger.Info($"{registered} TDF types registered");
+
         await core.Start(-1).ConfigureAwait(false);
     }
 
