@@ -36,8 +36,14 @@ public static class HutHelper
             mListTrainingCards = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_training_cards")).ToList(),
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
+        cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
         return cardData;
     }
+
+    // Gold from 80 (as the card set's rare cards), silver from 70, else bronze; items (no
+    // rating) gold when rare.
+    public static byte Grade(byte rating, byte rare) =>
+        rating >= 80 || (rating == 0 && rare != 0) ? (byte)3 : rating >= 70 ? (byte)2 : (byte)1;
 
     public static async Task<ISTradeInfo> ReadTrade(NpgsqlDataReader reader, long readerUserId)
     {

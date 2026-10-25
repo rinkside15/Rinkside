@@ -196,9 +196,14 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         return new StoreGetPackTypesResponse
         {
+            mFolders = UltimateTeam.PackConfig.Folders.Select((folder, i) => new StoreFolder
+            {
+                mId = (byte)folder.Id, mName = folder.Name, mDescription = folder.Description, mOrder = (byte)i,
+            }).ToList(),
             mFreePack = 0,
-            mPremiumPacksHidden = 0,
-            mPackTypeList = UltimateTeam.PackConfig.Packs.Select(pack => pack.StorePackTypeData).ToList(),
+            // Packs off the shelf (hidden: the starter pack) stay out.
+            mPackTypeList = UltimateTeam.PackConfig.Packs.Where(pack => pack.State != 0)
+                .Select(pack => pack.StorePackTypeData).ToList(),
             mServerTime = UltimateTeam.TimeNowSeconds(),
         };
     }

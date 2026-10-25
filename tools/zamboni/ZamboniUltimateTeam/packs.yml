@@ -19,6 +19,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 0
+    Name: "Starter Pack"
+    Description: "Your first team."
+    Folder: 1
+    Category: 0
+    ArtId: 0
     Loot:
       Guaranteed:
         - CardType: Kit
@@ -110,6 +115,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Peewee Pack"
+    Description: "5 items, mostly bronze."
+    Folder: 1
+    Category: 0
+    ArtId: 0
     Loot:
       Guaranteed:
         - CardType: Player
@@ -161,6 +171,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Standard Pack"
+    Description: "5 items with at least one silver."
+    Folder: 1
+    Category: 1
+    ArtId: 1
     Loot:
       Guaranteed:
         - CardType: Player
@@ -215,6 +230,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Premium Pack"
+    Description: "9 items, more gold."
+    Folder: 1
+    Category: 2
+    ArtId: 2
     Loot:
       Limits:
         Coach: 1
@@ -339,6 +359,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Jumbo Pack"
+    Description: "12 items."
+    Folder: 1
+    Category: 3
+    ArtId: 3
     Loot:
       Limits:
         Coach: 1
@@ -464,6 +489,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Consumables Pack"
+    Description: "Contracts and training."
+    Folder: 1
+    Category: 4
+    ArtId: 4
     Loot:
       Randomized:
         - Count: 4
@@ -539,6 +569,11 @@ Packs:
     Quantity: 0
     SaleType: 0
     State: 1
+    Name: "Team Items Pack"
+    Description: "Jerseys, logos and arenas."
+    Folder: 1
+    Category: 5
+    ArtId: 5
     Loot:
       Limits:
         Coach: 1

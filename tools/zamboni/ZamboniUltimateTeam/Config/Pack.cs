@@ -15,6 +15,13 @@ namespace ZamboniUltimateTeam.Config
         public int Quantity { get; set; }
         public int SaleType { get; set; }
         public int State { get; set; }
+        // What the store shows (NHL Legacy's store takes them from the server).
+        public string Name { get; set; } = "";
+        public string Description { get; set; } = "";
+        public int Folder { get; set; } = 1;
+        public int Category { get; set; }
+        public int ArtId { get; set; }
+        public int Premium { get; set; }
 
         public Loot Loot { get; set; } = new();
 
@@ -24,7 +31,8 @@ namespace ZamboniUltimateTeam.Config
         [YamlIgnore]
         public StorePackTypeData StorePackTypeData => new()
         {
-            mId = (StorePackId)PackStoreId,
+            // NHL Legacy buys a pack by this id (createPack's PTYP): the pack type.
+            mId = (StorePackId)PackId,
             mCoinCost = CoinCost,
             mAttributes = (StorePackAttribute)Attributes,
             mAvailability = (StorePackAvailability)Availability,
@@ -33,6 +41,17 @@ namespace ZamboniUltimateTeam.Config
             mQuantity = Quantity,
             mSaleType = (StoreSaleType)SaleType,
             mState = (StorePackState)State,
+            mName = Name,
+            mDescription = Description,
+            mDescriptionExtra = "",
+            mDimensions = "",
+            mFolder = (byte)Folder,
+            mCategory = (byte)Category,
+            mArtId = (ushort)ArtId,
+            mAssetId = (uint)ArtId,
+            mPackId = (short)PackId,
+            mPackTypeId = (short)PackId,
+            mPremium = (byte)Premium,
         };
     }
 }

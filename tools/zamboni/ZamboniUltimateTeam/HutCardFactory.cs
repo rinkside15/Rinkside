@@ -33,6 +33,7 @@ public static class HutCardFactory
             mDiscardPrice = 0,
             mRareFlag = 0,
             mRating = 0,
+            mGrade = 1,
             mSalaryCap = 0,
             mListStats = new List<int>(),
             mCardSubTypeId = cardSubType,

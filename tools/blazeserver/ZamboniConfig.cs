@@ -47,6 +47,7 @@ public class ZamboniConfig
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
+    public string HutNewsText { get; set; } = "Ultimate Team with this season's players. Coins are on the house: open as many packs as you like.";
     // Hockey Ultimate Team: credits a club never goes below (0: the game's own economy).
     public int HutMinimumCredits { get; set; } = 9_999_999;
 

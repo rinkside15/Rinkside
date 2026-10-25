@@ -293,6 +293,7 @@ public static class UltimateDatabase
                 mDiscardPrice = 0,
                 mRareFlag = reader.GetByte(reader.GetOrdinal("rare")),
                 mRating = (byte)rating,
+                mGrade = HutHelper.Grade((byte)rating, reader.GetByte(reader.GetOrdinal("rare"))),
                 mSalaryCap = HutHelper.DetermineSalary(attributes),
                 mListStats = new List<int>
                 {

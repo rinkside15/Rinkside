@@ -26,6 +26,11 @@ public struct CardData
     [TdfMember("FTNS")] 
     public byte mCareerRemaining;
 
+    // NHL Legacy: the card's grade (1 bronze, 2 silver, 3 gold), which picks its background
+    // art (player_backgrounds/common_N, rare_N; there is no 0).
+    [TdfMember("GRAD")]
+    public byte mGrade;
+
     [TdfMember("INJG")] 
     public byte mInjuryGames;
 

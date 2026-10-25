@@ -6,11 +6,11 @@ namespace ZamboniUltimateTeam.Responses;
 [TdfStruct]
 public struct StoreGetPackTypesResponse
 {
+    [TdfMember("FLDS")]
+    public List<StoreFolder> mFolders;
+
     [TdfMember("FRPK")] 
     public short mFreePack;
-    
-    [TdfMember("PPH")] 
-    public byte mPremiumPacksHidden;
     
     [TdfMember("PTPS")] 
     public List<StorePackTypeData> mPackTypeList;
