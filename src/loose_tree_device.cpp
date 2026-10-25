@@ -30,6 +30,7 @@
 #include "rx2_ffi.h"
 #endif
 
+#include "branding.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
 
@@ -304,6 +305,29 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
+    // RinkSide branding: arena textures with EA logos are served with the logos
+    // redrawn (src/branding_assets.cpp). The patched copy lives while a handle
+    // holds it and is rebuilt on a later open; files without EA art are
+    // remembered and streamed from disk.
+    if (EndsWithCi(name_, ".rx2") && (StartsWithCi(path(), "rendering\\stadium\\") ||
+                                      StartsWithCi(path(), "rendering\\jumbotron\\") ||
+                                      StartsWithCi(path(), "rendering\\icesurface\\") ||
+                                      StartsWithCi(path(), "rendering\\puck\\") ||
+                                      StartsWithCi(path(), "rendering\\banner\\"))) {
+      std::lock_guard<std::mutex> guard(branding_mu_);
+      auto data = branded_.lock();
+      if (!data && !unbranded_) {
+        unsigned redrawn = 0;
+        data = nhl::branding::PatchArenaTextures(ReadFile(host_), &redrawn);
+        unbranded_ = !data;
+        branded_ = data;
+        if (data) REXLOG_INFO("[branding] {}: {} EA logo(s) redrawn", path(), redrawn);
+      }
+      if (data) {
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     *out_file = new HostFile(desired_access, this, host_);
     return X_STATUS_SUCCESS;
   }
@@ -316,6 +340,9 @@ class LooseTreeEntry final : public fs::Entry {
   std::shared_ptr<const std::vector<uint8_t>> synth_;
   bool synth_resolved_ = false;
   bool registered_ = false;  // Stage-1: registered served bytes with the registry once
+  std::mutex branding_mu_;   // guards branded_ / unbranded_
+  std::weak_ptr<const std::vector<uint8_t>> branded_;
+  bool unbranded_ = false;   // arena file checked: no EA logos in it
 };
 
 }  // namespace

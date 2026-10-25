@@ -252,14 +252,16 @@ internal class GameManager : GameManagerBase.Server
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         var serverGameReplicatedGamePlayer = serverGame.ReplicatedGamePlayers[request.mPlayerId];
-        serverGameReplicatedGamePlayer.mPlayerAttribs = request.mPlayerAttributes;
+        var attributes = RankedPlayerDisplay.PreserveAttribute(
+            serverGameReplicatedGamePlayer.mPlayerAttribs, request.mPlayerAttributes);
+        serverGameReplicatedGamePlayer.mPlayerAttribs = attributes;
         serverGame.ReplicatedGamePlayers[request.mPlayerId] = serverGameReplicatedGamePlayer;
 
         foreach (var participant in serverGame.ServerPlayers.Values)
             NotifyPlayerAttribChangeAsync(participant.BlazeServerConnection, new NotifyPlayerAttribChange
             {
                 mGameId = serverGame.ReplicatedGameData.mGameId,
-                mPlayerAttribs = request.mPlayerAttributes,
+                mPlayerAttribs = attributes,
                 mPlayerId = request.mPlayerId
             });
 
