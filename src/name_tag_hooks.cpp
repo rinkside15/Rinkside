@@ -19,10 +19,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <rex/logging.h>
 #include <set>
 #include <string>
 #include <unordered_map>
+
+REX_EXTERN(__imp__sub_836589C8);
+REX_EXTERN(__imp__sub_82E302D0);
+REX_EXTERN(__imp__sub_82E2CE90);
+REX_EXTERN(__imp__sub_83610A68);
 
 namespace {
 constexpr uint32_t kLabelDraw = 0x8365FDC8;
@@ -79,10 +85,39 @@ void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
   if (current != wanted) REX_STORE_U32(at, wanted);
 }
 
+// Glow: the label routine sets constants (sub_836589C8), binds the texture,
+// applies the pass (sub_82E302D0) and draws (sub_82E2CE90). For a label with a
+// glow color, the draw hook first replays constants + pass + draw for 8 copies
+// offset around the text in the glow color at low alpha, then restores the
+// text's constants and pass and lets the real draw go on top.
+constexpr uint32_t kLabelBind = 0x8365FDF4, kLabelApply = 0x8365FE08, kLabelSubmit = 0x8365FE18;
+struct GlowDraw {
+  bool pending = false, have_bind = false, have_apply = false;
+  uint32_t color = 0;
+  PPCContext setup, bind, apply;
+};
+thread_local GlowDraw g_glow;
+
+void SetTint(PPCContext &ctx, uint8_t *base, uint32_t rgb, std::optional<float> alpha) {
+  for (int channel = 0; channel < 3; ++channel) {
+    const float value = float((rgb >> (16 - 8 * channel)) & 0xFF) / 255.0f;
+    uint32_t bits;
+    std::memcpy(&bits, &value, 4);
+    REX_STORE_U32(ctx.r9.u32 + 4 * channel, bits);
+  }
+  if (alpha) {
+    uint32_t bits;
+    std::memcpy(&bits, &*alpha, 4);
+    REX_STORE_U32(ctx.r9.u32 + 12, bits);
+  }
+}
+
 bool RestyleTint(PPCContext &ctx, uint8_t *base) {
+  g_glow.pending = false;
   auto style = nhl::name_tags::TestStyle();
+  std::string tag = "test";
   if (!style) {
-    const auto tag = Gamertag(ctx, base);
+    tag = Gamertag(ctx, base);
     if (tag.empty()) return false;
     static std::mutex mutex;
     static std::set<std::string> seen;
@@ -90,18 +125,65 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
       REXLOG_INFO("[name-tags] indicator label for gamertag {}", tag);
     style = nhl::name_tags::ForGamertag(tag);
     if (!style) return false;
-    uint32_t alpha_bits = REX_LOAD_U32(ctx.r9.u32 + 12);  // the label's fade
-    float alpha;
-    std::memcpy(&alpha, &alpha_bits, 4);
-    if (alpha > 0.5f) ShotForTesting(tag);
   }
-  for (int channel = 0; channel < 3; ++channel) {
-    const float value = float((style->color >> (16 - 8 * channel)) & 0xFF) / 255.0f;
-    uint32_t bits;
-    std::memcpy(&bits, &value, 4);
-    REX_STORE_U32(ctx.r9.u32 + 4 * channel, bits);
+  uint32_t alpha_bits = REX_LOAD_U32(ctx.r9.u32 + 12);  // the label's fade
+  float alpha;
+  std::memcpy(&alpha, &alpha_bits, 4);
+  if (alpha > 0.9f) {
+    static int logged = 0;
+    if (std::getenv("NHL_NAME_TAG_SHOTS") && logged < 12)
+      REXLOG_INFO("[name-tags] visible label {} at x={:.1f} y={:.1f} alpha={:.2f}", logged++,
+                  ctx.f1.f64, ctx.f2.f64, alpha);
+    ShotForTesting(tag);
+  }
+  SetTint(ctx, base, style->color, std::nullopt);
+  // EXPERIMENTAL (NHL_NAME_TAG_GLOW=1): the halo replay currently stops the label
+  // itself from drawing in-game, so it is off by default.
+  static const bool glow_on = std::getenv("NHL_NAME_TAG_GLOW") != nullptr;
+  if (style->glow && glow_on) {
+    g_glow.pending = true;
+    g_glow.have_bind = g_glow.have_apply = false;
+    g_glow.color = *style->glow;
+    g_glow.setup = ctx;
   }
   return true;
+}
+
+void DrawGlow(PPCContext &submit, uint8_t *base) {
+  GlowDraw glow = g_glow;
+  g_glow.pending = false;
+  if (!glow.pending || !glow.have_bind || !glow.have_apply) return;
+  PPCContext setup = glow.setup;
+  const uint32_t tint = setup.r9.u32;
+  uint32_t saved[4];
+  for (int i = 0; i < 4; ++i) saved[i] = REX_LOAD_U32(tint + 4 * i);
+  float alpha;
+  std::memcpy(&alpha, &saved[3], 4);
+  if (alpha <= 0.0f) return;
+  constexpr float kRadius = 0.0035f, kDiagonal = 1.4142f;  // position is in screen units (-1..1)
+  static constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
+                                        {kDiagonal / 2, kDiagonal / 2}, {-kDiagonal / 2, kDiagonal / 2},
+                                        {kDiagonal / 2, -kDiagonal / 2}, {-kDiagonal / 2, -kDiagonal / 2}};
+  for (const auto &tap : kTaps) {
+    PPCContext c = glow.setup;
+    c.f1.f64 += tap[0] * kRadius;
+    c.f2.f64 += tap[1] * kRadius;
+    SetTint(c, base, glow.color, alpha * 0.3f);
+    __imp__sub_836589C8(c, base);
+    PPCContext t = glow.bind;
+    __imp__sub_83610A68(t, base);
+    PPCContext a = glow.apply;
+    __imp__sub_82E302D0(a, base);
+    PPCContext s = submit;
+    __imp__sub_82E2CE90(s, base);
+  }
+  for (int i = 0; i < 4; ++i) REX_STORE_U32(tint + 4 * i, saved[i]);
+  PPCContext c = glow.setup;
+  __imp__sub_836589C8(c, base);
+  PPCContext t = glow.bind;
+  __imp__sub_83610A68(t, base);
+  PPCContext a = glow.apply;
+  __imp__sub_82E302D0(a, base);
 }
 
 void Restyle(PPCContext &ctx, uint8_t *base) {
@@ -133,8 +215,11 @@ extern "C" REX_FUNC(sub_83614068) {
   REXLOG_INFO("[name-tags] probe: owner {:08X}, {} label textures", owner, g_label_textures.size());
 }
 
-REX_EXTERN(__imp__sub_83610A68);
 extern "C" REX_FUNC(sub_83610A68) {
+  if (ctx.lr == kLabelBind && g_glow.pending) {
+    g_glow.bind = ctx;
+    g_glow.have_bind = true;
+  }
   if (Probing()) {
     static std::set<uint32_t> callers;
     std::lock_guard lock(g_probe_mutex);
@@ -149,7 +234,22 @@ extern "C" REX_FUNC(sub_83610A68) {
   __imp__sub_83610A68(ctx, base);
 }
 
-REX_EXTERN(__imp__sub_836589C8);
+extern "C" REX_FUNC(sub_82E302D0) {
+  if (ctx.lr == kLabelApply && g_glow.pending) {
+    g_glow.apply = ctx;
+    g_glow.have_apply = true;
+  }
+  __imp__sub_82E302D0(ctx, base);
+}
+
+extern "C" REX_FUNC(sub_82E2CE90) {
+  if (ctx.lr != kLabelSubmit || !g_glow.pending) return __imp__sub_82E2CE90(ctx, base);
+  // Text first, then its halo (each glow copy redoes constants, texture, pass, draw).
+  PPCContext submit = ctx;
+  __imp__sub_82E2CE90(ctx, base);
+  DrawGlow(submit, base);
+}
+
 extern "C" REX_FUNC(sub_836589C8) {
   if (ctx.lr == kLabelDraw) Restyle(ctx, base);
   __imp__sub_836589C8(ctx, base);
