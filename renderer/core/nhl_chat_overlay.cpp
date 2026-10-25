@@ -54,6 +54,8 @@ ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
 
 }  // namespace
 
+ImFont* ChatFont() { return g_font; }
+
 NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {}
 
 NhlChatDialog::~NhlChatDialog() { nhl::g_chat_typing.store(false, std::memory_order_relaxed); }

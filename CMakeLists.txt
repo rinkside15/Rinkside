@@ -110,6 +110,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE renderer/core/nhl_overlay.cpp)
     # In-game text chat box (src/chat.h); same drawer and input gate.
     target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
+    # Post-game rating summary card (rank icons, rating change, progress).
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.

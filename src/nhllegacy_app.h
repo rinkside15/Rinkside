@@ -51,6 +51,7 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_overlay.h"
 #include "renderer/core/nhl_chat_overlay.h"
+#include "renderer/core/nhl_rating_card.h"
 #include "renderer/core/nhl_settings.h"
 #endif
 #include "tools/replay/src/image_dump.h"
@@ -571,14 +572,18 @@ class NhllegacyApp : public rex::ReXApp {
   // a controller poll (host-side InputSystem::GetState — catches both Xbox
   // XInput and PlayStation/SDL pads, both mapped to X_INPUT_GAMEPAD_GUIDE) and
   // the Vulkan fps/draws snapshot for the perf HUD.
-  // The chat box's font joins the ImGui atlas before it is built.
-  void OnConfigureFonts(ImFontAtlas* atlas) override { nhl::ui::NhlChatDialog::AddFont(atlas); }
+  // The chat font and the rank icons join the ImGui atlas before it is built.
+  void OnConfigureFonts(ImFontAtlas* atlas) override {
+    nhl::ui::NhlChatDialog::AddFont(atlas);
+    nhl::ui::NhlRatingCard::AddIcons(atlas);  // last: builds the atlas
+  }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     if (!std::getenv("NHL_VK_BACKEND")) {
       return;  // enhancements overlay belongs to the Vulkan-fsi enhancement set
     }
     chat_overlay_ = std::make_unique<nhl::ui::NhlChatDialog>(drawer);
+    rating_card_ = std::make_unique<nhl::ui::NhlRatingCard>(drawer);
     auto poll_pad = [this]() -> nhl::ui::PadState {
       nhl::ui::PadState pad;
       auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system());
@@ -962,6 +967,7 @@ class NhllegacyApp : public rex::ReXApp {
     // calls drawer->RemoveDialog). Resetting it after teardown would dangle.
     enh_overlay_.reset();
     chat_overlay_.reset();
+    rating_card_.reset();
 #endif
     // Only reached on the normal (non-replay) path; replay mode fast-exits above.
     if (replay_thread_.joinable()) {
@@ -1048,5 +1054,6 @@ class NhllegacyApp : public rex::ReXApp {
   // destroyed in OnShutdown before the SDK tears down the ImGui drawer).
   std::unique_ptr<nhl::ui::NhlEnhancementsDialog> enh_overlay_;
   std::unique_ptr<nhl::ui::NhlChatDialog> chat_overlay_;  // text chat box
+  std::unique_ptr<nhl::ui::NhlRatingCard> rating_card_;   // post-game rating summary
 #endif
 };

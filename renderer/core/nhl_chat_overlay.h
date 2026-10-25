@@ -18,6 +18,9 @@ struct ImFontAtlas;
 
 namespace nhl::ui {
 
+// The chat font (Bahnschrift at 26 px), or null before AddFont / if missing.
+ImFont* ChatFont();
+
 class NhlChatDialog : public rex::ui::ImGuiDialog {
  public:
   explicit NhlChatDialog(rex::ui::ImGuiDrawer* drawer);

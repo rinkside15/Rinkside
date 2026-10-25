@@ -218,34 +218,57 @@ std::optional<Style> TestStyle() {
 }  // namespace nhl::name_tags
 
 namespace nhl::name_tags {
-std::optional<std::string> LastRankedMessage(const std::string &username) {
+std::optional<RankedResult> LastRanked(const std::string &username, int timeout_ms) {
   const auto server = ConfiguredServer();
   if (!server || username.empty()) return {};
-  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/last-ranked", 2000);
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/last-ranked", timeout_ms);
   if (!json || !IsPlayer(*json, username)) return {};
-  const auto number = [&](const char *key) -> std::optional<int64_t> {
-    const auto it = json->find(key);
-    if (it == json->end() || !it->is_number()) return {};
+  const auto number = [&](const Json &j, const char *key) -> std::optional<int64_t> {
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_number()) return {};
     return it->get<int64_t>();
   };
   const auto text = [&](const char *key) -> std::string {
     const auto it = json->find(key);
     return it != json->end() && it->is_string() ? it->get<std::string>() : std::string();
   };
-  const auto rating = number("rating"), change = number("change"), when = number("time");
+  const auto rating = number(*json, "rating"), change = number(*json, "change"), when = number(*json, "time");
+  if (!rating || !change || !when) return {};
+  RankedResult r;
+  r.match_id = text("match_id");
+  r.time = *when;
+  r.rating = int(*rating);
+  r.change = int(*change);
+  r.rank = text("rank");
+  r.rank_before = text("rank_before");
+  r.next_rank = text("next_rank");
+  if (const auto to_next = number(*json, "to_next")) r.to_next = int(*to_next);
+  r.promoted = json->value("promoted", false);
+  r.forfeit = json->value("forfeit", false);
+  if (r.rank == "Unranked") {
+    if (const auto player = GetJson(*server, L"/api/players/" + Escaped(username), timeout_ms);
+        player && IsPlayer(*player, username)) {
+      if (const auto it = player->find("placement"); it != player->end() && it->is_object()) {
+        r.placement_played = int(number(*it, "played").value_or(0));
+        r.placement_required = int(number(*it, "required").value_or(0));
+      }
+    }
+  }
+  return r;
+}
+
+std::optional<std::string> LastRankedMessage(const std::string &username) {
+  const auto r = LastRanked(username);
   // Only a recent game: the panel isn't a permanent stats display.
-  if (!rating || !change || !when || std::time(nullptr) - *when > 7 * 24 * 3600) return {};
-  const std::string rank = text("rank"), next = text("next_rank");
-  const auto promoted = json->value("promoted", false);
+  if (!r || std::time(nullptr) - r->time > 7 * 24 * 3600) return {};
   std::string message;
-  if (promoted && rank != "Unranked")
-    message = "Promoted to " + rank + "! Rating " + std::to_string(*rating);
+  if (r->promoted && r->rank != "Unranked")
+    message = "Promoted to " + r->rank + "! Rating " + std::to_string(r->rating);
   else
-    message = "Last ranked game: " + std::string(*change >= 0 ? "+" : "") +
-              std::to_string(*change) + " Elo, now " + std::to_string(*rating) +
-              (rank.empty() ? "" : " - " + rank);
-  if (const auto to_next = number("to_next"); to_next && !next.empty())
-    message += ", " + std::to_string(*to_next) + " to " + next;
+    message = "Last ranked game: " + std::string(r->change >= 0 ? "+" : "") + std::to_string(r->change) +
+              " Elo, now " + std::to_string(r->rating) + (r->rank.empty() ? "" : " - " + r->rank);
+  if (r->to_next && !r->next_rank.empty())
+    message += ", " + std::to_string(*r->to_next) + " to " + r->next_rank;
   if (message.size() > 120) message.resize(120);
   return message;
 }
