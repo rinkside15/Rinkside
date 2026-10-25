@@ -260,6 +260,41 @@ public class ServerGame
             mGameId = ReplicatedGameData.mGameId,
             mJoiningPlayer = replicatedGamePlayer
         }, true));
+
+        if (rankedDisplay != null)
+        {
+            BaseLabels[serverPlayer.UserIdentification.mAccountId] = rankedDisplay.Label;
+            await AddHeadToHead();
+        }
+    }
+
+    // Ranked labels as fetched, before any head-to-head suffix.
+    private ConcurrentDictionary<long, string> BaseLabels { get; } = new();
+
+    // With both ranked players in, each label gets their record against the other
+    // ("H2H 7-4"), and every participant is told about the changed attributes.
+    private async Task AddHeadToHead()
+    {
+        var players = ServerPlayers.Values.Where(p => BaseLabels.ContainsKey(p.UserIdentification.mAccountId)).ToList();
+        if (players.Count != 2) return;
+        for (var i = 0; i < 2; ++i)
+        {
+            var me = players[i];
+            var other = players[1 - i];
+            var record = await RankedPlayerDisplay.FetchHeadToHeadAsync(Program.ZamboniConfig.MatchServerUrl,
+                me.UserIdentification.mName, other.UserIdentification.mName);
+            var id = me.UserIdentification.mAccountId;
+            if (record == null || record.Games == 0 || !ReplicatedGamePlayers.TryGetValue(id, out var replicated)) continue;
+            replicated.mPlayerAttribs[RankedPlayerDisplay.Attribute] = BaseLabels[id] + record.Suffix;
+            ReplicatedGamePlayers[id] = replicated;
+            foreach (var participant in ServerPlayers.Values)
+                GameManagerBase.Server.NotifyPlayerAttribChangeAsync(participant.BlazeServerConnection, new NotifyPlayerAttribChange
+                {
+                    mGameId = ReplicatedGameData.mGameId,
+                    mPlayerAttribs = replicated.mPlayerAttribs,
+                    mPlayerId = replicated.mPlayerId
+                });
+        }
     }
 
     private byte FirstFreeSlotId()

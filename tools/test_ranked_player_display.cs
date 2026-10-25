@@ -52,6 +52,9 @@ internal static class RankedPlayerDisplayTests
             ++count;
         }
         foreach (var fixture in new[] {
+            ("{\"rank\":\"All-Star\"}", "Plc [ALL-STAR 1100]"),
+            ("{\"rank\":\"Unranked\"}", "Plc [ELO: 1100]"),
+            ("{\"rank\":7}", "Plc [ELO: 1100]"),
             ("{\"placement\":{\"played\":2,\"required\":5}}", "Plc [PLACEMENT 2/5]"),
             ("{\"placement\":{\"played\":5,\"required\":5}}", "Plc [ELO: 1100]"),
             ("{\"placement\":{\"played\":-1,\"required\":5}}", "Plc [ELO: 1100]"),
@@ -115,6 +118,22 @@ internal static class RankedPlayerDisplayTests
             Check(await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "") == null, "missing user fallback");
             Check(handler.Calls == 1, "empty configuration must not query the service");
             count += 3;
+        }
+        foreach (var fixture in new[] {
+            ("{\"player\":\"A\",\"wins\":7,\"losses\":4,\"draws\":0}", " H2H 7-4"),
+            ("{\"player\":\"a\",\"wins\":1,\"losses\":1,\"draws\":2}", " H2H 1-1-2"),
+            ("{\"player\":\"A\",\"wins\":0,\"losses\":0,\"draws\":0}", ""),
+            ("{\"player\":\"B\",\"wins\":7,\"losses\":4,\"draws\":0}", null),
+            ("{\"player\":\"A\",\"wins\":-1,\"losses\":4,\"draws\":0}", null),
+            ("{\"player\":\"A\",\"wins\":\"7\",\"losses\":4,\"draws\":0}", null) })
+        {
+            using var handler = new Handler { Body = fixture.Item1 };
+            using var http = new HttpClient(handler);
+            var record = await RankedPlayerDisplay.FetchHeadToHeadAsync(http, "https://ratings.example.invalid", "A", "B");
+            Check(record?.Suffix == fixture.Item2, "wrong head-to-head for " + fixture.Item1);
+            if (fixture.Item2 != null)
+                Check(handler.Requested!.AbsolutePath == "/api/players/A/vs/B", "wrong head-to-head lookup");
+            ++count;
         }
         var authoritative = new SortedDictionary<string, string> {
             [RankedPlayerDisplay.Attribute] = "HostA [ELO: 1234]", ["old"] = "value" };

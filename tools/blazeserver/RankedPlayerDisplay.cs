@@ -62,8 +62,12 @@ public static class RankedPlayerDisplay
                 color = Rgb(tag, "color");
                 glow = color == null ? null : Rgb(tag, "glow");
             }
-            // Still in placement games: no rating shown yet.
-            var label = $"{name} [ELO: {elo.ToString(CultureInfo.InvariantCulture)}]";
+            // The rank as a text badge before the rating; still in placement games: no rating yet.
+            var rank = body.TryGetProperty("rank", out var rankName) && rankName.ValueKind == JsonValueKind.String
+                ? rankName.GetString()!.ToUpperInvariant() : "";
+            var label = rank.Length > 0 && rank != "UNRANKED"
+                ? $"{name} [{rank} {elo.ToString(CultureInfo.InvariantCulture)}]"
+                : $"{name} [ELO: {elo.ToString(CultureInfo.InvariantCulture)}]";
             if (body.TryGetProperty("placement", out var placement) && placement.ValueKind == JsonValueKind.Object &&
                 placement.TryGetProperty("played", out var played) && played.TryGetInt32(out var p) &&
                 placement.TryGetProperty("required", out var required) && required.TryGetInt32(out var r) &&
@@ -74,6 +78,42 @@ public static class RankedPlayerDisplay
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException or UriFormatException or InvalidOperationException)
         {
             // No made-up default rating when the rating service is unavailable.
+            return null;
+        }
+    }
+
+    public sealed record HeadToHead(int Wins, int Losses, int Draws)
+    {
+        public int Games => Wins + Losses + Draws;
+        // Appended to a player's label: their record against the other player.
+        public string Suffix => Games == 0 ? "" :
+            $" H2H {Wins.ToString(CultureInfo.InvariantCulture)}-{Losses.ToString(CultureInfo.InvariantCulture)}" +
+            (Draws == 0 ? "" : $"-{Draws.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    public static Task<HeadToHead?> FetchHeadToHeadAsync(string baseUrl, string name, string opponent) =>
+        FetchHeadToHeadAsync(Http, baseUrl, name, opponent);
+
+    // GET /api/players/<name>/vs/<opponent>: counted games between the two.
+    public static async Task<HeadToHead?> FetchHeadToHeadAsync(HttpClient http, string baseUrl, string name, string opponent)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrEmpty(name) || string.IsNullOrEmpty(opponent)) return null;
+        try
+        {
+            using var response = await http.GetAsync(
+                $"{baseUrl.TrimEnd('/')}/api/players/{Uri.EscapeDataString(name)}/vs/{Uri.EscapeDataString(opponent)}");
+            if (!response.IsSuccessStatusCode) return null;
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            if (body.ValueKind != JsonValueKind.Object ||
+                !body.TryGetProperty("player", out var player) || player.ValueKind != JsonValueKind.String ||
+                !string.Equals(player.GetString(), name, StringComparison.OrdinalIgnoreCase)) return null;
+            int Count(string key) => body.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number &&
+                                     v.TryGetInt32(out var n) && n >= 0 ? n : -1;
+            int wins = Count("wins"), losses = Count("losses"), draws = Count("draws");
+            return wins < 0 || losses < 0 || draws < 0 ? null : new HeadToHead(wins, losses, draws);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException or UriFormatException or InvalidOperationException)
+        {
             return null;
         }
     }
