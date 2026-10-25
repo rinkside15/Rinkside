@@ -122,7 +122,7 @@ def returning_first(ret, body):
 
 FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
 # Hockey Ultimate Team's Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}).
-TEAM_OF_THE_WEEK_ITEM = bytes.fromhex("f1a201a2f5a20675b502435ab0")
+TEAM_OF_THE_WEEK_ITEM = bytes.fromhex("a201a2f5a20675b502435ab0f1")
 
 
 def no_op(length):
