@@ -19,6 +19,7 @@ set(NHLLEGACY_SOURCES
     src/name_tag_hooks.cpp
     src/chat.cpp
     src/chat_filter.cpp
+    src/chat_hooks.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp

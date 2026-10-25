@@ -81,6 +81,7 @@ void Post(std::string_view typed) {
     }).detach();
     return;
   }
+  REXLOG_INFO("[chat] line queued ({} chars)", text.size());
   std::lock_guard lock(g_mutex);
   if (g_outgoing.size() < 8) g_outgoing.push_back(std::move(text));
 }
@@ -106,6 +107,8 @@ void Received(std::string_view from, std::string_view text) {
   std::string clean = Censor(Clean(text));
   if (clean.empty()) return;
   std::string name = Clean(from);
+  // The sender and length only: chat text is never logged.
+  REXLOG_INFO("[chat] line from {} ({} chars)", name, clean.size());
   Add(name.empty() ? "Player" : std::move(name), std::move(clean), false);
 }
 

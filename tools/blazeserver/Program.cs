@@ -64,6 +64,10 @@ internal class Program
         LogManager.Setup().LoadConfiguration(builder =>
         {
             builder.ForLogger().FilterMinLevel(logLevel)
+                // Chat lines are never written down: drop the messaging
+                // component's packet dumps (at Debug they contain the text).
+                .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
+                                          e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
                 .WriteToFile("logs/server-${shortdate}.log", layout);
         });
