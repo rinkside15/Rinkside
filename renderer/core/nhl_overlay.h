@@ -145,6 +145,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger
+  bool tunables_live_ = false;         // overrides written live (friend games only)
 
   // Tunable browser state.
   char tun_filter_[96] = {0};   // case-insensitive name/label substring

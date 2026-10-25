@@ -325,8 +325,8 @@ class NhllegacyApp : public rex::ReXApp {
 
 #ifdef NHL_HAVE_VULKAN_BACKEND
       // Frame-rate cap: restart-required (sets the guest vblank rate, read once
-      // at GPU setup). 0 = the game's own pacing.
-      nhl::frame_pacing::Configure(nhl::LoadFpsCap(/*fallback=*/0));
+      // at GPU setup). 0 = the game's own pacing; uncapped by default.
+      nhl::frame_pacing::Configure(nhl::LoadFpsCap(nhl::kDefaultFpsCap));
 #endif
     }
 #ifdef NHL_HAVE_VULKAN_BACKEND
@@ -362,9 +362,13 @@ class NhllegacyApp : public rex::ReXApp {
       // FidelityFX present-time scaler (FSR/CAS). Only present when the SDK was
       // built with REXGLUE_ENABLE_FIDELITYFX=ON; the cvars are restart-required,
       // so apply the persisted overlay choices here before SetupPresentation.
+      // Default FSR: the 720p render is upscaled to the 1080p (or larger) window
+      // with EASU + RCAS instead of a bilinear stretch, a sharp 1080p picture for
+      // a fraction of the cost of 2x supersampling. With a render as large as the
+      // window or larger (2x), the presenter uses CAS instead.
 #if defined(REX_HAS_FIDELITYFX_SDK)
       {
-        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"bilinear");
+        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"fsr");
         if (effect != "bilinear") {
           REXCVAR_SET(present_effect, effect);
           REXCVAR_SET(present_cas_additional_sharpness,
@@ -662,7 +666,8 @@ class NhllegacyApp : public rex::ReXApp {
       tunable_store_ =
           std::make_unique<nhllegacy::TunableRuntimeStore>(std::move(vbase_provider));
       // If nhl_tunables.json already has saved overrides, kick the build after a
-      // registration delay so they re-apply even if the overlay is never opened.
+      // registration delay so they are loaded for the next friend game even if
+      // the overlay is never opened (the overlay writes them live there).
       if (std::filesystem::exists(nhllegacy::TunablesOverridePath())) {
         unsigned delay_ms = 12000;
         if (const char* d = std::getenv("NHL_DUMP_DELAY_MS"); d && *d)
@@ -670,7 +675,7 @@ class NhllegacyApp : public rex::ReXApp {
         auto* store = tunable_store_.get();
         std::thread([store, delay_ms]() {
           ::Sleep(delay_ms);
-          store->RequestBuild();  // applies persisted overrides on completion
+          store->RequestBuild();  // loads persisted overrides on completion
         }).detach();
       }
     }
