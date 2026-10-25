@@ -188,6 +188,14 @@ public class ServerGame
 
     public async Task AddGameParticipant(ServerPlayer serverPlayer, GameSetupReason setupReason)
     {
+        // Complete the bounded lookup before reserving a slot. The label is
+        // published in both setup and player-joining notifications, never in identity.
+        string? rankedDisplay = null;
+        if (ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked) &&
+            ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "1")
+            rankedDisplay = await RankedPlayerDisplay.FetchAsync(
+                Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
+
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
         ReplicatedGamePlayer replicatedGamePlayer;
         switch (ZamboniTopology)
@@ -211,6 +219,9 @@ public class ServerGame
             default:
                 throw new ArgumentOutOfRangeException();
         }
+
+        if (rankedDisplay != null)
+            replicatedGamePlayer.mPlayerAttribs[RankedPlayerDisplay.Attribute] = rankedDisplay;
 
         ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
 

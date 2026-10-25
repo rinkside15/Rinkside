@@ -74,6 +74,24 @@ def check(game, cache):
     assert b"BOOTFLOW_MOVIES\0" not in after and b"EAlogo.vp6\0" in after
     print("PASS:", relative, "EA intro movie unbound, everything else untouched")
 
+    relative = "fe/ion/game/components/nhl_proshopnotification.big"
+    original = entries(game / "_compiled" / relative)
+    overlay = entries(cache / "guest" / relative)
+    assert original.keys() == overlay.keys()
+    for name in original.keys() - {"0", "1"}:
+        assert original[name] == overlay[name], (relative, name)
+    before, after = unpack(original["0"]), unpack(overlay["0"])
+    trace = bytes.fromhex("ae00a28b4726a299ae0d4726a29ab902af8c4726a29bb902af8d4726")
+    welcome = bytes.fromhex("ae039d0000000014b9024ca28da29b4f4ca2a2754fa29c754fb90217")
+    assert before.count(trace) == 1 and len(trace) == len(welcome)
+    assert before.replace(trace, welcome) == after
+    before, after = unpack(original["1"]), unpack(overlay["1"])
+    text = b"Welcome to rinkside!\0"
+    expected = bytearray(before)
+    struct.pack_into(">I", expected, 32 + 0x9B * 8 + 4, len(before))
+    assert bytes(expected) + text == after
+    print("PASS:", relative, "main-menu welcome copy, no promotional link, other entries untouched")
+
     # Menu and overlay EA logos (kSlots in src/branding_assets.cpp): only the
     # listed textures change, each keeps its XPR2 header, and each now differs.
     for relative, keys in MENU_SLOTS.items():
@@ -86,6 +104,10 @@ def check(game, cache):
             before, after = unpack(original[name]), unpack(overlay[name])
             assert len(before) == len(after) and before[:96] == after[:96], (relative, name)
             assert before[96:] != after[96:], (relative, name)
+        if relative == "fe/ion/game/components/menu.big":
+            # DXT5 endpoints and selectors all zero: every texel has zero alpha.
+            blocks = linear_bc3(unpack(overlay["118"]), 128)
+            assert all(blocks[i:i + 8] == bytes(8) for i in range(0, len(blocks), 16))
         print("PASS:", relative, f"{len(keys)} EA logo texture(s) redrawn, everything else untouched")
 
     # Boot splash and save/load indicator (.rx2): same size, headers and
@@ -99,9 +121,13 @@ def check(game, cache):
         assert before[texels:] != after[texels:], relative
         print("PASS:", relative, "texels redrawn, RW4 headers untouched")
 
+    from test_ranked_team_select import check_ranked_team_select
+    check_ranked_team_select(game, cache)
+
 
 PAUSE = {"111", "119", "123", "127", "131", "135", "139", "141"}
 MENU_SLOTS = {
+    "fe/ion/game/components/menu.big": {"118"},
     "fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big": {"3", "7"},
     "fe/ion/external/ion_sports07/components/stdticker.big": {"64"},
     "fe/ion/game/components/dataviz/pausemenuheader.big": PAUSE,
@@ -120,6 +146,14 @@ MENU_SLOTS = {
     "fe/ion/game/overlays/overlay_29.big": {"54", "57", "59", "62", "66", "70", "73", "75"},
     "fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big": {"26"},
     "fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreenscenariomodedescription.big": {"17", "20"},
+    "fe/ion/ion/component/branded/carouselitemonlinetrophyimage.big": {"92"},
+    "fe/ion/artassets/onlineclubs/eashl_logo_eng.big": {"6"},
+    "fe/ion/artassets/onlineclubs/eashl_logo_fre.big": {"6"},
+    "fe/ion/artassets/onlineclubs/eashllogosmalleng.big": {"4"},
+    "fe/ion/artassets/onlineclubs/eashl_playoffs_eng.big": {"4"},
+    "fe/ion/artassets/onlineclubs/eashl_playoffs_fre.big": {"8"},
+    "fe/ion/artassets/onlineclubs/eashl_joincreateclub_eng.big": {"2"},
+    "fe/ion/artassets/onlineclubs/eashl_joincreateclub_fre.big": {"2"},
 }
 
 

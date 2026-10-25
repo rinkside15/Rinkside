@@ -6,7 +6,7 @@
 namespace nhl::branding {
 void PrepareAssets(const std::filesystem::path &compiled_root,
                    const std::filesystem::path &writable_cache);
-// An arena .rx2 (rendering/stadium, rendering/jumbotron) with the EA logos in
+// An arena .rx2 (rendering/ stadium, jumbotron, icesurface, puck, banner) with the EA logos in
 // it redrawn as RinkSide art, base level and mips; nullptr when the file holds
 // none of them (or cannot be patched, which is logged). *redrawn counts the
 // replaced logos.

@@ -3,6 +3,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <windows.h>
 #include <wincodec.h>
@@ -249,6 +252,153 @@ Bytes WithoutIntroMovie(const Bytes &original) {
   return Repack(original, entries);
 }
 
+// Main-menu notification copy is supplied by tips and online dynamic messages.
+// Normalize it at UpdateBanner, before either source can display a promotion.
+Bytes WithWelcomeMessage(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("menu notification scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  // Reuse UpdateBanner's diagnostic-only string slot for the welcome literal.
+  // Validate the dictionary indices used below against the supported template.
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x03, "mBIsBeAPro"}, {0x0F, ""}, {0x8B, "UpdateBanner"}, {0x8C, "TITLE"},
+           {0x8D, "MESSAGE"}, {0x9B, "objMessage.MESSAGE "},
+           {0x9C, "TYPE"}, {0xA2, "BUTTON_MC"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected menu notification dictionary");
+  }
+  const Bytes trace = {0xAE, 0x00, 0xA2, 0x8B, 0x47, 0x26,
+                       0xA2, 0x99, 0xAE, 0x0D, 0x47, 0x26,
+                       0xA2, 0x9A, 0xB9, 0x02, 0xAF, 0x8C, 0x47, 0x26,
+                       0xA2, 0x9B, 0xB9, 0x02, 0xAF, 0x8D, 0x47, 0x26};
+  const Bytes welcome = {
+      0xAE, 0x03, 0x9D, 0x00, 0x00, 0x00, 0x00, 0x14, // Be a Pro: skip this patch
+      0xB9, 0x02, 0x4C, 0xA2, 0x8D, 0xA2, 0x9B, 0x4F, // MESSAGE = welcome
+      0x4C, 0xA2, 0xA2, 0x75, 0x4F,                   // BUTTON_MC = null (no link)
+      0xA2, 0x9C, 0x75, 0x4F,                         // TYPE = null (plain text)
+      0xB9, 0x02, 0x17};                              // balanced padding
+  const auto found = std::search(actions.begin(), actions.end(), trace.begin(), trace.end());
+  if (found == actions.end() || (found - actions.begin()) % 4 != 0 ||
+      welcome.size() != trace.size() ||
+      std::search(found + 1, actions.end(), trace.begin(), trace.end()) != actions.end())
+    throw std::runtime_error("menu notification UpdateBanner not found");
+  std::copy(welcome.begin(), welcome.end(), found);
+  constexpr char text[] = "Welcome to rinkside!";
+  Store(pool, 32 + 0x9B * 8 + 4, uint32_t(pool.size()));
+  pool.insert(pool.end(), text, text + sizeof(text));
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
+// Use the pre-game adaptor's player-attribute lookup, leaving GetName() at the
+// call site intact. Account identity and the empty-side label remain strings.
+Bytes WithRankedPlayerNames(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("team-select scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x31, "osdk"}, {0x33, "Adaptor"}, {0x34, "GetPreGame"},
+           {0x91, "mTeamPanels"}, {0xA1, "text"},
+           {0xC1, "GetServerPlayerAttributes"}, {0xCE, "Right side team: "},
+           {0xD1, "Left side team: "}, {0x236, "txtUserName"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected team-select dictionary");
+  }
+  // Same-length replacement of _SetUserName's 49-byte body. Existing GetName()
+  // callers, branch destinations, field geometry and serialized pointers stay put.
+  const Bytes body = {0x96, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x48, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x50, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 1, 0, 1, 0xDE, 0x54, 0x4E,
+                     0x96, 0, 0, 0, 0, 0, 2, 0, 1, 0xDE, 0x58, 0x4F};
+  // panel[side].txtUserName.text = attributes[name].RS_displayName || name.
+  // Skip the lookup for an empty name. The other branch keeps the plain name
+  // for an older server, unranked match, unavailable rating, or waiting label.
+  const Bytes display = {
+      0x56, 0xAF, 0x91, 0xB9, 3, 0x4E, 0xA2, 0xD1, 0x4E, 0xA2, 0xA1,
+      0xB9, 2, 0x4C, 0x12, 0x9D, 0, 0, 0, 0x1B,
+      0x5A, 0x59, 0xAE, 0x31, 0xAF, 0x33, 0xA2, 0x34, 0x52,
+      0xA2, 0xC1, 0x52, 0xA2, 0xCE, 0x4E, 0x4C,
+      0x9D, 0, 0, 0, 0, 0, 0, 3, 0x17, 0xB9, 2, 0x4F, 0};
+  auto found = std::search(actions.begin(), actions.end(), body.begin(), body.end());
+  if (body.size() != display.size() || found == actions.end() ||
+      (found - actions.begin()) % 4 != 0 ||
+      std::search(found + 1, actions.end(), body.begin(), body.end()) != actions.end())
+    throw std::runtime_error("team-select name binding not found");
+  // _parseStream requires Push literals to consume the constant table in order.
+  // This body no longer consumes its six original literal records. Compact those
+  // records and reindex the remaining Push arrays, retaining every literal value.
+  constexpr unsigned first_removed = 5787, removed = 6;
+  const unsigned count = Word(pool, 24);
+  if (count != 7870 || 32 + size_t(count) * 8 > pool.size())
+    throw std::runtime_error("unexpected team-select literal table");
+  std::vector<size_t> refs(count, actions.size());
+  for (size_t p = 0; p + 12 < actions.size(); ++p) {
+    if (actions[p] != 0x96 && actions[p] != 0x88) continue;
+    const size_t header = (p + 4) & ~size_t(3);
+    const unsigned n = Word(actions, header), array = Word(actions, header + 4);
+    if (!n || n > count || array % 4 || array > actions.size() ||
+        size_t(n) * 4 > actions.size() - array) continue;
+    const unsigned first = Word(actions, array);
+    if (first > count - n) continue;
+    bool sequential = true;
+    for (unsigned i = 0; i < n; ++i)
+      if (Word(actions, array + i * 4) != first + i) { sequential = false; break; }
+    if (!sequential) continue;
+    for (unsigned i = 0; i < n; ++i) {
+      const size_t at = array + i * 4;
+      if (refs[first + i] != actions.size() && refs[first + i] != at)
+        throw std::runtime_error("ambiguous team-select literal reference");
+      refs[first + i] = at;
+    }
+  }
+  if (std::find(refs.begin(), refs.end(), actions.size()) != refs.end())
+    throw std::runtime_error("incomplete team-select literal references");
+  for (unsigned i = first_removed + removed; i < count; ++i)
+    Store(actions, refs[i], i - removed);
+  pool.erase(pool.begin() + 32 + first_removed * 8,
+             pool.begin() + 32 + (first_removed + removed) * 8);
+  Store(pool, 24, count - removed);
+  for (unsigned i = 0; i < count - removed; ++i) {
+    const size_t record = 32 + i * 8;
+    if (Word(pool, record) == 1) {
+      const unsigned offset = Word(pool, record + 4);
+      if (offset < 32 + count * 8)
+        throw std::runtime_error("unexpected team-select string offset");
+      Store(pool, record + 4, offset - removed * 8);
+    }
+  }
+  std::copy(display.begin(), display.end(), found);
+  // Reuse two diagnostic-only dictionary slots as short property-key aliases;
+  // the field's actual name and the original player identity strings are intact.
+  for (const auto &[index, key] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0xCE, "RS_displayName"}, {0xD1, "txtUserName"}}) {
+    Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
+    pool.insert(pool.end(), key, key + std::strlen(key) + 1);
+  }
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
 void Write(const std::filesystem::path &output, const Bytes &bytes);
 
 // --- EA logos in menus and broadcast overlays --------------------------------
@@ -357,7 +507,7 @@ private:
 };
 
 // Xenos texture formats handled here (fetch constant dword 1, low 6 bits).
-constexpr unsigned kDxt1 = 0x12, kDxt5 = 0x14, kArgb = 0x06;
+constexpr unsigned kDxt1 = 0x12, kDxt3 = 0x13, kDxt5 = 0x14, kArgb = 0x06;
 struct Layout {
   unsigned format;
   size_t data;          // offset of the base level in the buffer
@@ -366,15 +516,15 @@ struct Layout {
   bool packed = false;  // mips 16 texels and smaller share one packed tail
   size_t mips = 0;      // offset of mip level 1 in the buffer (0: no mips)
   size_t size = 0;      // .rx2 only: bytes of the base level plus mips
-  unsigned bytes() const { return format == kDxt1 ? 8 : format == kDxt5 ? 16 : 4; }
-  unsigned log2_bytes() const { return format == kDxt1 ? 3 : format == kDxt5 ? 4 : 2; }
+  unsigned bytes() const { return format == kDxt1 ? 8 : format == kArgb ? 4 : 16; }
+  unsigned log2_bytes() const { return format == kDxt1 ? 3 : format == kArgb ? 2 : 4; }
   bool blocks() const { return format != kArgb; }
 };
 // From the texture fetch constant whose dword 0 is at `fetch`.
 Layout FromFetch(const Bytes &t, size_t fetch, size_t data) {
   const uint32_t d0 = Word(t, fetch), d1 = Word(t, fetch + 4), d2 = Word(t, fetch + 8);
   const unsigned format = d1 & 0x3F, endian = (d1 >> 6) & 3;
-  if (!(d0 >> 31) || !(((format == kDxt1 || format == kDxt5) && endian == 1) ||
+  if (!(d0 >> 31) || !(((format == kDxt1 || format == kDxt3 || format == kDxt5) && endian == 1) ||
                        (format == kArgb && endian == 2)))
     throw std::runtime_error("unsupported texture format");
   Layout l{format, data, (d2 & 0x1FFF) + 1, ((d2 >> 13) & 0x1FFF) + 1, 0};
@@ -530,6 +680,34 @@ void EncodeBlock(Image &img, unsigned bx, unsigned by, uint8_t *a, uint8_t *b) {
   for (unsigned i = 0; i < 4; ++i)
     b[4 + i] = uint8_t(ci >> (8 * i));
 }
+// One block of any DXT format (16-bit words already swapped to little endian).
+// DXT3 is a 4-bit explicit alpha half followed by an always-4-colour half.
+void DecodeAny(unsigned format, const uint8_t *block, Image &img, unsigned bx, unsigned by) {
+  if (format == kDxt5)
+    return DecodeBlock(block, block + 8, img, bx, by);
+  if (format == kDxt1)
+    return DecodeBlock(nullptr, block, img, bx, by);
+  static const uint8_t opaque[8] = {255, 255};
+  DecodeBlock(opaque, block + 8, img, bx, by);
+  for (unsigned i = 0; i < 16; ++i) {
+    const unsigned x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+    if (x < img.w && y < img.h)
+      img.at(x, y)[3] = uint8_t(((block[i / 2] >> (4 * (i & 1))) & 15) * 17);
+  }
+}
+void EncodeAny(unsigned format, Image &img, unsigned bx, unsigned by, uint8_t *block) {
+  if (format == kDxt5)
+    return EncodeBlock(img, bx, by, block, block + 8);
+  if (format == kDxt1)
+    return EncodeBlock(img, bx, by, nullptr, block);
+  EncodeBlock(img, bx, by, nullptr, block + 8);
+  std::fill_n(block, 8, uint8_t(0));
+  for (unsigned i = 0; i < 16; ++i) {
+    const unsigned x = std::min(bx * 4 + (i & 3), img.w - 1),
+                   y = std::min(by * 4 + (i >> 2), img.h - 1);
+    block[i / 2] |= uint8_t(((img.at(x, y)[3] + 8) / 17) << (4 * (i & 1)));
+  }
+}
 Image Decode(const Bytes &t, const Layout &l) {
   Image img{l.w, l.h, Bytes(size_t(l.w) * l.h * 4)};
   if (l.blocks()) {
@@ -539,10 +717,7 @@ Image Decode(const Bytes &t, const Layout &l) {
         uint8_t block[16];
         for (unsigned i = 0; i < l.bytes(); i += 2)
           block[i] = t.at(off + i + 1), block[i + 1] = t.at(off + i);
-        if (l.format == kDxt5)
-          DecodeBlock(block, block + 8, img, bx, by);
-        else
-          DecodeBlock(nullptr, block, img, bx, by);
+        DecodeAny(l.format, block, img, bx, by);
       }
   } else {
     for (unsigned y = 0; y < l.h; ++y)
@@ -563,10 +738,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
       for (unsigned bx = x0 / 4; bx < std::min((x1 + 3) / 4, (l.w + 3) / 4); ++bx) {
         const size_t off = l.data + Tiled(bx, by, l.pitch, l.log2_bytes());
         uint8_t block[16];
-        if (l.format == kDxt5)
-          EncodeBlock(img, bx, by, block, block + 8);
-        else
-          EncodeBlock(img, bx, by, nullptr, block);
+        EncodeAny(l.format, img, bx, by, block);
         for (unsigned i = 0; i < l.bytes(); i += 2)
           t.at(off + i) = block[i + 1], t.at(off + i + 1) = block[i];
       }
@@ -591,6 +763,11 @@ enum class Fit {
   kTile,    // logo on a plain panel: repaint the clip in its border colour,
             // art inside it
   kErase,   // as kTile, without art
+  kClear,   // fully transparent, without art
+  kPlain,   // the clip filled with its outline's average colour, without art
+  kDisc,    // centre-ice disc: the clip is the disc's inner square bound; the
+            // disc is repainted (fill colour, or the colour just inside its
+            // rim) and the art drawn inside
 };
 struct Slot {
   const char *archive, *entry;
@@ -599,6 +776,7 @@ struct Slot {
   bool white = false;   // single-colour art for single-colour originals
   unsigned clip[4] = {}; // x0, y0, x1, y1: only this part holds the logo
   unsigned area[4] = {}; // kBackdrop: the picture the clip sits in (default: all)
+  uint32_t fill = 0;     // kDisc: 0xRRGGBB repaint colour (0: sample the rim)
 };
 constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.big",
                      *kMatchup = "fe/ion/game/components/nhlmatchuppanel.big",
@@ -613,9 +791,13 @@ constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.b
                                   "subscreenscenariomodedescription.big",
                      *kSave = "rendering/boot/texlib_3.rx2";
 const Slot kSlots[] = {
+    // Main-menu title above the cup (independent of the press-start logo).
+    {"fe/ion/game/components/menu.big", "118", kTitle, Fit::kClear},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "7", kEmblem, Fit::kStretch},
-    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kContain},
+    // Menu footer "EA SPORTS" (and its reflection): left empty.
+    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kEmblem, Fit::kErase,
+     false, {0, 0, 128, 32}},
     {kPause, "111", kEmblem, Fit::kStretch}, {kPause, "119", kEmblem, Fit::kStretch},
     {kPause, "123", kEmblem, Fit::kStretch}, {kPause, "127", kEmblem, Fit::kStretch},
     {kPause, "131", kEmblem, Fit::kStretch}, {kPause, "135", kEmblem, Fit::kStretch},
@@ -662,6 +844,21 @@ const Slot kSlots[] = {
     {"fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big", "26", kEmblem,
      Fit::kStretch},
     {kScenario, "17", kTitle, Fit::kContain}, {kScenario, "20", kTitle, Fit::kContain},
+    {"fe/ion/ion/component/branded/carouselitemonlinetrophyimage.big", "92", kEmblem,
+     Fit::kContain, true, {0, 0, 95, 95}},
+    // EA SPORTS Hockey League: shields, badge, playoff titles ("EASHL" /
+    // "LHEAS" line only; the trophy and "PLAYOFFS" / "SERIES" stay).
+    {"fe/ion/artassets/onlineclubs/eashl_logo_eng.big", "6", kTitle, Fit::kContain},
+    {"fe/ion/artassets/onlineclubs/eashl_logo_fre.big", "6", kTitle, Fit::kContain},
+    {"fe/ion/artassets/onlineclubs/eashllogosmalleng.big", "4", kWordmark, Fit::kContain},
+    {"fe/ion/artassets/onlineclubs/eashl_playoffs_eng.big", "4", kWordmark, Fit::kContain,
+     false, {50, 36, 172, 70}},
+    {"fe/ion/artassets/onlineclubs/eashl_playoffs_fre.big", "8", kWordmark, Fit::kContain,
+     false, {50, 58, 172, 100}},
+    {"fe/ion/artassets/onlineclubs/eashl_joincreateclub_eng.big", "2", kTitle, Fit::kContain,
+     false, {80, 0, 800, 320}},
+    {"fe/ion/artassets/onlineclubs/eashl_joincreateclub_fre.big", "2", kTitle, Fit::kContain,
+     false, {80, 0, 800, 320}},
     // Boot splash shown before language select (16:9 and 4:3, two copies
     // each), and the save/load indicator. Entries of a .rx2 are its rasters
     // in dictionary order.
@@ -747,15 +944,51 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
   const unsigned rx0 = slot.clip[2] ? slot.clip[0] : 0, ry0 = slot.clip[2] ? slot.clip[1] : 0,
                  rx1 = slot.clip[2] ? slot.clip[2] : img.w,
                  ry1 = slot.clip[2] ? slot.clip[3] : img.h;
+  if (slot.fit == Fit::kClear) {
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; ++x)
+        std::fill_n(img.at(x, y), 4, uint8_t(0));
+    return {rx0, ry0, rx1, ry1};
+  }
   unsigned x0 = rx1, y0 = ry1, x1 = 0, y1 = 0;
   for (unsigned y = ry0; y < ry1; ++y)
     for (unsigned x = rx0; x < rx1; ++x)
       if (img.at(x, y)[3] > 40)
         x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1),
         y1 = std::max(y1, y + 1);
-  if (x1 <= x0)
+  if (x1 <= x0 && slot.fit != Fit::kErase && slot.fit != Fit::kPlain)
     throw std::runtime_error("texture holds no logo");
-  if (slot.fit == Fit::kTile || slot.fit == Fit::kErase) {
+  if (slot.fit == Fit::kPlain) {
+    unsigned sum[4] = {}, n = 0;
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; x += (y == ry0 || y + 1 == ry1) ? 1 : rx1 - rx0 - 1, ++n)
+        for (unsigned c = 0; c < 4; ++c)
+          sum[c] += img.at(x, y)[c];
+    if (slot.fill)
+      sum[0] = (slot.fill >> 16 & 255) * n, sum[1] = (slot.fill >> 8 & 255) * n,
+      sum[2] = (slot.fill & 255) * n, sum[3] = 255 * n;
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; ++x)
+        for (unsigned c = 0; c < 4; ++c)
+          img.at(x, y)[c] = uint8_t(sum[c] / n);
+    return {rx0, ry0, rx1, ry1};
+  }
+  if (slot.fit == Fit::kDisc) {
+    const float cx = (rx0 + rx1) / 2.f, cy = (ry0 + ry1) / 2.f, r = (rx1 - rx0) / 2.f;
+    uint8_t colour[3] = {uint8_t(slot.fill >> 16), uint8_t(slot.fill >> 8), uint8_t(slot.fill)};
+    if (!slot.fill)
+      std::copy_n(img.at(rx0 + 2, unsigned(cy)), 3, colour);
+    for (unsigned y = ry0; y < ry1; ++y)
+      for (unsigned x = rx0; x < rx1; ++x) {
+        const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+        if (dx * dx + dy * dy <= r * r)
+          std::copy_n(colour, 3, img.at(x, y));
+      }
+    // The art in the disc's inscribed square, slightly inset.
+    const unsigned half = unsigned(r * 0.68f);
+    x0 = unsigned(cx) - half, x1 = unsigned(cx) + half;
+    y0 = unsigned(cy) - half, y1 = unsigned(cy) + half;
+  } else if (slot.fit == Fit::kTile || slot.fit == Fit::kErase) {
     // Repaint with the smooth surface (Coons patch) spanned by the clip's
     // outline, so a panel's gradient continues through it.
     x0 = rx0, y0 = ry0, x1 = rx1, y1 = ry1;
@@ -870,10 +1103,7 @@ void EncodeMips(Bytes &t, const Layout &l, const Image &base, unsigned x0, unsig
         for (unsigned bx = qx0 / 4; bx < (qx1 + 3) / 4; ++bx) {
           const size_t off = at.data + Tiled(bx + ox, by + oy, pitch, l.log2_bytes());
           uint8_t block[16];
-          if (l.format == kDxt5)
-            EncodeBlock(img, bx, by, block, block + 8);
-          else
-            EncodeBlock(img, bx, by, nullptr, block);
+          EncodeAny(l.format, img, bx, by, block);
           for (unsigned i = 0; i < l.bytes(); i += 2)
             t.at(off + i) = block[i + 1], t.at(off + i + 1) = block[i];
         }
@@ -950,10 +1180,6 @@ struct ArenaSlot {
   Slot slot;
 };
 constexpr unsigned kStrip = 128; // board strips: 512x2048 of 16 ads, one per 128 rows
-constexpr ArenaSlot Strip(uint64_t hash, unsigned tile) {
-  return {hash, {nullptr, nullptr, kWordmark, Fit::kTile, false,
-                 {0, kStrip * tile, 512, kStrip * tile + kStrip}}};
-}
 constexpr ArenaSlot Tile(uint64_t hash, ArtId art, unsigned x0, unsigned y0, unsigned x1,
                          unsigned y1) {
   return {hash, {nullptr, nullptr, art, Fit::kTile, false, {x0, y0, x1, y1}}};
@@ -966,20 +1192,34 @@ constexpr ArenaSlot Backdrop(uint64_t hash, ArtId art, unsigned x0, unsigned y0,
   return {hash, {nullptr, nullptr, art, Fit::kBackdrop, false, {x0, y0, x1, y1},
                  {ax0, 0, ax1, ax1 ? 1u : 0u}}};
 }
+constexpr ArenaSlot Disc(uint64_t hash, uint32_t fill = 0) {
+  return {hash, {nullptr, nullptr, kTitle, Fit::kDisc, false, {144, 144, 880, 880}, {}, fill}};
+}
+constexpr ArenaSlot Contain(uint64_t hash, ArtId art) {
+  return {hash, {nullptr, nullptr, art, Fit::kContain}};
+}
 // Hashes and rectangles from the arena texture inventory; the comment names
 // the first file holding each texture.
+// Dasher-board ad strips (512x2048, 16 ads of 128 rows each, shared by every
+// arena): all ads cleared to a plain board, with the RinkSide wordmark on
+// kBoardLogoTiles only.
+const uint64_t kBoardStrips[] = {
+    0xC6EDD4DCC8876D38ull, // stadium_0 r6
+    0x35104FF1D49DB384ull, // stadium_145 r4
+    0x4E6D7072BD947133ull, // stadium_197 r6
+    0x5576B87EA0C33A93ull, // stadium_252 r4
+    0x98EB46DAF7329D82ull, // stadium_321 r8
+    0x39CB1E63C34FB042ull, // stadium_361 r4
+    0x7B1C6F7F358BE69Full, // stadium_47 r4
+    0x6A6AF21243D50784ull, // stadium_507 r4
+    0x48CFC54ECB439E50ull, // stadium_514 r4
+    0x898AA81130AF2C64ull, // stadium_600 r4
+    0xC99490BA0ED77AAEull, // stadium_66 r6
+    0xCF3D32A296D10F07ull, // stadium_87 r4
+};
+constexpr unsigned kBoardLogoTiles[] = {0, 8};
+constexpr uint32_t kBoardWhite = 0xE6E6E4;
 const ArenaSlot kArenaSlots[] = {
-    // Rotating ad strips: the "EA NHL" ad becomes the wordmark.
-    Strip(0xCF3D32A296D10F07ull, 4),   // stadium_87 r4
-    Strip(0xC99490BA0ED77AAEull, 4),   // stadium_66 r6 ("EA NHL14")
-    Strip(0x898AA81130AF2C64ull, 3),   // stadium_600 r4
-    Strip(0x6A6AF21243D50784ull, 9), Strip(0x6A6AF21243D50784ull, 10), // stadium_507 r4
-    Strip(0x7B1C6F7F358BE69Full, 8),   // stadium_47 r4
-    Strip(0x39CB1E63C34FB042ull, 3),   // stadium_361 r4
-    Strip(0x98EB46DAF7329D82ull, 8),   // stadium_321 r8
-    Strip(0x5576B87EA0C33A93ull, 0), Strip(0x5576B87EA0C33A93ull, 3),
-    Strip(0x5576B87EA0C33A93ull, 15),  // stadium_252 r4
-    Strip(0x4E6D7072BD947133ull, 4),   // stadium_197 r6
     // EA SPORTS hockey league jumbotron screens (with an "EA.com" tag).
     Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 16, 1016, 496, 520, 1024),
     Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 528, 1016, 1008, 520, 1024),
@@ -1026,6 +1266,51 @@ const ArenaSlot kArenaSlots[] = {
     Backdrop(0x4B602E3950D1B6F9ull, kEmblem, 48, 30, 208, 206),  // jumbotron texlib_511 r1
     Backdrop(0xECFBA2F4C260C269ull, kEmblem, 48, 30, 208, 206),  // jumbotron texlib_510 r1
     Backdrop(0x51508A1B3503F229ull, kEmblem, 30, 8, 224, 202),   // jumbotron texlib_255 r1
+    // Pucks (256x512: face on top, underside below, a band strip along the
+    // top edge). Their EA marks, and the band's "EA SPORTS" print.
+    Tile(0x3AFDABB166732107ull, kEmblem, 66, 350, 190, 452),     // puck_295 (= puck_280)
+    Tile(0x95A70EDD61175B18ull, kEmblem, 64, 340, 192, 448),     // puck_127
+    Tile(0x05252A13A9229FFBull, kEmblem, 64, 340, 192, 448),     // puck_180
+    Tile(0x5B25F0A2EDEF6CB2ull, kEmblem, 64, 340, 192, 448), Erase(0x5B25F0A2EDEF6CB2ull, 0, 10, 96, 38), // puck_195
+    Tile(0x4EBED6FCB2781073ull, kEmblem, 64, 340, 192, 448),     // puck_300
+    Tile(0x421732F2FFC9347Bull, kEmblem, 64, 340, 192, 448),     // puck_320
+    Tile(0x7DCE53CDB9C2A8DCull, kEmblem, 64, 340, 192, 448),     // puck_34
+    Tile(0xFE153E33920E13B3ull, kEmblem, 64, 340, 192, 448),     // puck_82
+    Tile(0xDD0932622DFE70CAull, kEmblem, 40, 296, 216, 472), Erase(0xDD0932622DFE70CAull, 0, 10, 96, 38), // puck_186
+    Tile(0xFAF7A2947CD8F59Full, kEmblem, 40, 296, 216, 472), Erase(0xFAF7A2947CD8F59Full, 0, 10, 96, 38), // puck_289
+    Tile(0x135C09404B06A9F9ull, kEmblem, 40, 296, 216, 472), Erase(0x135C09404B06A9F9ull, 0, 10, 96, 38), // puck_252
+    Erase(0xA091D97791E0ACDEull, 0, 10, 96, 38),                 // puck_409
+    Tile(0xF4DD8243A6BFFB17ull, kEmblem, 40, 296, 216, 472), Tile(0xF4DD8243A6BFFB17ull, kEmblem, 24, 36, 232, 232),
+    Erase(0xF4DD8243A6BFFB17ull, 0, 10, 96, 38),                 // puck_450
+    Tile(0x2F40654C9467A6E0ull, kEmblem, 96, 364, 160, 436), Tile(0x2F40654C9467A6E0ull, kEmblem, 36, 36, 220, 220),
+    Erase(0x2F40654C9467A6E0ull, 0, 10, 96, 38),                 // puck_500
+    Tile(0x0B55F64F7CEB4F9Full, kEmblem, 96, 364, 160, 436), Erase(0x0B55F64F7CEB4F9Full, 0, 10, 96, 38), // puck_501
+    Tile(0xE0438EBB9C828DD7ull, kEmblem, 40, 296, 216, 472), Tile(0xE0438EBB9C828DD7ull, kEmblem, 104, 100, 152, 140),
+    Erase(0xE0438EBB9C828DD7ull, 0, 10, 96, 38),                 // puck_507
+    Tile(0x4F48D278889FCD72ull, kEmblem, 40, 296, 216, 472), Tile(0x4F48D278889FCD72ull, kEmblem, 104, 100, 152, 140),
+    Erase(0x4F48D278889FCD72ull, 0, 10, 96, 38),                 // puck_508
+    Tile(0x7148A610F62EB735ull, kEmblem, 40, 296, 216, 472), Tile(0x7148A610F62EB735ull, kEmblem, 104, 100, 152, 140),
+    Erase(0x7148A610F62EB735ull, 0, 10, 96, 38),                 // puck_510
+    Tile(0x69553C7E4FF1042Full, kEmblem, 40, 296, 216, 472), Tile(0x69553C7E4FF1042Full, kEmblem, 104, 100, 152, 140),
+    Erase(0x69553C7E4FF1042Full, 0, 10, 96, 38),                 // puck_511
+    Tile(0xE6C31E7F72275F43ull, kEmblem, 40, 296, 216, 472), Tile(0xE6C31E7F72275F43ull, kEmblem, 24, 24, 232, 232),
+    Erase(0xE6C31E7F72275F43ull, 0, 10, 96, 38),                 // puck_777
+    Tile(0xEB79BEF60ABE4CCCull, kEmblem, 40, 296, 216, 472), Erase(0xEB79BEF60ABE4CCCull, 0, 10, 96, 38), // puck_77
+    // Centre-ice discs (1024x1024, centre 512, rim at about 380).
+    Disc(0x8E24C5083AC16F13ull, 0xE6E8E6),                       // centerlogo_254 EA SPORTS
+    Disc(0xCEF2C0C7F450B812ull, 0xE6E8E6),                       // centerlogo_500 EA SPORTS
+    Disc(0x547ADADE3611E0A2ull),                                 // centerlogo_515 EA SPORTS (cyan)
+    Disc(0x136283D2BF8608C3ull), Disc(0x3A643B2D5C056C43ull),    // centerlogo_507/508 Hockey UT
+    Disc(0x5CB66B3169902891ull), Disc(0xA06C90D480BDACE3ull),    // centerlogo_510/511 Hockey League
+    // Ice decals and rafter banners (transparent): replaced whole.
+    Contain(0x9B07E660056DEB91ull, kEmblem), Contain(0xF7DC62B66FBEC51Dull, kEmblem),      // EA SPORTS
+    Contain(0x9EF93951A99F30FBull, kTitle), Contain(0x0CEA32D201B13A78ull, kTitle),        // league shields
+    Contain(0x86149EF951A45730ull, kTitle), Contain(0xC22E924EC14B802Cull, kTitle),
+    Contain(0xD5C810EED81DF127ull, kWordmark), Contain(0x48AE31AE7475CCE8ull, kWordmark), // EASHL playoffs
+    Contain(0x91CE353A29A92E22ull, kWordmark), Contain(0x2608E55B9F991703ull, kWordmark), // EASHL champions
+    Contain(0x6838F7DFE74CF19Cull, kWordmark), Contain(0xF3BCE74BAF53ECD7ull, kWordmark), // series LHEAS
+    Contain(0xA631C1C9A271D51Aull, kWordmark), Contain(0xA1C4DF60C063660Full, kWordmark), // champions LHEAS
+    Contain(0x9C29BD410EE5EB84ull, kWordmark), Contain(0x2C3EF34A758309B1ull, kWordmark), // banners
 };
 uint64_t Fnv1a(const uint8_t *p, size_t n) {
   uint64_t h = 0xCBF29CE484222325ull;
@@ -1135,11 +1420,28 @@ void PrepareAssets(const std::filesystem::path &root,
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
   }
+  try {
+    const std::filesystem::path notification =
+        "fe/ion/game/components/nhl_proshopnotification.big";
+    Write(cache / notification, WithWelcomeMessage(Read(root / notification)));
+    REXLOG_INFO("[branding] menu welcome message ready");
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
+  }
+  try {
+    const std::filesystem::path team_select =
+        "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big";
+    Write(cache / team_select, WithRankedPlayerNames(Read(root / team_select)));
+    REXLOG_INFO("[branding] ranked team-select display binding ready");
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
+  }
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
   if (const char *dump = std::getenv("NHL_BRANDING_DUMP"); dump && *dump) {
     unsigned files = 0, logos = 0;
-    for (const char *dir : {"rendering/stadium", "rendering/jumbotron"}) {
+    for (const char *dir : {"rendering/stadium", "rendering/jumbotron", "rendering/icesurface",
+                            "rendering/puck", "rendering/banner"}) {
       std::error_code ec;
       for (const auto &entry : std::filesystem::directory_iterator(root / dir, ec)) {
         if (entry.path().extension() != ".rx2")
@@ -1171,9 +1473,21 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
       const uint64_t hash = Fnv1a(rx2.data() + layout.data, layout.size);
       Image img;
       unsigned x0 = layout.w, y0 = layout.h, x1 = 0, y1 = 0;
-      for (const auto &entry : kArenaSlots) {
-        if (entry.hash != hash)
-          continue;
+      std::vector<ArenaSlot> slots;
+      for (const auto &entry : kArenaSlots)
+        if (entry.hash == hash)
+          slots.push_back(entry);
+      if (std::find(std::begin(kBoardStrips), std::end(kBoardStrips), hash) !=
+          std::end(kBoardStrips))
+        for (unsigned tile = 0; tile < 16; ++tile) {
+          const unsigned top = kStrip * tile;
+          slots.push_back({hash, {nullptr, nullptr, kEmblem, Fit::kPlain, false,
+                                  {0, top, 512, top + kStrip}, {}, kBoardWhite}});
+          if (std::find(std::begin(kBoardLogoTiles), std::end(kBoardLogoTiles), tile) !=
+              std::end(kBoardLogoTiles))
+            slots.push_back(Tile(hash, kWordmark, 72, top + 24, 440, top + 104));
+        }
+      for (const auto &entry : slots) {
         auto &art = SharedArt();
         std::lock_guard<std::mutex> guard(art.draw);
         if (!out)
