@@ -64,6 +64,10 @@ internal class Program
         LogManager.Setup().LoadConfiguration(builder =>
         {
             builder.ForLogger().FilterMinLevel(logLevel)
+                // Chat lines are never written down: drop the messaging
+                // component's packet dumps (at Debug they contain the text).
+                .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
+                                          e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
                 .WriteToFile("logs/server-${shortdate}.log", layout);
         });
@@ -153,7 +157,7 @@ internal class Program
         core.AddComponent<SurveyComponent>();
         core.AddComponent<OSDKSettingsComponent>();
         core.AddComponent<OsdkOnlinePassComponent>();
-        core.AddComponent<OsdkTicker2Component>();
+        core.AddComponent<TickerComponent>();  // empty ticker (no Zamboni.gg / HUT lines)
 
         // Ultimate Team (ZamboniUltimateTeam) is left out: it needs the Zamboni
         // fork of BlazeSDK and is not part of head-to-head play.

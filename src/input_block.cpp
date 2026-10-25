@@ -78,19 +78,21 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     }
   }
 
-  // Overlay open -> connected controller, neutral state (zero == no buttons,
-  // sticks centered; works for the big-endian guest fields too).
-  if ((nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
-       (InputNeedsFocus() && !HasFocus())) &&
-      input_state) {
-    rex::input::X_INPUT_STATE* dst = input_state;
-    std::memset(dst, 0, sizeof(*dst));
-    return kXErrorSuccess;
-  }
-
   auto* is = static_cast<rex::input::InputSystem*>(
       REX_KERNEL_STATE()->emulator()->input_system());
-  return is->GetState(actual_user_index, input_state);
+  const auto result = is->GetState(actual_user_index, input_state);
+  // Overlay open -> the controller stays as connected (or not) as it really is,
+  // with a neutral state (zero == no buttons, sticks centered; works for the
+  // big-endian guest fields too). Reporting every slot as connected would make
+  // the game see extra pads join.
+  if ((nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+       nhl::g_chat_typing.load(std::memory_order_relaxed) ||
+       (InputNeedsFocus() && !HasFocus())) &&
+      input_state && result == kXErrorSuccess) {
+    rex::input::X_INPUT_STATE* dst = input_state;
+    std::memset(dst, 0, sizeof(*dst));
+  }
+  return result;
 }
 
 }  // namespace

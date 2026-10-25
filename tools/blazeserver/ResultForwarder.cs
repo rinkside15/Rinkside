@@ -60,6 +60,23 @@ public static class ResultForwarder
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload);
     }
 
+    // A player left (or dropped from) a game in progress. The match server voids it
+    // within its early-disconnect grace period, otherwise the quitter loses; a result
+    // the games already reported for this match stands.
+    public static void Forfeit(ServerGame game, string quitter, string opponent, double elapsedSeconds)
+    {
+        var config = Program.ZamboniConfig;
+        if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
+        if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponent)) return;
+        var ranked = game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
+        var payload = new
+        {
+            match_id = game.ReplicatedGameData.mUUID, mode = ranked ? "ranked_versus" : "versus",
+            quitter, opponent, elapsed = Math.Max(0, Math.Round(elapsedSeconds, 1))
+        };
+        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/forfeit");
+    }
+
     // The account behind a sign-in: the match server knows which accounts' games are
     // online through its game tunnel with a valid game ticket (/api/server/verify).
     // Null when not verified (or the match server is unreachable).
@@ -91,13 +108,13 @@ public static class ResultForwarder
         return null;
     }
 
-    private static async Task Send(string url, string key, object payload)
+    private static async Task Send(string url, string key, object payload, string path = "/api/server/results")
     {
         try
         {
             // A plain body with its length: JsonContent streams it chunked, which the match
             // server (Python's http.server) reads as empty ("unknown mode").
-            using var message = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + "/api/server/results")
+            using var message = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + path)
             {
                 Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(payload),
                                             System.Text.Encoding.UTF8, "application/json")

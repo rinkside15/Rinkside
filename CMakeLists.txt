@@ -15,6 +15,11 @@ include(generated/rexglue.cmake)
 set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
+    src/name_tags.cpp
+    src/name_tag_hooks.cpp
+    src/chat.cpp
+    src/chat_filter.cpp
+    src/chat_hooks.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
@@ -103,6 +108,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_overlay.cpp)
+    # In-game text chat box (src/chat.h); same drawer and input gate.
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
+    # Post-game rating summary card (rank icons, rating change, progress).
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
@@ -299,7 +308,7 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(src/favorite_schedule.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
 
 if(WIN32)

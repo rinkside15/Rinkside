@@ -46,8 +46,49 @@ internal static class RankedPlayerDisplayTests
             using var http = new HttpClient(handler);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-CA");
             var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid/", fixture.Item1);
-            Check(actual == fixture.Item3, "wrong label: " + actual);
+            Check(actual?.Label == fixture.Item3, "wrong label: " + actual);
+            Check(actual!.Color == null && actual.Glow == null, "untagged response gained a tag");
             Check(handler.Requested!.AbsolutePath == "/api/players/" + fixture.Item1, "wrong player lookup");
+            ++count;
+        }
+        foreach (var fixture in new[] {
+            ("{\"rank\":\"All-Star\"}", "Plc [ALL-STAR 1100]"),
+            ("{\"rank\":\"Unranked\"}", "Plc [ELO: 1100]"),
+            ("{\"rank\":7}", "Plc [ELO: 1100]"),
+            ("{\"placement\":{\"played\":2,\"required\":5}}", "Plc [PLACEMENT 2/5]"),
+            ("{\"placement\":{\"played\":5,\"required\":5}}", "Plc [ELO: 1100]"),
+            ("{\"placement\":{\"played\":-1,\"required\":5}}", "Plc [ELO: 1100]"),
+            ("{\"placement\":\"done\"}", "Plc [ELO: 1100]") })
+        {
+            using var handler = new Handler { Body = "{\"username\":\"Plc\",\"rating\":1100," + fixture.Item1.TrimStart('{') };
+            using var http = new HttpClient(handler);
+            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "Plc");
+            Check(actual?.Label == fixture.Item2, "wrong placement label: " + actual?.Label);
+            ++count;
+        }
+        foreach (var fixture in new[] {
+            ("{\"color\":16730184,\"glow\":16718362}", (int?)16730184, (int?)16718362),
+            ("{\"color\":14259034,\"glow\":null}", 14259034, null),
+            ("{\"color\":14259034}", 14259034, null),
+            ("{\"color\":16777216,\"glow\":1}", null, null),
+            ("{\"color\":-1}", null, null),
+            ("{\"color\":\"red\"}", null, null),
+            ("{\"glow\":16718362}", null, null),
+            ("{\"color\":255,\"glow\":16777216}", 255, null),
+            ("\"dev\"", null, null) })
+        {
+            using var handler = new Handler { Body = "{\"username\":\"Dev1\",\"rating\":1600,\"tag\":" + fixture.Item1 + "}" };
+            using var http = new HttpClient(handler);
+            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "Dev1");
+            Check(actual?.Label == "Dev1 [ELO: 1600]", "tag changed the label");
+            Check(actual!.Color == fixture.Item2 && actual.Glow == fixture.Item3, "wrong tag for " + fixture.Item1);
+            var published = new SortedDictionary<string, string>();
+            actual.ApplyTo(published);
+            Check(published.ContainsKey(RankedPlayerDisplay.ColorAttribute) == (fixture.Item2 != null) &&
+                  published.ContainsKey(RankedPlayerDisplay.GlowAttribute) == (fixture.Item3 != null),
+                  "published tag attributes mismatch");
+            if (fixture.Item3 != null)
+                Check(published[RankedPlayerDisplay.GlowAttribute] == "16718362", "glow must be decimal text");
             ++count;
         }
         foreach (var body in new[] { "{}", "[]", "null", "not json",
@@ -88,7 +129,13 @@ internal static class RankedPlayerDisplayTests
         incoming[RankedPlayerDisplay.Attribute] = "HostA [ELO: 9999]";
         Check(RankedPlayerDisplay.PreserveAttribute(authoritative, incoming)[RankedPlayerDisplay.Attribute] == "HostA [ELO: 1234]", "client spoofed Elo");
         Check(!RankedPlayerDisplay.PreserveAttribute(new(), incoming).ContainsKey(RankedPlayerDisplay.Attribute), "unranked client injected Elo");
-        count += 5;
+        authoritative[RankedPlayerDisplay.GlowAttribute] = "16718362";
+        incoming[RankedPlayerDisplay.ColorAttribute] = "16730184";
+        incoming[RankedPlayerDisplay.GlowAttribute] = "1";
+        var tagged = RankedPlayerDisplay.PreserveAttribute(authoritative, incoming);
+        Check(!tagged.ContainsKey(RankedPlayerDisplay.ColorAttribute), "client spoofed a tag color");
+        Check(tagged[RankedPlayerDisplay.GlowAttribute] == "16718362", "team change dropped or replaced the glow");
+        count += 7;
         Console.WriteLine($"PASS: {count} ranked display lookup checks (fixture HTTP handler; no network requests)");
     }
 }

@@ -1,0 +1,46 @@
+// In-game text chat box (src/chat.h), drawn with the SDK ImGui drawer.
+//
+// Enter opens a text box in the lower-left corner, Enter sends, Esc cancels;
+// the game ignores the controller while the box is open. Recent lines show
+// above it, see-through, and hide themselves a few seconds after arriving
+// (an empty box closes itself too), so they stay out of the way of play.
+// Styled after the game's menus: navy panels, an orange accent, white input
+// bar, condensed type (Windows' Bahnschrift).
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <rex/ui/imgui_dialog.h>
+
+struct ImFont;
+struct ImFontAtlas;
+
+namespace nhl::ui {
+
+// The chat font (Bahnschrift at 26 px), or null before AddFont / if missing.
+ImFont* ChatFont();
+
+class NhlChatDialog : public rex::ui::ImGuiDialog {
+ public:
+  explicit NhlChatDialog(rex::ui::ImGuiDrawer* drawer);
+  ~NhlChatDialog();
+
+  // From the app's OnConfigureFonts: adds the chat font to the atlas.
+  static void AddFont(ImFontAtlas* atlas);
+
+ protected:
+  void OnDraw(ImGuiIO& io) override;
+
+ private:
+  void DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width);
+  void DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width);
+
+  bool open_ = false;
+  bool focus_pending_ = false;
+  int closed_frame_ = -1;  // the frame the box closed (its Enter must not reopen it)
+  double last_typed_ = 0;  // ImGui time of the last keystroke (idle close)
+  char buffer_[128] = {};
+};
+
+}  // namespace nhl::ui

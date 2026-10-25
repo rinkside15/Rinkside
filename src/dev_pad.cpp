@@ -13,9 +13,11 @@
 //   shot <name>         write the game's presented image to <name>.png beside
 //                       the command file
 //   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
+//   say <text>          post a text-chat line as if typed (src/chat.h)
 // Unset = pass-through.
 
 #include "src/dev_pad.h"
+#include "src/chat.h"
 
 #include <algorithm>
 #include <atomic>
@@ -122,6 +124,10 @@ void Run(const std::string& line) {
     std::string rest;
     std::getline(in, rest);
     REXLOG_INFO("[dev-pad] mark{}", rest);
+  } else if (cmd == "say") {
+    std::string rest;
+    std::getline(in, rest);
+    nhl::chat::Post(rest);
   } else if (cmd == "LT" || cmd == "RT") {
     uint32_t ms = 120;
     in >> ms;

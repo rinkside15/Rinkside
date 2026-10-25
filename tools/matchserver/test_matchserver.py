@@ -134,6 +134,9 @@ class MatchServerTest(unittest.TestCase):
         return m["match_id"]
 
     def test_results_stats_and_leaderboard(self):
+        # One ranked game places a player here; test_placement covers the real count.
+        self.addCleanup(setattr, matchserver, "PLACEMENT_GAMES", matchserver.PLACEMENT_GAMES)
+        matchserver.PLACEMENT_GAMES = 1
         ha, gb, gc = self.register("HostA"), self.register("GuestB"), self.register("GuestC")
 
         # Ranked: host wins 3-1, guest confirms -> Elo moves 16 each way (equal ratings).
@@ -169,6 +172,122 @@ class MatchServerTest(unittest.TestCase):
                          "disputed")
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
+
+    def test_name_tags(self):
+        self.register("Rookie1")
+        self.register("Staffer")
+        player = self.call("GET", "/api/players/Rookie1")[1]
+        # A new account has no rank until its placement games: plain white, no glow.
+        self.assertEqual((player["rank"], player["role"], player["tag"], player["placement"]),
+                         ("Unranked", "", {"color": 0xFFFFFF, "glow": None},
+                          {"played": 0, "required": 5}))
+        accounts = self.server.accounts
+        self.assertEqual(accounts.set_role("staffer", "dev"), "Staffer")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
+                         {"color": 0xFF4848, "glow": 0xFF1A1A})
+        accounts.set_role("Staffer", "donator")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
+                         {"color": 0x5CFF7A, "glow": 0x1AFF4A})
+        accounts.set_role("Staffer", "")
+        self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["role"], "")
+        with self.assertRaises(matchserver.ApiError):
+            accounts.set_role("Staffer", "admin")
+        with self.assertRaises(matchserver.ApiError):
+            accounts.set_role("Nobody", "dev")
+        # Rank colors are the launcher's (EloRankColor).
+        self.assertEqual(matchserver.name_tag("Rookie"), {"color": 0xA6B8CC, "glow": None})
+        self.assertEqual(matchserver.name_tag("Prospect"), {"color": 0x66D6AD, "glow": None})
+        self.assertEqual(matchserver.name_tag("Starter"), {"color": 0x66B8FF, "glow": None})
+        self.assertEqual(matchserver.name_tag("All-Star"), {"color": 0xC294F5, "glow": 0xC294F5})
+        self.assertEqual(matchserver.name_tag("Hall of Fame"), {"color": 0xF0BF59, "glow": 0xF0BF59})
+        self.assertEqual(matchserver.name_tag("Hall of Fame", "dev"), {"color": 0xFF4848, "glow": 0xFF1A1A})
+
+    def server_result(self, match_id, host, guest, hs, gs, mode="ranked_versus"):
+        return self.call("POST", "/api/server/results",
+                         {"match_id": match_id, "mode": mode, "host": host, "guest": guest,
+                          "host_score": hs, "guest_score": gs}, headers={"X-Server-Key": "blaze-key"})
+
+    def test_placement(self):
+        self.register("NewA")
+        self.register("NewB")
+        for i in range(4):
+            self.server_result(f"p{i}", "NewA", "NewB", 3, 1)
+        a = self.call("GET", "/api/players/NewA")[1]
+        self.assertEqual((a["rank"], a["placement"]), ("Unranked", {"played": 4, "required": 5}))
+        self.assertGreater(a["rating"], 1000)  # placement games still move the rating
+        self.assertEqual(self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"], [])
+        self.server_result("p4", "NewA", "NewB", 3, 1)
+        a = self.call("GET", "/api/players/NewA")[1]
+        self.assertEqual(a["placement"], {"played": 5, "required": 5})
+        self.assertEqual(a["rank"], matchserver.rank_for_rating(a["rating"]))
+        board = self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"]
+        self.assertEqual([p["username"] for p in board], ["NewA", "NewB"])
+        # Unranked versus games never count toward placement.
+        self.register("NewC")
+        self.server_result("v0", "NewC", "NewA", 1, 0, mode="versus")
+        self.assertEqual(self.call("GET", "/api/players/NewC")[1]["placement"]["played"], 0)
+
+    def test_history_head_to_head_and_last_ranked(self):
+        self.register("Alpha")
+        self.register("Beta")
+        self.assertEqual(self.call("GET", "/api/players/Alpha/last-ranked")[0], 404)
+        for i in range(6):
+            self.server_result(f"h{i}", "Alpha", "Beta", 4, 1)
+        self.server_result("h6", "Beta", "Alpha", 3, 0)
+        self.server_result("v0", "Alpha", "Beta", 2, 2, mode="versus")
+        history = self.call("GET", "/api/players/Alpha/history")[1]
+        self.assertEqual(len(history["points"]), 7)  # ranked games only
+        self.assertEqual(history["points"][0]["change"], 16)
+        self.assertEqual(history["points"][-1]["rating"],
+                         self.call("GET", "/api/players/Alpha")[1]["rating"])
+        h2h = self.call("GET", "/api/players/alpha/vs/BETA")[1]
+        self.assertEqual((h2h["player"], h2h["opponent"], h2h["games"], h2h["wins"], h2h["losses"],
+                          h2h["draws"]), ("Alpha", "Beta", 8, 6, 1, 1))
+        self.assertEqual(self.call("GET", "/api/players/Alpha/vs/Nobody")[0], 404)
+        last = self.call("GET", "/api/players/Alpha/last-ranked")[1]
+        self.assertLess(last["change"], 0)
+        self.assertEqual((last["rank"], last["promoted"], last["forfeit"]),
+                         (matchserver.rank_for_rating(last["rating"]), False, False))
+        self.assertEqual((last["next_rank"], last["to_next"]),
+                         ("Starter", 1100 - last["rating"]))
+        # Beta's 5th ranked game placed it: a promotion out of Unranked.
+        self.register("Gamma")
+        self.register("Delta")
+        for i in range(5):
+            self.server_result(f"g{i}", "Gamma", "Delta", 5, 0)
+        gamma = self.call("GET", "/api/players/Gamma/last-ranked")[1]
+        self.assertEqual((gamma["rank_before"], gamma["rank"], gamma["promoted"]),
+                         ("Unranked", "Prospect", True))
+
+    def test_forfeits(self):
+        self.register("Stayer")
+        self.register("Quitter")
+        key = {"X-Server-Key": "blaze-key"}
+        def forfeit(match_id, elapsed, quitter="Quitter", opponent="Stayer"):
+            return self.call("POST", "/api/server/forfeit",
+                             {"match_id": match_id, "mode": "ranked_versus", "quitter": quitter,
+                              "opponent": opponent, "elapsed": elapsed}, headers=key)
+        self.assertEqual(self.call("POST", "/api/server/forfeit", {}, headers={"X-Server-Key": "no"})[0],
+                         403)
+        self.assertEqual(forfeit("f0", -1)[0], 400)
+        # Early disconnect: voided, nobody's record changes.
+        self.assertEqual(forfeit("f1", 12.5)[1]["status"], "voided")
+        for name in ("Stayer", "Quitter"):
+            p = self.call("GET", f"/api/players/{name}")[1]
+            self.assertEqual((p["games"], p["rating"]), (0, 1000))
+        # Rage quit after the grace period: a loss for the quitter.
+        self.assertEqual(forfeit("f2", 600)[1]["status"], "forfeit")
+        stayer, quitter = (self.call("GET", f"/api/players/{n}")[1] for n in ("Stayer", "Quitter"))
+        self.assertEqual((stayer["wins"], quitter["losses"]), (1, 1))
+        self.assertEqual((stayer["rating"], quitter["rating"]), (1016, 984))
+        self.assertEqual(quitter["placement"]["played"], 1)
+        # The game's own end-of-match result for the same match doesn't count twice,
+        # and a forfeit for a match already reported stands as reported.
+        self.assertEqual(self.server_result("f2", "Stayer", "Quitter", 0, 5)[1]["status"],
+                         "already recorded")
+        self.server_result("f3", "Stayer", "Quitter", 2, 1)
+        self.assertEqual(forfeit("f3", 900)[1]["status"], "already recorded")
+        self.assertEqual(forfeit("f4", 900, quitter="Nobody")[1]["status"], "no account Nobody")
 
     def test_server_results(self):
         self.register("Home1")
