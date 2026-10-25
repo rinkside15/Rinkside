@@ -219,7 +219,15 @@ class NhllegacyApp : public rex::ReXApp {
       // (readback_resolve=full + the backend enable) on Vulkan. NHL_VK_NO_READBACK
       // disables it for A/B.
       if (!std::getenv("NHL_VK_NO_READBACK")) {
-        REXCVAR_SET(readback_resolve, std::string("full"));
+        // "some": read the previous frame's resolve, copied only on a cache miss,
+        // instead of "full", which drains the GPU on every resolve and stalls the
+        // command-processor thread (docs/cpu-perf-optimization-plan.md, Phase 4).
+        // Live on an i5-13420H + RTX 2050, Play Now gameplay: full 42.5 fps avg
+        // (7% of seconds >= 60), some 83.8 (96%), with equipment and goalie pads
+        // correct. "fast" (copy every frame) was as quick but drew a goalie's pads
+        // with the other team's colors. NHL_VK_READBACK_MODE=full|fast|some overrides.
+        const char* mode = std::getenv("NHL_VK_READBACK_MODE");
+        REXCVAR_SET(readback_resolve, std::string(mode && *mode ? mode : "some"));
         REXCVAR_SET(vulkan_readback_resolve, true);
         // Size-gated readback (the SDK honors NHL_VK_READBACK_MAX_LEN in the Vulkan
         // resolve path): kFull does a full GPU drain per resolve so the CPU memcpy
@@ -234,8 +242,8 @@ class NhllegacyApp : public rex::ReXApp {
         if (!std::getenv("NHL_VK_READBACK_MAX_LEN")) {
           _putenv_s("NHL_VK_READBACK_MAX_LEN", "3000000");
         }
-        REXLOG_INFO("[nhl-vk] resolve readback enabled (readback_resolve=full, "
-                    "size gate {} B)",
+        REXLOG_INFO("[nhl-vk] resolve readback enabled (readback_resolve={}, "
+                    "size gate {} B)", REXCVAR_GET(readback_resolve),
                     std::getenv("NHL_VK_READBACK_MAX_LEN"));
       }
       // Deepen the audio queue on the Vulkan/SSAA path: at >=2x the CP thread
