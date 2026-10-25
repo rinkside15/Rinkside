@@ -64,7 +64,12 @@ class ITunableStore {
   virtual std::size_t GroupCount() const = 0;
   virtual const char* Group(std::size_t g) const = 0;
 
-  // Persistence to nhl_tunables.json (name-keyed; applied at boot).
+  // Whether the overrides are written live (true) or the stock values (false);
+  // they stay recorded either way. Off until set: the overrides only play in
+  // friend games (src/online/online.h).
+  virtual void SetApplied(bool applied) = 0;
+
+  // Persistence to nhl_tunables.json (name-keyed; loaded at boot).
   virtual std::size_t OverrideCount() const = 0;
   virtual void Save() const = 0;     // write the override file
   virtual void ClearAll() = 0;       // drop every override (live-revert to stock)

@@ -27,6 +27,9 @@
 #include <rex/system/kernel_state.h>
 
 #include "src/chat.h"
+#ifdef NHL_HAVE_VULKAN_BACKEND
+#include "src/online/online.h"
+#endif
 
 REX_EXTERN(__imp__sub_82E755B8);
 REX_EXTERN(__imp__sub_82E84A70);
@@ -169,6 +172,9 @@ extern "C" REX_FUNC(sub_82E972E8) {
     REXLOG_INFO("[chat] {} (game object {:08X})", connected ? "in a game: chat on" : "no game: chat off, cleared", game);
     was_connected = connected;
   }
+#ifdef NHL_HAVE_VULKAN_BACKEND
+  nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
+#endif
   nhl::chat::SetConnected(connected);
   if (!connected) return;
   // Keep the messaging context while the lobby's messaging service exists.

@@ -93,7 +93,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
 
   void Set(std::size_t i, uint32_t bits) override {
     Entry& e = entries_[i];
-    WriteBits(e.value_va, bits);
+    if (applied_.load(std::memory_order_acquire)) WriteBits(e.value_va, bits);
     e.overridden = true;
     overrides_[e.name] = bits;
   }
@@ -107,6 +107,13 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
 
   bool IsOverridden(std::size_t i) const override { return entries_[i].overridden; }
 
+  void SetApplied(bool applied) override {
+    applied_.store(applied, std::memory_order_release);
+    for (const Entry& e : entries_) {
+      if (e.overridden) WriteBits(e.value_va, applied ? overrides_.at(e.name) : e.captured_bits);
+    }
+  }
+
   std::size_t GroupCount() const override { return groups_.size(); }
   const char* Group(std::size_t g) const override { return groups_[g].c_str(); }
 
@@ -119,7 +126,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
     std::size_t written = 0;
     for (const Entry& e : entries_) {
       if (!e.overridden) continue;
-      const uint32_t bits = ReadBits(e.value_va);
+      const uint32_t bits = overrides_.at(e.name);  // the live value may be stock (SetApplied)
       float fv;
       std::memcpy(&fv, &bits, 4);
       std::fprintf(f, "  {\"name\":\"");
@@ -286,7 +293,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
       if (it == by_name.end()) continue;
       Entry& e = entries_[it->second];
       if (!e.value_va) continue;
-      WriteBits(e.value_va, bits);
+      if (applied_.load(std::memory_order_acquire)) WriteBits(e.value_va, bits);
       e.overridden = true;
       overrides_[e.name] = bits;
     }
@@ -295,6 +302,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
   std::function<const uint8_t*()> vbase_provider_;
   const uint8_t* vbase_ = nullptr;  // resolved on the worker at build time
   std::atomic<State> state_{State::kIdle};
+  std::atomic<bool> applied_{false};  // overrides written live (SetApplied)
   std::thread worker_;
   std::vector<Entry> entries_;             // built once; never resized after
   std::vector<std::string> groups_;        // sorted unique group keys

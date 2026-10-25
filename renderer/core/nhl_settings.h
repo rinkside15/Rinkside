@@ -125,6 +125,10 @@ inline void SaveShadowSoftness(int v) {
 // launcher. Restart-required.
 inline int LoadWindowWidth(int fallback) { return LoadInt("window_width", fallback, 640, 7680); }
 inline int LoadWindowHeight(int fallback) { return LoadInt("window_height", fallback, 360, 4320); }
+inline void SaveWindowSize(int w, int h) {
+  SaveSetting("window_width", std::to_string(w));
+  SaveSetting("window_height", std::to_string(h));
+}
 
 // Borderless-fullscreen vs windowed (the SDK's "fullscreen" cvar is borderless).
 inline bool LoadFullscreen(bool fallback) { return LoadBool("fullscreen", fallback); }
@@ -137,7 +141,8 @@ inline void SaveVsync(bool v) { SaveSetting("vsync", v ? "1" : "0"); }
 
 // Frame-rate cap (src/frame_pacing.cpp): 0 = the game's own pacing, -1 = uncapped,
 // otherwise frames per second. Restart-required (the guest vblank rate is read
-// once at GPU setup).
+// once at GPU setup). Uncapped unless chosen otherwise.
+constexpr int kDefaultFpsCap = -1;
 inline int LoadFpsCap(int fallback) { return LoadInt("fps_cap", fallback, -1, 500); }
 inline void SaveFpsCap(int v) { SaveSetting("fps_cap", std::to_string(v)); }
 

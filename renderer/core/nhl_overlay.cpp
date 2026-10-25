@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -100,10 +101,16 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   rex::ui::RegisterBind("bind_nhl_overlay", "F1",
                         "Toggle NHL enhancements overlay",
                         [this] { visible_ = !visible_; });
+  // Windowed <-> borderless fullscreen, live and remembered (as the Display mode
+  // combo below).
+  rex::ui::RegisterBind("bind_nhl_fullscreen", "F11", "Toggle fullscreen", [this] {
+    if (set_fullscreen_) set_fullscreen_(!(is_fullscreen_ && is_fullscreen_()));
+  });
 }
 
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
   rex::ui::UnregisterBind("bind_nhl_overlay");
+  rex::ui::UnregisterBind("bind_nhl_fullscreen");
   // Never leave the guest with input blocked if we're torn down while open.
   nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
 }
@@ -201,6 +208,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // running but ignores the pad — see src/input_block.cpp). Set every frame so it
   // clears as soon as the overlay closes.
   nhl::g_block_guest_input.store(visible_, std::memory_order_relaxed);
+  // Engine tunables only play in games against a friend: write the overrides
+  // live while in one and the stock values otherwise (ranked, public, offline).
+  const bool friend_game = nhl::online::InFriendGame();
+  if (tunables_ && tunables_->GetState() == ITunableStore::State::kReady &&
+      friend_game != tunables_live_) {
+    tunables_->SetApplied(friend_game);
+    tunables_live_ = friend_game;
+  }
   if (!visible_ && DrawInvitePrompt(io, pad)) {
     return;
   }
@@ -219,10 +234,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
       ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(440, 0), ImGuiCond_FirstUseEver);
+  // Never taller than the screen: the expanded sections overflow it, and the
+  // lower settings were unreachable. Past that the window scrolls.
+  ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0),
+                                      ImVec2(FLT_MAX, io.DisplaySize.y * 0.9f));
   ImGui::SetNextWindowBgAlpha(0.88f);
   if (ImGui::Begin("NHL Legacy \xE2\x80\x94 Enhancements##nhl_enh", nullptr,
                    ImGuiWindowFlags_NoCollapse)) {
-    ImGui::TextDisabled("Guide / PS button or F1 to toggle. D-pad / stick + A.");
+    ImGui::TextDisabled("Guide / PS button or F1 to toggle. D-pad / stick + A. F11: fullscreen.");
     ImGui::TextColored(ImVec4(0.5f, 0.85f, 1.0f, 1.0f),
                        "\xE2\x8F\xB8 Game input is paused while this menu is open.");
     ImGui::Separator();
@@ -257,6 +276,46 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         ImGui::TextDisabled("Display-mode toggle is Vulkan-path only.");
       }
 
+      // Window resolution (windowed mode; fullscreen uses the monitor's). The
+      // 720p render is upscaled to it (FSR by default). Read once at window
+      // open, so restart-required. 1920x1080 unless chosen otherwise.
+      {
+        struct Size { int w, h; const char* name; };
+        static const Size kSizes[] = {{1280, 720, "1280 x 720"},   {1600, 900, "1600 x 900"},
+                                      {1920, 1080, "1920 x 1080"}, {2560, 1440, "2560 x 1440"},
+                                      {3840, 2160, "3840 x 2160"}};
+        const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
+        char preview[32];
+        std::snprintf(preview, sizeof(preview), "%d x %d", cur_w, cur_h);
+        if (ImGui::BeginCombo("Resolution", preview)) {
+          for (const Size& sz : kSizes) {
+            if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h))
+              nhl::SaveWindowSize(sz.w, sz.h);
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
+      }
+
+      // Supersampling: the internal render scale. Capped at 2x: 3x/4x push the
+      // scaled resolve buffer past this GPU class's 4 GB maxStorageBufferRange,
+      // breaking equipment readback (see nhl_settings.h).
+      {
+        int scale = REXCVAR_GET(draw_resolution_scale_x);
+        if (scale < 1) scale = 1;
+        if (scale > 2) scale = 2;
+        if (ImGui::SliderInt("Supersampling", &scale, 1, 2, "%dx")) {
+          REXCVAR_SET(draw_resolution_scale_x, scale);
+          REXCVAR_SET(draw_resolution_scale_y, scale);
+          nhl::SaveSupersampling(scale);  // persist so it applies on the next launch
+        }
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
+        ImGui::TextDisabled("renders at %dx%d%s", 1280 * scale, 720 * scale,
+                            scale == 1 ? ", upscaled with FSR" : " (sharper, ~4x the GPU work)");
+      }
+
       // Monitor index: 0 = current/default display, 1.. = a specific monitor.
       // Read once at window open (SDK `monitor` cvar), so restart-required.
       int monitor = nhl::LoadMonitor(/*fallback=*/0);
@@ -270,21 +329,6 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
 
     // --- Rendering ---
     if (ImGui::CollapsingHeader("Rendering", ImGuiTreeNodeFlags_DefaultOpen)) {
-      // Capped at 2x: 3x/4x push the scaled resolve buffer past this GPU class's
-      // 4 GB maxStorageBufferRange, breaking equipment readback (see nhl_settings.h).
-      int scale = REXCVAR_GET(draw_resolution_scale_x);
-      if (scale < 1) scale = 1;
-      if (scale > 2) scale = 2;
-      if (ImGui::SliderInt("Supersampling", &scale, 1, 2, "%dx")) {
-        REXCVAR_SET(draw_resolution_scale_x, scale);
-        REXCVAR_SET(draw_resolution_scale_y, scale);
-        nhl::SaveSupersampling(scale);  // persist so it applies on the next launch
-      }
-      ImGui::SameLine();
-      ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-      ImGui::TextDisabled("internal %dx%d \xE2\x80\x94 saved; applies on next launch",
-                          1280 * scale, 720 * scale);
-
       bool vsync_on = REXCVAR_GET(vsync);
       if (ImGui::Checkbox("V-Sync", &vsync_on)) {
         REXCVAR_SET(vsync, vsync_on);
@@ -300,7 +344,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         static const char* const kCapNames[] = {"Game default (30/60)", "60", "120", "144",
                                                 "165", "240", "Uncapped"};
         static int cap_index = [] {
-          const int saved = nhl::LoadFpsCap(0);
+          const int saved = nhl::LoadFpsCap(nhl::kDefaultFpsCap);
           for (int i = 0; i < int(std::size(kCaps)); ++i) {
             if (kCaps[i] == saved) return i;
           }
@@ -311,6 +355,9 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         }
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
+        ImGui::TextDisabled("Applies offline and online. Uncapped disables V-Sync.\n"
+                            "With a numeric cap, V-Sync can limit FPS to monitor refresh.\n"
+                            "Lockstep netplay keeps its original pacing.");
       }
 
       // Soften shadows: restore bilinear filtering on the guest's depth/shadow
@@ -449,11 +496,15 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       ImGui::EndDisabled();
     }
 
-    // --- Engine Tunables (live World-B constants) ---
-    DrawTunables();
+    if (friend_game) {
+      // --- Engine Tunables (live World-B constants) ---
+      DrawTunables();
 
-    // --- Developer Tools (RE diagnostics) ---
-    DrawDevTools();
+      // --- Developer Tools (RE diagnostics) ---
+      DrawDevTools();
+    } else {
+      ImGui::TextDisabled("Engine Tunables and Developer Tools: in games against a friend.");
+    }
 
     ImGui::Separator();
     if (ImGui::Button("Close")) {
@@ -588,7 +639,7 @@ void NhlEnhancementsDialog::DrawTunables() {
     tun_dirty_filter_ = true;
   }
   ImGui::SameLine();
-  ImGui::TextDisabled("(saved values re-apply on next launch)");
+  ImGui::TextDisabled("(saved values apply in every game against a friend)");
 
   // Schema-driven friendly panels (primary view).
   if (schema_state_ == 1) {

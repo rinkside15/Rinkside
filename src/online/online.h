@@ -10,7 +10,7 @@
 //                                 copies on one PC can use 127.0.0.2 / 127.0.0.3
 //                                 with the game's fixed ports. Unset: the primary
 //                                 LAN address, sockets bind as the game asks.
-//   NHL_ONLINE_TRACE=1            log every network / Live import call
+//   NHL_ONLINE_TRACE=1            log network / Live diagnostics (default off; 2 includes packet calls)
 //
 // Player 1 is signed in to "Live" with an online XUID derived from
 // NHL_PROFILE_NAME (src/profile.cpp).
@@ -40,5 +40,13 @@ namespace nhl::online {
 bool PendingInvite(std::string* from);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
+
+// Whether this console is in a game against a friend: the game it joined from an
+// accepted invite, or the one it invited a friend to (an invite marks the game
+// it's in, or else the next one joined within a few minutes), until that game is
+// left. The overlay only offers the engine tunables there.
+bool InFriendGame();
+// The network pump reports whether a Blaze game is joined (src/chat_hooks.cpp).
+void SetInGame(bool in_game);
 
 }  // namespace nhl::online

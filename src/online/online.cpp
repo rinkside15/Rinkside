@@ -29,6 +29,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <rex/hook.h>
@@ -1005,6 +1006,22 @@ std::unordered_map<uint32_t, uint8_t> g_invite_acks;
 std::unordered_map<uint32_t, std::vector<uint8_t>> g_sessions;  // guest session -> XSESSION_INFO
 uint32_t g_presence_session = 0;
 
+// Friend games (nhl::online::InFriendGame).
+constexpr auto kFriendInviteWindow = std::chrono::minutes(3);
+std::atomic<bool> g_in_game{false}, g_friend_game{false};
+std::optional<std::chrono::steady_clock::time_point> g_friend_invite_at;  // under g_live_mutex
+
+// An invite was sent or accepted: the game this console is in is with a friend,
+// or else the next one it joins.
+void MarkFriendGame() {
+  std::lock_guard lock(g_live_mutex);
+  if (g_in_game.load()) {
+    if (!g_friend_game.exchange(true)) REXLOG_INFO("[online] playing a friend");
+  } else {
+    g_friend_invite_at = std::chrono::steady_clock::now();
+  }
+}
+
 // Same derivation as profile.cpp's signed-in XUID (and the server's xuid_for).
 uint64_t XuidForName(std::string name) {
   name.resize(std::min<size_t>(name.size(), 15));
@@ -1200,6 +1217,7 @@ extern "C" REX_FUNC(sub_830D75F0) {
       REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
     }).detach();
   }
+  if (count) MarkFriendGame();
   if (Cfg().trace) REXLOG_INFO("[online] XInviteSend({} players)", count);
   if (overlapped) {
     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);
@@ -1252,7 +1270,26 @@ void AnswerInvite(bool accept) {
     if (accept) g_accepted = chosen;
   }
   REXLOG_INFO("[online] invite from {} {}", chosen->name, accept ? "accepted" : "declined");
-  if (accept) REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+  if (accept) {
+    MarkFriendGame();
+    REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+  }
+}
+
+bool InFriendGame() { return Cfg().enabled && g_friend_game.load(); }
+
+void SetInGame(bool in_game) {
+  std::lock_guard lock(g_live_mutex);
+  if (g_in_game.exchange(in_game) == in_game) return;
+  if (!in_game) {
+    if (g_friend_game.exchange(false)) REXLOG_INFO("[online] left the friend game");
+    return;
+  }
+  const auto invited = std::exchange(g_friend_invite_at, std::nullopt);
+  if (invited && std::chrono::steady_clock::now() - *invited < kFriendInviteWindow) {
+    g_friend_game = true;
+    REXLOG_INFO("[online] playing a friend");
+  }
 }
 
 }  // namespace nhl::online
@@ -1270,6 +1307,7 @@ bool Readable(SOCKET native) {
 // Logs the first few datagrams per socket and direction, then every
 // power-of-two count.
 void CountDatagram(const char* what, uint32_t socket, uint32_t ip, uint16_t port, int length) {
+  if (!Cfg().trace) return;
   static std::mutex mutex;
   static std::unordered_map<uint64_t, uint32_t> counts;
   uint32_t n;

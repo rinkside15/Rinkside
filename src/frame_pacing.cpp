@@ -30,12 +30,14 @@
 #include <string>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/netplay.h"
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 
 REXCVAR_DECLARE(int32_t, guest_vblank_rate);
+REXCVAR_DECLARE(bool, vsync);
 
 namespace {
 
@@ -55,16 +57,29 @@ void Configure(int32_t fps_cap) {
   if (const char* e = std::getenv("NHL_FPS_CAP"); e && *e) {
     fps_cap = int32_t(std::strtol(e, nullptr, 10));
   }
+  // Lockstep advances virtual time once per VdSwap, not per simulation tick.
+  // Extra swaps would advance both peers' simulation clocks too quickly.
+  if (nhl::netplay::Active()) {
+    if (fps_cap != 0) {
+      REXLOG_WARN("[frame-pacing] ignoring cap {} in lockstep netplay; "
+                  "virtual time advances at each swap", fps_cap);
+    }
+    return;
+  }
   if (fps_cap == 0) return;
   int32_t vblank_rate = kMaxVblankRate;
   g_interval = 1;
   if (fps_cap > 0) {
+    if (fps_cap > kMaxVblankRate) fps_cap = kMaxVblankRate;
     if (fps_cap * kVblanksPerFrame <= kMaxVblankRate) {
       g_interval = kVblanksPerFrame;
     }
     vblank_rate = fps_cap * g_interval;
     if (vblank_rate > kMaxVblankRate) vblank_rate = kMaxVblankRate;
   }
+  // Uncapped must also bypass the host presenter's refresh-rate limit. This
+  // runs after persisted V-Sync is loaded and leaves the saved choice intact.
+  if (fps_cap < 0) REXCVAR_SET(vsync, false);
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
   REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
               fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
