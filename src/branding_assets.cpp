@@ -1,4 +1,5 @@
 #include "branding.h"
+#include "name_tags.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -254,7 +255,7 @@ Bytes WithoutIntroMovie(const Bytes &original) {
 
 // Main-menu notification copy is supplied by tips and online dynamic messages.
 // Normalize it at UpdateBanner, before either source can display a promotion.
-Bytes WithWelcomeMessage(const Bytes &original) {
+Bytes WithWelcomeMessage(const Bytes &original, const std::string &text) {
   auto entries = Parse(original);
   auto apt = std::find_if(entries.begin(), entries.end(),
                           [](const Entry &e) { return e.name == "0"; });
@@ -292,9 +293,9 @@ Bytes WithWelcomeMessage(const Bytes &original) {
       std::search(found + 1, actions.end(), trace.begin(), trace.end()) != actions.end())
     throw std::runtime_error("menu notification UpdateBanner not found");
   std::copy(welcome.begin(), welcome.end(), found);
-  constexpr char text[] = "Welcome to rinkside!";
   Store(pool, 32 + 0x9B * 8 + 4, uint32_t(pool.size()));
-  pool.insert(pool.end(), text, text + sizeof(text));
+  pool.insert(pool.end(), text.begin(), text.end());
+  pool.push_back(0);
   apt->bytes = Pack(actions);
   constants->bytes = Pack(pool);
   return Repack(original, entries);
@@ -1720,8 +1721,12 @@ void PrepareAssets(const std::filesystem::path &root,
   try {
     const std::filesystem::path notification =
         "fe/ion/game/components/nhl_proshopnotification.big";
-    Write(cache / notification, WithWelcomeMessage(Read(root / notification)));
-    REXLOG_INFO("[branding] menu welcome message ready");
+    // A recent ranked game replaces the welcome: a promotion, or the rating change.
+    std::string text = "Welcome to rinkside!";
+    if (const char *name = std::getenv("NHL_PROFILE_NAME"); name && *name)
+      if (auto ranked = nhl::name_tags::LastRankedMessage(name)) text = *ranked;
+    Write(cache / notification, WithWelcomeMessage(Read(root / notification), text));
+    REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
   }

@@ -191,7 +191,9 @@ std::wstring GameArgs() {
 }
 
 std::map<std::wstring, std::wstring> GameEnv() {
-  return {{L"NHL_PROFILE_NAME", Widen(g_cfg.username.empty() ? "Player" : g_cfg.username)}};
+  // The match server, for gamertag tags and the menu's ranked-game notice (src/name_tags.h).
+  return {{L"NHL_PROFILE_NAME", Widen(g_cfg.username.empty() ? "Player" : g_cfg.username)},
+          {L"NHL_MATCH_SERVER", Widen(g_cfg.server)}};
 }
 
 // --------------------------------------------------------- async plumbing --
@@ -679,7 +681,6 @@ void PlayPage() {
       env[L"NHL_ONLINE"] = L"1";
       env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
       env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
-      env[L"NHL_MATCH_SERVER"] = Widen(g_cfg.server);  // gamertag tags (src/name_tags.h)
       env[L"NHL_ONLINE_TRACE"] = L"1";
       StartGame(std::move(env), true);
     }

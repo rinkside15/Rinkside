@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 // Gamertag tag styles (rank or role colors) from the match server, for the
@@ -21,4 +22,7 @@ struct Style {
 std::optional<Style> ForGamertag(std::string_view gamertag);
 // NHL_NAME_TAG_TEST, applied to every label (gamertags and player names).
 std::optional<Style> TestStyle();
+// Blocking (2 s timeout): a line about the player's ranked game of the past week
+// for the main-menu notification panel - a promotion, or the rating change.
+std::optional<std::string> LastRankedMessage(const std::string &username);
 }  // namespace nhl::name_tags

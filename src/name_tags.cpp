@@ -1,6 +1,7 @@
 #include "name_tags.h"
 #include <cctype>
 #include <condition_variable>
+#include <ctime>
 #include <cwchar>
 #include <cstdio>
 #include <cstdlib>
@@ -82,24 +83,28 @@ std::optional<Server> ConfiguredServer() {
   return server;
 }
 
-// GET /api/players/<gamertag> -> its tag; nothing for a missing or untagged player.
-std::optional<Style> Fetch(const Server &server, const std::string &gamertag) {
-  Internet session(WinHttpOpen(L"Rinkside-NameTags/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-  if (!session) return {};
-  WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
-  Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
-  if (!connection) return {};
-  std::wstring path = L"/api/players/";
-  for (unsigned char c : gamertag) {  // usernames are [A-Za-z0-9_]; escape anything else
+std::wstring Escaped(const std::string &name) {
+  std::wstring out;
+  for (unsigned char c : name) {  // usernames are [A-Za-z0-9_]; escape anything else
     if (std::isalnum(c) || c == '_') {
-      path += wchar_t(c);
+      out += wchar_t(c);
     } else {
       wchar_t escaped[4];
       std::swprintf(escaped, 4, L"%%%02X", c);
-      path += escaped;
+      out += escaped;
     }
   }
+  return out;
+}
+
+// GET <path> on the match server -> its JSON object, or nothing.
+std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWORD timeout_ms) {
+  Internet session(WinHttpOpen(L"Rinkside-NameTags/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  if (!session) return {};
+  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
+  Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
+  if (!connection) return {};
   Internet request(WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr,
                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                       server.secure ? WINHTTP_FLAG_SECURE : 0));
@@ -124,17 +129,26 @@ std::optional<Style> Fetch(const Server &server, const std::string &gamertag) {
     if (body.size() + read > kLimit) return {};
     body.append(bytes, read);
   }
-  const auto json = Json::parse(body, nullptr, false);
-  if (!json.is_object() || !json.contains("username") || !json["username"].is_string() ||
-      _stricmp(json["username"].get<std::string>().c_str(), gamertag.c_str()) != 0)
-    return {};
-  const auto tag = json.find("tag");
-  if (tag == json.end() || !tag->is_object()) return {};
+  auto json = Json::parse(body, nullptr, false);
+  if (!json.is_object()) return {};
+  return json;
+}
+
+bool IsPlayer(const Json &json, const std::string &name) {
+  return json.contains("username") && json["username"].is_string() &&
+         _stricmp(json["username"].get<std::string>().c_str(), name.c_str()) == 0;
+}
+
+// GET /api/players/<gamertag> -> its tag; nothing for a missing or untagged player.
+std::optional<Style> Fetch(const Server &server, const std::string &gamertag) {
+  const auto json = GetJson(server, L"/api/players/" + Escaped(gamertag), 3000);
+  if (!json || !IsPlayer(*json, gamertag)) return {};
+  const auto tag = json->find("tag");
+  if (tag == json->end() || !tag->is_object()) return {};
   const auto color = Rgb(*tag, "color");
   if (!color) return {};
   return Style{*color, Rgb(*tag, "glow")};
 }
-
 class Directory {
 public:
   std::optional<Style> Get(std::string_view gamertag) {
@@ -200,5 +214,39 @@ std::optional<Style> TestStyle() {
     return result;
   }();
   return style;
+}
+}  // namespace nhl::name_tags
+
+namespace nhl::name_tags {
+std::optional<std::string> LastRankedMessage(const std::string &username) {
+  const auto server = ConfiguredServer();
+  if (!server || username.empty()) return {};
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/last-ranked", 2000);
+  if (!json || !IsPlayer(*json, username)) return {};
+  const auto number = [&](const char *key) -> std::optional<int64_t> {
+    const auto it = json->find(key);
+    if (it == json->end() || !it->is_number()) return {};
+    return it->get<int64_t>();
+  };
+  const auto text = [&](const char *key) -> std::string {
+    const auto it = json->find(key);
+    return it != json->end() && it->is_string() ? it->get<std::string>() : std::string();
+  };
+  const auto rating = number("rating"), change = number("change"), when = number("time");
+  // Only a recent game: the panel isn't a permanent stats display.
+  if (!rating || !change || !when || std::time(nullptr) - *when > 7 * 24 * 3600) return {};
+  const std::string rank = text("rank"), next = text("next_rank");
+  const auto promoted = json->value("promoted", false);
+  std::string message;
+  if (promoted && rank != "Unranked")
+    message = "Promoted to " + rank + "! Rating " + std::to_string(*rating);
+  else
+    message = "Last ranked game: " + std::string(*change >= 0 ? "+" : "") +
+              std::to_string(*change) + " Elo, now " + std::to_string(*rating) +
+              (rank.empty() ? "" : " - " + rank);
+  if (const auto to_next = number("to_next"); to_next && !next.empty())
+    message += ", " + std::to_string(*to_next) + " to " + next;
+  if (message.size() > 120) message.resize(120);
+  return message;
 }
 }  // namespace nhl::name_tags
