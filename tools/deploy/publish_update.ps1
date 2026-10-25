@@ -62,7 +62,7 @@ if ($LASTEXITCODE) { throw "upload failed" }
 ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("cd /opt/nhl/updates && rm -rf $Version.new && mkdir $Version.new && " +
     "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | head -n -2 | xargs -r rm -rf")
+    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {
