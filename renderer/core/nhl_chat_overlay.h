@@ -12,6 +12,7 @@
 #include <string>
 
 #include <rex/ui/imgui_dialog.h>
+#include "src/chat.h"
 
 struct ImFont;
 struct ImFontAtlas;
@@ -41,6 +42,9 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
   int closed_frame_ = -1;  // the frame the box closed (its Enter must not reopen it)
   double last_typed_ = 0;  // ImGui time of the last keystroke (idle close)
   char buffer_[128] = {};
+  std::vector<nhl::chat::Message> messages_;
+  uint64_t messages_revision_ = UINT64_MAX;
+  size_t messages_limit_ = 0;
 };
 
 }  // namespace nhl::ui

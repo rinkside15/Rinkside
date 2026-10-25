@@ -103,7 +103,14 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
 }
 
 void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width) {
-  const auto messages = nhl::chat::Recent(open_ ? kShownOpen : kShownClosed);
+  const size_t limit = open_ ? kShownOpen : kShownClosed;
+  const uint64_t revision = nhl::chat::Revision();
+  if (revision != messages_revision_ || limit != messages_limit_) {
+    messages_ = nhl::chat::Recent(limit);
+    messages_revision_ = revision;
+    messages_limit_ = limit;
+  }
+  const auto& messages = messages_;
   const auto now = std::chrono::steady_clock::now();
   ImDrawList* draw = ImGui::GetBackgroundDrawList();
   ImFont* font = g_font ? g_font : ImGui::GetFont();

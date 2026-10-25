@@ -589,12 +589,14 @@ void GraphicsSection() {
                                           "165 fps", "240 fps", "Uncapped"};
   int cap = 0;
   for (int i = 0; i < IM_ARRAYSIZE(kCaps); ++i)
-    if (kCaps[i] == s.Int("fps_cap", 0)) cap = i;
+    if (kCaps[i] == s.Int("fps_cap", -1)) cap = i;  // uncapped unless chosen (nhl_settings.h)
   label("Frame rate");
   if (ImGui::Combo("##fps", &cap, kCapNames, IM_ARRAYSIZE(kCapNames))) {
     s.Set("fps_cap", kCaps[cap]);
     changed = true;
   }
+  ImGui::TextDisabled("Offline and online; Uncapped disables V-Sync.\n"
+                      "Numeric caps respect V-Sync. Lockstep keeps its original pacing.");
 
   // Display: borderless fullscreen at the monitor's resolution, or a window.
   int display = s.Bool("fullscreen", false) ? 1 : 0;
@@ -637,7 +639,8 @@ void GraphicsSection() {
   // draws at 2560x1440 and scales down (sharper, ~4x the GPU work). Capped at 2x
   // (renderer/core/nhl_settings.h).
   int render = s.Int("supersampling", 1) >= 2 ? 1 : 0;
-  static const char* const kRenders[] = {"720p (console native)", "1440p (sharper, needs a stronger GPU)"};
+  static const char* const kRenders[] = {"1080p (720p upscaled with FSR, fastest)",
+                                         "1440p (sharper, needs a stronger GPU)"};
   label("Render resolution");
   if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
     s.Set("supersampling", render + 1);
@@ -681,7 +684,6 @@ void PlayPage() {
       env[L"NHL_ONLINE"] = L"1";
       env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
       env[L"NHL_ONLINE_TUNNEL"] = Widen(ServerHost()) + L":47801";
-      env[L"NHL_ONLINE_TRACE"] = L"1";
       StartGame(std::move(env), true);
     }
     ImGui::EndDisabled();
