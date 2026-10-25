@@ -29,6 +29,12 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
     GET    /api/players/<username>                       -> stats, rank, and recent matches
+    GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
+                                                            (ranked rating after each game)
+    GET    /api/players/<username>/vs/<opponent>         -> head-to-head {"wins", "losses", "draws"}
+    GET    /api/players/<username>/last-ranked           -> latest ranked game: {"change", "rating",
+                                                            "rank_before", "rank", "promoted",
+                                                            "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
     GET    /                                             -> leaderboard website (web/)
@@ -111,6 +117,10 @@ MAX_DATAGRAM = 1200
 PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
 UNRANKED = "Unranked"
 EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
+
+
+RANK_THRESHOLDS = ((900, "Prospect"), (1100, "Starter"), (1300, "All-Star"), (1500, "Hall of Fame"))
+RANK_ORDER = (UNRANKED, "Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame")
 
 
 def rank_for(rating: float, ranked_games: int) -> str:
@@ -721,6 +731,78 @@ class Records:
                                       "LIMIT 8").fetchall()
         return {"players": players, "games": games, "recent": [dict(zip(MATCH_COLS, r)) for r in recent]}
 
+    def _user_id_locked(self, username: str) -> tuple[int, str]:
+        row = self._db.execute("SELECT id, username FROM users WHERE username = ?",
+                               (username,)).fetchone()
+        if not row:
+            raise ApiError(404, "no such player")
+        return row
+
+    def rating_history(self, username: str, limit: int = 100) -> dict:
+        """Rating after each counted ranked game, oldest first (profile graph)."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            uid, name = self._user_id_locked(username)
+            rows = self._db.execute(
+                "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
+                "ELSE m.guest_elo_after END, CASE WHEN m.host_id = ? THEN m.host_elo_change "
+                "ELSE m.guest_elo_change END FROM matches m WHERE (m.host_id = ? OR m.guest_id = ?) "
+                "AND m.status = 'confirmed' AND m.mode IN (%s) ORDER BY m.resolved_at DESC LIMIT ?"
+                % ",".join("?" * len(RANKED_MODES)),
+                (uid, uid, uid, uid, *RANKED_MODES, max(1, min(limit, 500)))).fetchall()
+        return {"username": name, "start": START_RATING, "points": [
+            {"match_id": r[0], "time": r[1], "rating": round(r[2]), "change": round(r[3])}
+            for r in reversed(rows) if r[2] is not None]}
+
+    def head_to_head(self, a: str, b: str) -> dict:
+        """Counted games between two players, from a's side."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            ida, name_a = self._user_id_locked(a)
+            idb, name_b = self._user_id_locked(b)
+            rows = self._db.execute(
+                "SELECT host_id, host_score, guest_score, created FROM matches WHERE status = "
+                "'confirmed' AND ((host_id = ? AND guest_id = ?) OR (host_id = ? AND guest_id = ?)) "
+                "ORDER BY created", (ida, idb, idb, ida)).fetchall()
+        wins = losses = draws = 0
+        for host, hs, gs, _ in rows:
+            mine, theirs = (hs, gs) if host == ida else (gs, hs)
+            wins += mine > theirs
+            losses += mine < theirs
+            draws += mine == theirs
+        return {"player": name_a, "opponent": name_b, "games": len(rows), "wins": wins,
+                "losses": losses, "draws": draws, "last": rows[-1][3] if rows else None}
+
+    def last_ranked(self, username: str) -> dict | None:
+        """The player's latest counted ranked game, for the post-game rating summary
+        and rank-up notices: rating change, rank before and after, and the next tier."""
+        with self._lock, self._db:
+            self._settle_stale_locked()
+            uid, name = self._user_id_locked(username)
+            row = self._db.execute(
+                "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
+                "ELSE m.guest_elo_after END, CASE WHEN m.host_id = ? THEN m.host_elo_change "
+                "ELSE m.guest_elo_change END, m.forfeit_by FROM matches m WHERE (m.host_id = ? OR "
+                "m.guest_id = ?) AND m.status = 'confirmed' AND m.mode IN (%s) "
+                "ORDER BY m.resolved_at DESC LIMIT 1" % ",".join("?" * len(RANKED_MODES)),
+                (uid, uid, uid, uid, *RANKED_MODES)).fetchone()
+            if not row or row[2] is None:
+                return None
+            games = self._db.execute("SELECT ranked_games FROM stats WHERE user_id = ?",
+                                     (uid,)).fetchone()[0]
+        after, change = row[2], row[3]
+        before_rank = rank_for(after - change, games - 1)
+        after_rank = rank_for(after, games)
+        upcoming = [(t, n) for t, n in RANK_THRESHOLDS if t > after]
+        return {
+            "username": name, "match_id": row[0], "time": row[1], "rating": round(after),
+            "change": round(change), "rank_before": before_rank, "rank": after_rank,
+            "promoted": RANK_ORDER.index(after_rank) > RANK_ORDER.index(before_rank),
+            "forfeit": row[4] is not None,
+            "next_rank": upcoming[0][1] if upcoming and after_rank != UNRANKED else None,
+            "to_next": round(upcoming[0][0] - after) if upcoming and after_rank != UNRANKED else None,
+        }
+
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
@@ -1298,8 +1380,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     self._send(200, out)
                 elif method == "GET" and path.startswith("/api/players/"):
-                    name = urllib.parse.unquote(path[len("/api/players/"):])
-                    self._send(200, records.player(name))
+                    parts = [urllib.parse.unquote(p) for p in path[len("/api/players/"):].split("/")]
+                    if len(parts) == 1:
+                        self._send(200, records.player(parts[0]))
+                    elif len(parts) == 2 and parts[1] == "history":
+                        self._send(200, records.rating_history(parts[0]))
+                    elif len(parts) == 2 and parts[1] == "last-ranked":
+                        last = records.last_ranked(parts[0])
+                        if last is None:
+                            raise ApiError(404, "no ranked games yet")
+                        self._send(200, last)
+                    elif len(parts) == 3 and parts[1] == "vs":
+                        self._send(200, records.head_to_head(parts[0], parts[2]))
+                    else:
+                        raise ApiError(404, "not found")
                 elif path == "/api/friends" and method in ("GET", "POST") and friends:
                     uid, _ = self._user()
                     if method == "POST":

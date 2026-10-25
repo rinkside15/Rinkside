@@ -187,6 +187,18 @@
   .chip.w { background: rgba(57,211,138,.18); color: var(--win); } .chip.l { background: rgba(255,107,107,.16); color: var(--loss); }
   .chip.d { background: rgba(242,201,76,.16); color: var(--gold); }
   .game .score { margin-left: auto; font: 800 22px/1 "Barlow Condensed", sans-serif; }
+  .graph { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px;
+           padding: 10px 12px; margin-bottom: 22px; }
+  .graph svg { display: block; width: 100%; height: 140px; }
+  .graph .axis { stroke: var(--line); stroke-width: 1; }
+  .graph .tier { fill: var(--muted); font-size: 10px; }
+  .graph .line { fill: none; stroke: var(--ice); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .rivals { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); margin-bottom: 22px; }
+  .rival { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+  .rival a { text-decoration: none; } .rival a:hover { color: var(--ice); }
+  .rival .rec { color: var(--muted); font-size: 13px; }
+  .role { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px;
+          border-radius: 999px; margin-left: 8px; vertical-align: middle; }
   .game .when { color: var(--muted); font-size: 12px; }
 
   /* --- discord band & footer --- */
@@ -372,7 +384,7 @@ function loadBoard() {
         <td class="rank">${i + 1}</td>
         <td><span class="player">${avatar(p.username)}${esc(p.username)}</span></td>
         <td class="rating">${mode === "ranked_versus" ? p.rating : p.wins}</td>
-        ${ranked ? `<td class="tier">${esc(p.rank || "Prospect")}</td>` : ""}
+        ${ranked ? `<td class="tier">${esc(p.rank)}</td>` : ""}
         <td>${p.games}</td><td>${p.wins}</td><td>${p.losses}</td>
         <td class="hide-sm">${p.goals_for}</td><td class="hide-sm">${p.goals_against}</td>
         <td class="hide-sm ${diff > 0 ? "pos" : diff < 0 ? "neg" : ""}">${diff > 0 ? "+" : ""}${diff}</td></tr>`;
@@ -396,10 +408,37 @@ $("#search").onsubmit = (e) => {
 loadBoard();
 
 // --- player profile (#player/<name>) ------------------------------------------------------
+const hex = (rgb) => "#" + rgb.toString(16).padStart(6, "0");
+// Rating after each ranked game, with the rank thresholds as guide lines.
+function ratingGraph(h) {
+  const pts = [h.start, ...h.points.map((x) => x.rating)];
+  if (pts.length < 2) return "";
+  const lo = Math.min(...pts, 900) - 40, hi = Math.max(...pts, 1100) + 40;
+  const W = 600, H = 140, x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - ((v - lo) / (hi - lo)) * H;
+  const tiers = [[900, "Prospect"], [1100, "Starter"], [1300, "All-Star"], [1500, "Hall of Fame"]]
+    .filter(([v]) => v > lo && v < hi)
+    .map(([v, n]) => `<line class="axis" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="tier" x="4" y="${y(v) - 3}">${n}</text>`).join("");
+  return `<div class="eyebrow" style="margin-bottom:10px">Rating</div><div class="graph">
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${tiers}
+    <polyline class="line" points="${pts.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/></svg></div>`;
+}
+// Most-played opponents among recent games, with the full head-to-head record.
+function rivals(p) {
+  const counts = {};
+  for (const m of p.recent) {
+    const other = m.host.toLowerCase() === p.username.toLowerCase() ? m.guest : m.host;
+    counts[other] = (counts[other] || 0) + 1;
+  }
+  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
+}
 function showPlayer(name) {
   $("#overlay").classList.add("open");
   $("#profile").innerHTML = `<div class="empty">Loading&hellip;</div>`;
-  api("/api/players/" + encodeURIComponent(name)).then((p) => {
+  api("/api/players/" + encodeURIComponent(name)).then((p) => Promise.all([
+    p, api(`/api/players/${encodeURIComponent(p.username)}/history`).catch(() => ({start: 1000, points: []})),
+    Promise.all(rivals(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
+  ])).then(([p, history, h2h]) => {
     const games = p.recent.map((m) => {
       const home = m.host.toLowerCase() === p.username.toLowerCase();
       const mine = home ? m.host_score : m.guest_score, theirs = home ? m.guest_score : m.host_score;
@@ -411,15 +450,25 @@ function showPlayer(name) {
         <span class="score">${mine}&ndash;${theirs}</span></div>`;
     }).join("");
     const pct = p.games ? Math.round(100 * p.wins / p.games) : 0;
+    const tag = p.tag || {color: 0xffffff, glow: null};
+    const nameStyle = `color:${hex(tag.color)}${tag.glow != null ? `;text-shadow:0 0 12px ${hex(tag.glow)}` : ""}`;
+    const role = p.role ? `<span class="role" style="background:${hex(tag.color)}26;color:${hex(tag.color)}">${esc(p.role)}</span>` : "";
+    const placed = p.rank !== "Unranked";
+    const rivalCards = h2h.filter(Boolean).map((r) => `<div class="rival">
+        <a href="#player/${encodeURIComponent(r.opponent)}">${esc(r.opponent)}</a>
+        <div class="rec">${r.wins > r.losses ? "Leads" : r.wins < r.losses ? "Trails" : "Even"} ${r.wins}&ndash;${r.losses}${r.draws ? "&ndash;" + r.draws : ""} &middot; ${r.games} GP</div></div>`).join("");
     $("#profile").innerHTML = `<button class="close" aria-label="Close">&times;</button>
-      <div class="who">${avatar(p.username)}<div><h3>${esc(p.username)}</h3>
+      <div class="who">${avatar(p.username)}<div><h3 style="${nameStyle}">${esc(p.username)}${role}</h3>
         <div class="since">On RinkSide since ${new Date(p.joined * 1000).toLocaleDateString(undefined, {month: "long", year: "numeric"})}</div></div></div>
       <div class="pstats">
-        <div><b class="rating">${p.rating}</b><span>${esc(p.rank || "Prospect")} · Rating</span></div>
+        <div><b class="rating">${placed ? p.rating : "&ndash;"}</b><span>${placed ? esc(p.rank) + " · Rating"
+          : `Placement ${p.placement ? p.placement.played + "/" + p.placement.required : ""}`}</span></div>
         <div><b>${p.wins}&ndash;${p.losses}${p.draws ? "&ndash;" + p.draws : ""}</b><span>Record</span></div>
         <div><b>${pct}%</b><span>Win rate</span></div>
         <div><b>${p.goals_for}:${p.goals_against}</b><span>Goals</span></div>
       </div>
+      ${ratingGraph(history)}
+      ${rivalCards ? `<div class="eyebrow" style="margin-bottom:10px">Rivals</div><div class="rivals">${rivalCards}</div>` : ""}
       <div class="eyebrow" style="margin-bottom:10px">Recent games</div>
       <div class="games">${games || `<div class="empty">No games yet.</div>`}</div>`;
   }).catch(() => {

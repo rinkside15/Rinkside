@@ -227,6 +227,38 @@ class MatchServerTest(unittest.TestCase):
         self.server_result("v0", "NewC", "NewA", 1, 0, mode="versus")
         self.assertEqual(self.call("GET", "/api/players/NewC")[1]["placement"]["played"], 0)
 
+    def test_history_head_to_head_and_last_ranked(self):
+        self.register("Alpha")
+        self.register("Beta")
+        self.assertEqual(self.call("GET", "/api/players/Alpha/last-ranked")[0], 404)
+        for i in range(6):
+            self.server_result(f"h{i}", "Alpha", "Beta", 4, 1)
+        self.server_result("h6", "Beta", "Alpha", 3, 0)
+        self.server_result("v0", "Alpha", "Beta", 2, 2, mode="versus")
+        history = self.call("GET", "/api/players/Alpha/history")[1]
+        self.assertEqual(len(history["points"]), 7)  # ranked games only
+        self.assertEqual(history["points"][0]["change"], 16)
+        self.assertEqual(history["points"][-1]["rating"],
+                         self.call("GET", "/api/players/Alpha")[1]["rating"])
+        h2h = self.call("GET", "/api/players/alpha/vs/BETA")[1]
+        self.assertEqual((h2h["player"], h2h["opponent"], h2h["games"], h2h["wins"], h2h["losses"],
+                          h2h["draws"]), ("Alpha", "Beta", 8, 6, 1, 1))
+        self.assertEqual(self.call("GET", "/api/players/Alpha/vs/Nobody")[0], 404)
+        last = self.call("GET", "/api/players/Alpha/last-ranked")[1]
+        self.assertLess(last["change"], 0)
+        self.assertEqual((last["rank"], last["promoted"], last["forfeit"]),
+                         (matchserver.rank_for_rating(last["rating"]), False, False))
+        self.assertEqual((last["next_rank"], last["to_next"]),
+                         ("Starter", 1100 - last["rating"]))
+        # Beta's 5th ranked game placed it: a promotion out of Unranked.
+        self.register("Gamma")
+        self.register("Delta")
+        for i in range(5):
+            self.server_result(f"g{i}", "Gamma", "Delta", 5, 0)
+        gamma = self.call("GET", "/api/players/Gamma/last-ranked")[1]
+        self.assertEqual((gamma["rank_before"], gamma["rank"], gamma["promoted"]),
+                         ("Unranked", "Prospect", True))
+
     def test_forfeits(self):
         self.register("Stayer")
         self.register("Quitter")
