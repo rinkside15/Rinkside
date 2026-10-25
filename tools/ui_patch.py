@@ -80,7 +80,45 @@ LEADERBOARD_INPUTS = (
     # IsAPUActionEnabled(id), which the player popup asks of every action of a row:
     # `return false` first (push false, return), so a row offers none.
     (bytes.fromhex("b903a3016049129d"), bytes.fromhex("743e") + bytes.fromhex("a3016049129d")),
+    # GetHelpItems: R3 "Access My Player Hub" only `if (false == mIsDDFFlow)`; `true ==` skips it.
+    (bytes.fromhex("74b901af1849129d00000022a2a9"), bytes.fromhex("73b901af1849129d00000022a2a9")),
 )
+
+# The spreadsheets (the online components' base and the leaderboard's own copy): PRIMARY_SELECT
+# without a selection callback opens the row's player popup, `gEaso.gAPU.show(key)` (push key,
+# 1, gEaso.gAPU, "show", call method and pop): gone, a row is only its player's name.
+COMPONENTS = "fe/ion/online/components/framework.big"
+LEADERBOARD_COMPONENT = "fe/ion/online/components/stats/leaderboardcomponent.big"
+ROW_POPUP = bytes.fromhex("b9035ab902af94a301134ea301145d")
+
+ZONE_ONLINE_MAIN = "fe/ion/external/ion_online/main/zoneonlinemain.big"
+# PlayerHubModule, which every online screen asks before it offers the Player Hub (R3, the
+# player popups' View Player HUB): IsPlayerHubEnabled() returns false, Show() returns at once,
+# and registerActions() no longer adds View Player HUB (OSDK_AP_VIEW_HUB) to the popups.
+def player_hub_off():
+    """(old, new) bytecode pairs, each found once in zoneonlinemain's script."""
+    return (
+        # IsPlayerHubEnabled: `return false` in place of `this.m_bShowEnabled && ...`.
+        (bytes.fromhex("b901af074c12"), bytes.fromhex("743e") + no_op(4)),
+        # Show: `return` (push undefined, return) in place of trace("PlayerHubModule::Show()").
+        (bytes.fromhex("a21026ae01af11b901af12481212"),
+         bytes.fromhex("763e") + no_op(3) + bytes.fromhex("af11b901af12481212")),
+        # registerActions: gEaso.gAPU.registerAction(ActionShowPlayerHub, "OSDK_AP_VIEW_HUB").
+        (bytes.fromhex("b901af24af25af53a254b502b901af24af29b255"), no_op(20)),
+        # HandleInput: `return false` first, so R3 is left to the screen.
+        returning_first("743e", "ae01af11b901af124812129d0000000274"),
+        # AddHint and SetTickerHint (the help bar's "Access My Player Hub"): `return` first.
+        returning_first("763e", "ae01af11b901af124812129d00000002763e5959ae09af0aaf0ba20c52a20d528700000000"
+                                "0000031773b903494c129d000000081774b901af074912129d000000000018"),
+        returning_first("763e", "ae01af11b901af124812129d00000002763e5959ae09af0aaf0ba20c52a20d528700000000"
+                                "0000031773b903494c129d000000081774b901af074912129d000000000015"),
+    )
+
+
+def returning_first(ret, body):
+    """(body, body with its first two bytes replaced by `ret`, a 2-byte return)."""
+    old = bytes.fromhex(body)
+    return old, bytes.fromhex(ret) + old[2:]
 
 FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
 # Hockey Ultimate Team's Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}).
@@ -393,6 +431,24 @@ def patch_leaderboard(raw):
     return out, len(LEADERBOARD_INPUTS), how
 
 
+def patch_row_popup(raw):
+    script = entry_data(raw, "0")
+    if script.count(ROW_POPUP) != 1:
+        raise ValueError("the row popup was not found (unexpected game version?)")
+    out, how = replace_entry(raw, "0", script.replace(ROW_POPUP, no_op(len(ROW_POPUP))))
+    return out, 1, how
+
+
+def patch_zone_online_main(raw):
+    script = entry_data(raw, "0")
+    for old, new in player_hub_off():
+        if script.count(old) != 1 or len(old) != len(new):
+            raise ValueError("the Player Hub module was not found (unexpected game version?)")
+        script = script.replace(old, new)
+    out, how = replace_entry(raw, "0", script)
+    return out, len(player_hub_off()), how
+
+
 def patch_fut_menu(raw):
     script = entry_data(raw, "0")
     if script.count(TEAM_OF_THE_WEEK_ITEM) != 1:
@@ -451,6 +507,9 @@ PATCHES = (
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena; Leaderboards in Community's place"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
+    (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
+    (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
+    (ZONE_ONLINE_MAIN, patch_zone_online_main, "no Player Hub anywhere (R3, View Player HUB)"),
 )
 
 
