@@ -84,6 +84,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // set_fullscreen: requests borderless-fullscreen vs windowed (must marshal to
   //                 the UI thread — the app wires that). Null on non-VK paths.
   // is_fullscreen:  returns the live fullscreen state for the toggle's display.
+  // set_window_size: applies the selected windowed output resolution live and
+  //                  persists it for the next launch.
   // tunables:       live engine-tunable store for the "Engine Tunables" section
   //                 (null disables the section). Owned by the app.
   // dev_scan_stick_list: fire-and-forget dev hook — scans live guest memory for
@@ -96,6 +98,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
                         std::function<void()> on_exit,
                         std::function<void(bool)> set_fullscreen = {},
                         std::function<bool()> is_fullscreen = {},
+                        std::function<void(int, int)> set_window_size = {},
                         ITunableStore* tunables = nullptr,
                         std::function<void()> dev_scan_stick_list = {});
   ~NhlEnhancementsDialog();
@@ -103,10 +106,22 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override;
 
+ public:
+  // The launcher's fonts for the menu (Segoe UI, Segoe UI Semibold). Call from
+  // OnConfigureFonts before the atlas is built.
+  static void AddFonts(ImFontAtlas* atlas);
+
+ protected:
+
  private:
   // Feed the current pad state into ImGui's gamepad-nav input queue.
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
-  bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
+  // F1 menu tabs (launcher look, renderer/core/rinkside_style.h).
+  void DrawGraphicsTab();
+  void DrawFriendsTab();
+  void DrawProfileTab();
+  void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
+  void DrawFooter();
 
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
@@ -135,6 +150,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   std::function<void()> on_exit_;
   std::function<void(bool)> set_fullscreen_;
   std::function<bool()> is_fullscreen_;
+  std::function<void(int, int)> set_window_size_;
   ITunableStore* tunables_ = nullptr;
   std::function<void()> dev_scan_stick_list_;
 
@@ -144,6 +160,9 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   bool visible_ = false;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
+  bool was_visible_ = false;       // opened this frame: refresh the account tabs
+  double friends_polled_at_ = -1e9;  // ImGui time of the last friends refresh
+  char add_friend_[32] = {};
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger
   bool tunables_live_ = false;         // overrides written live (friend games only)
 

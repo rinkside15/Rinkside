@@ -19,6 +19,8 @@
 
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_settings.h"
+#include "renderer/core/rinkside_style.h"
+#include "src/account.h"
 #include "src/online/online.h"
 
 // SDK GPU cvars driven by the cheap-win knobs. draw_resolution_scale_* are
@@ -63,6 +65,14 @@ REXCVAR_DECLARE(double, present_fsr_sharpness_reduction);
 namespace nhl::ui {
 
 namespace {
+ImFont* g_menu_font = nullptr;      // Segoe UI (AddFonts)
+ImFont* g_menu_semibold = nullptr;  // Segoe UI Semibold, for section titles
+
+// The menu is laid out for a 1080p window and grows with taller ones.
+constexpr float kMenuFontSize = 20.0f;
+float g_menu_scale = 1.0f;
+float U(float v) { return v * g_menu_scale; }
+
 // Standard XInput button bits (mirror rex::input::X_INPUT_GAMEPAD_*); the app
 // fills PadState::buttons with these same values.
 constexpr uint16_t kPadDpadUp = 0x0001;
@@ -86,6 +96,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
                                              std::function<void()> on_exit,
                                              std::function<void(bool)> set_fullscreen,
                                              std::function<bool()> is_fullscreen,
+                                             std::function<void(int, int)> set_window_size,
                                              ITunableStore* tunables,
                                              std::function<void()> dev_scan_stick_list)
     : rex::ui::ImGuiDialog(drawer),
@@ -94,6 +105,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
       on_exit_(std::move(on_exit)),
       set_fullscreen_(std::move(set_fullscreen)),
       is_fullscreen_(std::move(is_fullscreen)),
+      set_window_size_(std::move(set_window_size)),
       tunables_(tunables),
       dev_scan_stick_list_(std::move(dev_scan_stick_list)) {
   // Keyboard fallback toggle. Backed by a "Keybinds" cvar so it is rebindable
@@ -148,47 +160,6 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   analog(ImGuiKey_GamepadLStickDown, -pad.ly);
 }
 
-// A friend's game invite (src/online): A accepts, B declines. The game gets no
-// controller input while it shows, nor until the answering button is let go
-// (it would otherwise act on that press too). True while it holds the screen.
-bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
-  static bool answered = false;  // waiting for the buttons to be let go
-  static uint16_t prev = 0xFFFF; // so a button held when the invite arrives doesn't answer it
-  std::string from;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
-  if (!pending && !answered) {
-    prev = 0xFFFF;
-    return false;
-  }
-  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
-  const uint16_t pressed = pad.buttons & ~prev;
-  prev = pad.buttons;
-  if (answered) {
-    if (!(pad.buttons & (kPadA | kPadB))) answered = false;
-    return true;
-  }
-  if (pressed & (kPadA | kPadB)) {
-    nhl::online::AnswerInvite((pressed & kPadA) != 0);
-    answered = true;
-    return true;
-  }
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
-                          ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowBgAlpha(0.92f);
-  ImGui::Begin("##nhl_invite", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                   ImGuiWindowFlags_NoNav);
-  ImGui::SetWindowFontScale(1.6f);
-  ImGui::Text("%s invited you to play", from.c_str());
-  ImGui::SetWindowFontScale(1.3f);
-  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A) Accept");
-  ImGui::SameLine(0, 40);
-  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B) Decline");
-  ImGui::End();
-  return true;
-}
-
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered). Poll the pad
   // and toggle on the Guide/PS button's rising edge — this works while hidden, so
@@ -205,6 +176,12 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     }
     prev_guide_ = guide;
   }
+  // ImGui discards queued gamepad events unless the backend reports a pad.
+  if (pad.connected) {
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+  } else {
+    io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+  }
   // Block the guest's controller input while the overlay is open (the game keeps
   // running but ignores the pad — see src/input_block.cpp). Set every frame so it
   // clears as soon as the overlay closes.
@@ -217,345 +194,511 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     tunables_->SetApplied(friend_game);
     tunables_live_ = friend_game;
   }
-  if (!visible_ && DrawInvitePrompt(io, pad)) {
-    return;
-  }
+  // Opening the menu refreshes the account tabs (once, on the opening frame).
+  const bool opened = visible_ && !was_visible_;
+  was_visible_ = visible_;
   if (!visible_) {
     return;
   }
+  const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
 
   // Enable + feed gamepad navigation while the menu is open so it is fully
-  // controller-drivable (no mouse needed). NOTE: the guest still receives the
-  // same input — proper input-blocking while the overlay is open is a separate
-  // follow-up.
+  // controller-drivable (no mouse needed); the guest gets no pad input meanwhile.
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
   FeedGamepadNav(io, pad);
 
-  ImGui::SetNextWindowPos(
-      ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-      ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(440, 0), ImGuiCond_FirstUseEver);
-  // Never taller than the screen: the expanded sections overflow it, and the
-  // lower settings were unreachable. Past that the window scrolls.
-  ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0),
-                                      ImVec2(FLT_MAX, io.DisplaySize.y * 0.9f));
-  ImGui::SetNextWindowBgAlpha(0.88f);
-  if (ImGui::Begin("NHL Legacy \xE2\x80\x94 Enhancements##nhl_enh", nullptr,
-                   ImGuiWindowFlags_NoCollapse)) {
-    ImGui::TextDisabled("Guide / PS button or F1 to toggle. D-pad / stick + A. F11: fullscreen.");
-    ImGui::TextColored(ImVec4(0.5f, 0.85f, 1.0f, 1.0f),
-                       "\xE2\x8F\xB8 Game input is paused while this menu is open.");
-    ImGui::Separator();
+  if (opened && nhl::account::Available()) {
+    nhl::account::RefreshProfile();
+    nhl::account::RefreshFriends();
+    friends_polled_at_ = ImGui::GetTime();
+  }
 
-    // --- Performance HUD (live, from the Vulkan IssueSwap tap) ---
-    if (ImGui::CollapsingHeader("Performance", ImGuiTreeNodeFlags_DefaultOpen)) {
-      const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-      if (p.valid && p.frames_total > 0) {
-        ImGui::Text("%.1f FPS   %.2f ms / frame", p.fps, p.frame_ms);
-        ImGui::Text("%.0f draws / frame", p.draws_per_frame);
-        ImGui::TextDisabled("frames rendered: %llu",
-                            static_cast<unsigned long long>(p.frames_total));
-      } else {
-        ImGui::TextDisabled("waiting for first 1s window...");
-      }
-    }
+  // RinkSide's launcher look, for this window only (the SDK's own dialogs and the
+  // chat box keep theirs).
+  ImGuiStyle saved_style = ImGui::GetStyle();
+  g_menu_scale = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
+  ImGuiStyle& style = ImGui::GetStyle();
+  rinkside::ApplyStyle(style);
+  style.ScaleAllSizes(g_menu_scale);
+  ImGui::PushFont(g_menu_font, U(kMenuFontSize));
 
-    // --- Display ---
-    if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
-      // Display mode: Windowed vs Borderless Fullscreen. Toggles live (the app
-      // marshals SetFullscreen to the UI thread) and is persisted for next
-      // launch. Exclusive fullscreen is intentionally not offered here — it
-      // breaks ReShade/overlays; borderless is the compatible default.
-      if (set_fullscreen_) {
-        const bool fs = is_fullscreen_ ? is_fullscreen_() : false;
-        int mode = fs ? 1 : 0;
-        const char* kModes[] = {"Windowed", "Borderless Fullscreen"};
-        if (ImGui::Combo("Display mode", &mode, kModes, IM_ARRAYSIZE(kModes))) {
-          set_fullscreen_(mode == 1);  // persists internally
-        }
-      } else {
-        ImGui::TextDisabled("Display-mode toggle is Vulkan-path only.");
-      }
-
-      // Window resolution (windowed mode; fullscreen uses the monitor's). The
-      // 720p render is scaled to it (FSR only if chosen). Read once at window
-      // open, so restart-required. 1920x1080 unless chosen otherwise.
-      {
-        struct Size { int w, h; const char* name; };
-        static const Size kSizes[] = {{1280, 720, "1280 x 720"},   {1600, 900, "1600 x 900"},
-                                      {1920, 1080, "1920 x 1080"}, {2560, 1440, "2560 x 1440"},
-                                      {3840, 2160, "3840 x 2160"}};
-        const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
-        char preview[32];
-        std::snprintf(preview, sizeof(preview), "%d x %d", cur_w, cur_h);
-        if (ImGui::BeginCombo("Resolution", preview)) {
-          for (const Size& sz : kSizes) {
-            if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h))
-              nhl::SaveWindowSize(sz.w, sz.h);
-          }
-          ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-      }
-
-      // Supersampling: the internal render scale. Capped at 2x: 3x/4x push the
-      // scaled resolve buffer past this GPU class's 4 GB maxStorageBufferRange,
-      // breaking equipment readback (see nhl_settings.h).
-      {
-        int scale = REXCVAR_GET(draw_resolution_scale_x);
-        if (scale < 1) scale = 1;
-        if (scale > 2) scale = 2;
-        if (ImGui::SliderInt("Supersampling", &scale, 1, 2, "%dx")) {
-          REXCVAR_SET(draw_resolution_scale_x, scale);
-          REXCVAR_SET(draw_resolution_scale_y, scale);
-          nhl::SaveSupersampling(scale);  // persist so it applies on the next launch
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-        ImGui::TextDisabled("renders at %dx%d%s", 1280 * scale, 720 * scale,
-                            scale == 1 ? ", scaled to the window" : " (sharper, ~4x the GPU work)");
-      }
-
-      // Monitor index: 0 = current/default display, 1.. = a specific monitor.
-      // Read once at window open (SDK `monitor` cvar), so restart-required.
-      int monitor = nhl::LoadMonitor(/*fallback=*/0);
-      if (ImGui::SliderInt("Monitor", &monitor, 0, 8,
-                           monitor == 0 ? "default" : "%d")) {
-        nhl::SaveMonitor(monitor);
-      }
-      ImGui::SameLine();
-      ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-    }
-
-    // --- Rendering ---
-    if (ImGui::CollapsingHeader("Rendering", ImGuiTreeNodeFlags_DefaultOpen)) {
-      bool vsync_on = REXCVAR_GET(vsync);
-      if (ImGui::Checkbox("V-Sync", &vsync_on)) {
-        REXCVAR_SET(vsync, vsync_on);
-        nhl::SaveVsync(vsync_on);  // persist so it applies on the next launch
-      }
-      ImGui::SameLine();
-      ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-
-      // Frame-rate cap (src/frame_pacing.cpp). Game speed is clock-driven, so
-      // a higher cap only adds frames. Saved; applies on the next launch.
-      {
-        static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
-        static const char* const kCapNames[] = {"Game default (30/60)", "60", "120", "144",
-                                                "165", "240", "Uncapped"};
-        static int cap_index = [] {
-          const int saved = nhl::LoadFpsCap(nhl::kDefaultFpsCap);
-          for (int i = 0; i < int(std::size(kCaps)); ++i) {
-            if (kCaps[i] == saved) return i;
-          }
-          return 0;
-        }();
-        if (ImGui::Combo("Frame rate cap", &cap_index, kCapNames, int(std::size(kCapNames)))) {
-          nhl::SaveFpsCap(kCaps[cap_index]);
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-        ImGui::TextDisabled("Applies offline and online. Uncapped disables V-Sync.\n"
-                            "With a numeric cap, V-Sync can limit FPS to monitor refresh.\n"
-                            "Lockstep netplay keeps its original pacing.");
-      }
-
-      // Soften shadows: restore bilinear filtering on the guest's depth/shadow
-      // maps. Read per-draw in the texture cache, so this is live (no restart).
-      bool soften_shadows = REXCVAR_GET(shadow_filter_linear);
-      if (ImGui::Checkbox("Soften shadows (bilinear)", &soften_shadows)) {
-        REXCVAR_SET(shadow_filter_linear, soften_shadows);
-        nhl::SaveShadowFilterLinear(soften_shadows);
-      }
-      ImGui::TextDisabled("smooths hard, pixelated shadow edges (no effect if the "
-                          "GPU can't linear-filter depth)");
-
-      // Anisotropic filtering: sharper ice and boards at grazing angles. Live.
-      {
-        static const char* kAniso[] = {"off", "1x", "2x", "4x", "8x", "16x"};
-        int aniso = REXCVAR_GET(anisotropic_override);
-        if (aniso < 0 || aniso > 5) aniso = 5;
-        if (ImGui::SliderInt("Texture filtering", &aniso, 0, 5, kAniso[aniso])) {
-          REXCVAR_SET(anisotropic_override, aniso);
-          nhl::SaveAnisotropic(aniso);
-        }
-      }
-
-      // FXAA on the swap; read at GPU setup, so restart-required.
-      {
-        bool fxaa = nhl::LoadFxaa(/*fallback=*/false);
-        if (ImGui::Checkbox("Anti-aliasing (FXAA)", &fxaa)) nhl::SaveFxaa(fxaa);
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-      }
-
-      // Extra depth-domain blur on shadow maps, beyond bilinear. Applied on upload,
-      // so it takes effect within a frame or two. 0 = off.
-      int softness = REXCVAR_GET(shadow_softness);
-      if (softness < 0) softness = 0;
-      if (softness > 4) softness = 4;
-      if (ImGui::SliderInt("Shadow softness", &softness, 0, 4,
-                           softness == 0 ? "off" : "%d")) {
-        REXCVAR_SET(shadow_softness, softness);
-        nhl::SaveShadowSoftness(softness);
-      }
-      ImGui::TextDisabled("extra blur passes for a softer penumbra; higher can mildly "
-                          "halo at contact points");
-    }
-
-    // --- Upscaling & Sharpening (AMD FidelityFX) ---
-#if defined(REX_HAS_FIDELITYFX_SDK)
-    if (ImGui::CollapsingHeader("Upscaling & Sharpening (FidelityFX)",
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-      // present_effect is a restart-required SDK cvar; persist the choice so it
-      // re-applies at launch (OnPreSetup). Pairs with Supersampling: render at a
-      // higher internal res and CAS-sharpen, or FSR-upscale a lower one for perf.
-      static const char* kEffects[] = {"bilinear", "cas", "fsr", "fsr2", "fsr3"};
-      const std::string cur = REXCVAR_GET(present_effect);
-      int idx = 0;
-      for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
-        if (cur == kEffects[i]) { idx = i; break; }
-      }
-      if (ImGui::Combo("Effect", &idx, kEffects, IM_ARRAYSIZE(kEffects))) {
-        REXCVAR_SET(present_effect, std::string(kEffects[idx]));
-        nhl::SaveFfxEffect(kEffects[idx]);
-      }
-      ImGui::SameLine();
-      ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
-      ImGui::TextDisabled("cas = sharpen only; fsr = spatial upscale; "
-                          "fsr2/fsr3 = temporal");
-
-      float cas = static_cast<float>(REXCVAR_GET(present_cas_additional_sharpness));
-      if (ImGui::SliderFloat("CAS sharpness", &cas, 0.0f, 1.0f, "%.2f")) {
-        REXCVAR_SET(present_cas_additional_sharpness, double(cas));
-        nhl::SaveFfxCasSharpness(cas);
-      }
-
-      float fsr = static_cast<float>(REXCVAR_GET(present_fsr_sharpness_reduction));
-      if (ImGui::SliderFloat("FSR sharpness (stops, lower=sharper)", &fsr, 0.0f,
-                             2.0f, "%.2f")) {
-        REXCVAR_SET(present_fsr_sharpness_reduction, double(fsr));
-        nhl::SaveFfxFsrSharpness(fsr);
-      }
-    }
-#else
-    if (ImGui::CollapsingHeader("Upscaling & Sharpening (FidelityFX)")) {
-      ImGui::TextDisabled("Unavailable in this build. Rebuild the rexglue SDK");
-      ImGui::TextDisabled("with REXGLUE_ENABLE_FIDELITYFX=ON to enable FSR/CAS.");
-    }
-#endif
-
-    // --- Lighting / Color Grade ---
-    // Drives the SDK present_grade_* cvars (an in-place compute pass after the
-    // swap gamma-apply). Hot-reloadable: edits take effect on the next present.
-    // Each control persists so the look survives a relaunch (OnPreSetup re-applies
-    // it). The whole pass is identity until "Enable color grade" is ticked.
-    if (ImGui::CollapsingHeader("Lighting / Color Grade", ImGuiTreeNodeFlags_DefaultOpen)) {
-      bool grade_on = REXCVAR_GET(present_grade_enable);
-      if (ImGui::Checkbox("Enable color grade", &grade_on)) {
-        REXCVAR_SET(present_grade_enable, grade_on);
-        nhl::SaveGradeEnable(grade_on);
-      }
-
-      ImGui::BeginDisabled(!grade_on);
-
-      auto grade_slider = [&](const char* label, const char* fmt, float lo, float hi,
-                              double (*getter)(), void (*setter)(double),
-                              void (*saver)(double)) {
-        float v = static_cast<float>(getter());
-        if (ImGui::SliderFloat(label, &v, lo, hi, fmt)) {
-          setter(double(v));
-          saver(double(v));
-        }
-      };
-
-      grade_slider(
-          "Exposure (EV)", "%.2f", -2.0f, 2.0f, [] { return REXCVAR_GET(present_grade_exposure); },
-          [](double v) { REXCVAR_SET(present_grade_exposure, v); }, &nhl::SaveGradeExposure);
-      grade_slider(
-          "Contrast", "%.2f", 0.5f, 1.5f, [] { return REXCVAR_GET(present_grade_contrast); },
-          [](double v) { REXCVAR_SET(present_grade_contrast, v); }, &nhl::SaveGradeContrast);
-      grade_slider(
-          "Saturation", "%.2f", 0.0f, 2.0f, [] { return REXCVAR_GET(present_grade_saturation); },
-          [](double v) { REXCVAR_SET(present_grade_saturation, v); }, &nhl::SaveGradeSaturation);
-      grade_slider(
-          "Brightness", "%.2f", -0.25f, 0.25f,
-          [] { return REXCVAR_GET(present_grade_brightness); },
-          [](double v) { REXCVAR_SET(present_grade_brightness, v); }, &nhl::SaveGradeBrightness);
-      grade_slider(
-          "Temperature (warm+)", "%.2f", -1.0f, 1.0f,
-          [] { return REXCVAR_GET(present_grade_temperature); },
-          [](double v) { REXCVAR_SET(present_grade_temperature, v); },
-          &nhl::SaveGradeTemperature);
-      grade_slider(
-          "Tint (green+)", "%.2f", -1.0f, 1.0f, [] { return REXCVAR_GET(present_grade_tint); },
-          [](double v) { REXCVAR_SET(present_grade_tint, v); }, &nhl::SaveGradeTint);
-      grade_slider(
-          "Filmic tone-map", "%.2f", 0.0f, 1.0f,
-          [] { return REXCVAR_GET(present_grade_tonemap); },
-          [](double v) { REXCVAR_SET(present_grade_tonemap, v); }, &nhl::SaveGradeTonemap);
-
-      if (ImGui::Button("Reset grade to neutral")) {
-        REXCVAR_SET(present_grade_exposure, 0.0);
-        nhl::SaveGradeExposure(0.0);
-        REXCVAR_SET(present_grade_contrast, 1.0);
-        nhl::SaveGradeContrast(1.0);
-        REXCVAR_SET(present_grade_saturation, 1.0);
-        nhl::SaveGradeSaturation(1.0);
-        REXCVAR_SET(present_grade_brightness, 0.0);
-        nhl::SaveGradeBrightness(0.0);
-        REXCVAR_SET(present_grade_temperature, 0.0);
-        nhl::SaveGradeTemperature(0.0);
-        REXCVAR_SET(present_grade_tint, 0.0);
-        nhl::SaveGradeTint(0.0);
-        REXCVAR_SET(present_grade_tonemap, 0.0);
-        nhl::SaveGradeTonemap(0.0);
-      }
-
-      ImGui::EndDisabled();
-    }
-
-    if (friend_game) {
-      // --- Engine Tunables (live World-B constants) ---
-      DrawTunables();
-
-      // --- Developer Tools (RE diagnostics) ---
-      DrawDevTools();
-    } else {
-      ImGui::TextDisabled("Engine Tunables and Developer Tools: in games against a friend.");
-    }
-
-    ImGui::Separator();
-    if (ImGui::Button("Close")) {
-      visible_ = false;
-      confirm_exit_ = false;
-      nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
-    }
+  const ImVec2 size(std::min(U(760), io.DisplaySize.x * 0.92f),
+                    std::min(U(620), io.DisplaySize.y * 0.9f));
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                          ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+  ImGui::SetNextWindowBgAlpha(0.96f);
+  if (ImGui::Begin("##rinkside_menu", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                       ImGuiWindowFlags_NoMove)) {
+    ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.95f, 1), "RINKSIDE");
     ImGui::SameLine();
-    // Exit Game — two-step confirm so it isn't hit by accident mid-game.
-    if (!confirm_exit_) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
-      if (ImGui::Button("Exit Game")) {
-        confirm_exit_ = true;
+    ImGui::TextDisabled("Game paused for input while this menu is open  -  F1 / Guide to close");
+    ImGui::Spacing();
+    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
+    if (ImGui::BeginTabBar("##rinkside_tabs")) {
+      if (ImGui::BeginTabItem("Graphics")) {
+        ImGui::BeginChild("##graphics", ImVec2(0, -footer));
+        DrawGraphicsTab();
+        ImGui::EndChild();
+        ImGui::EndTabItem();
       }
-      ImGui::PopStyleColor();
-    } else {
-      ImGui::TextUnformatted("Exit to desktop?");
-      ImGui::SameLine();
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.1f, 0.1f, 1.0f));
-      if (ImGui::Button("Confirm Exit") && on_exit_) {
-        nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
-        on_exit_();
+      const char* friends_label = game_invite_waiting ? "Friends (Invite)" : "Friends";
+      const ImGuiTabItemFlags friends_flags = opened && game_invite_waiting
+                                                   ? ImGuiTabItemFlags_SetSelected
+                                                   : ImGuiTabItemFlags_None;
+      if (ImGui::BeginTabItem(friends_label, nullptr, friends_flags)) {
+        ImGui::BeginChild("##friends", ImVec2(0, -footer));
+        DrawFriendsTab();
+        ImGui::EndChild();
+        ImGui::EndTabItem();
       }
-      ImGui::PopStyleColor();
-      ImGui::SameLine();
-      if (ImGui::Button("Cancel")) {
-        confirm_exit_ = false;
+      if (ImGui::BeginTabItem("Profile")) {
+        ImGui::BeginChild("##profile", ImVec2(0, -footer));
+        DrawProfileTab();
+        ImGui::EndChild();
+        ImGui::EndTabItem();
       }
+      const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
+      if (dev_overlays && std::strcmp(dev_overlays, "1") == 0 &&
+          ImGui::BeginTabItem("Developer")) {
+        ImGui::BeginChild("##developer", ImVec2(0, -footer));
+        DrawDeveloperTab(friend_game);
+        ImGui::EndChild();
+        ImGui::EndTabItem();
+      }
+      ImGui::EndTabBar();
     }
+    DrawFooter();
   }
   ImGui::End();
+  ImGui::PopFont();
+  ImGui::GetStyle() = saved_style;
+}
+
+namespace {
+constexpr ImVec4 kRestartColor(1.0f, 0.85f, 0.3f, 1.0f);
+
+// Label column + fixed-width control, as on the launcher's Graphics page.
+void Row(const char* label) {
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label);
+  ImGui::SameLine(U(190));
+  ImGui::SetNextItemWidth(U(300));
+}
+
+void RestartTag() {
+  ImGui::SameLine();
+  ImGui::TextColored(kRestartColor, "restart");
+}
+}  // namespace
+
+void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
+  ImFontConfig config;
+  config.OversampleH = 2;
+  config.OversampleV = 2;
+  constexpr const char* kRegular = "C:\\Windows\\Fonts\\segoeui.ttf";
+  constexpr const char* kSemibold = "C:\\Windows\\Fonts\\seguisb.ttf";
+  if (std::filesystem::exists(kRegular)) {
+    g_menu_font = atlas->AddFontFromFileTTF(kRegular, 20.0f, &config, atlas->GetGlyphRangesDefault());
+  }
+  if (std::filesystem::exists(kSemibold)) {
+    g_menu_semibold =
+        atlas->AddFontFromFileTTF(kSemibold, 20.0f, &config, atlas->GetGlyphRangesDefault());
+  }
+}
+
+void NhlEnhancementsDialog::DrawGraphicsTab() {
+  // Performance, live from the Vulkan IssueSwap tap.
+  const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+  if (p.valid && p.frames_total > 0) {
+    ImGui::TextDisabled("%.0f FPS  (%.1f ms per frame)", p.fps, p.frame_ms);
+  }
+
+  rinkside::Section("FRAME RATE", g_menu_semibold);
+  {
+    static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
+    static const char* const kCapNames[] = {"Game default (30 / 60)", "60 fps", "120 fps",
+                                            "144 fps", "165 fps", "240 fps", "Uncapped"};
+    static int cap_index = [] {
+      const int saved = nhl::LoadFpsCap(nhl::kDefaultFpsCap);
+      for (int i = 0; i < int(std::size(kCaps)); ++i) {
+        if (kCaps[i] == saved) return i;
+      }
+      return 0;
+    }();
+    Row("Frame rate");
+    if (ImGui::Combo("##fps", &cap_index, kCapNames, int(std::size(kCapNames)))) {
+      nhl::SaveFpsCap(kCaps[cap_index]);
+    }
+    RestartTag();
+    bool vsync_on = REXCVAR_GET(vsync);
+    Row("V-Sync");
+    if (ImGui::Checkbox("##vsync", &vsync_on)) {
+      REXCVAR_SET(vsync, vsync_on);
+      nhl::SaveVsync(vsync_on);
+    }
+    RestartTag();
+  }
+
+  rinkside::Section("DISPLAY", g_menu_semibold);
+  if (set_fullscreen_) {
+    const bool fs = is_fullscreen_ ? is_fullscreen_() : false;
+    int mode = fs ? 1 : 0;
+    const char* kModes[] = {"Windowed", "Fullscreen"};
+    Row("Display");
+    if (ImGui::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
+      set_fullscreen_(mode == 1);  // live; persists internally
+    }
+  }
+  {
+    struct Size { int w, h; const char* name; };
+    static const Size kSizes[] = {{1280, 720, "720p (1280 x 720)"},
+                                  {1920, 1080, "1080p (1920 x 1080)"},
+                                  {2560, 1440, "1440p (2560 x 1440)"}};
+    const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
+    const char* preview = "Custom";
+    for (const Size& sz : kSizes) {
+      if (sz.w == cur_w && sz.h == cur_h) {
+        preview = sz.name;
+        break;
+      }
+    }
+    Row("Render resolution");
+    if (ImGui::BeginCombo("##size", preview)) {
+      for (const Size& sz : kSizes) {
+        if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
+          nhl::SaveWindowSize(sz.w, sz.h);
+          if (set_window_size_) set_window_size_(sz.w, sz.h);
+        }
+      }
+      ImGui::EndCombo();
+    }
+    if (is_fullscreen_ && is_fullscreen_()) {
+      ImGui::TextDisabled("Fullscreen uses your display's resolution.");
+    }
+  }
+
+  rinkside::Section("SUPERSAMPLING", g_menu_semibold);
+  {
+    // Supersampling, capped at 2x (nhl_settings.h).
+    int render = REXCVAR_GET(draw_resolution_scale_x) >= 2 ? 1 : 0;
+    static const char* const kRenders[] = {"Off (native rendering)",
+                                           "2x (sharper, needs a stronger GPU)"};
+    Row("Internal render scale");
+    if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
+      REXCVAR_SET(draw_resolution_scale_x, render + 1);
+      REXCVAR_SET(draw_resolution_scale_y, render + 1);
+      nhl::SaveSupersampling(render + 1);
+    }
+    RestartTag();
+  }
+#if defined(REX_HAS_FIDELITYFX_SDK)
+  {
+    static const char* const kEffects[] = {"bilinear", "fsr", "cas"};
+    static const char* const kEffectNames[] = {"Off (plain scaling)", "AMD FSR 1 (sharper upscale)",
+                                               "AMD CAS (sharpen only)"};
+    const std::string cur = REXCVAR_GET(present_effect);
+    int idx = -1;
+    for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
+      if (cur == kEffects[i]) idx = i;
+    }
+    Row("Upscaling");
+    if (ImGui::BeginCombo("##upscale", idx >= 0 ? kEffectNames[idx] : cur.c_str())) {
+      for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
+        if (ImGui::Selectable(kEffectNames[i], i == idx)) {
+          REXCVAR_SET(present_effect, std::string(kEffects[i]));
+          nhl::SaveFfxEffect(kEffects[i]);
+        }
+      }
+      ImGui::EndCombo();
+    }
+    RestartTag();
+  }
+#endif
+  {
+    static const char* const kAniso[] = {"Off", "1x", "2x", "4x", "8x", "16x (sharpest)"};
+    int aniso = REXCVAR_GET(anisotropic_override);
+    if (aniso < 0 || aniso > 5) aniso = 5;
+    Row("Texture filtering");
+    if (ImGui::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
+      REXCVAR_SET(anisotropic_override, aniso);  // live
+      nhl::SaveAnisotropic(aniso);
+    }
+  }
+  {
+    static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
+    int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
+    Row("Anti-aliasing");
+    if (ImGui::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) nhl::SaveFxaa(aa == 1);
+    RestartTag();
+  }
+  {
+    bool soften = REXCVAR_GET(shadow_filter_linear);
+    Row("Soft shadows");
+    if (ImGui::Checkbox("##shadows", &soften)) {
+      REXCVAR_SET(shadow_filter_linear, soften);  // live
+      nhl::SaveShadowFilterLinear(soften);
+    }
+  }
+  ImGui::Spacing();
+  ImGui::TextDisabled("Display mode and render resolution apply immediately. Settings marked restart apply next launch.");
+}
+
+void NhlEnhancementsDialog::DrawFriendsTab() {
+  std::string inviter;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter)) {
+    rinkside::Section("GAME INVITE", g_menu_semibold);
+    ImGui::TextWrapped("%s invited you to play.", inviter.c_str());
+    if (ImGui::Button("Accept")) nhl::online::AnswerInvite(true);
+    ImGui::SameLine();
+    if (ImGui::Button("Decline")) nhl::online::AnswerInvite(false);
+    ImGui::Spacing();
+  }
+  if (!nhl::account::Available()) {
+    rinkside::Section("FRIENDS", g_menu_semibold);
+    ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "
+                       "friends here.");
+    return;
+  }
+  // Keep presence fresh while the tab is open.
+  if (ImGui::GetTime() - friends_polled_at_ > 15.0) {
+    nhl::account::RefreshFriends();
+    friends_polled_at_ = ImGui::GetTime();
+  }
+  const nhl::account::Friends f = nhl::account::GetFriends();
+  const std::string error = nhl::account::LastError();
+  if (!error.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.42f, 1), "%s", error.c_str());
+  if (const std::string action = nhl::account::LastAction(); !action.empty()) {
+    ImGui::TextDisabled("%s", action.c_str());
+  }
+
+  if (!f.incoming.empty()) {
+    rinkside::Section("FRIEND REQUESTS", g_menu_semibold);
+    for (const std::string& name : f.incoming) {
+      ImGui::PushID(name.c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(name.c_str());
+      ImGui::SameLine(U(260));
+      if (ImGui::SmallButton("Accept")) nhl::account::AddFriend(name);
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Decline")) nhl::account::RemoveFriend(name);
+      ImGui::PopID();
+    }
+  }
+
+  rinkside::Section("FRIENDS", g_menu_semibold);
+  if (!f.loaded) {
+    ImGui::TextDisabled("Loading...");
+  } else if (f.friends.empty()) {
+    ImGui::TextDisabled("No friends yet: add one by username below.");
+  } else {
+    int online = 0;
+    for (const auto& fr : f.friends) online += fr.online;
+    ImGui::TextDisabled("%d online", online);
+    for (const auto& fr : f.friends) {
+      ImGui::PushID(fr.username.c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(fr.online ? ImVec4(0.35f, 0.84f, 0.55f, 1) : ImVec4(0.45f, 0.5f, 0.56f, 1),
+                         fr.online ? "\xE2\x97\x8F" : "\xE2\x97\x8B");
+      ImGui::SameLine();
+      ImGui::TextUnformatted(fr.username.c_str());
+      ImGui::SameLine(U(260));
+      ImGui::TextDisabled(fr.online ? "In game" : "Offline");
+      ImGui::SameLine(U(400));
+      if (ImGui::SmallButton("Remove")) nhl::account::RemoveFriend(fr.username);
+      ImGui::PopID();
+    }
+  }
+  if (!f.outgoing.empty()) {
+    ImGui::Spacing();
+    ImGui::TextDisabled("Waiting for: ");
+    for (const std::string& name : f.outgoing) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s", name.c_str());
+    }
+  }
+
+  rinkside::Section("ADD A FRIEND", g_menu_semibold);
+  ImGui::SetNextItemWidth(U(260));
+  const bool enter = ImGui::InputTextWithHint("##add_friend", "Username", add_friend_,
+                                              sizeof(add_friend_),
+                                              ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  if ((ImGui::Button("Send request") || enter) && add_friend_[0]) {
+    nhl::account::AddFriend(add_friend_);
+    add_friend_[0] = 0;
+  }
+  ImGui::Spacing();
+  ImGui::TextWrapped("To play a friend: Online Versus, Play a Friend, then invite them from the "
+                     "team screen. For incoming game invites, press F1, open Friends, and click Accept.");
+}
+
+void NhlEnhancementsDialog::DrawProfileTab() {
+  if (!nhl::account::Available()) {
+    rinkside::Section("PROFILE", g_menu_semibold);
+    ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "
+                       "rank and record here.");
+    return;
+  }
+  const nhl::account::Profile pr = nhl::account::GetProfile();
+  if (!pr.loaded) {
+    const std::string error = nhl::account::LastError();
+    ImGui::TextDisabled("%s", error.empty() ? "Loading your profile..." : error.c_str());
+    return;
+  }
+  const bool placed = !pr.rank.empty() && pr.rank != "Unranked";
+  rinkside::Section("PLAYER", g_menu_semibold);
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::TextUnformatted(pr.username.c_str());
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::SameLine(U(330));
+  ImGui::BeginGroup();
+  ImGui::TextDisabled("ELO RATING");
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::Text("%d", pr.rating);
+  ImGui::SetWindowFontScale(1.0f);
+  if (placed) {
+    ImGui::TextColored(rinkside::EloRankColor(pr.rating), "%s", pr.rank.c_str());
+  } else {
+    ImGui::TextDisabled("Placement %d/%d", pr.placement_played, pr.placement_required);
+  }
+  ImGui::EndGroup();
+  ImGui::SameLine(U(520));
+  ImGui::BeginGroup();
+  ImGui::TextDisabled("RECORD");
+  ImGui::Text("%d-%d-%d", pr.wins, pr.losses, pr.draws);
+  ImGui::TextDisabled("%d games, %d-%d goals", pr.games, pr.goals_for, pr.goals_against);
+  ImGui::EndGroup();
+
+  rinkside::Section("RECENT GAMES", g_menu_semibold);
+  if (pr.recent.empty()) {
+    ImGui::TextDisabled("No recent matches yet.");
+  } else if (ImGui::BeginTable("##recent", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                                                  ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("MATCH", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+    ImGui::TableSetupColumn("SCORE", ImGuiTableColumnFlags_WidthFixed, U(90));
+    ImGui::TableSetupColumn("RESULT", ImGuiTableColumnFlags_WidthFixed, U(80));
+    ImGui::TableSetupColumn("ELO", ImGuiTableColumnFlags_WidthFixed, U(110));
+    ImGui::TableHeadersRow();
+    for (const auto& g : pr.recent) {
+      const bool complete = g.confirmed && g.my_score >= 0 && g.their_score >= 0;
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);
+      ImGui::Text("vs %s", g.opponent.c_str());
+      ImGui::TableSetColumnIndex(1);
+      if (g.my_score >= 0 && g.their_score >= 0) {
+        ImGui::Text("%d - %d", g.my_score, g.their_score);
+      } else {
+        ImGui::TextDisabled("-");
+      }
+      ImGui::TableSetColumnIndex(2);
+      if (!complete) {
+        ImGui::TextDisabled("-");
+      } else if (g.my_score > g.their_score) {
+        ImGui::TextColored(ImVec4(0.25f, 0.86f, 0.60f, 1), "WIN");
+      } else if (g.my_score < g.their_score) {
+        ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.42f, 1), "LOSS");
+      } else {
+        ImGui::TextColored(ImVec4(0.82f, 0.77f, 0.45f, 1), "DRAW");
+      }
+      ImGui::TableSetColumnIndex(3);
+      if (!g.ranked) {
+        ImGui::TextDisabled("Unranked");
+      } else if (!g.confirmed) {
+        ImGui::TextDisabled("Pending");
+      } else if (g.has_elo) {
+        const ImVec4 color = g.elo_change > 0   ? ImVec4(0.25f, 0.86f, 0.60f, 1)
+                             : g.elo_change < 0 ? ImVec4(0.95f, 0.42f, 0.42f, 1)
+                                                : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        ImGui::TextColored(color, "%.0f  %+.0f", g.elo_after, g.elo_change);
+      } else {
+        ImGui::TextDisabled("-");
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::Spacing();
+  if (ImGui::Button("Refresh")) nhl::account::RefreshProfile();
+}
+
+// Developers only (NHL_DEV_OVERLAYS): color grade, engine tunables, RE tools.
+void NhlEnhancementsDialog::DrawDeveloperTab(bool friend_game) {
+  if (ImGui::CollapsingHeader("Color grade")) {
+    bool grade_on = REXCVAR_GET(present_grade_enable);
+    if (ImGui::Checkbox("Enable color grade", &grade_on)) {
+      REXCVAR_SET(present_grade_enable, grade_on);
+      nhl::SaveGradeEnable(grade_on);
+    }
+    ImGui::BeginDisabled(!grade_on);
+    auto grade_slider = [](const char* label, float lo, float hi, double (*getter)(),
+                           void (*setter)(double), void (*saver)(double)) {
+      float v = static_cast<float>(getter());
+      if (ImGui::SliderFloat(label, &v, lo, hi, "%.2f")) {
+        setter(double(v));
+        saver(double(v));
+      }
+    };
+    grade_slider("Exposure (EV)", -2.0f, 2.0f, [] { return REXCVAR_GET(present_grade_exposure); },
+                 [](double v) { REXCVAR_SET(present_grade_exposure, v); }, &nhl::SaveGradeExposure);
+    grade_slider("Contrast", 0.5f, 1.5f, [] { return REXCVAR_GET(present_grade_contrast); },
+                 [](double v) { REXCVAR_SET(present_grade_contrast, v); }, &nhl::SaveGradeContrast);
+    grade_slider("Saturation", 0.0f, 2.0f, [] { return REXCVAR_GET(present_grade_saturation); },
+                 [](double v) { REXCVAR_SET(present_grade_saturation, v); },
+                 &nhl::SaveGradeSaturation);
+    grade_slider("Brightness", -0.25f, 0.25f, [] { return REXCVAR_GET(present_grade_brightness); },
+                 [](double v) { REXCVAR_SET(present_grade_brightness, v); },
+                 &nhl::SaveGradeBrightness);
+    grade_slider("Temperature (warm+)", -1.0f, 1.0f,
+                 [] { return REXCVAR_GET(present_grade_temperature); },
+                 [](double v) { REXCVAR_SET(present_grade_temperature, v); },
+                 &nhl::SaveGradeTemperature);
+    grade_slider("Tint (green+)", -1.0f, 1.0f, [] { return REXCVAR_GET(present_grade_tint); },
+                 [](double v) { REXCVAR_SET(present_grade_tint, v); }, &nhl::SaveGradeTint);
+    grade_slider("Filmic tone-map", 0.0f, 1.0f, [] { return REXCVAR_GET(present_grade_tonemap); },
+                 [](double v) { REXCVAR_SET(present_grade_tonemap, v); }, &nhl::SaveGradeTonemap);
+    ImGui::EndDisabled();
+  }
+  if (ImGui::CollapsingHeader("Shadows (advanced)")) {
+    int softness = std::clamp(int(REXCVAR_GET(shadow_softness)), 0, 4);
+    if (ImGui::SliderInt("Shadow softness", &softness, 0, 4, softness == 0 ? "off" : "%d")) {
+      REXCVAR_SET(shadow_softness, softness);
+      nhl::SaveShadowSoftness(softness);
+    }
+  }
+  if (friend_game) {
+    DrawTunables();
+    DrawDevTools();
+  } else {
+    ImGui::TextDisabled("Engine Tunables and Developer Tools: in games against a friend.");
+  }
+}
+
+void NhlEnhancementsDialog::DrawFooter() {
+  ImGui::Separator();
+  if (ImGui::Button("Resume", ImVec2(U(140), 0))) {
+    visible_ = false;
+    confirm_exit_ = false;
+    nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
+  }
+  ImGui::SameLine();
+  if (!confirm_exit_) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
+    if (ImGui::Button("Quit game", ImVec2(U(140), 0))) confirm_exit_ = true;
+    ImGui::PopStyleColor();
+  } else {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Quit to desktop?");
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.1f, 0.1f, 1.0f));
+    if (ImGui::Button("Quit") && on_exit_) {
+      nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
+      on_exit_();
+    }
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) confirm_exit_ = false;
+  }
 }
 
 namespace {
@@ -763,7 +906,7 @@ void NhlEnhancementsDialog::DrawSchemaRow(const SchemaEntry& e) {
   const bool over = tunables_->IsOverridden(idx);
 
   ImGui::PushID(e.name.c_str());
-  ImGui::SetNextItemWidth(180.0f);
+  ImGui::SetNextItemWidth(U(180.0));
   bool changed = false;
   uint32_t new_bits = bits;
   if (e.widget == 'c' || e.type == 'b') {
@@ -899,7 +1042,7 @@ void NhlEnhancementsDialog::RenderTunableRow(int idx) {
   const bool over = tunables_->IsOverridden(static_cast<size_t>(idx));
 
   ImGui::PushID(idx);
-  ImGui::SetNextItemWidth(150.0f);
+  ImGui::SetNextItemWidth(U(150.0));
   bool changed = false;
   uint32_t new_bits = bits;
   if (tun_hex_) {
@@ -977,7 +1120,7 @@ void NhlEnhancementsDialog::DrawTunableAdvanced() {
   }
 
   ImGui::TextDisabled("%zu shown", tun_filtered_.size());
-  if (ImGui::BeginChild("##tun_tree", ImVec2(0, 360), true)) {
+  if (ImGui::BeginChild("##tun_tree", ImVec2(0, U(360)), true)) {
     RenderTunableTreeNode(tun_tree_root_);
   }
   ImGui::EndChild();
