@@ -386,6 +386,27 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
         return Task.FromResult(new NullStruct());
     }
 
+    // NHL 16's "Send A Join Request" (joinOrPetitionClub, 3310; not in the SDK's list):
+    // joins when the club lets anyone join, else leaves a petition for its GMs.
+    public const ushort JoinOrPetitionClub = 3310;
+
+    [BlazeCommand(JoinOrPetitionClub)]
+    public async Task<JoinOrPetitionClubResponse> JoinOrPetitionClubAsync(JoinOrPetitionClubRequest request, BlazeRpcContext context)
+    {
+        RequireDatabase();
+        var club = Clubs.Get(request.mClubId) ?? throw Error(Blaze3RpcError.CLUBS_ERR_INVALID_CLUB_ID);
+        var settings = club.mClubSettings;
+        if (settings.mJoinAcceptance == RequestorAcceptance.CLUB_ACCEPT_ALL)
+        {
+            await JoinClubAsync(new JoinClubRequest { mClubId = request.mClubId, mPassword = settings.mPassword }, context);
+            return new JoinOrPetitionClubResponse { mResult = JoinOrPetitionClubResult.CLUB_JOIN_SUCCESS };
+        }
+        if (settings.mPetitionAcceptance == RequestorAcceptance.CLUB_ACCEPT_NONE)
+            throw Error(Blaze3RpcError.CLUBS_ERR_PETITION_DISABLED);
+        await SendPetitionAsync(new SendPetitionRequest { mClubId = request.mClubId, mPassword = settings.mPassword }, context);
+        return new JoinOrPetitionClubResponse { mResult = JoinOrPetitionClubResult.CLUB_PETITION_SUCCESS };
+    }
+
     [BlazeCommand((ushort)ClubsComponentCommand.getPetitions)]
     public Task<GetPetitionsResponse> GetPetitionsAsync(GetPetitionsRequest request, BlazeRpcContext context)
     {
@@ -683,4 +704,23 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     [BlazeCommand((ushort)ClubsComponentCommand.unbanMember)]
     public Task<NullStruct> UnbanMemberAsync(BanUnbanMemberRequest request, BlazeRpcContext context) =>
         Task.FromResult(new NullStruct());
+}
+
+public enum JoinOrPetitionClubResult
+{
+    CLUB_JOIN_AND_PETITION_FAILURE = 0,
+    CLUB_JOIN_SUCCESS = 1,
+    CLUB_PETITION_SUCCESS = 2,
+}
+
+[Tdf.TdfStruct]
+public struct JoinOrPetitionClubRequest
+{
+    [Tdf.TdfMember("CLID")] public uint mClubId;
+}
+
+[Tdf.TdfStruct]
+public struct JoinOrPetitionClubResponse
+{
+    [Tdf.TdfMember("CJPS")] public JoinOrPetitionClubResult mResult;
 }
