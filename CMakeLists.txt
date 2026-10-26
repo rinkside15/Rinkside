@@ -15,6 +15,7 @@ include(generated/rexglue.cmake)
 set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
+    src/account.cpp
     src/name_tags.cpp
     src/name_tag_hooks.cpp
     src/chat.cpp
@@ -315,8 +316,23 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp src/account.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
+# timeBeginPeriod (src/cpu_affinity.cpp).
+target_link_libraries(nhllegacy PRIVATE winmm)
+
+# The VP6 movie bridge (src/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
+# without it the guest's own decoder draws the EA stinger, matchup intro and replay
+# wipes as green blocks. Releases bundle it (release/package.ps1); copy it into
+# dev/test builds too when release/fetch_ffmpeg.ps1 has fetched it.
+set(NHL_FFMPEG_EXE "${CMAKE_SOURCE_DIR}/release/vendor/ffmpeg/ffmpeg.exe")
+if(EXISTS "${NHL_FFMPEG_EXE}")
+    add_custom_command(TARGET nhllegacy POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_FFMPEG_EXE}"
+                "$<TARGET_FILE_DIR:nhllegacy>")
+else()
+    message(STATUS "ffmpeg.exe not fetched (release/fetch_ffmpeg.ps1): VP6 movies use the guest decoder")
+endif()
 
 if(WIN32)
     enable_language(RC)

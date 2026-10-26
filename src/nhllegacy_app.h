@@ -4,6 +4,11 @@
 
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "favorite_schedule.h"
 #include "src/dev_watch.h"
 #include "src/frame_pacing.h"
@@ -48,6 +53,7 @@
 #include <rex/input/input.h>         // X_INPUT_STATE, X_INPUT_GAMEPAD_GUIDE
 #include <rex/input/input_system.h>  // rex::input::InputSystem::GetState
 #include <rex/ui/imgui_drawer.h>     // OnCreateDialogs param
+#include <rex/ui/keybinds.h>         // UnregisterBind (OnCreateDialogs)
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_overlay.h"
 #include "renderer/core/nhl_chat_overlay.h"
@@ -96,9 +102,7 @@ REXCVAR_DECLARE(std::string, trace_gpu_prefix);
 // buffers for a sharper image. GPU/VRAM cost; auto-clamped to GPU max.
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
-// Host window logical size (Xenia heritage cvars). The SDK's SetupPresentation
-// creates the window at a hardcoded 1280x720 and has no resize API yet, so
-// these may be ignored by 0.8.0 - verified at runtime.
+// Host window logical size persisted by the launcher and in-game menu.
 REXCVAR_DECLARE(int32_t, window_width);
 REXCVAR_DECLARE(int32_t, window_height);
 
@@ -128,6 +132,8 @@ REXCVAR_DECLARE(double, present_grade_tonemap);
 
 // NHL: bilinear filtering for guest depth/shadow maps (SDK texture cache).
 REXCVAR_DECLARE(bool, shadow_filter_linear);
+REXCVAR_DECLARE(int32_t, anisotropic_override);
+REXCVAR_DECLARE(std::string, swap_post_effect);
 // NHL: extra depth-domain blur passes for guest depth/shadow maps (0..4).
 REXCVAR_DECLARE(int32_t, shadow_softness);
 
@@ -150,6 +156,10 @@ extern "C" int __llvm_profile_write_file(void);
 // AMD / non-hybrid CPUs. Confined to its own TU so <windows.h> stays out of here.
 void rex_pin_pcores_if_hybrid();
 
+// 1 ms system timer and no Windows power throttling for this process (also in
+// src/cpu_affinity.cpp): the SDK paces with Sleep(1). NHL_TIMER_RESOLUTION=0 skips.
+void rex_request_timer_resolution();
+
 #ifdef NHL_HAVE_VULKAN_BACKEND
 // Lockstep netplay (src/netplay.cpp). Env-gated (NHL_NETPLAY); no-op when unset.
 // Forward-declared so <winsock2.h> stays out of here.
@@ -171,6 +181,7 @@ class NhllegacyApp : public rex::ReXApp {
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
+    rex_request_timer_resolution();
 
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Open the netplay socket before the guest starts polling input.
@@ -370,13 +381,11 @@ class NhllegacyApp : public rex::ReXApp {
       // FidelityFX present-time scaler (FSR/CAS). Only present when the SDK was
       // built with REXGLUE_ENABLE_FIDELITYFX=ON; the cvars are restart-required,
       // so apply the persisted overlay choices here before SetupPresentation.
-      // Default FSR: the 720p render is upscaled to the 1080p (or larger) window
-      // with EASU + RCAS instead of a bilinear stretch, a sharp 1080p picture for
-      // a fraction of the cost of 2x supersampling. With a render as large as the
-      // window or larger (2x), the presenter uses CAS instead.
+      // Default bilinear (no FidelityFX pass): players asked for FSR to be
+      // opt-in. FSR and CAS are chosen in the launcher or the overlay.
 #if defined(REX_HAS_FIDELITYFX_SDK)
       {
-        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"fsr");
+        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"bilinear");
         if (effect != "bilinear") {
           REXCVAR_SET(present_effect, effect);
           REXCVAR_SET(present_cas_additional_sharpness,
@@ -402,12 +411,18 @@ class NhllegacyApp : public rex::ReXApp {
         REXLOG_INFO("[nhl-vk-grade] color grade enabled from persisted settings");
       }
 
+      // Anisotropic filtering (nhl_settings.h): 16x unless chosen otherwise.
+      REXCVAR_SET(anisotropic_override, nhl::LoadAnisotropic(/*fallback=*/5));
+      if (nhl::LoadFxaa(/*fallback=*/false)) {
+        REXCVAR_SET(swap_post_effect, std::string("fxaa"));
+      }
+
       // Soften shadows: restore bilinear filtering on the guest's depth/shadow
       // maps to reduce the hard, pixelated "striped" look up close. Hot-reloadable
       // (read per-draw in the texture cache), so applying the persisted choice here
       // just makes it live from the first frame. NHL_VK_SHADOW_FILTER env overrides.
       {
-        bool soften = nhl::LoadShadowFilterLinear(REXCVAR_GET(shadow_filter_linear));
+        bool soften = nhl::LoadShadowFilterLinear(/*fallback=*/true);
         if (const char* sf = std::getenv("NHL_VK_SHADOW_FILTER"); sf && *sf) {
           soften = (sf[0] == '1' || sf[0] == 't' || sf[0] == 'T');
         }
@@ -589,10 +604,19 @@ class NhllegacyApp : public rex::ReXApp {
   // The chat font and the rank icons join the ImGui atlas before it is built.
   void OnConfigureFonts(ImFontAtlas* atlas) override {
     nhl::ui::NhlChatDialog::AddFont(atlas);
+    nhl::ui::NhlEnhancementsDialog::AddFonts(atlas);
     nhl::ui::NhlRatingCard::AddIcons(atlas);  // last: builds the atlas
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    // The SDK's developer overlays (F3 debug, F4 settings, backtick console) are
+    // not for players: F1 is RinkSide's menu. NHL_DEV_OVERLAYS=1 keeps them.
+    const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
+    if (!dev_overlays || std::strcmp(dev_overlays, "1") != 0) {
+      rex::ui::UnregisterBind("bind_debug_overlay");
+      rex::ui::UnregisterBind("bind_settings");
+      rex::ui::UnregisterBind("bind_console");
+    }
     if (!std::getenv("NHL_VK_BACKEND")) {
       return;  // enhancements overlay belongs to the Vulkan-fsi enhancement set
     }
@@ -633,14 +657,37 @@ class NhllegacyApp : public rex::ReXApp {
       return nhl::ui::PerfSnapshot{s.fps, s.frame_ms, s.draws_per_frame,
                                    s.frames_total, s.valid};
     };
-    // Live display-mode toggle. SetFullscreen does SetWindowLong/SetWindowPos,
-    // which must run on the UI (message) thread — marshal via the app context.
-    // Also persist so the choice survives a restart (the `fullscreen` cvar is
-    // only read at window open).
-    auto set_fullscreen = [this](bool fs) {
-      app_context().CallInUIThreadDeferred([this, fs]() {
+    // Change the client-area resolution without restarting. The SDK tracks the
+    // new desired size from the resulting WM_SIZE event.
+    auto resize_window_now = [](rex::ui::Window* w, int logical_width, int logical_height) {
+      if (!w || w->IsFullscreen()) return;
+      HWND hwnd = static_cast<HWND>(w->GetNativeWindowHandle());
+      RECT outer{}, client{};
+      if (!hwnd || !GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) return;
+      const int target_client_width = int(w->SizeToPhysical(uint32_t(logical_width)));
+      const int target_client_height = int(w->SizeToPhysical(uint32_t(logical_height)));
+      const int outer_width = (outer.right - outer.left) + target_client_width -
+                              (client.right - client.left);
+      const int outer_height = (outer.bottom - outer.top) + target_client_height -
+                               (client.bottom - client.top);
+      SetWindowPos(hwnd, nullptr, 0, 0, outer_width, outer_height,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    auto set_window_size = [this, resize_window_now](int width, int height) {
+      app_context().CallInUIThreadDeferred([this, resize_window_now, width, height]() {
+        if (auto* w = window()) resize_window_now(w, width, height);
+      });
+    };
+    // Fullscreen and windowed resolution changes run on the UI/message thread.
+    // Preserve the chosen windowed size while fullscreen is active and restore
+    // it when returning to windowed mode.
+    auto set_fullscreen = [this, resize_window_now](bool fs) {
+      app_context().CallInUIThreadDeferred([this, resize_window_now, fs]() {
         if (auto* w = window()) {
           w->SetFullscreen(fs);
+          if (!fs) {
+            resize_window_now(w, nhl::LoadWindowWidth(1920), nhl::LoadWindowHeight(1080));
+          }
         }
       });
       nhl::SaveFullscreen(fs);
@@ -712,7 +759,8 @@ class NhllegacyApp : public rex::ReXApp {
     };
     enh_overlay_ = std::make_unique<nhl::ui::NhlEnhancementsDialog>(
         drawer, std::move(poll_pad), std::move(perf), std::move(on_exit),
-        std::move(set_fullscreen), std::move(is_fullscreen), tunable_store_.get(),
+        std::move(set_fullscreen), std::move(is_fullscreen), std::move(set_window_size),
+        tunable_store_.get(),
         std::move(dev_scan_stick_list));
     REXLOG_INFO("[nhl-vk] enhancements overlay ready (Guide/PS button or F1 to toggle)");
   }

@@ -41,6 +41,7 @@
 #include "tools/launcher/config.h"
 #include "tools/launcher/game_settings.h"
 #include "tools/launcher/http.h"
+#include "renderer/core/rinkside_style.h"
 #include "tools/launcher/rosterpack.h"
 #include "tools/launcher/updater.h"
 
@@ -192,8 +193,12 @@ std::wstring GameArgs() {
 
 std::map<std::wstring, std::wstring> GameEnv() {
   // The match server, for gamertag tags and the menu's ranked-game notice (src/name_tags.h).
-  return {{L"NHL_PROFILE_NAME", Widen(g_cfg.username.empty() ? "Player" : g_cfg.username)},
-          {L"NHL_MATCH_SERVER", Widen(g_cfg.server)}};
+  std::map<std::wstring, std::wstring> env = {
+      {L"NHL_PROFILE_NAME", Widen(g_cfg.username.empty() ? "Player" : g_cfg.username)},
+      {L"NHL_MATCH_SERVER", Widen(g_cfg.server)}};
+  // The session, for the F1 menu's Friends and Profile tabs (src/account.h).
+  if (!g_cfg.token.empty()) env[L"NHL_ACCOUNT_TOKEN"] = Widen(g_cfg.token);
+  return env;
 }
 
 // --------------------------------------------------------- async plumbing --
@@ -255,11 +260,18 @@ Job g_auth_job;
 struct Install {
   std::mutex mu;
   std::string log;
-  float progress = 0;  // 0..1
+  std::string stage_text;    // the builder's current "[stage] n/count text" (mu)
+  std::string item;          // the file its progress line names (mu)
+  std::string error;         // its last "ERROR: ..." line (mu)
+  Clock::time_point started;
+  std::atomic<int> stage{0}, stage_count{3};
+  std::atomic<float> progress{0};  // the current stage's progress, 0..1
   std::atomic<bool> running{false};
   std::atomic<int> exit_code{-1};
+  std::atomic<bool> finished{false};  // set once per run, consumed by InstallTab
 } g_install;
 char g_iso[512] = {}, g_install_to[512] = {};
+std::string g_install_failure;  // shown under the Install button until the next run
 std::mutex g_dialog_mu;
 std::string g_dialog_iso, g_dialog_dir;  // results from SDL file dialogs (any thread)
 
@@ -461,38 +473,11 @@ json g_stats;
 
 // --------------------------------------------------------------- screens --
 
-void Section(const char* title) {
-  ImGui::Spacing();
-  if (g_font_semibold) ImGui::PushFont(g_font_semibold);
-  ImGui::TextDisabled("%s", title);
-  if (g_font_semibold) ImGui::PopFont();
-  ImGui::Separator();
-  ImGui::Spacing();
-}
+void Section(const char* title) { rinkside::Section(title, g_font_semibold); }
 
-const char* EloRankName(int rating) {
-  if (rating >= 1500) return "Hall of Fame";
-  if (rating >= 1300) return "All-Star";
-  if (rating >= 1100) return "Starter";
-  if (rating >= 900) return "Prospect";
-  return "Rookie";
-}
-
-ImVec4 EloRankColor(int rating) {
-  if (rating >= 1500) return ImVec4(0.94f, 0.75f, 0.35f, 1);
-  if (rating >= 1300) return ImVec4(0.76f, 0.58f, 0.96f, 1);
-  if (rating >= 1100) return ImVec4(0.40f, 0.72f, 1.0f, 1);
-  if (rating >= 900) return ImVec4(0.40f, 0.84f, 0.68f, 1);
-  return ImVec4(0.65f, 0.72f, 0.80f, 1);
-}
-
-int EloRankIndex(int rating) {
-  if (rating >= 1500) return 4;
-  if (rating >= 1300) return 3;
-  if (rating >= 1100) return 2;
-  if (rating >= 900) return 1;
-  return 0;
-}
+using rinkside::EloRankColor;
+using rinkside::EloRankIndex;
+using rinkside::EloRankName;
 
 int JsonIntOr(const json& object, const char* key, int fallback = 0) {
   if (!object.is_object()) return fallback;
@@ -639,11 +624,50 @@ void GraphicsSection() {
   // draws at 2560x1440 and scales down (sharper, ~4x the GPU work). Capped at 2x
   // (renderer/core/nhl_settings.h).
   int render = s.Int("supersampling", 1) >= 2 ? 1 : 0;
-  static const char* const kRenders[] = {"1080p (720p upscaled with FSR, fastest)",
+  static const char* const kRenders[] = {"720p (console, fastest)",
                                          "1440p (sharper, needs a stronger GPU)"};
   label("Render resolution");
   if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
     s.Set("supersampling", render + 1);
+    changed = true;
+  }
+
+  // Upscaling (ffx_effect, src/nhllegacy_app.h): how the render is scaled to the
+  // window. Off unless chosen; other effects picked in the overlay show as is.
+  static const char* const kEffects[] = {"bilinear", "fsr", "cas"};
+  static const char* const kEffectNames[] = {"Off (plain scaling)", "AMD FSR 1 (sharper upscale)",
+                                             "AMD CAS (sharpen only)"};
+  const std::string effect = s.Str("ffx_effect", "bilinear");
+  int effect_idx = -1;
+  for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i)
+    if (effect == kEffects[i]) effect_idx = i;
+  label("Upscaling");
+  if (ImGui::BeginCombo("##upscale", effect_idx >= 0 ? kEffectNames[effect_idx] : effect.c_str())) {
+    for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
+      if (ImGui::Selectable(kEffectNames[i], i == effect_idx)) {
+        s.Set("ffx_effect", std::string(kEffects[i]));
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+
+  // Texture filtering (anisotropic, renderer/core/nhl_settings.h): 16x unless chosen.
+  static const char* const kAniso[] = {"Off", "1x", "2x", "4x", "8x", "16x (sharpest)"};
+  int aniso = s.Int("anisotropic", 5);
+  if (aniso < 0 || aniso > 5) aniso = 5;
+  label("Texture filtering");
+  if (ImGui::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
+    s.Set("anisotropic", aniso);
+    changed = true;
+  }
+
+  // Anti-aliasing: FXAA on the swap (renderer/core/nhl_settings.h). Off unless chosen.
+  static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
+  int aa = s.Bool("fxaa", false) ? 1 : 0;
+  label("Anti-aliasing");
+  if (ImGui::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) {
+    s.Set("fxaa", aa == 1);
     changed = true;
   }
 
@@ -779,11 +803,17 @@ void InstallTab() {
   ImGui::BeginDisabled(!g_iso[0] || !g_install_to[0]);
   if (ImGui::Button("Install", ImVec2(UI(160), UI(40)))) {
     g_install.running = true;
+    g_install.finished = false;
+    g_install_failure.clear();
     g_install.exit_code = -1;
     g_install.progress = 0;
+    g_install.stage = 0;
+    g_install.started = Clock::now();
     {
       std::lock_guard<std::mutex> lock(g_install.mu);
       g_install.log.clear();
+      g_install.error.clear();
+      g_install.stage_text = "Checking your disc image";
     }
     std::string iso = g_iso, dir = g_install_to;
     std::thread([iso, dir] {
@@ -791,10 +821,12 @@ void InstallTab() {
       fs::path builder = g_exe_dir / L"nhl-legacy-builder.exe";
       std::wstring cmd = L"\"" + builder.wstring() + L"\" install --iso \"" + Widen(iso) +
                          L"\" --out \"" + Widen(dir) + L"\"";
-      if (!proc.Start(cmd)) {
+      if (!proc.Start(cmd, /*merge_stderr=*/true)) {
         std::lock_guard<std::mutex> lock(g_install.mu);
-        g_install.log = "Couldn't start nhl-legacy-builder.exe (it must sit next to the launcher).\n";
+        g_install.error = "Couldn't start nhl-legacy-builder.exe (it must sit next to the launcher).";
+        g_install.exit_code = 1;
         g_install.running = false;
+        g_install.finished = true;
         return;
       }
       char buf[512];
@@ -804,11 +836,29 @@ void InstallTab() {
           char c = buf[i];
           if (c == '\r' || c == '\n') {
             // "  12.3%  ..." progress lines are redrawn with \r; keep them out of the log.
+            // "[stage] n/count text" starts the next step of the install.
             float pct;
+            int stage = 0, count = 0, text_at = 0;
             if (std::sscanf(line.c_str(), " %f%%", &pct) == 1) {
               g_install.progress = pct / 100.0f;
+              // "  12.3%   45.6 MB/s  <current file>"
+              if (const auto mbs = line.find("MB/s"); mbs != std::string::npos) {
+                std::string item = line.substr(mbs + 4);
+                item.erase(0, item.find_first_not_of(' '));
+                item.erase(item.find_last_not_of(' ') + 1);
+                std::lock_guard<std::mutex> lock(g_install.mu);
+                g_install.item = item;
+              }
+            } else if (std::sscanf(line.c_str(), "[stage] %d/%d %n", &stage, &count, &text_at) == 2) {
+              std::lock_guard<std::mutex> lock(g_install.mu);
+              g_install.stage = stage;
+              g_install.stage_count = count;
+              g_install.stage_text = line.substr(text_at);
+              g_install.item.clear();
+              g_install.progress = 0;
             } else if (!line.empty()) {
               std::lock_guard<std::mutex> lock(g_install.mu);
+              if (line.rfind("ERROR: ", 0) == 0) g_install.error = line.substr(7);
               g_install.log += line + "\n";
             }
             line.clear();
@@ -817,20 +867,50 @@ void InstallTab() {
           }
         }
       }
+      g_install.exit_code = proc.Wait();
       proc.Stop();
-      g_install.exit_code = 0;
       g_install.running = false;
+      g_install.finished = true;
     }).detach();
   }
   ImGui::EndDisabled();
   ImGui::EndDisabled();
-  if (running || g_install.progress > 0) {
-    ImGui::SameLine();
-    ImGui::ProgressBar(g_install.progress, ImVec2(UI(300), 0));
+  if (running) {
+    // One bar for the whole install. The builder's steps (tools/packager installer):
+    // copying from the disc, installing RinkSide's files, unpacking the archives,
+    // weighted by how long they usually take.
+    static constexpr float kStageShare[] = {0.35f, 0.05f, 0.60f};
+    std::string stage_text, item;
+    {
+      std::lock_guard<std::mutex> lock(g_install.mu);
+      stage_text = g_install.stage_text;
+      item = g_install.item;
+    }
+    const int stage = g_install.stage, count = g_install.stage_count;
+    float overall = 0.0f;
+    if (stage > 0 && count == int(std::size(kStageShare))) {
+      for (int i = 0; i < stage - 1; ++i) overall += kStageShare[i];
+      overall += kStageShare[stage - 1] * std::clamp(g_install.progress.load(), 0.0f, 1.0f);
+    } else if (stage > 0 && count > 0) {
+      overall = (float(stage - 1) + std::clamp(g_install.progress.load(), 0.0f, 1.0f)) / float(count);
+    }
+    const int secs = int(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() -
+                                                                          g_install.started).count());
+    ImGui::Spacing();
+    if (stage > 0) {
+      ImGui::Text("Step %d of %d: %s", stage, count, stage_text.c_str());
+    } else {
+      ImGui::TextUnformatted(stage_text.c_str());
+    }
+    char overlay[32];
+    std::snprintf(overlay, sizeof(overlay), "%.0f%%", overall * 100.0f);
+    ImGui::ProgressBar(overall, ImVec2(UI(460), UI(22)), overlay);
+    ImGui::TextDisabled("%s%s%d:%02d elapsed - keep the launcher open until it says you're ready",
+                        item.c_str(), item.empty() ? "" : "   ", secs / 60, secs % 60);
   }
-  if (!running && g_install.exit_code == 0) {
+  if (g_install.finished.exchange(false)) {
     fs::path game = fs::path(Widen(g_install_to)) / L"nhllegacy.exe";
-    if (fs::exists(game) && g_cfg.install_dir != g_install_to) {
+    if (g_install.exit_code == 0 && fs::exists(game)) {
       g_cfg.install_dir = g_install_to;
       g_cfg.last_iso = g_iso;
       g_cfg.Save();
@@ -847,11 +927,24 @@ void InstallTab() {
         });
         StartArtSync();
       }
+    } else {
+      std::lock_guard<std::mutex> lock(g_install.mu);
+      g_install_failure = !g_install.error.empty() ? g_install.error
+                          : g_install.exit_code == 0
+                              ? "the install finished but nhllegacy.exe isn't in that folder"
+                              : "the installer stopped (code " +
+                                    std::to_string(g_install.exit_code.load()) + ")";
     }
+  }
+  if (!running && !g_install_failure.empty()) {
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Install failed: %s",
+                       g_install_failure.c_str());
+    ImGui::TextDisabled("Fix that and click Install again. Details below has the installer's output.");
   }
   {
     std::lock_guard<std::mutex> lock(g_install.mu);
-    if (!g_install.log.empty()) {
+    if (!g_install.log.empty() && ImGui::CollapsingHeader("Details")) {
       ImGui::BeginChild("log", ImVec2(0, UI(180)), ImGuiChildFlags_Borders);
       ImGui::TextUnformatted(g_install.log.c_str());
       ImGui::SetScrollHereY(1.0f);
@@ -861,9 +954,9 @@ void InstallTab() {
   Section("CURRENT INSTALL");
   ImGui::TextUnformatted(Installed() ? g_cfg.install_dir.c_str() : "not installed");
   ImGui::Spacing();
-  ImGui::TextWrapped("Already installed somewhere? Put that folder (the one with nhllegacy.exe) in "
-                     "the install folder box above and click:");
-  if (ImGui::Button("Use existing install")) {
+  ImGui::TextWrapped("Moved or reinstalled the game yourself? Put that folder (the one with "
+                     "nhllegacy.exe) in the install location box above and click:");
+  if (ImGui::Button("Use that folder")) {
     if (fs::exists(fs::path(Widen(g_install_to)) / L"nhllegacy.exe")) {
       g_cfg.install_dir = g_install_to;
       g_cfg.Save();
@@ -1323,35 +1416,7 @@ void SettingsTab() {
   }
 }
 
-void ApplyStyle() {
-  ImGuiStyle& s = ImGui::GetStyle();
-  ImGui::StyleColorsDark();
-  s.WindowRounding = 12;
-  s.ChildRounding = 10;
-  s.FrameRounding = 7;
-  s.GrabRounding = 7;
-  s.TabRounding = 7;
-  s.FramePadding = ImVec2(12, 8);
-  s.ItemSpacing = ImVec2(8, 8);
-  s.WindowPadding = ImVec2(18, 16);
-  s.ChildBorderSize = 1;
-  s.WindowBorderSize = 0;
-  ImVec4* c = s.Colors;
-  c[ImGuiCol_WindowBg] = ImVec4(0.035f, 0.055f, 0.085f, 1);
-  c[ImGuiCol_ChildBg] = ImVec4(0.065f, 0.095f, 0.14f, 1);
-  c[ImGuiCol_Border] = ImVec4(0.13f, 0.19f, 0.26f, 1);
-  c[ImGuiCol_FrameBg] = ImVec4(0.09f, 0.14f, 0.20f, 1);
-  c[ImGuiCol_Button] = ImVec4(0.10f, 0.47f, 0.58f, 1);
-  c[ImGuiCol_ButtonHovered] = ImVec4(0.13f, 0.60f, 0.70f, 1);
-  c[ImGuiCol_ButtonActive] = ImVec4(0.08f, 0.38f, 0.48f, 1);
-  c[ImGuiCol_Header] = ImVec4(0.09f, 0.18f, 0.24f, 1);
-  c[ImGuiCol_HeaderHovered] = ImVec4(0.10f, 0.27f, 0.34f, 1);
-  c[ImGuiCol_HeaderActive] = ImVec4(0.08f, 0.38f, 0.48f, 1);
-  c[ImGuiCol_Tab] = ImVec4(0.07f, 0.11f, 0.16f, 1);
-  c[ImGuiCol_TabHovered] = ImVec4(0.10f, 0.27f, 0.34f, 1);
-  c[ImGuiCol_TabSelected] = ImVec4(0.08f, 0.38f, 0.48f, 1);
-  c[ImGuiCol_Separator] = ImVec4(0.13f, 0.19f, 0.26f, 1);
-}
+void ApplyStyle() { rinkside::ApplyStyle(ImGui::GetStyle()); }
 
 bool NavButton(const char* label, const char* page = nullptr) {
   if (!page) page = label;
