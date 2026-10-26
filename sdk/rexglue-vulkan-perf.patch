@@ -116,7 +116,7 @@
  #include <iterator>
  #include <mutex>
  #include <string>
-@@ -73,10 +75,180 @@
+@@ -73,10 +75,181 @@
                      "device (falls back to render passes otherwise)")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
  
@@ -264,11 +264,12 @@
 +      const char* kind = key == kKeyResolve ? "resolve" : key == kKeySwap ? "swap" : "draw";
 +      auto shaders = draw_shaders_.find(key);
 +      bool named = shaders != draw_shaders_.end();
-+      REXGPU_INFO("[nhl-gpu-profile]   {:6.3f} ms {:6.1f}x  {} vs {:016X} ps {:016X} depth {}",
++      REXGPU_INFO("[nhl-gpu-profile]   {:6.3f} ms {:6.1f}x  {} vs {:016X} ps {:016X} depth {} msaa {}x",
 +                  entry.first / frames_, double(entry.second) / frames_, kind,
 +                  named ? shaders->second.vertex_shader : key,
 +                  named ? shaders->second.pixel_shader : 0,
-+                  named ? shaders->second.depth_bits : 0);
++                  named ? shaders->second.depth_bits & 0x7 : 0,
++                  1u << (named ? shaders->second.depth_bits >> 4 : 0));
 +    }
 +    totals_.clear();
 +    frames_ = 0;
@@ -286,7 +287,7 @@
 +  std::unordered_map<uint64_t, std::pair<double, uint32_t>> totals_;
 +  struct DrawName {
 +    uint64_t vertex_shader, pixel_shader;
-+    uint32_t depth_bits;  // RB_DEPTHCONTROL stencil, z, z write
++    uint32_t depth_bits;  // RB_DEPTHCONTROL stencil, z, z write; MSAA samples << 4
 +  };
 +  std::unordered_map<uint64_t, DrawName> draw_shaders_;
 +  uint32_t frames_ = 0;
@@ -297,7 +298,7 @@
  // glslang default built-in resource limits.
  constexpr TBuiltInResource kGlslangDefaultTBuiltInResource = {
      /* .maxLights = */ 32,
-@@ -2141,7 +2313,17 @@
+@@ -2141,7 +2314,17 @@
  }
  
  void VulkanCommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
@@ -315,22 +316,23 @@
  
    if (index >= XE_GPU_REG_SHADER_CONSTANT_000_X && index <= XE_GPU_REG_SHADER_CONSTANT_511_W) {
      if (frame_open_) {
-@@ -4170,6 +4352,14 @@
+@@ -4170,6 +4353,15 @@
      deferred_command_buffer_.CmdVkDrawIndexed(primitive_processing_result.host_draw_vertex_count, 1,
                                                0, 0, 0);
    }
 +  if (gpu_profiler.enabled()) {
 +    uint64_t pixel_hash = pixel_shader ? pixel_shader->ucode_data_hash() : 0;
-+    uint32_t depth_bits = normalized_depth_control.value & 0x7;
++    uint32_t depth_bits = (normalized_depth_control.value & 0x7) |
++                          (uint32_t(regs.Get<reg::RB_SURFACE_INFO>().msaa_samples) << 4);
 +    uint64_t key = vertex_shader->ucode_data_hash() ^ std::rotl(pixel_hash, 1) ^
-+                   (uint64_t(depth_bits) << 61);
++                   (uint64_t(depth_bits) * UINT64_C(0x9E3779B97F4A7C15));
 +    gpu_profiler.NameDraw(key, vertex_shader->ucode_data_hash(), pixel_hash, depth_bits);
 +    gpu_profiler.Mark(deferred_command_buffer_, key);
 +  }
  
    // Invalidate textures in memexported memory and watch for changes.
    if (!memexport_ranges_.empty()) {
-@@ -4183,8 +4373,8 @@
+@@ -4183,8 +4375,8 @@
      shared_memory_->RangeWrittenByGpu(0, SharedMemory::kBufferSize);
    }
  
@@ -341,7 +343,7 @@
      uint32_t memexport_total_size = 0;
      for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
        memexport_total_size += memexport_range.size_bytes;
-@@ -4410,11 +4600,19 @@
+@@ -4410,11 +4602,19 @@
    ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(vulkan_readback_resolve));
    if (readback_mode == ReadbackResolveMode::kDisabled) {
      uint32_t written_address, written_length;
@@ -364,7 +366,7 @@
  }
  
  bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
-@@ -4556,6 +4754,20 @@
+@@ -4556,6 +4756,20 @@
    readback.last_used_frame = frame_current_;
    uint32_t write_index = readback.current_index;
    uint32_t readback_size = AlignReadbackBufferSize(written_length);
@@ -385,7 +387,7 @@
    if (!ensure_readback_slot(readback, write_index, readback_size)) {
      return true;
    }
-@@ -4890,10 +5102,86 @@
+@@ -4890,10 +5104,86 @@
    if (occlusion_query_cursor_ >= kMaxOcclusionQueries) {
      occlusion_query_cursor_ = 0;
    }
@@ -472,7 +474,7 @@
  void VulkanCommandProcessor::DisableHostOcclusionQueries() {
    if (active_occlusion_query_.valid && occlusion_query_pool_ != VK_NULL_HANDLE) {
      if (BeginSubmission(true)) {
-@@ -4902,6 +5190,10 @@
+@@ -4902,6 +5192,10 @@
        EndSubmission(false);
      }
    }
@@ -483,7 +485,7 @@
    active_occlusion_query_ = {};
    occlusion_query_cursor_ = 0;
    occlusion_query_resources_available_ = false;
-@@ -4956,6 +5248,27 @@
+@@ -4956,6 +5250,27 @@
  
    DeferredCommandBuffer& command_buffer = deferred_command_buffer();
    command_buffer.CmdVkEndQuery(occlusion_query_pool_, host_index);
@@ -511,7 +513,7 @@
    command_buffer.CmdVkCopyQueryPoolResults(occlusion_query_pool_, host_index, 1,
                                             occlusion_query_readback_buffer_,
                                             sizeof(uint64_t) * host_index, sizeof(uint64_t),
-@@ -5142,6 +5455,8 @@
+@@ -5142,6 +5457,8 @@
  
    texture_cache_->CompletedSubmissionUpdated(submission_completed_);
  
@@ -520,7 +522,7 @@
    // Destroy objects scheduled for destruction.
    while (!destroy_framebuffers_.empty()) {
      const auto& destroy_pair = destroy_framebuffers_.front();
-@@ -5263,6 +5578,7 @@
+@@ -5263,6 +5580,7 @@
    if (is_opening_frame) {
      frame_open_ = true;
      frame_used_async_placeholder_pipeline_ = false;
