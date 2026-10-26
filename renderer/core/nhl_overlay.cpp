@@ -382,6 +382,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         }
       }
 
+      // FXAA on the swap; read at GPU setup, so restart-required.
+      {
+        bool fxaa = nhl::LoadFxaa(/*fallback=*/false);
+        if (ImGui::Checkbox("Anti-aliasing (FXAA)", &fxaa)) nhl::SaveFxaa(fxaa);
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
+      }
+
       // Extra depth-domain blur on shadow maps, beyond bilinear. Applied on upload,
       // so it takes effect within a frame or two. 0 = off.
       int softness = REXCVAR_GET(shadow_softness);

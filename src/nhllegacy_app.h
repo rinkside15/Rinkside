@@ -129,6 +129,7 @@ REXCVAR_DECLARE(double, present_grade_tonemap);
 // NHL: bilinear filtering for guest depth/shadow maps (SDK texture cache).
 REXCVAR_DECLARE(bool, shadow_filter_linear);
 REXCVAR_DECLARE(int32_t, anisotropic_override);
+REXCVAR_DECLARE(std::string, swap_post_effect);
 // NHL: extra depth-domain blur passes for guest depth/shadow maps (0..4).
 REXCVAR_DECLARE(int32_t, shadow_softness);
 
@@ -408,6 +409,9 @@ class NhllegacyApp : public rex::ReXApp {
 
       // Anisotropic filtering (nhl_settings.h): 16x unless chosen otherwise.
       REXCVAR_SET(anisotropic_override, nhl::LoadAnisotropic(/*fallback=*/5));
+      if (nhl::LoadFxaa(/*fallback=*/false)) {
+        REXCVAR_SET(swap_post_effect, std::string("fxaa"));
+      }
 
       // Soften shadows: restore bilinear filtering on the guest's depth/shadow
       // maps to reduce the hard, pixelated "striped" look up close. Hot-reloadable

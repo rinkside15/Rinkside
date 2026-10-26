@@ -677,6 +677,15 @@ void GraphicsSection() {
     changed = true;
   }
 
+  // Anti-aliasing: FXAA on the swap (renderer/core/nhl_settings.h). Off unless chosen.
+  static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
+  int aa = s.Bool("fxaa", false) ? 1 : 0;
+  label("Anti-aliasing");
+  if (ImGui::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) {
+    s.Set("fxaa", aa == 1);
+    changed = true;
+  }
+
   if (changed) {
     if (s.Save()) Toast(Running(g_proc) ? "Saved - restart the game to apply" : "Saved");
     else Toast("Couldn't save the game's settings (is the install folder writable?)");
