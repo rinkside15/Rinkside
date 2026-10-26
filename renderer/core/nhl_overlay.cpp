@@ -18,6 +18,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "renderer/core/nhl_input_gate.h"
+#include "renderer/core/nhl_present_pacing.h"
 #include "renderer/core/nhl_settings.h"
 #include "src/online/online.h"
 
@@ -126,6 +127,7 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
   const uint64_t swaps = perf_ ? perf_().swaps_live : 0;
   if (swaps != last_present_swaps_ || !perf_) {
     last_present_swaps_ = swaps;
+    nhl::graphics::NotePresentedSwap(swaps);
     const double frame_ms =
         std::chrono::duration<double, std::milli>(now - last_present_).count();
     last_present_ = now;

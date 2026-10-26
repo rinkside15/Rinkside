@@ -3,6 +3,7 @@
 #
 #   powershell -File scripts\present_probe.ps1 -GameRoot <game dir> -Tag cap144 -FpsCap 144
 #   -Env "NHL_VK_FULLSCREEN=1"     extra environment for the launch (k=v,k=v)
+#   -ExtraArgs "--flag=value"      extra game command-line flags (space separated)
 #   -PresentMon <exe>              PresentMon CLI (default %USERPROFILE%\tools\presentmon)
 #
 # Boots the build through scripts\bench_playnow.ps1 (saved-profile quick path),
@@ -16,7 +17,8 @@ param(
     [int]$FpsCap = -1,
     [string]$Env = "",
     [string]$PresentMon = "$env:USERPROFILE\tools\presentmon\PresentMon-2.6.0-x64.exe",
-    [int]$Seconds = 15
+    [int]$Seconds = 15,
+    [string]$ExtraArgs = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -29,6 +31,7 @@ $benchArgs = @("-ExecutionPolicy", "Bypass", "-File", "`"$(Join-Path $repo 'scri
                "-GameRoot", "`"$GameRoot`"", "-Tag", $Tag, "-FpsCap", "$FpsCap", "-Seconds", "120",
                "-Cache", "`"$(Join-Path $repo 'out\bench\cache')`"")
 if ($Env) { $benchArgs += @("-Env", "`"$Env`"") }
+if ($ExtraArgs) { $benchArgs += @("-ExtraArgs", "`"$ExtraArgs`"") }
 $bench = Start-Process -FilePath "powershell" -ArgumentList $benchArgs -PassThru -WindowStyle Hidden
 Write-Host "[probe] $Tag launching (cap $FpsCap$(if ($Env) { ", $Env" }))"
 

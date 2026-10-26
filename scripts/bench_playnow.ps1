@@ -12,6 +12,8 @@
 #   -Env <k=v,...>    extra environment variables for A/B runs
 #   -Cache <dir>      shader/pipeline cache dir to reuse across runs (default: a
 #                     fresh one per run, so every pipeline compiles in play)
+#   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
+#                     ("--vulkan_allow_present_mode_immediate=false")
 #   -Profile <dir>    user-data dir to copy in as the profile (default:
 #                     out\bench\profile-template if present). A profile that has
 #                     played Play Now once boots straight into that matchup on
@@ -29,7 +31,8 @@ param(
     [string]$Tag = "",
     [string]$Env = "",
     [string]$Cache = "",
-    [string]$Profile = ""
+    [string]$Profile = "",
+    [string]$ExtraArgs = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -104,7 +107,7 @@ $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -Argument
     "--user_data_root", "`"$(Join-Path $run 'user')`"",
     "--cache_root", "`"$cacheDir`"",
     "--log_file", "`"$log`""
-)
+) + @($ExtraArgs -split " " | Where-Object { $_ })
 Write-Host "[bench] running $Tag (pid $($p.Id))"
 # Boot time varies and the title ignores START until it is ready, so press it
 # every 6 s until the game is past the title: the title draws ~60 per frame,
