@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -108,6 +109,12 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
 
+  // On-screen FPS counter. OnDraw runs once per frame actually presented to the
+  // window, so counting its calls measures what reaches the screen - unlike the
+  // [nhl-vk-fps] tap, which counts guest swaps before presentation.
+  void UpdatePresentStats();
+  void DrawFpsCounter(ImGuiIO& io);
+
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
   // Recompute filtered_ from the current search text + group selection.
@@ -142,6 +149,14 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawDevTools();
 
   bool visible_ = false;
+  bool show_fps_ = true;
+  // Presented-frame stats for the FPS counter (1 s windows).
+  std::chrono::steady_clock::time_point present_window_start_{};
+  std::chrono::steady_clock::time_point last_present_{};
+  uint32_t present_window_frames_ = 0;
+  double present_window_max_ms_ = 0.0;
+  double presented_fps_ = 0.0;     // last completed window
+  double presented_max_ms_ = 0.0;  // slowest frame of the last completed window
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger

@@ -106,6 +106,57 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   rex::ui::RegisterBind("bind_nhl_fullscreen", "F11", "Toggle fullscreen", [this] {
     if (set_fullscreen_) set_fullscreen_(!(is_fullscreen_ && is_fullscreen_()));
   });
+  show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
+  rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
+    show_fps_ = !show_fps_;
+    nhl::SaveShowFps(show_fps_);
+  });
+}
+
+void NhlEnhancementsDialog::UpdatePresentStats() {
+  const auto now = std::chrono::steady_clock::now();
+  if (present_window_frames_ == 0 && present_window_start_ == std::chrono::steady_clock::time_point{}) {
+    present_window_start_ = now;
+    last_present_ = now;
+  }
+  const double frame_ms = std::chrono::duration<double, std::milli>(now - last_present_).count();
+  last_present_ = now;
+  present_window_max_ms_ = std::max(present_window_max_ms_, frame_ms);
+  ++present_window_frames_;
+  const double elapsed = std::chrono::duration<double>(now - present_window_start_).count();
+  if (elapsed >= 1.0) {
+    presented_fps_ = double(present_window_frames_) / elapsed;
+    presented_max_ms_ = present_window_max_ms_;
+    REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f}", presented_fps_, presented_max_ms_);
+    present_window_start_ = now;
+    present_window_frames_ = 0;
+    present_window_max_ms_ = 0.0;
+  }
+}
+
+void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
+  if (presented_fps_ <= 0.0) return;
+  const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, 10.0f), ImGuiCond_Always,
+                          ImVec2(1.0f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.55f);
+  const ImGuiWindowFlags flags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
+  if (ImGui::Begin("##nhl_fps", nullptr, flags)) {
+    // Green at or above 144, amber from 60, red below.
+    const ImVec4 color = presented_fps_ >= 143.0  ? ImVec4(0.45f, 0.95f, 0.45f, 1.0f)
+                         : presented_fps_ >= 59.0 ? ImVec4(1.0f, 0.82f, 0.35f, 1.0f)
+                                                  : ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
+    ImGui::TextColored(color, "%.0f FPS", presented_fps_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("slowest %.1f ms", presented_max_ms_);
+    if (p.valid && p.frames_total > 0) {
+      ImGui::TextDisabled("game %.0f fps, %.0f draws", p.fps, p.draws_per_frame);
+    }
+  }
+  ImGui::End();
 }
 
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
@@ -189,9 +240,12 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
 }
 
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
-  // Runs every presented frame (the dialog is always registered). Poll the pad
-  // and toggle on the Guide/PS button's rising edge — this works while hidden, so
-  // the button both opens AND closes the overlay.
+  // Runs every presented frame (the dialog is always registered), so this is
+  // also where frames reaching the screen are counted.
+  UpdatePresentStats();
+  if (show_fps_) DrawFpsCounter(io);
+  // Poll the pad and toggle on the Guide/PS button's rising edge — this works
+  // while hidden, so the button both opens AND closes the overlay.
   PadState pad;
   if (poll_pad_) {
     pad = poll_pad_();
@@ -248,9 +302,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
 
     // --- Performance HUD (live, from the Vulkan IssueSwap tap) ---
     if (ImGui::CollapsingHeader("Performance", ImGuiTreeNodeFlags_DefaultOpen)) {
+      if (ImGui::Checkbox("Show FPS counter (F2)", &show_fps_)) {
+        nhl::SaveShowFps(show_fps_);
+      }
+      ImGui::Text("On screen: %.1f FPS, slowest frame %.1f ms", presented_fps_,
+                  presented_max_ms_);
       const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
       if (p.valid && p.frames_total > 0) {
-        ImGui::Text("%.1f FPS   %.2f ms / frame", p.fps, p.frame_ms);
+        ImGui::Text("Game: %.1f FPS   %.2f ms / frame", p.fps, p.frame_ms);
         ImGui::Text("%.0f draws / frame", p.draws_per_frame);
         ImGui::TextDisabled("frames rendered: %llu",
                             static_cast<unsigned long long>(p.frames_total));
