@@ -52,9 +52,17 @@ internal class GameManager : GameManagerBase.Server
             while (users.Count >= 2)
             {
                 var queuedPlayerA = users[0];
-                var queuedPlayerB = users[1];
+                // An EASHL club game is two different clubs (OSDK_clubIdInverse is the club).
+                var club = Rule(queuedPlayerA, "OSDK_clubIdInverse");
+                var queuedPlayerB = users.Skip(1).FirstOrDefault(u => club == "" || Rule(u, "OSDK_clubIdInverse") != club);
+                if (queuedPlayerB == null)
+                {
+                    users.RemoveAt(0);
+                    continue;
+                }
 
-                users.RemoveRange(0, 2);
+                users.Remove(queuedPlayerA);
+                users.Remove(queuedPlayerB);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerA.ServerPlayer.UserIdentification.mAccountId);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerB.ServerPlayer.UserIdentification.mAccountId);
 
@@ -87,6 +95,8 @@ internal class GameManager : GameManagerBase.Server
         var data = game.ReplicatedGameData;
         if (!data.mGameSettings.HasFlag(GameSettings.OpenToMatchmaking)) return false;
         if (data.mGameState != GameState.INITIALIZING && data.mGameState != GameState.PRE_GAME) return false;
+        // A club game is its two clubs' lobbies, never open to a third.
+        if (Rule(queued, "OSDK_gameMode") == "5") return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
         if (data.mGameAttribs == null ||
             MatchRules.Any(r => (data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))

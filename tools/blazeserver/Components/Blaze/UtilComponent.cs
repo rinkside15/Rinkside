@@ -179,7 +179,10 @@ internal class UtilComponent : UtilComponentBase.Server
     {
         ["OSDK_CLUBS_PING_SITE_BASED_REGIONS_ENABLED"] = "0",
         ["OSDK_CLUBS_PING_SITE_REGIONS_MAP"] = Regions,
-        ["OSDK_CLUBS_REGIONS_ID_TAG_MAP"] = Regions
+        ["OSDK_CLUBS_REGIONS_ID_TAG_MAP"] = Regions,
+        // A club plays with whoever is in its dressing room, even one player (EA wanted 2).
+        ["OSDK_CLUBS_MIN_USERS_FOR_GAME"] = "1",
+        ["OSDK_CLUBS_MIN_USERS_LEAGUE_0"] = "1"
     };
 
     public override Task<FetchConfigResponse> FetchClientConfigAsync(FetchClientConfigRequest request, BlazeRpcContext context)
