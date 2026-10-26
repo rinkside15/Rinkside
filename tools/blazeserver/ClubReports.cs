@@ -2,13 +2,13 @@ using Tdf;
 
 namespace Zamboni3;
 
-// An EASHL club game's report (gameType5): the game report's CGRT holds an OSDKClubReport, one
+// An EASHL club game's report (gameType5): the report's TAMR holds an OSDKClubReport, one
 // OSDKClubClubReport per club with its score and result. Ids and tags from the game's own TDF
 // tables (Blaze::GameReporting::OSDKClubGameReportBase).
 [TdfStruct(0x15011807)]
 public struct OsdkClubReport
 {
-    [TdfMember("CDRN")] public SortedDictionary<ulong, OsdkClubClubReport> mClubReports;
+    [TdfMember("CBID")] public SortedDictionary<ulong, OsdkClubClubReport> mClubReports;
 }
 
 [TdfStruct(0xDD2426DD)]

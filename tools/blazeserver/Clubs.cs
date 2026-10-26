@@ -269,7 +269,7 @@ public static class Clubs
     {
         if (!Enabled) return;
         // A club game says each club's result itself; the player lines carry no score.
-        if (report.mClubReport is OsdkClubReport { mClubReports.Count: 2 } clubGame)
+        if (report.mTAMR is OsdkClubReport { mClubReports.Count: 2 } clubGame)
         {
             if (!Recorded.TryAdd(gameId, true)) return;
             var clubs = clubGame.mClubReports.Select(c => (Id: (uint)(c.Value.mClubId != 0 ? c.Value.mClubId : (long)c.Key), Line: c.Value)).ToList();
