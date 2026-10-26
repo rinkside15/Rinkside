@@ -9,7 +9,8 @@ With --after-mark, only lines after the first "[dev-pad] mark <text>" are used
 (src/dev_pad.cpp), so a scripted run can start measuring once play begins.
 
 Prints average fps, the 1% and 5% low seconds, the median, how many seconds had
-a frame over 1000/144 ms (a frame that would miss a 144 Hz refresh), and the
+a frame over 1000/144 ms (a frame that would miss a 144 Hz refresh), per-frame
+percentiles and jank (when the log has p50_ms/p99_ms/jank fields), and the
 hitch count/worst hitch.
 """
 import argparse
@@ -18,6 +19,7 @@ import statistics
 
 FPS_RE = re.compile(
     r"\[nhl-vk-fps\] fps=([\d.]+) frame_ms=([\d.]+) max_ms=([\d.]+) draws/frame=(\d+)")
+PCT_RE = re.compile(r"frames_total=\d+ p50_ms=([\d.]+) p99_ms=([\d.]+) jank=(\d+)")
 HITCH_RE = re.compile(r"\[nhl-vk-hitch\] frame_ms=([\d.]+) draws=(\d+)")
 
 
@@ -28,7 +30,7 @@ def main():
     ap.add_argument("--after-mark", default=None)
     args = ap.parse_args()
 
-    seconds, hitches = [], []
+    seconds, hitches, pcts = [], [], []
     active = args.after_mark is None
     with open(args.log, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -41,6 +43,9 @@ def main():
                 fps, mean_ms, max_ms, draws = float(m[1]), float(m[2]), float(m[3]), int(m[4])
                 if draws >= args.min_draws:
                     seconds.append((fps, mean_ms, max_ms, draws))
+                    p = PCT_RE.search(line)
+                    if p:
+                        pcts.append((float(p[1]), float(p[2]), int(p[3]), fps))
                 continue
             h = HITCH_RE.search(line)
             if h and int(h[2]) >= args.min_draws:
@@ -58,6 +63,14 @@ def main():
           f"5% low {fps[int(n * 0.05)]:.1f}  1% low {fps[int(n * 0.01)]:.1f}  min {fps[0]:.1f}")
     print(f"seconds with a frame > {budget:.2f} ms (misses 144 Hz): {over} of {n} "
           f"({100.0 * over / n:.0f}%)  worst frame {max(s[2] for s in seconds):.1f} ms")
+    if pcts:
+        frames = sum(x[3] for x in pcts)
+        jank = sum(x[2] for x in pcts)
+        print(f"frame time: median {statistics.median(x[0] for x in pcts):.2f} ms  "
+              f"p99 (median of seconds) {statistics.median(x[1] for x in pcts):.2f} ms  "
+              f"worst-second p99 {max(x[1] for x in pcts):.2f} ms")
+        print(f"jank frames (> 1.5x median): {jank} of ~{frames:.0f} "
+              f"({100.0 * jank / max(frames, 1):.2f}%)")
     if hitches:
         print(f"hitches: {len(hitches)}  worst {max(hitches):.1f} ms")
     else:

@@ -1,5 +1,6 @@
 #include "renderer/core/nhl_vk_backend.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -265,6 +266,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   const double swap_ms = std::chrono::duration<double, std::milli>(now - last_swap_).count();
   last_swap_ = now;
   window_max_ms_ = std::max(window_max_ms_, swap_ms);
+  window_frame_ms_.push_back(float(swap_ms));
   if (swap_ms >= 50.0) {
     REXLOG_INFO("[nhl-vk-hitch] frame_ms={:.1f} draws={} frames_total={}", swap_ms,
                 last_frame_draws_, frames_total_);
@@ -275,11 +277,27 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
     const double fps = window_frames_ / elapsed;
     const double frame_ms = 1000.0 * elapsed / double(window_frames_);
     const double avg_draws = double(window_draws_) / double(window_frames_);
+    // Frame-time spread for pacing work: median, 99th percentile, and "jank"
+    // frames (over 1.5x the median - a visible stutter even at a high average).
+    double p50 = 0.0, p99 = 0.0;
+    uint32_t jank = 0;
+    if (!window_frame_ms_.empty()) {
+      std::vector<float>& t = window_frame_ms_;
+      const size_t mid = t.size() / 2;
+      std::nth_element(t.begin(), t.begin() + mid, t.end());
+      p50 = t[mid];
+      const size_t hi = std::min(t.size() - 1, size_t(double(t.size()) * 0.99));
+      std::nth_element(t.begin(), t.begin() + hi, t.end());
+      p99 = t[hi];
+      for (float ms : t) jank += ms > 1.5 * p50 ? 1u : 0u;
+    }
     REXLOG_INFO(
         "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} "
-        "(last_frame_draws={}) frames_total={}",
-        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_);
+        "(last_frame_draws={}) frames_total={} p50_ms={:.2f} p99_ms={:.2f} jank={}",
+        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_, p50, p99,
+        jank);
     window_max_ms_ = 0.0;
+    window_frame_ms_.clear();
     // Publish for the enhancements overlay's perf HUD.
     PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
     if (std::getenv("NHL_VK_DRAWLOG")) {
