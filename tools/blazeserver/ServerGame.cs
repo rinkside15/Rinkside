@@ -218,6 +218,19 @@ public class ServerGame
         }
     };
 
+    public static GameSetupReason GroupReason(QueuedPlayer leader) => new()
+    {
+        IndirectMatchmakingSetupContext = new IndirectMatchmakingSetupContext
+        {
+            mFitScore = 10,
+            mMatchmakingResult = MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME,
+            mMaxPossibleFitScore = 10,
+            mSessionId = leader.MatchmakingSessionId,
+            mUserGroupId = leader.StartMatchmakingRequest.mGroupId,
+            mUserSessionId = 0
+        }
+    };
+
     public async Task AddGameParticipant(ServerPlayer serverPlayer, GameSetupReason setupReason)
     {
         // Complete the bounded lookup before reserving a slot. The label is

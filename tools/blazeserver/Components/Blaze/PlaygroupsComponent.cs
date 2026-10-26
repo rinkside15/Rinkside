@@ -142,6 +142,13 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     }
 
     // A player who signs off leaves every playgroup they were in.
+    // Everyone in a playgroup (a club's dressing room), for a game its leader finds.
+    public static List<ServerPlayer> PlayersOf(ulong groupId)
+    {
+        lock (Lock)
+            return Groups.TryGetValue((uint)groupId, out var g) ? g.Players.ToList() : new List<ServerPlayer>();
+    }
+
     public static void PlayerLeft(ServerPlayer player)
     {
         lock (Lock)

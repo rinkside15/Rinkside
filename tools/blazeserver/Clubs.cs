@@ -260,6 +260,35 @@ public static class Clubs
             ("t", (long)Util.TimeNow()), ("r", result), ("o", (long)oppoId), ("on", oppoName), ("c", (long)clubId));
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, bool> Recorded = new();
+
+    // A club game's report (each player sends one; the first decides): the two sides
+    // are the teams, each the club most of its players belong to. A game between two
+    // different clubs goes on both records; Drop-In and pickup sides record nothing.
+    public static void NoteGameReport(ulong gameId, ZamboniCommonComponents.Structs.TdfTagged.Report report)
+    {
+        if (!Enabled || report.mPlayerReports == null || report.mPlayerReports.Count < 2) return;
+        var sides = report.mPlayerReports.GroupBy(p => p.Value.mTEAM).Select(team =>
+        {
+            var club = MembersOf(team.Select(p => (long)p.Key)).GroupBy(m => m.ClubId)
+                .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            var line = team.First().Value;
+            return (Club: club, Line: line, Score: team.Max(p => p.Value.mSCOR));
+        }).ToList();
+        if (sides.Count != 2 || sides[0].Club == 0 || sides[1].Club == 0 || sides[0].Club == sides[1].Club) return;
+        if (!Recorded.TryAdd(gameId, true)) return;
+        if (Recorded.Count > 1000) Recorded.Clear();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var (club, line, score) = sides[i];
+            var oppo = sides[1 - i];
+            var result = line.mWINS > 0 ? "W" : line.mOTL > 0 ? "OTL" : line.mLOSS > 0 ? "L" :
+                score > oppo.Score ? "W" : "L";
+            RecordGame(club, result, oppo.Club, Get(oppo.Club)?.mName ?? "");
+        }
+    }
+
     public static (int Wins, int Losses, int Otl) Record(uint clubId) =>
         Query("SELECT wins, losses, otl FROM clubs WHERE club_id = @c", r => (r.GetInt32(0), r.GetInt32(1), r.GetInt32(2)),
             ("c", (long)clubId)).FirstOrDefault();

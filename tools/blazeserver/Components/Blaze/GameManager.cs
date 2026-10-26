@@ -75,7 +75,7 @@ internal class GameManager : GameManagerBase.Server
             if (game == null) continue;
 
             var id = game.ReplicatedGameData.mGameId;
-            reserved[id] = reserved.GetValueOrDefault(id) + 1;
+            reserved[id] = reserved.GetValueOrDefault(id) + queued.Size;
             ServerManager.RemoveQueuedPlayerByUserId(queued.ServerPlayer.UserIdentification.mAccountId);
             Logger.Info($"match: {queued.ServerPlayer.UserIdentification.mName} joins open game {id}");
             _ = JoinOpenGame(game, queued);
@@ -92,7 +92,7 @@ internal class GameManager : GameManagerBase.Server
             MatchRules.Any(r => (data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
         var capacity = data.mSlotCapacities.Sum(c => (int)c);
-        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) < capacity;
+        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= capacity;
     }
 
     private static async Task JoinOpenGame(ServerGame game, QueuedPlayer queued)
@@ -101,6 +101,7 @@ internal class GameManager : GameManagerBase.Server
         {
             await game.AddGameParticipant(queued.ServerPlayer,
                 ServerGame.MatchmakingReason(queued.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+            await AddCompanions(game, queued);
             UpdateGameLobbies();
         }
         catch (Exception e)
@@ -144,6 +145,23 @@ internal class GameManager : GameManagerBase.Server
         await serverGame.AddGameParticipant(host.ServerPlayer, ServerGame.MatchmakingReason(host.MatchmakingSessionId, MatchmakingResult.SUCCESS_CREATED_GAME));
         await Task.Delay(1000);
         await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+        await AddCompanions(serverGame, host);
+        await AddCompanions(serverGame, notHost);
+    }
+
+    // The rest of a group whose leader found the game (an EASHL club lobby) follow
+    // the leader in, told so as the group's members (indirect matchmaking).
+    private static async Task AddCompanions(ServerGame game, QueuedPlayer leader)
+    {
+        foreach (var member in leader.Companions)
+        {
+            if (!ServerManager.IsConnected(member) ||
+                game.ServerPlayers.ContainsKey(member.UserIdentification.mAccountId)) continue;
+            ServerManager.GetServerGame(member)?.RemoveGameParticipant(member, PlayerRemovedReason.PLAYER_LEFT);
+            Logger.Info($"match: {member.UserIdentification.mName} follows {leader.ServerPlayer.UserIdentification.mName}");
+            await Task.Delay(500);
+            await game.AddGameParticipant(member, ServerGame.GroupReason(leader));
+        }
     }
 
     public override Task<StartMatchmakingResponse> StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context)
@@ -159,6 +177,10 @@ internal class GameManager : GameManagerBase.Server
                     $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
         var queuedPlayer = new QueuedPlayer(serverPlayer, request);
+        if (queuedPlayer.Companions.Count > 0 || Rule(request, "ClubRules") is not ("" or "abstain"))
+            Logger.Info($"{serverPlayer.UserIdentification.mName}: group {request.mGroupId.Id} brings {queuedPlayer.Companions.Count}, " +
+                        $"attribs {string.Join(",", (request.mGameAttribs ?? new()).Select(a => a.Key + "=" + a.Value))}, " +
+                        $"rules {string.Join(",", request.mCriteriaData.mGenericRulePrefsList.Select(r => r.mRuleName + "=" + string.Join("/", r.mDesiredValues ?? new())))}");
 
         return Task.FromResult(new StartMatchmakingResponse
         {

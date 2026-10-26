@@ -14,7 +14,11 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
 
         // Noted before the report goes in: the EASHL stats count only these games.
         if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } game && ResultForwarder.IsEashl(game))
+        {
             Clubs.NoteEashlGame(request.mGameReport.mGameReportingId);
+            if (request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report clubGame)
+                Clubs.NoteGameReport(request.mGameReport.mGameReportingId, clubGame);
+        }
 
         if (Program.Database.isEnabled)
         {
