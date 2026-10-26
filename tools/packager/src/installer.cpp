@@ -1,9 +1,14 @@
 #include "installer.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "cli.h"
@@ -63,10 +68,23 @@ bool IsInsideOf(const fs::path& inner, const fs::path& outer) {
   return true;
 }
 
+// The launcher (tools/launcher/main.cpp) shows "[stage] <n>/<count> <text>" lines
+// as the install's current step; ProgressRenderer lines are that step's progress.
+constexpr int kStageCount = 3;
+void Stage(int n, const char* text) {
+  fprintf(stdout, "[stage] %d/%d %s\n", n, kStageCount, text);
+  fflush(stdout);
+}
+
 // Launch a child process and block until it exits; returns its exit code, or -1
 // if it could not be launched. Each argv element is wrapped in quotes (our paths
 // never contain quotes), which is sufficient for spaced install/game paths.
-int RunProcessWait(const std::vector<std::wstring>& argv) {
+// on_line, if set, gets each line the child writes to stdout (instead of it going
+// to our console), and on_tick runs about twice a second while the child runs;
+// both on this thread.
+int RunProcessWait(const std::vector<std::wstring>& argv,
+                   const std::function<void(const std::string&)>& on_line = nullptr,
+                   const std::function<void()>& on_tick = nullptr) {
 #ifdef _WIN32
   std::wstring cmd;
   for (size_t i = 0; i < argv.size(); ++i) {
@@ -79,12 +97,68 @@ int RunProcessWait(const std::vector<std::wstring>& argv) {
   buf.push_back(L'\0');
   STARTUPINFOW si{};
   si.cb = sizeof(si);
+  HANDLE out_read = nullptr, out_write = nullptr;
+  if (on_line) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    if (!CreatePipe(&out_read, &out_write, &sa, 1 << 16)) return -1;
+    SetHandleInformation(out_read, HANDLE_FLAG_INHERIT, 0);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_write;
+    si.hStdError = out_write;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  }
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                      nullptr, &si, &pi)) {
+  const BOOL started = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, on_line ? TRUE : FALSE,
+                                      0, nullptr, nullptr, &si, &pi);
+  if (out_write) CloseHandle(out_write);  // the child holds its own copy
+  if (!started) {
+    if (out_read) CloseHandle(out_read);
     return -1;
   }
-  WaitForSingleObject(pi.hProcess, INFINITE);
+  // A reader thread so the pipe never fills while we wait.
+  std::mutex lines_mutex;
+  std::vector<std::string> lines;
+  std::thread reader;
+  if (out_read) {
+    reader = std::thread([&] {
+      std::string line;
+      char bytes[4096];
+      DWORD n = 0;
+      while (ReadFile(out_read, bytes, sizeof(bytes), &n, nullptr) && n) {
+        for (DWORD i = 0; i < n; ++i) {
+          if (bytes[i] == '\n' || bytes[i] == '\r') {
+            if (!line.empty()) {
+              std::lock_guard lock(lines_mutex);
+              lines.push_back(std::move(line));
+            }
+            line.clear();
+          } else {
+            line += bytes[i];
+          }
+        }
+      }
+      if (!line.empty()) {
+        std::lock_guard lock(lines_mutex);
+        lines.push_back(std::move(line));
+      }
+    });
+  }
+  auto drain = [&] {
+    std::vector<std::string> ready;
+    {
+      std::lock_guard lock(lines_mutex);
+      ready.swap(lines);
+    }
+    for (const std::string& line : ready) on_line(line);
+  };
+  const bool poll = on_line || on_tick;
+  while (WaitForSingleObject(pi.hProcess, poll ? 500 : INFINITE) == WAIT_TIMEOUT) {
+    if (on_line) drain();
+    if (on_tick) on_tick();
+  }
+  if (reader.joinable()) reader.join();
+  if (on_line) drain();
+  if (out_read) CloseHandle(out_read);
   DWORD code = 1;
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hProcess);
@@ -195,6 +269,7 @@ int RunInstall(const InstallOptions& opts) {
   std::ofstream(marker, std::ios::binary | std::ios::trunc).flush();
 
   // --- Extract game files ---
+  Stage(1, "Copying the game from your disc");
   fprintf(stdout, "Extracting %zu game files (%.2f GB) to %s ...\n",
           files.size(), total_bytes / (1024.0 * 1024.0 * 1024.0),
           game_dir.string().c_str());
@@ -209,6 +284,7 @@ int RunInstall(const InstallOptions& opts) {
   if (!extracted) return Fail(err);
 
   // --- Lay down the prebuilt port binaries ---
+  Stage(2, "Installing RinkSide");
   fprintf(stdout, "Installing the port binaries ...\n");
   for (const auto& de : fs::directory_iterator(opts.payload_dir, ec)) {
     if (!de.is_regular_file() || IsPayloadMetadata(de.path())) continue;
@@ -243,16 +319,57 @@ int RunInstall(const InstallOptions& opts) {
     if (fs::is_regular_file(big_cli, ec) && fs::is_regular_file(quickbms, ec) &&
         fs::is_regular_file(bms, ec)) {
       const fs::path compiled = game_dir / "_compiled";
+      Stage(3, "Unpacking the game's archives (a few minutes)");
       fprintf(stdout,
               "Unpacking .big archives into their file structure "
               "(this enables loose-file modding) ...\n");
-      const int rc = RunProcessWait({
-          big_cli.wstring(),
-          L"--quickbms", quickbms.wstring(),
-          L"--script", bms.wstring(),
-          L"--source", game_dir.wstring(),
-          L"--target", compiled.wstring(),
-      });
+      // Progress: the extractor names each archive as it starts ("[extract-big]
+      // [k/n] extracting <name>.big"); archives are weighted by size, and the one
+      // in progress by how much the unpacked tree has grown since it started.
+      std::map<std::string, uint64_t> big_sizes;
+      uint64_t big_bytes = 0;
+      for (auto it = fs::recursive_directory_iterator(game_dir, ec);
+           !ec && it != fs::recursive_directory_iterator(); ++it) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".big") {
+          big_sizes[it->path().filename().string()] = it->file_size(ec);
+          big_bytes += it->file_size(ec);
+        }
+      }
+      ProgressRenderer unpack_progress;
+      uint64_t done_bytes = 0, current_size = 0, tree_at_start = 0;
+      std::string current;
+      const int rc = RunProcessWait(
+          {
+              big_cli.wstring(),
+              L"--quickbms", quickbms.wstring(),
+              L"--script", bms.wstring(),
+              L"--source", game_dir.wstring(),
+              L"--target", compiled.wstring(),
+          },
+          [&](const std::string& line) {
+            fprintf(stdout, "%s\n", line.c_str());
+            const auto at = line.find(" extracting ");
+            if (at == std::string::npos) return;
+            done_bytes += current_size;
+            current = line.substr(at + 12);
+            const auto size = big_sizes.find(current);
+            current_size = size != big_sizes.end() ? size->second : 0;
+            tree_at_start = DirSize(compiled);
+          },
+          [&] {
+            if (!big_bytes) return;
+            const uint64_t tree = DirSize(compiled);
+            const uint64_t grown = tree - std::min(tree, tree_at_start);
+            // Archives unpack to several times their size (they're compressed):
+            // expect the ratio the finished ones had (2x before any finished).
+            const double ratio = done_bytes ? std::max(1.0, double(tree_at_start) / double(done_bytes))
+                                            : 2.0;
+            const uint64_t partial = std::min(uint64_t(double(grown) / ratio), current_size * 97 / 100);
+            unpack_progress.Update(std::min(done_bytes + partial, big_bytes), big_bytes,
+                                   current.empty() ? "archives" : current);
+          });
+      if (big_bytes) unpack_progress.Update(big_bytes, big_bytes, "archives");
+      unpack_progress.Finish();
       if (rc != 0) {
         fprintf(stdout,
                 "  (note: .big unpacking returned %d; the game still runs from the "
