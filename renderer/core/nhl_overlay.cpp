@@ -96,6 +96,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
                                              std::function<void()> on_exit,
                                              std::function<void(bool)> set_fullscreen,
                                              std::function<bool()> is_fullscreen,
+                                             std::function<void(int, int)> set_window_size,
                                              ITunableStore* tunables,
                                              std::function<void()> dev_scan_stick_list)
     : rex::ui::ImGuiDialog(drawer),
@@ -104,6 +105,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
       on_exit_(std::move(on_exit)),
       set_fullscreen_(std::move(set_fullscreen)),
       is_fullscreen_(std::move(is_fullscreen)),
+      set_window_size_(std::move(set_window_size)),
       tunables_(tunables),
       dev_scan_stick_list_(std::move(dev_scan_stick_list)) {
   // Keyboard fallback toggle. Backed by a "Keybinds" cvar so it is rebindable
@@ -158,47 +160,6 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   analog(ImGuiKey_GamepadLStickDown, -pad.ly);
 }
 
-// A friend's game invite (src/online): A accepts, B declines. The game gets no
-// controller input while it shows, nor until the answering button is let go
-// (it would otherwise act on that press too). True while it holds the screen.
-bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
-  static bool answered = false;  // waiting for the buttons to be let go
-  static uint16_t prev = 0xFFFF; // so a button held when the invite arrives doesn't answer it
-  std::string from;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
-  if (!pending && !answered) {
-    prev = 0xFFFF;
-    return false;
-  }
-  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
-  const uint16_t pressed = pad.buttons & ~prev;
-  prev = pad.buttons;
-  if (answered) {
-    if (!(pad.buttons & (kPadA | kPadB))) answered = false;
-    return true;
-  }
-  if (pressed & (kPadA | kPadB)) {
-    nhl::online::AnswerInvite((pressed & kPadA) != 0);
-    answered = true;
-    return true;
-  }
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
-                          ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowBgAlpha(0.92f);
-  ImGui::Begin("##nhl_invite", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                   ImGuiWindowFlags_NoNav);
-  ImGui::SetWindowFontScale(1.6f);
-  ImGui::Text("%s invited you to play", from.c_str());
-  ImGui::SetWindowFontScale(1.3f);
-  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A) Accept");
-  ImGui::SameLine(0, 40);
-  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B) Decline");
-  ImGui::End();
-  return true;
-}
-
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered). Poll the pad
   // and toggle on the Guide/PS button's rising edge — this works while hidden, so
@@ -215,6 +176,12 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     }
     prev_guide_ = guide;
   }
+  // ImGui discards queued gamepad events unless the backend reports a pad.
+  if (pad.connected) {
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+  } else {
+    io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+  }
   // Block the guest's controller input while the overlay is open (the game keeps
   // running but ignores the pad — see src/input_block.cpp). Set every frame so it
   // clears as soon as the overlay closes.
@@ -230,12 +197,10 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Opening the menu refreshes the account tabs (once, on the opening frame).
   const bool opened = visible_ && !was_visible_;
   was_visible_ = visible_;
-  if (!visible_ && DrawInvitePrompt(io, pad)) {
-    return;
-  }
   if (!visible_) {
     return;
   }
+  const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
 
   // Enable + feed gamepad navigation while the menu is open so it is fully
   // controller-drivable (no mouse needed); the guest gets no pad input meanwhile.
@@ -278,7 +243,11 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         ImGui::EndChild();
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem("Friends")) {
+      const char* friends_label = game_invite_waiting ? "Friends (Invite)" : "Friends";
+      const ImGuiTabItemFlags friends_flags = opened && game_invite_waiting
+                                                   ? ImGuiTabItemFlags_SetSelected
+                                                   : ImGuiTabItemFlags_None;
+      if (ImGui::BeginTabItem(friends_label, nullptr, friends_flags)) {
         ImGui::BeginChild("##friends", ImVec2(0, -footer));
         DrawFriendsTab();
         ImGui::EndChild();
@@ -290,7 +259,9 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         ImGui::EndChild();
         ImGui::EndTabItem();
       }
-      if (std::getenv("NHL_DEV_OVERLAYS") && ImGui::BeginTabItem("Developer")) {
+      const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
+      if (dev_overlays && std::strcmp(dev_overlays, "1") == 0 &&
+          ImGui::BeginTabItem("Developer")) {
         ImGui::BeginChild("##developer", ImVec2(0, -footer));
         DrawDeveloperTab(friend_game);
         ImGui::EndChild();
@@ -374,7 +345,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   if (set_fullscreen_) {
     const bool fs = is_fullscreen_ ? is_fullscreen_() : false;
     int mode = fs ? 1 : 0;
-    const char* kModes[] = {"Windowed", "Fullscreen (borderless)"};
+    const char* kModes[] = {"Windowed", "Fullscreen"};
     Row("Display");
     if (ImGui::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
       set_fullscreen_(mode == 1);  // live; persists internally
@@ -382,29 +353,39 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
   {
     struct Size { int w, h; const char* name; };
-    static const Size kSizes[] = {{1280, 720, "1280 x 720"},   {1600, 900, "1600 x 900"},
-                                  {1920, 1080, "1920 x 1080"}, {2560, 1440, "2560 x 1440"},
-                                  {3840, 2160, "3840 x 2160"}};
+    static const Size kSizes[] = {{1280, 720, "720p (1280 x 720)"},
+                                  {1920, 1080, "1080p (1920 x 1080)"},
+                                  {2560, 1440, "1440p (2560 x 1440)"}};
     const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
-    char preview[32];
-    std::snprintf(preview, sizeof(preview), "%d x %d", cur_w, cur_h);
-    Row("Window size");
+    const char* preview = "Custom";
+    for (const Size& sz : kSizes) {
+      if (sz.w == cur_w && sz.h == cur_h) {
+        preview = sz.name;
+        break;
+      }
+    }
+    Row("Render resolution");
     if (ImGui::BeginCombo("##size", preview)) {
       for (const Size& sz : kSizes) {
-        if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) nhl::SaveWindowSize(sz.w, sz.h);
+        if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
+          nhl::SaveWindowSize(sz.w, sz.h);
+          if (set_window_size_) set_window_size_(sz.w, sz.h);
+        }
       }
       ImGui::EndCombo();
     }
-    RestartTag();
+    if (is_fullscreen_ && is_fullscreen_()) {
+      ImGui::TextDisabled("Fullscreen uses your display's resolution.");
+    }
   }
 
-  rinkside::Section("PICTURE", g_menu_semibold);
+  rinkside::Section("SUPERSAMPLING", g_menu_semibold);
   {
     // Supersampling, capped at 2x (nhl_settings.h).
     int render = REXCVAR_GET(draw_resolution_scale_x) >= 2 ? 1 : 0;
-    static const char* const kRenders[] = {"720p (console, fastest)",
-                                           "1440p (sharper, needs a stronger GPU)"};
-    Row("Render resolution");
+    static const char* const kRenders[] = {"Off (native rendering)",
+                                           "2x (sharper, needs a stronger GPU)"};
+    Row("Internal render scale");
     if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
       REXCVAR_SET(draw_resolution_scale_x, render + 1);
       REXCVAR_SET(draw_resolution_scale_y, render + 1);
@@ -461,10 +442,19 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     }
   }
   ImGui::Spacing();
-  ImGui::TextDisabled("Settings marked restart apply the next time the game starts.");
+  ImGui::TextDisabled("Display mode and render resolution apply immediately. Settings marked restart apply next launch.");
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
+  std::string inviter;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter)) {
+    rinkside::Section("GAME INVITE", g_menu_semibold);
+    ImGui::TextWrapped("%s invited you to play.", inviter.c_str());
+    if (ImGui::Button("Accept")) nhl::online::AnswerInvite(true);
+    ImGui::SameLine();
+    if (ImGui::Button("Decline")) nhl::online::AnswerInvite(false);
+    ImGui::Spacing();
+  }
   if (!nhl::account::Available()) {
     rinkside::Section("FRIENDS", g_menu_semibold);
     ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "
@@ -541,7 +531,7 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
   }
   ImGui::Spacing();
   ImGui::TextWrapped("To play a friend: Online Versus, Play a Friend, then invite them from the "
-                     "team screen. Invites you get pop up in game.");
+                     "team screen. For incoming game invites, press F1, open Friends, and click Accept.");
 }
 
 void NhlEnhancementsDialog::DrawProfileTab() {
