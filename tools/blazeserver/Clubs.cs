@@ -267,7 +267,25 @@ public static class Clubs
     // different clubs goes on both records; Drop-In and pickup sides record nothing.
     public static void NoteGameReport(ulong gameId, ZamboniCommonComponents.Structs.TdfTagged.Report report)
     {
-        if (!Enabled || report.mPlayerReports == null || report.mPlayerReports.Count < 2) return;
+        if (!Enabled) return;
+        // A club game says each club's result itself; the player lines carry no score.
+        if (report.mClubReport is OsdkClubReport { mClubReports.Count: 2 } clubGame)
+        {
+            if (!Recorded.TryAdd(gameId, true)) return;
+            var clubs = clubGame.mClubReports.Select(c => (Id: (uint)(c.Value.mClubId != 0 ? c.Value.mClubId : (long)c.Key), Line: c.Value)).ToList();
+            Logger.Info($"club game {gameId}: " + string.Join(" vs ", clubs.Select(c =>
+                $"club {c.Id} {c.Line.mScore} (W{c.Line.mWins} L{c.Line.mLosses} OTL{c.Line.mOvertimeLosses})")));
+            for (var i = 0; i < 2; i++)
+            {
+                var (club, line) = clubs[i];
+                var oppo = clubs[1 - i];
+                var result = line.mWins > 0 ? "W" : line.mOvertimeLosses > 0 ? "OTL" : line.mLosses > 0 ? "L" :
+                    line.mScore > oppo.Line.mScore ? "W" : "L";
+                RecordGame(club, result, oppo.Id, Get(oppo.Id)?.mName ?? "");
+            }
+            return;
+        }
+        if (report.mPlayerReports == null || report.mPlayerReports.Count < 2) return;
         var sides = report.mPlayerReports.GroupBy(p => p.Value.mTEAM).Select(team =>
         {
             var club = MembersOf(team.Select(p => (long)p.Key)).GroupBy(m => m.ClubId)
@@ -276,6 +294,8 @@ public static class Clubs
             return (Club: club, Line: line, Score: team.Max(p => p.Value.mSCOR));
         }).ToList();
         if (sides.Count != 2 || sides[0].Club == 0 || sides[1].Club == 0 || sides[0].Club == sides[1].Club) return;
+        // Without the club report there is no score to go by: record only a stated result.
+        if (sides.All(x => x.Line.mWINS == 0 && x.Line.mLOSS == 0 && x.Line.mOTL == 0 && x.Score == 0)) return;
         if (!Recorded.TryAdd(gameId, true)) return;
         if (Recorded.Count > 1000) Recorded.Clear();
 
