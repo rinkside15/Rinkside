@@ -36,8 +36,14 @@ class GameSettings {
     return it == kv_.end() ? fallback : it->second == "1" || it->second == "true";
   }
 
+  std::string Str(const std::string& key, const std::string& fallback) const {
+    const auto it = kv_.find(key);
+    return it == kv_.end() ? fallback : it->second;
+  }
+
   void Set(const std::string& key, int v) { kv_[key] = std::to_string(v); }
   void Set(const std::string& key, bool v) { kv_[key] = v ? "1" : "0"; }
+  void Set(const std::string& key, const std::string& v) { kv_[key] = v; }
 
   // Rewrites the whole file, keeping keys the launcher doesn't know.
   bool Save() const {

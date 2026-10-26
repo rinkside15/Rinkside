@@ -101,13 +101,24 @@ inline void SaveSupersampling(int v) {
 // Soften shadows: restore bilinear filtering on the guest's depth/shadow maps
 // (SDK `shadow_filter_linear` cvar). Hot-reloadable (read per-draw in the texture
 // cache), but persisted so the overlay choice survives a relaunch and is applied
-// at launch in OnPreSetup. Default off => shadow sampling unchanged.
+// at launch in OnPreSetup. Default on (src/nhllegacy_app.h).
 inline bool LoadShadowFilterLinear(bool fallback) {
   return LoadBool("shadow_filter_linear", fallback);
 }
 inline void SaveShadowFilterLinear(bool v) {
   SaveSetting("shadow_filter_linear", v ? "1" : "0");
 }
+
+// Anisotropic texture filtering (SDK `anisotropic_override`: 0 off, 1..5 =
+// 1x..16x). Hot-reloadable; persisted and applied at launch in OnPreSetup.
+// Default 16x: the broadcast camera sees the ice and boards at grazing angles.
+inline int LoadAnisotropic(int fallback) { return LoadInt("anisotropic", fallback, 0, 5); }
+inline void SaveAnisotropic(int v) { SaveSetting("anisotropic", std::to_string(v)); }
+
+// FXAA on the swap (SDK `swap_post_effect`): cheap edge smoothing for the 720p
+// render; softens HUD text a little, so off unless chosen. Restart-required.
+inline bool LoadFxaa(bool fallback) { return LoadBool("fxaa", fallback); }
+inline void SaveFxaa(bool v) { SaveSetting("fxaa", v ? "1" : "0"); }
 
 // Shadow softness: extra depth-domain blur passes on guest depth/shadow maps
 // (SDK `shadow_softness` cvar), 0..4. 0 = off. Hot-reloadable; persisted.

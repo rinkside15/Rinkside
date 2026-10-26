@@ -639,11 +639,50 @@ void GraphicsSection() {
   // draws at 2560x1440 and scales down (sharper, ~4x the GPU work). Capped at 2x
   // (renderer/core/nhl_settings.h).
   int render = s.Int("supersampling", 1) >= 2 ? 1 : 0;
-  static const char* const kRenders[] = {"1080p (720p upscaled with FSR, fastest)",
+  static const char* const kRenders[] = {"720p (console, fastest)",
                                          "1440p (sharper, needs a stronger GPU)"};
   label("Render resolution");
   if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
     s.Set("supersampling", render + 1);
+    changed = true;
+  }
+
+  // Upscaling (ffx_effect, src/nhllegacy_app.h): how the render is scaled to the
+  // window. Off unless chosen; other effects picked in the overlay show as is.
+  static const char* const kEffects[] = {"bilinear", "fsr", "cas"};
+  static const char* const kEffectNames[] = {"Off (plain scaling)", "AMD FSR 1 (sharper upscale)",
+                                             "AMD CAS (sharpen only)"};
+  const std::string effect = s.Str("ffx_effect", "bilinear");
+  int effect_idx = -1;
+  for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i)
+    if (effect == kEffects[i]) effect_idx = i;
+  label("Upscaling");
+  if (ImGui::BeginCombo("##upscale", effect_idx >= 0 ? kEffectNames[effect_idx] : effect.c_str())) {
+    for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
+      if (ImGui::Selectable(kEffectNames[i], i == effect_idx)) {
+        s.Set("ffx_effect", std::string(kEffects[i]));
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+
+  // Texture filtering (anisotropic, renderer/core/nhl_settings.h): 16x unless chosen.
+  static const char* const kAniso[] = {"Off", "1x", "2x", "4x", "8x", "16x (sharpest)"};
+  int aniso = s.Int("anisotropic", 5);
+  if (aniso < 0 || aniso > 5) aniso = 5;
+  label("Texture filtering");
+  if (ImGui::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
+    s.Set("anisotropic", aniso);
+    changed = true;
+  }
+
+  // Anti-aliasing: FXAA on the swap (renderer/core/nhl_settings.h). Off unless chosen.
+  static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
+  int aa = s.Bool("fxaa", false) ? 1 : 0;
+  label("Anti-aliasing");
+  if (ImGui::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) {
+    s.Set("fxaa", aa == 1);
     changed = true;
   }
 

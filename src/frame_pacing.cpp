@@ -29,6 +29,13 @@
 #include <cstdlib>
 #include <string>
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#define NHL_CPU_PAUSE() _mm_pause()
+#else
+#define NHL_CPU_PAUSE() ((void)0)
+#endif
+
 #include "generated/default/nhllegacy_init.h"
 #include "src/netplay.h"
 
@@ -94,4 +101,17 @@ REX_HOOK_RAW(sub_827F0D88) {
     ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);
   }
   __imp__sub_827F0D88(ctx, base);
+}
+
+// D3D's GPU wait poll (sub_827E2BC8: returns r3=1 while the GPU hasn't caught
+// up). On the console it delays ~512 cycles (4 x 8 db16cyc) before reading the
+// GPU's read pointer; db16cyc compiles to nothing, so the render thread polled
+// in a tight loop, ~45% of a core in GPU-bound gameplay, contending with its
+// hyper-thread sibling and the GPU for a laptop's power budget. Pause between
+// polls instead (~the console's delay; a pause is ~40-140 cycles).
+REX_HOOK_RAW(sub_827E2BC8) {
+  __imp__sub_827E2BC8(ctx, base);
+  if (ctx.r3.u32 != 0) {
+    for (int i = 0; i < 8; ++i) NHL_CPU_PAUSE();
+  }
 }

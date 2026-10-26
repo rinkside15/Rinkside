@@ -45,9 +45,13 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      used to end the block and silently drop the rest of the function)
 #    - the netplay clock hook (Clock::set_guest_tick_source, src/netplay.cpp)
 #    - the guest vblank rate cvar (frame-rate cap, src/frame_pacing.cpp)
+#    - Vulkan perf: no unread "some"-mode resolve copies, optional async
+#      occlusion queries, Vulkan-on-D3D12 devices ranked last, and the
+#      NHL_VK_GPU_PROFILE per-draw GPU timings
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
-             (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"))
+             (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
+             (Join-Path $repo "sdk\rexglue-vulkan-perf.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
