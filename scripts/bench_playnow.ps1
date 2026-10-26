@@ -41,15 +41,15 @@ $log = Join-Path $run "bench.log"
 # Menu path for a fresh profile. Waits are generous: loading times vary.
 $commands = @(
     "wait 45000", "shot 01_title", "START",
-    "wait 4000", "A",           # gamer type
-    "wait 4000", "A",           # gameplay style
-    "wait 5000", "A",           # controller settings
-    "wait 6000", "A",           # favorite team
-    "wait 8000", "A",           # tutorial: No
-    "wait 6000", "shot 02_main_menu", "A",   # Play
-    "wait 3000", "A",           # Play Now
-    "wait 6000", "shot 03_teams", "A",       # teams (pad in the middle = CPU vs CPU)
-    "wait 8000", "A",           # jerseys
+    "wait 8000", "A",           # gamer type
+    "wait 8000", "A",           # gameplay style
+    "wait 8000", "A",           # controller settings
+    "wait 8000", "A",           # favorite team
+    "wait 10000", "A",          # tutorial: No
+    "wait 8000", "shot 02_main_menu", "A",   # Play
+    "wait 5000", "A",           # Play Now
+    "wait 8000", "shot 03_teams", "A",       # teams (pad in the middle = CPU vs CPU)
+    "wait 10000", "A",          # jerseys
     "wait 20000", "A",          # Advance to Gameplay
     "wait 30000", "START",      # starting lineups
     "wait 15000", "A", "wait 2000", "A",     # skip the intro
@@ -73,7 +73,7 @@ $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -Argument
     "--log_file", "`"$log`""
 )
 Write-Host "[bench] running $Tag (pid $($p.Id)); about $([int](3 + $Seconds / 60)) minutes"
-$deadline = (Get-Date).AddSeconds(200 + $Seconds + 120)
+$deadline = (Get-Date).AddSeconds(240 + $Seconds + 120)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
     if ((Test-Path $log) -and (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet)) { break }

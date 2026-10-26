@@ -1,0 +1,149 @@
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <algorithm>
+ #include <cctype>
++#include <chrono>
+ #include <cstdint>
+ #include <functional>
+ #include <memory>
+@@ -30,6 +31,18 @@
+ #include <rex/ui/graphics_provider.h>
+ #include <rex/ui/window.h>
+ #include <rex/ui/windowed_app_context.h>
++#include <rex/platform.h>
++#include <rex/thread.h>
++
++#if REX_PLATFORM_WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
+ 
+ REXCVAR_DEFINE_STRING(trace_gpu_prefix, "", "GPU", "GPU trace file prefix");
+ 
+@@ -43,16 +56,58 @@
+                     "Store shaders persistently and load them when loading games to avoid "
+                     "runtime spikes and freezes when playing the game not for the first time.");
+ 
+-REXCVAR_DEFINE_INT32(guest_vblank_rate, 0, "GPU",
+-                     "Guest vblank rate in Hz, independent of the host vsync cvar (0 = the "
+-                     "guest video mode's refresh rate). Titles that cap through the D3D "
+-                     "presentation interval flip only on guest vblanks, so this bounds their "
+-                     "frame rate.")
+-    .range(0, 1000)
+-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+-
++REXCVAR_DEFINE_INT32(guest_vblank_rate, 0, "GPU",
++                     "Guest vblank rate in Hz, independent of the host vsync cvar (0 = the "
++                     "guest video mode's refresh rate). Titles that cap through the D3D "
++                     "presentation interval flip only on guest vblanks, so this bounds their "
++                     "frame rate.")
++    .range(0, 1000)
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ namespace {
+ 
++// Sleeps for a sub-millisecond duration on the guest vblank thread. On Windows
++// a high-resolution waitable timer (Windows 10 1803+) wakes within tens of
++// microseconds of the deadline regardless of the system timer resolution;
++// elsewhere, or if it can't be created, this falls back to 1 ms sleeps.
++class PreciseSleeper {
++ public:
++  PreciseSleeper() {
++#if REX_PLATFORM_WIN32
++    timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                    TIMER_ALL_ACCESS);
++#endif
++  }
++  ~PreciseSleeper() {
++#if REX_PLATFORM_WIN32
++    if (timer_) CloseHandle(timer_);
++#endif
++  }
++  PreciseSleeper(const PreciseSleeper&) = delete;
++  PreciseSleeper& operator=(const PreciseSleeper&) = delete;
++
++  bool high_resolution() const { return timer_ != nullptr; }
++
++  void SleepFor(std::chrono::nanoseconds duration) {
++#if REX_PLATFORM_WIN32
++    if (timer_) {
++      if (duration.count() <= 0) return;
++      LARGE_INTEGER due;
++      due.QuadPart = -std::max<int64_t>(1, duration.count() / 100);  // relative, 100 ns units
++      if (SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0)) {
++        WaitForSingleObject(timer_, INFINITE);
++        return;
++      }
++    }
++#endif
++    (void)duration;
++    rex::thread::Sleep(std::chrono::milliseconds(1));
++  }
++
++ private:
++  void* timer_ = nullptr;
++};
++
+ rex::graphics::CommandProcessor::SwapPostEffect ParseSwapPostEffect(
+     const std::string& effect_name) {
+   std::string lowered = effect_name;
+@@ -165,28 +220,39 @@
+         system::X_VIDEO_MODE video_mode;
+         kernel::xboxkrnl::VdQueryVideoMode(&video_mode);
+         double refresh_rate_hz = std::max(1.0, double(float(video_mode.refresh_rate)));
+-        if (int32_t hz = REXCVAR_GET(guest_vblank_rate); hz > 0) {
+-          refresh_rate_hz = double(hz);
+-          REXLOG_INFO("Guest vblank rate overridden to {} Hz", hz);
+-        }
+-        bool vblank_rate_overridden = refresh_rate_hz != double(float(video_mode.refresh_rate));
++        if (int32_t hz = REXCVAR_GET(guest_vblank_rate); hz > 0) {
++          refresh_rate_hz = double(hz);
++          REXLOG_INFO("Guest vblank rate overridden to {} Hz", hz);
++        }
++        bool vblank_rate_overridden = refresh_rate_hz != double(float(video_mode.refresh_rate));
+         uint64_t guest_tick_frequency = chrono::Clock::guest_tick_frequency();
+         uint64_t vsync_interval_ticks =
+             std::max(uint64_t(1), uint64_t(double(guest_tick_frequency) / refresh_rate_hz));
+         uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);
+-        // Real (host-derived) guest time: vblanks must keep firing even while a
+-        // deterministic tick source (lockstep netplay) holds guest time still.
+-        uint64_t last_frame_time = chrono::Clock::QueryRealGuestTickCount();
++        // Real (host-derived) guest time: vblanks must keep firing even while a
++        // deterministic tick source (lockstep netplay) holds guest time still.
++        uint64_t last_frame_time = chrono::Clock::QueryRealGuestTickCount();
++        // Sleep until the next vblank deadline instead of polling every 1 ms.
++        // A plain Sleep(1) wakes 1-2 ms late (more at the default system timer
++        // resolution), so at high guest vblank rates (frame-rate caps, up to
++        // 1000 Hz uncapped) vblanks arrived late and then in catch-up bursts,
++        // releasing frames unevenly.
++        PreciseSleeper sleeper;
++        REXLOG_INFO("GPU VSync: {} vblank timer",
++                    sleeper.high_resolution() ? "high-resolution" : "1 ms polling");
+         while (vsync_worker_running_) {
+-          uint64_t current_time = chrono::Clock::QueryRealGuestTickCount();
++          uint64_t current_time = chrono::Clock::QueryRealGuestTickCount();
+           uint64_t interval_ticks =
+-              (REXCVAR_GET(vsync) || vblank_rate_overridden) ? vsync_interval_ticks
+-                                                             : no_vsync_interval_ticks;
++              (REXCVAR_GET(vsync) || vblank_rate_overridden) ? vsync_interval_ticks
++                                                             : no_vsync_interval_ticks;
+           while (current_time - last_frame_time >= interval_ticks) {
+             MarkVblank();
+             last_frame_time += interval_ticks;
+           }
+-          rex::thread::Sleep(std::chrono::milliseconds(1));
++          const uint64_t next = last_frame_time + interval_ticks;
++          const uint64_t remaining_ticks = next > current_time ? next - current_time : 0;
++          sleeper.SleepFor(std::chrono::nanoseconds(
++              int64_t(double(remaining_ticks) * 1e9 / double(guest_tick_frequency))));
+         }
+         return 0;
+       }));
