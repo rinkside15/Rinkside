@@ -100,6 +100,55 @@
        // Wait.
        if (wait >= 0x100) {
          PrepareForWait();
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -10,7 +10,9 @@
+  */
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include <iterator>
+ #include <tuple>
+@@ -43,6 +45,22 @@
+ 
+ namespace rex::graphics {
+ 
++// NHL_VK_RT_TRACE=<seconds>: log EDRAM ownership claims, starting that long after
++// the first claim (to skip boot and menus), 900 lines at most.
++static bool NhlRtOwnershipTraceLine() {
++  static const double delay = [] {
++    const char* value = std::getenv("NHL_VK_RT_TRACE");
++    return value ? std::atof(value) : -1.0;
++  }();
++  static const auto start = std::chrono::steady_clock::now();
++  static uint32_t lines = 0;
++  if (delay < 0.0 ||
++      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < delay) {
++    return false;
++  }
++  return lines++ < 900;
++}
++
+ void RenderTargetCache::GetPSIColorFormatInfo(xenos::ColorRenderTargetFormat format,
+                                               uint32_t write_mask, float& clamp_rgb_low,
+                                               float& clamp_alpha_low, float& clamp_rgb_high,
+@@ -1286,6 +1304,13 @@
+   if (length_tiles == 0) {
+     return;
+   }
++  if (NhlRtOwnershipTraceLine()) {
++    REXGPU_INFO("[nhl-rt] claim base={} pitch32={} msaa={} depth={} format={} start+{} len {}{}",
++                uint32_t(dest.base_tiles), uint32_t(dest.pitch_tiles_at_32bpp),
++                1u << uint32_t(dest.msaa_samples), uint32_t(dest.is_depth),
++                uint32_t(dest.resource_format), start_tiles_base_relative, length_tiles,
++                resolve_clear_cutout ? " (resolve clear)" : "");
++  }
+   uint32_t dest_pitch_tiles = dest.GetPitchTiles();
+   bool dest_is_64bpp = dest.Is64bpp();
+   bool host_depth_encoding_different = dest.is_depth && GetPath() == Path::kHostRenderTargets &&
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -11,11 +11,13 @@
