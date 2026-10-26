@@ -22,6 +22,17 @@
 #include "renderer/core/nhl_settings.h"
 #include "src/online/online.h"
 
+namespace {
+// Unfocused windows can be throttled by Windows and the GPU driver, so frame
+// rate reports say whether the game had focus. (<windows.h> already comes in
+// through the SDK headers above.)
+bool GameHasFocus() {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  return pid == GetCurrentProcessId();
+}
+}  // namespace
+
 // SDK GPU cvars driven by the cheap-win knobs. draw_resolution_scale_* are
 // defined in the SDK texture cache and read at backend init (VulkanTextureCache::
 // Create) — changing them live does NOT reallocate the internal buffers, so the
@@ -139,8 +150,8 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
     presented_fps_ = double(present_window_frames_) / elapsed;
     repaint_fps_ = double(present_window_paints_) / elapsed;
     presented_max_ms_ = present_window_max_ms_;
-    REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f} paints={:.1f}", presented_fps_,
-                presented_max_ms_, repaint_fps_);
+    REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f} paints={:.1f} focus={}", presented_fps_,
+                presented_max_ms_, repaint_fps_, GameHasFocus() ? 1 : 0);
     present_window_start_ = now;
     present_window_frames_ = 0;
     present_window_paints_ = 0;

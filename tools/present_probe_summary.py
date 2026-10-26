@@ -22,7 +22,8 @@ def main():
     text = text[start:] if start >= 0 else text
 
     shown = [(float(m[1]), float(m[2]))
-             for m in re.finditer(r"\[nhl-present\] fps=([\d.]+) max_ms=([\d.]+)", text)][-20:]
+             for m in re.finditer(r"\[nhl-present\] fps=([\d.]+) max_ms=([\d.]+)", text)][-40:]
+    focus = [int(m[1]) for m in re.finditer(r"\[nhl-present\] .*? focus=(\d)", text)][-40:]
     shown_txt = (f"in-game counter {statistics.mean(s[0] for s in shown):.1f} fps "
                  f"(slowest frame median {statistics.median(s[1] for s in shown):.1f} ms)"
                  if shown else "in-game counter n/a")
@@ -44,7 +45,8 @@ def main():
     except FileNotFoundError:
         pass
 
-    print(f"{tag}: {shown_txt} | {pm_txt} | {game_txt} | GPU {gpu:.0f}%")
+    focus_txt = f"focused {100.0 * sum(focus) / len(focus):.0f}% of seconds" if focus else "focus n/a"
+    print(f"{tag}: {shown_txt} | {focus_txt} | {pm_txt} | {game_txt} | GPU {gpu:.0f}%")
 
 
 if __name__ == "__main__":
