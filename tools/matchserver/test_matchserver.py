@@ -159,6 +159,8 @@ class MatchServerTest(unittest.TestCase):
         everyone = self.call("GET", "/api/players")[1]["players"]
         self.assertEqual([(p["username"], p["rating"], p["wins"]) for p in everyone],
                          [("HostA", 1016, 1), ("GuestC", 1000, 0), ("GuestB", 984, 0)])
+        self.assertEqual([(p["rank"], p["placement"]["played"]) for p in everyone],
+                         [("Prospect", 1), ("Unranked", 0), ("Prospect", 1)])
 
         # Unranked: counts wins/goals but not rating.
         mid2 = self.play_match("versus", ha, gc)
@@ -224,12 +226,17 @@ class MatchServerTest(unittest.TestCase):
         a = self.call("GET", "/api/players/NewA")[1]
         self.assertEqual(a["placement"], {"played": 5, "required": 5})
         self.assertEqual(a["rank"], matchserver.rank_for_rating(a["rating"]))
+        community = {p["username"]: p for p in self.call("GET", "/api/players")[1]["players"]}
+        self.assertEqual(community["NewA"]["rank"], matchserver.rank_for_rating(a["rating"]))
         board = self.call("GET", "/api/leaderboard?mode=ranked_versus")[1]["players"]
         self.assertEqual([p["username"] for p in board], ["NewA", "NewB"])
         # Unranked versus games never count toward placement.
         self.register("NewC")
         self.server_result("v0", "NewC", "NewA", 1, 0, mode="versus")
         self.assertEqual(self.call("GET", "/api/players/NewC")[1]["placement"]["played"], 0)
+        community = {p["username"]: p for p in self.call("GET", "/api/players")[1]["players"]}
+        self.assertEqual((community["NewC"]["rank"], community["NewC"]["placement"]),
+                         ("Unranked", {"played": 0, "required": 5}))
 
     def test_history_head_to_head_and_last_ranked(self):
         self.register("Alpha")
