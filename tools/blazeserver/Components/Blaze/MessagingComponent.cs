@@ -13,7 +13,8 @@ namespace Zamboni3.Components.Blaze;
 // Blaze messaging, for the game's in-game text chat. The game sends a line as
 // sendMessage with a ClientMessage of type 'gcht' (text in attribute 0xFF02,
 // target = its game); the server passes it to the other players of the
-// sender's game as NotifyMessage. Nothing is stored and the text is never
+// sender's game as NotifyMessage. Messages to a playgroup (EASHL's club lobby)
+// go to its members. Nothing is stored and the text is never
 // logged (Program.StartLogger also drops messaging packets from the log).
 //
 // Written against BlazeServerComponent directly: the SDK's
@@ -24,6 +25,7 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     public const uint ChatType = 0x67636874;  // 'gcht'
     public const uint TextAttribute = 0xFF02;
+    private const uint EchoFlag = 2;
     private const int MaxText = 200;
     private static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(400);
 
@@ -40,24 +42,39 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         var id = Interlocked.Increment(ref _nextId);
         var response = new SendMessageResponse { mMessageId = id, mMessageIds = new List<uint> { id } };
         var sender = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
-        if (sender == null || request.mType != ChatType || request.mAttrMap == null ||
-            !request.mAttrMap.TryGetValue(TextAttribute, out var text) || string.IsNullOrWhiteSpace(text))
-            return Task.FromResult(response);
-
-        // A little flood protection: one line per 400 ms, 200 characters.
-        var now = DateTime.UtcNow;
+        // What a message is and where it goes, never its text.
+        Logger.Debug($"message: type {request.mType:X8} flags {request.mFlags:X} to {request.mTargetType.Component:X}/{request.mTargetType.Type} " +
+                     $"[{string.Join(",", request.mTargetIds ?? new())}]");
+        if (sender == null || request.mAttrMap == null) return Task.FromResult(response);
         var account = sender.UserIdentification.mAccountId;
-        if (LastSent.TryGetValue(account, out var last) && now - last < MinInterval)
-            return Task.FromResult(response);
-        LastSent[account] = now;
 
-        var game = ServerManager.GetServerGame(sender);
-        if (game == null) return Task.FromResult(response);
+        // Who gets it: a playgroup's members (EASHL's club lobby: its chat and the 'pctl'
+        // lineup messages the room's arbitrator answers), else the sender's game.
+        List<ServerPlayer> to;
+        if (request.mTargetType.Component == PlaygroupsComponentBase.Id)
+            to = (request.mTargetIds ?? new()).SelectMany(g => PlaygroupsComponent.PlayersOf(g)).ToList();
+        else if (ServerManager.GetServerGame(sender) is { } game)
+            to = game.ServerPlayers.Values.ToList();
+        else
+            return Task.FromResult(response);
+        // The sender asks for its own copy (lobby messages are only acted on as they come back).
+        if ((request.mFlags & EchoFlag) == 0) to.RemoveAll(p => p.UserIdentification.mAccountId == account);
+
         var payload = request;
-        payload.mAttrMap = new SortedDictionary<uint, string>(request.mAttrMap)
+        if (request.mType == ChatType)
         {
-            [TextAttribute] = text.Length > MaxText ? text[..MaxText] : text
-        };
+            if (!request.mAttrMap.TryGetValue(TextAttribute, out var text) || string.IsNullOrWhiteSpace(text))
+                return Task.FromResult(response);
+            // A little flood protection on chat: one line per 400 ms, 200 characters.
+            var now = DateTime.UtcNow;
+            if (LastSent.TryGetValue(account, out var last) && now - last < MinInterval)
+                return Task.FromResult(response);
+            LastSent[account] = now;
+            payload.mAttrMap = new SortedDictionary<uint, string>(request.mAttrMap)
+            {
+                [TextAttribute] = text.Length > MaxText ? text[..MaxText] : text
+            };
+        }
         var message = new ChatServerMessage
         {
             mMessageId = id,
@@ -66,14 +83,8 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
             mSourceName = sender.UserIdentification.mName,
             mTimestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
-        var delivered = 0;
-        foreach (var player in game.ServerPlayers.Values)
-        {
-            if (player.UserIdentification.mAccountId == account) continue;
+        foreach (var player in to.DistinctBy(p => p.UserIdentification.mAccountId))
             _ = player.BlazeServerConnection.NotifyAsync(MessagingComponentBase.Id, (ushort)Notification.NotifyMessage, message, false);
-            ++delivered;
-        }
-        Logger.Info($"chat: {sender.UserIdentification.mName} -> {delivered} player(s)");
         return Task.FromResult(response);
     }
 

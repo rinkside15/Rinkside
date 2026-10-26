@@ -55,6 +55,22 @@ internal class StatsComponent : StatsComponentBase.Server
 
     private static bool IsClubBoard(string? name) => ClubBoards.Contains(name);
 
+    // The club screens' player boards (ClubInviteLB: who asked to join): asked for by the
+    // players' ids, each a row with their EASHL career, zeros for a new player.
+    private static bool IsPlayerBoard(string? name) =>
+        name != null && name.StartsWith("Club") && !IsClubBoard(name);
+
+    private static async Task<Entry> PlayerEntry(long id)
+    {
+        var name = ServerManager.GetServerPlayerByUserId(id)?.UserIdentification.mName
+                   ?? Clubs.MembersOf(new[] { id }).FirstOrDefault()?.Name
+                   ?? Clubs.Messages("m.sender_id = @u", ("u", id)).FirstOrDefault()?.SenderName ?? id.ToString();
+        long[] career = { 0, 0, 0, 0, 0 };
+        try { career = await EashlStats.Career(id); }
+        catch (Exception) { /* no reports yet */ }
+        return new Entry(id, name, career[3].ToString(), career.Select(v => v.ToString()).ToArray());
+    }
+
     // The tree comes as notifications after the (empty) answer: the folder, then its boards.
     public override Task<NullStruct> GetLeaderboardTreeAsyncAsync(GetLeaderboardTreeRequest request, BlazeRpcContext context)
     {
@@ -103,6 +119,20 @@ internal class StatsComponent : StatsComponentBase.Server
                     Column("rank", "#", "~rnk", 50), Column("name", "Club", "~nam", 200, "left"),
                     Column("points", "PTS"), Column("wins", "W"), Column("losses", "L"),
                     Column("otl", "OTL"), Column("games", "GP")
+                }
+            };
+        if (IsPlayerBoard(request.mBoardName))
+            return new LeaderboardGroupResponse
+            {
+                mBoardName = request.mBoardName, mName = "Players", mDesc = "EASHL players", mMetadata = "",
+                mStatName = "points", mAscending = false, mLeaderboardSize = 0,
+                mEntityType = new BlazeObjectType(0x7802, 1),
+                mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
+                mStatKeyColumns = new List<StatDescSummary>
+                {
+                    Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 200, "left"),
+                    Column("games", "GP"), Column("goals", "G"), Column("assists", "A"),
+                    Column("points", "PTS"), Column("plusminus", "+/-")
                 }
             };
         var players = await MatchServerClient.Players();
@@ -177,6 +207,12 @@ internal class StatsComponent : StatsComponentBase.Server
 
     public override async Task<LeaderboardStatValues> GetFilteredLeaderboardAsync(FilteredLeaderboardStatsRequest request, BlazeRpcContext context)
     {
+        if (IsPlayerBoard(request.mBoardName))
+        {
+            var rows = new List<LeaderboardStatValuesRow>();
+            foreach (var id in request.mListOfIds ?? new List<long>()) rows.Add(Row(await PlayerEntry(id), rows.Count + 1));
+            return new LeaderboardStatValues { mRows = rows };
+        }
         var entries = await Entries(request.mBoardName);
         var ids = request.mListOfIds?.ToHashSet() ?? new HashSet<long>();
         return new LeaderboardStatValues

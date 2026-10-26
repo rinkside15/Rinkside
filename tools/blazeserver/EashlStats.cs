@@ -28,7 +28,8 @@ public static class EashlStats
 
     private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
 
-    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width);
+    // Unscoped: asked for without a position (the club roster), counted over every skater position.
+    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false);
 
     private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
     private static Stat Games(int index, string name) => new(index, name, Kind.Games);
@@ -78,11 +79,22 @@ public static class EashlStats
         ["StatPerformanceTracker"] = new StatGroup(Positions, Tracker),
         ["StatPerformanceTrackerRankedOTP"] = new StatGroup(Positions, Tracker),
         ["StatClubRulesPlayer"] = new StatGroup(new[] { AllSkaters }, Ratings()),
+        // The club roster's columns: each member's skater career.
+        ["ClubMemberStats"] = new StatGroup(new[] { AllSkaters }, new[]
+        {
+            Games(0, "SkaterGamesPlayed"), Sum(1, "Goals", "sgls"), Sum(2, "Assists", "sass"),
+            Sum(3, "PlusMinus", "splu"), Sum(4, "PenaltyMinutes", "spim"), Sum(5, "Hits", "shit"),
+        }, 6, Unscoped: true),
         ["StatClubRulesPlayerPrev"] = new StatGroup(new[] { AllSkaters }, Ratings()),
         // The hub's "EASHL games played to date": asked for entity 0, with no position.
         // The hub's "EASHL games played to date" and active clubs: asked for entity 0, no position;
         // the game looks the stats up by these names.
         ["GlobalStats"] = new StatGroup(Array.Empty<int>(), new[] { Games(0, "TotalClubGames"), Games(1, "TotalActiveClubs") }, 3),
+    };
+
+    private static readonly Dictionary<string, string[]> Columns = new()
+    {
+        ["ClubMemberStats"] = new[] { "GP", "G", "A", "+/-", "PIM", "HITS" },
     };
 
     public static KeyScopes KeyScopes() => new()
@@ -108,10 +120,19 @@ public static class EashlStats
         {
             mName = name, mDesc = name, mCategoryName = name, mMetadata = name,
             mEntityType = group?.PosOrder.Length == 0 ? new BlazeObjectType() : User,
-            mKeyScopeNameValueMap = new SortedDictionary<string, long> { { "pos", -1 } },
+            mKeyScopeNameValueMap = group is { Unscoped: true } ? new SortedDictionary<string, long>()
+                : new SortedDictionary<string, long> { { "pos", -1 } },
             mStatDescs = Enumerable.Range(0, group?.Width ?? Width).Select(i =>
             {
                 var statName = stats.TryGetValue(i, out var n) ? n : $"UNKNOWN_{i}";
+                // A roster's columns (ClubMemberStats) are laid out from these, as a board's are.
+                if (Columns.TryGetValue(name, out var cols) && i < cols.Length)
+                    return new StatDescSummary
+                    {
+                        mCategory = name, mDefaultValue = "0", mDerived = false, mFormat = "%d",
+                        mKind = "~num", mLongDesc = cols[i], mMetadata = "center|62", mName = statName, mShortDesc = cols[i],
+                        mType = 0
+                    };
                 return new StatDescSummary
                 {
                     mCategory = name, mDefaultValue = "0", mDerived = false, mFormat = "%d",
@@ -159,7 +180,7 @@ public static class EashlStats
         Groups.TryGetValue(request.mGroupName ?? "", out var group);
         var pos = -1;
         int? scoped = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("pos", out var p) ? (int)p : null;
-        if (group is { PosOrder.Length: > 0 }) pos = scoped ?? Position(connection, request.mGroupName!, group);
+        if (group is { PosOrder.Length: > 0, Unscoped: false }) pos = scoped ?? Position(connection, request.mGroupName!, group);
 
         var list = new List<EntityStats>();
         foreach (var id in ids)
@@ -167,7 +188,7 @@ public static class EashlStats
             var values = Unset();
             if (group != null)
             {
-                try { values = group.PosOrder.Length == 0 ? await Global(group) : await Count(id, pos, group); }
+                try { values = group.PosOrder.Length == 0 ? await Global(group) : await Count(id, group.Unscoped ? AllSkaters : pos, group); }
                 catch (Exception e) { Logger.Warn($"EASHL: stats {request.mGroupName} for {id}: {e.Message}"); }
             }
             list.Add(new EntityStats
@@ -199,6 +220,13 @@ public static class EashlStats
         values[0] = Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L);
         values[1] = Clubs.Counts().Clubs;
         return values;
+    }
+
+    // A skater's career line for the club screens' player boards: GP, G, A, PTS, +/-.
+    public static async Task<long[]> Career(long userId)
+    {
+        var v = await Count(userId, AllSkaters, Groups["StatPerformanceTracker"]);
+        return new[] { v[0], v[7], v[8], v[7] + v[8], v[12] };
     }
 
     private static string AtPosition(int pos) => pos switch
