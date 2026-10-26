@@ -78,7 +78,18 @@
          rex::thread::MaybeYield();
          loop_count++;
          write_ptr_index = write_ptr_index_.load();
-@@ -1185,6 +1192,10 @@
+@@ -445,7 +452,9 @@
+ 
+   // Volatile for the WAIT_REG_MEM loop.
+   const_cast<volatile uint32_t&>(regs.values[index]) = value;
+-  if (!regs.GetRegisterInfo(index)) {
++  // The register info lookup is a large switch; only do it when the message can log.
++  auto* gpu_logger = ::rex::GetLoggerRaw(::rex::log::gpu());
++  if (gpu_logger && gpu_logger->should_log(spdlog::level::debug) && !regs.GetRegisterInfo(index)) {
+     REXGPU_DEBUG("GPU: Write to unknown register ({:04X} = {:08X})", index, value);
+   }
+ 
+@@ -1185,6 +1194,10 @@
          break;
      }
      if (!matched) {
@@ -105,7 +116,7 @@
  #include <iterator>
  #include <mutex>
  #include <string>
-@@ -73,10 +75,165 @@
+@@ -73,10 +75,180 @@
                      "device (falls back to render passes otherwise)")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
  
@@ -174,6 +185,11 @@
 +    command_buffer.CmdVkWriteTimestamp(write_timestamp_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
 +                                       pool_, block_ * kPerFrame + uint32_t(keys_[block_].size()));
 +    keys_[block_].push_back(key);
++  }
++
++  // Remembers which shaders a draw key stands for, for the log.
++  void NameDraw(uint64_t key, uint64_t vertex_shader, uint64_t pixel_shader, uint32_t depth_bits) {
++    draw_shaders_.try_emplace(key, DrawName{vertex_shader, pixel_shader, depth_bits});
 +  }
 +
 +  bool enabled() const { return enabled_; }
@@ -246,8 +262,13 @@
 +      const auto& entry = totals_[order[i].second];
 +      uint64_t key = order[i].second;
 +      const char* kind = key == kKeyResolve ? "resolve" : key == kKeySwap ? "swap" : "draw";
-+      REXGPU_INFO("[nhl-gpu-profile]   {:6.3f} ms {:6.1f}x  {} {:016X}", entry.first / frames_,
-+                  double(entry.second) / frames_, kind, key);
++      auto shaders = draw_shaders_.find(key);
++      bool named = shaders != draw_shaders_.end();
++      REXGPU_INFO("[nhl-gpu-profile]   {:6.3f} ms {:6.1f}x  {} vs {:016X} ps {:016X} depth {}",
++                  entry.first / frames_, double(entry.second) / frames_, kind,
++                  named ? shaders->second.vertex_shader : key,
++                  named ? shaders->second.pixel_shader : 0,
++                  named ? shaders->second.depth_bits : 0);
 +    }
 +    totals_.clear();
 +    frames_ = 0;
@@ -263,6 +284,11 @@
 +  std::vector<uint64_t> keys_[kFrames];
 +  std::vector<uint64_t> results_;
 +  std::unordered_map<uint64_t, std::pair<double, uint32_t>> totals_;
++  struct DrawName {
++    uint64_t vertex_shader, pixel_shader;
++    uint32_t depth_bits;  // RB_DEPTHCONTROL stencil, z, z write
++  };
++  std::unordered_map<uint64_t, DrawName> draw_shaders_;
 +  uint32_t frames_ = 0;
 +  double frame_ms_ = 0.0;
 +};
@@ -271,19 +297,40 @@
  // glslang default built-in resource limits.
  constexpr TBuiltInResource kGlslangDefaultTBuiltInResource = {
      /* .maxLights = */ 32,
-@@ -4170,6 +4327,11 @@
+@@ -2141,7 +2313,17 @@
+ }
+ 
+ void VulkanCommandProcessor::WriteRegister(uint32_t index, uint32_t value) {
++  // The guest rewrites many constants with the value they already have; that
++  // can't make the uploaded constant buffers stale.
++  const bool unchanged_constant =
++      ((index >= XE_GPU_REG_SHADER_CONSTANT_000_X && index <= XE_GPU_REG_SHADER_CONSTANT_511_W) ||
++       (index >= XE_GPU_REG_SHADER_CONSTANT_BOOL_000_031 &&
++        index <= XE_GPU_REG_SHADER_CONSTANT_LOOP_31)) &&
++      register_file_->values[index] == value;
+   CommandProcessor::WriteRegister(index, value);
++  if (unchanged_constant) {
++    return;
++  }
+ 
+   if (index >= XE_GPU_REG_SHADER_CONSTANT_000_X && index <= XE_GPU_REG_SHADER_CONSTANT_511_W) {
+     if (frame_open_) {
+@@ -4170,6 +4352,14 @@
      deferred_command_buffer_.CmdVkDrawIndexed(primitive_processing_result.host_draw_vertex_count, 1,
                                                0, 0, 0);
    }
 +  if (gpu_profiler.enabled()) {
-+    gpu_profiler.Mark(deferred_command_buffer_,
-+                      vertex_shader->ucode_data_hash() ^
-+                          (pixel_shader ? std::rotl(pixel_shader->ucode_data_hash(), 1) : 0));
++    uint64_t pixel_hash = pixel_shader ? pixel_shader->ucode_data_hash() : 0;
++    uint32_t depth_bits = normalized_depth_control.value & 0x7;
++    uint64_t key = vertex_shader->ucode_data_hash() ^ std::rotl(pixel_hash, 1) ^
++                   (uint64_t(depth_bits) << 61);
++    gpu_profiler.NameDraw(key, vertex_shader->ucode_data_hash(), pixel_hash, depth_bits);
++    gpu_profiler.Mark(deferred_command_buffer_, key);
 +  }
  
    // Invalidate textures in memexported memory and watch for changes.
    if (!memexport_ranges_.empty()) {
-@@ -4183,8 +4345,8 @@
+@@ -4183,8 +4373,8 @@
      shared_memory_->RangeWrittenByGpu(0, SharedMemory::kBufferSize);
    }
  
@@ -294,7 +341,7 @@
      uint32_t memexport_total_size = 0;
      for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {
        memexport_total_size += memexport_range.size_bytes;
-@@ -4410,11 +4572,19 @@
+@@ -4410,11 +4600,19 @@
    ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(vulkan_readback_resolve));
    if (readback_mode == ReadbackResolveMode::kDisabled) {
      uint32_t written_address, written_length;
@@ -317,7 +364,7 @@
  }
  
  bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
-@@ -4556,6 +4726,20 @@
+@@ -4556,6 +4754,20 @@
    readback.last_used_frame = frame_current_;
    uint32_t write_index = readback.current_index;
    uint32_t readback_size = AlignReadbackBufferSize(written_length);
@@ -338,7 +385,7 @@
    if (!ensure_readback_slot(readback, write_index, readback_size)) {
      return true;
    }
-@@ -4890,10 +5074,86 @@
+@@ -4890,10 +5102,86 @@
    if (occlusion_query_cursor_ >= kMaxOcclusionQueries) {
      occlusion_query_cursor_ = 0;
    }
@@ -425,7 +472,7 @@
  void VulkanCommandProcessor::DisableHostOcclusionQueries() {
    if (active_occlusion_query_.valid && occlusion_query_pool_ != VK_NULL_HANDLE) {
      if (BeginSubmission(true)) {
-@@ -4902,6 +5162,10 @@
+@@ -4902,6 +5190,10 @@
        EndSubmission(false);
      }
    }
@@ -436,7 +483,7 @@
    active_occlusion_query_ = {};
    occlusion_query_cursor_ = 0;
    occlusion_query_resources_available_ = false;
-@@ -4956,6 +5220,27 @@
+@@ -4956,6 +5248,27 @@
  
    DeferredCommandBuffer& command_buffer = deferred_command_buffer();
    command_buffer.CmdVkEndQuery(occlusion_query_pool_, host_index);
@@ -464,7 +511,7 @@
    command_buffer.CmdVkCopyQueryPoolResults(occlusion_query_pool_, host_index, 1,
                                             occlusion_query_readback_buffer_,
                                             sizeof(uint64_t) * host_index, sizeof(uint64_t),
-@@ -5142,6 +5427,8 @@
+@@ -5142,6 +5455,8 @@
  
    texture_cache_->CompletedSubmissionUpdated(submission_completed_);
  
@@ -473,7 +520,7 @@
    // Destroy objects scheduled for destruction.
    while (!destroy_framebuffers_.empty()) {
      const auto& destroy_pair = destroy_framebuffers_.front();
-@@ -5263,6 +5550,7 @@
+@@ -5263,6 +5578,7 @@
    if (is_opening_frame) {
      frame_open_ = true;
      frame_used_async_placeholder_pipeline_ = false;
@@ -495,6 +542,22 @@
        default:
          assert_unhandled_case(header.command);
          break;
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -813,6 +813,13 @@
+   assert_true(command_processor_.submission_open());
+   uint64_t submission_current = command_processor_.GetCurrentSubmission();
+ 
++  // The sampler used last, already used in this submission: nothing to relink.
++  if (sampler_used_last_ && sampler_used_last_->first == parameters &&
++      sampler_used_last_->second.last_usage_submission == submission_current) {
++    has_overflown_out = false;
++    return sampler_used_last_->second.sampler;
++  }
++
+   // Try to find an existing sampler.
+   auto it_existing = samplers_.find(parameters);
+   if (it_existing != samplers_.end()) {
 --- a/src/ui/vulkan/vulkan_provider.cpp
 +++ b/src/ui/vulkan/vulkan_provider.cpp
 @@ -10,6 +10,7 @@
