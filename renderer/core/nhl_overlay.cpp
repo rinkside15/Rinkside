@@ -26,6 +26,7 @@
 // Create) — changing them live does NOT reallocate the internal buffers, so the
 // supersampling slider is restart-required (labelled as such in the UI).
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
+REXCVAR_DECLARE(int32_t, anisotropic_override);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
 REXCVAR_DECLARE(bool, vsync);
 
@@ -277,7 +278,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       }
 
       // Window resolution (windowed mode; fullscreen uses the monitor's). The
-      // 720p render is upscaled to it (FSR by default). Read once at window
+      // 720p render is scaled to it (FSR only if chosen). Read once at window
       // open, so restart-required. 1920x1080 unless chosen otherwise.
       {
         struct Size { int w, h; const char* name; };
@@ -313,7 +314,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "[restart]");
         ImGui::TextDisabled("renders at %dx%d%s", 1280 * scale, 720 * scale,
-                            scale == 1 ? ", upscaled with FSR" : " (sharper, ~4x the GPU work)");
+                            scale == 1 ? ", scaled to the window" : " (sharper, ~4x the GPU work)");
       }
 
       // Monitor index: 0 = current/default display, 1.. = a specific monitor.
@@ -369,6 +370,17 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       }
       ImGui::TextDisabled("smooths hard, pixelated shadow edges (no effect if the "
                           "GPU can't linear-filter depth)");
+
+      // Anisotropic filtering: sharper ice and boards at grazing angles. Live.
+      {
+        static const char* kAniso[] = {"off", "1x", "2x", "4x", "8x", "16x"};
+        int aniso = REXCVAR_GET(anisotropic_override);
+        if (aniso < 0 || aniso > 5) aniso = 5;
+        if (ImGui::SliderInt("Texture filtering", &aniso, 0, 5, kAniso[aniso])) {
+          REXCVAR_SET(anisotropic_override, aniso);
+          nhl::SaveAnisotropic(aniso);
+        }
+      }
 
       // Extra depth-domain blur on shadow maps, beyond bilinear. Applied on upload,
       // so it takes effect within a frame or two. 0 = off.

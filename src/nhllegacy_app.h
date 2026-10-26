@@ -128,6 +128,7 @@ REXCVAR_DECLARE(double, present_grade_tonemap);
 
 // NHL: bilinear filtering for guest depth/shadow maps (SDK texture cache).
 REXCVAR_DECLARE(bool, shadow_filter_linear);
+REXCVAR_DECLARE(int32_t, anisotropic_override);
 // NHL: extra depth-domain blur passes for guest depth/shadow maps (0..4).
 REXCVAR_DECLARE(int32_t, shadow_softness);
 
@@ -375,13 +376,11 @@ class NhllegacyApp : public rex::ReXApp {
       // FidelityFX present-time scaler (FSR/CAS). Only present when the SDK was
       // built with REXGLUE_ENABLE_FIDELITYFX=ON; the cvars are restart-required,
       // so apply the persisted overlay choices here before SetupPresentation.
-      // Default FSR: the 720p render is upscaled to the 1080p (or larger) window
-      // with EASU + RCAS instead of a bilinear stretch, a sharp 1080p picture for
-      // a fraction of the cost of 2x supersampling. With a render as large as the
-      // window or larger (2x), the presenter uses CAS instead.
+      // Default bilinear (no FidelityFX pass): players asked for FSR to be
+      // opt-in. FSR and CAS are chosen in the launcher or the overlay.
 #if defined(REX_HAS_FIDELITYFX_SDK)
       {
-        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"fsr");
+        const std::string effect = nhl::LoadFfxEffect(/*fallback=*/"bilinear");
         if (effect != "bilinear") {
           REXCVAR_SET(present_effect, effect);
           REXCVAR_SET(present_cas_additional_sharpness,
@@ -407,12 +406,15 @@ class NhllegacyApp : public rex::ReXApp {
         REXLOG_INFO("[nhl-vk-grade] color grade enabled from persisted settings");
       }
 
+      // Anisotropic filtering (nhl_settings.h): 16x unless chosen otherwise.
+      REXCVAR_SET(anisotropic_override, nhl::LoadAnisotropic(/*fallback=*/5));
+
       // Soften shadows: restore bilinear filtering on the guest's depth/shadow
       // maps to reduce the hard, pixelated "striped" look up close. Hot-reloadable
       // (read per-draw in the texture cache), so applying the persisted choice here
       // just makes it live from the first frame. NHL_VK_SHADOW_FILTER env overrides.
       {
-        bool soften = nhl::LoadShadowFilterLinear(REXCVAR_GET(shadow_filter_linear));
+        bool soften = nhl::LoadShadowFilterLinear(/*fallback=*/true);
         if (const char* sf = std::getenv("NHL_VK_SHADOW_FILTER"); sf && *sf) {
           soften = (sf[0] == '1' || sf[0] == 't' || sf[0] == 'T');
         }
