@@ -42,6 +42,9 @@ public static class ServerManager
             mExtendedData = new UserSessionExtendedData(),
             mUserId =  serverPlayer.UserIdentification.mAccountId
         },true);
+
+        // EA SPORTS Hockey League: the player's club into the session.
+        Components.Blaze.ClubsComponent.PlayerLoggedIn(serverPlayer);
     }
 
     public static void AddQueuedPlayer(long userId, QueuedPlayer queuedPlayer)
@@ -55,10 +58,14 @@ public static class ServerManager
     {
         var id = player.UserIdentification.mAccountId;
         if (ServerPlayers.TryGetValue(id, out var current) && ReferenceEquals(current, player))
+        {
             ServerPlayers.TryRemove(id, out _);
+            Clubs.OnlineClub.TryRemove(player.UserIdentification.mBlazeId, out _);
+        }
         if (QueuedPlayers.TryGetValue(id, out var queued) && ReferenceEquals(queued.ServerPlayer, player))
             QueuedPlayers.TryRemove(id, out _);
         GetServerGame(player)?.RemoveGameParticipant(player, reason);
+        Components.Blaze.PlaygroupsComponent.PlayerLeft(player);
     }
 
     public static bool IsConnected(ServerPlayer player)

@@ -35,8 +35,9 @@ internal class GameManager : GameManagerBase.Server
         if (ServerManager.GetQueuedPlayers().Count <= 1) return;
 
         // Same mode and, as the client demands (OSDK_matchExact), the same
-        // roster: different rosters in one lockstep game desync.
-        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => Rule(u, "OSDK_gameMode") + "|" + Rule(u, "OSDK_rosterVersion"));
+        // roster: different rosters in one lockstep game desync. Online Team Play
+        // and EASHL's Drop-In are both mode 3; ClubRules tells them apart.
+        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => string.Join("|", MatchRules.Select(r => Rule(u, r))));
 
         foreach (var group in grouped)
         {
@@ -88,8 +89,7 @@ internal class GameManager : GameManagerBase.Server
         if (data.mGameState != GameState.INITIALIZING && data.mGameState != GameState.PRE_GAME) return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
         if (data.mGameAttribs == null ||
-            data.mGameAttribs.GetValueOrDefault("OSDK_gameMode") != Rule(queued, "OSDK_gameMode") ||
-            data.mGameAttribs.GetValueOrDefault("OSDK_rosterVersion") != Rule(queued, "OSDK_rosterVersion"))
+            MatchRules.Any(r => (data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
         var capacity = data.mSlotCapacities.Sum(c => (int)c);
         return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) < capacity;
@@ -123,6 +123,9 @@ internal class GameManager : GameManagerBase.Server
             mGameId = serverGame.ReplicatedGameData.mGameId
         };
     }
+
+    // The rules two searches (or a search and an open game) must agree on.
+    private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules" };
 
     private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
 

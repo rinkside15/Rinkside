@@ -41,6 +41,7 @@ public static class ResultForwarder
         if (request.mGameReport.mReport is not Report report || report.mPlayerReports == null) return;
 
         if (request.mGameReport.mGameTypeName == UltimateTeamReport) return;
+        if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } played && IsEashl(played)) return;
 
         var gameId = request.mGameReport.mGameReportingId;
         var pending = Games.GetOrAdd(gameId, id =>
@@ -82,7 +83,7 @@ public static class ResultForwarder
         var config = Program.ZamboniConfig;
         if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
         if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponent)) return;
-        if (IsUltimateTeam(game)) return;
+        if (IsUltimateTeam(game) || IsEashl(game)) return;
         var ranked = game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
         var payload = new
         {
@@ -91,6 +92,13 @@ public static class ResultForwarder
         };
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/forfeit");
     }
+
+    // An EA SPORTS Hockey League game (a Drop-In or a club game): its matchmaking sets
+    // ClubRules, which Online Team Play leaves "abstain". Not a head-to-head result.
+    public static bool IsEashl(ServerGame game) =>
+        game.ReplicatedGameData.mGameAttribs != null &&
+        game.ReplicatedGameData.mGameAttribs.TryGetValue("ClubRules", out var rules) &&
+        !string.IsNullOrEmpty(rules) && rules != "abstain";
 
     // A Hockey Ultimate Team game (OSDK game mode 6).
     public static bool IsUltimateTeam(ServerGame game) =>

@@ -1,0 +1,384 @@
+using System.Text.Json;
+using Blaze3SDK.Blaze.Clubs;
+using NLog;
+using Npgsql;
+
+namespace Zamboni3;
+
+// EA SPORTS Hockey League's clubs, kept in PostgreSQL: clubs (a club's settings as the game
+// sends them, as JSON), club_members (one club per player) and club_messages (invitations
+// a club sends a player, petitions a player sends a club).
+public static class Clubs
+{
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    // The one clubs domain: NHL clubs, up to 50 players, one club each.
+    public const uint Domain = 1;
+    public const int MaxMembers = 50;
+    public const int MaxGms = 10;
+
+    private static readonly JsonSerializerOptions Json = new() { IncludeFields = true };
+
+    public static bool Enabled => Program.Database.isEnabled;
+
+    public record Member(long UserId, string Name, uint ClubId, MembershipStatus Status, uint Since);
+
+    public record Message(uint Id, MessageType Type, uint ClubId, string ClubName, long SenderId, string SenderName,
+                          long ReceiverId, string ReceiverName, uint Time);
+
+    public static void CreateTables()
+    {
+        if (!Enabled) return;
+        using var conn = Open();
+        Exec(conn, @"
+            CREATE TABLE IF NOT EXISTS clubs (
+                club_id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                domain_id BIGINT NOT NULL DEFAULT 1,
+                settings TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                created BIGINT NOT NULL,
+                wins INT NOT NULL DEFAULT 0,
+                losses INT NOT NULL DEFAULT 0,
+                otl INT NOT NULL DEFAULT 0,
+                last_game_time BIGINT NOT NULL DEFAULT 0,
+                last_result TEXT NOT NULL DEFAULT '',
+                last_oppo BIGINT NOT NULL DEFAULT 0,
+                last_oppo_name TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS clubs_name ON clubs (lower(name));
+            CREATE TABLE IF NOT EXISTS club_members (
+                user_id BIGINT PRIMARY KEY,
+                name TEXT NOT NULL,
+                club_id BIGINT NOT NULL,
+                status INT NOT NULL,
+                since BIGINT NOT NULL,
+                metadata TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE IF NOT EXISTS club_messages (
+                message_id BIGSERIAL PRIMARY KEY,
+                type INT NOT NULL,
+                club_id BIGINT NOT NULL,
+                sender_id BIGINT NOT NULL,
+                sender_name TEXT NOT NULL,
+                receiver_id BIGINT NOT NULL,
+                receiver_name TEXT NOT NULL,
+                time BIGINT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS eashl_games (
+                game_id NUMERIC(20,0) PRIMARY KEY,
+                created BIGINT NOT NULL
+            );");
+    }
+
+    // An EASHL game (a Drop-In or a club game): its OTP reports count in the EASHL stats;
+    // Online Team Play's, in the same reports table, do not.
+    public static void NoteEashlGame(ulong gameId)
+    {
+        if (!Enabled) return;
+        using var conn = Open();
+        Exec(conn, "INSERT INTO eashl_games (game_id, created) VALUES (@g, @c) ON CONFLICT DO NOTHING",
+            ("g", (decimal)gameId), ("c", (long)Util.TimeNow()));
+    }
+
+    private static NpgsqlConnection Open()
+    {
+        var conn = new NpgsqlConnection(Database.ConnectionString);
+        conn.Open();
+        return conn;
+    }
+
+    private static void Exec(NpgsqlConnection conn, string sql, params (string, object)[] args)
+    {
+        using var cmd = Command(conn, sql, args);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static NpgsqlCommand Command(NpgsqlConnection conn, string sql, params (string, object)[] args)
+    {
+        var cmd = new NpgsqlCommand(sql, conn);
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+        return cmd;
+    }
+
+    private static List<T> Query<T>(string sql, Func<NpgsqlDataReader, T> read, params (string, object)[] args)
+    {
+        using var conn = Open();
+        using var cmd = Command(conn, sql, args);
+        using var reader = cmd.ExecuteReader();
+        var list = new List<T>();
+        while (reader.Read()) list.Add(read(reader));
+        return list;
+    }
+
+    // --- clubs ---
+
+    public static string SettingsJson(ClubSettings settings) => JsonSerializer.Serialize(settings, Json);
+
+    public static uint Create(string name, ClubSettings settings, List<string>? tags, long ownerId, string ownerName)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        uint clubId;
+        using (var cmd = Command(conn,
+                   "INSERT INTO clubs (name, domain_id, settings, tags, created) VALUES (@n, @d, @s, @t, @c) RETURNING club_id",
+                   ("n", name), ("d", (long)Domain), ("s", SettingsJson(settings)), ("t", string.Join("\n", tags ?? new List<string>())),
+                   ("c", (long)Util.TimeNow())))
+            clubId = (uint)(long)cmd.ExecuteScalar()!;
+        AddMember(conn, clubId, ownerId, ownerName, MembershipStatus.CLUBS_OWNER);
+        tx.Commit();
+        Logger.Info($"Clubs: {ownerName} made club {clubId} \"{name}\"");
+        return clubId;
+    }
+
+    public static bool NameTaken(string name, uint exceptClub = 0) =>
+        Query("SELECT 1 FROM clubs WHERE lower(name) = lower(@n) AND club_id <> @c", _ => 1,
+            ("n", name), ("c", (long)exceptClub)).Count > 0;
+
+    private const string ClubColumns =
+        "c.club_id, c.name, c.settings, c.tags, c.created, c.last_game_time, c.last_result, c.last_oppo, c.last_oppo_name, " +
+        "(SELECT count(*) FROM club_members m WHERE m.club_id = c.club_id) AS members, " +
+        "(SELECT count(*) FROM club_members m WHERE m.club_id = c.club_id AND m.status > 0) AS gms";
+
+    private static Club ReadClub(NpgsqlDataReader r)
+    {
+        var settings = JsonSerializer.Deserialize<ClubSettings>(r.GetString(2), Json);
+        var clubId = (uint)r.GetInt64(0);
+        var online = (ushort)OnlineMembers(clubId);
+        var members = (uint)r.GetInt64(9);
+        return new Club
+        {
+            mClubDomainId = Domain,
+            mClubId = clubId,
+            mName = r.GetString(1),
+            mClubSettings = settings,
+            mTagList = r.GetString(3).Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList(),
+            mClubInfo = new ClubInfo
+            {
+                mCreationTime = (uint)r.GetInt64(4),
+                mLastGameTime = (uint)r.GetInt64(5),
+                mLastActiveTime = Math.Max((uint)r.GetInt64(5), (uint)r.GetInt64(4)),
+                mLastGameResult = r.GetString(6),
+                mLastOppo = (uint)r.GetInt64(7),
+                mLastOppoName = r.GetString(8),
+                mMemberCount = members,
+                mGmCount = (uint)r.GetInt64(10),
+                mAwardCount = 0, mRivalCount = 0,
+                mMemberOnlineStatusCounts = new SortedDictionary<MemberOnlineStatus, ushort>
+                {
+                    [MemberOnlineStatus.CLUBS_MEMBER_OFFLINE] = (ushort)(members - online),
+                    [MemberOnlineStatus.CLUBS_MEMBER_ONLINE_INTERACTIVE] = online
+                }
+            }
+        };
+    }
+
+    public static Club? Get(uint clubId) =>
+        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = @c", ReadClub, ("c", (long)clubId)).FirstOrDefault();
+
+    public static List<Club> Get(IEnumerable<uint> clubIds) =>
+        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = ANY(@c) ORDER BY c.name", ReadClub,
+            ("c", clubIds.Select(i => (long)i).ToArray()));
+
+    // Find Club: by name (a part of it), language, region, team, member counts, password.
+    public static (List<Club> Clubs, uint Total) Find(FindClubsRequest f)
+    {
+        var where = new List<string> { "TRUE" };
+        var args = new List<(string, object)>();
+        if (!string.IsNullOrWhiteSpace(f.mName))
+        {
+            where.Add("c.name ILIKE @name");
+            args.Add(("name", "%" + f.mName.Trim().Replace("%", "").Replace("_", "\\_") + "%"));
+        }
+        if (f.mClubFilterList is { Count: > 0 })
+        {
+            where.Add("c.club_id = ANY(@ids)");
+            args.Add(("ids", f.mClubFilterList.Select(i => (long)i).ToArray()));
+        }
+        if (f.mMemberFilterList is { Count: > 0 })
+        {
+            where.Add("c.club_id IN (SELECT club_id FROM club_members WHERE user_id = ANY(@users))");
+            args.Add(("users", f.mMemberFilterList.ToArray()));
+        }
+        var clubs = Query($"SELECT {ClubColumns} FROM clubs c WHERE {string.Join(" AND ", where)} ORDER BY " +
+                          (f.mClubsOrder == ClubsOrder.CLUBS_ORDER_BY_CREATIONTIME ? "c.created DESC" :
+                              f.mClubsOrder == ClubsOrder.CLUBS_ORDER_BY_MEMBERCOUNT ? "members DESC" : "c.name"),
+            ReadClub, args.ToArray());
+        clubs = clubs.Where(c =>
+        {
+            var s = c.mClubSettings;
+            if (!f.mAnyTeamId && f.mTeamId != 0 && s.mTeamId != f.mTeamId) return false;
+            if (f.mRegion != 0 && s.mRegion != 0 && s.mRegion != f.mRegion) return false;
+            if (!string.IsNullOrEmpty(f.mLanguage) && !string.IsNullOrEmpty(s.mLanguage) && s.mLanguage != f.mLanguage) return false;
+            if (f.mMinMemberCount > 0 && c.mClubInfo.mMemberCount < f.mMinMemberCount) return false;
+            if (f.mMaxMemberCount > 0 && c.mClubInfo.mMemberCount > f.mMaxMemberCount) return false;
+            if (f.mPasswordOption == PasswordOption.CLUB_PASSWORD_NOT_PROTECTED && s.mHasPassword) return false;
+            if (f.mPasswordOption == PasswordOption.CLUB_PASSWORD_PROTECTED && !s.mHasPassword) return false;
+            if (f.mTagList is { Count: > 0 })
+            {
+                var tags = c.mTagList.Select(t => t.ToLowerInvariant()).ToHashSet();
+                var wanted = f.mTagList.Select(t => t.ToLowerInvariant());
+                if (f.mTagSearchOperation == TagSearchOperation.CLUB_TAG_SEARCH_MATCH_ALL ? !wanted.All(tags.Contains) : !wanted.Any(tags.Contains))
+                    return false;
+            }
+            return true;
+        }).ToList();
+        var total = (uint)clubs.Count;
+        var count = f.mMaxResultCount == 0 ? 50 : (int)Math.Min(f.mMaxResultCount, 100);
+        return (clubs.Skip((int)f.mOffset).Take(count).ToList(), total);
+    }
+
+    public static void UpdateSettings(uint clubId, ClubSettings settings, List<string>? tags)
+    {
+        using var conn = Open();
+        Exec(conn, "UPDATE clubs SET settings = @s" + (tags != null ? ", tags = @t" : "") + " WHERE club_id = @c",
+            ("s", SettingsJson(settings)), ("t", string.Join("\n", tags ?? new List<string>())), ("c", (long)clubId));
+    }
+
+    public static void Rename(uint clubId, string name)
+    {
+        using var conn = Open();
+        Exec(conn, "UPDATE clubs SET name = @n WHERE club_id = @c", ("n", name), ("c", (long)clubId));
+    }
+
+    public static void Disband(uint clubId)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM club_members WHERE club_id = @c; DELETE FROM club_messages WHERE club_id = @c; " +
+                   "DELETE FROM clubs WHERE club_id = @c", ("c", (long)clubId));
+        Logger.Info($"Clubs: club {clubId} disbanded");
+    }
+
+    // A finished club game: the club's record and last game.
+    public static void RecordGame(uint clubId, string result, uint oppoId, string oppoName)
+    {
+        if (!Enabled || clubId == 0) return;
+        using var conn = Open();
+        var column = result switch { "W" => "wins", "OTL" => "otl", _ => "losses" };
+        Exec(conn, $"UPDATE clubs SET {column} = {column} + 1, last_game_time = @t, last_result = @r, last_oppo = @o, " +
+                   "last_oppo_name = @on WHERE club_id = @c",
+            ("t", (long)Util.TimeNow()), ("r", result), ("o", (long)oppoId), ("on", oppoName), ("c", (long)clubId));
+    }
+
+    public static (int Wins, int Losses, int Otl) Record(uint clubId) =>
+        Query("SELECT wins, losses, otl FROM clubs WHERE club_id = @c", r => (r.GetInt32(0), r.GetInt32(1), r.GetInt32(2)),
+            ("c", (long)clubId)).FirstOrDefault();
+
+    public record Standing(uint ClubId, string Name, int Wins, int Losses, int Otl)
+    {
+        public int Games => Wins + Losses + Otl;
+        public int Points => 2 * Wins + Otl;
+    }
+
+    // Every club, best first: points (2 a win, 1 an overtime loss), then wins, then the oldest.
+    public static List<Standing> Standings() => !Enabled ? new List<Standing>() :
+        Query("SELECT club_id, name, wins, losses, otl FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id",
+            r => new Standing((uint)r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4)));
+
+    public static (uint Clubs, uint Members) Counts() =>
+        Query("SELECT (SELECT count(*) FROM clubs), (SELECT count(*) FROM club_members)",
+            r => ((uint)r.GetInt64(0), (uint)r.GetInt64(1))).First();
+
+    // --- members ---
+
+    private static Member ReadMember(NpgsqlDataReader r) =>
+        new(r.GetInt64(0), r.GetString(1), (uint)r.GetInt64(2), (MembershipStatus)r.GetInt32(3), (uint)r.GetInt64(4));
+
+    private const string MemberColumns = "user_id, name, club_id, status, since";
+
+    public static Member? MemberOf(long userId) =>
+        Query($"SELECT {MemberColumns} FROM club_members WHERE user_id = @u", ReadMember, ("u", userId)).FirstOrDefault();
+
+    public static List<Member> Members(uint clubId) =>
+        Query($"SELECT {MemberColumns} FROM club_members WHERE club_id = @c ORDER BY status DESC, since", ReadMember,
+            ("c", (long)clubId));
+
+    public static List<Member> MembersOf(IEnumerable<long> userIds) =>
+        Query($"SELECT {MemberColumns} FROM club_members WHERE user_id = ANY(@u)", ReadMember, ("u", userIds.ToArray()));
+
+    private static void AddMember(NpgsqlConnection conn, uint clubId, long userId, string name, MembershipStatus status)
+    {
+        Exec(conn, "INSERT INTO club_members (user_id, name, club_id, status, since) VALUES (@u, @n, @c, @s, @t) " +
+                   "ON CONFLICT (user_id) DO UPDATE SET name = @n, club_id = @c, status = @s, since = @t; " +
+                   "DELETE FROM club_messages WHERE type = 1 AND sender_id = @u; " +
+                   "DELETE FROM club_messages WHERE type = 0 AND receiver_id = @u AND club_id = @c",
+            ("u", userId), ("n", name), ("c", (long)clubId), ("s", (int)status), ("t", (long)Util.TimeNow()));
+    }
+
+    public static void AddMember(uint clubId, long userId, string name)
+    {
+        using var conn = Open();
+        AddMember(conn, clubId, userId, name, MembershipStatus.CLUBS_MEMBER);
+        Logger.Info($"Clubs: {name} joined club {clubId}");
+    }
+
+    public static void RemoveMember(uint clubId, long userId)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM club_members WHERE user_id = @u AND club_id = @c", ("u", userId), ("c", (long)clubId));
+    }
+
+    public static void SetStatus(uint clubId, long userId, MembershipStatus status)
+    {
+        using var conn = Open();
+        Exec(conn, "UPDATE club_members SET status = @s WHERE user_id = @u AND club_id = @c",
+            ("s", (int)status), ("u", userId), ("c", (long)clubId));
+    }
+
+    public static void SetMemberMetadata(long userId, SortedDictionary<string, string>? metadata)
+    {
+        using var conn = Open();
+        Exec(conn, "UPDATE club_members SET metadata = @m WHERE user_id = @u",
+            ("m", JsonSerializer.Serialize(metadata ?? new SortedDictionary<string, string>())), ("u", userId));
+    }
+
+    public static SortedDictionary<string, string> MemberMetadata(long userId) =>
+        Query("SELECT metadata FROM club_members WHERE user_id = @u",
+                r => JsonSerializer.Deserialize<SortedDictionary<string, string>>(r.GetString(0)) ?? new(), ("u", userId))
+            .FirstOrDefault() ?? new SortedDictionary<string, string>();
+
+    public static int OnlineMembers(uint clubId) =>
+        ServerManager.GetServerPlayers().Values.Count(p => OnlineClub.TryGetValue(p.UserIdentification.mBlazeId, out var c) && c == clubId);
+
+    // Who is in which club, for the players online (kept as they log in, join and leave).
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<long, uint> OnlineClub = new();
+
+    // --- invitations and petitions ---
+
+    private static Message ReadMessage(NpgsqlDataReader r) =>
+        new((uint)r.GetInt64(0), (MessageType)r.GetInt32(1), (uint)r.GetInt64(2), r.IsDBNull(3) ? "" : r.GetString(3),
+            r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetString(7), (uint)r.GetInt64(8));
+
+    private const string MessageColumns =
+        "m.message_id, m.type, m.club_id, c.name, m.sender_id, m.sender_name, m.receiver_id, m.receiver_name, m.time";
+
+    public static List<Message> Messages(string where, params (string, object)[] args) =>
+        Query($"SELECT {MessageColumns} FROM club_messages m LEFT JOIN clubs c ON c.club_id = m.club_id WHERE {where} " +
+              "ORDER BY m.time DESC", ReadMessage, args);
+
+    public static Message? GetMessage(uint id) => Messages("m.message_id = @i", ("i", (long)id)).FirstOrDefault();
+
+    public static uint Send(MessageType type, uint clubId, long senderId, string senderName, long receiverId, string receiverName)
+    {
+        using var conn = Open();
+        using var cmd = Command(conn,
+            "INSERT INTO club_messages (type, club_id, sender_id, sender_name, receiver_id, receiver_name, time) " +
+            "VALUES (@y, @c, @s, @sn, @r, @rn, @t) RETURNING message_id",
+            ("y", (int)type), ("c", (long)clubId), ("s", senderId), ("sn", senderName), ("r", receiverId), ("rn", receiverName),
+            ("t", (long)Util.TimeNow()));
+        return (uint)(long)cmd.ExecuteScalar()!;
+    }
+
+    public static void DeleteMessage(uint id)
+    {
+        using var conn = Open();
+        Exec(conn, "DELETE FROM club_messages WHERE message_id = @i", ("i", (long)id));
+    }
+
+    public static ClubMessage ToBlaze(Message m) => new()
+    {
+        mClubId = m.ClubId, mClubName = m.ClubName, mMessageId = m.Id, mMessageType = m.Type,
+        mSenderId = m.SenderId, mSenderPersona = m.SenderName, mReceiverId = m.ReceiverId, mReceiverPersona = m.ReceiverName,
+        mTimeSent = m.Time
+    };
+}

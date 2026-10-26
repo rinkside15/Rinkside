@@ -1,3 +1,4 @@
+using Blaze3SDK;
 using Blaze3SDK.Blaze;
 using Blaze3SDK.Blaze.Util;
 using Blaze3SDK.Components;
@@ -118,9 +119,12 @@ internal class UtilComponent : UtilComponentBase.Server
 
     public override async Task<UserSettingsResponse> UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context)
     {
-        if (!Program.Database.isEnabled) return new UserSettingsResponse();
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
-        var setting = await Database.GetUserSetting(serverPlayer.UserIdentification.mAccountId, request.mKey);
+        var setting = Program.Database.isEnabled
+            ? await Database.GetUserSetting(serverPlayer.UserIdentification.mAccountId, request.mKey)
+            : "";
+        // EA SPORTS Hockey League's player progression (skater, goalie): a new player's is 1.
+        if (setting.Length == 0 && request.mKey is "skproglevel" or "glproglevel") setting = "1";
         return new UserSettingsResponse
         {
             mData = setting,
@@ -167,12 +171,22 @@ internal class UtilComponent : UtilComponentBase.Server
     }
 
 
+    // EASHL's club regions (the keys ZamboniDevelopment found the game wants): no ping-site
+    // regions; the club regions a club picks (the game shows these names). A config file's own values win.
+    private const string Regions = "1=North America,2=Europe,3=Rest of World";
+
+    private static readonly Dictionary<string, string> ClubsConfig = new()
+    {
+        ["OSDK_CLUBS_PING_SITE_BASED_REGIONS_ENABLED"] = "0",
+        ["OSDK_CLUBS_PING_SITE_REGIONS_MAP"] = Regions,
+        ["OSDK_CLUBS_REGIONS_ID_TAG_MAP"] = Regions
+    };
+
     public override Task<FetchConfigResponse> FetchClientConfigAsync(FetchClientConfigRequest request, BlazeRpcContext context)
     {
-        return Task.FromResult(new FetchConfigResponse
-        {
-            mConfig = Program.ZamboniConfig.Config
-        });
+        var config = new SortedDictionary<string, string>(Program.ZamboniConfig.Config);
+        foreach (var (key, value) in ClubsConfig) config.TryAdd(key, value);
+        return Task.FromResult(new FetchConfigResponse { mConfig = config });
     }
 
     public override Task<LocalizeStringsResponse> LocalizeStringsAsync(LocalizeStringsRequest request, BlazeRpcContext context)

@@ -12,6 +12,10 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
     {
         var reporterUserId = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!.UserIdentification.mAccountId;
 
+        // Noted before the report goes in: the EASHL stats count only these games.
+        if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } game && ResultForwarder.IsEashl(game))
+            Clubs.NoteEashlGame(request.mGameReport.mGameReportingId);
+
         if (Program.Database.isEnabled)
         {
             await ReportInsertLock.WaitAsync();
