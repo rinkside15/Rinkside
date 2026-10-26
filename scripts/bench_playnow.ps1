@@ -102,12 +102,14 @@ foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
     $k, $v = $kv -split "=", 2
     Set-Item -Path "Env:$k" -Value $v
 }
-$p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -ArgumentList @(
+$gameArgs = @(
     "--game_data_root", "`"$GameRoot`"",
     "--user_data_root", "`"$(Join-Path $run 'user')`"",
     "--cache_root", "`"$cacheDir`"",
     "--log_file", "`"$log`""
-) + @($ExtraArgs -split " " | Where-Object { $_ })
+)
+$gameArgs += @($ExtraArgs -split " " | Where-Object { $_ })
+$p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -ArgumentList $gameArgs
 Write-Host "[bench] running $Tag (pid $($p.Id))"
 # Boot time varies and the title ignores START until it is ready, so press it
 # every 6 s until the game is past the title: the title draws ~60 per frame,
