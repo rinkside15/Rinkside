@@ -1,6 +1,7 @@
 #include "renderer/core/nhl_vk_backend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -22,7 +23,10 @@ namespace nhl::graphics {
 namespace {
 std::mutex g_perf_mutex;
 NhlVkPerfSnapshot g_perf;
+std::atomic<uint64_t> g_swap_count{0};
 }  // namespace
+
+uint64_t VkSwapCount() { return g_swap_count.load(std::memory_order_relaxed); }
 
 void PublishVkPerf(const NhlVkPerfSnapshot& snapshot) {
   std::lock_guard<std::mutex> lock(g_perf_mutex);
@@ -252,6 +256,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
+  g_swap_count.fetch_add(1, std::memory_order_relaxed);
 
   if (!started_) {
     started_ = true;

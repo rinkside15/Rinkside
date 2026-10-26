@@ -35,6 +35,7 @@ struct PerfSnapshot {
   double draws_per_frame = 0.0;
   uint64_t frames_total = 0;
   bool valid = false;
+  uint64_t swaps_live = 0;  // guest swaps so far, current (not the 1 Hz window)
 };
 
 // Aggregated controller state the overlay needs for the Guide-button toggle and
@@ -157,6 +158,9 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   double present_window_max_ms_ = 0.0;
   double presented_fps_ = 0.0;     // last completed window
   double presented_max_ms_ = 0.0;  // slowest frame of the last completed window
+  uint64_t last_present_swaps_ = 0; // swap count at the previous counted frame
+  double repaint_fps_ = 0.0;        // all presents incl. repaints, last window
+  uint32_t present_window_paints_ = 0;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger

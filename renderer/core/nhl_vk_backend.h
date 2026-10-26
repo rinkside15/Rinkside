@@ -37,6 +37,9 @@ struct NhlVkPerfSnapshot {
 };
 void PublishVkPerf(const NhlVkPerfSnapshot& snapshot);
 NhlVkPerfSnapshot ReadVkPerf();
+// Guest swaps processed so far, updated on every swap (lock-free). The overlay
+// compares it between presents to tell new frames from repaints.
+uint64_t VkSwapCount();
 
 class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcessor {
  public:

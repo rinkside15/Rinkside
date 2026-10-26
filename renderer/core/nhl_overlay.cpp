@@ -115,21 +115,33 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
 
 void NhlEnhancementsDialog::UpdatePresentStats() {
   const auto now = std::chrono::steady_clock::now();
-  if (present_window_frames_ == 0 && present_window_start_ == std::chrono::steady_clock::time_point{}) {
+  if (present_window_start_ == std::chrono::steady_clock::time_point{}) {
     present_window_start_ = now;
     last_present_ = now;
   }
-  const double frame_ms = std::chrono::duration<double, std::milli>(now - last_present_).count();
-  last_present_ = now;
-  present_window_max_ms_ = std::max(present_window_max_ms_, frame_ms);
-  ++present_window_frames_;
+  // The window is also repainted without a new game frame (UI redraws), so a
+  // present counts as a frame only when the game has swapped since the last
+  // counted one.
+  ++present_window_paints_;
+  const uint64_t swaps = perf_ ? perf_().swaps_live : 0;
+  if (swaps != last_present_swaps_ || !perf_) {
+    last_present_swaps_ = swaps;
+    const double frame_ms =
+        std::chrono::duration<double, std::milli>(now - last_present_).count();
+    last_present_ = now;
+    present_window_max_ms_ = std::max(present_window_max_ms_, frame_ms);
+    ++present_window_frames_;
+  }
   const double elapsed = std::chrono::duration<double>(now - present_window_start_).count();
   if (elapsed >= 1.0) {
     presented_fps_ = double(present_window_frames_) / elapsed;
+    repaint_fps_ = double(present_window_paints_) / elapsed;
     presented_max_ms_ = present_window_max_ms_;
-    REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f}", presented_fps_, presented_max_ms_);
+    REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f} paints={:.1f}", presented_fps_,
+                presented_max_ms_, repaint_fps_);
     present_window_start_ = now;
     present_window_frames_ = 0;
+    present_window_paints_ = 0;
     present_window_max_ms_ = 0.0;
   }
 }

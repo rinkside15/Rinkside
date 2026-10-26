@@ -631,7 +631,8 @@ class NhllegacyApp : public rex::ReXApp {
     auto perf = []() -> nhl::ui::PerfSnapshot {
       const nhl::graphics::NhlVkPerfSnapshot s = nhl::graphics::ReadVkPerf();
       return nhl::ui::PerfSnapshot{s.fps, s.frame_ms, s.draws_per_frame,
-                                   s.frames_total, s.valid};
+                                   s.frames_total, s.valid,
+                                   nhl::graphics::VkSwapCount()};
     };
     // Live display-mode toggle. SetFullscreen does SetWindowLong/SetWindowPos,
     // which must run on the UI (message) thread — marshal via the app context.
