@@ -103,9 +103,22 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override;
 
+ public:
+  // The launcher's fonts for the menu (Segoe UI, Segoe UI Semibold). Call from
+  // OnConfigureFonts before the atlas is built.
+  static void AddFonts(ImFontAtlas* atlas);
+
+ protected:
+
  private:
   // Feed the current pad state into ImGui's gamepad-nav input queue.
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
+  // F1 menu tabs (launcher look, renderer/core/rinkside_style.h).
+  void DrawGraphicsTab();
+  void DrawFriendsTab();
+  void DrawProfileTab();
+  void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
+  void DrawFooter();
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
 
   // "Engine Tunables" section (live World-B constant editor).
@@ -144,6 +157,9 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   bool visible_ = false;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
+  bool was_visible_ = false;       // opened this frame: refresh the account tabs
+  double friends_polled_at_ = -1e9;  // ImGui time of the last friends refresh
+  char add_friend_[32] = {};
   bool dev_stick_scan_fired_ = false;  // latches the one-shot scan trigger
   bool tunables_live_ = false;         // overrides written live (friend games only)
 

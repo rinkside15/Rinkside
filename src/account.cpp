@@ -1,0 +1,375 @@
+#include "src/account.h"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <cctype>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <deque>
+#include <functional>
+#include <json.hpp>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+#include <rex/logging.h>
+
+namespace nhl::account {
+namespace {
+
+using Json = nlohmann::json;
+constexpr size_t kLimit = 256 * 1024;
+constexpr DWORD kTimeoutMs = 5000;
+
+struct Server {
+  std::wstring host;
+  INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+  bool secure = true;
+};
+
+struct Internet {
+  HINTERNET handle;
+  explicit Internet(HINTERNET h) : handle(h) {}
+  ~Internet() {
+    if (handle) WinHttpCloseHandle(handle);
+  }
+  operator HINTERNET() const { return handle; }
+  explicit operator bool() const { return handle != nullptr; }
+};
+
+std::optional<Server> ParseServer(std::string url) {
+  Server server;
+  if (url.starts_with("https://")) {
+    url.erase(0, 8);
+  } else if (url.starts_with("http://")) {
+    url.erase(0, 7);
+    server.secure = false;
+    server.port = INTERNET_DEFAULT_HTTP_PORT;
+  }
+  url = url.substr(0, url.find('/'));
+  if (const auto colon = url.rfind(':'); colon != std::string::npos) {
+    server.port = INTERNET_PORT(std::strtoul(url.c_str() + colon + 1, nullptr, 10));
+    url.resize(colon);
+  }
+  if (url.empty() || !server.port) return {};
+  server.host.assign(url.begin(), url.end());
+  return server;
+}
+
+std::wstring Escaped(const std::string& name) {
+  std::wstring out;
+  for (unsigned char c : name) {  // usernames are [A-Za-z0-9_]; escape anything else
+    if (std::isalnum(c) || c == '_') {
+      out += wchar_t(c);
+    } else {
+      wchar_t escaped[4];
+      std::swprintf(escaped, 4, L"%%%02X", c);
+      out += escaped;
+    }
+  }
+  return out;
+}
+
+struct Reply {
+  DWORD status = 0;  // 0: no reply
+  Json body;
+};
+
+// One authenticated JSON request to the match server.
+Reply Request(const Server& server, const std::string& token, const wchar_t* method,
+              const std::wstring& path, const std::string& body = "") {
+  Reply reply;
+  Internet session(WinHttpOpen(L"Rinkside-Menu/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  if (!session) return reply;
+  WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
+  Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
+  if (!connection) return reply;
+  Internet request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                      server.secure ? WINHTTP_FLAG_SECURE : 0));
+  if (!request) return reply;
+  DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
+  std::wstring headers = L"Content-Type: application/json\r\nAuthorization: Bearer ";
+  headers.append(token.begin(), token.end());
+  headers += L"\r\n";
+  DWORD size = sizeof(reply.status);
+  if (!WinHttpSendRequest(request, headers.c_str(), DWORD(-1),
+                          body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
+                          DWORD(body.size()), DWORD(body.size()), 0) ||
+      !WinHttpReceiveResponse(request, nullptr) ||
+      !WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                           WINHTTP_HEADER_NAME_BY_INDEX, &reply.status, &size,
+                           WINHTTP_NO_HEADER_INDEX)) {
+    reply.status = 0;
+    return reply;
+  }
+  std::string text;
+  for (;;) {
+    char bytes[4096];
+    DWORD read = 0;
+    if (!WinHttpReadData(request, bytes, sizeof(bytes), &read) || !read) break;
+    if (text.size() + read > kLimit) break;
+    text.append(bytes, read);
+  }
+  reply.body = Json::parse(text, nullptr, false);
+  if (reply.body.is_discarded()) reply.body = Json();
+  return reply;
+}
+
+int IntOr(const Json& j, const char* key, int fallback = 0) {
+  auto it = j.find(key);
+  return it != j.end() && it->is_number() ? it->get<int>() : fallback;
+}
+double DoubleOr(const Json& j, const char* key, double fallback = 0) {
+  auto it = j.find(key);
+  return it != j.end() && it->is_number() ? it->get<double>() : fallback;
+}
+std::string StringOr(const Json& j, const char* key, const std::string& fallback = "") {
+  auto it = j.find(key);
+  return it != j.end() && it->is_string() ? it->get<std::string>() : fallback;
+}
+
+Profile ParseProfile(const Json& j, const std::string& me) {
+  Profile p;
+  p.loaded = true;
+  p.username = StringOr(j, "username", me);
+  p.rating = IntOr(j, "rating", 1000);
+  p.rank = StringOr(j, "rank");
+  if (auto it = j.find("placement"); it != j.end() && it->is_object()) {
+    p.placement_played = IntOr(*it, "played");
+    p.placement_required = IntOr(*it, "required", 5);
+  }
+  p.games = IntOr(j, "games");
+  p.wins = IntOr(j, "wins");
+  p.losses = IntOr(j, "losses");
+  p.draws = IntOr(j, "draws");
+  p.goals_for = IntOr(j, "goals_for");
+  p.goals_against = IntOr(j, "goals_against");
+  if (auto it = j.find("recent"); it != j.end() && it->is_array()) {
+    for (const Json& m : *it) {
+      if (!m.is_object()) continue;
+      const bool host = _stricmp(StringOr(m, "host").c_str(), p.username.c_str()) == 0;
+      RecentGame g;
+      g.opponent = StringOr(m, host ? "guest" : "host");
+      g.my_score = IntOr(m, host ? "host_score" : "guest_score", -1);
+      g.their_score = IntOr(m, host ? "guest_score" : "host_score", -1);
+      g.ranked = StringOr(m, "mode") == "ranked_versus";
+      g.confirmed = StringOr(m, "status") == "confirmed";
+      const char* change = host ? "host_elo_change" : "guest_elo_change";
+      const char* after = host ? "host_elo_after" : "guest_elo_after";
+      g.has_elo = m.contains(change) && m[change].is_number() && m.contains(after) &&
+                  m[after].is_number();
+      g.elo_change = DoubleOr(m, change);
+      g.elo_after = DoubleOr(m, after);
+      p.recent.push_back(std::move(g));
+    }
+  }
+  return p;
+}
+
+Friends ParseFriends(const Json& j) {
+  Friends f;
+  f.loaded = true;
+  if (auto it = j.find("friends"); it != j.end() && it->is_array()) {
+    for (const Json& e : *it) {
+      if (!e.is_object()) continue;
+      Friend fr;
+      fr.username = StringOr(e, "username");
+      auto online = e.find("online");
+      fr.online = online != e.end() && online->is_boolean() && online->get<bool>();
+      if (!fr.username.empty()) f.friends.push_back(std::move(fr));
+    }
+  }
+  for (const char* key : {"incoming", "outgoing"}) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_array()) continue;
+    for (const Json& e : *it) {
+      if (!e.is_string()) continue;
+      (key[0] == 'i' ? f.incoming : f.outgoing).push_back(e.get<std::string>());
+    }
+  }
+  return f;
+}
+
+class Client {
+ public:
+  Client() {
+    const char* token = std::getenv("NHL_ACCOUNT_TOKEN");
+    const char* url = std::getenv("NHL_MATCH_SERVER");
+    const char* name = std::getenv("NHL_PROFILE_NAME");
+    if (token && *token && url && *url) {
+      server_ = ParseServer(url);
+      token_ = token;
+    }
+    if (name) username_ = name;
+  }
+  ~Client() {
+    {
+      std::lock_guard lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_all();
+    if (worker_.joinable()) worker_.join();
+  }
+
+  bool Available() const { return server_.has_value(); }
+  const std::string& Username() const { return username_; }
+
+  void Post(std::function<void()> work) {
+    if (!Available()) return;
+    {
+      std::lock_guard lock(mutex_);
+      queue_.push_back(std::move(work));
+      if (!worker_.joinable()) worker_ = std::thread([this] { Run(); });
+    }
+    wake_.notify_one();
+  }
+
+  Reply Call(const wchar_t* method, const std::wstring& path, const std::string& body = "") {
+    Reply reply = Request(*server_, token_, method, path, body);
+    std::lock_guard lock(mutex_);
+    if (reply.status == 401) {
+      error_ = "signed out: sign in again in the RinkSide launcher";
+    } else if (reply.status == 0) {
+      error_ = "can't reach the RinkSide server";
+    } else if (reply.status >= 400) {
+      error_ = StringOr(reply.body, "error", "the server said no (" +
+                                                 std::to_string(reply.status) + ")");
+    } else {
+      error_.clear();
+    }
+    return reply;
+  }
+
+  std::mutex mutex_;
+  Profile profile_;
+  Friends friends_;
+  std::string error_, action_;
+  bool busy_ = false;
+
+ private:
+  void Run() {
+    for (;;) {
+      std::function<void()> work;
+      {
+        std::unique_lock lock(mutex_);
+        wake_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+        if (stop_) return;
+        work = std::move(queue_.front());
+        queue_.pop_front();
+        busy_ = true;
+      }
+      work();
+      std::lock_guard lock(mutex_);
+      busy_ = !queue_.empty();
+    }
+  }
+
+  std::optional<Server> server_;
+  std::string token_, username_;
+  std::condition_variable wake_;
+  std::deque<std::function<void()>> queue_;
+  std::thread worker_;
+  bool stop_ = false;
+};
+
+Client& TheClient() {
+  static Client client;
+  return client;
+}
+
+void FetchFriends(Client& c) {
+  Reply r = c.Call(L"GET", L"/api/friends");
+  if (r.status != 200 || !r.body.is_object()) return;
+  Friends f = ParseFriends(r.body);
+  std::lock_guard lock(c.mutex_);
+  c.friends_ = std::move(f);
+}
+
+}  // namespace
+
+bool Available() { return TheClient().Available(); }
+std::string Username() { return TheClient().Username(); }
+
+void RefreshProfile() {
+  Client& c = TheClient();
+  c.Post([&c] {
+    Reply r = c.Call(L"GET", L"/api/players/" + Escaped(c.Username()));
+    if (r.status != 200 || !r.body.is_object()) return;
+    Profile p = ParseProfile(r.body, c.Username());
+    std::lock_guard lock(c.mutex_);
+    c.profile_ = std::move(p);
+  });
+}
+
+void RefreshFriends() {
+  Client& c = TheClient();
+  c.Post([&c] { FetchFriends(c); });
+}
+
+void AddFriend(const std::string& username) {
+  Client& c = TheClient();
+  c.Post([&c, username] {
+    Reply r = c.Call(L"POST", L"/api/friends", Json{{"username", username}}.dump());
+    {
+      std::lock_guard lock(c.mutex_);
+      if (r.status == 200) {
+        c.action_ = StringOr(r.body, "status") == "requested"
+                        ? "Friend request sent to " + username
+                        : username + " is now your friend";
+      } else {
+        c.action_.clear();
+      }
+    }
+    if (r.status == 200) FetchFriends(c);  // else keep the action's error
+  });
+}
+
+void RemoveFriend(const std::string& username) {
+  Client& c = TheClient();
+  c.Post([&c, username] {
+    Reply r = c.Call(L"DELETE", L"/api/friends/" + Escaped(username));
+    {
+      std::lock_guard lock(c.mutex_);
+      c.action_ = r.status == 200 ? "Removed " + username : "";
+    }
+    if (r.status == 200) FetchFriends(c);  // else keep the action's error
+  });
+}
+
+Profile GetProfile() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.profile_;
+}
+
+Friends GetFriends() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.friends_;
+}
+
+std::string LastError() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.error_;
+}
+
+std::string LastAction() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.action_;
+}
+
+bool Busy() {
+  Client& c = TheClient();
+  std::lock_guard lock(c.mutex_);
+  return c.busy_;
+}
+
+}  // namespace nhl::account

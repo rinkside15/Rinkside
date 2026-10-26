@@ -48,6 +48,7 @@
 #include <rex/input/input.h>         // X_INPUT_STATE, X_INPUT_GAMEPAD_GUIDE
 #include <rex/input/input_system.h>  // rex::input::InputSystem::GetState
 #include <rex/ui/imgui_drawer.h>     // OnCreateDialogs param
+#include <rex/ui/keybinds.h>         // UnregisterBind (OnCreateDialogs)
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_overlay.h"
 #include "renderer/core/nhl_chat_overlay.h"
@@ -600,10 +601,18 @@ class NhllegacyApp : public rex::ReXApp {
   // The chat font and the rank icons join the ImGui atlas before it is built.
   void OnConfigureFonts(ImFontAtlas* atlas) override {
     nhl::ui::NhlChatDialog::AddFont(atlas);
+    nhl::ui::NhlEnhancementsDialog::AddFonts(atlas);
     nhl::ui::NhlRatingCard::AddIcons(atlas);  // last: builds the atlas
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    // The SDK's developer overlays (F3 debug, F4 settings, backtick console) are
+    // not for players: F1 is RinkSide's menu. NHL_DEV_OVERLAYS=1 keeps them.
+    if (!std::getenv("NHL_DEV_OVERLAYS")) {
+      rex::ui::UnregisterBind("bind_debug_overlay");
+      rex::ui::UnregisterBind("bind_settings");
+      rex::ui::UnregisterBind("bind_console");
+    }
     if (!std::getenv("NHL_VK_BACKEND")) {
       return;  // enhancements overlay belongs to the Vulkan-fsi enhancement set
     }

@@ -38,10 +38,11 @@ inline void ApplyStyle(ImGuiStyle& s) {
   c[ImGuiCol_Separator] = ImVec4(0.13f, 0.19f, 0.26f, 1);
 }
 
-// A section heading: dim title over a rule. `font` (semibold) when there is one.
+// A section heading: dim title over a rule. `font` (semibold) when there is one,
+// at the current text size.
 inline void Section(const char* title, ImFont* font = nullptr) {
   ImGui::Spacing();
-  if (font) ImGui::PushFont(font);
+  if (font) ImGui::PushFont(font, 0.0f);
   ImGui::TextDisabled("%s", title);
   if (font) ImGui::PopFont();
   ImGui::Separator();
