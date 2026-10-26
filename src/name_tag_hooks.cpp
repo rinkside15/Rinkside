@@ -130,10 +130,13 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   if (!style) {
     tag = Gamertag(ctx, base);
     if (tag.empty()) return false;
-    static std::mutex mutex;
-    static std::set<std::string> seen;
-    if (std::lock_guard lock(mutex); seen.insert(tag).second)
-      REXLOG_INFO("[name-tags] indicator label for gamertag {}", tag);
+    static const bool probe = std::getenv("NHL_NAME_TAG_PROBE") != nullptr;
+    if (probe) {
+      static std::mutex mutex;
+      static std::set<std::string> seen;
+      if (std::lock_guard lock(mutex); seen.insert(tag).second)
+        REXLOG_INFO("[name-tags] indicator label for gamertag {}", tag);
+    }
     style = nhl::name_tags::ForGamertag(tag);
     if (!style) return false;
   }
@@ -142,7 +145,8 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   std::memcpy(&alpha, &alpha_bits, 4);
   if (alpha > 0.9f) {
     static int logged = 0;
-    if (std::getenv("NHL_NAME_TAG_SHOTS") && logged < 12)
+    static const bool shots = std::getenv("NHL_NAME_TAG_SHOTS") != nullptr;
+    if (shots && logged < 12)
       REXLOG_INFO("[name-tags] visible label {} at x={:.1f} y={:.1f} alpha={:.2f}", logged++,
                   ctx.f1.f64, ctx.f2.f64, alpha);
     ShotForTesting(tag);

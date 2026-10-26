@@ -291,7 +291,8 @@ class LooseTreeEntry final : public fs::Entry {
       // Hash exactly what the game will read into guest RAM: the synthesized buffer if
       // a .dds override is active, else the raw .rx2 on disk. Env-gated; the default
       // path never reads/decodes here. Done once per entry (registry dedupes by hash).
-      if (!registered_ && std::getenv("NHL_INJECT_CAPTURE")) {
+      static const bool capture = std::getenv("NHL_INJECT_CAPTURE") != nullptr;
+      if (!registered_ && capture) {
         if (data) {
           InjectionRegistry::Get().RegisterRx2(path(), data->data(), data->size());
           registered_ = true;
