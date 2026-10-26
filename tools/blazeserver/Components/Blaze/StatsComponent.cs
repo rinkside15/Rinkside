@@ -65,7 +65,8 @@ internal class StatsComponent : StatsComponentBase.Server
             mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
             mStatKeyColumns = new List<StatDescSummary>
             {
-                Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 200, "left"),
+                Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 170, "left"),
+                Column("tier", "Rank", "~nam", 120, "left"),
                 Column("rating", "Elo"), Column("wins", "W"), Column("losses", "L"),
                 Column("draws", "D"), Column("games", "GP")
             }
@@ -86,9 +87,11 @@ internal class StatsComponent : StatsComponentBase.Server
     {
         mEntityId = EntityId(p.Name), mEntityName = p.Name, mRank = rank,
         mRankedStat = p.Rating.ToString(),
+        // The leaderboard's player card (src/branding_assets.cpp, WithRankCard) reads cells by
+        // position: keep this order.
         mOtherStats = new List<string>
         {
-            rank.ToString(), p.Name, p.Rating.ToString(), p.Wins.ToString(), p.Losses.ToString(), p.Draws.ToString(), p.Games.ToString()
+            rank.ToString(), p.Name, p.Rank, p.Rating.ToString(), p.Wins.ToString(), p.Losses.ToString(), p.Draws.ToString(), p.Games.ToString()
         },
         mOtherRawStats = new List<StatRawValue>()
     };
