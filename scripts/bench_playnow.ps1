@@ -12,11 +12,15 @@
 #   -Env <k=v,...>    extra environment variables for A/B runs
 #   -Cache <dir>      shader/pipeline cache dir to reuse across runs (default: a
 #                     fresh one per run, so every pipeline compiles in play)
+#   -Profile <dir>    user-data dir to copy in as the profile (default:
+#                     out\bench\profile-template if present). A profile that has
+#                     played Play Now once boots straight into that matchup on
+#                     START, skipping every menu. Without one the script walks
+#                     the first-run menus, which occasionally drop a press.
 #
-# Every run uses a new user-data dir, so the first-run prompts (gamer type,
-# gameplay style, controls, favorite team, tutorial) always appear and the
-# menu path is the same each time. Shots of the key screens land in the run
-# folder for checking that the script really reached gameplay.
+# Every run starts from a copy of the profile (or a new, empty user-data dir),
+# so the menu path is the same each time. Shots of the key screens land in the
+# run folder for checking that the script really reached gameplay.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
@@ -24,7 +28,8 @@ param(
     [int]$FpsCap = -1,
     [string]$Tag = "",
     [string]$Env = "",
-    [string]$Cache = ""
+    [string]$Cache = "",
+    [string]$Profile = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -35,28 +40,56 @@ $run = Join-Path $repo "out\bench\$Tag"
 if (Test-Path $run) { Remove-Item -Recurse -Force $run }
 $cacheDir = if ($Cache) { [IO.Path]::GetFullPath($Cache) } else { Join-Path $run "cache" }
 New-Item -ItemType Directory -Force (Join-Path $run "user"), $cacheDir | Out-Null
+if (-not $Profile) {
+    $tpl = Join-Path $repo "out\bench\profile-template"
+    if (Test-Path $tpl) { $Profile = $tpl }
+}
+if ($Profile) {
+    Remove-Item -Recurse -Force (Join-Path $run "user")
+    Copy-Item -Recurse $Profile (Join-Path $run "user")
+}
 $pad = Join-Path $run "pad.txt"
 $log = Join-Path $run "bench.log"
 
-# Menu path for a fresh profile. Waits are generous: loading times vary.
-$commands = @(
-    "wait 45000", "shot 01_title", "START",
+# The scripted pad (src/dev_pad.cpp) runs the command file in order, so this
+# script feeds it a step at a time and checks the game's state between steps:
+# [nhl-vk-fps] reports draws/frame, ~60-100 in menus and 1000+ on the ice.
+Set-Content -Path $pad -Value ""
+function Send([string[]]$lines) { Add-Content -Path $pad -Value ($lines -join "`r`n") }
+function LastDraws {
+    if (-not (Test-Path $log)) { return 0 }
+    $m = Select-String -Path $log -Pattern "draws/frame=(\d+)" | Select-Object -Last 1
+    if ($m) { return [int]$m.Matches[0].Groups[1].Value } else { return 0 }
+}
+# True once three consecutive samples (~6 s) show on-ice draw counts.
+function WaitGameplay([int]$timeoutSec) {
+    $end = (Get-Date).AddSeconds($timeoutSec)
+    $streak = 0
+    while ((Get-Date) -lt $end -and -not $p.HasExited) {
+        Start-Sleep -Seconds 2
+        if ((LastDraws) -ge 1000) { if (++$streak -ge 3) { return $true } } else { $streak = 0 }
+    }
+    return $false
+}
+# From the main menu into a CPU-vs-CPU Play Now game (pad left in the middle).
+$fromMainMenu = @(
+    "shot 02_main_menu", "A",   # Play
+    "wait 5000", "A",           # Play Now
+    "wait 8000", "shot 03_teams", "A",       # teams
+    "wait 10000", "A",          # jerseys
+    "wait 20000", "A",          # Advance to Gameplay
+    "wait 30000", "START",      # starting lineups
+    "wait 15000", "A", "wait 2000", "A"      # skip the intro
+)
+# First-run prompts of a brand-new profile, ending on the main menu.
+$firstRun = @(
     "wait 8000", "A",           # gamer type
     "wait 8000", "A",           # gameplay style
     "wait 8000", "A",           # controller settings
     "wait 8000", "A",           # favorite team
     "wait 10000", "A",          # tutorial: No
-    "wait 8000", "shot 02_main_menu", "A",   # Play
-    "wait 5000", "A",           # Play Now
-    "wait 8000", "shot 03_teams", "A",       # teams (pad in the middle = CPU vs CPU)
-    "wait 10000", "A",          # jerseys
-    "wait 20000", "A",          # Advance to Gameplay
-    "wait 30000", "START",      # starting lineups
-    "wait 15000", "A", "wait 2000", "A",     # skip the intro
-    "wait 20000", "shot 04_gameplay", "mark ingame",
-    "wait $($Seconds * 1000)", "shot 05_end", "mark done"
+    "wait 8000"
 )
-Set-Content -Path $pad -Value ($commands -join "`r`n")
 
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 $env:NHL_VK_BACKEND = "1"
@@ -72,11 +105,41 @@ $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -Argument
     "--cache_root", "`"$cacheDir`"",
     "--log_file", "`"$log`""
 )
-Write-Host "[bench] running $Tag (pid $($p.Id)); about $([int](3 + $Seconds / 60)) minutes"
-$deadline = (Get-Date).AddSeconds(240 + $Seconds + 120)
+Write-Host "[bench] running $Tag (pid $($p.Id))"
+# Boot time varies and the title ignores START until it is ready, so press it
+# every 6 s until the game is past the title: the title draws ~60 per frame,
+# the main menu ~90+ and gameplay 1000+.
+Start-Sleep -Seconds 40
+Send @("shot 01_title")
+for ($i = 0; $i -lt 25 -and -not $p.HasExited; $i++) {
+    Send @("START")
+    Start-Sleep -Seconds 6
+    if ((LastDraws) -ge 85) { break }
+}
+if ($Profile) {
+    # A saved profile sometimes resumes its last matchup straight from the
+    # title screen; otherwise START lands on the main menu.
+    if (-not (WaitGameplay 6)) {
+        Write-Host "[bench] main menu: walking Play > Play Now"
+        Send $fromMainMenu
+    }
+} else {
+    Send ($firstRun + $fromMainMenu)
+}
+if (-not (WaitGameplay 240)) {
+    Send @("shot 99_stuck")
+    Start-Sleep -Seconds 2
+    if (-not $p.HasExited) { $p.Kill() }
+    Write-Host "[bench] FAILED: never reached gameplay (see 99_stuck.png in $run)"
+    exit 1
+}
+Start-Sleep -Seconds 15   # past the opening faceoff animation
+Send @("shot 04_gameplay", "mark ingame", "wait $($Seconds * 1000)", "shot 05_end", "mark done")
+Write-Host "[bench] in gameplay; measuring $Seconds s"
+$deadline = (Get-Date).AddSeconds($Seconds + 60)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
-    if ((Test-Path $log) -and (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet)) { break }
+    if (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet) { break }
 }
 if (-not $p.HasExited) { $p.Kill() }
 Start-Sleep -Milliseconds 500

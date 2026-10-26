@@ -1,0 +1,56 @@
+# Measures the frames that actually reach the screen against the game's own swap
+# counter, for one launch configuration.
+#
+#   powershell -File scripts\present_probe.ps1 -GameRoot <game dir> -Tag cap144 -FpsCap 144
+#   -Env "NHL_VK_FULLSCREEN=1"     extra environment for the launch (k=v,k=v)
+#   -PresentMon <exe>              PresentMon CLI (default %USERPROFILE%\tools\presentmon)
+#
+# Boots the build through scripts\bench_playnow.ps1 (saved-profile quick path),
+# waits until play has started, records with PresentMon and samples GPU load,
+# then closes the game and prints tools\present_probe_summary.py's line: the
+# in-game counter ([nhl-present], frames presented to the window), PresentMon's
+# view, the game's swap rate ([nhl-vk-fps]) and GPU load.
+param(
+    [Parameter(Mandatory = $true)][string]$GameRoot,
+    [Parameter(Mandatory = $true)][string]$Tag,
+    [int]$FpsCap = -1,
+    [string]$Env = "",
+    [string]$PresentMon = "$env:USERPROFILE\tools\presentmon\PresentMon-2.6.0-x64.exe",
+    [int]$Seconds = 15
+)
+$ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent $PSScriptRoot
+$run = Join-Path $repo "out\bench\$Tag"
+$log = Join-Path $run "bench.log"
+
+# bench_playnow.ps1 in its own process. Empty arguments are dropped by Windows
+# PowerShell when starting a process, so only pass -Env when it is set.
+$benchArgs = @("-ExecutionPolicy", "Bypass", "-File", "`"$(Join-Path $repo 'scripts\bench_playnow.ps1')`"",
+               "-GameRoot", "`"$GameRoot`"", "-Tag", $Tag, "-FpsCap", "$FpsCap", "-Seconds", "120",
+               "-Cache", "`"$(Join-Path $repo 'out\bench\cache')`"")
+if ($Env) { $benchArgs += @("-Env", "`"$Env`"") }
+$bench = Start-Process -FilePath "powershell" -ArgumentList $benchArgs -PassThru -WindowStyle Hidden
+Write-Host "[probe] $Tag launching (cap $FpsCap$(if ($Env) { ", $Env" }))"
+
+$deadline = (Get-Date).AddSeconds(420)
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
+    if ((Test-Path $log) -and (Select-String -Path $log -Pattern "\[dev-pad\] mark ingame" -Quiet)) { break }
+}
+Start-Sleep -Seconds 10
+$csv = Join-Path $run "presentmon.csv"
+$gpu = @()
+$pm = Start-Process -FilePath $PresentMon -PassThru -WindowStyle Hidden -ArgumentList @(
+    "--process_name", "nhllegacy.exe", "--output_file", "`"$csv`"", "--timed", "$Seconds",
+    "--terminate_after_timed", "--stop_existing_session", "--no_console_stats")
+for ($i = 0; $i -lt $Seconds; $i++) {
+    $line = (& nvidia-smi -q -d UTILIZATION | Select-String -Pattern "^\s+GPU\s+:" | Select-Object -First 1)
+    if ($line) { $gpu += [int](($line.Line -split ":")[1].Trim().TrimEnd(" %")) }
+    Start-Sleep -Seconds 1
+}
+$pm.WaitForExit(30000) | Out-Null
+Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not $bench.HasExited) { $bench.Kill() }
+
+$gpuAvg = if ($gpu.Count) { ($gpu | Measure-Object -Average).Average } else { -1 }
+python (Join-Path $repo "tools\present_probe_summary.py") $csv $log $Tag $gpuAvg
