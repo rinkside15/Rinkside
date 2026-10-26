@@ -150,6 +150,10 @@ extern "C" int __llvm_profile_write_file(void);
 // AMD / non-hybrid CPUs. Confined to its own TU so <windows.h> stays out of here.
 void rex_pin_pcores_if_hybrid();
 
+// 1 ms system timer and no Windows power throttling for this process (also in
+// src/cpu_affinity.cpp): the SDK paces with Sleep(1). NHL_TIMER_RESOLUTION=0 skips.
+void rex_request_timer_resolution();
+
 #ifdef NHL_HAVE_VULKAN_BACKEND
 // Lockstep netplay (src/netplay.cpp). Env-gated (NHL_NETPLAY); no-op when unset.
 // Forward-declared so <winsock2.h> stays out of here.
@@ -171,6 +175,7 @@ class NhllegacyApp : public rex::ReXApp {
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
+    rex_request_timer_resolution();
 
 #ifdef NHL_HAVE_VULKAN_BACKEND
     // Open the netplay socket before the guest starts polling input.

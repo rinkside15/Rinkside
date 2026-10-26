@@ -317,6 +317,8 @@ endif()
 
 set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
+# timeBeginPeriod (src/cpu_affinity.cpp).
+target_link_libraries(nhllegacy PRIVATE winmm)
 
 if(WIN32)
     enable_language(RC)
