@@ -5,7 +5,7 @@ A player card's id is the player's game_id in the roster (the game draws the car
 the roster entry), so the card set must come from the same roster as the players' games:
 a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
 
-Per player with a headshot (the roster's hasportrait: a card of another shows a silhouette) on a team the game has jersey art for: position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
+Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
 country, and from the roster's ratings the five card ratings (skaters: skating,
 shooting, hands, checking, defence; goalies: glove, stick, five hole, rebounds,
 positioning) and an overall, weighted as the game's own NHL 12 card set rates its
@@ -127,13 +127,13 @@ def card(bio, i, means, team, card_id, prev, legacy):
     }
 
 
-def cards(db, old, teams):
+def cards(db, old, teams, photos_only=False):
     """The current players' cards (the roster pack's ratings and teams)."""
     bio, ratings = db.tables["cPbu"], ratings_of(db)
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
-        if not pid or not team or team not in teams or pid in have or pid not in ratings or not bio.get(i, "hasportrait"):
+        if not pid or not team or team not in teams or pid in have or pid not in ratings or (photos_only and not bio.get(i, "hasportrait")):
             continue
         out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
         have.add(pid)
@@ -227,6 +227,7 @@ def main():
     ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
     ap.add_argument("--puckpeak", required=True, help="the Puck Peak roster updater repo (reads the database)")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
+    ap.add_argument("--photos-only", action="store_true", help="current players only with a headshot")
     args = ap.parse_args()
     sys.path.insert(0, args.puckpeak)
     sys.path.insert(0, str(ROOT))
@@ -239,7 +240,7 @@ def main():
     db = roster_default.parse_db(tdb, roster.read_bytes())
     old, teams = read_dump(OLD_SET), art_teams(game)
     orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
-    rows = cards(db, old, teams)
+    rows = cards(db, old, teams, args.photos_only)
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
     write_dump(rows, args.out)
