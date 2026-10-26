@@ -28,7 +28,7 @@ public static class EashlStats
 
     private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
 
-    // Unscoped: asked for without a position (the club roster), counted over every skater position.
+    // Unscoped: asked for by club, not position (the club roster), counted over every skater position.
     private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false);
 
     private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
@@ -105,6 +105,12 @@ public static class EashlStats
             {
                 mAggregateKeyValue = 0, mEnableAggregation = false,
                 mKeyScopeValues = new SortedDictionary<long, long> { { 0, 10 } }
+            },
+            // The club roster's member stats are kept per club (the game fills in the club id).
+            ["club"] = new KeyScopeItem
+            {
+                mAggregateKeyValue = 0, mEnableAggregation = false,
+                mKeyScopeValues = new SortedDictionary<long, long> { { 0, uint.MaxValue } }
             }
         }
     };
@@ -120,8 +126,7 @@ public static class EashlStats
         {
             mName = name, mDesc = name, mCategoryName = name, mMetadata = name,
             mEntityType = group?.PosOrder.Length == 0 ? new BlazeObjectType() : User,
-            mKeyScopeNameValueMap = group is { Unscoped: true } ? new SortedDictionary<string, long>()
-                : new SortedDictionary<string, long> { { "pos", -1 } },
+            mKeyScopeNameValueMap = Scopes(group),
             mStatDescs = Enumerable.Range(0, group?.Width ?? Width).Select(i =>
             {
                 var statName = stats.TryGetValue(i, out var n) ? n : $"UNKNOWN_{i}";
@@ -151,12 +156,15 @@ public static class EashlStats
         return values;
     }
 
+    private static SortedDictionary<string, long> Scopes(StatGroup? group) =>
+        new() { { group is { Unscoped: true } ? "club" : "pos", -1 } };
+
     public static StatGroupList GroupList() => new()
     {
         mGroups = Groups.Select(g => new StatGroupSummary
         {
             mName = g.Key, mDesc = g.Key, mMetadata = g.Key,
-            mKeyScopeNameValueMap = new SortedDictionary<string, long> { { "pos", -1 } }
+            mKeyScopeNameValueMap = Scopes(g.Value)
         }).ToList()
     };
 
@@ -199,7 +207,8 @@ public static class EashlStats
         }
         return new KeyScopedStatValues
         {
-            mGroupName = request.mGroupName, mKeyString = pos == -1 ? "No_Scope_Defined" : "pos=" + pos,
+            mGroupName = request.mGroupName, mKeyString = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("club", out var club)
+                ? "club=" + club : pos == -1 ? "No_Scope_Defined" : "pos=" + pos,
             mLast = true, mViewId = request.mViewId,
             mStatValues = new StatValues { mEntityAggrList = new List<EntityStatAggregates>(), mEntityStatsList = list }
         };

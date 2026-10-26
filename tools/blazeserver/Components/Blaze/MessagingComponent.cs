@@ -77,6 +77,7 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         }
         var message = new ChatServerMessage
         {
+            mFlags = request.mFlags,
             mMessageId = id,
             mPayload = payload,
             mSource = new BlazeObjectId(account, 0x7802, 1),  // the sender's user
