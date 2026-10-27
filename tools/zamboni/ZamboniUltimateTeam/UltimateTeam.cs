@@ -27,6 +27,18 @@ public static class UltimateTeam
     // A player card's jersey number by its card db id (fcc_playercards.jerseynum, the roster's numbers).
     public static IReadOnlyDictionary<uint, byte> JerseyNumbers { get; set; } = new Dictionary<uint, byte>();
     public static byte JerseyOf(uint cardDbId) => JerseyNumbers.TryGetValue(cardDbId, out var n) ? n : (byte)0;
+
+    // Each NHL team's (home, away) uniform ids (fcc_kituniforms, tools/hut_cards.py): the club wears
+    // its active home and away jersey cards' teams (Anaheim's without one), in their current jerseys.
+    public static IReadOnlyDictionary<uint, (uint Home, uint Away)> KitUniforms { get; set; } =
+        new Dictionary<uint, (uint, uint)>();
+
+    public static uint UniformOf(CardData kit, bool away)
+    {
+        var team = kit.mCardId != 0 ? kit.mTeamId : 0;
+        if (!KitUniforms.TryGetValue(team, out var uniforms) && !KitUniforms.TryGetValue(0, out uniforms)) return 0;
+        return away ? uniforms.Away : uniforms.Home;
+    }
     public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.

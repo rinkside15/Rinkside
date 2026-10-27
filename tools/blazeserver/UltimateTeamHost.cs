@@ -31,6 +31,7 @@ public class UltimateTeamHost : IServerProvider
             LoadStaticTables(connectionString, staticDir);
             FillConsumableAttributes(connectionString);
             UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
+            UltimateTeam.KitUniforms = LoadKitUniforms(connectionString);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
@@ -86,6 +87,21 @@ public class UltimateTeamHost : IServerProvider
         while (reader.Read()) numbers[(uint)reader.GetInt32(0)] = (byte)Math.Min(reader.GetInt32(1), 99);
         Logger.Info($"HUT: jersey numbers for {numbers.Count} player cards");
         return numbers;
+    }
+
+    // Each NHL team's home and away uniform ids (fcc_kituniforms, tools/hut_cards.py).
+    private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
+    {
+        var uniforms = new Dictionary<uint, (uint, uint)>();
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using (var has = new NpgsqlCommand("SELECT to_regclass('public.fcc_kituniforms')::text", conn))
+            if (has.ExecuteScalar() is null or DBNull) return uniforms;
+        using var cmd = new NpgsqlCommand("SELECT teamid, home, away FROM fcc_kituniforms", conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) uniforms[(uint)reader.GetInt32(0)] = ((uint)reader.GetInt32(1), (uint)reader.GetInt32(2));
+        Logger.Info($"HUT: uniforms for {uniforms.Count} teams' jerseys");
+        return uniforms;
     }
 
     // Each dump: its CREATE TABLE, then the rows between "COPY ... FROM stdin;" and "\.".

@@ -1804,3 +1804,34 @@ extern "C" REX_FUNC(sub_82C43360) {
   if (g_seasons_menu == SeasonsMenu::Hut && id != 0 && id != 2) return;
   __imp__sub_82C43360(ctx, base);
 }
+
+// --- HUT jerseys and logos ----------------------------------------------------------------
+// A custom card's kind (its custom subtype: 1 logo, 2 home jersey, 3 away jersey, 4 arena)
+// is a byte of the game's card record (+672, read by sub_82F999C8) that the server's card
+// data does not carry. Every jersey and logo card had none, so My Collection hid them (none
+// could be made active) and the club wore Anaheim's home jersey and logo whatever the squad
+// named. The kind follows from the card's DBID (+616) as the game numbers them
+// (CARDHOUSE_DBID_BADGE 6000000, CARDHOUSE_DBID_KIT 6300000) and as tools/zamboni's kit
+// cards do: logos 6000000-6099999, home jerseys 6300000-6399999, away jerseys
+// 6400000-6499999. The card's team (+676) comes from the server already.
+REX_EXTERN(__imp__sub_82F999C8);
+extern "C" REX_FUNC(sub_82F999C8) {
+  const uint32_t card = ctx.r3.u32;
+  __imp__sub_82F999C8(ctx, base);
+  if (ctx.r3.u32 != 0) return;
+  const uint32_t dbid = REX_LOAD_U32(card + 616);
+  if (dbid >= 6000000 && dbid < 6100000) ctx.r3.u64 = 1;
+  else if (dbid >= 6300000 && dbid < 6400000) ctx.r3.u64 = 2;
+  else if (dbid >= 6400000 && dbid < 6500000) ctx.r3.u64 = 3;
+}
+
+// A logo card's asset (+680, read by sub_82F999D0) is its team's logo; the server's card
+// data has none, so every logo was asset 0, Anaheim's. It is the card's team (+676).
+REX_EXTERN(__imp__sub_82F999D0);
+extern "C" REX_FUNC(sub_82F999D0) {
+  const uint32_t card = ctx.r3.u32;
+  __imp__sub_82F999D0(ctx, base);
+  if (ctx.r3.u32 != 0) return;
+  const uint32_t dbid = REX_LOAD_U32(card + 616);
+  if (dbid >= 6000000 && dbid < 6100000) ctx.r3.u64 = REX_LOAD_U32(card + 676);
+}

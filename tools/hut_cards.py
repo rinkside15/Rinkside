@@ -223,6 +223,31 @@ def team_cards(game, static):
     return kits, badges
 
 
+def kit_uniforms(db):
+    """{team: (home uniform, away uniform)}: the uniform ids (rows of stockteamjerseys) of each
+    NHL team's default style-1 jerseys, dark for home and light for away, as Hockey Ultimate
+    Team's squad names them (JEHA / JEAA): the club wears its active jersey cards' teams."""
+    jerseys = db.tables["wgjx"]
+    out = {}
+    for row in range(jerseys.cur_rec):
+        team, style, default, light = (jerseys.get(row, f) for f in ("LQDG", "RLVc", "MSFy", "rhgU"))
+        if team >= 32 or style != 1 or not default:
+            continue
+        home, away = out.get(team, (None, None))
+        out[team] = (home if home is not None or light else row, away if away is not None or not light else row)
+    return {team: (home if home is not None else away, away if away is not None else home)
+            for team, (home, away) in out.items()}
+
+
+def write_kit_uniforms(uniforms, path):
+    lines = ["CREATE TABLE public.fcc12_kituniforms (", "    teamid integer,", "    home integer,",
+             "    away integer", ");", "",
+             "COPY public.fcc12_kituniforms (teamid, home, away) FROM stdin;"]
+    lines += ["\t".join(map(str, (team, home, away))) for team, (home, away) in sorted(uniforms.items())]
+    lines += ["\\.", ""]
+    pathlib.Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
@@ -247,6 +272,9 @@ def main():
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
+    uniforms = kit_uniforms(db)
+    write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
+    print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")
     kits, badges = team_cards(game, pathlib.Path(args.out).parent)
     print(f"{kits} jersey cards, {badges} logo cards (teams with art)")
 
