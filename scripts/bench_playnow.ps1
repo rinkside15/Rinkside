@@ -139,6 +139,25 @@ if (-not (WaitGameplay 240)) {
     exit 1
 }
 Start-Sleep -Seconds 15   # past the opening faceoff animation
+# Unfocused windows get throttled presents (and uneven frames), so put the game
+# in front before measuring. Windows only lets a background process take the
+# foreground right after a key event, hence the Alt tap.
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class BenchFg {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+}
+'@
+$p.Refresh()
+if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+    [BenchFg]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)   # Alt down
+    [BenchFg]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)   # Alt up
+    [BenchFg]::ShowWindow($p.MainWindowHandle, 9) | Out-Null   # SW_RESTORE
+    [BenchFg]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+}
+Start-Sleep -Seconds 1
 Send @("shot 04_gameplay", "mark ingame", "wait $($Seconds * 1000)", "shot 05_end", "mark done")
 Write-Host "[bench] in gameplay; measuring $Seconds s"
 $deadline = (Get-Date).AddSeconds($Seconds + 60)
@@ -150,3 +169,12 @@ if (-not $p.HasExited) { $p.Kill() }
 Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
 python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
+# Seconds in the measured window when the game window was in the background.
+$afterMark = $false; $bg = 0; $fg = 0
+foreach ($line in Get-Content $log) {
+    if ($line -match "\[dev-pad\] mark ingame") { $afterMark = $true }
+    if ($afterMark -and $line -match "\[nhl-present\].* focus=(\d)") {
+        if ($Matches[1] -eq "1") { $fg++ } else { $bg++ }
+    }
+}
+Write-Host "window focused: $fg s, in background: $bg s$(if ($bg -gt 0) { '  (WARNING: background seconds are throttled)' })"
