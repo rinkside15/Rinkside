@@ -58,6 +58,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - Vulkan texture descriptor sets kept for draws with unchanged bindings
 #    - REX_CP_WAIT_STATS=1: log what WAIT_REG_MEM packets wait on
 #    - RequestEarlyGuestVblank (uncapped: flip right away, src/frame_pacing.cpp)
+#    - vulkan_prefer_present_mode_mailbox: mailbox where offered, else immediate
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -67,7 +68,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-cp-cpu-round2.patch"),
              (Join-Path $repo "sdk\rexglue-vk-texture-descriptor-reuse.patch"),
              (Join-Path $repo "sdk\rexglue-cp-wait-stats.patch"),
-             (Join-Path $repo "sdk\rexglue-early-vblank.patch"))
+             (Join-Path $repo "sdk\rexglue-early-vblank.patch"),
+             (Join-Path $repo "sdk\rexglue-present-prefer-mailbox.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

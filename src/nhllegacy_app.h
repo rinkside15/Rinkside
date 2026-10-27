@@ -77,7 +77,7 @@
 REXCVAR_DECLARE(bool, protect_zero);
 REXCVAR_DECLARE(bool, scribble_heap);
 REXCVAR_DECLARE(bool, vsync);
-REXCVAR_DECLARE(bool, vulkan_allow_present_mode_immediate);
+REXCVAR_DECLARE(bool, vulkan_prefer_present_mode_mailbox);
 REXCVAR_DECLARE(bool, execute_unclipped_draw_vs_on_cpu);
 REXCVAR_DECLARE(bool, gpu_allow_invalid_fetch_constants);
 // Audio queue depth (frames buffered before the SDL device callback underruns to
@@ -234,14 +234,16 @@ class NhllegacyApp : public rex::ReXApp {
       // Perf measurement wants the present rate uncapped: vsync is forced on below
       // (console-pacing experiment) and would peg fps at the refresh rate, hiding
       // both headroom and dense-scene drops. NHL_VK_NO_VSYNC=1 frees it.
-      // Present mode: mailbox, not immediate. With V-Sync off the SDK prefers
+      // Present mode: mailbox ahead of immediate. With V-Sync off the SDK prefers
       // immediate, which in a window on NVIDIA goes through a slow copy path:
       // measured uncapped, windowed and focused, 129 fps shown with gaps up to
       // 412 ms (immediate) vs 153 fps with gaps up to 41 ms (mailbox). Mailbox
-      // still shows the newest frame without waiting for vblank.
+      // still shows the newest frame without waiting for vblank. Only preferred,
+      // not forced: drivers without mailbox (AMD on Windows) keep immediate
+      // instead of falling back to a refresh-rate-limited FIFO mode.
       // NHL_VK_PRESENT_IMMEDIATE=1 restores immediate for A/B tests.
       if (!std::getenv("NHL_VK_PRESENT_IMMEDIATE")) {
-        REXCVAR_SET(vulkan_allow_present_mode_immediate, false);
+        REXCVAR_SET(vulkan_prefer_present_mode_mailbox, true);
       }
       if (std::getenv("NHL_VK_NO_VSYNC")) {
         REXCVAR_SET(vsync, false);
