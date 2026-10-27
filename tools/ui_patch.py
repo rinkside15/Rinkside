@@ -121,8 +121,14 @@ def returning_first(ret, body):
     return old, bytes.fromhex(ret) + old[2:]
 
 FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
-# Hockey Ultimate Team's Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}).
-TEAM_OF_THE_WEEK_ITEM = bytes.fromhex("a201a2f5a20675b502435ab0f1")
+# Hockey Ultimate Team's menu items to drop. HUT is a mode to mess around in on RinkSide
+# (unlimited coins, nothing ranked; its Online Seasons stay as the online matchmaking, with
+# no season results kept): Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}) and
+# Trading ({name: FUT_TRADING, subMenu: arrTrading}).
+DROPPED_FUT_ITEMS = tuple(bytes.fromhex(h) for h in (
+    "a201a2f5a20675b502435ab0f1",
+    "a201a2f8a2c3aec8afd6b502435ab0f1",
+))
 
 
 def no_op(length):
@@ -461,11 +467,12 @@ def patch_zone_online_main(raw):
 
 def patch_fut_menu(raw):
     script = entry_data(raw, "0")
-    if script.count(TEAM_OF_THE_WEEK_ITEM) != 1:
-        raise ValueError("the Team of the Week menu item was not found (unexpected game version?)")
-    script = script.replace(TEAM_OF_THE_WEEK_ITEM, no_op(len(TEAM_OF_THE_WEEK_ITEM)))
+    for item in DROPPED_FUT_ITEMS:
+        if script.count(item) != 1:
+            raise ValueError("a Hockey Ultimate Team menu item was not found (unexpected game version?)")
+        script = script.replace(item, no_op(len(item)))
     out, how = replace_entry(raw, "0", script)
-    return out, 1, how
+    return out, len(DROPPED_FUT_ITEMS), how
 
 
 def patch_club_campus_menu(raw):
@@ -525,7 +532,7 @@ PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
-    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week"),
+    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week and Trading"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),

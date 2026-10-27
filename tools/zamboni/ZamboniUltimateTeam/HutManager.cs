@@ -121,7 +121,8 @@ public static class HutManager
         {
             return new GeneralInfo
             {
-                mCredits = Math.Max(reader.GetInt32(reader.GetOrdinal("pucks")), UltimateTeam.MinimumCredits),
+                mCredits = UltimateTeam.Sandbox ? UltimateTeam.SandboxCredits
+                    : Math.Max(reader.GetInt32(reader.GetOrdinal("pucks")), UltimateTeam.MinimumCredits),
                 mStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("stats")).ToList(),
             };
         }

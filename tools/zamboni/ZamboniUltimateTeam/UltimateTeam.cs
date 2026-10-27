@@ -18,6 +18,11 @@ public static class UltimateTeam
     // RinkSide: the credits of a new club, and of a game (by its result: won, a draw or lost in
     // overtime, lost) besides the game's own award.
     public static int StartingCredits { get; set; } = 1000;
+    // RinkSide: HUT is a mode to mess around in. Every club has this many credits, always:
+    // buying never takes them and games pay none. Contracts never run out and injuries do not
+    // carry over. 0: the original economy.
+    public static int SandboxCredits { get; set; }
+    public static bool Sandbox => SandboxCredits > 0;
     public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.
