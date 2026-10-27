@@ -78,6 +78,7 @@ REXCVAR_DECLARE(bool, protect_zero);
 REXCVAR_DECLARE(bool, scribble_heap);
 REXCVAR_DECLARE(bool, vsync);
 REXCVAR_DECLARE(bool, vulkan_allow_present_mode_immediate);
+REXCVAR_DECLARE(bool, execute_unclipped_draw_vs_on_cpu);
 REXCVAR_DECLARE(bool, gpu_allow_invalid_fetch_constants);
 // Audio queue depth (frames buffered before the SDL device callback underruns to
 // silence — the audible pop). Default 8 (~43 ms) is thin when the CP thread stalls
@@ -212,12 +213,24 @@ class NhllegacyApp : public rex::ReXApp {
       // taps IssueSwap/IssueDraw for the [nhl-vk-fps] report. Forwards to the base
       // Vulkan backend otherwise, so rendering matches the stock path.
       config.graphics = std::make_unique<nhl::graphics::NhlVkGraphicsSystem>();
-      // NOTE: the Vulkan backend only honors "fsi" (Path::kPixelShaderInterlock —
-      // the real per-tile EDRAM path the in-game 3D scene needs). ANY other value
-      // (incl. "rov") falls through to kHostRenderTargets (== D3D12 "rtv"), which
-      // renders the in-game scene black/missing. So default to fsi, not rov.
+      // Render-target path: host render targets ("fbo", the GPU's own render
+      // targets and blending) by default. "fsi" emulates the 360's EDRAM per
+      // pixel with fragment shader interlock: exact, but every pixel takes an
+      // interlock and writes a storage buffer. Play Now on an RTX 4090: 5.9 ms
+      // GPU per frame on fsi vs 4.4 ms on fbo, GPU load 89% vs 61%.
+      // The host path used to draw the 3D scene black: a few 4x MSAA depth passes
+      // were estimated to cover all of EDRAM, took ownership of the scene's
+      // color, and the next resolve read depth. Estimating draw extents by
+      // running the vertex shader on the CPU (execute_unclipped_draw_vs_on_cpu)
+      // gives them their real size. NHL_VK_RT_PATH=fsi restores the EDRAM path.
       const char* vk_rt = std::getenv("NHL_VK_RT_PATH");
-      REXCVAR_SET(render_target_path_vulkan, std::string(vk_rt ? vk_rt : "fsi"));
+      const std::string rt_path = vk_rt && *vk_rt ? vk_rt : "fbo";
+      REXCVAR_SET(render_target_path_vulkan, rt_path);
+      if (rt_path != "fsi") {
+        REXCVAR_SET(execute_unclipped_draw_vs_on_cpu, true);
+      }
+      REXLOG_INFO("[nhl-vk] render target path: {}", rt_path == "fsi" ? "fsi (EDRAM emulation)"
+                                                                       : "host render targets");
       // Perf measurement wants the present rate uncapped: vsync is forced on below
       // (console-pacing experiment) and would peg fps at the refresh rate, hiding
       // both headroom and dense-scene drops. NHL_VK_NO_VSYNC=1 frees it.
