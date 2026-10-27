@@ -1,0 +1,45 @@
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index a296ad1..7b4d05b 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -55,6 +55,10 @@ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_mailbox, true, "UI/Vulkan",
+ REXCVAR_DEFINE_BOOL(vulkan_allow_present_mode_fifo_relaxed, true, "UI/Vulkan",
+                     "Allow FIFO relaxed present mode");
+ 
++REXCVAR_DEFINE_BOOL(vulkan_prefer_present_mode_mailbox, false, "UI/Vulkan",
++                    "Use mailbox present mode ahead of immediate where the surface supports "
++                    "it (otherwise the usual order applies, immediate first)");
++
+ namespace rex {
+ namespace ui {
+ namespace vulkan {
+@@ -1355,7 +1359,16 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   // interfering with GPU command processing, and also to allow tearing so
+   // variable refresh rate may be used where it's available.
+   // Note: If the priorities here are changes, update the cvar descriptions.
+-  if (REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
++  const bool mailbox_available =
++      std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_MAILBOX_KHR) !=
++      present_modes.cend();
++  if (REXCVAR_GET(vulkan_prefer_present_mode_mailbox) &&
++      REXCVAR_GET(vulkan_allow_present_mode_mailbox) && mailbox_available) {
++    // Preferred by the title over immediate, which can be slow in a window on
++    // some drivers. Drivers without mailbox (AMD on Windows, for instance) fall
++    // through to immediate rather than a refresh-rate-limited FIFO mode.
++    swapchain_create_info.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
++  } else if (REXCVAR_GET(vulkan_allow_present_mode_immediate) &&
+       std::find(present_modes.cbegin(), present_modes.cend(), VK_PRESENT_MODE_IMMEDIATE_KHR) !=
+           present_modes.cend()) {
+     // Allowing tearing to reduce latency, and possibly variable refresh rate
+@@ -1377,6 +1390,11 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+     // Highest latency (but always guaranteed to be available).
+     swapchain_create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+   }
++  REXLOG_INFO("VulkanPresenter: present mode {}",
++              swapchain_create_info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR      ? "immediate"
++              : swapchain_create_info.presentMode == VK_PRESENT_MODE_MAILBOX_KHR      ? "mailbox"
++              : swapchain_create_info.presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "FIFO relaxed"
++                                                                                      : "FIFO");
+   swapchain_create_info.clipped = VK_TRUE;
+   swapchain_create_info.oldSwapchain = old_swapchain;
+   VkSwapchainKHR swapchain;
