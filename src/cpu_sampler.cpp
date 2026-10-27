@@ -40,12 +40,44 @@
 
 namespace {
 
+constexpr int kMaxFrames = 32;
+
 struct ThreadSamples {
   DWORD tid = 0;
   std::string name;
   uint64_t samples = 0;
   std::unordered_map<uint64_t, uint32_t> rips;  // instruction pointer -> count
+  // Call stacks: frame 0 is the leaf. Stored flat, kMaxFrames per sample, 0-padded.
+  std::vector<uint64_t> stacks;
+  // Committed stack region (from the first sample), bounds for stack reads.
+  uint64_t stack_lo = 0, stack_hi = 0;
 };
+
+// Unwinds a paused thread's stack into frames[] with the images' unwind data.
+// Allocates nothing (the paused thread may hold the heap lock) and reads the
+// stack only inside [stack_lo, stack_hi). Returns the frame count.
+int Unwind(CONTEXT ctx, uint64_t stack_lo, uint64_t stack_hi, uint64_t* frames) {
+  int n = 0;
+  frames[n++] = ctx.Rip;
+  while (n < kMaxFrames) {
+    DWORD64 image_base = 0;
+    PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &image_base, nullptr);
+    if (fe) {
+      PVOID handler_data = nullptr;
+      DWORD64 establisher = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, ctx.Rip, fe, &ctx, &handler_data,
+                       &establisher, nullptr);
+    } else {
+      // Leaf function without unwind data: the return address is at [rsp].
+      if (ctx.Rsp < stack_lo || ctx.Rsp + 8 > stack_hi) break;
+      ctx.Rip = *reinterpret_cast<const uint64_t*>(ctx.Rsp);
+      ctx.Rsp += 8;
+    }
+    if (!ctx.Rip || ctx.Rsp < stack_lo || ctx.Rsp > stack_hi) break;
+    frames[n++] = ctx.Rip;
+  }
+  return n;
+}
 
 std::string ThreadName(HANDLE h) {
   PWSTR desc = nullptr;
@@ -126,15 +158,30 @@ void Run(double delay_s, double seconds) {
     for (DWORD tid : tids) {
       auto it = handles.find(tid);
       if (it == handles.end()) continue;
+      ThreadSamples& t = threads[tid];
       CONTEXT ctx{};
-      ctx.ContextFlags = CONTEXT_CONTROL;
+      ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+      uint64_t frames[kMaxFrames] = {};
+      int nframes = 0;
       if (SuspendThread(it->second) == DWORD(-1)) continue;
       const BOOL ok = GetThreadContext(it->second, &ctx);
+      if (ok) {
+        if (!t.stack_hi) {
+          MEMORY_BASIC_INFORMATION mbi{};
+          if (VirtualQuery(reinterpret_cast<void*>(ctx.Rsp), &mbi, sizeof(mbi))) {
+            t.stack_lo = uint64_t(mbi.BaseAddress);
+            t.stack_hi = uint64_t(mbi.BaseAddress) + mbi.RegionSize;
+          }
+        }
+        if (t.stack_hi && ctx.Rsp >= t.stack_lo && ctx.Rsp < t.stack_hi) {
+          nframes = Unwind(ctx, t.stack_lo, t.stack_hi, frames);
+        }
+      }
       ResumeThread(it->second);
       if (!ok) continue;
-      ThreadSamples& t = threads[tid];
       ++t.samples;
       ++t.rips[ctx.Rip];
+      if (nframes) t.stacks.insert(t.stacks.end(), frames, frames + kMaxFrames);
     }
     ++ticks;
     Sleep(1);
@@ -193,6 +240,51 @@ void Run(double delay_s, double seconds) {
     for (size_t i = 0; i < funcs.size() && i < 40; ++i) {
       std::fprintf(f, "  %6.2f%%  %s\n", 100.0 * double(funcs[i].first) / double(t->samples),
                    funcs[i].second.c_str());
+    }
+    // Inclusive (on the stack at all), and for driver / Windows leaves the first
+    // frame in our own modules (the game or SDK function that made the call).
+    const size_t nstacks = t->stacks.size() / kMaxFrames;
+    if (nstacks) {
+      auto ours = [](const std::string& fn) {
+        return fn.rfind("nhllegacy!", 0) == 0 || fn.rfind("rexruntime", 0) == 0;
+      };
+      std::unordered_map<std::string, uint64_t> inclusive, external_callers;
+      for (size_t i = 0; i < nstacks; ++i) {
+        const uint64_t* st = &t->stacks[i * kMaxFrames];
+        std::vector<const std::string*> seen;
+        for (int k = 0; k < kMaxFrames && st[k]; ++k) {
+          const std::string& fn = name_of(st[k]);
+          if (std::find_if(seen.begin(), seen.end(),
+                           [&](const std::string* p) { return *p == fn; }) == seen.end()) {
+            seen.push_back(&fn);
+            ++inclusive[fn];
+          }
+        }
+        const std::string& leaf = name_of(st[0]);
+        if (!ours(leaf) && !is_wait(leaf)) {
+          for (int k = 1; k < kMaxFrames && st[k]; ++k) {
+            const std::string& fn = name_of(st[k]);
+            if (ours(fn)) {
+              ++external_callers[fn];
+              break;
+            }
+          }
+        }
+      }
+      auto dump = [&](const char* title, std::unordered_map<std::string, uint64_t>& m,
+                      size_t max) {
+        std::vector<std::pair<uint64_t, std::string>> v;
+        for (auto& [name, n] : m) v.emplace_back(n, name);
+        std::sort(v.rbegin(), v.rend());
+        std::fprintf(f, "  -- %s\n", title);
+        for (size_t i = 0; i < v.size() && i < max; ++i) {
+          std::fprintf(f, "  %6.2f%%  %s\n", 100.0 * double(v[i].first) / double(nstacks),
+                       v[i].second.c_str());
+        }
+      };
+      dump("inclusive (on the call stack)", inclusive, 45);
+      dump("time in driver / Windows code, by the game or SDK function that called it",
+           external_callers, 25);
     }
     std::fprintf(f, "\n");
   }
