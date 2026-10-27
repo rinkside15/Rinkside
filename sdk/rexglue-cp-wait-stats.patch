@@ -1,0 +1,145 @@
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index 43acdb2..d68cfc6 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <cinttypes>
+ #include <cmath>
+ #include <cstdlib>
+@@ -1145,6 +1146,98 @@ bool CommandProcessor::ExecutePacketType3_INDIRECT_BUFFER(memory::RingBuffer* re
+   return true;
+ }
+ 
++namespace {
++
++// REX_CP_WAIT_STATS=1: every 5 s, log which registers / memory addresses
++// WAIT_REG_MEM packets had to wait on, how often and for how long in total.
++// Only touched by the command processor thread.
++class WaitRegMemStats {
++ public:
++  static bool enabled() {
++    static const bool on = [] {
++      const char* v = std::getenv("REX_CP_WAIT_STATS");
++      return v && *v && *v != '0';
++    }();
++    return on;
++  }
++
++  void Add(bool is_memory, uint32_t address, uint32_t wait_info, uint32_t ref, uint32_t mask,
++           std::chrono::steady_clock::duration waited) {
++    const uint64_t key = (uint64_t(is_memory) << 32) | address;
++    Entry* entry = nullptr;
++    for (Entry& e : entries_) {
++      if (e.count && e.key == key) {
++        entry = &e;
++        break;
++      }
++    }
++    if (!entry) {
++      for (Entry& e : entries_) {
++        if (!e.count) {
++          entry = &e;
++          break;
++        }
++      }
++    }
++    if (!entry) {
++      ++dropped_;
++    } else {
++      entry->key = key;
++      entry->wait_info = wait_info;
++      entry->ref = ref;
++      entry->mask = mask;
++      ++entry->count;
++      entry->total += waited;
++      entry->max = std::max(entry->max, waited);
++    }
++    const auto now = std::chrono::steady_clock::now();
++    if (window_start_ == std::chrono::steady_clock::time_point()) {
++      window_start_ = now;
++    } else if (now - window_start_ >= std::chrono::seconds(5)) {
++      Flush(now);
++    }
++  }
++
++ private:
++  struct Entry {
++    uint64_t key = 0;
++    uint32_t wait_info = 0, ref = 0, mask = 0;
++    uint64_t count = 0;
++    std::chrono::steady_clock::duration total{}, max{};
++  };
++
++  void Flush(std::chrono::steady_clock::time_point now) {
++    using us = std::chrono::microseconds;
++    const double window_s = std::chrono::duration<double>(now - window_start_).count();
++    for (Entry& e : entries_) {
++      if (!e.count) {
++        continue;
++      }
++      REXLOG_INFO(
++          "[cp-wait] {} {:08X} func {} ref {:08X} mask {:08X}: {} waits ({:.0f}/s), {:.2f} ms/s "
++          "total, max {} us",
++          (e.key >> 32) ? "mem" : "reg", uint32_t(e.key), e.wait_info & 7, e.ref, e.mask, e.count,
++          e.count / window_s,
++          std::chrono::duration<double, std::milli>(e.total).count() / window_s,
++          std::chrono::duration_cast<us>(e.max).count());
++      e = Entry();
++    }
++    if (dropped_) {
++      REXLOG_INFO("[cp-wait] {} waits on further addresses not listed", dropped_);
++      dropped_ = 0;
++    }
++    window_start_ = now;
++  }
++
++  Entry entries_[16];
++  uint64_t dropped_ = 0;
++  std::chrono::steady_clock::time_point window_start_{};
++};
++
++WaitRegMemStats wait_reg_mem_stats;
++
++}  // namespace
++
+ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reader, uint32_t packet,
+                                                        uint32_t count) {
+   SCOPE_profile_cpu_f("gpu");
+@@ -1159,6 +1252,10 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+ 
+   bool is_memory = (wait_info & 0x10) != 0;
+ 
++  const bool collect_stats = WaitRegMemStats::enabled();
++  std::chrono::steady_clock::time_point wait_start{};
++  bool waited = false;
++
+   bool matched = false;
+   do {
+     uint32_t value = 0;
+@@ -1201,6 +1298,10 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+         break;
+     }
+     if (!matched) {
++      if (collect_stats && !waited) {
++        waited = true;
++        wait_start = std::chrono::steady_clock::now();
++      }
+       // The awaited value may be a deferred backend write (async occlusion query).
+       if (command_processor_idle_poll) {
+         command_processor_idle_poll(this);
+@@ -1227,6 +1328,11 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+     }
+   } while (!matched);
+ 
++  if (waited) {
++    wait_reg_mem_stats.Add(is_memory, poll_reg_addr, wait_info, ref, mask,
++                           std::chrono::steady_clock::now() - wait_start);
++  }
++
+   return true;
+ }
+ 
