@@ -12,10 +12,11 @@ and the party tile is the last of the four (quick match, custom, friend, party),
 so 3 everywhere drops it, as the PS3 game does. In Apt bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
-Play > Online: Online Versus Play, Online Team Play and Online Shootout only.
+Play > Online: Online Versus Play, Online Team Play, Online Shootout and the EA SPORTS
+Hockey League.
 mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
-calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}), the
-EA SPORTS Hockey League's (buildEASHLMenu()) and EA SPORTS Arena's
+calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}) and
+EA SPORTS Arena's
 ({cbDynamic: gDynamicArenaMenuCB, ...}) become "push 0, pop" (59 17) of the
 same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
 (TXT_LOCAL_MEDIA).
@@ -23,7 +24,7 @@ same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
 Main menu: Leaderboards instead of Community (and so no Player Hub): the root item
 {name: TXT_COMMUNITY, subMenu: arrCommunity} is rewritten in place as Community's
 Leaderboards item {name: "Leaderboards", screenID: "$online$"}. Hockey Ultimate
-Team: no Team of the Week (futmenuitems' item becomes no-ops). Leaderboards: A and R3
+Team: no Team of the Week, Trading, Stats or Tournaments (futmenuitems' items become no-ops). Leaderboards: A and R3
 on a row do nothing (no player popup, no Player Hub).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
@@ -48,17 +49,18 @@ import argparse
 import pathlib
 import struct
 
+import roster_pack
+
 MATCHMAKING = "fe/ion/online/screens/matchmaking/matchmakingscreen.big"
 # push "PS3" (constant 0x66), Equals2, Not, If: then push 3 / push 4 for the tile count.
 PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
 
 MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
-# The menu items to drop: Play > Online's GM Connected, EA SPORTS Hockey League and
-# EA SPORTS Arena; Community's Lobby and My Highlights.
+# The menu items to drop: Play > Online's GM Connected and EA SPORTS Arena;
+# Community's Lobby and My Highlights.
 DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a200a231a201ae2caf32b502435aae2ca302c04ea3018c5d",
-    "59a2423d5aae2ca302c04ea3018c5d",
     "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
     "a200a302d1a20ea20fb502435aae2ca302444ea3018c5d",
     "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
@@ -121,8 +123,17 @@ def returning_first(ret, body):
     return old, bytes.fromhex(ret) + old[2:]
 
 FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
-# Hockey Ultimate Team's Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}).
-TEAM_OF_THE_WEEK_ITEM = bytes.fromhex("a201a2f5a20675b502435ab0f1")
+# Hockey Ultimate Team's menu items to drop. HUT is a mode to mess around in on RinkSide
+# (unlimited coins, nothing ranked; its Online Seasons stay as the online matchmaking, with
+# no season results kept): Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}),
+# Trading ({name: FUT_TRADING, subMenu: arrTrading}), Stats ({name: TXT_STATS, subMenu: arrStats})
+# and Play's Tournaments ({name: EnterTournament, screenID} in arrPlayMatch).
+DROPPED_FUT_ITEMS = tuple(bytes.fromhex(h) for h in (
+    "a201a2f5a20675b502435ab0f1",
+    "a201a2f8a2c3aec8afd6b502435ab0f1",
+    "a201a2f9a2c3aec8afdab502435ab0f1",
+    "a201a30100a20675b502435ab0f1",
+))
 
 
 def no_op(length):
@@ -141,6 +152,16 @@ def drop_menu_items(script):
             script = script.replace(item, no_op(len(item)))
             count += 1
     return script, count
+
+CLUB_CAMPUS_MENU = "fe/ion/game/screens/online/clubs/clubcampusmenu.big"
+# EASHL's hub: Around the League (`clubCampusMenu.arrRootMenu.push(buildSubmenu(
+# "OSDK_CLUBS_AROUND_THE_LEAGUE", buildAroundTheLeagueSubMenu()))`) and Club Info's Recent
+# Games ({name: OSDK_CLUBS_MNU_RECENT_GAMES, screenID}): RinkSide's website has the club
+# standings and recent club games instead.
+DROPPED_CLUB_ITEMS = tuple(bytes.fromhex(h) for h in (
+    "59a23b3da23cb502a23d3d5aae22af23b22a",
+    "a202a26da226ae27b502435ab901b22a",
+))
 
 ONLINE_HELPERS = "fe/ion/game/pods/helpers/onlinehelpers.big"
 HELPERS_CONST_SHIFT = 6  # constant index in the script + 6 = item in the constant file
@@ -409,8 +430,21 @@ def patch_online_helpers(raw):
     return raw, 1, f"{how}, constants {how_const}"
 
 
+# Hockey Ultimate Team is off for now (its jerseys and logos are not done): its main menu
+# item stays, but choosing it does nothing. Choosing an item hides the menu and calls the
+# menu's callback, whose TXT_HUT case did the login check and enterCardsModeMenu. That case
+# now brings the menu back (`restoreMenu()`, as the other cases do when they open nothing)
+# and jumps to the callback's end (`jump +0x1748`, as the case itself ends).
+HUT_ENTRY_OFF = (bytes.fromhex("a30142741d5971a301134ea301145273"),
+                 bytes.fromhex("59b066" "9900001748" "01134ea301145273"))
+
+
 def patch_main_menu(raw):
     script, count = drop_menu_items(entry_data(raw, "0"))
+    old, new = HUT_ENTRY_OFF
+    if script.count(old) != 1:
+        raise ValueError("Hockey Ultimate Team's menu entry was not found (unexpected game version?)")
+    script = script.replace(old, new)
     if count != len(DROPPED_MENU_ITEMS):
         raise ValueError("the menu items to drop were not found (unexpected game version?)")
     if script.count(COMMUNITY_ITEM) != 1:
@@ -418,7 +452,7 @@ def patch_main_menu(raw):
     script = script.replace(COMMUNITY_ITEM,
                             no_op(len(COMMUNITY_ITEM) - len(LEADERBOARDS_ITEM)) + LEADERBOARDS_ITEM)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 1, how
+    return out, count + 2, how
 
 
 def patch_leaderboard(raw):
@@ -451,11 +485,22 @@ def patch_zone_online_main(raw):
 
 def patch_fut_menu(raw):
     script = entry_data(raw, "0")
-    if script.count(TEAM_OF_THE_WEEK_ITEM) != 1:
-        raise ValueError("the Team of the Week menu item was not found (unexpected game version?)")
-    script = script.replace(TEAM_OF_THE_WEEK_ITEM, no_op(len(TEAM_OF_THE_WEEK_ITEM)))
+    for item in DROPPED_FUT_ITEMS:
+        if script.count(item) != 1:
+            raise ValueError("a Hockey Ultimate Team menu item was not found (unexpected game version?)")
+        script = script.replace(item, no_op(len(item)))
     out, how = replace_entry(raw, "0", script)
-    return out, 1, how
+    return out, len(DROPPED_FUT_ITEMS), how
+
+
+def patch_club_campus_menu(raw):
+    script = entry_data(raw, "0")
+    for item in DROPPED_CLUB_ITEMS:
+        if script.count(item) != 1:
+            raise ValueError("an EASHL hub menu item was not found (unexpected game version?)")
+        script = script.replace(item, no_op(len(item)))
+    out, how = replace_entry(raw, "0", script)
+    return out, len(DROPPED_CLUB_ITEMS), how
 
 
 def replace_entry(raw, name, patched):
@@ -504,8 +549,9 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected, EASHL and Arena; Leaderboards in Community's place"),
-    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place; Hockey Ultimate Team off"),
+    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
+    (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
@@ -524,6 +570,11 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(out)
         print(f"{path}: {what} ({how}) -> {target}")
+    for path, source in roster_pack.KIT_CARD_PICTURES.items():
+        target = game / "_mods" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((game / "_compiled" / source).read_bytes())
+        print(f"{path}: Hockey Ultimate Team's jersey card picture ({source}) -> {target}")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,9 @@ class Subprocess {
   ~Subprocess() { Stop(); }
 
   // command_line is passed to CreateProcessW verbatim (quote paths yourself).
-  bool Start(const std::wstring& command_line) {
+  // merge_stderr: the child's stderr goes to the stdout pipe too (text output only;
+  // binary protocols on stdout keep it off).
+  bool Start(const std::wstring& command_line, bool merge_stderr = false) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE in_read = nullptr, out_write = nullptr;
     if (!CreatePipe(&in_read, &stdin_write_, &sa, 1 << 20)) return false;
@@ -40,7 +42,7 @@ class Subprocess {
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = in_read;
     si.hStdOutput = out_write;
-    si.hStdError = nul;
+    si.hStdError = merge_stderr ? out_write : nul;
     std::wstring cmd = command_line;  // CreateProcessW may modify the buffer
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
                              nullptr, nullptr, &si, &pi_);
@@ -82,6 +84,16 @@ class Subprocess {
       size -= n;
     }
     return true;
+  }
+
+  // Waits for the child to exit (after reading its output to the end); its exit
+  // code, or -1 if it was never started.
+  int Wait() {
+    if (!pi_.hProcess) return -1;
+    WaitForSingleObject(pi_.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi_.hProcess, &code);
+    return static_cast<int>(code);
   }
 
   void CloseStdin() {

@@ -5,7 +5,7 @@ A player card's id is the player's game_id in the roster (the game draws the car
 the roster entry), so the card set must come from the same roster as the players' games:
 a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
 
-Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team,
+Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team, jersey number,
 country, and from the roster's ratings the five card ratings (skaters: skating,
 shooting, hands, checking, defence; goalies: glove, stick, five hole, rebounds,
 positioning) and an overall, weighted as the game's own NHL 12 card set rates its
@@ -57,7 +57,7 @@ RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones
 COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
            "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
            "rating", "injury", "fieldpos", "formationid", "attribute4", "attribute2", "attribute3",
-           "injuryduration", "attribute7", "rare", "zrating", "zvictory", "zlegendary", "legacy")
+           "injuryduration", "attribute7", "rare", "zrating", "zvictory", "zlegendary", "legacy", "jerseynum")
 TEXT = {"firstname", "lastname", "commonname"}
 
 
@@ -123,7 +123,7 @@ def card(bio, i, means, team, card_id, prev, legacy):
         "attribute7": int(prev.get("attribute7", 1)), "attribute8": int(prev.get("attribute8", 80)),
         "stat1": 0, "stat2": 0, "stat3": 0, "stat4": 0, "stat5": 0, "injury": 0, "injuryduration": 0,
         "formationid": 1, "rare": int(overall >= RARE_FROM), "zrating": overall - 3,
-        "zvictory": 0, "zlegendary": 0, "legacy": legacy,
+        "zvictory": 0, "zlegendary": 0, "legacy": legacy, "jerseynum": bio.get(i, "jersey"),
     }
 
 
@@ -142,7 +142,8 @@ def cards(db, old, teams, photos_only=False):
 
 def names_of(db):
     bio = db.tables["cPbu"]
-    return {bio.get(i, "game_id"): (bio.get(i, "firstname"), bio.get(i, "lastname"), bio.get(i, "hasportrait"))
+    return {bio.get(i, "game_id"): (bio.get(i, "firstname"), bio.get(i, "lastname"), bio.get(i, "hasportrait"),
+                                    bio.get(i, "jersey"))
             for i in range(bio.cur_rec)}
 
 
@@ -170,8 +171,8 @@ def legacy_cards(orig, db, old, teams):
     for cid, row in old.items():
         if cid >= 1 << 24 and now.get(cid & 0xFFFFFF, (None, None))[1] == row["lastname"]:
             legend = {c: (None if row.get(c) in (None, "\\N") else (row[c] if c in TEXT else int(row[c])))
-                      for c in COLUMNS if c != "legacy"}
-            out.append({**legend, "legacy": 1})
+                      for c in COLUMNS if c not in ("legacy", "jerseynum")}
+            out.append({**legend, "legacy": 1, "jerseynum": now[cid & 0xFFFFFF][3]})
     return out
 
 
@@ -222,6 +223,31 @@ def team_cards(game, static):
     return kits, badges
 
 
+def kit_uniforms(db):
+    """{team: (home uniform, away uniform)}: the uniform ids (rows of stockteamjerseys) of each
+    NHL team's default style-1 jerseys, dark for home and light for away, as Hockey Ultimate
+    Team's squad names them (JEHA / JEAA): the club wears its active jersey cards' teams."""
+    jerseys = db.tables["wgjx"]
+    out = {}
+    for row in range(jerseys.cur_rec):
+        team, style, default, light = (jerseys.get(row, f) for f in ("LQDG", "RLVc", "MSFy", "rhgU"))
+        if team >= 32 or style != 1 or not default:
+            continue
+        home, away = out.get(team, (None, None))
+        out[team] = (home if home is not None or light else row, away if away is not None or not light else row)
+    return {team: (home if home is not None else away, away if away is not None else home)
+            for team, (home, away) in out.items()}
+
+
+def write_kit_uniforms(uniforms, path):
+    lines = ["CREATE TABLE public.fcc12_kituniforms (", "    teamid integer,", "    home integer,",
+             "    away integer", ");", "",
+             "COPY public.fcc12_kituniforms (teamid, home, away) FROM stdin;"]
+    lines += ["\t".join(map(str, (team, home, away))) for team, (home, away) in sorted(uniforms.items())]
+    lines += ["\\.", ""]
+    pathlib.Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
@@ -246,6 +272,9 @@ def main():
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
+    uniforms = kit_uniforms(db)
+    write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
+    print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")
     kits, badges = team_cards(game, pathlib.Path(args.out).parent)
     print(f"{kits} jersey cards, {badges} logo cards (teams with art)")
 

@@ -45,6 +45,37 @@ public static class HutCardFactory
         return await CreateOrUpdateCard(cardData, owner, deckType);
     }
 
+    // RinkSide's sandbox: a club owns every jersey (home and away kits) and every logo, in its
+    // collection, so it can wear any of them. Run on each sign-in; adds only the missing ones.
+    public static async Task GrantAllKitsAndBadges(long owner)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        var missing = new List<(uint DbId, CardSubType Type, byte Away)>();
+        await using (var cmd = new NpgsqlCommand(
+                         "SELECT k.carddbid, 11, CASE WHEN k.isaway THEN 1 ELSE 0 END FROM fcc_kitcards k " +
+                         "WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = @u AND h.db_id = k.carddbid AND h.sub_type = 11) " +
+                         "UNION ALL SELECT b.carddbid, 13, 0 FROM fcc_badges b " +
+                         "WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = @u AND h.db_id = b.carddbid AND h.sub_type = 13)", conn))
+        {
+            cmd.Parameters.AddWithValue("u", owner);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                missing.Add(((uint)reader.GetInt64(0), (CardSubType)reader.GetInt32(1), (byte)reader.GetInt32(2)));
+        }
+        foreach (var (dbId, type, away) in missing)
+        {
+            var card = new CardData
+            {
+                mAttributes = new List<byte>(), mCardStateId = CardState.CARDHOUSE_CARDSTATE_FREE, mCardDbId = dbId,
+                mFormationId = away, mPreferredPositionId = (byte)type, mGrade = 1, mListStats = new List<int>(),
+                mCardSubTypeId = type, mDateIssued = UltimateTeam.TimeNowSeconds(),
+                mTeamId = (uint)await UltimateDatabase.TeamIdFromDbId(dbId), mListTrainingCards = new List<int>()
+            };
+            await CreateOrUpdateCard(card, owner, DeckType.CARDHOUSE_DECK_STICKERBOOK);
+        }
+    }
+
     // A consumable shows its amount from its attributes (a contract's games for gold, silver
     // and bronze players, a training or healing card's points): every slot holds it.
     private static async Task<List<byte>> ConsumableAttributes(uint dbId, CardSubType subType)

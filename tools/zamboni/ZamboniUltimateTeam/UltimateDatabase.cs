@@ -304,6 +304,7 @@ public static class UltimateDatabase
                 mTeamId = (uint)reader.GetInt32(reader.GetOrdinal("teamid")),
                 mListTrainingCards = new List<int>(),
                 mUsesRemaining = (byte)Random.Shared.Next(6, 13),
+                mJerseyNumber = UltimateTeam.JerseyOf(cardDbId),
             };
         }
 

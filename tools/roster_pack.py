@@ -72,9 +72,20 @@ def apply(old, ops):
     return bytes(out)
 
 
+# Hockey Ultimate Team's jersey cards show the menu picture jerseys/<ASSET_ID>.big, their
+# ASSET_ID being 0 (home) or 1 (away) (sub_82F82CE0); the game has neither, so My Collection
+# waited for them forever. They are its plain home and away jerseys (tools/ui_patch.py).
+KIT_CARD_PICTURES = {
+    "fe/ion/artassets/jerseys/0.big": "fe/ion/artassets/jerseys/customhome.big",
+    "fe/ion/artassets/jerseys/1.big": "fe/ion/artassets/jerseys/customaway.big",
+}
+
+
 def template_for(game, rel):
     """The game file a new file of `rel`'s kind is made from (see the notes above), or None."""
     import re
+    if rel in KIT_CARD_PICTURES:
+        return KIT_CARD_PICTURES[rel]
     m = re.fullmatch(r"(fe/ion/artassets/playerheads(?:small)?)/[^/]+/p\d+\.big", rel)
     if m:
         return f"{m.group(1)}/p0_4000/p100.big"

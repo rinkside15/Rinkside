@@ -28,6 +28,7 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/matches/<id>/confirm {"agree": bool}                  guest answers
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
+    GET    /api/eashl                                    -> {"clubs": [by record], "games": [latest club games]}
     GET    /api/players/<username>                       -> stats, rank, and recent matches
     GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
                                                             (ranked rating after each game)
@@ -47,6 +48,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
            {"match_id", "mode", "quitter", "opponent", "elapsed"} -> {"status": "voided"
            (within EARLY_DISCONNECT_GRACE seconds) | "forfeit" (quitter loses 0-1)}
+    POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
+           {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -532,6 +535,28 @@ class Records:
                 );
                 CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
                 CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
+                CREATE TABLE IF NOT EXISTS eashl_clubs (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    wins INTEGER NOT NULL DEFAULT 0,
+                    losses INTEGER NOT NULL DEFAULT 0,
+                    otl INTEGER NOT NULL DEFAULT 0,
+                    goals_for INTEGER NOT NULL DEFAULT 0,
+                    goals_against INTEGER NOT NULL DEFAULT 0,
+                    last_played REAL
+                );
+                CREATE TABLE IF NOT EXISTS eashl_games (
+                    id TEXT PRIMARY KEY,
+                    home_id INTEGER NOT NULL,
+                    home_name TEXT NOT NULL,
+                    home_score INTEGER NOT NULL,
+                    away_id INTEGER NOT NULL,
+                    away_name TEXT NOT NULL,
+                    away_score INTEGER NOT NULL,
+                    overtime INTEGER NOT NULL DEFAULT 0,
+                    created REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS eashl_games_created ON eashl_games(created);
                 CREATE TABLE IF NOT EXISTS stats (
                     user_id INTEGER PRIMARY KEY REFERENCES users(id),
                     rating REAL NOT NULL,
@@ -728,11 +753,71 @@ class Records:
             self._settle_stale_locked()
             rows = self._db.execute(
                 "SELECT u.username, COALESCE(s.rating, ?), COALESCE(s.games, 0), COALESCE(s.wins, 0), "
-                "COALESCE(s.losses, 0), COALESCE(s.draws, 0) FROM users u LEFT JOIN stats s ON s.user_id = u.id "
+                "COALESCE(s.losses, 0), COALESCE(s.draws, 0), COALESCE(s.ranked_games, 0) "
+                "FROM users u LEFT JOIN stats s ON s.user_id = u.id "
                 "ORDER BY COALESCE(s.rating, ?) DESC, u.username COLLATE NOCASE",
                 (START_RATING, START_RATING)).fetchall()
         keys = ("username", "rating", "games", "wins", "losses", "draws")
-        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
+        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for(r[1], r[6]),
+                     placement={"played": min(r[6], PLACEMENT_GAMES), "required": PLACEMENT_GAMES})
+                for r in rows]
+
+    # --- EA SPORTS Hockey League clubs ------------------------------------------------
+    # The Blaze server sends each finished club game (two clubs, a score, whether it went
+    # past regulation); the website shows the clubs by record and the latest games.
+
+    def server_club_game(self, game_id: str, home: dict, away: dict, overtime) -> str:
+        sides = []
+        for side in (home, away):
+            if not isinstance(side, dict):
+                raise ApiError(400, "home and away must be objects")
+            cid, name, score = side.get("id"), str(side.get("name", ""))[:40], side.get("score")
+            if not isinstance(cid, int) or isinstance(cid, bool) or cid <= 0:
+                raise ApiError(400, "a club id must be a positive integer")
+            if not isinstance(score, int) or isinstance(score, bool) or not 0 <= score <= 99:
+                raise ApiError(400, "scores must be integers 0-99")
+            sides.append((cid, name or f"Club {cid}", score))
+        (hid, hname, hs), (aid, aname, as_) = sides
+        if hid == aid:
+            raise ApiError(400, "a club can't play itself")
+        if not game_id or hs == as_:
+            raise ApiError(400, "a club game needs an id and a winner")
+        now = time.time()
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM eashl_games WHERE id = ?", (game_id,)).fetchone():
+                return "already recorded"
+            self._db.execute(
+                "INSERT INTO eashl_games (id, home_id, home_name, home_score, away_id, away_name, "
+                "away_score, overtime, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (game_id, hid, hname, hs, aid, aname, as_, 1 if overtime else 0, now))
+            for cid, name, gf, ga in ((hid, hname, hs, as_), (aid, aname, as_, hs)):
+                won = gf > ga
+                column = "wins" if won else "otl" if overtime else "losses"
+                self._db.execute(
+                    "INSERT INTO eashl_clubs (id, name) VALUES (?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET name = excluded.name", (cid, name))
+                self._db.execute(
+                    f"UPDATE eashl_clubs SET {column} = {column} + 1, goals_for = goals_for + ?, "
+                    "goals_against = goals_against + ?, last_played = ? WHERE id = ?", (gf, ga, now, cid))
+            return "recorded"
+
+    def eashl(self, limit: int = 50) -> dict:
+        """Clubs by points (2 a win, 1 an overtime loss), then wins and goal difference;
+        and the latest club games."""
+        with self._lock, self._db:
+            clubs = self._db.execute(
+                "SELECT name, wins, losses, otl, goals_for, goals_against FROM eashl_clubs "
+                "ORDER BY 2 * wins + otl DESC, wins DESC, goals_for - goals_against DESC, name "
+                "LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+            games = self._db.execute(
+                "SELECT home_name, home_score, away_name, away_score, overtime, created FROM eashl_games "
+                "ORDER BY created DESC LIMIT 12").fetchall()
+        return {
+            "clubs": [dict(zip(("name", "wins", "losses", "otl", "goals_for", "goals_against"), c),
+                           games=c[1] + c[2] + c[3], points=2 * c[1] + c[3]) for c in clubs],
+            "games": [dict(zip(("home", "home_score", "away", "away_score", "overtime", "created"), g))
+                      for g in games],
+        }
 
     def summary(self) -> dict:
         """Accounts, counted games and the latest results (the website's front page)."""
@@ -1388,6 +1473,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     except ValueError:
                         raise ApiError(400, "limit must be a number")
                     self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit)})
+                elif method == "GET" and path == "/api/eashl":
+                    self._send(200, records.eashl())
+                elif method == "POST" and path == "/api/server/club-game":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"status": records.server_club_game(
+                        str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False))})
                 elif method == "GET" and path == "/api/players":
                     self._send(200, {"players": records.players()})
                 elif method == "GET" and path == "/api/summary":

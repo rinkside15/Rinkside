@@ -124,6 +124,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
 
+        if (UltimateTeam.Sandbox && _kitsGranted.TryAdd(userId, true))
+            await HutCardFactory.GrantAllKitsAndBadges(userId);
         var generalInfo = await HutManager.GetGeneralInfo(userId);
         if (generalInfo == null)
         {
@@ -1069,9 +1071,19 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             var cardResult = await HutManager.GetCard(loopVar.mCardId);
             CardData cardData = cardResult.Card;
 
-            if (_cardsToDecrementContract[userId].Contains(loopVar.mCardId)) cardData.mUsesRemaining--;
-            cardData.mInjuryGames = loopVar.mInjuryGames;
-            cardData.mInjuryType = loopVar.mInjuryType;
+            if (UltimateTeam.Sandbox)
+            {
+                // Contracts never run out and injuries do not carry over.
+                cardData.mInjuryGames = 0;
+                cardData.mInjuryType = 0;
+            }
+            else
+            {
+                if (_cardsToDecrementContract.TryGetValue(userId, out var played) && played.Contains(loopVar.mCardId))
+                    cardData.mUsesRemaining--;
+                cardData.mInjuryGames = loopVar.mInjuryGames;
+                cardData.mInjuryType = loopVar.mInjuryType;
+            }
             cardData.mListStats = loopVar.mListStats;
 
             await HutCardFactory.CreateOrUpdateCard(cardData, userId);
@@ -1096,6 +1108,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     }
 
     private ConcurrentDictionary<long, List<long>> _cardsToDecrementContract = new();
+    private static readonly ConcurrentDictionary<long, bool> _kitsGranted = new();
     private ConcurrentDictionary<long, uint> _userIdStartedTimeStampMap = new();
 
     public override async Task<PlayGameResponse> PlayGameAsync(PlayGameRequest request, BlazeRpcContext context)
@@ -1122,7 +1135,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             if (_userIdStartedTimeStampMap.TryRemove(userId, out var startedTimeStamp))
             {
                 // A game of 4 minutes at least (short periods count; quitting at once does not).
-                if (UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
+                if (!UltimateTeam.Sandbox && UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
                 {
                     int credits = request.mCredits + request.mMatchResult switch
                     {

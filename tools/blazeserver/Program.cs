@@ -129,6 +129,7 @@ internal class Program
     private static void InitDatabase()
     {
         Database = new Database();
+        Clubs.CreateTables();
     }
 
     private static async Task StartCoreServer()
@@ -136,6 +137,8 @@ internal class Program
         var tdfFactory = new TdfFactory();
         var tdfDecoder = tdfFactory.CreateDecoder(true);
         var config = new BlazeServerConfiguration("CoreServer", new IPEndPoint(IPAddress.Any, ZamboniConfig.CoreServerPort), tdfFactory.CreateEncoder(true), tdfDecoder);
+        // A command that throws answers ERR_SYSTEM; say why in our log.
+        config.OnError = (_, e) => Logger.Warn(e, "command failed");
         core = new ZamboniCoreServer(config);
 
         core.AddComponent<UtilComponent>();
@@ -146,13 +149,14 @@ internal class Program
         core.AddComponent<CensusDataComponent>();
         core.AddComponent<AssociationListsComponent>();
         core.AddComponent<ClubsComponent>();
+        core.AddComponent<PlaygroupsComponent>();
         core.AddComponent<StatsComponent>();
         core.AddComponent<GameManager>();
         core.AddComponent<GameReportingComponent>();
         core.AddComponent<GameReportingLegacyComponent>();
         core.AddComponent<LeagueComponent>();
 
-        core.AddComponent<OSDKSeasonalPlayComponent>();
+        core.AddComponent<SeasonalPlayComponent>();
         core.AddComponent<Components.Blaze.SportsSeasonsComponent>();  // HUT Online Seasons
         core.AddComponent<Components.Blaze.SportsCupsComponent>();
         core.AddComponent<Components.Blaze.OsdkTournamentsComponent>();

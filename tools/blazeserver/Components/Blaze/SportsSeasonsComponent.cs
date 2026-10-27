@@ -73,6 +73,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     [BlazeCommand((ushort)SportsSeasonsComponentCommand.getCurrentSeasonInfo)]
     public async Task<CurrentSeasonInfo> GetCurrentSeasonInfoAsync(SeasonMemberRequest request, BlazeRpcContext context)
     {
+        if (ClubRecord(request) is { } club) return club.Info();
         var record = await Load(MemberId(request, context));
         return record.Info();
     }
@@ -80,6 +81,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     [BlazeCommand((ushort)SportsSeasonsComponentCommand.getOverallSeasonInfo)]
     public async Task<CurrentSeasonInfo> GetOverallSeasonInfoAsync(SeasonMemberRequest request, BlazeRpcContext context)
     {
+        if (ClubRecord(request) is { } club) return club.Info();
         var record = await Load(MemberId(request, context));
         return record.Info();
     }
@@ -158,6 +160,15 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
         if (reward > 0) await ZamboniUltimateTeam.HutHelper.Deposit(userId, reward);
         Logger.Info($"HUT season: {userId} {(reward > 0 ? $"season over, {reward} coins, " : "")}" +
                     $"season {record.Season} division {record.Division} {record.Wins}-{record.Losses}-{record.OvertimeLosses}");
+    }
+
+    // EASHL asks for a club by its club id (HUT by the player's Blaze id): the club's record.
+    private static Record? ClubRecord(SeasonMemberRequest request)
+    {
+        if (request.mMemberId <= 0 || request.mMemberId > uint.MaxValue || Clubs.Get((uint)request.mMemberId) == null)
+            return null;
+        var (wins, losses, otl) = Clubs.Record((uint)request.mMemberId);
+        return new Record { Wins = wins, Losses = losses, OvertimeLosses = otl };
     }
 
     private static long MemberId(SeasonMemberRequest request, BlazeRpcContext context) =>

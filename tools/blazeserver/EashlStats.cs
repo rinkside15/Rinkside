@@ -1,0 +1,285 @@
+using System.Runtime.CompilerServices;
+using Blaze3SDK.Blaze.Stats;
+using BlazeCommon;
+using NLog;
+using Npgsql;
+using Tdf;
+
+namespace Zamboni3;
+
+// EA SPORTS Hockey League's stats: the stat groups the game asks for by name (the layouts
+// are ZamboniDevelopment/Zamboni3's eashl-impl work for this game). Each group is 70 stats
+// wide; a stat's index is what the game reads, its name only labels it. They are counted
+// from the OTP game reports (reports_otp: a column per report field, made as reports come).
+//
+// The game asks for a group once per position, in its own order and without saying which
+// (key scope "pos": 0 goalie, 1 defence, 3 left wing, 4 centre, 5 right wing, 9 every skater).
+public static class EashlStats
+{
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    private static readonly BlazeObjectType User = new(0x7802, 1);
+    private const int Width = 70;
+    private const int AllSkaters = 9;
+
+    // A stat: its index and name, and how it is counted from the player's OTP club games: the
+    // games, the sum of a report column, or (Last10) its average over the last 10 games at Pos.
+    private enum Kind { Games, Sum, Last10 }
+
+    private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
+
+    // Unscoped: asked for by club, not position (the club roster), counted over every skater position.
+    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false);
+
+    private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
+    private static Stat Games(int index, string name) => new(index, name, Kind.Games);
+
+    private static readonly Stat[] Tracker =
+    {
+        Games(0, "SkaterGamesPlayed"), Sum(5, "SkaterWins", "swin"), Sum(6, "SkaterLosses", "slos"),
+        Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"), Sum(9, "GameWinningGoals", "sgwg"),
+        Sum(10, "PowerplayGoals", "sppg"), Sum(11, "ShorthandedGoals", "sshg"), Sum(12, "PlusMinus", "splu"),
+        Sum(13, "PenaltyMinutes", "spim"), Sum(14, "Offsides", "soff"), Sum(15, "Fights", "sfgt"),
+        Sum(16, "FightsWon", "sftw"), Sum(17, "Faceoffs", "sfot"), Sum(18, "FaceoffWins", "sfow"),
+        Sum(19, "Hits", "shit"), Sum(20, "BlockedShots", "sbs"), Sum(21, "Shots", "ssht"),
+        Sum(22, "DekeAttempts", "sdkm"), Sum(23, "SuccessfulDekes", "sdek"), Sum(24, "Turnovers", "sgva"),
+        Sum(25, "Takeaways", "stak"), Sum(26, "GoodShots", "sscc"), Sum(27, "GoalsScreeningGoalie", "sscg"),
+        Games(28, "GoalieGamesPlayed"), Sum(33, "GoalieWins", "gwin"), Sum(34, "GoalieLosses", "glos"),
+        Sum(35, "OvertimeLosses", "got"), Sum(36, "ShotsAgainst", "gsht"), Sum(37, "Saves", "gsav"),
+        Sum(38, "Shutouts", "gso"), Sum(39, "ShutoutPeriods", "gsop"), Sum(40, "GoalieMinutes", "gmin"),
+        Sum(41, "DesperationSaves", "gdsv"), Sum(42, "BreakawayShots", "gbsh"), Sum(43, "BreakawaySaves", "gbsv"),
+        Sum(44, "PenaltyShots", "gpns"), Sum(45, "PenaltyShotSaves", "gpsv"),
+    };
+
+    // The club rules ratings: the average of the last 10 games' grades at that position.
+    private static Stat[] Ratings()
+    {
+        var stats = new List<Stat>();
+        void Add(int index, string what, (string Overall, string Position, string TeamPlay, string Stats) cols, int pos)
+        {
+            var names = new[] { "Overall", "Position", "TeamPlay", "Stats" };
+            var columns = new[] { cols.Overall, cols.Position, cols.TeamPlay, cols.Stats };
+            for (var i = 0; i < 4; ++i)
+                stats.Add(new Stat(index + i, $"Rating_{what}_{names[i]}", Kind.Last10, columns[i], pos));
+        }
+        var skater = ("sovr", "spos", "stem", "ssta");
+        Add(2, "Skater", skater, AllSkaters);
+        Add(8, "Goalie", ("govr", "gpos", "gtem", "gsta"), 0);
+        Add(12, "LW", skater, 3);
+        Add(16, "RW", skater, 5);
+        Add(20, "C", skater, 4);
+        Add(24, "D", skater, 1);
+        return stats.ToArray();
+    }
+
+    private static readonly int[] Positions = { 4, 3, 5, 1, 2, 0, 9 };
+
+    private static readonly Dictionary<string, StatGroup> Groups = new()
+    {
+        ["StatPerformanceTracker"] = new StatGroup(Positions, Tracker),
+        ["StatPerformanceTrackerRankedOTP"] = new StatGroup(Positions, Tracker),
+        ["StatClubRulesPlayer"] = new StatGroup(new[] { AllSkaters }, Ratings()),
+        // The club roster's columns: each member's skater career.
+        ["ClubMemberStats"] = new StatGroup(new[] { AllSkaters }, new[]
+        {
+            Games(0, "SkaterGamesPlayed"), Sum(1, "Goals", "sgls"), Sum(2, "Assists", "sass"),
+            Sum(3, "PlusMinus", "splu"), Sum(4, "PenaltyMinutes", "spim"), Sum(5, "Hits", "shit"),
+        }, 6, Unscoped: true),
+        ["StatClubRulesPlayerPrev"] = new StatGroup(new[] { AllSkaters }, Ratings()),
+        // The hub's "EASHL games played to date": asked for entity 0, with no position.
+        // The hub's "EASHL games played to date" and active clubs: asked for entity 0, no position;
+        // the game looks the stats up by these names.
+        ["GlobalStats"] = new StatGroup(Array.Empty<int>(), new[] { Games(0, "TotalClubGames"), Games(1, "TotalActiveClubs") }, 3),
+    };
+
+    private static readonly Dictionary<string, string[]> Columns = new()
+    {
+        ["ClubMemberStats"] = new[] { "GP", "G", "A", "+/-", "PIM", "HITS" },
+    };
+
+    public static KeyScopes KeyScopes() => new()
+    {
+        mKeyScopesMap = new SortedDictionary<string, KeyScopeItem>
+        {
+            ["pos"] = new KeyScopeItem
+            {
+                mAggregateKeyValue = 0, mEnableAggregation = false,
+                mKeyScopeValues = new SortedDictionary<long, long> { { 0, 10 } }
+            },
+            // The club roster's member stats are kept per club (the game fills in the club id).
+            ["club"] = new KeyScopeItem
+            {
+                mAggregateKeyValue = 0, mEnableAggregation = false,
+                mKeyScopeValues = new SortedDictionary<long, long> { { 0, int.MaxValue } }
+            }
+        }
+    };
+
+    public static IEnumerable<string> GroupNames => Groups.Keys;
+
+    public static StatGroupResponse Group(string name)
+    {
+        Groups.TryGetValue(name, out var group);
+        if (group == null) Logger.Warn($"EASHL: unknown stat group {name}");
+        var stats = group?.Stats.ToDictionary(s => s.Index, s => s.Name) ?? new Dictionary<int, string>();
+        return new StatGroupResponse
+        {
+            mName = name, mDesc = name, mCategoryName = name, mMetadata = name,
+            mEntityType = group?.PosOrder.Length == 0 ? new BlazeObjectType() : User,
+            mKeyScopeNameValueMap = Scopes(group),
+            mStatDescs = Enumerable.Range(0, group?.Width ?? Width).Select(i =>
+            {
+                var statName = stats.TryGetValue(i, out var n) ? n : $"UNKNOWN_{i}";
+                // A roster's columns (ClubMemberStats) are laid out from these, as a board's are.
+                if (Columns.TryGetValue(name, out var cols) && i < cols.Length)
+                    return new StatDescSummary
+                    {
+                        mCategory = name, mDefaultValue = "0", mDerived = false, mFormat = "%d",
+                        mKind = "~num", mLongDesc = cols[i], mMetadata = "center|62", mName = statName, mShortDesc = cols[i],
+                        mType = 0
+                    };
+                return new StatDescSummary
+                {
+                    mCategory = name, mDefaultValue = "0", mDerived = false, mFormat = "%d",
+                    mKind = "", mLongDesc = statName, mMetadata = statName, mName = statName, mShortDesc = statName,
+                    mType = 1
+                };
+            }).ToList()
+        };
+    }
+
+    // The stats a group leaves undefined: 67, as the upstream work found the game wants them.
+    private static long[] Unset()
+    {
+        var values = new long[Width];
+        Array.Fill(values, 67);
+        return values;
+    }
+
+    // A scope's value in a group: -2 = the caller must give it (the roster gives its club id;
+    // the game counts these against the values it passes), -1 = it may.
+    private static SortedDictionary<string, long> Scopes(StatGroup? group) =>
+        group is { Unscoped: true } ? new() { { "club", -2 } } : new() { { "pos", -1 } };
+
+    public static StatGroupList GroupList() => new()
+    {
+        mGroups = Groups.Select(g => new StatGroupSummary
+        {
+            mName = g.Key, mDesc = g.Key, mMetadata = g.Key,
+            mKeyScopeNameValueMap = Scopes(g.Value)
+        }).ToList()
+    };
+
+    private static readonly ConditionalWeakTable<BlazeServerConnection, Dictionary<string, int>> NextPos = new();
+
+    // The position this request is for: the next in the group's order, per connection.
+    private static int Position(BlazeServerConnection connection, string groupName, StatGroup group)
+    {
+        var counters = NextPos.GetOrCreateValue(connection);
+        lock (counters)
+        {
+            counters.TryGetValue(groupName, out var ordinal);
+            counters[groupName] = (ordinal + 1) % group.PosOrder.Length;
+            return group.PosOrder[ordinal];
+        }
+    }
+
+    public static async Task<KeyScopedStatValues> Values(GetStatsByGroupRequest request, BlazeServerConnection connection)
+    {
+        var ids = request.mEntityIds ?? new List<long>();
+        Groups.TryGetValue(request.mGroupName ?? "", out var group);
+        var pos = -1;
+        int? scoped = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("pos", out var p) ? (int)p : null;
+        if (group is { PosOrder.Length: > 0, Unscoped: false }) pos = scoped ?? Position(connection, request.mGroupName!, group);
+
+        var list = new List<EntityStats>();
+        foreach (var id in ids)
+        {
+            var values = Unset();
+            if (group != null)
+            {
+                try { values = group.PosOrder.Length == 0 ? await Global(group) : await Count(id, group.Unscoped ? AllSkaters : pos, group); }
+                catch (Exception e) { Logger.Warn($"EASHL: stats {request.mGroupName} for {id}: {e.Message}"); }
+            }
+            list.Add(new EntityStats
+            {
+                mEntityId = id, mEntityType = group?.PosOrder.Length == 0 ? new BlazeObjectType() : User, mPeriodOffset = request.mPeriodOffset,
+                mStatValues = values.Select(v => v.ToString()).ToList()
+            });
+        }
+        return new KeyScopedStatValues
+        {
+            mGroupName = request.mGroupName, mKeyString = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("club", out var club)
+                ? "club=" + club : pos == -1 ? "No_Scope_Defined" : "pos=" + pos,
+            mLast = true, mViewId = request.mViewId,
+            mStatValues = new StatValues { mEntityAggrList = new List<EntityStatAggregates>(), mEntityStatsList = list }
+        };
+    }
+
+
+    // Every player's stats at once: GlobalStats counts the EASHL games (each game once) and the clubs.
+    private static async Task<long[]> Global(StatGroup group)
+    {
+        var values = new long[group.Width];
+        if (!Program.Database.isEnabled) return values;
+        await using var conn = new NpgsqlConnection(Database.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'reports_otp' AND column_name = 'post') " +
+            "THEN (SELECT COUNT(DISTINCT game_id) FROM reports_otp WHERE post IS NOT NULL " +
+            "AND game_id IN (SELECT game_id FROM eashl_games)) ELSE 0 END", conn);
+        values[0] = Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L);
+        values[1] = Clubs.Counts().Clubs;
+        return values;
+    }
+
+    // A skater's career line for the club screens' player boards: GP, G, A, PTS, +/-.
+    public static async Task<long[]> Career(long userId)
+    {
+        var v = await Count(userId, AllSkaters, Groups["StatPerformanceTracker"]);
+        return new[] { v[0], v[7], v[8], v[7] + v[8], v[12] };
+    }
+
+    private static string AtPosition(int pos) => pos switch
+    {
+        AllSkaters => "post <> 0",
+        0 or 1 or 3 or 4 or 5 => $"post = {pos}",
+        _ => "FALSE"
+    };
+
+    private static async Task<long[]> Count(long userId, int pos, StatGroup group)
+    {
+        var values = Unset();
+        foreach (var stat in group.Stats) values[stat.Index] = 0;
+        if (!Program.Database.isEnabled) return values;
+        await using var conn = new NpgsqlConnection(Database.ConnectionString);
+        await conn.OpenAsync();
+        var columns = new HashSet<string>();
+        await using (var cmd = new NpgsqlCommand(
+                         "SELECT column_name FROM information_schema.columns WHERE table_name = 'reports_otp'", conn))
+        await using (var reader = await cmd.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) columns.Add(reader.GetString(0));
+        // No game has reported these yet: nothing to count.
+        if (!columns.Contains("post") || !columns.Contains("swin")) return values;
+        string Col(string c) => columns.Contains(c) ? c : "0";
+        // An EASHL game's OTP report counts once it has a position (post) and a result.
+        var played = "game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL AND (" +
+                     string.Join(" + ", new[] { "swin", "slos", "gwin", "glos", "got" }.Select(c => $"COALESCE({Col(c)}, 0)")) + ") >= 1";
+
+        var select = group.Stats.Select(s => s.Kind switch
+        {
+            Kind.Games => "COUNT(*)",
+            Kind.Sum => $"COALESCE(SUM({Col(s.Column)}), 0)",
+            _ => $"COALESCE(ROUND((SELECT AVG({Col(s.Column)}) FROM (SELECT {Col(s.Column)} FROM reports_otp " +
+                 $"WHERE user_id = @uid AND {played} AND {AtPosition(s.Pos)} ORDER BY created_at DESC LIMIT 10) w)), 0)"
+        });
+        var sql = $"SELECT {string.Join(", ", select.Select(x => $"CAST({x} AS BIGINT)"))} FROM reports_otp " +
+                  $"WHERE user_id = @uid AND {played} AND {AtPosition(pos)}";
+        await using var query = new NpgsqlCommand(sql, conn);
+        query.Parameters.AddWithValue("uid", (decimal)userId);
+        await using var rows = await query.ExecuteReaderAsync();
+        if (!await rows.ReadAsync()) return values;
+        for (var i = 0; i < group.Stats.Length; ++i) values[group.Stats[i].Index] = rows.GetInt64(i);
+        return values;
+    }
+}

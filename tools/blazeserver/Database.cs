@@ -435,7 +435,8 @@ public class Database
             "gameType2" => "reports_so",
             "gameType3" => "reports_otp",
             "gameType6" => "reports_hut",
-            _ => throw new NotImplementedException($"Game type {request.mGameReport.mGameTypeName} is not mapped.")
+            // EASHL's other games (club and Drop-In) are team games like Online Team Play.
+            _ => "reports_otp"
         };
 
         var gameId = (decimal)request.mGameReport.mGameReportingId;

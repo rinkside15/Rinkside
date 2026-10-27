@@ -37,6 +37,7 @@ public static class HutHelper
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
+        cardData.mJerseyNumber = UltimateTeam.JerseyOf(cardData.mCardDbId);
         if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
         return cardData;
     }
@@ -159,6 +160,7 @@ public static class HutHelper
 
     public static async Task<bool> Withdraw(long userId, int amount)
     {
+        if (UltimateTeam.Sandbox) return true;
         var generalIfo = await HutManager.GetGeneralInfo(userId);
         var currentCredits = generalIfo.Value.mCredits;
 
@@ -175,6 +177,7 @@ public static class HutHelper
 
     public static async Task<bool> Deposit(long userId, int amount)
     {
+        if (UltimateTeam.Sandbox) return true;
         if (amount <= 0)
         {
             Logger.Debug("Trying to deposit a negative amount! Balancing mistake in game end rewards?");

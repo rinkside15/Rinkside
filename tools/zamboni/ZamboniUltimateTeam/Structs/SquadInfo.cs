@@ -14,6 +14,12 @@ public struct SquadInfo
     [TdfMember("FORM")] 
     public uint mFormationId;
     
+    [TdfMember("JEAA")]
+    public uint mJerseyAwayAsset;
+
+    [TdfMember("JEHA")]
+    public uint mJerseyHomeAsset;
+
     [TdfMember("JERA")] 
     public uint mJerseyAwayDbId;
     

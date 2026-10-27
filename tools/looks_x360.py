@@ -15,7 +15,7 @@ import pathlib
 import art_x360
 import rx2
 
-TEAMS = (22, 30, 31)   # Utah (Arizona's slot), Seattle and Vegas (the All-Star slots)
+TEAMS = tuple(range(32))   # every NHL team: this season's jerseys from the look pack; Utah (Arizona's slot), Seattle and Vegas (the All-Star slots) made from their colours without it
 
 
 class GameFiles:

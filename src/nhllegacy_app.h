@@ -4,6 +4,11 @@
 
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "favorite_schedule.h"
 #include "src/dev_watch.h"
 #include "src/frame_pacing.h"
@@ -48,6 +53,7 @@
 #include <rex/input/input.h>         // X_INPUT_STATE, X_INPUT_GAMEPAD_GUIDE
 #include <rex/input/input_system.h>  // rex::input::InputSystem::GetState
 #include <rex/ui/imgui_drawer.h>     // OnCreateDialogs param
+#include <rex/ui/keybinds.h>         // UnregisterBind (OnCreateDialogs)
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_overlay.h"
 #include "renderer/core/nhl_chat_overlay.h"
@@ -97,9 +103,7 @@ REXCVAR_DECLARE(std::string, trace_gpu_prefix);
 // buffers for a sharper image. GPU/VRAM cost; auto-clamped to GPU max.
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
-// Host window logical size (Xenia heritage cvars). The SDK's SetupPresentation
-// creates the window at a hardcoded 1280x720 and has no resize API yet, so
-// these may be ignored by 0.8.0 - verified at runtime.
+// Host window logical size persisted by the launcher and in-game menu.
 REXCVAR_DECLARE(int32_t, window_width);
 REXCVAR_DECLARE(int32_t, window_height);
 
@@ -610,10 +614,19 @@ class NhllegacyApp : public rex::ReXApp {
   // The chat font and the rank icons join the ImGui atlas before it is built.
   void OnConfigureFonts(ImFontAtlas* atlas) override {
     nhl::ui::NhlChatDialog::AddFont(atlas);
+    nhl::ui::NhlEnhancementsDialog::AddFonts(atlas);
     nhl::ui::NhlRatingCard::AddIcons(atlas);  // last: builds the atlas
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    // The SDK's developer overlays (F3 debug, F4 settings, backtick console) are
+    // not for players: F1 is RinkSide's menu. NHL_DEV_OVERLAYS=1 keeps them.
+    const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
+    if (!dev_overlays || std::strcmp(dev_overlays, "1") != 0) {
+      rex::ui::UnregisterBind("bind_debug_overlay");
+      rex::ui::UnregisterBind("bind_settings");
+      rex::ui::UnregisterBind("bind_console");
+    }
     if (!std::getenv("NHL_VK_BACKEND")) {
       return;  // enhancements overlay belongs to the Vulkan-fsi enhancement set
     }
@@ -655,14 +668,37 @@ class NhllegacyApp : public rex::ReXApp {
                                    s.frames_total, s.valid,
                                    nhl::graphics::VkSwapCount()};
     };
-    // Live display-mode toggle. SetFullscreen does SetWindowLong/SetWindowPos,
-    // which must run on the UI (message) thread — marshal via the app context.
-    // Also persist so the choice survives a restart (the `fullscreen` cvar is
-    // only read at window open).
-    auto set_fullscreen = [this](bool fs) {
-      app_context().CallInUIThreadDeferred([this, fs]() {
+    // Change the client-area resolution without restarting. The SDK tracks the
+    // new desired size from the resulting WM_SIZE event.
+    auto resize_window_now = [](rex::ui::Window* w, int logical_width, int logical_height) {
+      if (!w || w->IsFullscreen()) return;
+      HWND hwnd = static_cast<HWND>(w->GetNativeWindowHandle());
+      RECT outer{}, client{};
+      if (!hwnd || !GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) return;
+      const int target_client_width = int(w->SizeToPhysical(uint32_t(logical_width)));
+      const int target_client_height = int(w->SizeToPhysical(uint32_t(logical_height)));
+      const int outer_width = (outer.right - outer.left) + target_client_width -
+                              (client.right - client.left);
+      const int outer_height = (outer.bottom - outer.top) + target_client_height -
+                               (client.bottom - client.top);
+      SetWindowPos(hwnd, nullptr, 0, 0, outer_width, outer_height,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    auto set_window_size = [this, resize_window_now](int width, int height) {
+      app_context().CallInUIThreadDeferred([this, resize_window_now, width, height]() {
+        if (auto* w = window()) resize_window_now(w, width, height);
+      });
+    };
+    // Fullscreen and windowed resolution changes run on the UI/message thread.
+    // Preserve the chosen windowed size while fullscreen is active and restore
+    // it when returning to windowed mode.
+    auto set_fullscreen = [this, resize_window_now](bool fs) {
+      app_context().CallInUIThreadDeferred([this, resize_window_now, fs]() {
         if (auto* w = window()) {
           w->SetFullscreen(fs);
+          if (!fs) {
+            resize_window_now(w, nhl::LoadWindowWidth(1920), nhl::LoadWindowHeight(1080));
+          }
         }
       });
       nhl::SaveFullscreen(fs);
@@ -734,7 +770,8 @@ class NhllegacyApp : public rex::ReXApp {
     };
     enh_overlay_ = std::make_unique<nhl::ui::NhlEnhancementsDialog>(
         drawer, std::move(poll_pad), std::move(perf), std::move(on_exit),
-        std::move(set_fullscreen), std::move(is_fullscreen), tunable_store_.get(),
+        std::move(set_fullscreen), std::move(is_fullscreen), std::move(set_window_size),
+        tunable_store_.get(),
         std::move(dev_scan_stick_list));
     REXLOG_INFO("[nhl-vk] enhancements overlay ready (Guide/PS button or F1 to toggle)");
   }
