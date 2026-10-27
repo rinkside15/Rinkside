@@ -30,6 +30,7 @@ public class UltimateTeamHost : IServerProvider
             var staticDir = Path.Combine(hutDir, "Static");
             LoadStaticTables(connectionString, staticDir);
             FillConsumableAttributes(connectionString);
+            UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
@@ -68,6 +69,23 @@ public class UltimateTeamHost : IServerProvider
             "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0; " +
             "END IF; END $$", conn);
         cmd.ExecuteNonQuery();
+    }
+
+    // Each player card's jersey number (fcc_playercards.jerseynum, tools/hut_cards.py); a card
+    // set made before it had the column gives none (the game shows 0).
+    private static Dictionary<uint, byte> LoadJerseyNumbers(string connectionString)
+    {
+        var numbers = new Dictionary<uint, byte>();
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using (var has = new NpgsqlCommand("SELECT 1 FROM information_schema.columns " +
+                                           "WHERE table_name = 'fcc_playercards' AND column_name = 'jerseynum'", conn))
+            if (has.ExecuteScalar() == null) return numbers;
+        using var cmd = new NpgsqlCommand("SELECT carddbid, jerseynum FROM fcc_playercards WHERE jerseynum > 0", conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) numbers[(uint)reader.GetInt32(0)] = (byte)Math.Min(reader.GetInt32(1), 99);
+        Logger.Info($"HUT: jersey numbers for {numbers.Count} player cards");
+        return numbers;
     }
 
     // Each dump: its CREATE TABLE, then the rows between "COPY ... FROM stdin;" and "\.".

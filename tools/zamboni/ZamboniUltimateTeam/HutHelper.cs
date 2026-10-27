@@ -37,6 +37,7 @@ public static class HutHelper
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
+        cardData.mJerseyNumber = UltimateTeam.JerseyOf(cardData.mCardDbId);
         if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
         return cardData;
     }

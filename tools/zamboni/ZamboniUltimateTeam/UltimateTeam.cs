@@ -23,6 +23,10 @@ public static class UltimateTeam
     // carry over. 0: the original economy.
     public static int SandboxCredits { get; set; }
     public static bool Sandbox => SandboxCredits > 0;
+
+    // A player card's jersey number by its card db id (fcc_playercards.jerseynum, the roster's numbers).
+    public static IReadOnlyDictionary<uint, byte> JerseyNumbers { get; set; } = new Dictionary<uint, byte>();
+    public static byte JerseyOf(uint cardDbId) => JerseyNumbers.TryGetValue(cardDbId, out var n) ? n : (byte)0;
     public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.

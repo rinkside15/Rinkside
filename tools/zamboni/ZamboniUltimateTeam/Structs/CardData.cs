@@ -34,6 +34,10 @@ public struct CardData
     [TdfMember("INJG")] 
     public byte mInjuryGames;
 
+    // The number on his jersey (UltimateTeam.JerseyNumbers, from the roster); 0 shows 0 in the game.
+    [TdfMember("JERS")]
+    public byte mJerseyNumber;
+
     [TdfMember("INJT")] 
     public byte mInjuryType;
     

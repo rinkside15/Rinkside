@@ -24,7 +24,7 @@ same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
 Main menu: Leaderboards instead of Community (and so no Player Hub): the root item
 {name: TXT_COMMUNITY, subMenu: arrCommunity} is rewritten in place as Community's
 Leaderboards item {name: "Leaderboards", screenID: "$online$"}. Hockey Ultimate
-Team: no Team of the Week (futmenuitems' item becomes no-ops). Leaderboards: A and R3
+Team: no Team of the Week, Trading, Stats or Tournaments (futmenuitems' items become no-ops). Leaderboards: A and R3
 on a row do nothing (no player popup, no Player Hub).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
@@ -123,11 +123,14 @@ def returning_first(ret, body):
 FUT_MENU = "fe/ion/game/menus/cards/futmenuitems.big"
 # Hockey Ultimate Team's menu items to drop. HUT is a mode to mess around in on RinkSide
 # (unlimited coins, nothing ranked; its Online Seasons stay as the online matchmaking, with
-# no season results kept): Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}) and
-# Trading ({name: FUT_TRADING, subMenu: arrTrading}).
+# no season results kept): Team of the Week ({name: TXT_HUT_TEAM_OF_THE_WEEK, screenID}),
+# Trading ({name: FUT_TRADING, subMenu: arrTrading}), Stats ({name: TXT_STATS, subMenu: arrStats})
+# and Play's Tournaments ({name: EnterTournament, screenID} in arrPlayMatch).
 DROPPED_FUT_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a201a2f5a20675b502435ab0f1",
     "a201a2f8a2c3aec8afd6b502435ab0f1",
+    "a201a2f9a2c3aec8afdab502435ab0f1",
+    "a201a30100a20675b502435ab0f1",
 ))
 
 
@@ -532,7 +535,7 @@ PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
-    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week and Trading"),
+    (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
