@@ -41,6 +41,25 @@ while ((Get-Date) -lt $deadline) {
     if ((Test-Path $log) -and (Select-String -Path $log -Pattern "\[dev-pad\] mark ingame" -Quiet)) { break }
 }
 Start-Sleep -Seconds 10
+# Unfocused windows get throttled, so put the game in front before measuring.
+# Windows only lets a background process take the foreground right after a key
+# event, hence the Alt tap.
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Fg {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+}
+'@
+$game = Get-Process nhllegacy -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($game -and $game.MainWindowHandle -ne [IntPtr]::Zero) {
+    [Fg]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)   # Alt down
+    [Fg]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)   # Alt up
+    [Fg]::ShowWindow($game.MainWindowHandle, 9) | Out-Null   # SW_RESTORE
+    [Fg]::SetForegroundWindow($game.MainWindowHandle) | Out-Null
+}
+Start-Sleep -Seconds 2
 $csv = Join-Path $run "presentmon.csv"
 $gpu = @()
 $pm = Start-Process -FilePath $PresentMon -PassThru -WindowStyle Hidden -ArgumentList @(
