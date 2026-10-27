@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -53,13 +54,26 @@ struct ThreadSamples {
   uint64_t stack_lo = 0, stack_hi = 0;
 };
 
-// Unwinds a paused thread's stack into frames[] with the images' unwind data.
-// Allocates nothing (the paused thread may hold the heap lock) and reads the
-// stack only inside [stack_lo, stack_hi). Returns the frame count.
-int Unwind(CONTEXT ctx, uint64_t stack_lo, uint64_t stack_hi, uint64_t* frames) {
+// Unwinding runs on a copy of the stack, after the thread has been resumed:
+// RtlLookupFunctionEntry takes loader locks that a paused thread may hold, so it
+// must never run while a thread is suspended. `copy` holds the original stack
+// bytes [orig_lo, orig_hi); stack pointers into that range are rebased onto the
+// copy before every step (frame-pointer unwinds read rbp restored from it).
+constexpr size_t kStackCopyBytes = 64 * 1024;
+
+int Unwind(CONTEXT ctx, const uint8_t* copy, uint64_t orig_lo, uint64_t orig_hi,
+           uint64_t* frames) {
+  const uint64_t copy_lo = uint64_t(copy);
+  const uint64_t copy_hi = copy_lo + (orig_hi - orig_lo);
+  auto rebase = [&](DWORD64& reg) {
+    if (reg >= orig_lo && reg < orig_hi) reg = reg - orig_lo + copy_lo;
+  };
+  rebase(ctx.Rsp);
+  rebase(ctx.Rbp);
   int n = 0;
   frames[n++] = ctx.Rip;
   while (n < kMaxFrames) {
+    if (ctx.Rsp < copy_lo || ctx.Rsp + 8 > copy_hi) break;
     DWORD64 image_base = 0;
     PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &image_base, nullptr);
     if (fe) {
@@ -69,11 +83,12 @@ int Unwind(CONTEXT ctx, uint64_t stack_lo, uint64_t stack_hi, uint64_t* frames) 
                        &establisher, nullptr);
     } else {
       // Leaf function without unwind data: the return address is at [rsp].
-      if (ctx.Rsp < stack_lo || ctx.Rsp + 8 > stack_hi) break;
       ctx.Rip = *reinterpret_cast<const uint64_t*>(ctx.Rsp);
       ctx.Rsp += 8;
     }
-    if (!ctx.Rip || ctx.Rsp < stack_lo || ctx.Rsp > stack_hi) break;
+    rebase(ctx.Rsp);
+    rebase(ctx.Rbp);
+    if (!ctx.Rip || ctx.Rsp < copy_lo || ctx.Rsp > copy_hi) break;
     frames[n++] = ctx.Rip;
   }
   return n;
@@ -137,6 +152,7 @@ void Run(double delay_s, double seconds) {
   std::unordered_map<DWORD, HANDLE> handles;
   std::vector<DWORD> tids;
   uint64_t ticks = 0;
+  std::vector<uint8_t> stack_copy(kStackCopyBytes);  // reused for every sample
   const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
   auto next_list = std::chrono::steady_clock::now();
   while (std::chrono::steady_clock::now() < end) {
@@ -163,22 +179,28 @@ void Run(double delay_s, double seconds) {
       ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
       uint64_t frames[kMaxFrames] = {};
       int nframes = 0;
+      size_t copied = 0;
       if (SuspendThread(it->second) == DWORD(-1)) continue;
       const BOOL ok = GetThreadContext(it->second, &ctx);
-      if (ok) {
-        if (!t.stack_hi) {
-          MEMORY_BASIC_INFORMATION mbi{};
-          if (VirtualQuery(reinterpret_cast<void*>(ctx.Rsp), &mbi, sizeof(mbi))) {
-            t.stack_lo = uint64_t(mbi.BaseAddress);
-            t.stack_hi = uint64_t(mbi.BaseAddress) + mbi.RegionSize;
-          }
-        }
-        if (t.stack_hi && ctx.Rsp >= t.stack_lo && ctx.Rsp < t.stack_hi) {
-          nframes = Unwind(ctx, t.stack_lo, t.stack_hi, frames);
-        }
+      // Paused: only plain memory copies here, no locks or allocation.
+      if (ok && t.stack_hi && ctx.Rsp >= t.stack_lo && ctx.Rsp < t.stack_hi) {
+        copied = size_t(std::min<uint64_t>(kStackCopyBytes, t.stack_hi - ctx.Rsp));
+        std::memcpy(stack_copy.data(), reinterpret_cast<const void*>(ctx.Rsp), copied);
       }
       ResumeThread(it->second);
       if (!ok) continue;
+      if (!t.stack_hi) {
+        // First sample of this thread: find its committed stack region. Done
+        // after resuming; the next sample uses it.
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<void*>(ctx.Rsp), &mbi, sizeof(mbi))) {
+          t.stack_lo = uint64_t(mbi.BaseAddress);
+          t.stack_hi = uint64_t(mbi.BaseAddress) + mbi.RegionSize;
+        }
+      }
+      if (copied) {
+        nframes = Unwind(ctx, stack_copy.data(), ctx.Rsp, ctx.Rsp + copied, frames);
+      }
       ++t.samples;
       ++t.rips[ctx.Rip];
       if (nframes) t.stacks.insert(t.stacks.end(), frames, frames + kMaxFrames);
