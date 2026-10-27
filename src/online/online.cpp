@@ -1774,23 +1774,33 @@ extern "C" REX_FUNC(sub_82BCB3C0) {
   __imp__sub_82BCB360(ctx, base);
 }
 
-// --- EASHL Seasons without Leaderboards ------------------------------------------------
-// EASHL's Online Seasons hub (sub_831855A8) adds Play Game, Playoffs, Leaderboards and
-// Trophies through sub_82C43360(menu, label, id, enabled), Leaderboards as id 2. RinkSide
-// keeps club standings on its website, so that item is left out; the others keep their
-// ids, which the menu's selection handler goes by.
+// --- EASHL and HUT Seasons with fewer items --------------------------------------------
+// The Online Seasons hubs add their items through sub_82C43360(menu, label, id, enabled):
+// EASHL's (sub_831855A8) Play Game, Playoffs, Leaderboards (id 2) and Trophies; Hockey
+// Ultimate Team's (sub_83185758) Play Game (0), Playoffs (1), My Team (2), Leaderboards (3)
+// and Trophies (4). RinkSide keeps club standings on its website, so EASHL leaves out
+// Leaderboards; HUT is a sandbox with nothing ranked, so it keeps only Play Game and My
+// Team. The others keep their ids, which the menus' selection handlers go by.
 namespace {
-thread_local bool g_eashl_seasons_menu = false;
+enum class SeasonsMenu { None, Eashl, Hut };
+thread_local SeasonsMenu g_seasons_menu = SeasonsMenu::None;
 }
 REX_EXTERN(__imp__sub_831855A8);
+REX_EXTERN(__imp__sub_83185758);
 REX_EXTERN(__imp__sub_82C43360);
 extern "C" REX_FUNC(sub_831855A8) {
-  g_eashl_seasons_menu = true;
+  g_seasons_menu = SeasonsMenu::Eashl;
   __imp__sub_831855A8(ctx, base);
-  g_eashl_seasons_menu = false;
+  g_seasons_menu = SeasonsMenu::None;
+}
+extern "C" REX_FUNC(sub_83185758) {
+  g_seasons_menu = SeasonsMenu::Hut;
+  __imp__sub_83185758(ctx, base);
+  g_seasons_menu = SeasonsMenu::None;
 }
 extern "C" REX_FUNC(sub_82C43360) {
-  constexpr uint32_t kLeaderboards = 2;
-  if (g_eashl_seasons_menu && ctx.r5.u32 == kLeaderboards) return;
+  const uint32_t id = ctx.r5.u32;
+  if (g_seasons_menu == SeasonsMenu::Eashl && id == 2) return;
+  if (g_seasons_menu == SeasonsMenu::Hut && id != 0 && id != 2) return;
   __imp__sub_82C43360(ctx, base);
 }

@@ -192,13 +192,31 @@ internal class UtilComponent : UtilComponentBase.Server
         return Task.FromResult(new FetchConfigResponse { mConfig = config });
     }
 
+    // Text the game asks the server for. The login's "Welcome back" screen (welcomebackscreen)
+    // shows nothing for a string the server sends back as its own id: it welcomes to RinkSide.
+    private const string WelcomeText =
+        "Welcome to RinkSide! Play Online Versus (ranked), Team Play, EASHL with your club and Hockey " +
+        "Ultimate Team with this season's players. Rosters and pictures update by themselves. " +
+        "Join us on Discord: discord.gg/cWepfJU5ZM";
+
+    private static readonly Dictionary<string, string> ServerStrings = new()
+    {
+        ["SDB_EA_ACCT_WELCOME_BACK_HEADER"] = "Welcome to RinkSide",
+        ["SDB_ORIGIN_ACCT_WELCOME_BACK_BODY"] = WelcomeText,
+        ["SDB_EA_ACCT_WELCOME_BACK_BODY_CUSTOM"] = WelcomeText,
+        ["SDB_EA_ACCT_WELCOME_BACK_SEASONTICKET_BODY"] = WelcomeText,
+        ["SDB_EA_ACCT_WELCOME_BACK_SEASONTICKET_BODY_CUSTOM"] = WelcomeText,
+        ["SDB_CONTINUE"] = "Continue",
+        ["SDB_BACK"] = "Back",
+    };
+
     public override Task<LocalizeStringsResponse> LocalizeStringsAsync(LocalizeStringsRequest request, BlazeRpcContext context)
     {
         var retList = new SortedDictionary<string, string>();
         // A request can name no strings (no LSID): nothing to localize.
         foreach (var variable in request.mStringIds ?? new List<string>())
         {
-            retList.TryAdd(variable, variable);
+            retList.TryAdd(variable, ServerStrings.GetValueOrDefault(variable, variable));
         }
 
         return Task.FromResult(new LocalizeStringsResponse
