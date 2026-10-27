@@ -2,7 +2,7 @@
 //
 //   NHL_CPU_SAMPLE=<delay seconds>    start sampling this long after launch
 //   NHL_CPU_SAMPLE_SECONDS=<n>        sample for n seconds (default 20)
-//   NHL_CPU_SAMPLE_STACKS=<name,...>  threads (name substrings) to record call
+//   NHL_CPU_SAMPLE_STACKS=<name;...>  threads (name substrings) to record call
 //                                     stacks for (default "GPU Commands")
 //
 // A background thread wakes about every millisecond, briefly suspends each
@@ -170,7 +170,7 @@ void Run(double delay_s, double seconds) {
     std::string spec = v && *v ? v : "GPU Commands";
     size_t pos = 0;
     while (pos <= spec.size()) {
-      size_t comma = spec.find(',', pos);
+      size_t comma = spec.find_first_of(",;", pos);
       if (comma == std::string::npos) comma = spec.size();
       if (comma > pos) stack_filters.push_back(spec.substr(pos, comma - pos));
       pos = comma + 1;
