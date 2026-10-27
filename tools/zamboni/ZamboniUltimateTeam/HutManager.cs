@@ -121,7 +121,8 @@ public static class HutManager
         {
             return new GeneralInfo
             {
-                mCredits = Math.Max(reader.GetInt32(reader.GetOrdinal("pucks")), UltimateTeam.MinimumCredits),
+                mCredits = UltimateTeam.Sandbox ? UltimateTeam.SandboxCredits
+                    : Math.Max(reader.GetInt32(reader.GetOrdinal("pucks")), UltimateTeam.MinimumCredits),
                 mStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("stats")).ToList(),
             };
         }
@@ -231,8 +232,10 @@ public static class HutManager
             );
 
             var logoCardDbId = (await logoTask).FirstOrDefault().mCardDbId;
-            var homeJerseyDbId = (await homeJerseyTask).FirstOrDefault().mCardDbId;
-            var awayJerseyDbId = (await awayJerseyTask).FirstOrDefault().mCardDbId;
+            var homeJersey = (await homeJerseyTask).FirstOrDefault();
+            var awayJersey = (await awayJerseyTask).FirstOrDefault();
+            var homeJerseyDbId = homeJersey.mCardDbId;
+            var awayJerseyDbId = awayJersey.mCardDbId;
             var stadiumDbId = (await stadiumTask).FirstOrDefault().mCardDbId;
 
             return new SquadInfo()
@@ -242,6 +245,8 @@ public static class HutManager
                 mFormationId = (uint)reader.GetInt32(reader.GetOrdinal("formation_id")),
                 mJerseyAwayDbId = awayJerseyDbId,
                 mJerseyHomeDbId = homeJerseyDbId,
+                mJerseyHomeAsset = UltimateTeam.UniformOf(homeJersey, away: false),
+                mJerseyAwayAsset = UltimateTeam.UniformOf(awayJersey, away: true),
                 mLines = reader.GetFieldValue<int[]>(reader.GetOrdinal("lines")).ToList(),
                 mManager = (await GetCard(reader.GetInt64(reader.GetOrdinal("manager")))).Card,
                 mSquadName = reader.GetString(reader.GetOrdinal("squad_name")),
