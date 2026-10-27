@@ -29,8 +29,8 @@ if "%1"=="configure" (
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=OFF -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
-  echo CONFIGURE_EXIT=%ERRORLEVEL%
+  if errorlevel 1 (echo CONFIGURE_EXIT=1) else (echo CONFIGURE_EXIT=0)
 ) else (
   cmake --build %BDIR% --target nhllegacy
-  echo BUILD_EXIT=%ERRORLEVEL%
+  if errorlevel 1 (echo BUILD_EXIT=1) else (echo BUILD_EXIT=0)
 )
