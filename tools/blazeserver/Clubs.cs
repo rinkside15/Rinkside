@@ -265,7 +265,7 @@ public static class Clubs
     // A club game's report (each player sends one; the first decides): the two sides
     // are the teams, each the club most of its players belong to. A game between two
     // different clubs goes on both records; Drop-In and pickup sides record nothing.
-    public static void NoteGameReport(ulong gameId, ZamboniCommonComponents.Structs.TdfTagged.Report report)
+    public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report)
     {
         if (!Enabled) return;
         // A club game says each club's result itself; the player lines carry no score.
@@ -275,13 +275,17 @@ public static class Clubs
             var clubs = clubGame.mClubReports.Select(c => (Id: (uint)(c.Value.mClubId != 0 ? c.Value.mClubId : (long)c.Key), Line: c.Value)).ToList();
             Logger.Info($"club game {gameId}: " + string.Join(" vs ", clubs.Select(c =>
                 $"club {c.Id} {c.Line.mScore} (W{c.Line.mWins} L{c.Line.mLosses} OTL{c.Line.mOvertimeLosses})")));
+            // The game states no result itself (its flags stay 0): the score decides, and a
+            // game that went to overtime (or a shootout) is an overtime loss for the loser.
+            var overtime = report.mGameInfoReport.mOVRT != 0 || report.mGameInfoReport.mSHOO != 0;
+            var named = clubs.Select(c => (c.Id, Name: Get(c.Id)?.mName ?? "", Score: (int)c.Line.mScore, Home: c.Line.mHome != 0)).ToList();
+            var home = named.FirstOrDefault(c => c.Home);
+            if (home.Id == 0) home = named[0];
+            ResultForwarder.ClubGame(matchId, home, named.First(c => c.Id != home.Id), overtime);
             for (var i = 0; i < 2; i++)
             {
                 var (club, line) = clubs[i];
                 var oppo = clubs[1 - i];
-                // The game states no result itself (its flags stay 0): the score decides, and a
-                // game that went to overtime (or a shootout) is an overtime loss for the loser.
-                var overtime = report.mGameInfoReport.mOVRT != 0 || report.mGameInfoReport.mSHOO != 0;
                 var result = line.mWins > 0 ? "W" : line.mOvertimeLosses > 0 ? "OTL" : line.mLosses > 0 ? "L" :
                     line.mScore > oppo.Line.mScore ? "W" : overtime ? "OTL" : "L";
                 RecordGame(club, result, oppo.Id, Get(oppo.Id)?.mName ?? "");

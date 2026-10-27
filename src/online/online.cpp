@@ -1773,3 +1773,24 @@ extern "C" REX_FUNC(sub_82BCB3C0) {
   if (Cfg().trace) REXLOG_INFO("[online] tuner set check: not current -> treated as current");
   __imp__sub_82BCB360(ctx, base);
 }
+
+// --- EASHL Seasons without Leaderboards ------------------------------------------------
+// EASHL's Online Seasons hub (sub_831855A8) adds Play Game, Playoffs, Leaderboards and
+// Trophies through sub_82C43360(menu, label, id, enabled), Leaderboards as id 2. RinkSide
+// keeps club standings on its website, so that item is left out; the others keep their
+// ids, which the menu's selection handler goes by.
+namespace {
+thread_local bool g_eashl_seasons_menu = false;
+}
+REX_EXTERN(__imp__sub_831855A8);
+REX_EXTERN(__imp__sub_82C43360);
+extern "C" REX_FUNC(sub_831855A8) {
+  g_eashl_seasons_menu = true;
+  __imp__sub_831855A8(ctx, base);
+  g_eashl_seasons_menu = false;
+}
+extern "C" REX_FUNC(sub_82C43360) {
+  constexpr uint32_t kLeaderboards = 2;
+  if (g_eashl_seasons_menu && ctx.r5.u32 == kLeaderboards) return;
+  __imp__sub_82C43360(ctx, base);
+}

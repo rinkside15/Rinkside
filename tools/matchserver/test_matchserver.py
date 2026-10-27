@@ -211,6 +211,26 @@ class MatchServerTest(unittest.TestCase):
                          {"match_id": match_id, "mode": mode, "host": host, "guest": guest,
                           "host_score": hs, "guest_score": gs}, headers={"X-Server-Key": "blaze-key"})
 
+    def club_game(self, game_id, home, away, overtime=False, key="blaze-key"):
+        return self.call("POST", "/api/server/club-game",
+                         {"game_id": game_id, "home": home, "away": away, "overtime": overtime},
+                         headers={"X-Server-Key": key})
+
+    def test_eashl_clubs(self):
+        a, b = {"id": 1, "name": "Ducks", "score": 2}, {"id": 2, "name": "Kings", "score": 1}
+        self.assertEqual(self.club_game("g1", a, b, key="wrong")[0], 403)
+        self.assertEqual(self.club_game("g1", a, b)[1]["status"], "recorded")
+        self.assertEqual(self.club_game("g1", a, b)[1]["status"], "already recorded")
+        self.assertEqual(self.club_game("g2", dict(b, score=4), dict(a, score=3), overtime=True)[1]["status"], "recorded")
+        self.assertEqual(self.club_game("g3", a, dict(a, score=3))[0], 400)  # a club can't play itself
+        self.assertEqual(self.club_game("g3", a, dict(b, score=2))[0], 400)  # no winner
+        board = self.call("GET", "/api/eashl")[1]
+        # Ducks: a win and an overtime loss (3 points) ahead of Kings: a win and a loss (2).
+        self.assertEqual([(c["name"], c["wins"], c["losses"], c["otl"], c["points"]) for c in board["clubs"]],
+                         [("Ducks", 1, 0, 1, 3), ("Kings", 1, 1, 0, 2)])
+        self.assertEqual([(g["home"], g["home_score"], g["overtime"]) for g in board["games"]],
+                         [("Kings", 4, 1), ("Ducks", 2, 0)])
+
     def test_placement(self):
         self.register("NewA")
         self.register("NewB")

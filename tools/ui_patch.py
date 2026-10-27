@@ -142,6 +142,16 @@ def drop_menu_items(script):
             count += 1
     return script, count
 
+CLUB_CAMPUS_MENU = "fe/ion/game/screens/online/clubs/clubcampusmenu.big"
+# EASHL's hub: Around the League (`clubCampusMenu.arrRootMenu.push(buildSubmenu(
+# "OSDK_CLUBS_AROUND_THE_LEAGUE", buildAroundTheLeagueSubMenu()))`) and Club Info's Recent
+# Games ({name: OSDK_CLUBS_MNU_RECENT_GAMES, screenID}): RinkSide's website has the club
+# standings and recent club games instead.
+DROPPED_CLUB_ITEMS = tuple(bytes.fromhex(h) for h in (
+    "59a23b3da23cb502a23d3d5aae22af23b22a",
+    "a202a26da226ae27b502435ab901b22a",
+))
+
 ONLINE_HELPERS = "fe/ion/game/pods/helpers/onlinehelpers.big"
 HELPERS_CONST_SHIFT = 6  # constant index in the script + 6 = item in the constant file
 
@@ -458,6 +468,16 @@ def patch_fut_menu(raw):
     return out, 1, how
 
 
+def patch_club_campus_menu(raw):
+    script = entry_data(raw, "0")
+    for item in DROPPED_CLUB_ITEMS:
+        if script.count(item) != 1:
+            raise ValueError("an EASHL hub menu item was not found (unexpected game version?)")
+        script = script.replace(item, no_op(len(item)))
+    out, how = replace_entry(raw, "0", script)
+    return out, len(DROPPED_CLUB_ITEMS), how
+
+
 def replace_entry(raw, name, patched):
     """(archive with entry `name` decompressing to `patched`, how it was stored). Changed bytes
     that are literals in the compressed stream are changed in place; a stream of the same
@@ -506,6 +526,7 @@ PATCHES = (
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week"),
+    (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),

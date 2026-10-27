@@ -17,7 +17,7 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
         {
             Clubs.NoteEashlGame(request.mGameReport.mGameReportingId);
             if (request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report clubGame)
-                Clubs.NoteGameReport(request.mGameReport.mGameReportingId, clubGame);
+                Clubs.NoteGameReport(request.mGameReport.mGameReportingId, game.ReplicatedGameData.mUUID, clubGame);
         }
 
         if (Program.Database.isEnabled)

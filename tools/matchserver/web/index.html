@@ -233,6 +233,7 @@
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#start">How to play</a>
       <a href="#leaderboard">Leaderboard</a>
+      <a href="#eashl">EASHL</a>
       <a class="hide-sm" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a>
       <a class="btn btn-play btn-small" href="/download"><span class="tri" style="border-left-width:10px;border-top-width:7px;border-bottom-width:7px"></span>Play</a>
     </div>
@@ -309,6 +310,23 @@
   </div>
 </section>
 
+<section id="eashl">
+  <div class="wrap">
+    <div class="board-head">
+      <div><div class="eyebrow">EA SPORTS Hockey League</div><h2>Club standings</h2></div>
+    </div>
+    <div class="table">
+      <table>
+        <thead><tr><th>#</th><th>Club</th><th>PTS</th><th>GP</th><th>W</th><th>L</th><th>OTL</th>
+          <th class="hide-sm">GF</th><th class="hide-sm">GA</th><th class="hide-sm">+/&minus;</th></tr></thead>
+        <tbody id="clubs"><tr><td colspan="10" class="empty">Loading&hellip;</td></tr></tbody>
+      </table>
+    </div>
+    <h2 style="margin-top:40px">Recent club games</h2>
+    <div class="results" id="club-games"></div>
+  </div>
+</section>
+
 <section id="results">
   <div class="wrap">
     <div class="eyebrow">Latest</div>
@@ -370,6 +388,25 @@ api("/api/summary").then((s) => {
 api("/updates/manifest.json").then((m) => {
   $("#version").innerHTML = `Version ${esc(m.version)} &middot; Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
 }).catch(() => {});
+
+// --- EASHL: club standings and recent club games ---------------------------------------
+api("/api/eashl").then((d) => {
+  $("#clubs").innerHTML = d.clubs.length ? d.clubs.map((c, i) => {
+    const diff = c.goals_for - c.goals_against;
+    return `<tr class="r${i + 1}"><td class="rank">${i + 1}</td>
+      <td><span class="player">${avatar(c.name)}${esc(c.name)}</span></td>
+      <td class="rating">${c.points}</td><td>${c.games}</td><td>${c.wins}</td><td>${c.losses}</td><td>${c.otl}</td>
+      <td class="hide-sm">${c.goals_for}</td><td class="hide-sm">${c.goals_against}</td>
+      <td class="hide-sm ${diff > 0 ? "pos" : diff < 0 ? "neg" : ""}">${diff > 0 ? "+" : ""}${diff}</td></tr>`;
+  }).join("") : `<tr><td colspan="10" class="empty">No club games yet. Make a club in EASHL and play one.</td></tr>`;
+  $("#club-games").innerHTML = d.games.length ? d.games.map((g) => {
+    const homeWon = g.home_score > g.away_score;
+    return `<div class="result">
+      <div class="line"><span class="${homeWon ? "won" : "lost"}">${avatar(g.home)} ${esc(g.home)}</span><b>${g.home_score}</b></div>
+      <div class="line"><span class="${homeWon ? "lost" : "won"}">${avatar(g.away)} ${esc(g.away)}</span><b>${g.away_score}</b></div>
+      <div class="meta"><span class="badge">${g.overtime ? "EASHL &middot; OT" : "EASHL"}</span><span>${ago(g.created)}</span></div></div>`;
+  }).join("") : `<div class="empty">No club games yet.</div>`;
+}).catch(() => { $("#clubs").innerHTML = `<tr><td colspan="10" class="empty">The standings are resting. Try again soon.</td></tr>`; });
 
 // --- leaderboard ---------------------------------------------------------------
 let mode = "ranked_versus";
