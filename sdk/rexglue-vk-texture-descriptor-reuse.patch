@@ -1,0 +1,140 @@
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+index 928ec10..e782e1d 100644
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -799,6 +799,16 @@ class VulkanCommandProcessor : public CommandProcessor {
+   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_vertex_;
+   std::vector<std::pair<VulkanTextureCache::SamplerParameters, VkSampler>> current_samplers_pixel_;
+ 
++  // What was last written to the vertex [0] and pixel [1] texture descriptor
++  // sets in current_graphics_descriptor_sets_: texture and sampler counts, then
++  // the texture image infos followed by the sampler image infos. A draw with
++  // the same bindings keeps the set instead of allocating and writing a new
++  // one. Only trusted while the set's bit in
++  // current_graphics_descriptor_set_values_up_to_date_ is set.
++  uint32_t written_texture_set_texture_count_[2] = {};
++  uint32_t written_texture_set_sampler_count_[2] = {};
++  std::vector<VkDescriptorImageInfo> written_texture_set_image_info_[2];
++
+   // Cache render pass currently started in the command buffer with the
+   // framebuffer. For dynamic rendering, current_render_pass_ is VK_NULL_HANDLE
+   // but in_render_pass_ is true.
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 4165851..45361b1 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -5592,6 +5592,12 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+     current_external_compute_pipeline_ = VK_NULL_HANDLE;
+     current_guest_graphics_pipeline_layout_ = nullptr;
+     current_graphics_descriptor_sets_bound_up_to_date_ = 0;
++    // Texture descriptor sets are only reused within one submission: once an
++    // earlier submission completes, a texture it used may be destroyed and a
++    // new image view could get the same handle.
++    current_graphics_descriptor_set_values_up_to_date_ &=
++        ~((UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesVertex) |
++          (UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesPixel));
+ 
+     primitive_processor_->BeginSubmission();
+ 
+@@ -7017,26 +7023,12 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
+     sampler_count_pixel = 0;
+     texture_count_pixel = 0;
+   }
+-  // TODO(Triang3l): Reuse texture and sampler bindings if not changed.
+-  current_graphics_descriptor_set_values_up_to_date_ &=
+-      ~((UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesVertex) |
+-        (UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesPixel));
+-
+-  // Make sure new descriptor sets are bound to the command buffer.
+-
+-  current_graphics_descriptor_sets_bound_up_to_date_ &=
+-      current_graphics_descriptor_set_values_up_to_date_;
+-
+-  // Fill the texture and sampler write image infos.
+-
+-  bool write_vertex_textures =
+-      (texture_count_vertex || sampler_count_vertex) &&
+-      !(current_graphics_descriptor_set_values_up_to_date_ &
+-        (UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesVertex));
+-  bool write_pixel_textures =
+-      (texture_count_pixel || sampler_count_pixel) &&
+-      !(current_graphics_descriptor_set_values_up_to_date_ &
+-        (UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesPixel));
++  // Fill the texture and sampler image infos for both stages, then keep each
++  // stage's current descriptor set if it already holds exactly these bindings.
++  // Rewriting both sets for every draw was a large share of the command
++  // processor thread's time in the driver.
++  bool write_vertex_textures = texture_count_vertex || sampler_count_vertex;
++  bool write_pixel_textures = texture_count_pixel || sampler_count_pixel;
+   descriptor_write_image_info_.clear();
+   descriptor_write_image_info_.reserve(
+       (write_vertex_textures ? texture_count_vertex + sampler_count_vertex : 0) +
+@@ -7082,6 +7074,47 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
+     }
+   }
+ 
++  auto texture_set_unchanged = [this](uint32_t stage, uint32_t set_index, uint32_t texture_count,
++                                      uint32_t sampler_count, const VkDescriptorImageInfo* infos) {
++    if (!(current_graphics_descriptor_set_values_up_to_date_ & (UINT32_C(1) << set_index)) ||
++        written_texture_set_texture_count_[stage] != texture_count ||
++        written_texture_set_sampler_count_[stage] != sampler_count) {
++      return false;
++    }
++    const VkDescriptorImageInfo* written = written_texture_set_image_info_[stage].data();
++    for (uint32_t i = 0; i < texture_count + sampler_count; ++i) {
++      if (infos[i].sampler != written[i].sampler || infos[i].imageView != written[i].imageView ||
++          infos[i].imageLayout != written[i].imageLayout) {
++        return false;
++      }
++    }
++    return true;
++  };
++  // The texture infos are directly followed by the sampler infos for a stage.
++  if (write_vertex_textures &&
++      texture_set_unchanged(0, SpirvShaderTranslator::kDescriptorSetTexturesVertex,
++                            texture_count_vertex, sampler_count_vertex,
++                            descriptor_write_image_info_.data() + vertex_texture_image_info_offset)) {
++    write_vertex_textures = false;
++  } else {
++    current_graphics_descriptor_set_values_up_to_date_ &=
++        ~(UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesVertex);
++  }
++  if (write_pixel_textures &&
++      texture_set_unchanged(1, SpirvShaderTranslator::kDescriptorSetTexturesPixel,
++                            texture_count_pixel, sampler_count_pixel,
++                            descriptor_write_image_info_.data() + pixel_texture_image_info_offset)) {
++    write_pixel_textures = false;
++  } else {
++    current_graphics_descriptor_set_values_up_to_date_ &=
++        ~(UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetTexturesPixel);
++  }
++
++  // Make sure new descriptor sets are bound to the command buffer.
++
++  current_graphics_descriptor_sets_bound_up_to_date_ &=
++      current_graphics_descriptor_set_values_up_to_date_;
++
+   // Write the new descriptor sets.
+ 
+   // Consecutive bindings updated via a single VkWriteDescriptorSet must have
+@@ -7172,6 +7205,20 @@ bool VulkanCommandProcessor::UpdateBindings(const VulkanShader* vertex_shader,
+   // Only make valid if all descriptor sets have been allocated and written
+   // successfully.
+   current_graphics_descriptor_set_values_up_to_date_ |= write_descriptor_set_bits;
++  auto remember_texture_set = [this](uint32_t stage, uint32_t texture_count, uint32_t sampler_count,
++                                     const VkDescriptorImageInfo* infos) {
++    written_texture_set_texture_count_[stage] = texture_count;
++    written_texture_set_sampler_count_[stage] = sampler_count;
++    written_texture_set_image_info_[stage].assign(infos, infos + texture_count + sampler_count);
++  };
++  if (write_vertex_textures) {
++    remember_texture_set(0, texture_count_vertex, sampler_count_vertex,
++                         descriptor_write_image_info_.data() + vertex_texture_image_info_offset);
++  }
++  if (write_pixel_textures) {
++    remember_texture_set(1, texture_count_pixel, sampler_count_pixel,
++                         descriptor_write_image_info_.data() + pixel_texture_image_info_offset);
++  }
+ 
+   // Bind the new descriptor sets.
+   uint32_t descriptor_sets_needed = (UINT32_C(1) << SpirvShaderTranslator::kDescriptorSetCount) - 1;
