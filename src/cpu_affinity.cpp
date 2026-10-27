@@ -16,6 +16,7 @@
 // deliberately avoids <windows.h>); the app calls the plain extern below.
 
 #include <windows.h>
+#include <timeapi.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 #include <vector>
 
 void rex_pin_pcores_if_hybrid();
+void rex_request_timer_resolution();
 
 namespace {
 
@@ -105,4 +107,30 @@ void rex_pin_pcores_if_hybrid() {
                  "[nhl-affinity] SetProcessDefaultCpuSets failed (err %lu)\n",
                  GetLastError());
   }
+}
+
+// 1 ms system timer for this process. Windows only gives a process a finer timer
+// than its 15.6 ms default when that process asks (Windows 10 2004+), and the SDK
+// paces with Sleep(1): the guest vblank worker (src/frame_pacing.cpp's 1000 Hz
+// rate), the GPU thread's WAIT_REG_MEM wait and the timer queue. Unrequested, each
+// of those sleeps lasts ~15.6 ms, so vblanks arrive in bursts and frames are
+// presented unevenly. Also opts out of Windows 11 power throttling, which drops a
+// background or occluded process back to the coarse timer and to EcoQoS cores.
+// Held for the process lifetime. NHL_TIMER_RESOLUTION=0 skips it, for A/B.
+void rex_request_timer_resolution() {
+  if (const char* v = std::getenv("NHL_TIMER_RESOLUTION"); v && std::strcmp(v, "0") == 0) {
+    std::fprintf(stderr, "[nhl-timer] disabled via NHL_TIMER_RESOLUTION\n");
+    return;
+  }
+  const MMRESULT result = timeBeginPeriod(1);
+  PROCESS_POWER_THROTTLING_STATE throttling = {};
+  throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED |
+                           PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+  throttling.StateMask = 0;
+  const BOOL unthrottled = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling,
+                                                 &throttling, sizeof(throttling));
+  std::fprintf(stderr, "[nhl-timer] 1 ms timer %s, power throttling %s\n",
+               result == TIMERR_NOERROR ? "on" : "unavailable",
+               unthrottled ? "off" : "unchanged");
 }
