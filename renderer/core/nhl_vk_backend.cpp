@@ -1,6 +1,11 @@
 #include "renderer/core/nhl_vk_backend.h"
+#include "renderer/core/nhl_present_pacing.h"
 
+#include <algorithm>
+#include <atomic>
 #include <bit>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -21,7 +26,58 @@ namespace nhl::graphics {
 namespace {
 std::mutex g_perf_mutex;
 NhlVkPerfSnapshot g_perf;
+std::atomic<uint64_t> g_swap_count{0};
 }  // namespace
+
+uint64_t VkSwapCount() { return g_swap_count.load(std::memory_order_relaxed); }
+
+// --- Present back-pressure (renderer/core/nhl_present_pacing.h) -------------
+namespace {
+std::mutex g_present_mutex;
+std::condition_variable g_present_cv;
+std::atomic<uint64_t> g_presented_swap{0};
+std::atomic<int64_t> g_last_present_ns{0};  // steady_clock, 0 = never
+
+int64_t SteadyNowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+uint32_t PresentAhead() {
+  static const uint32_t ahead = [] {
+    const char* v = std::getenv("NHL_PRESENT_AHEAD");
+    const uint32_t n = (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 2u;
+    REXLOG_INFO("[nhl-present] back-pressure: {}",
+                n ? fmt::format("at most {} frames ahead of the screen", n) : "off");
+    return n;
+  }();
+  return ahead;
+}
+}  // namespace
+
+void NotePresentedSwap(uint64_t swap) {
+  g_last_present_ns.store(SteadyNowNs(), std::memory_order_relaxed);
+  if (swap > g_presented_swap.load(std::memory_order_relaxed)) {
+    {
+      std::lock_guard<std::mutex> lock(g_present_mutex);
+      g_presented_swap.store(swap, std::memory_order_relaxed);
+    }
+    g_present_cv.notify_all();
+  }
+}
+
+void WaitForPresenter(uint64_t swap) {
+  const uint32_t ahead = PresentAhead();
+  if (!ahead) return;
+  // Not presenting (yet, or minimized / hidden): don't hold the game back.
+  const int64_t last = g_last_present_ns.load(std::memory_order_relaxed);
+  if (!last || SteadyNowNs() - last > 250'000'000) return;
+  std::unique_lock<std::mutex> lock(g_present_mutex);
+  g_present_cv.wait_for(lock, std::chrono::milliseconds(50), [&] {
+    return swap <= g_presented_swap.load(std::memory_order_relaxed) + ahead;
+  });
+}
 
 void PublishVkPerf(const NhlVkPerfSnapshot& snapshot) {
   std::lock_guard<std::mutex> lock(g_perf_mutex);
@@ -251,6 +307,10 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
+  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  // Hold the game to within a couple of frames of the screen (see
+  // nhl_present_pacing.h) before it starts building the next frame.
+  WaitForPresenter(swap);
 
   if (!started_) {
     started_ = true;
@@ -265,6 +325,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   const double swap_ms = std::chrono::duration<double, std::milli>(now - last_swap_).count();
   last_swap_ = now;
   window_max_ms_ = std::max(window_max_ms_, swap_ms);
+  window_frame_ms_.push_back(float(swap_ms));
   if (swap_ms >= 50.0) {
     REXLOG_INFO("[nhl-vk-hitch] frame_ms={:.1f} draws={} frames_total={}", swap_ms,
                 last_frame_draws_, frames_total_);
@@ -275,11 +336,27 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
     const double fps = window_frames_ / elapsed;
     const double frame_ms = 1000.0 * elapsed / double(window_frames_);
     const double avg_draws = double(window_draws_) / double(window_frames_);
+    // Frame-time spread for pacing work: median, 99th percentile, and "jank"
+    // frames (over 1.5x the median - a visible stutter even at a high average).
+    double p50 = 0.0, p99 = 0.0;
+    uint32_t jank = 0;
+    if (!window_frame_ms_.empty()) {
+      std::vector<float>& t = window_frame_ms_;
+      const size_t mid = t.size() / 2;
+      std::nth_element(t.begin(), t.begin() + mid, t.end());
+      p50 = t[mid];
+      const size_t hi = std::min(t.size() - 1, size_t(double(t.size()) * 0.99));
+      std::nth_element(t.begin(), t.begin() + hi, t.end());
+      p99 = t[hi];
+      for (float ms : t) jank += ms > 1.5 * p50 ? 1u : 0u;
+    }
     REXLOG_INFO(
         "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} "
-        "(last_frame_draws={}) frames_total={}",
-        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_);
+        "(last_frame_draws={}) frames_total={} p50_ms={:.2f} p99_ms={:.2f} jank={}",
+        fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_, p50, p99,
+        jank);
     window_max_ms_ = 0.0;
+    window_frame_ms_.clear();
     // Publish for the enhancements overlay's perf HUD.
     PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
     if (std::getenv("NHL_VK_DRAWLOG")) {

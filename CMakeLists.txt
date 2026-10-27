@@ -134,6 +134,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
+    # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
+    target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)
     # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
     # Regenerate with tools/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)

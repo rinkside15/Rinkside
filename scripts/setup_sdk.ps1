@@ -48,10 +48,26 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - Vulkan perf: no unread "some"-mode resolve copies, optional async
 #      occlusion queries, Vulkan-on-D3D12 devices ranked last, and the
 #      NHL_VK_GPU_PROFILE per-draw GPU timings
+#    - a high-resolution timer for the guest vblank thread (even frame pacing
+#      at high frame-rate caps; applies on top of the vblank rate patch)
+#    - background Vulkan submission: command-buffer replay and vkQueueSubmit on
+#      a worker thread, in order (REX_VK_ASYNC_SUBMIT=0 disables)
+#    - command processor CPU: bulk register-range writes, unchanged-constant
+#      skip on the bulk path, no per-draw vector allocation in RequestRanges,
+#      and a sleeping (not spinning) timer-queue thread
+#    - Vulkan texture descriptor sets kept for draws with unchanged bindings
+#    - REX_CP_WAIT_STATS=1: log what WAIT_REG_MEM packets wait on
+#    - RequestEarlyGuestVblank (uncapped: flip right away, src/frame_pacing.cpp)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
-             (Join-Path $repo "sdk\rexglue-vulkan-perf.patch"))
+             (Join-Path $repo "sdk\rexglue-vulkan-perf.patch"),
+             (Join-Path $repo "sdk\rexglue-vblank-precise-timer.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-async-submit.patch"),
+             (Join-Path $repo "sdk\rexglue-cp-cpu-round2.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-texture-descriptor-reuse.patch"),
+             (Join-Path $repo "sdk\rexglue-cp-wait-stats.patch"),
+             (Join-Path $repo "sdk\rexglue-early-vblank.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

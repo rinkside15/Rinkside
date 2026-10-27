@@ -1,0 +1,76 @@
+diff --git a/include/rex/graphics/graphics_system.h b/include/rex/graphics/graphics_system.h
+index 8fe5ca1..e067a26 100644
+--- a/include/rex/graphics/graphics_system.h
++++ b/include/rex/graphics/graphics_system.h
+@@ -136,4 +136,10 @@ class GraphicsSystem : public system::IGraphicsSystem {
+   std::atomic_flag host_gpu_loss_reported_;
+ };
+ 
++// Fires the next guest vblank now instead of at its scheduled time, from any
++// thread. For titles that flip only on vblanks: with no frame-rate limit, a
++// flip queued just after a vblank otherwise waits a whole vblank period, and
++// the GPU waits on the flip.
++void RequestEarlyGuestVblank();
++
+ }  // namespace rex::graphics
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+index 7683eeb..d8ab8c4 100644
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -66,6 +66,16 @@ REXCVAR_DEFINE_INT32(guest_vblank_rate, 0, "GPU",
+ 
+ namespace {
+ 
++// RequestEarlyGuestVblank: the flag says a vblank is wanted now; the event
++// (Windows) wakes the vblank thread's sleep.
++std::atomic<bool> early_vblank_requested{false};
++#if REX_PLATFORM_WIN32
++HANDLE EarlyVblankEvent() {
++  static const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
++  return event;
++}
++#endif
++
+ // Sleeps for a sub-millisecond duration on the guest vblank thread. On Windows
+ // a high-resolution waitable timer (Windows 10 1803+) wakes within tens of
+ // microseconds of the deadline regardless of the system timer resolution;
+@@ -95,7 +105,9 @@ class PreciseSleeper {
+       LARGE_INTEGER due;
+       due.QuadPart = -std::max<int64_t>(1, duration.count() / 100);  // relative, 100 ns units
+       if (SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0)) {
+-        WaitForSingleObject(timer_, INFINITE);
++        // Also wakes early for RequestEarlyGuestVblank.
++        const HANDLE handles[2] = {timer_, EarlyVblankEvent()};
++        WaitForMultipleObjects(handles[1] ? 2 : 1, handles, FALSE, INFINITE);
+         return;
+       }
+     }
+@@ -139,6 +151,15 @@ __declspec(dllexport) uint32_t AmdPowerXpressRequestHighPerformance = 1;
+ }  // extern "C"
+ #endif  // REX_PLATFORM_WIN32
+ 
++void RequestEarlyGuestVblank() {
++  early_vblank_requested.store(true, std::memory_order_release);
++#if REX_PLATFORM_WIN32
++  if (HANDLE event = EarlyVblankEvent()) {
++    SetEvent(event);
++  }
++#endif
++}
++
+ GraphicsSystem::GraphicsSystem() : vsync_worker_running_(false) {}
+ 
+ GraphicsSystem::~GraphicsSystem() = default;
+@@ -245,6 +266,12 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
+           uint64_t interval_ticks =
+               (REXCVAR_GET(vsync) || vblank_rate_overridden) ? vsync_interval_ticks
+                                                              : no_vsync_interval_ticks;
++          if (early_vblank_requested.exchange(false, std::memory_order_acq_rel)) {
++            // Early vblank: the regular schedule restarts from here, so this
++            // doesn't add a second vblank right behind it.
++            MarkVblank();
++            last_frame_time = current_time;
++          }
+           while (current_time - last_frame_time >= interval_ticks) {
+             MarkVblank();
+             last_frame_time += interval_ticks;

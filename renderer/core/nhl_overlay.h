@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -34,6 +35,7 @@ struct PerfSnapshot {
   double draws_per_frame = 0.0;
   uint64_t frames_total = 0;
   bool valid = false;
+  uint64_t swaps_live = 0;  // guest swaps so far, current (not the 1 Hz window)
 };
 
 // Aggregated controller state the overlay needs for the Guide-button toggle and
@@ -123,6 +125,12 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();
 
+  // On-screen FPS counter. OnDraw runs once per frame actually presented to the
+  // window, so counting its calls measures what reaches the screen - unlike the
+  // [nhl-vk-fps] tap, which counts guest swaps before presentation.
+  void UpdatePresentStats();
+  void DrawFpsCounter(ImGuiIO& io);
+
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
   // Recompute filtered_ from the current search text + group selection.
@@ -158,6 +166,17 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawDevTools();
 
   bool visible_ = false;
+  bool show_fps_ = true;
+  // Presented-frame stats for the FPS counter (1 s windows).
+  std::chrono::steady_clock::time_point present_window_start_{};
+  std::chrono::steady_clock::time_point last_present_{};
+  uint32_t present_window_frames_ = 0;
+  double present_window_max_ms_ = 0.0;
+  double presented_fps_ = 0.0;     // last completed window
+  double presented_max_ms_ = 0.0;  // slowest frame of the last completed window
+  uint64_t last_present_swaps_ = 0; // swap count at the previous counted frame
+  double repaint_fps_ = 0.0;        // all presents incl. repaints, last window
+  uint32_t present_window_paints_ = 0;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
   bool was_visible_ = false;       // opened this frame: refresh the account tabs

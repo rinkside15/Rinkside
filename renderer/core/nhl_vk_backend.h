@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <rex/graphics/command_processor.h>
 #include <rex/graphics/vulkan/command_processor.h>
@@ -36,6 +37,9 @@ struct NhlVkPerfSnapshot {
 };
 void PublishVkPerf(const NhlVkPerfSnapshot& snapshot);
 NhlVkPerfSnapshot ReadVkPerf();
+// Guest swaps processed so far, updated on every swap (lock-free). The overlay
+// compares it between presents to tell new frames from repaints.
+uint64_t VkSwapCount();
 
 class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcessor {
  public:
@@ -104,6 +108,8 @@ class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcess
   // Previous swap and the longest frame of the current window (hitch tracking).
   std::chrono::steady_clock::time_point last_swap_{};
   double window_max_ms_ = 0.0;
+  // Every frame time of the current window, for the percentiles in [nhl-vk-fps].
+  std::vector<float> window_frame_ms_;
   bool started_ = false;
 
   // F9 hotkey streaming capture (NHL_HOTKEY_CAPTURE=1): press F9 in-scene to

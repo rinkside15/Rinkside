@@ -1,0 +1,200 @@
+diff --git a/src/core/timer_queue.cpp b/src/core/timer_queue.cpp
+index 5cfea05..ab91cf4 100644
+--- a/src/core/timer_queue.cpp
++++ b/src/core/timer_queue.cpp
+@@ -15,7 +15,14 @@
+ #include <disruptorplus/multi_threaded_claim_strategy.hpp>
+ #include <disruptorplus/ring_buffer.hpp>
+ #include <disruptorplus/sequence_barrier.hpp>
+-#include <disruptorplus/spin_wait_strategy.hpp>
++#include <disruptorplus/sequence.hpp>
++
++#include <atomic>
++#include <cassert>
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++#include <thread>
+ 
+ #include <rex/assert.h>
+ #include <rex/thread.h>
+@@ -23,6 +30,85 @@
+ 
+ namespace dp = disruptorplus;
+ 
++namespace {
++
++// Blocking wait strategy for the timer thread. disruptorplus' spin strategy
++// kept this thread busy at about half a core waiting for the next timer to be
++// due; its own blocking strategy passes std::condition_variable::wait_until
++// its arguments in the wrong order and doesn't compile. Same interface as
++// dp::spin_wait_strategy / dp::blocking_wait_strategy.
++class TimerWaitStrategy {
++ public:
++  dp::sequence_t wait_until_published(dp::sequence_t sequence, size_t count,
++                                      const std::atomic<dp::sequence_t>* const sequences[]) {
++    assert(count > 0);
++    dp::sequence_t result;
++    std::unique_lock<std::mutex> lock(mutex_);
++    cv_.wait(lock, [&] {
++      result = dp::minimum_sequence_after(sequence, count, sequences);
++      return dp::difference(result, sequence) >= 0;
++    });
++    return result;
++  }
++
++  template <typename Rep, typename Period>
++  dp::sequence_t wait_until_published(dp::sequence_t sequence, size_t count,
++                                      const std::atomic<dp::sequence_t>* const sequences[],
++                                      const std::chrono::duration<Rep, Period>& timeout) {
++    return wait_until_published(sequence, count, sequences,
++                                std::chrono::steady_clock::now() + timeout);
++  }
++
++  template <typename Clock, typename Duration>
++  dp::sequence_t wait_until_published(
++      dp::sequence_t sequence, size_t count, const std::atomic<dp::sequence_t>* const sequences[],
++      const std::chrono::time_point<Clock, Duration>& timeout_time) {
++    assert(count > 0);
++    if (timeout_time == std::chrono::time_point<Clock, Duration>::max()) {
++      // "No timer pending": an untimed wait (max() would overflow a timed one).
++      return wait_until_published(sequence, count, sequences);
++    }
++    dp::sequence_t result;
++    auto published = [&] {
++      result = dp::minimum_sequence_after(sequence, count, sequences);
++      return dp::difference(result, sequence) >= 0;
++    };
++    // A timed condition-variable wait can wake a millisecond or more late, which
++    // made guest timers fire late and frames uneven. Block until shortly before
++    // the deadline, then spin (yielding) the rest, so timers stay as precise as
++    // with the spin strategy while the thread sleeps nearly all the time.
++    const auto spin_from = timeout_time - std::chrono::microseconds(kSpinTailUs);
++    {
++      std::unique_lock<std::mutex> lock(mutex_);
++      if (Clock::now() < spin_from && cv_.wait_until(lock, spin_from, published)) {
++        return result;
++      }
++    }
++    while (Clock::now() < timeout_time) {
++      if (published()) {
++        return result;
++      }
++      std::this_thread::yield();
++    }
++    published();
++    return result;
++  }
++
++  void signal_all_when_blocking() {
++    // Under the lock, so a waiter between checking the sequences and waiting
++    // can't miss the notification.
++    std::unique_lock<std::mutex> lock(mutex_);
++    cv_.notify_all();
++  }
++
++ private:
++  static constexpr int64_t kSpinTailUs = 1500;
++  std::mutex mutex_;
++  std::condition_variable cv_;
++};
++
++}  // namespace
++
+ namespace rex::thread {
+ 
+ using WaitItem = TimerQueueWaitItem;
+@@ -142,9 +228,9 @@ class TimerQueue {
+   // This ring buffer will be used to introduce timers queued by the public API
+   static constexpr size_t kWaitCount = 512;
+   dp::ring_buffer<std::shared_ptr<WaitItem>> buffer_;
+-  dp::spin_wait_strategy wait_strategy_;
+-  dp::multi_threaded_claim_strategy<dp::spin_wait_strategy> claim_strategy_;
+-  dp::sequence_barrier<dp::spin_wait_strategy> consumed_;
++  TimerWaitStrategy wait_strategy_;
++  dp::multi_threaded_claim_strategy<TimerWaitStrategy> claim_strategy_;
++  dp::sequence_barrier<TimerWaitStrategy> consumed_;
+ 
+   // This is a _sorted_ (ascending due_) list of active timers managed by a
+   // dedicated thread
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index 245dc10..43acdb2 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -832,10 +832,17 @@ bool CommandProcessor::ExecutePacketType0(memory::RingBuffer* reader, uint32_t p
+ 
+   uint32_t base_index = (packet & 0x7FFF);
+   uint32_t write_one_reg = (packet >> 15) & 0x1;
+-  for (uint32_t m = 0; m < count; m++) {
+-    uint32_t reg_data = reader->ReadAndSwap<uint32_t>();
+-    uint32_t target_index = write_one_reg ? base_index : base_index + m;
+-    WriteRegister(target_index, reg_data);
++  if (!write_one_reg && count > 1) {
++    // Consecutive registers: the range path, which backends implement in bulk
++    // (shader constants as one byte-swapping copy) instead of one virtual
++    // WriteRegister per register. Most of these packets are constant uploads.
++    WriteRegisterRangeFromRing(reader, base_index, count);
++  } else {
++    for (uint32_t m = 0; m < count; m++) {
++      uint32_t reg_data = reader->ReadAndSwap<uint32_t>();
++      uint32_t target_index = write_one_reg ? base_index : base_index + m;
++      WriteRegister(target_index, reg_data);
++    }
+   }
+ 
+   trace_writer_.WritePacketEnd();
+diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
+index 333becb..f0d72fb 100644
+--- a/src/graphics/shared_memory.cpp
++++ b/src/graphics/shared_memory.cpp
+@@ -408,7 +408,10 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
+   }
+ 
+   // Some texture or buffer is empty, for example - safe to draw in this case.
+-  std::vector<std::pair<uint32_t, uint32_t>> merged_ranges;
++  // Reused per thread: this runs for every draw, and allocating a fresh vector
++  // each time showed up as heap traffic on the command processor thread.
++  thread_local std::vector<std::pair<uint32_t, uint32_t>> merged_ranges;
++  merged_ranges.clear();
+   merged_ranges.reserve(count);
+   for (size_t i = 0; i < count; ++i) {
+     uint32_t start = ranges[i].first;
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index b1a1148..4165851 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -2395,8 +2395,24 @@ void VulkanCommandProcessor::WriteRegistersFromMem(uint32_t start_index, uint32_
+     return (usage_map[last_word] & last_mask) != 0;
+   };
+ 
++  // As in WriteRegister: constants rewritten with the values they already have
++  // can't make the uploaded constant buffers stale (ExecutePacketType0 sends
++  // most constant uploads here, and the guest repeats many of them).
++  auto constants_unchanged = [&]() {
++    const uint32_t* current = register_file_->values + start_index;
++    for (uint32_t i = 0; i < num_registers; ++i) {
++      if (current[i] != memory::load_and_swap<uint32_t>(base + i)) {
++        return false;
++      }
++    }
++    return true;
++  };
++
+   if (start_index >= XE_GPU_REG_SHADER_CONSTANT_000_X &&
+       end_index <= XE_GPU_REG_SHADER_CONSTANT_511_W) {
++    if (constants_unchanged()) {
++      return;
++    }
+     memory::copy_and_swap(register_file_->values + start_index, base, num_registers);
+     if (frame_open_) {
+       uint32_t first_float_constant = (start_index - XE_GPU_REG_SHADER_CONSTANT_000_X) >> 2;
+@@ -2425,6 +2441,9 @@ void VulkanCommandProcessor::WriteRegistersFromMem(uint32_t start_index, uint32_
+ 
+   if (start_index >= XE_GPU_REG_SHADER_CONSTANT_BOOL_000_031 &&
+       end_index <= XE_GPU_REG_SHADER_CONSTANT_LOOP_31) {
++    if (constants_unchanged()) {
++      return;
++    }
+     memory::copy_and_swap(register_file_->values + start_index, base, num_registers);
+     current_constant_buffers_up_to_date_ &=
+         ~(UINT32_C(1) << SpirvShaderTranslator::kConstantBufferBoolLoop);

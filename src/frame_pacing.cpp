@@ -40,6 +40,7 @@
 #include "src/netplay.h"
 
 #include <rex/cvar.h>
+#include <rex/graphics/graphics_system.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -55,6 +56,13 @@ constexpr int32_t kMaxVblankRate = 1000;
 
 // -1 = leave the guest's interval alone.
 int32_t g_interval = -1;
+
+// Uncapped: fire a guest vblank as soon as a flip is queued. The GPU waits for
+// the previous flip before it renders the next frame (a WAIT_REG_MEM on the
+// flip flag that the vblank interrupt clears), so with 1000 Hz vblanks every
+// frame stalled the command processor for 0.5 ms on average, up to 1.9 ms:
+// measured 150-180 ms per second of its time. NHL_EARLY_VBLANK=0 disables.
+bool g_early_vblank = false;
 
 }  // namespace
 
@@ -87,6 +95,10 @@ void Configure(int32_t fps_cap) {
   // Uncapped must also bypass the host presenter's refresh-rate limit. This
   // runs after persisted V-Sync is loaded and leaves the saved choice intact.
   if (fps_cap < 0) REXCVAR_SET(vsync, false);
+  if (fps_cap < 0) {
+    const char* e = std::getenv("NHL_EARLY_VBLANK");
+    g_early_vblank = !(e && *e == '0');
+  }
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
   REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
               fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
@@ -101,6 +113,7 @@ REX_HOOK_RAW(sub_827F0D88) {
     ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);
   }
   __imp__sub_827F0D88(ctx, base);
+  if (g_early_vblank) rex::graphics::RequestEarlyGuestVblank();
 }
 
 // D3D's GPU wait poll (sub_827E2BC8: returns r3=1 while the GPU hasn't caught

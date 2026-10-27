@@ -145,6 +145,10 @@ inline void SaveWindowSize(int w, int h) {
 inline bool LoadFullscreen(bool fallback) { return LoadBool("fullscreen", fallback); }
 inline void SaveFullscreen(bool v) { SaveSetting("fullscreen", v ? "1" : "0"); }
 
+// On-screen FPS counter (overlay corner readout, F2 toggles).
+inline bool LoadShowFps(bool fallback) { return LoadBool("show_fps", fallback); }
+inline void SaveShowFps(bool v) { SaveSetting("show_fps", v ? "1" : "0"); }
+
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }
