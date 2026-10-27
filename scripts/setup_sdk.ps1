@@ -52,12 +52,16 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      at high frame-rate caps; applies on top of the vblank rate patch)
 #    - background Vulkan submission: command-buffer replay and vkQueueSubmit on
 #      a worker thread, in order (REX_VK_ASYNC_SUBMIT=0 disables)
+#    - command processor CPU: bulk register-range writes, unchanged-constant
+#      skip on the bulk path, no per-draw vector allocation in RequestRanges,
+#      and a sleeping (not spinning) timer-queue thread
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
              (Join-Path $repo "sdk\rexglue-vulkan-perf.patch"),
              (Join-Path $repo "sdk\rexglue-vblank-precise-timer.patch"),
-             (Join-Path $repo "sdk\rexglue-vk-async-submit.patch"))
+             (Join-Path $repo "sdk\rexglue-vk-async-submit.patch"),
+             (Join-Path $repo "sdk\rexglue-cp-cpu-round2.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
