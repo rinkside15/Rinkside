@@ -2,15 +2,19 @@
 //
 //   NHL_CPU_SAMPLE=<delay seconds>    start sampling this long after launch
 //   NHL_CPU_SAMPLE_SECONDS=<n>        sample for n seconds (default 20)
+//   NHL_CPU_SAMPLE_STACKS=<name,...>  threads (name substrings) to record call
+//                                     stacks for (default "GPU Commands")
 //
 // A background thread wakes about every millisecond, briefly suspends each
-// other thread of the process, reads its instruction pointer and resumes it.
-// Nothing is allocated while a thread is suspended (it may hold the heap lock).
-// When the window ends, addresses are resolved to functions through the PDBs
+// other thread of the process, reads its instruction pointer (and for the stack
+// threads copies its raw stack) and resumes it. Nothing but plain memory copies
+// runs while a thread is suspended (it may hold the heap or loader lock). When
+// the window ends, addresses are resolved to functions through the PDBs
 // (DbgHelp) and cpu_samples.txt is written to the working directory: per
-// thread, its share of samples and the functions it was executing most often
-// (leaf only - no call stacks). Threads that were mostly blocked in the kernel
-// show up as wait functions (NtWaitFor*, ZwDelayExecution, ...).
+// thread, its share of samples and the functions it was executing (leaf); for
+// the stack threads also the functions on the call stack (inclusive) and, for
+// time inside the GPU driver or Windows, which game / SDK function called it.
+// Threads that were mostly blocked in the kernel show up as wait functions.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -52,44 +56,53 @@ struct ThreadSamples {
   std::vector<uint64_t> stacks;
   // Committed stack region (from the first sample), bounds for stack reads.
   uint64_t stack_lo = 0, stack_hi = 0;
+  bool want_stacks = false;  // name matches NHL_CPU_SAMPLE_STACKS
 };
 
-// Unwinding runs on a copy of the stack, after the thread has been resumed:
-// RtlLookupFunctionEntry takes loader locks that a paused thread may hold, so it
-// must never run while a thread is suspended. `copy` holds the original stack
-// bytes [orig_lo, orig_hi); stack pointers into that range are rebased onto the
-// copy before every step (frame-pointer unwinds read rbp restored from it).
+// Stacks are unwound after the thread has been resumed, from a copy of its
+// stack taken while it was paused (only a memcpy runs while paused: the loader
+// and heap locks a paused thread may hold are never touched). DbgHelp's
+// StackWalk64 does the unwinding, with every memory read going through
+// ReadSampleMemory: stack addresses come from the copy, anything else from
+// ReadProcessMemory, which fails cleanly on a bad address where a direct read
+// (or RtlVirtualUnwind on a corrupt frame) would crash the game.
 constexpr size_t kStackCopyBytes = 64 * 1024;
 
-int Unwind(CONTEXT ctx, const uint8_t* copy, uint64_t orig_lo, uint64_t orig_hi,
+const uint8_t* g_copy = nullptr;
+uint64_t g_copy_lo = 0, g_copy_hi = 0;  // original addresses the copy holds
+
+BOOL CALLBACK ReadSampleMemory(HANDLE process, DWORD64 addr, PVOID buf, DWORD size,
+                               LPDWORD read) {
+  if (addr >= g_copy_lo && addr + size <= g_copy_hi) {
+    std::memcpy(buf, g_copy + (addr - g_copy_lo), size);
+    if (read) *read = size;
+    return TRUE;
+  }
+  SIZE_T got = 0;
+  const BOOL ok = ReadProcessMemory(process, reinterpret_cast<LPCVOID>(addr), buf, size, &got);
+  if (read) *read = DWORD(got);
+  return ok && got == size;
+}
+
+int Unwind(HANDLE thread, CONTEXT ctx, const uint8_t* copy, uint64_t orig_lo, uint64_t orig_hi,
            uint64_t* frames) {
-  const uint64_t copy_lo = uint64_t(copy);
-  const uint64_t copy_hi = copy_lo + (orig_hi - orig_lo);
-  auto rebase = [&](DWORD64& reg) {
-    if (reg >= orig_lo && reg < orig_hi) reg = reg - orig_lo + copy_lo;
-  };
-  rebase(ctx.Rsp);
-  rebase(ctx.Rbp);
+  g_copy = copy;
+  g_copy_lo = orig_lo;
+  g_copy_hi = orig_hi;
+  STACKFRAME64 sf{};
+  sf.AddrPC.Offset = ctx.Rip;
+  sf.AddrPC.Mode = AddrModeFlat;
+  sf.AddrStack.Offset = ctx.Rsp;
+  sf.AddrStack.Mode = AddrModeFlat;
+  sf.AddrFrame.Offset = ctx.Rbp;
+  sf.AddrFrame.Mode = AddrModeFlat;
   int n = 0;
-  frames[n++] = ctx.Rip;
-  while (n < kMaxFrames) {
-    if (ctx.Rsp < copy_lo || ctx.Rsp + 8 > copy_hi) break;
-    DWORD64 image_base = 0;
-    PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &image_base, nullptr);
-    if (fe) {
-      PVOID handler_data = nullptr;
-      DWORD64 establisher = 0;
-      RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, ctx.Rip, fe, &ctx, &handler_data,
-                       &establisher, nullptr);
-    } else {
-      // Leaf function without unwind data: the return address is at [rsp].
-      ctx.Rip = *reinterpret_cast<const uint64_t*>(ctx.Rsp);
-      ctx.Rsp += 8;
-    }
-    rebase(ctx.Rsp);
-    rebase(ctx.Rbp);
-    if (!ctx.Rip || ctx.Rsp < copy_lo || ctx.Rsp > copy_hi) break;
-    frames[n++] = ctx.Rip;
+  while (n < kMaxFrames &&
+         StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), thread, &sf, &ctx,
+                     ReadSampleMemory, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) {
+    if (!sf.AddrPC.Offset) break;
+    frames[n++] = sf.AddrPC.Offset;
+    if (sf.AddrStack.Offset < orig_lo || sf.AddrStack.Offset >= orig_hi) break;
   }
   return n;
 }
@@ -146,6 +159,23 @@ std::string Symbolize(HANDLE process, uint64_t addr) {
 void Run(double delay_s, double seconds) {
   std::this_thread::sleep_for(std::chrono::duration<double>(delay_s));
   REXLOG_INFO("[cpu-sample] sampling all threads for {:.0f} s", seconds);
+  // DbgHelp (single-threaded: only this thread uses it) for unwinding now and
+  // for symbols at the end.
+  HANDLE process = GetCurrentProcess();
+  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+  SymInitialize(process, nullptr, TRUE);
+  std::vector<std::string> stack_filters;
+  {
+    const char* v = std::getenv("NHL_CPU_SAMPLE_STACKS");
+    std::string spec = v && *v ? v : "GPU Commands";
+    size_t pos = 0;
+    while (pos <= spec.size()) {
+      size_t comma = spec.find(',', pos);
+      if (comma == std::string::npos) comma = spec.size();
+      if (comma > pos) stack_filters.push_back(spec.substr(pos, comma - pos));
+      pos = comma + 1;
+    }
+  }
   timeBeginPeriod(1);
   const DWORD self = GetCurrentThreadId();
   std::unordered_map<DWORD, ThreadSamples> threads;
@@ -168,6 +198,9 @@ void Run(double delay_s, double seconds) {
         t.tid = tid;
         t.name = ThreadName(h);
         t.rips.reserve(4096);
+        for (const std::string& f : stack_filters) {
+          if (t.name.find(f) != std::string::npos) t.want_stacks = true;
+        }
       }
       next_list = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     }
@@ -183,7 +216,7 @@ void Run(double delay_s, double seconds) {
       if (SuspendThread(it->second) == DWORD(-1)) continue;
       const BOOL ok = GetThreadContext(it->second, &ctx);
       // Paused: only plain memory copies here, no locks or allocation.
-      if (ok && t.stack_hi && ctx.Rsp >= t.stack_lo && ctx.Rsp < t.stack_hi) {
+      if (ok && t.want_stacks && t.stack_hi && ctx.Rsp >= t.stack_lo && ctx.Rsp < t.stack_hi) {
         copied = size_t(std::min<uint64_t>(kStackCopyBytes, t.stack_hi - ctx.Rsp));
         std::memcpy(stack_copy.data(), reinterpret_cast<const void*>(ctx.Rsp), copied);
       }
@@ -199,7 +232,7 @@ void Run(double delay_s, double seconds) {
         }
       }
       if (copied) {
-        nframes = Unwind(ctx, stack_copy.data(), ctx.Rsp, ctx.Rsp + copied, frames);
+        nframes = Unwind(it->second, ctx, stack_copy.data(), ctx.Rsp, ctx.Rsp + copied, frames);
       }
       ++t.samples;
       ++t.rips[ctx.Rip];
@@ -212,9 +245,8 @@ void Run(double delay_s, double seconds) {
   for (auto& [tid, h] : handles) CloseHandle(h);
   REXLOG_INFO("[cpu-sample] {} ticks taken; resolving symbols", ticks);
 
-  HANDLE process = GetCurrentProcess();
-  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-  SymInitialize(process, nullptr, TRUE);
+  // Modules loaded since sampling started (DbgHelp was initialized then).
+  SymRefreshModuleList(process);
 
   std::vector<ThreadSamples*> order;
   for (auto& [tid, t] : threads) {
