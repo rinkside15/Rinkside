@@ -753,11 +753,14 @@ class Records:
             self._settle_stale_locked()
             rows = self._db.execute(
                 "SELECT u.username, COALESCE(s.rating, ?), COALESCE(s.games, 0), COALESCE(s.wins, 0), "
-                "COALESCE(s.losses, 0), COALESCE(s.draws, 0) FROM users u LEFT JOIN stats s ON s.user_id = u.id "
+                "COALESCE(s.losses, 0), COALESCE(s.draws, 0), COALESCE(s.ranked_games, 0) "
+                "FROM users u LEFT JOIN stats s ON s.user_id = u.id "
                 "ORDER BY COALESCE(s.rating, ?) DESC, u.username COLLATE NOCASE",
                 (START_RATING, START_RATING)).fetchall()
         keys = ("username", "rating", "games", "wins", "losses", "draws")
-        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
+        return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for(r[1], r[6]),
+                     placement={"played": min(r[6], PLACEMENT_GAMES), "required": PLACEMENT_GAMES})
+                for r in rows]
 
     # --- EA SPORTS Hockey League clubs ------------------------------------------------
     # The Blaze server sends each finished club game (two clubs, a score, whether it went

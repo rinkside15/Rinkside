@@ -144,7 +144,8 @@ internal class StatsComponent : StatsComponentBase.Server
             mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
             mStatKeyColumns = new List<StatDescSummary>
             {
-                Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 200, "left"),
+                Column("rank", "#", "~rnk", 50), Column("name", "Player", "~nam", 170, "left"),
+                Column("tier", "Rank", "~nam", 120, "left"),
                 Column("rating", "Elo"), Column("wins", "W"), Column("losses", "L"),
                 Column("draws", "D"), Column("games", "GP")
             }
@@ -169,8 +170,10 @@ internal class StatsComponent : StatsComponentBase.Server
         if (IsClubBoard(board))
             return Clubs.Standings().Select(c => new Entry(c.ClubId, c.Name, c.Points.ToString(),
                 new[] { c.Points, c.Wins, c.Losses, c.Otl, c.Games }.Select(v => v.ToString()).ToArray())).ToList();
+        // The leaderboard's player card (src/branding_assets.cpp, WithRankCard) reads the Elo
+        // board's cells by position: rank, player, Rank, then these. Keep this order.
         return (await MatchServerClient.Players()).Select(p => new Entry(EntityId(p.Name), p.Name, p.Rating.ToString(),
-            new[] { p.Rating, p.Wins, p.Losses, p.Draws, p.Games }.Select(v => v.ToString()).ToArray())).ToList();
+            new[] { p.Rank }.Concat(new[] { p.Rating, p.Wins, p.Losses, p.Draws, p.Games }.Select(v => v.ToString())).ToArray())).ToList();
     }
 
     private static LeaderboardStatValuesRow Row(Entry e, int rank) => new()
