@@ -110,7 +110,7 @@ public static class EashlStats
             ["club"] = new KeyScopeItem
             {
                 mAggregateKeyValue = 0, mEnableAggregation = false,
-                mKeyScopeValues = new SortedDictionary<long, long> { { 0, uint.MaxValue } }
+                mKeyScopeValues = new SortedDictionary<long, long> { { 0, int.MaxValue } }
             }
         }
     };
@@ -156,8 +156,10 @@ public static class EashlStats
         return values;
     }
 
+    // A scope's value in a group: -2 = the caller must give it (the roster gives its club id;
+    // the game counts these against the values it passes), -1 = it may.
     private static SortedDictionary<string, long> Scopes(StatGroup? group) =>
-        new() { { group is { Unscoped: true } ? "club" : "pos", -1 } };
+        group is { Unscoped: true } ? new() { { "club", -2 } } : new() { { "pos", -1 } };
 
     public static StatGroupList GroupList() => new()
     {

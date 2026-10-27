@@ -279,8 +279,11 @@ public static class Clubs
             {
                 var (club, line) = clubs[i];
                 var oppo = clubs[1 - i];
+                // The game states no result itself (its flags stay 0): the score decides, and a
+                // game that went to overtime (or a shootout) is an overtime loss for the loser.
+                var overtime = report.mGameInfoReport.mOVRT != 0 || report.mGameInfoReport.mSHOO != 0;
                 var result = line.mWins > 0 ? "W" : line.mOvertimeLosses > 0 ? "OTL" : line.mLosses > 0 ? "L" :
-                    line.mScore > oppo.Line.mScore ? "W" : "L";
+                    line.mScore > oppo.Line.mScore ? "W" : overtime ? "OTL" : "L";
                 RecordGame(club, result, oppo.Id, Get(oppo.Id)?.mName ?? "");
             }
             return;
