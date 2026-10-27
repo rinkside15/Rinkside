@@ -35,8 +35,9 @@ internal class GameManager : GameManagerBase.Server
         if (ServerManager.GetQueuedPlayers().Count <= 1) return;
 
         // Same mode and, as the client demands (OSDK_matchExact), the same
-        // roster: different rosters in one lockstep game desync.
-        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => Rule(u, "OSDK_gameMode") + "|" + Rule(u, "OSDK_rosterVersion"));
+        // roster: different rosters in one lockstep game desync. Online Team Play
+        // and EASHL's Drop-In are both mode 3; ClubRules tells them apart.
+        var grouped = ServerManager.GetQueuedPlayers().Values.GroupBy(u => string.Join("|", MatchRules.Select(r => Rule(u, r))));
 
         foreach (var group in grouped)
         {
@@ -51,9 +52,17 @@ internal class GameManager : GameManagerBase.Server
             while (users.Count >= 2)
             {
                 var queuedPlayerA = users[0];
-                var queuedPlayerB = users[1];
+                // An EASHL club game is two different clubs (OSDK_clubIdInverse is the club).
+                var club = Rule(queuedPlayerA, "OSDK_clubIdInverse");
+                var queuedPlayerB = users.Skip(1).FirstOrDefault(u => club == "" || Rule(u, "OSDK_clubIdInverse") != club);
+                if (queuedPlayerB == null)
+                {
+                    users.RemoveAt(0);
+                    continue;
+                }
 
-                users.RemoveRange(0, 2);
+                users.Remove(queuedPlayerA);
+                users.Remove(queuedPlayerB);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerA.ServerPlayer.UserIdentification.mAccountId);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerB.ServerPlayer.UserIdentification.mAccountId);
 
@@ -74,7 +83,7 @@ internal class GameManager : GameManagerBase.Server
             if (game == null) continue;
 
             var id = game.ReplicatedGameData.mGameId;
-            reserved[id] = reserved.GetValueOrDefault(id) + 1;
+            reserved[id] = reserved.GetValueOrDefault(id) + queued.Size;
             ServerManager.RemoveQueuedPlayerByUserId(queued.ServerPlayer.UserIdentification.mAccountId);
             Logger.Info($"match: {queued.ServerPlayer.UserIdentification.mName} joins open game {id}");
             _ = JoinOpenGame(game, queued);
@@ -86,13 +95,14 @@ internal class GameManager : GameManagerBase.Server
         var data = game.ReplicatedGameData;
         if (!data.mGameSettings.HasFlag(GameSettings.OpenToMatchmaking)) return false;
         if (data.mGameState != GameState.INITIALIZING && data.mGameState != GameState.PRE_GAME) return false;
+        // A club game is its two clubs' lobbies, never open to a third.
+        if (Rule(queued, "OSDK_gameMode") == "5") return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
         if (data.mGameAttribs == null ||
-            data.mGameAttribs.GetValueOrDefault("OSDK_gameMode") != Rule(queued, "OSDK_gameMode") ||
-            data.mGameAttribs.GetValueOrDefault("OSDK_rosterVersion") != Rule(queued, "OSDK_rosterVersion"))
+            MatchRules.Any(r => (data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
         var capacity = data.mSlotCapacities.Sum(c => (int)c);
-        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) < capacity;
+        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= capacity;
     }
 
     private static async Task JoinOpenGame(ServerGame game, QueuedPlayer queued)
@@ -101,6 +111,7 @@ internal class GameManager : GameManagerBase.Server
         {
             await game.AddGameParticipant(queued.ServerPlayer,
                 ServerGame.MatchmakingReason(queued.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+            await AddCompanions(game, queued);
             UpdateGameLobbies();
         }
         catch (Exception e)
@@ -124,6 +135,9 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
+    // The rules two searches (or a search and an open game) must agree on.
+    private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules" };
+
     private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
 
     private static string Rule(StartMatchmakingRequest request, string name)
@@ -141,6 +155,23 @@ internal class GameManager : GameManagerBase.Server
         await serverGame.AddGameParticipant(host.ServerPlayer, ServerGame.MatchmakingReason(host.MatchmakingSessionId, MatchmakingResult.SUCCESS_CREATED_GAME));
         await Task.Delay(1000);
         await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+        await AddCompanions(serverGame, host);
+        await AddCompanions(serverGame, notHost);
+    }
+
+    // The rest of a group whose leader found the game (an EASHL club lobby) follow
+    // the leader in, told so as the group's members (indirect matchmaking).
+    private static async Task AddCompanions(ServerGame game, QueuedPlayer leader)
+    {
+        foreach (var member in leader.Companions)
+        {
+            if (!ServerManager.IsConnected(member) ||
+                game.ServerPlayers.ContainsKey(member.UserIdentification.mAccountId)) continue;
+            ServerManager.GetServerGame(member)?.RemoveGameParticipant(member, PlayerRemovedReason.PLAYER_LEFT);
+            Logger.Info($"match: {member.UserIdentification.mName} follows {leader.ServerPlayer.UserIdentification.mName}");
+            await Task.Delay(500);
+            await game.AddGameParticipant(member, ServerGame.GroupReason(leader));
+        }
     }
 
     public override Task<StartMatchmakingResponse> StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context)
@@ -156,6 +187,10 @@ internal class GameManager : GameManagerBase.Server
                     $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
         var queuedPlayer = new QueuedPlayer(serverPlayer, request);
+        if (queuedPlayer.Companions.Count > 0 || Rule(request, "ClubRules") is not ("" or "abstain"))
+            Logger.Info($"{serverPlayer.UserIdentification.mName}: group {request.mGroupId.Id} brings {queuedPlayer.Companions.Count}, " +
+                        $"attribs {string.Join(",", (request.mGameAttribs ?? new()).Select(a => a.Key + "=" + a.Value))}, " +
+                        $"rules {string.Join(",", request.mCriteriaData.mGenericRulePrefsList.Select(r => r.mRuleName + "=" + string.Join("/", r.mDesiredValues ?? new())))}");
 
         return Task.FromResult(new StartMatchmakingResponse
         {

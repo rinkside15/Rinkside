@@ -109,9 +109,11 @@ public class ServerGame
             mNetworkTopology = ToBlazeNetworkTopology(zamboniTopology),
             mPresenceMode = PresenceMode.PRESENCE_MODE_STANDARD,
             mQueueCapacity = 0,
+            // The size the search asks for: 2 for Versus, up to 12 for Online Team Play
+            // and EASHL Drop-In (more searchers join it as an open game).
             mSlotCapacities = new List<ushort>()
             {
-                0, 2
+                0, Math.Max((ushort)2, request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity)
             },
             mVoipNetwork = VoipTopology.VOIP_DISABLED
         }, zamboniTopology);
@@ -212,6 +214,19 @@ public class ServerGame
             mMatchmakingResult = result,
             mMaxPossibleFitScore = 10,
             mSessionId = sessionId,
+            mUserSessionId = 0
+        }
+    };
+
+    public static GameSetupReason GroupReason(QueuedPlayer leader) => new()
+    {
+        IndirectMatchmakingSetupContext = new IndirectMatchmakingSetupContext
+        {
+            mFitScore = 10,
+            mMatchmakingResult = MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME,
+            mMaxPossibleFitScore = 10,
+            mSessionId = leader.MatchmakingSessionId,
+            mUserGroupId = leader.StartMatchmakingRequest.mGroupId,
             mUserSessionId = 0
         }
     };

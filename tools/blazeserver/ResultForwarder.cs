@@ -41,6 +41,7 @@ public static class ResultForwarder
         if (request.mGameReport.mReport is not Report report || report.mPlayerReports == null) return;
 
         if (request.mGameReport.mGameTypeName == UltimateTeamReport) return;
+        if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } played && IsEashl(played)) return;
 
         var gameId = request.mGameReport.mGameReportingId;
         var pending = Games.GetOrAdd(gameId, id =>
@@ -50,7 +51,7 @@ public static class ResultForwarder
             return new Pending
             {
                 MatchId = game != null ? game.ReplicatedGameData.mUUID : $"{id}-{DateTime.UtcNow:yyyyMMddHHmmss}",
-                Ranked = game != null && game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked),
+                Ranked = game != null && IsRanked(game),
             };
         });
         object payload;
@@ -74,6 +75,22 @@ public static class ResultForwarder
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload);
     }
 
+    // A finished EASHL club game, for the website's club standings and recent club games.
+    public static void ClubGame(string matchId, (uint Id, string Name, int Score, bool Home) home,
+                                (uint Id, string Name, int Score, bool Home) away, bool overtime)
+    {
+        var config = Program.ZamboniConfig;
+        if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
+        var payload = new
+        {
+            game_id = matchId,
+            home = new { id = home.Id, name = home.Name, score = home.Score },
+            away = new { id = away.Id, name = away.Name, score = away.Score },
+            overtime
+        };
+        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/club-game");
+    }
+
     // A player left (or dropped from) a game in progress. The match server voids it
     // within its early-disconnect grace period, otherwise the quitter loses; a result
     // the games already reported for this match stands.
@@ -82,8 +99,8 @@ public static class ResultForwarder
         var config = Program.ZamboniConfig;
         if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
         if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponent)) return;
-        if (IsUltimateTeam(game)) return;
-        var ranked = game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked);
+        if (IsUltimateTeam(game) || IsEashl(game)) return;
+        var ranked = IsRanked(game);
         var payload = new
         {
             match_id = game.ReplicatedGameData.mUUID, mode = ranked ? "ranked_versus" : "versus",
@@ -91,6 +108,20 @@ public static class ResultForwarder
         };
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/forfeit");
     }
+
+    // An EA SPORTS Hockey League game (a Drop-In or a club game): its matchmaking sets
+    // ClubRules, which Online Team Play leaves "abstain". Not a head-to-head result.
+    public static bool IsEashl(ServerGame game) =>
+        game.ReplicatedGameData.mGameAttribs != null &&
+        game.ReplicatedGameData.mGameAttribs.TryGetValue("ClubRules", out var rules) &&
+        !string.IsNullOrEmpty(rules) && rules != "abstain";
+
+    // Only Online Versus (OSDK game mode 1) is rated: Team Play, shootouts and the rest are
+    // unranked whatever the game's Ranked flag says.
+    public static bool IsRanked(ServerGame game) =>
+        game.ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked) &&
+        game.ReplicatedGameData.mGameAttribs != null &&
+        game.ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "1";
 
     // A Hockey Ultimate Team game (OSDK game mode 6).
     public static bool IsUltimateTeam(ServerGame game) =>
