@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -283,6 +284,44 @@ void NhlVkCommandProcessor::PollHotkeyCapture() {
   }
 }
 
+namespace {
+// NHL_FRAME_CSV=<file>: one line per frame (index, ms since the first frame,
+// frame time, draws), for finding periodic stutter that the per-second
+// summary hides. Lines are buffered and written once a second.
+struct FrameCsv {
+  std::FILE* file = nullptr;
+  std::string buf;
+  std::chrono::steady_clock::time_point origin;
+  FrameCsv() {
+    const char* path = std::getenv("NHL_FRAME_CSV");
+    if (!path || !*path) return;
+    file = std::fopen(path, "w");
+    if (!file) return;
+    std::fputs("frame,t_ms,frame_ms,draws\n", file);
+    buf.reserve(64 * 1024);
+    origin = std::chrono::steady_clock::now();
+  }
+  void add(uint64_t frame, std::chrono::steady_clock::time_point now, double ms,
+           uint32_t draws) {
+    char line[96];
+    const double t = std::chrono::duration<double, std::milli>(now - origin).count();
+    const int n = std::snprintf(line, sizeof(line), "%llu,%.3f,%.3f,%u\n",
+                                static_cast<unsigned long long>(frame), t, ms, draws);
+    if (n > 0) buf.append(line, size_t(n));
+  }
+  void flush() {
+    if (!file || buf.empty()) return;
+    std::fwrite(buf.data(), 1, buf.size(), file);
+    std::fflush(file);
+    buf.clear();
+  }
+};
+FrameCsv& frame_csv() {
+  static FrameCsv csv;
+  return csv;
+}
+}  // namespace
+
 void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
                                       uint32_t frontbuffer_width,
                                       uint32_t frontbuffer_height) {
@@ -326,6 +365,8 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   last_swap_ = now;
   window_max_ms_ = std::max(window_max_ms_, swap_ms);
   window_frame_ms_.push_back(float(swap_ms));
+  FrameCsv& csv = frame_csv();
+  if (csv.file) csv.add(frames_total_, now, swap_ms, last_frame_draws_);
   if (swap_ms >= 50.0) {
     REXLOG_INFO("[nhl-vk-hitch] frame_ms={:.1f} draws={} frames_total={}", swap_ms,
                 last_frame_draws_, frames_total_);
@@ -357,6 +398,7 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
         jank);
     window_max_ms_ = 0.0;
     window_frame_ms_.clear();
+    csv.flush();
     // Publish for the enhancements overlay's perf HUD.
     PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
     if (std::getenv("NHL_VK_DRAWLOG")) {
