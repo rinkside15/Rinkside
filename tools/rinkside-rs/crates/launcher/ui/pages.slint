@@ -229,26 +229,9 @@ export component InstallPage inherits Page {
                 alignment: start;
                 CardHeader { title: "Rosters"; subtitle: "In use: " + LauncherState.rosters-in-use; }
                 Body {
-                    text: "The community's current players, ratings and team names, built from your own game files. Updated each time you play; online, you're matched with players on the same rosters.";
+                    text: "The community's current players, ratings, team names, photos, logos and jerseys, built from your own game files. RinkSide keeps them up to date on its own: on start and before every game, so everyone online plays with the same rosters.";
                     font-size: 12px;
                     color: Theme.text-3;
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 8px;
-                    Button {
-                        text: LauncherState.rosters-busy ? "Downloading..." : "Get the latest";
-                        small: true;
-                        kind: "primary";
-                        enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
-                        clicked => { LauncherState.get-rosters(); }
-                    }
-                    Button {
-                        text: "Use the game's own";
-                        small: true;
-                        enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
-                        clicked => { LauncherState.own-rosters(); }
-                    }
                 }
             }
         }
@@ -331,7 +314,7 @@ export component PlayPage inherits Page {
                     alignment: center;
                     spacing: 2px;
                     Text {
-                        text: LauncherState.launch-busy ? "Checking for roster updates" : LauncherState.game-running ? "The game is running" : "Server";
+                        text: LauncherState.launch-busy ? "Updating rosters, photos and logos" : LauncherState.game-running ? "The game is running" : "Server";
                         color: Theme.text-3;
                         font-size: 11px;
                     }

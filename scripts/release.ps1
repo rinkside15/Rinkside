@@ -2,7 +2,7 @@
 # .github/workflows/release.yml; it also works by hand):
 #   1. links the build inputs git does not hold (generated\ recompiled code,
 #      third_party\ SDK build) from the development tree,
-#   2. builds the optimized game and the launcher (incremental after the first run),
+#   2. builds the optimized game and the Rust launcher (incremental after the first run),
 #   3. packages the release, publishes it as the launchers' update, and puts the
 #      install zip on the server (https://<server>/updates/download/).
 #
@@ -49,20 +49,16 @@ $log | Select-Object -Last 15
 if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 
 Step "Build the launcher"
-cmd /c "call scripts\_env.bat && cmake --build `"$opt`" --target nhllauncher rinksidesetup 2>&1"
+# RinkSide in Rust: launcher, installer (nhl-legacy-builder) and setup (needs rustup).
+$env:Path = "$HOME\.cargo\bin;$env:Path"
+& "$repo\tools\rinkside-rs\build.ps1"
 if ($LASTEXITCODE) { throw "launcher build failed" }
-# The installer (nhl-legacy-builder) is not part of the optimized configuration.
-$builder = "$opt\tools\packager\nhl-legacy-builder.exe"
-if (-not (Test-Path $builder)) {
-    New-Item -ItemType Directory -Force (Split-Path $builder) | Out-Null
-    Copy-Item "$dev\out\build\win-amd64-vk-opt\tools\packager\nhl-legacy-builder.exe" $builder
-}
 
 Step "Package $Version"
 # Only the newest release is kept on this PC (each is a few hundred MB).
 Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "RinkSide-$Version*" } | Remove-Item -Recurse -Force
-& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server
+& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 
 Step "Publish the update"

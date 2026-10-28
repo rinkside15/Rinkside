@@ -36,6 +36,8 @@ const EFFECT_NAMES: [&str; 3] = ["Off (plain scaling)", "AMD FSR 1 (sharper upsc
 struct LaunchPrep {
     result: HttpResult,
     updated: bool,
+    /// Why the pictures couldn't be brought up to date (empty: they are).
+    art_error: String,
     ticket: String,
 }
 
@@ -49,7 +51,7 @@ pub struct App {
     update: Job<Result<updater::UpdateResult, String>>,
     update_progress: Arc<AtomicU32>,
     update_note: String,
-    roster: Job<HttpResult>,
+    roster: Job<Result<bool, String>>,
     art: Job<Result<(), String>>,
     art_done: Arc<AtomicI32>,
     art_total: Arc<AtomicI32>,
@@ -201,7 +203,7 @@ impl App {
     // ---------------------------------------------------- rosters and art --
 
     pub fn start_art_sync(&mut self) {
-        if self.cfg.install_dir.is_empty() || !self.cfg.auto_rosters || self.art.busy() {
+        if self.cfg.install_dir.is_empty() || self.art.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
@@ -219,12 +221,12 @@ impl App {
         }
     }
 
-    fn sync_rosters_now(&mut self) {
+    pub fn sync_rosters_now(&mut self) {
+        if self.cfg.install_dir.is_empty() || self.roster.busy() {
+            return;
+        }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
-        self.roster.run(move || match packs::sync_roster_pack(&server, &install) {
-            Ok(_) => HttpResult::done(String::new()),
-            Err(e) => HttpResult::done(e),
-        });
+        self.roster.run(move || packs::sync_roster_pack(&server, &install));
     }
 
     // ------------------------------------------------------------ install --
@@ -251,11 +253,9 @@ impl App {
             self.cfg.save();
             self.toast("Installed - you're ready to play");
             self.page_after_install = true;
-            if self.cfg.auto_rosters {
-                // A fresh install gets the server's rosters right away.
-                self.sync_rosters_now();
-                self.start_art_sync();
-            }
+            // A fresh install gets the server's rosters and pictures right away.
+            self.sync_rosters_now();
+            self.start_art_sync();
         } else {
             self.install_failure = if !error.is_empty() {
                 error
@@ -270,7 +270,8 @@ impl App {
     // --------------------------------------------------------------- play --
 
     fn start_game_online(&mut self) {
-        if self.launch.busy() || self.game_running() {
+        // The startup syncs write the same files; Play waits for them.
+        if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
             return;
         }
         let host = self.cfg.server_host();
@@ -279,15 +280,25 @@ impl App {
         env.insert("NHL_ONLINE_SERVER".into(), host.clone());
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
         self.launch_env = env;
-        let (server, install, sync, token) =
-            (self.cfg.server.clone(), self.install_path(), self.cfg.auto_rosters, self.cfg.token.clone());
+        let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
+        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
+        done.store(0, Ordering::Relaxed);
+        total.store(0, Ordering::Relaxed);
         self.launch.run(move || {
-            let mut prep = LaunchPrep { result: HttpResult::done(String::new()), updated: false, ticket: String::new() };
-            if sync {
-                match packs::sync_roster_pack(&server, &install) {
-                    Ok(updated) => prep.updated = updated,
-                    Err(e) => prep.result.error = e,
-                }
+            let mut prep = LaunchPrep {
+                result: HttpResult::done(String::new()),
+                updated: false,
+                art_error: String::new(),
+                ticket: String::new(),
+            };
+            // Every game starts with the server's pictures and rosters (only what
+            // changed is downloaded).
+            if let Err(e) = packs::sync_art_packs(&server, &install, &done, &total) {
+                prep.art_error = e;
+            }
+            match packs::sync_roster_pack(&server, &install) {
+                Ok(updated) => prep.updated = updated,
+                Err(e) => prep.result.error = e,
             }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
@@ -315,6 +326,8 @@ impl App {
         }
         let note = if !prep.result.error.is_empty() {
             format!(" (rosters not updated: {})", prep.result.error)
+        } else if !prep.art_error.is_empty() {
+            format!(" (photos and logos not updated: {})", prep.art_error)
         } else if prep.updated {
             " with the latest rosters".into()
         } else {
@@ -621,25 +634,6 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
             a.toast(format!("No {} in that folder", paths::GAME_EXE));
         }
     });
-    on!(on_get_rosters, |a, ui| {
-        if a.game_running() {
-            return;
-        }
-        a.cfg.auto_rosters = true;
-        a.cfg.save();
-        let (server, install) = (a.cfg.server.clone(), a.install_path());
-        a.roster.run(move || packs::download_roster_pack(&server, &install));
-    });
-    on!(on_own_rosters, |a, ui| {
-        if a.game_running() || packs::installed_pack(&a.install_path()).is_empty() {
-            return;
-        }
-        packs::remove_roster_pack(&a.install_path());
-        a.cfg.auto_rosters = false; // until "Get the latest rosters" again
-        a.cfg.save();
-        a.toast("Back to the game's own rosters (automatic updates off)");
-    });
-
     on!(on_play_online, |a, ui| {
         a.start_game_online();
     });
@@ -809,21 +803,17 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
             s.set_rosters_in_use(in_use.into());
         }
     }
-    if let Some(r) = a.roster.take() {
-        let msg = if r.ok() {
-            format!("Rosters installed: {}", packs::installed_pack(&a.install_path()))
-        } else {
-            r.error
-        };
-        a.toast(msg);
+    match a.roster.take() {
+        Some(Ok(true)) => a.toast(format!("Rosters installed: {}", packs::installed_pack(&a.install_path()))),
+        Some(Err(e)) => a.toast(format!("Rosters not updated: {e}")),
+        _ => {}
     }
-    s.set_rosters_busy(a.roster.busy());
 
     // Play.
     a.finish_game_start();
     let running = a.game_running();
     s.set_game_running(running);
-    s.set_launch_busy(a.launch.busy());
+    s.set_launch_busy(a.launch.busy() || a.art.busy() || a.roster.busy());
     s.set_server_host(a.cfg.server_host().into());
     if let Some(r) = a.report.take() {
         if !a.signed_out(&r) {
@@ -949,7 +939,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     // The status line.
     let activity = if a.update.busy() {
         format!("Updating... {}%", a.update_progress.load(Ordering::Relaxed) / 10)
-    } else if a.art.busy() && a.art_total.load(Ordering::Relaxed) > 0 {
+    } else if (a.art.busy() || a.launch.busy()) && a.art_total.load(Ordering::Relaxed) > 0 {
         format!(
             "Downloading player photos and team logos... {} of {}",
             a.art_done.load(Ordering::Relaxed),
