@@ -5,7 +5,7 @@
 // the game runs. Pad 0 then reads the scripted state alone: a controller or
 // keyboard on the PC would reach every test copy at once, focused or not
 // (NHL_DEV_PAD_REAL=1 merges the real controller back in). One command per line:
-//   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB [ms]
+//   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB | LS | RS [ms]
 //                       tap a button (held 120 ms by default)
 //   LT | RT [ms]        pull a trigger fully
 //   LX | LY | RX | RY <v> [ms]
@@ -15,10 +15,12 @@
 //                       the command file
 //   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
 //   say <text>          post a text-chat line as if typed (src/chat.h)
+//   accept | decline    answer the waiting game invite (the overlay's buttons)
 // Unset = pass-through.
 
 #include "src/dev_pad.h"
 #include "src/chat.h"
+#include "src/online/online.h"
 
 #include <algorithm>
 #include <atomic>
@@ -106,6 +108,8 @@ uint16_t ButtonBit(const std::string& c) {
   if (c == "RIGHT") return X_INPUT_GAMEPAD_DPAD_RIGHT;
   if (c == "LB") return X_INPUT_GAMEPAD_LEFT_SHOULDER;
   if (c == "RB") return X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+  if (c == "LS") return X_INPUT_GAMEPAD_LEFT_THUMB;
+  if (c == "RS") return X_INPUT_GAMEPAD_RIGHT_THUMB;
   return 0;
 }
 
@@ -129,6 +133,9 @@ void Run(const std::string& line) {
     std::string rest;
     std::getline(in, rest);
     nhl::chat::Post(rest);
+  } else if (cmd == "accept" || cmd == "decline") {
+    REXLOG_INFO("[dev-pad] {} the game invite", cmd);
+    nhl::online::AnswerInvite(cmd == "accept");
   } else if (cmd == "LT" || cmd == "RT") {
     uint32_t ms = 120;
     in >> ms;

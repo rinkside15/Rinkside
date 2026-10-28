@@ -7,6 +7,8 @@
 #   -Role1 / -Role2 <dev|donator>   give Player1 / Player2 a gamertag role
 #   -Rating1 / -Rating2 <elo>       start them at this rating, already placed
 #   -Count <2..4>                   game copies (Player1..PlayerN), default 2
+#   -Tunnel                         peer traffic, friends and invites through the match
+#                                   server's game tunnel, as online (UDP 47801)
 #   -Otp                            also run the dedicated game servers (Online Team Play,
 #                                   EASHL drop-in: tools/zamboni) on this PC
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
@@ -23,6 +25,7 @@ param(
     [string]$GameRoot = "",
     [ValidateRange(2, 4)][int]$Count = 2,
     [switch]$Otp,
+    [switch]$Tunnel,
     [switch]$Keep,
     [switch]$Stop
 )
@@ -114,7 +117,15 @@ $started | Set-Content $pids
 
 # 3. Two games; they look gamertag tags up on the same match server.
 $env:NHL_MATCH_SERVER = $api
-& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",")
+# Through the tunnel, each copy proves its account with a game ticket, as the launcher
+# does (friends and invites need it).
+$tunnelArgs = if ($Tunnel) {
+    $tickets = foreach ($token in $tokens) {
+        (Invoke-RestMethod "$api/api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" }).ticket
+    }
+    @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
+} else { @{} }
+& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs
 $started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
 $started | Set-Content $pids
 foreach ($name in $names) {
