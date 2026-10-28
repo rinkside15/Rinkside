@@ -9,6 +9,9 @@
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #
+#   -Rust        ship the Rust launcher, installer and setup (tools/rinkside-rs,
+#                built with tools\rinkside-rs\build.ps1) instead of the C++ ones
+#
 #   powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.7.0
 param(
     [string]$Version = "0.7.0",
@@ -17,12 +20,15 @@ param(
     [string]$SdkInstall = "third_party\rexglue-sdk\out\install\win-amd64-ffx",
     [Parameter(Mandatory = $true)][string]$BasePayload,
     [string]$Server = "",  # match server URL players connect to (server.txt)
-    [string]$OutDir = "out\release"
+    [string]$OutDir = "out\release",
+    [switch]$Rust,
+    [string]$RustBuild = "tools\rinkside-rs\target\release"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 function Resolve-RepoPath($p) { if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repo $p } }
 $opt = Resolve-RepoPath $OptBuild; $dev = Resolve-RepoPath $DevBuild; $sdk = Resolve-RepoPath $SdkInstall; $out = Resolve-RepoPath $OutDir
+$rs = Resolve-RepoPath $RustBuild
 
 $name = "RinkSide-$Version"
 $stage = Join-Path $out $name
@@ -36,13 +42,19 @@ function Need($path) {
 }
 
 # --- Top level: what the player runs -------------------------------------------
-Copy-Item (Need "$dev\RinkSide.exe") $stage
-Copy-Item (Need "$dev\SDL3.dll") $stage
-# Release flavor (links rexruntime.dll); the dev tree's links rexruntimerd.dll.
-Copy-Item (Need "$opt\tools\packager\nhl-legacy-builder.exe") $stage
-# The builder needs these beside it (DEV-README "Gotchas").
-Copy-Item (Need "$sdk\bin\rexruntime.dll") $stage
-Copy-Item (Need "$sdk\bin\amd_fidelityfx_vk.dll") $stage
+if ($Rust) {
+    # Single programs: no SDL3.dll, and the installer needs no runtime DLLs.
+    Copy-Item (Need "$rs\rinkside.exe") (Join-Path $stage "RinkSide.exe")
+    Copy-Item (Need "$rs\nhl-legacy-builder.exe") $stage
+} else {
+    Copy-Item (Need "$dev\RinkSide.exe") $stage
+    Copy-Item (Need "$dev\SDL3.dll") $stage
+    # Release flavor (links rexruntime.dll); the dev tree's links rexruntimerd.dll.
+    Copy-Item (Need "$opt\tools\packager\nhl-legacy-builder.exe") $stage
+    # The builder needs these beside it (DEV-README "Gotchas").
+    Copy-Item (Need "$sdk\bin\rexruntime.dll") $stage
+    Copy-Item (Need "$sdk\bin\amd_fidelityfx_vk.dll") $stage
+}
 
 # --- Payload: installed next to the game by the builder -------------------------
 Copy-Item (Need "$opt\nhllegacy.exe") $payload
@@ -83,15 +95,28 @@ if ($Server) { [IO.File]::WriteAllText((Join-Path $stage "server.txt"), $Server)
 # --- Docs ------------------------------------------------------------------------
 Copy-Item (Need (Join-Path $PSScriptRoot "README.online.txt")) (Join-Path $stage "README.txt")
 $notices = Get-Content (Need (Join-Path $PSScriptRoot "THIRD-PARTY-NOTICES.txt")) -Raw
-$notices += @"
+if ($Rust) {
+    $notices += @"
+
+------------------------------------------------------------------------------
+Slint (Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0)
+  https://slint.dev - the launcher and setup interface ("Made with Slint" is
+  shown on the launcher's Settings page)
+Rust crates: ureq, rustls, serde_json, sha2, memmap2, zip, tar, flate2, rfd,
+  winit and others (MIT / Apache-2.0); see tools/rinkside-rs/Cargo.lock
+"@
+    $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
+} else {
+    $notices += @"
 
 ------------------------------------------------------------------------------
 SDL3 (zlib license) - https://libsdl.org  - used by the launcher
 Dear ImGui (MIT) - https://github.com/ocornut/imgui - launcher UI
 nlohmann/json (MIT) - https://github.com/nlohmann/json - launcher
 "@
-$notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
-Copy-Item (Need (Join-Path $repo "third_party\SDL3-VC\LICENSE.txt")) (Join-Path $stage "SDL3-LICENSE.txt")
+    $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
+    Copy-Item (Need (Join-Path $repo "third_party\SDL3-VC\LICENSE.txt")) (Join-Path $stage "SDL3-LICENSE.txt")
+}
 
 # --- Zip -------------------------------------------------------------------------
 $zip = Join-Path $out "$name.zip"
@@ -103,5 +128,9 @@ $size = [math]::Round((Get-Item $zip).Length / 1MB)
 # hands over to RinkSide.exe, which then removes it.
 Copy-Item "$stage\RinkSide.exe" "$stage\NHL Legacy Online.exe"
 # The one file players share: downloads this zip from the server (tools/setup).
-Copy-Item (Need "$opt\RinkSide-Setup.exe") (Join-Path $out "RinkSide-Setup.exe")
+if ($Rust) {
+    Copy-Item (Need "$rs\rinkside-setup.exe") (Join-Path $out "RinkSide-Setup.exe")
+} else {
+    Copy-Item (Need "$opt\RinkSide-Setup.exe") (Join-Path $out "RinkSide-Setup.exe")
+}
 Write-Host "Packaged $zip ($size MB) and RinkSide-Setup.exe"
