@@ -48,9 +48,9 @@ int64_t SteadyNowNs() {
 uint32_t PresentAhead() {
   static const uint32_t ahead = [] {
     const char* v = std::getenv("NHL_PRESENT_AHEAD");
-    const uint32_t n = (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 2u;
+    const uint32_t n = (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 1u;
     REXLOG_INFO("[nhl-present] back-pressure: {}",
-                n ? fmt::format("at most {} frames ahead of the screen", n) : "off");
+                n ? fmt::format("at most {} unshown frames", n) : "off");
     return n;
   }();
   return ahead;
@@ -76,7 +76,11 @@ void WaitForPresenter(uint64_t swap) {
   if (!last || SteadyNowNs() - last > 250'000'000) return;
   std::unique_lock<std::mutex> lock(g_present_mutex);
   g_present_cv.wait_for(lock, std::chrono::milliseconds(50), [&] {
-    return swap <= g_presented_swap.load(std::memory_order_relaxed) + ahead;
+    // Shown frames jump to the newest swap, so "ahead" counts swaps that were
+    // never shown: 1 waits until this swap is on screen. Every extra frame the
+    // game renders between two presents is thrown away, and on a weak GPU it
+    // takes GPU time from the frames that are shown.
+    return swap < g_presented_swap.load(std::memory_order_relaxed) + ahead;
   });
 }
 
