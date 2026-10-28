@@ -6,6 +6,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod install;
+#[path = "../../launcher/src/chrome.rs"]
+mod chrome;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -32,6 +34,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let _chrome = chrome::wire_chrome!(ui, WindowChrome);
     let state = ui.global::<SetupState>();
     state.set_folder(install::default_folder().to_string_lossy().into_owned().into());
     state.set_menu_label(if cfg!(windows) { "Start menu shortcut" } else { "Applications menu entry" }.into());
@@ -124,5 +127,29 @@ fn main() {
         }
     });
 
+    // RINKSIDE_SETUP_SHOT=<file.png>: saves the window after it has drawn,
+    // then closes (UI review without screen capture).
+    let shot_timer = slint::Timer::default();
+    if let Ok(shot) = std::env::var("RINKSIDE_SETUP_SHOT") {
+        let weak = ui.as_weak();
+        shot_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
+            if let Some(ui) = weak.upgrade() {
+                if let Ok(b) = ui.window().take_snapshot() {
+                    let _ = save_png(&shot, b.width(), b.height(), b.as_bytes());
+                }
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+
     let _ = ui.run();
+}
+
+fn save_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgba).map_err(|e| e.to_string())
 }

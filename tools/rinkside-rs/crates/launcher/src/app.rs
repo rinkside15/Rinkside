@@ -502,6 +502,11 @@ fn string_list(body: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A person's first letter, for their avatar.
+fn initial(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
+}
+
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
@@ -537,6 +542,7 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         state.set_install_to(install_to.into());
         state.set_page(if a.cfg.installed() { "Play" } else { "Install" }.into());
         state.set_window_sizes(strings(WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect()));
+        state.set_upscale_names(strings(App::upscale_names("bilinear")));
     }
 
     macro_rules! on {
@@ -831,6 +837,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     let signed_in = !a.cfg.token.is_empty();
     s.set_signed_in(signed_in);
     s.set_username(a.cfg.username.clone().into());
+    s.set_initial(initial(&a.cfg.username).into());
 
     // Profile: loaded on the Profile page, again after Refresh.
     if signed_in && page == "Profile" && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
@@ -872,9 +879,10 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
             .and_then(Value::as_array)
             .map(|list| {
                 list.iter()
-                    .map(|f| Friend {
-                        name: f.get("username").and_then(Value::as_str).unwrap_or("").into(),
-                        online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
+                    .map(|f| {
+                        let name = f.get("username").and_then(Value::as_str).unwrap_or("");
+                        Friend { name: name.into(), initial: initial(name).into(),
+                        online: f.get("online").and_then(Value::as_bool).unwrap_or(false) }
                     })
                     .collect()
             })
@@ -955,4 +963,45 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     if s.get_toast() != toast.as_str() {
         s.set_toast(toast.into());
     }
+    if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
+        demo(&s);
+    }
+}
+
+/// NHLLAUNCHER_DEMO=1: sample data on every page, for reviewing the design
+/// without a server or an install.
+fn demo(s: &LauncherState) {
+    use crate::RecentGame;
+    s.set_signed_in(true);
+    s.set_username("puckhead73".into());
+    s.set_initial("P".into());
+    s.set_installed(true);
+    s.set_current_install(r"D:\Games\NHL Legacy".into());
+    s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
+    s.set_server_host("nhllegacy.duckdns.org".into());
+    s.set_toast("Player photos and team logos are up to date".into());
+    s.set_profile(Profile {
+        loaded: true, username: "puckhead73".into(), joined: "2025-09-14".into(), elo: 1184,
+        rank: "Starter".into(), rank_index: 2, placed: true, placement: "".into(),
+        wins: 23, losses: 14, draws: 3, games: 40, goals_for: 131, goals_against: 102,
+    });
+    let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
+        opponent: o.into(), opponent_elo: elo, score: score.into(), result, elo_text: e.into(), elo_tone: tone,
+    };
+    s.set_recent(model(vec![
+        game("mapleleafs_fan", 1210, "4  -  2", 1, "1184  +14", 1),
+        game("bigbadbruins", 1120, "1  -  3", 2, "1170  -11", 2),
+        game("habs4life", 990, "2  -  2", 3, "Unranked", 0),
+        game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
+    ]));
+    s.set_friends(model(vec![
+        Friend { name: "bigbadbruins".into(), initial: "B".into(), online: true },
+        Friend { name: "habs4life".into(), initial: "H".into(), online: false },
+        Friend { name: "oilerz".into(), initial: "O".into(), online: true },
+    ]));
+    s.set_friends_online(2);
+    s.set_friends_loaded(true);
+    s.set_incoming(strings(vec!["sens_army".into()]));
+    s.set_incoming_requests(1);
+    s.set_outgoing(strings(vec!["canucks99".into()]));
 }

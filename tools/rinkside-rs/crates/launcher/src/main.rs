@@ -8,6 +8,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod chrome;
 mod installer;
 mod jobs;
 mod profile;
@@ -129,6 +130,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let _chrome = chrome::wire_chrome!(ui, WindowChrome);
     let _tick = app::attach(&ui, Rc::clone(&app));
     let _shot = screenshot_hook(&ui);
     let _ = ui.run();

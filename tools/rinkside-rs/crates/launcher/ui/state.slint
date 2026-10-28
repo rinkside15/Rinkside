@@ -4,6 +4,7 @@
 
 export struct Friend {
     name: string,
+    initial: string,
     online: bool,
 }
 
@@ -35,6 +36,17 @@ export struct Profile {
     goals-against: int,
 }
 
+// The frameless window's own title bar and edges (src/main.rs).
+export global WindowChrome {
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    callback start-drag();
+    // 0..7: N, NE, E, SE, S, SW, W, NW
+    callback start-resize(int);
+}
+
 export global LauncherState {
     // --- Frame ---
     in-out property <string> page: "Install";
@@ -43,6 +55,7 @@ export global LauncherState {
     in property <string> activity;
     in property <bool> signed-in;
     in property <string> username;
+    in property <string> initial;
     in property <int> incoming-requests;
     callback navigate(string);
 

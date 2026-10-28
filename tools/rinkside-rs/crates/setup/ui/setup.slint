@@ -1,8 +1,12 @@
-// RinkSide Setup's one window: where to install, then progress.
+// RinkSide Setup's window: where to install, then progress. Frameless, with
+// the launcher's own title bar and controls.
 
-import { LineEdit, CheckBox, ProgressIndicator, Palette } from "std-widgets.slint";
 import { Theme } from "../../launcher/ui/theme.slint";
-import { PrimaryButton, GhostButton, Muted, Body } from "../../launcher/ui/widgets.slint";
+import { WindowChrome } from "../../launcher/ui/state.slint";
+import { Button, TextField, Checkbox, ProgressBar, Banner, Body, Label, Pill } from "../../launcher/ui/widgets.slint";
+import { DragArea, CaptionButtons } from "../../launcher/ui/chrome.slint";
+
+export { WindowChrome }
 
 export global SetupState {
     // "form", "working" or "installed" (already installed: open it or install again)
@@ -24,80 +28,129 @@ export global SetupState {
 export component SetupWindow inherits Window {
     title: "RinkSide Setup";
     icon: @image-url("../../../../../res/rinkside.png");
-    width: 560px;
-    height: 400px;
-    background: Theme.bg;
+    no-frame: true;
+    width: 620px;
+    height: 440px;
+    background: Theme.window;
     default-font-size: 14px;
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    default-font-family: "Segoe UI";
 
     VerticalLayout {
-        padding: 28px;
-        spacing: 14px;
-        Image {
-            source: @image-url("../../../../../resources/branding/rinkside-wordmark.png");
-            height: 36px;
-            image-fit: contain;
-            horizontal-alignment: left;
+        // Title bar.
+        Rectangle {
+            height: 40px;
+            DragArea { }
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 10px;
+                Text { text: "RinkSide Setup"; color: Theme.text-2; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+                CaptionButtons { can-maximize: false; }
+            }
         }
 
-        if SetupState.screen == "installed": VerticalLayout {
-            spacing: 14px;
-            Body { text: "RinkSide is installed in"; }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // The brand panel.
             Rectangle {
-                height: 40px;
-                border-radius: Theme.radius-control;
-                background: Theme.field;
-                Text {
-                    x: 12px;
-                    width: parent.width - 24px;
-                    text: SetupState.installed-at;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    overflow: elide;
+                width: 200px;
+                background: @linear-gradient(160deg, #10344a 0%, #0b1622 70%);
+                DragArea { }
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+                    alignment: center;
+                    Image { source: @image-url("../../launcher/ui/assets/logo.png"); height: 96px; }
+                    Image { source: @image-url("../../launcher/ui/assets/wordmark.png"); height: 22px; }
+                    Text {
+                        text: "NHL Legacy online";
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
                 }
             }
-            Muted { text: "It keeps itself up to date when it starts."; }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                spacing: 10px;
-                alignment: end;
-                GhostButton { text: "Install somewhere else"; clicked => { SetupState.screen = "form"; } }
-                PrimaryButton { text: "Open RinkSide"; width: 160px; clicked => { SetupState.open-installed(); } }
-            }
-        }
 
-        if SetupState.screen != "installed": VerticalLayout {
-            spacing: 12px;
-            Body { text: "RinkSide (NHL Legacy online) will be downloaded and installed. You'll need your own NHL Legacy disc image; RinkSide asks for it next."; }
-            Text { text: "Install location"; color: Theme.text; font-size: 13px; font-weight: 600; }
-            HorizontalLayout {
-                spacing: 8px;
-                LineEdit { text <=> SetupState.folder; enabled: SetupState.screen == "form"; }
-                GhostButton { text: "Browse..."; enabled: SetupState.screen == "form"; clicked => { SetupState.browse(); } }
-            }
-            HorizontalLayout {
-                spacing: 18px;
-                CheckBox { text: "Desktop shortcut"; checked <=> SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; }
-                CheckBox { text: SetupState.menu-label; checked <=> SetupState.menu-shortcut; enabled: SetupState.screen == "form"; }
-            }
-            if SetupState.screen == "working": VerticalLayout {
-                spacing: 8px;
-                Muted { text: SetupState.status; }
-                ProgressIndicator { height: 8px; progress: SetupState.progress; }
-            }
-            if SetupState.screen == "form" && SetupState.error != "": Body { text: SetupState.error; color: Theme.bad; }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                alignment: end;
-                spacing: 10px;
-                if SetupState.screen == "working": GhostButton { text: "Cancel"; clicked => { SetupState.cancel(); } }
-                if SetupState.screen == "form": PrimaryButton {
-                    text: SetupState.error != "" ? "Try again" : "Install";
-                    width: 140px;
-                    enabled: SetupState.folder != "";
-                    clicked => { SetupState.install(); }
+            // The content.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 28px;
+                padding-top: 20px;
+                spacing: 14px;
+
+                if SetupState.screen == "installed": VerticalLayout {
+                    spacing: 14px;
+                    vertical-stretch: 1;
+                    HorizontalLayout { alignment: start; Pill { text: "INSTALLED"; tone: Theme.good; dot: true; } }
+                    Text { text: "RinkSide is ready"; color: Theme.text; font-size: 22px; font-weight: 700; }
+                    Body { text: "It's installed in:"; }
+                    Rectangle {
+                        height: 40px;
+                        border-radius: Theme.radius-m;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: SetupState.installed-at;
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Body { text: "It keeps itself up to date each time it starts."; color: Theme.text-3; font-size: 12px; }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        Button { text: "Install somewhere else"; clicked => { SetupState.screen = "form"; } }
+                        Button { kind: "primary"; text: "Open RinkSide"; clicked => { SetupState.open-installed(); } }
+                    }
+                }
+
+                if SetupState.screen != "installed": VerticalLayout {
+                    spacing: 14px;
+                    vertical-stretch: 1;
+                    Text { text: "Install RinkSide"; color: Theme.text; font-size: 22px; font-weight: 700; }
+                    Body { text: "RinkSide is downloaded and installed here. You'll need your own NHL Legacy disc image; RinkSide asks for it next."; }
+                    Label { text: "Install location"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { horizontal-stretch: 1; text <=> SetupState.folder; enabled: SetupState.screen == "form"; }
+                        Button { text: "Browse"; enabled: SetupState.screen == "form"; clicked => { SetupState.browse(); } }
+                    }
+                    VerticalLayout {
+                        spacing: 10px;
+                        padding-top: 2px;
+                        Checkbox { text: "Desktop shortcut"; checked <=> SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; }
+                        Checkbox { text: SetupState.menu-label; checked <=> SetupState.menu-shortcut; enabled: SetupState.screen == "form"; }
+                    }
+                    if SetupState.screen == "form" && SetupState.error != "": Banner { title: SetupState.error; }
+                    Rectangle { vertical-stretch: 1; }
+                    if SetupState.screen == "working": VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            Body { text: SetupState.status; horizontal-stretch: 1; color: Theme.text; }
+                            Text { text: Math.round(SetupState.progress * 100) + "%"; color: Theme.accent-text; font-size: 13px; font-weight: 700; }
+                        }
+                        ProgressBar { progress: SetupState.progress; height: 6px; }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        if SetupState.screen == "working": Button { text: "Cancel"; clicked => { SetupState.cancel(); } }
+                        if SetupState.screen == "form": Button {
+                            kind: "primary";
+                            text: SetupState.error != "" ? "Try again" : "Install";
+                            width: 140px;
+                            enabled: SetupState.folder != "";
+                            clicked => { SetupState.install(); }
+                        }
+                    }
                 }
             }
         }
     }
+    Rectangle { border-width: 1px; border-color: Theme.border-strong; }
 }
