@@ -67,6 +67,8 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      buffers with an unchanged fetch constant and drew stale vertices)
 #    - REX_SHMEM_STATS=1: per-frame guest memory uploads, write-protection
 #      calls, invalidations and render passes ended
+#    - REX_VK_HOIST_UPLOADS=1 (opt-in): guest memory uploads go into a slot
+#      before the render pass instead of ending it
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -81,7 +83,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-rt-skip-overwritten-transfers.patch"),
              (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"),
              (Join-Path $repo "sdk\rexglue-vk-vertex-buffer-recheck.patch"),
-             (Join-Path $repo "sdk\rexglue-shmem-stats.patch"))
+             (Join-Path $repo "sdk\rexglue-shmem-stats.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-hoist-uploads.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
