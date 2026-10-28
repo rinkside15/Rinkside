@@ -1,0 +1,46 @@
+// RinkSide's look: deep navy surfaces, ice-teal accent (renderer/core/
+// rinkside_style.h, shared with the in-game F1 menu). Every control is drawn
+// from these, so the system accent color never shows.
+
+export global Theme {
+    // Surfaces, darkest to lightest.
+    out property <color> window: #070b11;
+    out property <color> sidebar: #0b111a;
+    out property <color> surface: #0f1722;
+    out property <color> surface-2: #141e2b;
+    out property <color> surface-3: #1a2636;
+    out property <color> field: #0b121b;
+    out property <color> hover: #ffffff0d;
+    out property <color> pressed: #ffffff14;
+
+    out property <color> border: #1c2a3a;
+    out property <color> border-strong: #2a3c52;
+    out property <color> divider: #162231;
+
+    out property <color> accent: #22a6c4;
+    out property <color> accent-hover: #34b8d6;
+    out property <color> accent-pressed: #1b8aa4;
+    out property <color> accent-soft: #22a6c41f;
+    out property <color> accent-text: #5fd8e8;
+
+    out property <color> text: #e8eef5;
+    out property <color> text-2: #a3b1c2;
+    out property <color> text-3: #6b7b8f;
+    out property <color> text-on-accent: #ffffff;
+
+    out property <color> good: #3ddc97;
+    out property <color> good-soft: #3ddc971f;
+    out property <color> bad: #f0616d;
+    out property <color> bad-soft: #f0616d1f;
+    out property <color> warn: #e6c35c;
+    out property <color> warn-soft: #e6c35c1f;
+    out property <color> close-hover: #c42b1c;
+
+    out property <length> radius-s: 6px;
+    out property <length> radius-m: 8px;
+    out property <length> radius-l: 12px;
+    out property <length> radius-xl: 16px;
+
+    // The match server's rank colors (EloRankColor), by rank index.
+    out property <[color]> rank-colors: [#a6b8cc, #66d6ad, #66b8ff, #c294f5, #f0bf59];
+}

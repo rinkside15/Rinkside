@@ -1,0 +1,16 @@
+[package]
+name = "nhl-legacy-builder"
+description = "Turns your own NHL Legacy disc dump into a playable install (Windows and Linux)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nhl-legacy-builder"
+path = "src/main.rs"
+
+[dependencies]
+rinkside-core.workspace = true
+memmap2 = "0.9"
+fs2 = "0.4"

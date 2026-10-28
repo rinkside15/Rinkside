@@ -1,0 +1,67 @@
+// The frameless window's own chrome: a draggable title bar with minimize,
+// maximize and close, and resize edges. The Rust side turns these into native
+// window moves (so Windows snap and Linux window managers still work).
+
+import { Theme } from "theme.slint";
+import { Icon } from "widgets.slint";
+import { WindowChrome } from "state.slint";
+
+component CaptionButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> close;
+    callback clicked();
+    width: 46px;
+    background: touch.pressed ? (root.close ? #a52618 : Theme.pressed)
+        : touch.has-hover ? (root.close ? Theme.close-hover : Theme.hover) : transparent;
+    animate background { duration: 90ms; }
+    Icon {
+        source: root.icon;
+        tint: touch.has-hover && root.close ? #ffffff : Theme.text-2;
+        width: 16px;
+        height: 16px;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Drag anywhere on it to move the window; double-click to maximize.
+export component DragArea inherits TouchArea {
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            WindowChrome.start-drag();
+        }
+    }
+    double-clicked => { WindowChrome.toggle-maximize(); }
+}
+
+export component CaptionButtons inherits HorizontalLayout {
+    in property <bool> can-maximize: true;
+    CaptionButton { icon: @image-url("assets/icons/win-min.svg"); clicked => { WindowChrome.minimize(); } }
+    if root.can-maximize: CaptionButton {
+        icon: WindowChrome.maximized ? @image-url("assets/icons/win-restore.svg") : @image-url("assets/icons/win-max.svg");
+        clicked => { WindowChrome.toggle-maximize(); }
+    }
+    CaptionButton { icon: @image-url("assets/icons/win-close.svg"); close: true; clicked => { WindowChrome.close(); } }
+}
+
+component Edge inherits TouchArea {
+    in property <int> direction;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            WindowChrome.start-resize(root.direction);
+        }
+    }
+}
+
+// Invisible handles along the window's edges and corners (off while maximized).
+export component ResizeEdges inherits Rectangle {
+    property <length> t: 5px;
+    property <length> c: 10px;
+    if !WindowChrome.maximized: Edge { direction: 0; x: root.c; y: 0; width: root.width - 2 * root.c; height: root.t; mouse-cursor: MouseCursor.ns-resize; }
+    if !WindowChrome.maximized: Edge { direction: 4; x: root.c; y: root.height - root.t; width: root.width - 2 * root.c; height: root.t; mouse-cursor: MouseCursor.ns-resize; }
+    if !WindowChrome.maximized: Edge { direction: 6; x: 0; y: root.c; width: root.t; height: root.height - 2 * root.c; mouse-cursor: MouseCursor.ew-resize; }
+    if !WindowChrome.maximized: Edge { direction: 2; x: root.width - root.t; y: root.c; width: root.t; height: root.height - 2 * root.c; mouse-cursor: MouseCursor.ew-resize; }
+    if !WindowChrome.maximized: Edge { direction: 7; x: 0; y: 0; width: root.c; height: root.c; mouse-cursor: MouseCursor.nwse-resize; }
+    if !WindowChrome.maximized: Edge { direction: 1; x: root.width - root.c; y: 0; width: root.c; height: root.c; mouse-cursor: MouseCursor.nesw-resize; }
+    if !WindowChrome.maximized: Edge { direction: 3; x: root.width - root.c; y: root.height - root.c; width: root.c; height: root.c; mouse-cursor: MouseCursor.nwse-resize; }
+    if !WindowChrome.maximized: Edge { direction: 5; x: 0; y: root.height - root.c; width: root.c; height: root.c; mouse-cursor: MouseCursor.nesw-resize; }
+}

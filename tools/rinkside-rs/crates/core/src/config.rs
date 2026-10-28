@@ -1,0 +1,183 @@
+//! The launcher's settings and session, in `<config dir>/launcher.json`. Same
+//! file and keys as the C++ launcher (tools/launcher/config.h); keys it doesn't
+//! know are kept.
+
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+
+use crate::paths;
+
+pub const DEFAULT_SERVER: &str = "https://nhllegacy.duckdns.org";
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The RinkSide community server.
+    pub server: String,
+    /// The session; empty = signed out.
+    pub token: String,
+    pub username: String,
+    /// The folder holding nhllegacy.exe.
+    pub install_dir: String,
+    pub last_iso: String,
+    /// "Play offline (no account)": skip sign-in until asked.
+    pub offline: bool,
+    /// Keep the server's roster pack installed.
+    pub auto_rosters: bool,
+    /// Install the server's release on start (off: a local build stays).
+    pub auto_update: bool,
+    /// Linux: how the game starts. "auto", or the path of a Proton `proton`
+    /// script or a `wine` program.
+    pub runner: String,
+    /// Settings this version doesn't know, written back unchanged.
+    extra: Map<String, Value>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            server: DEFAULT_SERVER.into(),
+            token: String::new(),
+            username: String::new(),
+            install_dir: String::new(),
+            last_iso: String::new(),
+            offline: false,
+            auto_rosters: true,
+            auto_update: true,
+            runner: "auto".into(),
+            extra: Map::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn file() -> PathBuf {
+        paths::config_dir().join("launcher.json")
+    }
+
+    /// Whether a settings file exists yet (first run otherwise).
+    pub fn exists() -> bool {
+        Self::file().exists()
+    }
+
+    pub fn load() -> Self {
+        let mut cfg = Self::default();
+        let Ok(text) = std::fs::read_to_string(Self::file()) else {
+            return cfg;
+        };
+        let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&text) else {
+            return cfg;
+        };
+        let mut take_str = |key: &str, into: &mut String| {
+            if let Some(Value::String(s)) = map.remove(key) {
+                *into = s;
+            }
+        };
+        take_str("server", &mut cfg.server);
+        take_str("token", &mut cfg.token);
+        take_str("username", &mut cfg.username);
+        take_str("install_dir", &mut cfg.install_dir);
+        take_str("last_iso", &mut cfg.last_iso);
+        take_str("runner", &mut cfg.runner);
+        let mut take_bool = |key: &str, into: &mut bool| {
+            if let Some(Value::Bool(b)) = map.remove(key) {
+                *into = b;
+            }
+        };
+        take_bool("offline", &mut cfg.offline);
+        take_bool("auto_rosters", &mut cfg.auto_rosters);
+        take_bool("auto_update", &mut cfg.auto_update);
+        if cfg.runner.is_empty() {
+            cfg.runner = "auto".into();
+        }
+        cfg.extra = map;
+        cfg
+    }
+
+    pub fn save(&self) {
+        let mut map = self.extra.clone();
+        let fields = json!({
+            "server": self.server,
+            "token": self.token,
+            "username": self.username,
+            "install_dir": self.install_dir,
+            "last_iso": self.last_iso,
+            "offline": self.offline,
+            "auto_rosters": self.auto_rosters,
+            "auto_update": self.auto_update,
+            "runner": self.runner,
+        });
+        if let Value::Object(f) = fields {
+            map.extend(f);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
+            let _ = write_private(&Self::file(), text.as_bytes());
+        }
+    }
+
+    /// The per-account save folder, so every account on this PC keeps its own
+    /// progress (created if missing).
+    pub fn save_dir(&self) -> PathBuf {
+        let user = if self.username.is_empty() { "local" } else { &self.username };
+        let dir = paths::config_dir().join("saves").join(user);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    /// The installed game program, if there is an install.
+    pub fn game_path(&self) -> PathBuf {
+        PathBuf::from(&self.install_dir).join(paths::GAME_EXE)
+    }
+
+    pub fn installed(&self) -> bool {
+        !self.install_dir.is_empty() && self.game_path().is_file()
+    }
+
+    /// The server's host name (the match server and the game's Blaze server
+    /// run on the same machine).
+    pub fn server_host(&self) -> String {
+        host_of(&self.server)
+    }
+}
+
+/// Writes a file only its owner can read: the settings hold the session
+/// token. On Windows the per-user AppData folder already keeps it private.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // An older file may have been created readable by others.
+        if path.exists() {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        f.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
+    }
+}
+
+/// "https://host:port/path" -> "host".
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    if let Some(stripped) = authority.strip_prefix('[') {
+        return stripped.split(']').next().unwrap_or("").to_string();
+    }
+    authority.split(':').next().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_of;
+
+    #[test]
+    fn host_of_urls() {
+        assert_eq!(host_of("https://nhllegacy.duckdns.org"), "nhllegacy.duckdns.org");
+        assert_eq!(host_of("http://10.0.0.5:8080/x"), "10.0.0.5");
+        assert_eq!(host_of("http://[::1]:80"), "::1");
+    }
+}

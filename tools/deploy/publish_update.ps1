@@ -12,17 +12,28 @@
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at
 #                          https://<server>/updates/download/RinkSide-Setup.exe
+#     -Platform linux      the Linux release (release\package_linux.ps1) instead: its
+#                          files and manifest go to /opt/nhl/updates/linux/ (the Rust
+#                          launcher's Linux update folder), -Zip is the .tar.gz served as
+#                          /updates/download/RinkSide-linux.tar.gz and -Setup the Linux
+#                          setup, served as /updates/download/rinkside-setup-linux
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Stage = "",
     [string]$Zip = "",
     [string]$Setup = "",
     [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
-    [string]$Key = "$HOME\.ssh\nhl_oracle"
+    [string]$Key = "$HOME\.ssh\nhl_oracle",
+    [ValidateSet("windows", "linux")][string]$Platform = "windows"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Stage) { $Stage = Join-Path $repo "out\release\RinkSide-$Version" }
+$linux = $Platform -eq "linux"
+if (-not $Stage) { $Stage = Join-Path $repo ("out\release\RinkSide-$Version" + $(if ($linux) { "-linux" } else { "" })) }
+# Where this platform's releases live on the server, and the download names.
+$remote = if ($linux) { "/opt/nhl/updates/linux" } else { "/opt/nhl/updates" }
+$zipName = if ($linux) { "RinkSide-linux.tar.gz" } else { "RinkSide.zip" }
+$setupName = if ($linux) { "rinkside-setup-linux" } else { "RinkSide-Setup.exe" }
 if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
 
 $out = Join-Path $repo "out\updates"
@@ -59,26 +70,29 @@ if ($LASTEXITCODE) { throw "tar failed" }
 scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
 # Unpack the version first; replacing manifest.json is the switch to it.
-ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("cd /opt/nhl/updates && rm -rf $Version.new && mkdir $Version.new && " +
+# Old versions are removed (all but the previous one); the download, picture and
+# Linux folders are not versions.
+ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
     "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d /opt/nhl/updates/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | head -n -1 | xargs -r rm -rf")
+    "rm -rf $Version.new ~/update.tar && ls -1d $remote/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | grep -v '/linux/' | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {
     scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Zip "${Ssh}:download.zip"
     if ($LASTEXITCODE) { throw "zip upload failed" }
     ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p /opt/nhl/updates/download && " +
-        "mv ~/download.zip /opt/nhl/updates/download/RinkSide.zip.new && " +
-        "mv /opt/nhl/updates/download/RinkSide.zip.new /opt/nhl/updates/download/RinkSide.zip")
+        "mv ~/download.zip /opt/nhl/updates/download/$zipName.new && " +
+        "mv /opt/nhl/updates/download/$zipName.new /opt/nhl/updates/download/$zipName")
     if ($LASTEXITCODE) { throw "installing the zip on the server failed" }
 }
 if ($Setup) {
     scp -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Setup "${Ssh}:setup.exe"
     if ($LASTEXITCODE) { throw "setup upload failed" }
     ssh -i $Key -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p /opt/nhl/updates/download && " +
-        "mv ~/setup.exe /opt/nhl/updates/download/RinkSide-Setup.exe.new && " +
-        "mv /opt/nhl/updates/download/RinkSide-Setup.exe.new /opt/nhl/updates/download/RinkSide-Setup.exe")
+        "mv ~/setup.exe /opt/nhl/updates/download/$setupName.new && " +
+        "chmod 644 /opt/nhl/updates/download/$setupName.new && " +
+        "mv /opt/nhl/updates/download/$setupName.new /opt/nhl/updates/download/$setupName")
     if ($LASTEXITCODE) { throw "installing the setup on the server failed" }
 }
-Write-Host "Published $Version ($($files.Count) files). Launchers update on their next start."
+Write-Host "Published $Version for $Platform ($($files.Count) files). Launchers update on their next start."

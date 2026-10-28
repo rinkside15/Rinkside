@@ -1,0 +1,237 @@
+// The RinkSide launcher window: frameless, with its own title bar.
+
+import { Theme } from "theme.slint";
+import { LauncherState, WindowChrome, Friend, RecentGame, Profile } from "state.slint";
+import { Icon, Avatar, ProgressBar } from "widgets.slint";
+import { DragArea, CaptionButtons, ResizeEdges } from "chrome.slint";
+import { InstallPage, PlayPage, AccountPage, ProfilePage, FriendsPage, SettingsPage } from "pages.slint";
+
+export { LauncherState, WindowChrome, Friend, RecentGame, Profile }
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> page;
+    in property <int> badge;
+    property <bool> selected: LauncherState.page == root.page;
+    height: 40px;
+    border-radius: Theme.radius-m;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 110ms; }
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: root.selected ? 18px : 0px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2px;
+        background: Theme.accent-text;
+        animate height { duration: 160ms; easing: ease-out; }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 12px;
+        Icon {
+            source: root.icon;
+            tint: root.selected ? Theme.accent-text : Theme.text-2;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.selected ? Theme.text : Theme.text-2;
+            font-size: 14px;
+            font-weight: root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+        if root.badge > 0: Rectangle {
+            width: max(20px, count.preferred-width + 12px);
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Theme.accent;
+            count := Text { text: root.badge; color: #ffffff; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { LauncherState.navigate(root.page); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "RinkSide";
+    icon: @image-url("../../../../../res/rinkside.png");
+    no-frame: true;
+    preferred-width: 1120px;
+    preferred-height: 740px;
+    min-width: 960px;
+    min-height: 640px;
+    background: Theme.window;
+    default-font-size: 14px;
+    default-font-family: "Segoe UI";
+
+    HorizontalLayout {
+        // --- Sidebar ---
+        Rectangle {
+            width: 236px;
+            background: Theme.sidebar;
+            DragArea { }
+            VerticalLayout {
+                padding: 14px;
+                padding-top: 0px;
+                spacing: 4px;
+                // The brand, in the title-bar band.
+                Rectangle {
+                    height: 64px;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        Image {
+                            source: @image-url("assets/wordmark.png");
+                            height: 30px;
+                            width: 136px;
+                            y: (parent.height - self.height) / 2;
+                            image-fit: contain;
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                NavItem { text: "Play"; page: "Play"; icon: @image-url("assets/icons/play.svg"); }
+                NavItem { text: "Install"; page: "Install"; icon: @image-url("assets/icons/download.svg"); }
+                NavItem { text: "Profile"; page: "Profile"; icon: @image-url("assets/icons/trophy.svg"); }
+                NavItem { text: "Friends"; page: "Friends"; icon: @image-url("assets/icons/users.svg"); badge: LauncherState.incoming-requests; }
+                NavItem { text: "Settings"; page: "Settings"; icon: @image-url("assets/icons/sliders.svg"); }
+                Rectangle { vertical-stretch: 1; }
+                // Who is signed in.
+                Rectangle {
+                    height: 60px;
+                    border-radius: Theme.radius-l;
+                    background: account-touch.has-hover ? Theme.surface-2 : Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 110ms; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        if LauncherState.signed-in: Avatar {
+                            initial: LauncherState.initial;
+                            online: true;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if !LauncherState.signed-in: Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 17px;
+                            background: Theme.surface-3;
+                            Icon { source: @image-url("assets/icons/user.svg"); tint: Theme.text-2; width: 16px; height: 16px; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: LauncherState.signed-in ? LauncherState.username : "Not signed in";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: LauncherState.signed-in ? "Online" : "Sign in to play online";
+                                color: LauncherState.signed-in ? Theme.good : Theme.accent-text;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+                    account-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { LauncherState.navigate(LauncherState.signed-in ? "Settings" : "Account"); }
+                    }
+                }
+                Text {
+                    text: "Version " + LauncherState.version;
+                    color: Theme.text-3;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.divider; }
+        }
+
+        // --- Title bar and page ---
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 44px;
+                DragArea { }
+                HorizontalLayout {
+                    padding-left: 36px;
+                    spacing: 12px;
+                    // Work in progress, in the title bar.
+                    if LauncherState.activity != "": HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        ProgressBar { indeterminate: true; width: 60px; height: 4px; y: (parent.height - self.height) / 2; }
+                        Text { text: LauncherState.activity; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    CaptionButtons { }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if LauncherState.page == "Install": InstallPage { }
+                if LauncherState.page == "Play": PlayPage { }
+                if LauncherState.page == "Account": AccountPage { }
+                if LauncherState.page == "Profile": ProfilePage { }
+                if LauncherState.page == "Friends": FriendsPage { }
+                if LauncherState.page == "Settings": SettingsPage { }
+            }
+        }
+    }
+
+    // The latest message, floating at the bottom.
+    if LauncherState.toast != "": toast := Rectangle {
+        x: 236px + (parent.width - 236px - self.width) / 2;
+        y: parent.height - self.height - 24px;
+        width: min(toast-text.preferred-width + 64px, parent.width - 236px - 80px);
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.surface-3;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000099;
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 10px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: Theme.accent-text;
+            }
+            toast-text := Text {
+                text: LauncherState.toast;
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    // A hairline around the window, since it has no system frame.
+    Rectangle {
+        border-width: WindowChrome.maximized ? 0px : 1px;
+        border-color: Theme.border-strong;
+    }
+    ResizeEdges { }
+}
