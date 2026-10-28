@@ -82,12 +82,14 @@ pub fn install(opts: &Options, progress: &Progress) -> Result<PathBuf, String> {
     std::fs::write(&probe, b"").map_err(|e| cant_write(&opts.dir, &e))?;
     let _ = std::fs::remove_file(&probe);
 
-    let work = std::env::temp_dir().join(format!("RinkSide-Setup-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(work.join("unpacked")).map_err(|e| e.to_string())?;
-    let result = download_and_copy(opts, progress, &work);
-    let _ = std::fs::remove_dir_all(&work);
-    let launcher = result?;
+    // A fresh, randomly named folder only this user can open (removed when
+    // done): nobody else on the machine can plant files in the download.
+    let work = tempfile::Builder::new()
+        .prefix("RinkSide-Setup-")
+        .tempdir()
+        .map_err(|e| format!("Couldn't make a folder for the download: {e}"))?;
+    std::fs::create_dir(work.path().join("unpacked")).map_err(|e| e.to_string())?;
+    let launcher = download_and_copy(opts, progress, work.path())?;
     remember(&opts.dir);
     if opts.desktop_shortcut || opts.menu_shortcut {
         add_shortcuts(&launcher, opts.desktop_shortcut, opts.menu_shortcut);

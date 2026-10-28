@@ -20,6 +20,7 @@ dirs.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 mslnk = "0.1"
