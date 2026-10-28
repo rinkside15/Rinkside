@@ -16,6 +16,9 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game "<...>/NHL Legacy/game" --puckpeak <repo>
   python tools/roster_default.py --game ... --puckpeak <repo> --roster SYS-DATA
   python tools/roster_default.py --game ... --remove
+
+The players' equipment then comes from tools/data/player_gear.SYS-DATA (a
+community roster with every player's real gear; tools/roster_gear.py).
 """
 import argparse
 import re
@@ -226,6 +229,9 @@ def main():
     ap.add_argument("--photos", action="store_true",
                     help="also the menu photos and logos and Utah's, Seattle's and Vegas's jerseys and ice "
                          "(Puck Peak's pictures, tools/art_x360.py, tools/looks_x360.py)")
+    ap.add_argument("--gear", help="give the players this roster save's equipment (tools/roster_gear.py; "
+                                   "default tools/data/player_gear.SYS-DATA)")
+    ap.add_argument("--no-gear", action="store_true", help="keep the roster's own equipment")
     args = ap.parse_args()
 
     game = pathlib.Path(args.game)
@@ -246,6 +252,9 @@ def main():
         roster = pathlib.Path(args.roster).read_bytes()
     else:
         roster, names, art, builder = build_roster(pp, db, args.photos)
+    if not args.no_gear:
+        import roster_gear
+        roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)
     out = merge(pp[3], db, roster)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
