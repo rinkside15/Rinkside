@@ -1,0 +1,94 @@
+//! Where RinkSide keeps things.
+//!
+//! - Settings and saves: `%APPDATA%\NHLLegacyOnline` on Windows (the C++
+//!   launcher's folder, so a switch keeps the sign-in and saves), and
+//!   `$XDG_CONFIG_HOME/NHLLegacyOnline` (usually `~/.config`) on Linux.
+//! - The Wine/Proton prefix the game runs in on Linux:
+//!   `$XDG_DATA_HOME/RinkSide/prefix` (usually `~/.local/share`).
+
+use std::path::{Path, PathBuf};
+
+const CONFIG_FOLDER: &str = "NHLLegacyOnline";
+
+/// The launcher's settings folder (created if missing).
+pub fn config_dir() -> PathBuf {
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join(CONFIG_FOLDER);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// The folder for big per-user data on Linux (the game's prefix).
+pub fn data_dir() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("RinkSide");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// The Wine/Proton prefix the game (and the archive unpacker) run in on Linux.
+pub fn prefix_dir() -> PathBuf {
+    let dir = data_dir().join("prefix");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// This program's own file.
+pub fn self_path() -> PathBuf {
+    std::env::current_exe().unwrap_or_default()
+}
+
+/// The folder this program is in.
+pub fn exe_dir() -> PathBuf {
+    self_path().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The game program's name (the game is a Windows program on every system).
+pub const GAME_EXE: &str = "nhllegacy.exe";
+
+/// The installer's file name beside the launcher.
+pub fn builder_name() -> &'static str {
+    if cfg!(windows) {
+        "nhl-legacy-builder.exe"
+    } else {
+        "nhl-legacy-builder"
+    }
+}
+
+/// The launcher's file name in a release.
+pub fn launcher_name() -> &'static str {
+    if cfg!(windows) {
+        "RinkSide.exe"
+    } else {
+        "rinkside"
+    }
+}
+
+/// A path as a Windows program running under Wine sees it. Wine maps the
+/// whole Linux file system to drive Z:. On Windows the path is unchanged.
+pub fn guest_path(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        return text;
+    }
+    let absolute = if path.is_absolute() {
+        text
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(path).to_string_lossy().into_owned())
+            .unwrap_or(text)
+    };
+    format!("Z:{}", absolute.replace('/', "\\"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(not(windows))]
+    #[test]
+    fn guest_path_maps_to_drive_z() {
+        assert_eq!(
+            super::guest_path(std::path::Path::new("/home/a/NHL Legacy")),
+            "Z:\\home\\a\\NHL Legacy"
+        );
+    }
+}

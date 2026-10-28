@@ -1,0 +1,30 @@
+# RinkSide in Rust: the launcher, its setup program and the game installer, for
+# Windows and Linux. The C++ versions (tools/launcher, tools/setup,
+# tools/packager) still build alongside; see README.md here.
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup"]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT"
+
+[workspace.dependencies]
+rinkside-core = { path = "crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", features = ["gzip", "json"] }
+dirs = "5"
+slint = "1.18"
+slint-build = "1.18"
+rfd = "0.15"
+open = "5"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
