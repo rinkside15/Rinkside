@@ -226,6 +226,22 @@ pub fn remove_roster_pack(install: &Path) {
     let _ = std::fs::remove_file(mods.join("rosterpack.json"));
 }
 
+/// Back to the game's own pictures: removes what the picture packs wrote.
+pub fn remove_art_packs(install: &Path) {
+    let mods = mods_dir(install);
+    let state_file = mods.join("artpacks.json");
+    if let Value::Object(state) = read_json(&state_file) {
+        for chunk in state.values() {
+            for rel in chunk["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                if let Some(p) = join_rel(&mods, rel) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(state_file);
+}
+
 /// The menu pictures (players' photos, team logos): picture packs in chunks
 /// at /updates/art/, listed in index.json {"chunks": [{"name", "file",
 /// "sha256"}]}. The chunks applied are kept in _mods/artpacks.json {name:

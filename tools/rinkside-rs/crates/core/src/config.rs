@@ -21,6 +21,12 @@ pub struct Config {
     pub last_iso: String,
     /// "Play offline (no account)": skip sign-in until asked.
     pub offline: bool,
+    /// Keep the server's rosters, photos, logos and jerseys installed and up to
+    /// date (on start and before every game). Off until the player asks for them
+    /// after the install ("Get the latest"), or after "Use the game's own".
+    pub latest_packs: bool,
+    /// Whether the settings file said so (an older launcher's file doesn't).
+    pub latest_packs_known: bool,
     /// Install the server's release on start (off: a local build stays).
     pub auto_update: bool,
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
@@ -39,6 +45,8 @@ impl Default for Config {
             install_dir: String::new(),
             last_iso: String::new(),
             offline: false,
+            latest_packs: false,
+            latest_packs_known: false,
             auto_update: true,
             runner: "auto".into(),
             extra: Map::new(),
@@ -82,8 +90,15 @@ impl Config {
         };
         take_bool("offline", &mut cfg.offline);
         take_bool("auto_update", &mut cfg.auto_update);
-        // Rosters and pictures always follow the server now; drop the old switch.
-        map.remove("auto_rosters");
+        // 0.11 and older called it auto_rosters (0.12 dropped it: always on).
+        for key in ["latest_packs", "auto_rosters"] {
+            if let Some(Value::Bool(b)) = map.remove(key) {
+                if !cfg.latest_packs_known {
+                    cfg.latest_packs = b;
+                    cfg.latest_packs_known = true;
+                }
+            }
+        }
         if cfg.runner.is_empty() {
             cfg.runner = "auto".into();
         }
@@ -100,6 +115,7 @@ impl Config {
             "install_dir": self.install_dir,
             "last_iso": self.last_iso,
             "offline": self.offline,
+            "latest_packs": self.latest_packs,
             "auto_update": self.auto_update,
             "runner": self.runner,
         });

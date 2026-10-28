@@ -112,6 +112,13 @@ fn main() {
         });
     }
 
+    // A launcher.json from 0.12 has no word on the rosters: whoever has them
+    // installed keeps getting them.
+    if !cfg.latest_packs_known && cfg.installed() {
+        cfg.latest_packs = !packs::installed_pack(Path::new(&cfg.install_dir)).is_empty();
+        cfg.latest_packs_known = true;
+        cfg.save();
+    }
     let auto_update = cfg.auto_update;
     let app = Rc::new(RefCell::new(app::App::new(cfg, exe_dir)));
     if auto_update {

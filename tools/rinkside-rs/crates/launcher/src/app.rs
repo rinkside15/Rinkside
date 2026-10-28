@@ -203,7 +203,7 @@ impl App {
     // ---------------------------------------------------- rosters and art --
 
     pub fn start_art_sync(&mut self) {
-        if self.cfg.install_dir.is_empty() || self.art.busy() {
+        if self.cfg.install_dir.is_empty() || !self.cfg.latest_packs || self.art.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
@@ -222,7 +222,7 @@ impl App {
     }
 
     pub fn sync_rosters_now(&mut self) {
-        if self.cfg.install_dir.is_empty() || self.roster.busy() {
+        if self.cfg.install_dir.is_empty() || !self.cfg.latest_packs || self.roster.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
@@ -251,11 +251,16 @@ impl App {
             self.cfg.install_dir = install_to.to_string();
             self.cfg.last_iso = iso.to_string();
             self.cfg.save();
-            self.toast("Installed - you're ready to play");
-            self.page_after_install = true;
-            // A fresh install gets the server's rosters and pictures right away.
-            self.sync_rosters_now();
-            self.start_art_sync();
+            // The rosters and pictures are the second step, on the Install page
+            // ("Get the latest"); a reinstall that had them keeps them coming.
+            if self.cfg.latest_packs {
+                self.toast("Installed - you're ready to play");
+                self.page_after_install = true;
+                self.sync_rosters_now();
+                self.start_art_sync();
+            } else {
+                self.toast("Installed - next, get the latest rosters, jerseys and logos below");
+            }
         } else {
             self.install_failure = if !error.is_empty() {
                 error
@@ -281,6 +286,7 @@ impl App {
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
         self.launch_env = env;
         let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
+        let sync = self.cfg.latest_packs;
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -291,14 +297,16 @@ impl App {
                 art_error: String::new(),
                 ticket: String::new(),
             };
-            // Every game starts with the server's pictures and rosters (only what
-            // changed is downloaded).
-            if let Err(e) = packs::sync_art_packs(&server, &install, &done, &total) {
-                prep.art_error = e;
-            }
-            match packs::sync_roster_pack(&server, &install) {
-                Ok(updated) => prep.updated = updated,
-                Err(e) => prep.result.error = e,
+            // With the latest rosters on, every game starts with the server's
+            // pictures and rosters (only what changed is downloaded).
+            if sync {
+                if let Err(e) = packs::sync_art_packs(&server, &install, &done, &total) {
+                    prep.art_error = e;
+                }
+                match packs::sync_roster_pack(&server, &install) {
+                    Ok(updated) => prep.updated = updated,
+                    Err(e) => prep.result.error = e,
+                }
             }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
@@ -634,6 +642,28 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
             a.toast(format!("No {} in that folder", paths::GAME_EXE));
         }
     });
+    on!(on_get_rosters, |a, ui| {
+        if a.game_running() {
+            return;
+        }
+        a.cfg.latest_packs = true;
+        a.cfg.latest_packs_known = true;
+        a.cfg.save();
+        a.sync_rosters_now();
+        a.start_art_sync();
+    });
+    on!(on_own_rosters, |a, ui| {
+        if a.game_running() || a.roster.busy() || a.art.busy() {
+            return;
+        }
+        packs::remove_roster_pack(&a.install_path());
+        packs::remove_art_packs(&a.install_path());
+        a.cfg.latest_packs = false; // until "Get the latest" again
+        a.cfg.latest_packs_known = true;
+        a.cfg.save();
+        a.toast("Back to the game's own rosters and pictures (updates off)");
+    });
+
     on!(on_play_online, |a, ui| {
         a.start_game_online();
     });
@@ -808,6 +838,8 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         Some(Err(e)) => a.toast(format!("Rosters not updated: {e}")),
         _ => {}
     }
+    s.set_latest_packs(a.cfg.latest_packs);
+    s.set_rosters_busy(a.roster.busy() || a.art.busy());
 
     // Play.
     a.finish_game_start();
@@ -970,6 +1002,11 @@ fn demo(s: &LauncherState) {
     s.set_install_to(r"D:\Games\NHL Legacy".into());
     s.set_iso_path(r"D:\Dumps\NHL Legacy.iso".into());
     s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
+    // NHLLAUNCHER_DEMO=fresh: just installed, before the latest rosters (step 2).
+    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("fresh") {
+        s.set_latest_packs(false);
+        s.set_rosters_in_use("the game's own (2014-15)".into());
+    }
     s.set_server_host("nhllegacy.duckdns.org".into());
     s.set_profile(Profile {
         loaded: true, username: "RinkRat".into(), joined: "2025-09-14".into(), elo: 1184,
