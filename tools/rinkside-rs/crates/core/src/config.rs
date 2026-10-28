@@ -21,8 +21,6 @@ pub struct Config {
     pub last_iso: String,
     /// "Play offline (no account)": skip sign-in until asked.
     pub offline: bool,
-    /// Keep the server's roster pack installed.
-    pub auto_rosters: bool,
     /// Install the server's release on start (off: a local build stays).
     pub auto_update: bool,
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
@@ -41,7 +39,6 @@ impl Default for Config {
             install_dir: String::new(),
             last_iso: String::new(),
             offline: false,
-            auto_rosters: true,
             auto_update: true,
             runner: "auto".into(),
             extra: Map::new(),
@@ -84,8 +81,9 @@ impl Config {
             }
         };
         take_bool("offline", &mut cfg.offline);
-        take_bool("auto_rosters", &mut cfg.auto_rosters);
         take_bool("auto_update", &mut cfg.auto_update);
+        // Rosters and pictures always follow the server now; drop the old switch.
+        map.remove("auto_rosters");
         if cfg.runner.is_empty() {
             cfg.runner = "auto".into();
         }
@@ -102,7 +100,6 @@ impl Config {
             "install_dir": self.install_dir,
             "last_iso": self.last_iso,
             "offline": self.offline,
-            "auto_rosters": self.auto_rosters,
             "auto_update": self.auto_update,
             "runner": self.runner,
         });

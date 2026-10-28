@@ -118,6 +118,7 @@ fn main() {
         app.borrow_mut().start_update();
     }
     app.borrow_mut().start_art_sync();
+    app.borrow_mut().sync_rosters_now();
 
     let ui = match AppWindow::new() {
         Ok(ui) => ui,

@@ -77,15 +77,12 @@ export global LauncherState {
     in property <bool> installed;
     in property <string> current-install;
     in property <string> rosters-in-use;
-    in property <bool> rosters-busy;
     in property <bool> game-running;
     callback choose-iso();
     callback choose-install-folder();
     callback iso-edited(string);
     callback install();
     callback use-folder();
-    callback get-rosters();
-    callback own-rosters();
 
     // --- Play ---
     in property <bool> launch-busy;
