@@ -375,6 +375,18 @@ class MatchServerTest(unittest.TestCase):
         a.close()
         b.close()
 
+    def test_online_players(self):
+        self.assertEqual(self.call("GET", "/api/online")[1], {"players": [], "in_game": 0})
+        ta = self.register("Alice")
+        self.register("Bob")
+        self.call("GET", "/api/online", token=ta)  # RinkSide's poll
+        self.assertEqual(self.call("GET", "/api/online")[1],
+                         {"players": [{"username": "Alice", "in_game": False}], "in_game": 0})
+        self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
+        self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
+                                      for k, (n, t) in self.server.accounts._seen.items()}
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+
     def test_global_chat(self):
         ta, tb = self.register("Alice"), self.register("Bob")
         self.assertEqual(self.call("GET", "/api/chat")[0], 401)

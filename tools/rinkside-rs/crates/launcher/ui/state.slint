@@ -8,6 +8,15 @@ export struct Friend {
     online: bool,
 }
 
+// Someone online now (/api/online): in RinkSide or the game's menus, or in a game.
+export struct OnlinePlayer {
+    name: string,
+    initial: string,
+    in-game: bool,
+    // "": can be added; else why not ("You", "Friend", "Request sent").
+    relation: string,
+}
+
 export struct RecentGame {
     opponent: string,
     opponent-elo: int,
@@ -114,6 +123,7 @@ export global LauncherState {
     in property <bool> friends-loaded;
     in property <bool> friends-busy;
     in property <bool> friend-action-busy;
+    in property <[OnlinePlayer]> online-players;
     callback accept-friend(string);
     callback remove-friend(string);
     callback add-friend(string);

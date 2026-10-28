@@ -22,7 +22,7 @@ use rinkside_core::{launch, mover, packs, paths, updater};
 
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
-use crate::{profile, AppWindow, Friend, LauncherState, Profile};
+use crate::{profile, AppWindow, Friend, LauncherState, OnlinePlayer, Profile};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
 
@@ -65,6 +65,9 @@ pub struct App {
     friends_body: Value,
     friends_for: String,
     friends_at: Option<Instant>,
+    /// Who is online (/api/online), polled with the friends.
+    online: Job<HttpResult>,
+    online_body: Value,
     known_incoming: BTreeSet<String>,
     friends_first: bool,
     password: Job<HttpResult>,
@@ -115,6 +118,8 @@ impl App {
             friends_body: Value::Null,
             friends_for: String::new(),
             friends_at: None,
+            online: Job::default(),
+            online_body: Value::Null,
             known_incoming: BTreeSet::new(),
             friends_first: true,
             password: Job::default(),
@@ -436,7 +441,16 @@ impl App {
         if due && !self.friends.busy() {
             let work = self.api("GET", "/api/friends".into(), None);
             self.friends.run(work);
+            if !self.online.busy() {
+                let work = self.api("GET", "/api/online".into(), None);
+                self.online.run(work);
+            }
             self.friends_at = Some(Instant::now());
+        }
+        if let Some(r) = self.online.take() {
+            if r.ok() {
+                self.online_body = r.body;
+            }
         }
         if let Some(r) = self.friends.take() {
             if r.ok() {
@@ -496,7 +510,12 @@ impl App {
         let s = self.game_settings();
         match key {
             "fps" => s.set_int("fps_cap", FPS_CAPS[i.min(FPS_CAPS.len() - 1)]),
-            "display" => s.set_bool("fullscreen", i == 1),
+            // The game's display_mode (0 windowed, 1 borderless, 2 fullscreen); "fullscreen"
+            // too, for game builds that only know that one.
+            "display" => {
+                s.set_int("display_mode", i.min(2) as i32);
+                s.set_bool("fullscreen", i > 0);
+            }
             "size" => {
                 let (w, h) = WINDOW_SIZES[i.min(WINDOW_SIZES.len() - 1)];
                 s.set_int("window_width", w);
@@ -567,6 +586,7 @@ fn strings(items: Vec<String>) -> ModelRc<SharedString> {
 #[derive(Default)]
 struct Pushed {
     friends: Value,
+    online: (Value, Value),
     runner: String,
     settings: String,
 }
@@ -981,6 +1001,47 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         s.set_friends_loaded(body.is_object());
         pushed.friends = a.friends_body.clone();
     }
+    if pushed.online != (a.online_body.clone(), a.friends_body.clone()) {
+        let me = a.cfg.username.to_lowercase();
+        let among = |key: &str, name: &str| {
+            let n = name.to_lowercase();
+            a.friends_body.get(key).and_then(Value::as_array).is_some_and(|list| {
+                list.iter().any(|v| v.as_str().or_else(|| v.get("username").and_then(Value::as_str))
+                    .is_some_and(|f| f.to_lowercase() == n))
+            })
+        };
+        let players: Vec<OnlinePlayer> = a
+            .online_body
+            .get("players")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| {
+                        let name = p.get("username").and_then(Value::as_str)?;
+                        let relation = if name.to_lowercase() == me {
+                            "You"
+                        } else if among("friends", name) {
+                            "Friend"
+                        } else if among("outgoing", name) {
+                            "Request sent"
+                        } else if among("incoming", name) {
+                            "Wants to be friends"
+                        } else {
+                            ""
+                        };
+                        Some(OnlinePlayer {
+                            name: name.into(),
+                            initial: initial(name).into(),
+                            in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
+                            relation: relation.into(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        s.set_online_players(model(players));
+        pushed.online = (a.online_body.clone(), a.friends_body.clone());
+    }
     if !signed_in && s.get_friends_loaded() {
         a.friends_body = Value::Null;
     }
@@ -993,11 +1054,16 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
         let effect = gs.str("ffx_effect", "bilinear");
         let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
-        let key = format!("{fps}/{}/{w}x{h}/{}/{effect}/{}/{}", gs.bool("fullscreen", false), gs.int("supersampling", 1),
+        // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
+        let display = match gs.int("display_mode", -1) {
+            m @ 0..=2 => m,
+            _ => gs.bool("fullscreen", false) as i32,
+        };
+        let key = format!("{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}", gs.int("supersampling", 1),
                           gs.int("anisotropic", 5), gs.bool("fxaa", false));
         if pushed.settings != key {
             s.set_fps_index(FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32);
-            s.set_display_index(gs.bool("fullscreen", false) as i32);
+            s.set_display_index(display);
             let mut sizes: Vec<String> = WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect();
             let size_index = match WINDOW_SIZES.iter().position(|&s| s == (w, h)) {
                 Some(i) => i,
@@ -1098,6 +1164,12 @@ fn demo(s: &LauncherState) {
         Friend { name: "oilerz".into(), initial: "O".into(), online: true },
     ]));
     s.set_friends_online(2);
+    s.set_online_players(model(vec![
+        OnlinePlayer { name: "bigbadbruins".into(), initial: "B".into(), in_game: true, relation: "Friend".into() },
+        OnlinePlayer { name: "RinkRat".into(), initial: "R".into(), in_game: false, relation: "You".into() },
+        OnlinePlayer { name: "sniper99".into(), initial: "S".into(), in_game: true, relation: "".into() },
+        OnlinePlayer { name: "twigs".into(), initial: "T".into(), in_game: false, relation: "".into() },
+    ]));
     s.set_friends_loaded(true);
     s.set_incoming(strings(vec!["sens_army".into()]));
     s.set_incoming_requests(1);

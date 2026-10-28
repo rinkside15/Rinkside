@@ -849,6 +849,28 @@ export component FriendsPage inherits Page {
             Card {
                 VerticalLayout {
                     padding: 20px;
+                    spacing: 6px;
+                    CardHeader {
+                        title: "Online now";
+                        subtitle: LauncherState.online-players.length + " in RinkSide or in a game";
+                    }
+                    if LauncherState.online-players.length == 0: Body { text: "Nobody else is online right now."; }
+                    for p in LauncherState.online-players: PersonRow {
+                        name: p.name;
+                        initial: p.initial;
+                        online: true;
+                        status: p.relation != "" ? (p.in-game ? p.relation + " - in a game" : p.relation)
+                                                 : (p.in-game ? "In a game" : "In RinkSide");
+                        status-color: p.in-game ? Theme.good : Theme.text-3;
+                        action: p.relation == "" ? "Add" : "";
+                        enabled: !LauncherState.friend-action-busy;
+                        act => { LauncherState.add-friend(p.name); }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
                     spacing: 8px;
                     CardHeader { title: "Playing a friend"; }
                     Body { text: "Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join."; font-size: 12px; }
@@ -887,7 +909,7 @@ export component SettingsPage inherits Page {
                     title: "Display";
                     Dropdown {
                         width: 260px;
-                        model: ["Windowed", "Fullscreen (borderless)"];
+                        model: ["Windowed", "Borderless", "Fullscreen"];
                         current-index <=> LauncherState.display-index;
                         selected(i) => { LauncherState.set-graphic("display", i); }
                     }

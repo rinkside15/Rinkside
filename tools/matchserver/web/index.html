@@ -222,6 +222,12 @@
     .band { padding: 28px; }
     .band .btn { margin-left: 0; }
   }
+  .online { display: flex; flex-wrap: wrap; gap: 10px; }
+  .online a { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px;
+              background: var(--card, rgba(255,255,255,.04)); color: inherit; text-decoration: none; font-weight: 600; }
+  .online a:hover { outline: 1px solid var(--muted); }
+  .online .avatar { width: 26px; height: 26px; font-size: 13px; }
+  .online .badge { margin-left: 2px; }
 </style>
 </head>
 <body>
@@ -232,6 +238,7 @@
     <div class="links">
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#start">How to play</a>
+      <a class="hide-sm" href="#online">Online</a>
       <a href="#leaderboard">Leaderboard</a>
       <a href="#eashl">EASHL</a>
       <a class="hide-sm" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a>
@@ -254,7 +261,8 @@
     </div>
     <div class="fineprint" id="version">Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image</div>
     <div class="stats-row">
-      <div class="stat"><b id="s-online">&ndash;</b><span><i class="live"></i>Playing now</span></div>
+      <div class="stat"><b id="s-here">&ndash;</b><span><i class="live"></i>Online</span></div>
+      <div class="stat"><b id="s-online">&ndash;</b><span>In a game</span></div>
       <div class="stat"><b id="s-players">&ndash;</b><span>Players</span></div>
       <div class="stat"><b id="s-games">&ndash;</b><span>Online games</span></div>
     </div>
@@ -287,6 +295,14 @@
       <div class="card step"><h3>Create your account</h3><p>Pick a username: it's your name in the game and on the leaderboard.</p></div>
       <div class="card step"><h3>Install and play</h3><p>Point it at your own NHL Legacy disc image, install, and hit <b>Play online</b>.</p></div>
     </div>
+  </div>
+</section>
+
+<section id="online">
+  <div class="wrap">
+    <div class="eyebrow">Right now</div>
+    <h2>Online players</h2>
+    <div class="online" id="online-list"><div class="empty">Loading&hellip;</div></div>
   </div>
 </section>
 
@@ -385,6 +401,19 @@ api("/api/summary").then((s) => {
       <div class="meta"><span class="badge">${modeName(m.mode)}</span><span>${ago(m.created)}</span></div></div>`;
   }).join("") : `<div class="empty">No games yet. Be the first!</div>`;
 }).catch(() => {});
+// --- online players (RinkSide open, in the menus or in a game); refreshed ---------------
+function loadOnline() {
+  api("/api/online").then((d) => {
+    $("#s-here").textContent = d.players.length;
+    $("#s-online").textContent = d.in_game;
+    $("#online-list").innerHTML = d.players.length ? d.players.map((p) =>
+      `<a href="#player/${encodeURIComponent(p.username)}">${avatar(p.username)}${esc(p.username)}` +
+      `${p.in_game ? `<span class="badge">In game</span>` : ""}</a>`).join("")
+      : `<div class="empty">Nobody online right now.</div>`;
+  }).catch(() => {});
+}
+loadOnline();
+setInterval(loadOnline, 30000);
 api("/updates/manifest.json").then((m) => {
   $("#version").innerHTML = `Version ${esc(m.version)} &middot; Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
 }).catch(() => {});

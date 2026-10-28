@@ -120,6 +120,7 @@ MAX_DATAGRAM = 1200
 PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
 UNRANKED = "Unranked"
 EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
+ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 
 
 RANK_THRESHOLDS = ((900, "Prospect"), (1100, "Starter"), (1300, "All-Star"), (1500, "Hall of Fame"))
@@ -233,6 +234,7 @@ class Accounts:
         self.login_by_ip = RateLimit(LOGIN_FAILS_PER_IP, LOGIN_WINDOW)
         self.login_by_user = RateLimit(LOGIN_FAILS_PER_USER, LOGIN_WINDOW)
         self.register_by_ip = RateLimit(REGISTERS_PER_IP, REGISTER_WINDOW)
+        self._seen: dict[int, tuple[str, float]] = {}  # user id -> (username, last signed-in request)
         with self._lock, self._db:
             self._db.executescript(
                 """
@@ -381,7 +383,17 @@ class Accounts:
             ).fetchone()
         if not row or row[2] < time.time():
             raise ApiError(401, "not logged in")
+        self._seen[row[0]] = (row[1], time.time())
         return row[0], row[1]
+
+    def seen_recently(self, ttl: float = ONLINE_TTL) -> list[str]:
+        """Usernames that made a signed-in request in the last `ttl` seconds (RinkSide
+        open, or the game's menus): kept in memory only."""
+        now = time.time()
+        stale = [uid for uid, (_, t) in list(self._seen.items()) if now - t > ttl]
+        for uid in stale:
+            self._seen.pop(uid, None)
+        return sorted((name for name, _ in list(self._seen.values())), key=str.lower)
 
 
 # --------------------------------------------------------------------------
@@ -1112,6 +1124,11 @@ class Tunnel(threading.Thread):
         user = self._verified.get(endpoint)
         return user[1] if user else None
 
+    def online_users(self) -> list[str]:
+        """Usernames of the verified games in the tunnel right now."""
+        return sorted({user[1] for user in list(self._verified.values()) if self.online(xuid_for(user[1]))},
+                      key=str.lower)
+
     def online_count(self) -> int:
         """Games in the tunnel right now (registered within TUNNEL_ONLINE_TTL)."""
         now = time.time()
@@ -1316,6 +1333,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None):
     chat = chat or GlobalChat()
+
+    def online_listing() -> dict:
+        """Who is online: signed in recently (RinkSide or the game's menus) or in a game
+        through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
+        playing = set(tunnel.online_users()) if tunnel else set()
+        names = sorted(set(accounts.seen_recently()) | playing, key=str.lower)
+        return {"players": [{"username": n, "in_game": n in playing} for n in names],
+                "in_game": tunnel.online_count() if tunnel else 0}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
@@ -1523,7 +1548,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
                     out["online"] = tunnel.online_count() if tunnel else 0
+                    out["players_online"] = len(online_listing()["players"])
                     self._send(200, out)
+                elif method == "GET" and path == "/api/online":
+                    if self._token():  # RinkSide's poll keeps its player online
+                        try:
+                            self._user()
+                        except ApiError:
+                            pass
+                    self._send(200, online_listing())
                 elif method == "GET" and path.startswith("/api/players/"):
                     parts = [urllib.parse.unquote(p) for p in path[len("/api/players/"):].split("/")]
                     if len(parts) == 1:
