@@ -19,6 +19,11 @@ rfd.workspace = true
 open.workspace = true
 png = "0.17"
 
+# Linux: load fontconfig at run time instead of linking it, so building needs
+# no pkg-config or -dev packages and the program runs on any distribution.
+[target.'cfg(target_os = "linux")'.dependencies]
+i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }
+
 [build-dependencies]
 slint-build.workspace = true
 

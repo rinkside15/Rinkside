@@ -131,6 +131,17 @@ fn main() {
         }
     };
     let _chrome = chrome::wire_chrome!(ui, WindowChrome);
+    // Some Linux window managers ignore the preferred size of a frameless
+    // window: ask for it once the window is up.
+    let sizer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        sizer.start(slint::TimerMode::SingleShot, Duration::from_millis(50), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().set_size(slint::LogicalSize::new(1120.0, 740.0));
+            }
+        });
+    }
     let _tick = app::attach(&ui, Rc::clone(&app));
     let _shot = screenshot_hook(&ui);
     let _ = ui.run();
