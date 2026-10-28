@@ -1,0 +1,84 @@
+diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
+index 44cf4f2..d64058c 100644
+--- a/src/graphics/shared_memory.cpp
++++ b/src/graphics/shared_memory.cpp
+@@ -15,6 +15,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <utility>
++#include <vector>
+ 
+ #include <rex/assert.h>
+ #include <rex/bit.h>
+@@ -405,9 +406,19 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+   uint32_t valid_block_first = valid_page_first >> 6;
+   uint32_t valid_block_last = valid_page_last >> 6;
+ 
++  // Pages that were already valid are still write-watched (an invalidation is
++  // the only thing that removes a watch, and it clears validity first), so
++  // only the newly valid pages need EnablePhysicalMemoryAccessCallbacks. Most
++  // of the bytes made valid each frame are GPU-written ranges (resolves) that
++  // stay valid, and enabling callbacks walks every page in three heaps under
++  // the global lock. Runs of newly valid pages, [first, last]:
++  thread_local std::vector<std::pair<uint32_t, uint32_t>> newly_valid;
++  newly_valid.clear();
++  bool newly_valid_known = false;
+   {
+     auto global_lock = global_critical_region_.Acquire();
+     uint64_t* valid_flags = active_valid_flags_.load(std::memory_order_relaxed);
++    newly_valid_known = valid_flags != nullptr;
+ 
+     for (uint32_t i = valid_block_first; i <= valid_block_last; ++i) {
+       uint64_t valid_bits = UINT64_MAX;
+@@ -418,6 +429,20 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+         valid_bits &= (uint64_t(1) << ((valid_page_last & 63) + 1)) - 1;
+       }
+       if (valid_flags) {
++        uint64_t new_bits = valid_bits & ~valid_flags[i];
++        uint32_t bit;
++        while (rex::bit_scan_forward(new_bits, &bit)) {
++          // A run of set bits starting at `bit`.
++          const uint64_t from_bit = new_bits >> bit;
++          const uint32_t run = (~from_bit == 0) ? 64 - bit : rex::tzcnt(~from_bit);
++          const uint32_t first = (i << 6) + bit, last = first + run - 1;
++          if (!newly_valid.empty() && newly_valid.back().second + 1 == first) {
++            newly_valid.back().second = last;
++          } else {
++            newly_valid.emplace_back(first, last);
++          }
++          new_bits = (bit + run >= 64) ? 0 : (new_bits & ~(((uint64_t(1) << run) - 1) << bit));
++        }
+         valid_flags[i] |= valid_bits;
+       }
+       uint64_t old_gpu_written = system_page_flags_valid_and_gpu_written_[i];
+@@ -432,15 +457,21 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+   }
+ 
+   if (memory_invalidation_callback_handle_) {
+-    if (shmem_stats::Enabled()) {
+-      shmem_stats::protect_calls.fetch_add(1, std::memory_order_relaxed);
+-      shmem_stats::protect_bytes.fetch_add(
+-          uint64_t(valid_page_last - valid_page_first + 1) << page_size_log2_,
+-          std::memory_order_relaxed);
+-    }
+-    memory().EnablePhysicalMemoryAccessCallbacks(
+-        valid_page_first << page_size_log2_,
+-        (valid_page_last - valid_page_first + 1) << page_size_log2_, true, false);
++    if (!newly_valid_known) {
++      newly_valid.clear();
++      newly_valid.emplace_back(valid_page_first, valid_page_last);
++    }
++    for (const std::pair<uint32_t, uint32_t>& run : newly_valid) {
++      if (shmem_stats::Enabled()) {
++        shmem_stats::protect_calls.fetch_add(1, std::memory_order_relaxed);
++        shmem_stats::protect_bytes.fetch_add(uint64_t(run.second - run.first + 1)
++                                                 << page_size_log2_,
++                                             std::memory_order_relaxed);
++      }
++      memory().EnablePhysicalMemoryAccessCallbacks(
++          run.first << page_size_log2_, (run.second - run.first + 1) << page_size_log2_, true,
++          false);
++    }
+   }
+ }
+ 
