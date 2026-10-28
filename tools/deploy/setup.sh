@@ -138,6 +138,9 @@ open_port tcp 42124
 open_port tcp 16767
 open_port udp 47801
 open_port udp 17600:17700
+# The game server provider's control port (ZProtocolPort) is for the Blaze server on
+# this machine only.
+iptables -C INPUT -p tcp --dport 3737 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 3737 ! -i lo -j DROP
 if [ -n "$domain" ]; then
   open_port tcp 80
   open_port tcp 443
