@@ -217,7 +217,14 @@ export component InstallPage inherits Page {
                 }
                 HorizontalLayout {
                     alignment: start;
+                    spacing: 8px;
                     Button { text: "Use that folder"; small: true; clicked => { LauncherState.use-folder(); } }
+                    if LauncherState.installed: Button {
+                        text: LauncherState.moving ? "Moving..." : "Move to another folder";
+                        small: true;
+                        enabled: !LauncherState.moving && !LauncherState.game-running && !LauncherState.rosters-busy;
+                        clicked => { LauncherState.move-install(); }
+                    }
                 }
             }
         }

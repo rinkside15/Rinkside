@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use rinkside_core::config::Config;
 use rinkside_core::game_settings::GameSettings;
 use rinkside_core::http::{self, Body, HttpResult};
 use rinkside_core::runner::{self, Runner};
-use rinkside_core::{launch, packs, paths, updater};
+use rinkside_core::{launch, mover, packs, paths, updater};
 
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
@@ -70,6 +70,10 @@ pub struct App {
     password: Job<HttpResult>,
     password_changes: i32,
     dialog: Job<Option<(String, PathBuf)>>,
+    /// Moving the game to another folder (mover): the new folder and a note.
+    moving: Job<Result<(PathBuf, String), String>>,
+    move_done: Arc<AtomicU64>,
+    move_total: Arc<AtomicU64>,
 
     install: Arc<Mutex<InstallState>>,
     install_failure: String,
@@ -116,6 +120,9 @@ impl App {
             password: Job::default(),
             password_changes: 0,
             dialog: Job::default(),
+            moving: Job::default(),
+            move_done: Arc::default(),
+            move_total: Arc::default(),
             install: Arc::default(),
             install_failure: String::new(),
             page_after_install: false,
@@ -230,6 +237,26 @@ impl App {
     }
 
     // ------------------------------------------------------------ install --
+
+    /// Downloads or a move write into the game folder.
+    fn busy_with_game_files(&self) -> bool {
+        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy()
+    }
+
+    /// Moves the game into the folder the player picked (mover::target_for).
+    fn start_move(&mut self, chosen: &Path) {
+        if self.cfg.install_dir.is_empty() || self.game_running() || self.busy_with_game_files() {
+            return;
+        }
+        let from = self.install_path();
+        if self.exe_dir.starts_with(&from) {
+            self.toast("RinkSide is inside the game folder; move it with File Explorer instead");
+            return;
+        }
+        let to = mover::target_for(&from, chosen);
+        let (done, total) = (Arc::clone(&self.move_done), Arc::clone(&self.move_total));
+        self.moving.run(move || mover::move_install(&from, &to, &done, &total));
+    }
 
     fn start_install(&mut self, iso: String, dir: String) {
         self.install_failure.clear();
@@ -630,6 +657,18 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
             a.start_install(iso, dir);
         }
     });
+    on!(on_move_install, |a, ui| {
+        if a.game_running() || a.busy_with_game_files() {
+            a.toast("Close the game and wait for the downloads before moving it");
+            return;
+        }
+        a.dialog.run(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose the folder to move the game to")
+                .pick_folder()
+                .map(|p| ("move".to_string(), p))
+        });
+    });
     on!(on_use_folder, |a, ui| {
         let s = ui.global::<LauncherState>();
         let dir = s.get_install_to().to_string();
@@ -768,12 +807,27 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                 a.cfg.save();
             }
             "dir" => s.set_install_to(text.into()),
+            "move" => a.start_move(&path),
             _ => {
                 a.cfg.runner = text;
                 a.cfg.save();
             }
         }
     }
+
+    // Moving the game.
+    match a.moving.take() {
+        Some(Ok((dir, note))) => {
+            let text = dir.to_string_lossy().into_owned();
+            a.cfg.install_dir = text.clone();
+            a.cfg.save();
+            s.set_install_to(text.clone().into());
+            a.toast(if note.is_empty() { format!("Moved to {text}") } else { format!("Moved to {text}; {note}") });
+        }
+        Some(Err(e)) => a.toast(format!("Not moved: {e}")),
+        None => {}
+    }
+    s.set_moving(a.moving.busy());
 
     // Account.
     if let Some(r) = a.auth.take() {
@@ -854,7 +908,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     a.finish_game_start();
     let running = a.game_running();
     s.set_game_running(running);
-    s.set_launch_busy(a.launch.busy() || a.art.busy() || a.roster.busy());
+    s.set_launch_busy(a.launch.busy() || a.art.busy() || a.roster.busy() || a.moving.busy());
     s.set_server_host(a.cfg.server_host().into());
     if let Some(r) = a.report.take() {
         if !a.signed_out(&r) {
@@ -980,6 +1034,13 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     // The status line.
     let activity = if a.update.busy() {
         format!("Updating... {}%", a.update_progress.load(Ordering::Relaxed) / 10)
+    } else if a.moving.busy() {
+        let (done, total) = (a.move_done.load(Ordering::Relaxed), a.move_total.load(Ordering::Relaxed));
+        if total > 0 {
+            format!("Moving the game... {}%", done * 100 / total)
+        } else {
+            "Moving the game...".into()
+        }
     } else if (a.art.busy() || a.launch.busy()) && a.art_total.load(Ordering::Relaxed) > 0 {
         format!(
             "Downloading player photos and team logos... {} of {}",
