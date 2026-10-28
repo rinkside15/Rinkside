@@ -176,11 +176,19 @@ Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
 python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
 # Seconds in the measured window when the game window was in the background.
-$afterMark = $false; $bg = 0; $fg = 0
+# The fps above counts frames the game rendered; this is what reached the
+# screen (the in-game counter), which is lower when frames are dropped.
+$afterMark = $false; $bg = 0; $fg = 0; $shown = @()
 foreach ($line in Get-Content $log) {
     if ($line -match "\[dev-pad\] mark ingame") { $afterMark = $true }
-    if ($afterMark -and $line -match "\[nhl-present\].* focus=(\d)") {
-        if ($Matches[1] -eq "1") { $fg++ } else { $bg++ }
+    if ($afterMark -and $line -match "\[nhl-present\] fps=([\d.]+).* focus=(\d)") {
+        if ($Matches[2] -eq "1") { $fg++; $shown += [double]$Matches[1] } else { $bg++ }
     }
+}
+if ($shown.Count) {
+    $sorted = $shown | Sort-Object
+    $avg = ($shown | Measure-Object -Average).Average
+    Write-Host ("shown on screen: fps avg {0:N1}  median {1:N1}  5% low {2:N1}" -f $avg,
+        $sorted[[int]($sorted.Count / 2)], $sorted[[int]($sorted.Count * 0.05)])
 }
 Write-Host "window focused: $fg s, in background: $bg s$(if ($bg -gt 0) { '  (WARNING: background seconds are throttled)' })"
