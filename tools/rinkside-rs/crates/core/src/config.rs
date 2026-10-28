@@ -110,7 +110,7 @@ impl Config {
             map.extend(f);
         }
         if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
-            let _ = std::fs::write(Self::file(), text);
+            let _ = write_private(&Self::file(), text.as_bytes());
         }
     }
 
@@ -136,6 +136,26 @@ impl Config {
     /// run on the same machine).
     pub fn server_host(&self) -> String {
         host_of(&self.server)
+    }
+}
+
+/// Writes a file only its owner can read: the settings hold the session
+/// token. On Windows the per-user AppData folder already keeps it private.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // An older file may have been created readable by others.
+        if path.exists() {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        f.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
     }
 }
 

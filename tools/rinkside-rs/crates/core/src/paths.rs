@@ -15,6 +15,12 @@ pub fn config_dir() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join(CONFIG_FOLDER);
     let _ = std::fs::create_dir_all(&dir);
+    // Owner only on Linux: it holds the session token and the saves.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
     dir
 }
 
