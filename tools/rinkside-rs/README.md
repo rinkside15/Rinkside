@@ -1,0 +1,74 @@
+# RinkSide in Rust
+
+The RinkSide launcher, its setup program and the game installer, written in
+Rust with a [Slint](https://slint.dev) interface, for **Windows and Linux**.
+They replace the C++ versions (`tools/launcher`, `tools/setup`,
+`tools/packager`), which still build alongside for now.
+
+| Program | What it does |
+|---|---|
+| `rinkside` (`RinkSide.exe`) | The launcher: install the game from your own disc, play online, profile, friends, settings, self-updates |
+| `nhl-legacy-builder` | The installer the launcher runs: checks the disc image, copies the game off it, lays down the port, unpacks the archives. Same commands and output as the C++ one |
+| `rinkside-setup` (`RinkSide-Setup.exe`) | The one file players share: downloads RinkSide into a folder they choose, adds shortcuts, opens it |
+
+## Layout
+
+```
+crates/core      shared: settings (launcher.json), server API, roster and picture
+                 packs, updates, the game's settings file, starting the game
+crates/builder   nhl-legacy-builder, with its own XDVDFS (.iso) reader
+crates/launcher  the launcher; ui/*.slint is the interface, ui/assets its images
+crates/setup     the setup; its window reuses the launcher's ui files
+```
+
+## Building
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1          # Windows
+powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1 -Linux   # also Linux, in WSL
+```
+
+Rust 1.92 or newer. Linux needs only Rust and gcc: fontconfig is loaded when
+the program starts, so no `-dev` packages are needed to build.
+
+Programs: `target\release` (Windows) and `target\linux` (Linux).
+
+## Packaging and publishing
+
+```powershell
+# Windows release with the Rust programs
+powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.9.0 -BasePayload <old payload> -Rust
+# Linux release from it
+powershell -ExecutionPolicy Bypass -File release\package_linux.ps1 -Version 0.9.0
+# Publish each
+powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.9.0 -Zip out\release\RinkSide-0.9.0.zip -Setup out\release\RinkSide-Setup.exe
+powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.9.0 -Platform linux -Zip out\release\RinkSide-0.9.0-linux.tar.gz -Setup out\release\rinkside-setup-linux
+```
+
+Windows launchers update from `/updates/manifest.json`, Linux ones from
+`/updates/linux/manifest.json`. The setup downloads
+`/updates/download/RinkSide.zip` or `/updates/download/RinkSide-linux.tar.gz`.
+
+## Linux
+
+The game stays a Windows program. The launcher runs it through the newest
+Steam Proton it finds (numbered releases ahead of Experimental, including
+GE-Proton in `compatibilitytools.d` and other Steam libraries), or the system
+`wine`. Settings > Linux picks another one. The prefix lives in
+`~/.local/share/RinkSide/prefix`; settings and saves in
+`~/.config/NHLLegacyOnline` (owner-only, it holds the session).
+
+The installer runs natively. Only its last step, unpacking the game's `.big`
+archives, uses the Windows unpacker through the same Proton or wine, unless the
+payload carries native `extract_big_cli` and `quickbms` builds.
+
+## Design review
+
+- `NHLLAUNCHER_SHOT=<file.png> NHLLAUNCHER_TAB=<page> NHLLAUNCHER_QUIT_AFTER_SHOT=1` saves the launcher window and closes it.
+- `NHLLAUNCHER_DEMO=1` fills every page with sample data (no server or install needed).
+- `RINKSIDE_SETUP_SHOT=<file.png>` does the same for the setup.
+
+## License note
+
+Slint is used under its royalty-free desktop license, which asks for
+attribution: the launcher's Settings > About shows the "Made with Slint" badge.

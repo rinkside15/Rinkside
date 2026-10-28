@@ -12,6 +12,22 @@ Community testing (independent of the project maintainers) has confirmed this wo
 You must own NHL Legacy and provide your own legally dumped copy of the game. See
 [README.md](../README.md) for legal requirements.
 
+## RinkSide for Linux (recommended)
+
+RinkSide, the launcher, now runs natively on Linux (tools/rinkside-rs). It
+installs the game from your `.iso`, starts it through Proton or wine for you,
+and keeps itself up to date:
+
+1. Download `rinkside-setup-linux` from the server, make it executable
+   (`chmod +x rinkside-setup-linux`) and run it. Pick where RinkSide goes; it
+   adds an applications menu entry. (Or unpack `RinkSide-linux.tar.gz` and run
+   `./rinkside`.)
+2. In RinkSide: **Install**, pick your `.iso` and an install folder.
+3. **Play**. RinkSide uses the newest Steam Proton it finds, or `wine`;
+   **Settings > Linux** shows which and lets you pick another.
+
+The manual flows below still work without the launcher.
+
 ## Two paths
 
 | You have… | What to do |
