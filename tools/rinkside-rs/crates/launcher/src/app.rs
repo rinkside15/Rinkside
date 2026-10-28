@@ -973,15 +973,16 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
 fn demo(s: &LauncherState) {
     use crate::RecentGame;
     s.set_signed_in(true);
-    s.set_username("puckhead73".into());
-    s.set_initial("P".into());
+    s.set_username("RinkRat".into());
+    s.set_initial("R".into());
     s.set_installed(true);
     s.set_current_install(r"D:\Games\NHL Legacy".into());
+    s.set_install_to(r"D:\Games\NHL Legacy".into());
+    s.set_iso_path(r"D:\Dumps\NHL Legacy.iso".into());
     s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
     s.set_server_host("nhllegacy.duckdns.org".into());
-    s.set_toast("Player photos and team logos are up to date".into());
     s.set_profile(Profile {
-        loaded: true, username: "puckhead73".into(), joined: "2025-09-14".into(), elo: 1184,
+        loaded: true, username: "RinkRat".into(), joined: "2025-09-14".into(), elo: 1184,
         rank: "Starter".into(), rank_index: 2, placed: true, placement: "".into(),
         wins: 23, losses: 14, draws: 3, games: 40, goals_for: 131, goals_against: 102,
     });

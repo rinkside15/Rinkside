@@ -131,6 +131,8 @@ fn main() {
     // then closes (UI review without screen capture).
     let shot_timer = slint::Timer::default();
     if let Ok(shot) = std::env::var("RINKSIDE_SETUP_SHOT") {
+        // A neutral path in screenshots meant for sharing.
+        ui.global::<SetupState>().set_folder(r"C:\Users\Player\AppData\Local\Programs\RinkSide".into());
         let weak = ui.as_weak();
         shot_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
             if let Some(ui) = weak.upgrade() {
