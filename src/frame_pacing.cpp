@@ -25,6 +25,7 @@
 
 #include "src/frame_pacing.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -63,6 +64,9 @@ int32_t g_interval = -1;
 // frame stalled the command processor for 0.5 ms on average, up to 1.9 ms:
 // measured 150-180 ms per second of its time. NHL_EARLY_VBLANK=0 disables.
 bool g_early_vblank = false;
+
+// The interval the game asked for in its last swap (0 before the first).
+std::atomic<uint32_t> g_guest_interval{0};
 
 }  // namespace
 
@@ -104,10 +108,15 @@ void Configure(int32_t fps_cap) {
               fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
 }
 
+bool InGameplay() { return g_guest_interval.load(std::memory_order_relaxed) == 1; }
+
 }  // namespace nhl::frame_pacing
 
 // Swap queue (r3 = swap descriptor; interval in bits 8-11).
 REX_HOOK_RAW(sub_827F0D88) {
+  const uint32_t asked = (ctx.r3.u32 & kIntervalMask) >> kIntervalShift;
+  if (g_guest_interval.exchange(asked, std::memory_order_relaxed) != asked)
+    REXLOG_INFO("[frame-pacing] game present interval {}", asked);
   if (g_interval >= 0) {
     const uint32_t desc = ctx.r3.u32;
     ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);

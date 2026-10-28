@@ -53,7 +53,7 @@ Client side, all from the network pump (`sub_82E972E8` called by
   (`vcall(hub, 88)`) and messaging service (`'msgg'`) are torn down once the
   match is played, so neither can be used to find the game.
 - **Send:** `sub_82E84A70(service, 'gcht', 0, game + 364, text)` makes the
-  message, `sub_82EB8CF0(service, listener, message, 2)` submits it. Both only
+  message, `sub_82EB8CF0(service, listener, message, 0)` submits it (flags 0: no copy back to the sender, who shows the line as it is typed; the lobby's own chat sends 2). Both only
   use `service + 24` (an allocation context that outlives `'msgg'`), which is
   saved in the lobby and passed in a stand-in service during the match. The
   reply listener is a guest object whose methods do nothing: the game calls it

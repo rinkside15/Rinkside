@@ -13,6 +13,8 @@
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
 #   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2
+#   -Accounts t1,t2   account sessions (NHL_ACCOUNT_TOKEN) of Player1 / Player2, for the
+#                     F1 menu and the global chat on $env:NHL_MATCH_SERVER
 #   -Only <N>         start only copy N (e.g. a second copy next to a running first)
 #   -Pad <dir>        scripted pads (NHL_DEV_PAD): copy N reads <dir>\pN.txt
 #   -DevPad           give each copy a scripted controller (src/dev_pad.cpp):
@@ -26,6 +28,7 @@ param(
     [int]$Trace = 1,
     [string]$Tunnel = "",
     [string]$Tickets = "",
+    [string]$Accounts = "",
     [int]$Only = 0,
     [string]$Pad = "",
     [switch]$DevPad
@@ -49,6 +52,7 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_ONLINE_TUNNEL = $Tunnel
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_ONLINE_TICKET = if ($Tickets) { ($Tickets -split ",")[$i - 1] } else { "" }
+    $env:NHL_ACCOUNT_TOKEN = if ($Accounts) { ($Accounts -split ",")[$i - 1] } else { "" }
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1 -and -not $Pad) { "1" } else { "0" }
     if ($Pad) {
         $env:NHL_DEV_PAD = Join-Path $Pad "p$i.txt"

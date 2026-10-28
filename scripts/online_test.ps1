@@ -58,6 +58,11 @@ foreach ($name in "Player1", "Player2") {
             -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null
     } catch { if (-not $Keep) { throw } }  # kept database: the account exists
 }
+# Their sessions, as the launcher passes them (F1 menu, global chat).
+$tokens = foreach ($name in "Player1", "Player2") {
+    (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" `
+        -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
+}
 # Roles and starting ratings go straight into the test database (a placed player
 # has PLACEMENT_GAMES ranked games).
 $seed = @"
@@ -95,7 +100,7 @@ $started | Set-Content $pids
 
 # 3. Two games; they look gamertag tags up on the same match server.
 $env:NHL_MATCH_SERVER = $api
-& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count 2 -DevPad
+& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count 2 -DevPad -Accounts ($tokens -join ",")
 $started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
 $started | Set-Content $pids
 foreach ($name in "Player1", "Player2") {

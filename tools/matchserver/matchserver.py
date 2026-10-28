@@ -1265,6 +1265,39 @@ class Relay(threading.Thread):
 # HTTP API
 # --------------------------------------------------------------------------
 
+class GlobalChat:
+    """The menus' chat room: every signed-in player, outside an online game (the game's own chat
+    is the Blaze server's). Only the last HISTORY lines are kept, in memory: nothing is written
+    to disk and the text is never logged. The game filters words before it sends and as it shows."""
+    HISTORY = 100
+    MAX_TEXT = 96
+
+    def __init__(self):
+        self._lines: collections.deque = collections.deque(maxlen=self.HISTORY)
+        self._next = 1
+        self._lock = threading.Lock()
+        self._limit = RateLimit(5, 5.0)  # a line a second on average, short bursts allowed
+
+    def post(self, name: str, text) -> int:
+        text = "".join(c for c in str(text or "") if c >= " ").strip()[:self.MAX_TEXT]
+        if not text:
+            raise ApiError(400, "empty message")
+        if self._limit.wait(name):
+            raise ApiError(429, "slow down")
+        self._limit.add(name)
+        with self._lock:
+            line = {"id": self._next, "from": name, "text": text, "at": int(time.time())}
+            self._next += 1
+            self._lines.append(line)
+            return line["id"]
+
+    def after(self, last: int, limit: int = 50) -> dict:
+        """Lines newer than id `last` (the newest `limit` of them) and the newest id."""
+        with self._lock:
+            lines = [l for l in self._lines if l["id"] > last][-limit:]
+            return {"messages": lines, "last": self._next - 1}
+
+
 class ApiError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -1280,7 +1313,10 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
 
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
-                 friends: Friends | None = None, tunnel: Tunnel | None = None):
+                 friends: Friends | None = None, tunnel: Tunnel | None = None,
+                 chat: GlobalChat | None = None):
+    chat = chat or GlobalChat()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -1516,6 +1552,17 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     uid, _ = self._user()
                     friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))
                     self._send(200, {"status": "removed"})
+                elif path == "/api/chat" and method == "GET":
+                    self._user()
+                    try:
+                        last = int(self._query().get("after", "0"))
+                    except ValueError:
+                        raise ApiError(400, "after must be a number")
+                    self._send(200, chat.after(last))
+                elif path == "/api/chat" and method == "POST":
+                    b = self._body()
+                    _, name = self._user()
+                    self._send(200, {"id": chat.post(name, b.get("text"))})
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/server/results":

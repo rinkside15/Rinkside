@@ -78,10 +78,21 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
 }
 
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
-  if (!nhl::chat::Available()) return;
+  const nhl::chat::Room room = nhl::chat::CurrentRoom();
+  if (room == nhl::chat::Room::kNone) {
+    if (open_) {  // the room went away (an offline match started): close the box
+      open_ = false;
+      closed_frame_ = ImGui::GetFrameCount();
+      nhl::g_chat_typing.store(false, std::memory_order_relaxed);
+    }
+    return;
+  }
   const int frame = ImGui::GetFrameCount();
-  if (!open_ && frame != closed_frame_ && !io.WantTextInput &&
-      (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) {
+  // Enter opens the box; in the menus' global room T does too.
+  const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
+                        (room == nhl::chat::Room::kGlobal && ImGui::IsKeyPressed(ImGuiKey_T, false));
+  if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
     open_ = true;
     focus_pending_ = true;
     buffer_[0] = 0;
@@ -150,8 +161,9 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.45f));
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, top + 2.0f * scale),
                         Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
-    draw->AddText(font, size * 0.8f, ImVec2(x + pad_x, top + 6.0f * scale), Rgba(255, 255, 255, 0.95f), "CHAT");
-    const char* hint = nhl::chat::Connected() ? "ENTER  SEND     ESC  CLOSE" : "NOT CONNECTED";
+    const char* title = nhl::chat::CurrentRoom() == nhl::chat::Room::kGlobal ? "GLOBAL CHAT" : "GAME CHAT";
+    draw->AddText(font, size * 0.8f, ImVec2(x + pad_x, top + 6.0f * scale), Rgba(255, 255, 255, 0.95f), title);
+    const char* hint = nhl::chat::CanSend() ? "ENTER  SEND     ESC  CLOSE" : "NOT CONNECTED";
     const ImVec2 hint_size = font->CalcTextSizeA(size * 0.62f, FLT_MAX, 0, hint);
     draw->AddText(font, size * 0.62f, ImVec2(x + width - pad_x - hint_size.x, top + 8.0f * scale),
                   Rgba(150, 170, 195, 0.9f), hint);
@@ -215,7 +227,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
     ImGui::SetKeyboardFocusHere();
     focus_pending_ = false;
   }
-  const bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::Connected() ? "Type a message" : "Chat connects in an online game",
+  const bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::CanSend() ? "Type a message" : "Chat connects in an online game",
                                              buffer_, nhl::chat::kMaxLength + 1,
                                              ImGuiInputTextFlags_EnterReturnsTrue);
   if (ImGui::IsItemEdited()) last_typed_ = ImGui::GetTime();
@@ -229,7 +241,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   ImGui::PopStyleVar(5);
 
   if (sent || cancel) {
-    if (sent && nhl::chat::Connected()) nhl::chat::Post(buffer_);
+    if (sent && nhl::chat::CanSend()) nhl::chat::Post(buffer_);
     buffer_[0] = 0;
     open_ = false;
     closed_frame_ = ImGui::GetFrameCount();

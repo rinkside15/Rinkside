@@ -219,6 +219,8 @@ class Client {
 
   bool Available() const { return server_.has_value(); }
   const std::string& Username() const { return username_; }
+  const Server& Endpoint() const { return *server_; }
+  const std::string& Token() const { return token_; }
 
   void Post(std::function<void()> work) {
     if (!Available()) return;
@@ -370,6 +372,34 @@ bool Busy() {
   Client& c = TheClient();
   std::lock_guard lock(c.mutex_);
   return c.busy_;
+}
+
+std::optional<ChatPage> FetchGlobalChat(uint64_t after) {
+  Client& c = TheClient();
+  if (!c.Available()) return {};
+  // Not c.Call: a chat poll must not replace the menu's last error.
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/chat?after=" + std::to_wstring(after));
+  if (r.status != 200 || !r.body.is_object()) return {};
+  ChatPage page;
+  if (auto last = r.body.find("last"); last != r.body.end() && last->is_number_unsigned())
+    page.last = last->get<uint64_t>();
+  if (auto lines = r.body.find("messages"); lines != r.body.end() && lines->is_array()) {
+    for (const Json& e : *lines) {
+      if (!e.is_object()) continue;
+      ChatLine line;
+      if (auto id = e.find("id"); id != e.end() && id->is_number_unsigned()) line.id = id->get<uint64_t>();
+      line.from = StringOr(e, "from");
+      line.text = StringOr(e, "text");
+      if (line.id) page.lines.push_back(std::move(line));
+    }
+  }
+  return page;
+}
+
+bool SendGlobalChat(const std::string& text) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump()).status == 200;
 }
 
 }  // namespace nhl::account
