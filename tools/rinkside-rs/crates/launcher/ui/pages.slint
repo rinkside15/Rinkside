@@ -1,0 +1,756 @@
+// The launcher's pages. Each reads LauncherState and calls its callbacks.
+
+import { LineEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView, TextEdit, Spinner, AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { LauncherState } from "state.slint";
+import { Card, SectionTitle, PrimaryButton, GhostButton, FieldRow, Muted, Body, Stat } from "widgets.slint";
+
+// A page: a heading, then its content, scrolling when the window is short.
+component Page inherits ScrollView {
+    in property <string> title;
+    in property <string> subtitle;
+    VerticalLayout {
+        padding: 28px;
+        padding-top: 24px;
+        spacing: 16px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 4px;
+            Text { text: root.title; color: Theme.text; font-size: 24px; font-weight: 700; }
+            if root.subtitle != "": Muted { text: root.subtitle; font-size: 14px; }
+        }
+        @children
+    }
+}
+
+// ------------------------------------------------------------------ Install --
+
+export component InstallPage inherits Page {
+    title: "Install";
+    subtitle: "Turn your own NHL Legacy disc image into the PC port. About 10 GB.";
+
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "YOUR GAME DISC"; }
+            Muted { text: "Pick a raw .iso dump of your NHL Legacy disc. The installer checks it is the supported version, copies the game and sets up the PC port."; }
+            Text { text: "Game ISO"; color: Theme.text; font-size: 13px; font-weight: 600; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> LauncherState.iso-path;
+                    placeholder-text: "Path to your .iso";
+                    enabled: !LauncherState.installing;
+                    edited(text) => { LauncherState.iso-edited(text); }
+                }
+                GhostButton {
+                    text: "Choose ISO...";
+                    enabled: !LauncherState.installing;
+                    clicked => { LauncherState.choose-iso(); }
+                }
+            }
+            Text { text: "Install location"; color: Theme.text; font-size: 13px; font-weight: 600; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> LauncherState.install-to;
+                    placeholder-text: "Folder to install the game into";
+                    enabled: !LauncherState.installing;
+                }
+                GhostButton {
+                    text: "Choose folder...";
+                    enabled: !LauncherState.installing;
+                    clicked => { LauncherState.choose-install-folder(); }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                PrimaryButton {
+                    text: "Install";
+                    large: true;
+                    width: 160px;
+                    enabled: !LauncherState.installing && LauncherState.iso-path != "" && LauncherState.install-to != "";
+                    clicked => { LauncherState.install(); }
+                }
+            }
+            if LauncherState.installing: VerticalLayout {
+                spacing: 8px;
+                Body { text: LauncherState.install-step; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ProgressIndicator { progress: LauncherState.install-progress; height: 8px; y: (parent.height - self.height) / 2; }
+                    Text {
+                        width: 44px;
+                        text: Math.round(LauncherState.install-progress * 100) + "%";
+                        color: Theme.text;
+                        font-size: 13px;
+                        horizontal-alignment: right;
+                    }
+                }
+                Muted { text: LauncherState.install-detail; }
+            }
+            if !LauncherState.installing && LauncherState.install-failure != "": VerticalLayout {
+                spacing: 4px;
+                Body { text: "Install failed: " + LauncherState.install-failure; color: Theme.bad; }
+                Muted { text: "Fix that and click Install again. The installer's output is below."; }
+            }
+            if LauncherState.install-log != "": TextEdit {
+                height: 160px;
+                read-only: true;
+                font-size: 12px;
+                text: LauncherState.install-log;
+            }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "CURRENT INSTALL"; }
+            Body { text: LauncherState.installed ? LauncherState.current-install : "Not installed"; color: LauncherState.installed ? Theme.text : Theme.text-muted; }
+            Muted { text: "Moved or reinstalled the game yourself? Put that folder (the one with nhllegacy.exe) in the install location box above, then:"; }
+            HorizontalLayout {
+                alignment: start;
+                GhostButton { text: "Use that folder"; clicked => { LauncherState.use-folder(); } }
+            }
+        }
+    }
+
+    if LauncherState.installed: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "ROSTERS"; }
+            Body { text: "In use: " + LauncherState.rosters-in-use; }
+            Muted { text: "The community server's rosters (current players, ratings and team names), built from your own game files. They stay up to date on their own: the launcher checks each time you play. Online, you're matched with players who have the same rosters."; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                PrimaryButton {
+                    text: "Get the latest rosters";
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    clicked => { LauncherState.get-rosters(); }
+                }
+                GhostButton {
+                    text: "Use the game's own rosters";
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    clicked => { LauncherState.own-rosters(); }
+                }
+            }
+            if LauncherState.rosters-busy: Muted { text: "Downloading rosters..."; }
+        }
+    }
+}
+
+// --------------------------------------------------------------------- Play --
+
+export component PlayPage inherits Page {
+    title: "Play";
+    subtitle: LauncherState.installed ? "" : "Install your game first, then come back here to play online.";
+
+    if !LauncherState.installed: HorizontalLayout {
+        alignment: start;
+        PrimaryButton { text: "Go to Install"; large: true; clicked => { LauncherState.navigate("Install"); } }
+    }
+
+    if LauncherState.installed: Card {
+        highlighted: true;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 10px;
+            Text { text: "GAME INSTALLED"; color: Theme.online; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; }
+            Text { text: "Find your next opponent"; color: Theme.text; font-size: 26px; font-weight: 700; }
+            Muted { text: "Start the game here, then choose Online Versus in NHL Legacy to find or invite a player."; font-size: 14px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                padding-top: 8px;
+                if !LauncherState.signed-in: PrimaryButton {
+                    text: "Sign in to play online";
+                    large: true;
+                    clicked => { LauncherState.navigate("Account"); }
+                }
+                if LauncherState.signed-in: PrimaryButton {
+                    text: LauncherState.game-running ? "Game running" : "Play online";
+                    large: true;
+                    width: 200px;
+                    enabled: !LauncherState.game-running && !LauncherState.launch-busy;
+                    clicked => { LauncherState.play-online(); }
+                }
+                if LauncherState.launch-busy: Spinner { width: 24px; height: 24px; y: (parent.height - self.height) / 2; indeterminate: true; }
+                if LauncherState.launch-busy: Muted { text: "Checking for roster updates..."; vertical-alignment: center; }
+            }
+            if LauncherState.signed-in: Muted {
+                text: LauncherState.game-running ? "The game is running." : "Server: " + LauncherState.server-host;
+            }
+        }
+    }
+
+    if LauncherState.installed: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "IN THE GAME"; }
+            Body { text: "Choose Online Versus, then Ranked Quick Match, or create or browse a game. Both players need the same game build and matching rosters."; }
+            Muted { text: "Frame rate and resolution are in Settings."; }
+        }
+    }
+
+    if LauncherState.installed && LauncherState.signed-in: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "TROUBLE CONNECTING?"; }
+            Muted { text: "If a connection fails, report it here after closing the game. This sends your last game's log to the server admins."; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                GhostButton {
+                    text: LauncherState.report-busy ? "Sending..." : "Report a problem";
+                    enabled: !LauncherState.report-busy;
+                    clicked => { LauncherState.report-problem(); }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Account --
+
+// Shown in place of a page that needs an account.
+component NeedsAccount inherits Card {
+    in property <string> what;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        SectionTitle { text: "YOUR RINKSIDE ACCOUNT"; }
+        Body { text: "Sign in to see your " + root.what + "."; }
+        HorizontalLayout {
+            alignment: start;
+            PrimaryButton { text: "Sign in or create an account"; clicked => { LauncherState.navigate("Account"); } }
+        }
+    }
+}
+
+export component AccountPage inherits Page {
+    title: "Account";
+    subtitle: "Sign in to play online and keep your stats.";
+    property <string> user;
+    property <string> pass;
+
+    Card {
+        max-width: 460px;
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            Text { text: "Username"; color: Theme.text; font-size: 13px; font-weight: 600; }
+            LineEdit { text <=> root.user; placeholder-text: "Your RinkSide username"; }
+            Text { text: "Password"; color: Theme.text; font-size: 13px; font-weight: 600; }
+            LineEdit {
+                text <=> root.pass;
+                input-type: password;
+                placeholder-text: "Password";
+                accepted => {
+                    if (root.user != "" && root.pass != "") { LauncherState.log-in(root.user, root.pass); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                padding-top: 6px;
+                alignment: start;
+                PrimaryButton {
+                    text: "Log in";
+                    width: 140px;
+                    enabled: !LauncherState.auth-busy && root.user != "" && root.pass != "";
+                    clicked => { LauncherState.log-in(root.user, root.pass); }
+                }
+                GhostButton {
+                    text: "Create account";
+                    enabled: !LauncherState.auth-busy && root.user != "" && root.pass != "";
+                    clicked => { LauncherState.create-account(root.user, root.pass); }
+                }
+            }
+            if LauncherState.auth-busy: Muted { text: "Contacting " + LauncherState.server + " ..."; }
+            Muted { text: "Your account also holds your Elo rating and friends list."; }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Profile --
+
+export component ProfilePage inherits Page {
+    title: "Profile";
+    in property <[image]> rank-images: [
+        @image-url("../../../../../resources/branding/ranks/rookie.png"),
+        @image-url("../../../../../resources/branding/ranks/prospect.png"),
+        @image-url("../../../../../resources/branding/ranks/starter.png"),
+        @image-url("../../../../../resources/branding/ranks/all-star.png"),
+        @image-url("../../../../../resources/branding/ranks/hall-of-fame.png"),
+    ];
+    property <[string]> rank-names: ["Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame"];
+    property <[string]> rank-ranges: ["Below 900", "900 - 1099", "1100 - 1299", "1300 - 1499", "1500+"];
+
+    if !LauncherState.signed-in: NeedsAccount { what: "profile, Elo rating and friends"; }
+
+    if LauncherState.signed-in && !LauncherState.profile.loaded: HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        if LauncherState.profile-busy: Spinner { width: 22px; height: 22px; indeterminate: true; }
+        Muted { text: LauncherState.profile-busy ? "Loading your profile..." : "Your profile isn't available right now."; vertical-alignment: center; }
+    }
+
+    if LauncherState.signed-in && LauncherState.profile.loaded: Card {
+        VerticalLayout {
+            padding: 20px;
+            HorizontalLayout {
+                spacing: 20px;
+                if LauncherState.profile.placed: Image {
+                    source: root.rank-images[LauncherState.profile.rank-index];
+                    width: 120px;
+                    height: 120px;
+                    image-fit: contain;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text { text: "PLAYER"; color: Theme.text-muted; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; }
+                    Text { text: LauncherState.profile.username; color: Theme.text; font-size: 28px; font-weight: 700; overflow: elide; }
+                    if LauncherState.profile.joined != "": Muted { text: "Member since " + LauncherState.profile.joined; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    width: 170px;
+                    Text { text: "ELO RATING"; color: Theme.text-muted; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; }
+                    Text { text: LauncherState.profile.elo; color: Theme.text; font-size: 38px; font-weight: 700; }
+                    Text {
+                        text: LauncherState.profile.placed ? LauncherState.profile.rank : "Placement " + LauncherState.profile.placement;
+                        color: LauncherState.profile.placed ? Theme.rank-colors[LauncherState.profile.rank-index] : Theme.text-muted;
+                        font-size: 14px;
+                        font-weight: 600;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    width: 130px;
+                    Text { text: "RECORD"; color: Theme.text-muted; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; }
+                    Text {
+                        text: LauncherState.profile.wins + "-" + LauncherState.profile.losses + "-" + LauncherState.profile.draws;
+                        color: Theme.text;
+                        font-size: 22px;
+                        font-weight: 600;
+                    }
+                    Muted { text: "W-L-D"; font-size: 12px; }
+                }
+            }
+        }
+    }
+
+    if LauncherState.signed-in && LauncherState.profile.loaded: SectionTitle { text: "RANK PROGRESSION"; }
+    if LauncherState.signed-in && LauncherState.profile.loaded: HorizontalLayout {
+        spacing: 8px;
+        for name[i] in root.rank-names: rank-card := Card {
+            height: 176px;
+            highlighted: LauncherState.profile.placed && i == LauncherState.profile.rank-index;
+            highlight-color: Theme.rank-colors[i];
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                alignment: center;
+                Image { source: root.rank-images[i]; height: 92px; image-fit: contain; }
+                Text {
+                    text: name;
+                    color: rank-card.highlighted ? Theme.rank-colors[i] : Theme.text;
+                    font-size: 14px;
+                    font-weight: rank-card.highlighted ? 700 : 500;
+                    horizontal-alignment: center;
+                }
+                Text { text: root.rank-ranges[i]; color: Theme.text-muted; font-size: 12px; horizontal-alignment: center; }
+            }
+        }
+    }
+
+    if LauncherState.signed-in && LauncherState.profile.loaded: SectionTitle { text: "CAREER"; }
+    if LauncherState.signed-in && LauncherState.profile.loaded: HorizontalLayout {
+        spacing: 8px;
+        Stat { value: LauncherState.profile.games; caption: "Games"; }
+        Stat { value: LauncherState.profile.wins; caption: "Wins"; }
+        Stat { value: LauncherState.profile.losses; caption: "Losses"; }
+        Stat { value: LauncherState.profile.goals-for; caption: "Goals for"; }
+        Stat { value: LauncherState.profile.goals-against; caption: "Goals against"; }
+    }
+
+    if LauncherState.signed-in && LauncherState.profile.loaded: SectionTitle { text: "RECENT GAMES"; }
+    if LauncherState.signed-in && LauncherState.profile.loaded && LauncherState.recent.length == 0: Muted { text: "No recent matches yet."; }
+    if LauncherState.signed-in && LauncherState.profile.loaded && LauncherState.recent.length > 0: Card {
+        VerticalLayout {
+            padding: 6px;
+            HorizontalLayout {
+                padding: 10px;
+                padding-bottom: 6px;
+                Text { text: "MATCH"; color: Theme.text-faint; font-size: 11px; font-weight: 700; horizontal-stretch: 1; }
+                Text { text: "SCORE"; color: Theme.text-faint; font-size: 11px; font-weight: 700; width: 90px; }
+                Text { text: "RESULT"; color: Theme.text-faint; font-size: 11px; font-weight: 700; width: 90px; }
+                Text { text: "ELO"; color: Theme.text-faint; font-size: 11px; font-weight: 700; width: 110px; }
+            }
+            for game[i] in LauncherState.recent: Rectangle {
+                height: 40px;
+                border-radius: 8px;
+                background: Math.mod(i, 2) == 0 ? Theme.surface-raised : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Text { text: "vs " + game.opponent; color: Theme.text; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                        Text { text: game.opponent-elo + " ELO"; color: Theme.text-muted; font-size: 12px; vertical-alignment: center; }
+                    }
+                    Text { text: game.score; color: Theme.text; font-size: 14px; width: 90px; vertical-alignment: center; }
+                    Text {
+                        width: 90px;
+                        text: game.result == 1 ? "WIN" : game.result == 2 ? "LOSS" : game.result == 3 ? "DRAW" : "-";
+                        color: game.result == 1 ? Theme.good : game.result == 2 ? Theme.bad : game.result == 3 ? Theme.draw : Theme.text-muted;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 110px;
+                        text: game.elo-text;
+                        color: game.elo-tone == 1 ? Theme.good : game.elo-tone == 2 ? Theme.bad : Theme.text-muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    if LauncherState.signed-in: HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        GhostButton { text: "Refresh"; enabled: !LauncherState.profile-busy; clicked => { LauncherState.refresh-profile(); } }
+        GhostButton { text: "Open leaderboard website"; clicked => { LauncherState.open-leaderboard(); } }
+    }
+}
+
+// ------------------------------------------------------------------ Friends --
+
+// One person in a friends list, with up to two actions.
+component PersonRow inherits Rectangle {
+    in property <string> name;
+    in property <string> status;
+    in property <color> status-color: Theme.text-muted;
+    in property <string> action;
+    in property <string> second-action;
+    in property <bool> enabled: true;
+    callback act();
+    callback second-act();
+    height: 48px;
+    border-radius: 8px;
+    background: Theme.surface-raised;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 10px;
+        Text { text: root.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; width: 200px; overflow: elide; }
+        Text { text: root.status; color: root.status-color; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        if root.action != "": GhostButton {
+            small: true;
+            y: (parent.height - self.height) / 2;
+            text: root.action;
+            enabled: root.enabled;
+            clicked => { root.act(); }
+        }
+        if root.second-action != "": GhostButton {
+            small: true;
+            y: (parent.height - self.height) / 2;
+            text: root.second-action;
+            tone: Theme.bad;
+            enabled: root.enabled;
+            clicked => { root.second-act(); }
+        }
+    }
+}
+
+export component FriendsPage inherits Page {
+    title: "Friends";
+    property <string> new-friend;
+
+    if !LauncherState.signed-in: NeedsAccount { what: "friends"; }
+
+    if LauncherState.signed-in && !LauncherState.friends-loaded: Muted {
+        text: LauncherState.friends-busy ? "Loading your friends..." : "Couldn't load friends. Check your connection and refresh.";
+    }
+
+    if LauncherState.signed-in && LauncherState.friends-loaded: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                SectionTitle { text: "FRIENDS"; horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                Body { text: LauncherState.friends.length + " friends"; }
+                Body { text: LauncherState.friends-online + " in the game"; color: Theme.online; }
+            }
+            if LauncherState.friends.length == 0: Muted { text: "No friends yet. Add one below with their username."; }
+            for f in LauncherState.friends: PersonRow {
+                name: f.name;
+                status: f.online ? "In the game" : "Offline";
+                status-color: f.online ? Theme.online : Theme.text-muted;
+                second-action: "Remove";
+                enabled: !LauncherState.friend-action-busy;
+                second-act => { LauncherState.remove-friend(f.name); }
+            }
+        }
+    }
+
+    if LauncherState.signed-in && LauncherState.friends-loaded: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            SectionTitle { text: "REQUESTS"; }
+            if LauncherState.incoming.length == 0 && LauncherState.outgoing.length == 0: Muted { text: "No pending requests."; }
+            for who in LauncherState.incoming: PersonRow {
+                name: who;
+                status: "Wants to be your friend";
+                status-color: Theme.notice;
+                action: "Accept";
+                second-action: "Decline";
+                enabled: !LauncherState.friend-action-busy;
+                act => { LauncherState.accept-friend(who); }
+                second-act => { LauncherState.remove-friend(who); }
+            }
+            for who in LauncherState.outgoing: PersonRow {
+                name: who;
+                status: "Waiting for them to accept";
+                second-action: "Cancel";
+                enabled: !LauncherState.friend-action-busy;
+                second-act => { LauncherState.remove-friend(who); }
+            }
+        }
+    }
+
+    if LauncherState.signed-in: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "ADD A FRIEND"; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> root.new-friend;
+                    placeholder-text: "Their RinkSide username";
+                    enabled: !LauncherState.friend-action-busy;
+                    accepted => {
+                        if (root.new-friend != "") { LauncherState.add-friend(root.new-friend); root.new-friend = ""; }
+                    }
+                }
+                PrimaryButton {
+                    text: "Send request";
+                    enabled: !LauncherState.friend-action-busy && root.new-friend != "";
+                    clicked => { LauncherState.add-friend(root.new-friend); root.new-friend = ""; }
+                }
+            }
+        }
+    }
+
+    if LauncherState.signed-in: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            SectionTitle { text: "PLAYING A FRIEND"; }
+            Body { text: "Both of you: Play online, then Online Versus. The host picks Play a Friend and, on the team screen, presses the right stick to invite. The friend gets a box in their game: press A to join."; }
+            HorizontalLayout {
+                alignment: start;
+                GhostButton { text: "Refresh"; enabled: !LauncherState.friends-busy; clicked => { LauncherState.refresh-friends(); } }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------- Settings --
+
+export component SettingsPage inherits Page {
+    title: "Settings";
+    property <string> current-password;
+    property <string> new-password;
+    property <string> again-password;
+
+    if LauncherState.installed: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "GRAPHICS"; }
+            FieldRow {
+                label: "Frame rate";
+                ComboBox {
+                    model: ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"];
+                    current-index <=> LauncherState.fps-index;
+                    selected => { LauncherState.set-graphic("fps", self.current-index); }
+                }
+            }
+            Muted { text: "Uncapped turns V-Sync off; numeric caps keep it. The game speed doesn't change with the frame rate."; }
+            FieldRow {
+                label: "Display";
+                ComboBox {
+                    model: ["Windowed", "Fullscreen (borderless)"];
+                    current-index <=> LauncherState.display-index;
+                    selected => { LauncherState.set-graphic("display", self.current-index); }
+                }
+            }
+            FieldRow {
+                label: "Window size";
+                ComboBox {
+                    model: LauncherState.window-sizes;
+                    enabled: LauncherState.display-index == 0;
+                    current-index <=> LauncherState.window-size-index;
+                    selected => { LauncherState.set-graphic("size", self.current-index); }
+                }
+            }
+            FieldRow {
+                label: "Render resolution";
+                ComboBox {
+                    model: ["720p (console, fastest)", "1440p (sharper, needs a stronger GPU)"];
+                    current-index <=> LauncherState.render-index;
+                    selected => { LauncherState.set-graphic("render", self.current-index); }
+                }
+            }
+            FieldRow {
+                label: "Upscaling";
+                ComboBox {
+                    model: LauncherState.upscale-names;
+                    current-index <=> LauncherState.upscale-index;
+                    selected => { LauncherState.set-graphic("upscale", self.current-index); }
+                }
+            }
+            FieldRow {
+                label: "Texture filtering";
+                ComboBox {
+                    model: ["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"];
+                    current-index <=> LauncherState.aniso-index;
+                    selected => { LauncherState.set-graphic("aniso", self.current-index); }
+                }
+            }
+            FieldRow {
+                label: "Anti-aliasing";
+                ComboBox {
+                    model: ["Off", "FXAA (smoother edges, softer HUD text)"];
+                    current-index <=> LauncherState.aa-index;
+                    selected => { LauncherState.set-graphic("aa", self.current-index); }
+                }
+            }
+            Muted { text: "Applied the next time the game starts. The in-game F1 menu changes the same settings."; }
+        }
+    }
+
+    if LauncherState.show-runner: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "RUNNING THE GAME ON LINUX"; }
+            Muted { text: "The game is a Windows program. RinkSide runs it through Steam's Proton (the newest one installed) or wine."; }
+            FieldRow {
+                label: "Run with";
+                ComboBox {
+                    model: LauncherState.runner-names;
+                    current-index <=> LauncherState.runner-index;
+                    selected => { LauncherState.set-runner(self.current-index); }
+                }
+                GhostButton { text: "Browse..."; clicked => { LauncherState.browse-runner(); } }
+            }
+            if LauncherState.runner-note != "": Muted { text: LauncherState.runner-note; }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "VERSION"; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Body { text: "RinkSide " + LauncherState.version; vertical-alignment: center; }
+                if LauncherState.packaged: GhostButton {
+                    text: LauncherState.update-busy ? "Checking..." : "Check for updates";
+                    enabled: !LauncherState.update-busy && !LauncherState.game-running;
+                    clicked => { LauncherState.check-updates(); }
+                }
+            }
+            if LauncherState.update-note != "": Muted { text: LauncherState.update-note; }
+            if LauncherState.packaged: CheckBox {
+                text: "Update automatically when RinkSide starts";
+                checked <=> LauncherState.auto-update;
+                toggled => { LauncherState.set-auto-update(self.checked); }
+            }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "ACCOUNT"; }
+            if !LauncherState.signed-in: HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Body { text: "Not signed in."; vertical-alignment: center; }
+                PrimaryButton { text: "Sign in"; clicked => { LauncherState.navigate("Account"); } }
+            }
+            if LauncherState.signed-in: HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Body { text: "Signed in as " + LauncherState.username; vertical-alignment: center; }
+                GhostButton { text: "Sign out"; clicked => { LauncherState.sign-out(); } }
+            }
+            if LauncherState.signed-in: VerticalLayout {
+                spacing: 8px;
+                padding-top: 6px;
+                Text { text: "Change password"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                LineEdit { max-width: 320px; text <=> root.current-password; input-type: password; placeholder-text: "Current password"; }
+                LineEdit { max-width: 320px; text <=> root.new-password; input-type: password; placeholder-text: "New password (8+ characters)"; }
+                LineEdit { max-width: 320px; text <=> root.again-password; input-type: password; placeholder-text: "New password again"; }
+                HorizontalLayout {
+                    alignment: start;
+                    GhostButton {
+                        text: "Change password";
+                        enabled: !LauncherState.password-busy && root.current-password != "" && root.new-password != "";
+                        clicked => {
+                            LauncherState.change-password(root.current-password, root.new-password, root.again-password);
+                        }
+                    }
+                }
+                Muted { text: "A new password signs out every other PC."; }
+            }
+        }
+    }
+
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            SectionTitle { text: "ABOUT"; }
+            Muted { text: "RinkSide is built with the Slint UI toolkit."; }
+            HorizontalLayout { alignment: start; AboutSlint { max-height: 140px; } }
+        }
+    }
+
+    // The password fields clear once a change goes through.
+    property <int> password-changes: LauncherState.password-changes;
+    changed password-changes => {
+        root.current-password = "";
+        root.new-password = "";
+        root.again-password = "";
+    }
+}

@@ -1,0 +1,129 @@
+// The RinkSide launcher window.
+
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { LauncherState, Friend, RecentGame, Profile } from "state.slint";
+import { NavItem } from "widgets.slint";
+import { InstallPage, PlayPage, AccountPage, ProfilePage, FriendsPage, SettingsPage } from "pages.slint";
+
+export { LauncherState, Friend, RecentGame, Profile }
+
+export component AppWindow inherits Window {
+    title: "RinkSide";
+    icon: @image-url("../../../../../res/rinkside.png");
+    preferred-width: 1080px;
+    preferred-height: 720px;
+    min-width: 920px;
+    min-height: 620px;
+    background: Theme.bg;
+    default-font-size: 14px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    VerticalLayout {
+        // --- Header ---
+        Rectangle {
+            height: 64px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 18px;
+                spacing: 16px;
+                Image {
+                    source: @image-url("../../../../../resources/branding/rinkside-wordmark.png");
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: contain;
+                }
+                // The status line: an update or download in progress, else the latest message.
+                Text {
+                    horizontal-stretch: 1;
+                    text: LauncherState.activity != "" ? LauncherState.activity : LauncherState.toast;
+                    color: LauncherState.activity != "" ? Theme.accent-text : Theme.notice;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if LauncherState.signed-in: Rectangle {
+                    width: chip.preferred-width + 28px;
+                    height: 36px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 18px;
+                    background: Theme.surface-raised;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    chip := HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: Theme.online;
+                        }
+                        Text {
+                            text: LauncherState.username;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // --- Navigation ---
+            Rectangle {
+                width: 196px;
+                background: Theme.surface;
+                VerticalLayout {
+                    padding: 12px;
+                    padding-top: 18px;
+                    spacing: 4px;
+                    NavItem { text: "Play"; selected: LauncherState.page == "Play"; clicked => { LauncherState.navigate("Play"); } }
+                    NavItem { text: "Install"; selected: LauncherState.page == "Install"; clicked => { LauncherState.navigate("Install"); } }
+                    NavItem { text: "Profile"; selected: LauncherState.page == "Profile"; clicked => { LauncherState.navigate("Profile"); } }
+                    NavItem {
+                        text: "Friends";
+                        badge: LauncherState.incoming-requests;
+                        selected: LauncherState.page == "Friends";
+                        clicked => { LauncherState.navigate("Friends"); }
+                    }
+                    Rectangle { height: 12px; }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Rectangle { height: 12px; }
+                    NavItem { text: "Settings"; selected: LauncherState.page == "Settings"; clicked => { LauncherState.navigate("Settings"); } }
+                    if !LauncherState.signed-in: NavItem {
+                        text: "Account";
+                        selected: LauncherState.page == "Account";
+                        clicked => { LauncherState.navigate("Account"); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: "RinkSide " + LauncherState.version;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                    }
+                }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+            }
+
+            // --- The page ---
+            Rectangle {
+                horizontal-stretch: 1;
+                if LauncherState.page == "Install": InstallPage { }
+                if LauncherState.page == "Play": PlayPage { }
+                if LauncherState.page == "Account": AccountPage { }
+                if LauncherState.page == "Profile": ProfilePage { }
+                if LauncherState.page == "Friends": FriendsPage { }
+                if LauncherState.page == "Settings": SettingsPage { }
+            }
+        }
+    }
+}

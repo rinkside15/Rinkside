@@ -1,0 +1,33 @@
+// RinkSide's palette (renderer/core/rinkside_style.h, the C++ launcher and the
+// in-game F1 menu): deep navy surfaces, teal accent.
+
+export global Theme {
+    out property <color> bg: #090e16;
+    out property <color> surface: #111824;
+    out property <color> surface-raised: #152030;
+    out property <color> surface-selected: #16293a;
+    out property <color> field: #172433;
+    out property <color> border: #213042;
+    out property <color> border-strong: #2c4058;
+
+    out property <color> accent: #1a7894;
+    out property <color> accent-hover: #2199b3;
+    out property <color> accent-pressed: #146179;
+    out property <color> accent-text: #4fd1db;
+
+    out property <color> text: #e6edf3;
+    out property <color> text-muted: #8a9bb0;
+    out property <color> text-faint: #5d6e82;
+
+    out property <color> good: #40db99;
+    out property <color> bad: #f26b6b;
+    out property <color> draw: #d1c473;
+    out property <color> notice: #d9cc73;
+    out property <color> online: #59d6b8;
+
+    out property <length> radius-card: 12px;
+    out property <length> radius-control: 8px;
+
+    // The match server's rank colors (EloRankColor), by rank index.
+    out property <[color]> rank-colors: [#a6b8cc, #66d6ad, #66b8ff, #c294f5, #f0bf59];
+}
