@@ -47,10 +47,12 @@ int64_t SteadyNowNs() {
 
 uint32_t PresentAhead() {
   static const uint32_t ahead = [] {
+    // There is no "off": without back-pressure the game renders thousands of
+    // frames a second in menus and the screen gets ~8 of them.
     const char* v = std::getenv("NHL_PRESENT_AHEAD");
-    const uint32_t n = (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 1u;
-    REXLOG_INFO("[nhl-present] back-pressure: {}",
-                n ? fmt::format("at most {} unshown frames", n) : "off");
+    const uint32_t n =
+        std::max(1u, (v && *v) ? uint32_t(std::strtoul(v, nullptr, 10)) : 1u);
+    REXLOG_INFO("[nhl-present] back-pressure: at most {} unshown frames", n);
     return n;
   }();
   return ahead;
@@ -70,12 +72,13 @@ void NotePresentedSwap(uint64_t swap) {
 
 void WaitForPresenter(uint64_t swap) {
   const uint32_t ahead = PresentAhead();
-  if (!ahead) return;
-  // Not presenting (yet, or minimized / hidden): don't hold the game back.
+  // Not presenting (not yet, minimized, hidden, or presents stalled): wait for
+  // a present for at most one 60 Hz frame instead of letting the game run
+  // free. Running free floods the GPU, which stalls presents further.
   const int64_t last = g_last_present_ns.load(std::memory_order_relaxed);
-  if (!last || SteadyNowNs() - last > 250'000'000) return;
+  const bool presenting = last && SteadyNowNs() - last <= 250'000'000;
   std::unique_lock<std::mutex> lock(g_present_mutex);
-  g_present_cv.wait_for(lock, std::chrono::milliseconds(50), [&] {
+  g_present_cv.wait_for(lock, std::chrono::milliseconds(presenting ? 50 : 16), [&] {
     // Shown frames jump to the newest swap, so "ahead" counts swaps that were
     // never shown: 1 waits until this swap is on screen. Every extra frame the
     // game renders between two presents is thrown away, and on a weak GPU it

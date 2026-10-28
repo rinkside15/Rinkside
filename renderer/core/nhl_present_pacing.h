@@ -9,14 +9,14 @@
 // ~10 fps within seconds while the game kept swapping at ~200/s.
 //
 // The command processor calls WaitForPresenter() after each guest swap; it
-// blocks until at most NHL_PRESENT_AHEAD swaps (default 1, 0 = off) have not
-// been shown, with a short timeout. 1 means the game waits until its frame is
+// blocks until at most NHL_PRESENT_AHEAD swaps (default and minimum 1) have
+// not been shown, with a short timeout. 1 means the game waits until its frame is
 // on screen: the old default (2 swaps behind the newest shown frame) rendered
 // about 3 frames per present, and on an iGPU-class GPU that showed ~60 of the
 // ~176 frames rendered each second. The UI-thread paint
 // (the enhancements overlay draws once per present) reports progress through
 // NotePresentedSwap(). If nothing has been presented recently (minimized or
-// hidden window), the wait is skipped.
+// hidden window), the wait still holds the game to about 60 frames a second.
 
 #pragma once
 
