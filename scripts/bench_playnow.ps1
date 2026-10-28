@@ -58,7 +58,13 @@ $log = Join-Path $run "bench.log"
 # script feeds it a step at a time and checks the game's state between steps:
 # [nhl-vk-fps] reports draws/frame, ~60-100 in menus and 1000+ on the ice.
 Set-Content -Path $pad -Value ""
-function Send([string[]]$lines) { Add-Content -Path $pad -Value ($lines -join "`r`n") }
+# The game reads the file while it runs, so a write can briefly find it locked.
+function Send([string[]]$lines) {
+    for ($try = 1; ; $try++) {
+        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        catch [System.IO.IOException] { if ($try -ge 20) { throw } ; Start-Sleep -Milliseconds 100 }
+    }
+}
 function LastDraws {
     if (-not (Test-Path $log)) { return 0 }
     $m = Select-String -Path $log -Pattern "draws/frame=(\d+)" | Select-Object -Last 1
