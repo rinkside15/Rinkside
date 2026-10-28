@@ -19,6 +19,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <map>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -289,6 +290,49 @@ uint32_t StackArg(PPCContext& ctx, uint8_t* base, int index) {
 // The last remote peer, from XNetXnAddrToInAddr or an arriving datagram
 // (network order).
 std::atomic<uint32_t> g_last_peer{0};
+
+// ProtoTunnel's client ids -> their addresses (network order). With one peer the
+// last one is right; a host with two or more clients sends each packet to the client
+// its tunnel names (sub_82595A78). A client's first packets carry its client id in the
+// clear (ProtoTunnel's connect header), so the first packets from each address are
+// kept and searched for the ids the host's tunnels name.
+thread_local uint32_t t_tunnel_client = 0;  // the client id of the tunnel sending now, 0: none
+std::mutex g_peer_mutex;
+std::unordered_map<uint32_t, uint32_t> g_peer_of_client;            // under g_peer_mutex
+std::unordered_map<uint32_t, std::vector<std::vector<uint8_t>>> g_first_packets;  // by address
+
+constexpr size_t kPeerPackets = 24, kPeerBytes = 48;
+
+void LearnPeer(const uint8_t* data, int length, uint32_t ip) {
+  if (length <= 0 || !ip) return;
+  std::lock_guard lock(g_peer_mutex);
+  auto& kept = g_first_packets[ip];
+  if (kept.size() < kPeerPackets) kept.emplace_back(data, data + std::min<size_t>(size_t(length), kPeerBytes));
+}
+
+// The address of the peer whose ProtoTunnel client id is `client` (0: not known yet).
+uint32_t PeerFor(uint32_t client) {
+  std::lock_guard lock(g_peer_mutex);
+  if (auto it = g_peer_of_client.find(client); it != g_peer_of_client.end()) return it->second;
+  const uint8_t id[4] = {uint8_t(client >> 24), uint8_t(client >> 16), uint8_t(client >> 8), uint8_t(client)};
+  for (const auto& [ip, packets] : g_first_packets)
+    for (const auto& packet : packets)
+      if (std::search(packet.begin(), packet.end(), id, id + 4) != packet.end()) {
+        g_peer_of_client[client] = ip;
+        if (Cfg().trace) REXLOG_INFO("[online] tunnel client {:08X} is {}", client, IpStr(ip));
+        return ip;
+      }
+  if (Cfg().trace) {  // once per client: what was searched
+    static std::set<uint32_t> missed;
+    if (missed.insert(client).second) {
+      size_t n = 0;
+      for (const auto& kv : g_first_packets) n += kv.second.size();
+      REXLOG_INFO("[online] tunnel client {:08X}: not in the first packets of {} addresses ({} packets)", client,
+                  g_first_packets.size(), n);
+    }
+  }
+  return 0;
+}
 
 void SignalEvent(uint32_t handle) {
   if (!handle) return;
@@ -1184,6 +1228,26 @@ void OnSessionRequest(uint8_t* base, uint32_t msg, uint32_t buffer) {
 // XInviteSend(user, count, const XUID* invitees, const WCHAR* text, XOVERLAPPED*):
 // the game's wrapper marshals it for Live; the server delivers it instead (the
 // game shows the invited player's answer through the session, not this call).
+// DirtySock ProtoTunnel's send (r3 module, r4 tunnel: remote client id +0, remote
+// address +4, port +44). An Online Team Play / EASHL host sends its packets to the
+// XLSP relay address, the Blaze server, whatever +4 says (FFFFFFFF until a client is
+// heard from); SendDatagram sends each to the client the tunnel is for (PeerFor).
+REX_EXTERN(__imp__sub_82595A78);
+extern "C" REX_FUNC(sub_82595A78) {
+  const uint32_t tunnel = ctx.r4.u32;
+  const uint32_t remote = tunnel ? LoadBE32(base + tunnel + 4) : 0;
+  t_tunnel_client = tunnel ? LoadBE32(base + tunnel) : 0;
+  if (Cfg().trace && tunnel) {
+    static std::set<uint32_t> seen;
+    static std::mutex m;
+    std::lock_guard lock(m);
+    if (seen.insert(tunnel).second)
+      REXLOG_INFO("[online] tunnel {:08X}: client {:08X} at {}", tunnel, LoadBE32(base + tunnel), IpStr(std::byteswap(remote)));
+  }
+  __imp__sub_82595A78(ctx, base);
+  t_tunnel_client = 0;
+}
+
 REX_EXTERN(__imp__sub_830D75F0);
 extern "C" REX_FUNC(sub_830D75F0) {
   if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
@@ -1313,7 +1377,22 @@ void CountDatagram(const char* what, uint32_t socket, uint32_t ip, uint16_t port
   uint32_t n;
   {
     std::lock_guard lock(mutex);
-    n = ++counts[(uint64_t(socket) << 1) | (what[0] == 'r')];
+    // Per socket, direction and remote address: each peer of a 3+ player game is counted apart.
+    n = ++counts[(uint64_t(socket) << 49) ^ (uint64_t(ip) << 17) ^ (uint64_t(port) << 1) ^ (what[0] == 'r')];
+    // Once a second: the packets and bytes each way per address, to see a link go quiet.
+    static std::map<std::pair<std::string, uint32_t>, std::pair<uint32_t, uint64_t>> second;
+    static auto since = std::chrono::steady_clock::now();
+    auto& [packets, bytes] = second[{what, ip}];
+    ++packets;
+    bytes += uint64_t(std::max(length, 0));
+    if (const auto now = std::chrono::steady_clock::now(); now - since >= std::chrono::seconds(1)) {
+      std::string line;
+      for (const auto& [key, value] : second)
+        line += fmt::format(" | {} {} {}p {}B", key.first, IpStr(key.second), value.first, value.second);
+      REXLOG_INFO("[udp-rate]{}", line);
+      second.clear();
+      since = now;
+    }
   }
   if (Cfg().trace && (n <= 8 || (n & (n - 1)) == 0))
     REXLOG_INFO("[udp] {} {:08X} #{} {} {}:{} len {}", what, socket, n,
@@ -1355,6 +1434,7 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       addr.sin_port = htons(packet.port);
       addr.sin_addr.s_addr = packet.ip;
       CountDatagram("recv", socket, packet.ip, packet.port, n);
+      LearnPeer(packet.data.data(), int(packet.data.size()), packet.ip);
       g_last_peer.store(packet.ip);
       StoreFrom(base, from, fromlen, addr);
       return n;
@@ -1376,6 +1456,7 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       return -1;
     }
     CountDatagram("recv", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
+    LearnPeer(base + buffer, n, addr.sin_addr.s_addr);
     // The host never resolves the joiner's XNADDR, so learn the peer from
     // what arrives (SendDatagram's 127.0.0.1 redirect needs it).
     if (addr.sin_addr.s_addr != Cfg().local && addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
@@ -1403,8 +1484,17 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
   // servers (ZamboniGameServerProvider), which really are on the server.
   const uint16_t dport = ntohs(addr.sin_port);
   const bool server_port = dport >= 17500 && dport < 18000;
-  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer && !server_port)
-    addr.sin_addr.s_addr = peer;
+  if ((dest == loopback || dest == Cfg().server) && dest != Cfg().local && peer && !server_port) {
+    const uint32_t client = t_tunnel_client ? PeerFor(t_tunnel_client) : 0;
+    addr.sin_addr.s_addr = client ? client : peer;
+    if (Cfg().trace) {
+      static std::atomic<uint32_t> redirected{0};
+      const uint32_t n = ++redirected;
+      if (n <= 8 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[udp] redirect #{} {}:{} -> {} {}", n, IpStr(dest), dport, client ? "tunnel client" : "last peer",
+                    IpStr(addr.sin_addr.s_addr));
+    }
+  }
   if (Tunneled() && IsTunnelAddress(addr.sin_addr.s_addr)) {
     std::vector<char> packet(16 + length);
     std::memcpy(packet.data(), "NHLT\x04\0\0\0", 8);

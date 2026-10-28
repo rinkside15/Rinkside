@@ -2,8 +2,9 @@
 //
 // A host thread polls the command file every 50 ms; whatever it holds is run in
 // order and the file is emptied, so a driver script can append commands while
-// the game runs. Pad 0 then reads the scripted state merged over the real
-// controller. One command per line:
+// the game runs. Pad 0 then reads the scripted state alone: a controller or
+// keyboard on the PC would reach every test copy at once, focused or not
+// (NHL_DEV_PAD_REAL=1 merges the real controller back in). One command per line:
 //   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB [ms]
 //                       tap a button (held 120 ms by default)
 //   LT | RT [ms]        pull a trigger fully
@@ -195,8 +196,12 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
   if (!Enabled() || user_index != 0) return false;
   auto* is = static_cast<rex::input::InputSystem*>(
       REX_KERNEL_STATE()->emulator()->input_system());
+  static const bool merge_real = [] {
+    const char* v = std::getenv("NHL_DEV_PAD_REAL");
+    return v && *v && *v != '0';
+  }();
   rex::input::X_INPUT_STATE real{};
-  if (is->GetState(0, &real) != kXErrorSuccess) std::memset(&real, 0, sizeof(real));
+  if (!merge_real || is->GetState(0, &real) != kXErrorSuccess) std::memset(&real, 0, sizeof(real));
   std::memset(out, 0, sizeof(*out));
   out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed);
   out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load());

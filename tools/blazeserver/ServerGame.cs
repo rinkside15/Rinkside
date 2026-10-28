@@ -275,7 +275,11 @@ public class ServerGame
             if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
         }
 
-        if (ZamboniTopology == ZamboniTopology.Dedicated && ServerPlayers.Count == 1)
+        // The creator of a dedicated game it asked for (resetDedicatedServer) is told the
+        // server was reset; a player matchmaking found the game for keeps its matchmaking
+        // reason, or it leaves the game it did not ask for.
+        if (ZamboniTopology == ZamboniTopology.Dedicated && ServerPlayers.Count == 1 &&
+            setupReason.MatchmakingSetupContext == null && setupReason.IndirectMatchmakingSetupContext == null)
         {
             GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
             {
