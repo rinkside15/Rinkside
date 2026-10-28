@@ -63,6 +63,10 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      (skip_transfers_into_full_overwrites); NHL_VK_RT_TRACE logs the draws
 #    - REX_VK_PIPELINE_LOG=1: command-thread time of new shaders and pipelines,
 #      and presents skipped while a pipeline compiles
+#    - cached vertex buffers rechecked after CPU writes (the draw path skipped
+#      buffers with an unchanged fetch constant and drew stale vertices)
+#    - REX_SHMEM_STATS=1: per-frame guest memory uploads, write-protection
+#      calls, invalidations and render passes ended
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -75,7 +79,9 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-early-vblank.patch"),
              (Join-Path $repo "sdk\rexglue-present-prefer-mailbox.patch"),
              (Join-Path $repo "sdk\rexglue-rt-skip-overwritten-transfers.patch"),
-             (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"))
+             (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-vertex-buffer-recheck.patch"),
+             (Join-Path $repo "sdk\rexglue-shmem-stats.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
