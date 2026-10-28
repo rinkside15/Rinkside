@@ -145,6 +145,23 @@ inline void SaveWindowSize(int w, int h) {
 inline bool LoadFullscreen(bool fallback) { return LoadBool("fullscreen", fallback); }
 inline void SaveFullscreen(bool v) { SaveSetting("fullscreen", v ? "1" : "0"); }
 
+// Display mode: windowed, borderless (a window covering the monitor) or fullscreen
+// (the same window, exclusive while in front: rex::ui::vulkan::SetFullscreenExclusive).
+// Settings from before there were three take "fullscreen" (borderless when on).
+enum DisplayMode { kWindowed = 0, kBorderless = 1, kExclusiveFullscreen = 2 };
+inline int LoadDisplayMode(int fallback) {
+  const int mode = LoadInt("display_mode", -1, -1, 2);
+  if (mode >= 0) return mode;
+  return LoadFullscreen(fallback != kWindowed) ? kBorderless : kWindowed;
+}
+inline void SaveDisplayMode(int mode) {
+  SaveSetting("display_mode", std::to_string(mode));
+  SaveFullscreen(mode != kWindowed);
+}
+// The fullscreen kind F11 goes to from windowed (the last one used).
+inline int LoadFullscreenKind() { return LoadInt("fullscreen_kind", kBorderless, kBorderless, kExclusiveFullscreen); }
+inline void SaveFullscreenKind(int mode) { SaveSetting("fullscreen_kind", std::to_string(mode)); }
+
 // On-screen FPS counter (overlay corner readout, F2 toggles).
 inline bool LoadShowFps(bool fallback) { return LoadBool("show_fps", fallback); }
 inline void SaveShowFps(bool v) { SaveSetting("show_fps", v ? "1" : "0"); }

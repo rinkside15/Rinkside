@@ -106,8 +106,8 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
                                              std::function<PadState()> poll_pad,
                                              std::function<PerfSnapshot()> perf,
                                              std::function<void()> on_exit,
-                                             std::function<void(bool)> set_fullscreen,
-                                             std::function<bool()> is_fullscreen,
+                                             std::function<void(int)> set_display_mode,
+                                             std::function<int()> display_mode,
                                              std::function<void(int, int)> set_window_size,
                                              ITunableStore* tunables,
                                              std::function<void()> dev_scan_stick_list)
@@ -115,8 +115,8 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
       poll_pad_(std::move(poll_pad)),
       perf_(std::move(perf)),
       on_exit_(std::move(on_exit)),
-      set_fullscreen_(std::move(set_fullscreen)),
-      is_fullscreen_(std::move(is_fullscreen)),
+      set_display_mode_(std::move(set_display_mode)),
+      display_mode_(std::move(display_mode)),
       set_window_size_(std::move(set_window_size)),
       tunables_(tunables),
       dev_scan_stick_list_(std::move(dev_scan_stick_list)) {
@@ -126,10 +126,11 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   rex::ui::RegisterBind("bind_nhl_overlay", "F1",
                         "Toggle NHL enhancements overlay",
                         [this] { visible_ = !visible_; });
-  // Windowed <-> borderless fullscreen, live and remembered (as the Display mode
-  // combo below).
+  // Windowed <-> the fullscreen kind last used (borderless or fullscreen), live
+  // and remembered (as the Display combo below).
   rex::ui::RegisterBind("bind_nhl_fullscreen", "F11", "Toggle fullscreen", [this] {
-    if (set_fullscreen_) set_fullscreen_(!(is_fullscreen_ && is_fullscreen_()));
+    if (!set_display_mode_ || !display_mode_) return;
+    set_display_mode_(display_mode_() == nhl::kWindowed ? nhl::LoadFullscreenKind() : nhl::kWindowed);
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
@@ -429,13 +430,17 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
 
   rinkside::Section("DISPLAY", g_menu_semibold);
-  if (set_fullscreen_) {
-    const bool fs = is_fullscreen_ ? is_fullscreen_() : false;
-    int mode = fs ? 1 : 0;
-    const char* kModes[] = {"Windowed", "Fullscreen"};
+  if (set_display_mode_ && display_mode_) {
+    int mode = display_mode_();
+    const char* kModes[] = {"Windowed", "Borderless", "Fullscreen"};
     Row("Display");
     if (ImGui::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
-      set_fullscreen_(mode == 1);  // live; persists internally
+      set_display_mode_(mode);  // live; persists internally
+    }
+    if (mode == nhl::kBorderless) {
+      ImGui::TextDisabled("A window covering the screen: alt-tab and overlays stay smooth.");
+    } else if (mode == nhl::kExclusiveFullscreen) {
+      ImGui::TextDisabled("Exclusive while in front: the lowest latency; minimizes on alt-tab.");
     }
   }
   {
@@ -461,7 +466,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       ImGui::EndCombo();
     }
-    if (is_fullscreen_ && is_fullscreen_()) {
+    if (display_mode_ && display_mode_() != nhl::kWindowed) {
       ImGui::TextDisabled("Fullscreen uses your display's resolution.");
     }
   }

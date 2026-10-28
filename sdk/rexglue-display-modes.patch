@@ -1,0 +1,325 @@
+diff --git a/include/rex/input/mnk/mnk_input_driver.h b/include/rex/input/mnk/mnk_input_driver.h
+index 2483b99..982d23c 100644
+--- a/include/rex/input/mnk/mnk_input_driver.h
++++ b/include/rex/input/mnk/mnk_input_driver.h
+@@ -11,6 +11,7 @@
+ #pragma once
+ 
+ #include <rex/input/input_driver.h>
++#include <rex/ui/window.h>
+ #include <rex/ui/window_listener.h>
+ 
+ #include <cstdint>
+@@ -69,6 +70,9 @@ class MnkInputDriver final : public InputDriver,
+   int32_t prev_mouse_x_ = 0;
+   int32_t prev_mouse_y_ = 0;
+   bool mouse_captured_ = false;
++  // The window's cursor visibility before the mouse was captured, given back on release
++  // (an app's auto-hidden cursor stays auto-hidden).
++  rex::ui::Window::CursorVisibility cursor_before_capture_ = rex::ui::Window::CursorVisibility::kVisible;
+   bool has_focus_ = true;
+ 
+   // Keystroke queue
+diff --git a/include/rex/ui/vulkan/device.h b/include/rex/ui/vulkan/device.h
+index 9ac3562..a56af33 100644
+--- a/include/rex/ui/vulkan/device.h
++++ b/include/rex/ui/vulkan/device.h
+@@ -200,6 +200,9 @@ class VulkanDevice {
+     bool ext_1_3_KHR_maintenance4 = false;  // #414
+     // Has optional features not implied by this being true.
+     bool ext_1_3_KHR_dynamic_rendering = false;  // #55
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++    bool ext_EXT_full_screen_exclusive = false;  // #256
++#endif
+   };
+ 
+   const Extensions& extensions() const { return extensions_; }
+@@ -221,6 +224,10 @@ class VulkanDevice {
+ #include <rex/ui/vulkan/functions/device_1_3_khr_maintenance4.inc>
+     // VK_KHR_dynamic_rendering (#55, promoted to 1.3)
+ #include <rex/ui/vulkan/functions/device_1_3_khr_dynamic_rendering.inc>
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++    // VK_EXT_full_screen_exclusive (#256)
++#include <rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc>
++#endif
+ #undef XE_UI_VULKAN_FUNCTION_PROMOTED
+ #undef XE_UI_VULKAN_FUNCTION
+   };
+diff --git a/include/rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc b/include/rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc
+index e69de29..a1f7d4f 100644
+--- a/include/rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc
++++ b/include/rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc
+@@ -0,0 +1,3 @@
++// VK_EXT_full_screen_exclusive functions used in ReXGlue (exclusive fullscreen).
++XE_UI_VULKAN_FUNCTION(vkAcquireFullScreenExclusiveModeEXT)
++XE_UI_VULKAN_FUNCTION(vkReleaseFullScreenExclusiveModeEXT)
+diff --git a/include/rex/ui/vulkan/instance.h b/include/rex/ui/vulkan/instance.h
+index e672629..b6d87ea 100644
+--- a/include/rex/ui/vulkan/instance.h
++++ b/include/rex/ui/vulkan/instance.h
+@@ -93,6 +93,7 @@ class VulkanInstance {
+     bool ext_KHR_win32_surface = false;  // #10
+ #endif
+     bool ext_1_1_KHR_get_physical_device_properties2 = false;  // #60
++    bool ext_KHR_get_surface_capabilities2 = false;            // #120
+     bool ext_EXT_debug_utils = false;                          // #129
+     bool ext_KHR_portability_enumeration = false;              // #395
+   };
+diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
+index 56ee43b..8564ad7 100644
+--- a/include/rex/ui/vulkan/presenter.h
++++ b/include/rex/ui/vulkan/presenter.h
+@@ -58,6 +58,15 @@ class VulkanUIDrawContext final : public UIDrawContext {
+   VkFormat render_pass_format_;
+ };
+ 
++// Exclusive fullscreen (Windows, VK_EXT_full_screen_exclusive). The app asks
++// for it while its fullscreen window is in front; the presenter makes its
++// swapchain follow on the next paint (APPLICATION_CONTROLLED and acquired, else
++// DISALLOWED: a borderless window that never goes exclusive). Without the
++// extension it does nothing.
++void SetFullscreenExclusive(bool want);
++// Whether the current swapchain holds exclusive mode.
++bool FullscreenExclusiveActive();
++
+ class VulkanPresenter final : public Presenter {
+  public:
+   // Maximum number of different guest output image versions still potentially
+@@ -353,7 +362,8 @@ class VulkanPresenter final : public Presenter {
+         const VulkanDevice* vulkan_device, VkSurfaceKHR surface, uint32_t width, uint32_t height,
+         VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out,
+         VkFormat& image_format_out, VkExtent2D& image_extent_out, bool& is_fifo_out,
+-        bool& ui_surface_unusable_out);
++        bool& ui_surface_unusable_out,
++        bool exclusive = false, void* hwnd = nullptr);
+ 
+     // Destroys the swapchain and its derivatives, nulls `swapchain` and returns
+     // the original swapchain object, if it existed, for use as oldSwapchain if
+@@ -414,6 +424,10 @@ class VulkanPresenter final : public Presenter {
+     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+     VkExtent2D swapchain_extent = {};
+     bool swapchain_is_fifo = false;
++    // Exclusive fullscreen: what the swapchain was made for, and the window
++    // (Win32 HWND) of the surface, whose monitor it takes.
++    bool swapchain_exclusive = false;
++    void* surface_hwnd = nullptr;
+     std::vector<VkImage> swapchain_images;
+     std::vector<SwapchainFramebuffer> swapchain_framebuffers;
+   };
+diff --git a/src/input/mnk/mnk_input_driver.cpp b/src/input/mnk/mnk_input_driver.cpp
+index b8eae3c..539608d 100644
+--- a/src/input/mnk/mnk_input_driver.cpp
++++ b/src/input/mnk/mnk_input_driver.cpp
+@@ -87,7 +87,7 @@ void MnkInputDriver::OnClosing(rex::ui::UIEvent&) {
+   if (attached_window_) {
+     if (mouse_captured_) {
+       mouse_captured_ = false;
+-      attached_window_->SetCursorVisibility(rex::ui::Window::CursorVisibility::kVisible);
++      attached_window_->SetCursorVisibility(cursor_before_capture_);
+       attached_window_->ReleaseMouse();
+     }
+     attached_window_->RemoveInputListener(this);
+@@ -282,6 +282,7 @@ void MnkInputDriver::UpdateMouseCapture() {
+ 
+   if (should_capture && !mouse_captured_) {
+     mouse_captured_ = true;
++    cursor_before_capture_ = attached_window_->GetCursorVisibility();
+     attached_window_->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
+     attached_window_->CaptureMouse();
+     // Reset deltas to avoid a spike on capture start
+@@ -289,7 +290,7 @@ void MnkInputDriver::UpdateMouseCapture() {
+     mouse_dy_ = 0;
+   } else if (!should_capture && mouse_captured_) {
+     mouse_captured_ = false;
+-    attached_window_->SetCursorVisibility(rex::ui::Window::CursorVisibility::kVisible);
++    attached_window_->SetCursorVisibility(cursor_before_capture_);
+     attached_window_->ReleaseMouse();
+   }
+ 
+@@ -379,7 +380,7 @@ void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
+   mouse_dy_ = 0;
+   if (mouse_captured_ && attached_window_) {
+     mouse_captured_ = false;
+-    attached_window_->SetCursorVisibility(rex::ui::Window::CursorVisibility::kVisible);
++    attached_window_->SetCursorVisibility(cursor_before_capture_);
+     attached_window_->ReleaseMouse();
+   }
+ }
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+index 2864d79..cfc7db9 100644
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -204,6 +204,13 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+   if (with_swapchain) {
+     // #2.
+     XE_UI_VULKAN_STRUCT_EXTENSION(KHR_swapchain)
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++    if (vulkan_instance->extensions().ext_KHR_get_surface_capabilities2 &&
++        get_physical_device_properties2_supported) {
++      // #256. Exclusive fullscreen (VulkanPresenter, SetFullscreenExclusive).
++      XE_UI_VULKAN_STRUCT_EXTENSION(EXT_full_screen_exclusive)
++    }
++#endif
+   }
+ 
+   bool ext_1_2_KHR_sampler_mirror_clamp_to_edge = false;
+@@ -805,6 +812,11 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+   if (device->extensions_.ext_KHR_swapchain) {
+ #include <rex/ui/vulkan/functions/device_khr_swapchain.inc>
+   }
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  if (device->extensions_.ext_EXT_full_screen_exclusive) {
++#include <rex/ui/vulkan/functions/device_ext_full_screen_exclusive.inc>
++  }
++#endif
+ #undef XE_UI_VULKAN_FUNCTION_PROMOTED
+ 
+ #undef XE_UI_VULKAN_FUNCTION
+diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
+index 0d2ded3..f80f4ca 100644
+--- a/src/ui/vulkan/vulkan_instance.cpp
++++ b/src/ui/vulkan/vulkan_instance.cpp
+@@ -116,6 +116,9 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+     // #10.
+     requested_extensions.emplace("VK_KHR_win32_surface",
+                                  &vulkan_instance->extensions_.ext_KHR_win32_surface);
++    // #120. For VK_EXT_full_screen_exclusive (exclusive fullscreen).
++    requested_extensions.emplace("VK_KHR_get_surface_capabilities2",
++                                 &vulkan_instance->extensions_.ext_KHR_get_surface_capabilities2);
+ #endif
+   }
+ 
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 7b4d05b..90ca856 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -63,6 +63,19 @@ namespace rex {
+ namespace ui {
+ namespace vulkan {
+ 
++namespace {
++std::atomic<bool> g_fullscreen_exclusive_wanted{false};
++std::atomic<bool> g_fullscreen_exclusive_active{false};
++}  // namespace
++
++void SetFullscreenExclusive(bool want) {
++  g_fullscreen_exclusive_wanted.store(want, std::memory_order_relaxed);
++}
++
++bool FullscreenExclusiveActive() {
++  return g_fullscreen_exclusive_active.load(std::memory_order_relaxed);
++}
++
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ namespace {
+ 
+@@ -759,10 +772,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+   if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
+     VkSwapchainKHR old_swapchain = paint_context_.PrepareForSwapchainRetirement();
+     bool surface_unusable;
++    const bool exclusive_wanted = g_fullscreen_exclusive_wanted.load(std::memory_order_relaxed);
++    paint_context_.swapchain_exclusive = exclusive_wanted;
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
+         old_swapchain, paint_context_.present_queue_family, new_swapchain_format,
+-        paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable);
++        paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable,
++        exclusive_wanted, paint_context_.surface_hwnd);
+     // Destroy the old swapchain that may be retired now.
+     if (old_swapchain != VK_NULL_HANDLE) {
+       dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
+@@ -824,6 +840,7 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+         surface_create_info.flags = 0;
+         surface_create_info.hinstance = win32_hwnd_surface.hinstance();
+         surface_create_info.hwnd = win32_hwnd_surface.hwnd();
++        paint_context_.surface_hwnd = win32_hwnd_surface.hwnd();
+         vulkan_surface_create_result = ifn.vkCreateWin32SurfaceKHR(
+             instance, &surface_create_info, nullptr, &paint_context_.vulkan_surface);
+       } break;
+@@ -840,10 +857,13 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+       return SurfacePaintConnectResult::kFailure;
+     }
+     bool surface_unusable;
++    const bool exclusive_wanted = g_fullscreen_exclusive_wanted.load(std::memory_order_relaxed);
++    paint_context_.swapchain_exclusive = exclusive_wanted;
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
+         VK_NULL_HANDLE, paint_context_.present_queue_family, new_swapchain_format,
+-        paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable);
++        paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable,
++        exclusive_wanted, paint_context_.surface_hwnd);
+     if (paint_context_.swapchain == VK_NULL_HANDLE) {
+       // Failed to create the swapchain for the new Vulkan surface - destroy the
+       // Vulkan surface.
+@@ -1087,7 +1107,8 @@ bool VulkanPresenter::RefreshGuestOutputImpl(
+ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+     const VulkanDevice* vulkan_device, VkSurfaceKHR surface, uint32_t width, uint32_t height,
+     VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out, VkFormat& image_format_out,
+-    VkExtent2D& image_extent_out, bool& is_fifo_out, bool& ui_surface_unusable_out) {
++    VkExtent2D& image_extent_out, bool& is_fifo_out, bool& ui_surface_unusable_out, bool exclusive,
++    void* hwnd) {
+   ui_surface_unusable_out = false;
+ 
+   const VulkanInstance::Functions& ifn = vulkan_device->vulkan_instance()->functions();
+@@ -1397,6 +1418,27 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+                                                                                       : "FIFO");
+   swapchain_create_info.clipped = VK_TRUE;
+   swapchain_create_info.oldSwapchain = old_swapchain;
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  // Exclusive fullscreen only when the app asks for it (application
++  // controlled, acquired below); otherwise never, so a borderless window stays
++  // a window (alt-tab, overlays) instead of the driver's own heuristic.
++  VkSurfaceFullScreenExclusiveInfoEXT exclusive_info = {};
++  VkSurfaceFullScreenExclusiveWin32InfoEXT exclusive_win32_info = {};
++  const bool exclusive_supported = vulkan_device->extensions().ext_EXT_full_screen_exclusive;
++  HMONITOR monitor = hwnd ? MonitorFromWindow(HWND(hwnd), MONITOR_DEFAULTTONEAREST) : nullptr;
++  if (exclusive_supported) {
++    exclusive_info.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
++    exclusive_info.fullScreenExclusive = exclusive && monitor
++                                             ? VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT
++                                             : VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
++    if (exclusive_info.fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT) {
++      exclusive_win32_info.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT;
++      exclusive_win32_info.hmonitor = monitor;
++      exclusive_info.pNext = &exclusive_win32_info;
++    }
++    swapchain_create_info.pNext = &exclusive_info;
++  }
++#endif
+   VkSwapchainKHR swapchain;
+   if (dfn.vkCreateSwapchainKHR(device, &swapchain_create_info, nullptr, &swapchain) != VK_SUCCESS) {
+     REXLOG_ERROR("VulkanPresenter: Failed to create a swapchain");
+@@ -1409,6 +1451,17 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+       uint32_t(swapchain_create_info.imageFormat), uint32_t(swapchain_create_info.imageColorSpace),
+       uint32_t(swapchain_create_info.presentMode));
+ 
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  bool acquired = false;
++  if (exclusive_supported &&
++      exclusive_info.fullScreenExclusive == VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT) {
++    const VkResult r = dfn.vkAcquireFullScreenExclusiveModeEXT(device, swapchain);
++    acquired = r == VK_SUCCESS;
++    REXLOG_INFO("VulkanPresenter: exclusive fullscreen {}", acquired ? "on" : "not granted");
++  }
++  g_fullscreen_exclusive_active.store(acquired, std::memory_order_relaxed);
++#endif
++
+   present_queue_family_out = queue_family_index_present;
+   image_format_out = swapchain_create_info.imageFormat;
+   image_extent_out = swapchain_create_info.imageExtent;
+@@ -1559,6 +1612,15 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+   // vkResetCommandPool resets from both initial and recording states, still
+   // safe to return early from this function in case of an error.
+ 
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  // The app changed between exclusive fullscreen and not: a new swapchain.
++  if (vulkan_device_->extensions().ext_EXT_full_screen_exclusive &&
++      g_fullscreen_exclusive_wanted.load(std::memory_order_relaxed) !=
++          paint_context_.swapchain_exclusive) {
++    return PaintResult::kNotPresentedConnectionOutdated;
++  }
++#endif
++
+   VkSemaphore acquire_semaphore = paint_submission.acquire_semaphore();
+   uint32_t swapchain_image_index;
+   VkResult acquire_result =
