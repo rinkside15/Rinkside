@@ -11,6 +11,12 @@ new player's photo costs one small chunk, not every picture again.
     <out>/<name>-<sha12>.nhlpack
 
 The server serves them at /updates/art/ (tools/deploy/publish_rosters.ps1).
+
+Options a player can pick in the launcher (the 2026-27 jerseys, tools/jerseys_x360.py)
+are packs of their own, listed in <out>/option-<name>.json: --option jerseys2627=<dir>
+packs the files under <dir> (rendering/, fe/ion/artassets/). Each option chunk takes the place of the regular chunk of the same
+kind ("3d-jersey" -> "jerseys2627-3d-jersey", named in "replaces"), holding that chunk's
+files with the option's over them. Launchers that know no options read index.json only.
 """
 import argparse
 import hashlib
@@ -38,6 +44,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game", required=True, help="the game folder (holds _compiled and _mods)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--option", action="append", default=[], metavar="NAME=DIR",
+                    help="an option's files (under DIR as under _mods), packed apart (option-NAME.json)")
     args = ap.parse_args()
     game, out = pathlib.Path(args.game), pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -57,6 +65,41 @@ def main():
         total += len(data)
     (out / "index.json").write_text(json.dumps({"chunks": index}, indent=1))
     print(f"{len(index)} picture packs, {sum(c['files'] for c in index)} files, {total // 1024 // 1024} MB -> {out}")
+    for option in args.option:
+        name, _, folder = option.partition("=")
+        if not re.fullmatch(r"[a-z0-9]+", name) or not folder:
+            ap.error(f"--option {option}: give NAME=DIR, NAME in lower-case letters and digits")
+        write_option(game, out, name, pathlib.Path(folder), chunks)
+
+
+def write_option(game, out, name, folder, chunks):
+    """The option `name`'s packs and its list, option-<name>.json. A file both have comes from
+    the option; the regular chunk's other files are kept (from <game>/_mods)."""
+    import tempfile
+    mine = {}
+    for p in sorted(folder.rglob("*")):
+        if p.is_file():
+            rel = p.relative_to(folder).as_posix()
+            mine.setdefault(chunk_of(rel), []).append(rel)
+    listing, total = [], 0
+    with tempfile.TemporaryDirectory() as tmp:
+        merged = pathlib.Path(tmp)
+        for base in sorted(mine):
+            rels = sorted(set(chunks.get(base, [])) | set(mine[base]))
+            for rel in rels:
+                src = folder / rel if rel in mine[base] else game / "_mods" / rel
+                (merged / rel).parent.mkdir(parents=True, exist_ok=True)
+                (merged / rel).write_bytes(src.read_bytes())
+            chunk = f"{name}-{base}"
+            data = roster_pack.build(game, rels, chunk, say=None, mods=merged)
+            sha = hashlib.sha256(data).hexdigest()
+            file = f"{chunk}-{sha[:12]}.nhlpack"
+            (out / file).write_bytes(data)
+            listing.append({"name": chunk, "file": file, "sha256": sha, "size": len(data), "files": len(rels)})
+            total += len(data)
+    (out / f"option-{name}.json").write_text(json.dumps({"chunks": listing, "replaces": sorted(mine)}, indent=1))
+    print(f"option {name}: {len(listing)} packs, {sum(c['files'] for c in listing)} files, "
+          f"{total // 1024 // 1024} MB, in place of {', '.join(sorted(mine))}")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,10 @@ pub struct Config {
     pub latest_packs: bool,
     /// Whether the settings file said so (an older launcher's file doesn't).
     pub latest_packs_known: bool,
+    /// With the latest rosters: this season's jerseys, pants and socks (the
+    /// "26-27 Conversion" mod, packs::ART_OPTIONS "jerseys2627") instead of
+    /// the updater's.
+    pub jerseys_2627: bool,
     /// Install the server's release on start (off: a local build stays).
     pub auto_update: bool,
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
@@ -47,6 +51,7 @@ impl Default for Config {
             offline: false,
             latest_packs: false,
             latest_packs_known: false,
+            jerseys_2627: true,
             auto_update: true,
             runner: "auto".into(),
             extra: Map::new(),
@@ -90,6 +95,7 @@ impl Config {
         };
         take_bool("offline", &mut cfg.offline);
         take_bool("auto_update", &mut cfg.auto_update);
+        take_bool("jerseys_2627", &mut cfg.jerseys_2627);
         // 0.11 and older called it auto_rosters (0.12 dropped it: always on).
         for key in ["latest_packs", "auto_rosters"] {
             if let Some(Value::Bool(b)) = map.remove(key) {
@@ -116,6 +122,7 @@ impl Config {
             "last_iso": self.last_iso,
             "offline": self.offline,
             "latest_packs": self.latest_packs,
+            "jerseys_2627": self.jerseys_2627,
             "auto_update": self.auto_update,
             "runner": self.runner,
         });
@@ -125,6 +132,11 @@ impl Config {
         if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
             let _ = write_private(&Self::file(), text.as_bytes());
         }
+    }
+
+    /// The picture options to install (packs::ART_OPTIONS).
+    pub fn art_options(&self) -> Vec<&'static str> {
+        if self.jerseys_2627 { vec!["jerseys2627"] } else { Vec::new() }
     }
 
     /// The per-account save folder, so every account on this PC keeps its own

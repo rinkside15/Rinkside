@@ -226,6 +226,9 @@ pub fn remove_roster_pack(install: &Path) {
     let _ = std::fs::remove_file(mods.join("rosterpack.json"));
 }
 
+/// Picture options a player can pick (tools/art_pack.py --option): (name, what it is).
+pub const ART_OPTIONS: [(&str, &str); 1] = [("jerseys2627", "2026-27 jerseys, pants and socks")];
+
 /// Back to the game's own pictures: removes what the picture packs wrote.
 pub fn remove_art_packs(install: &Path) {
     let mods = mods_dir(install);
@@ -247,8 +250,16 @@ pub fn remove_art_packs(install: &Path) {
 /// "sha256"}]}. The chunks applied are kept in _mods/artpacks.json {name:
 /// {"sha256", "files"}}; only new or changed ones are downloaded, and the
 /// files of a chunk the server no longer lists are removed. `done` / `total`
-/// count chunks.
-pub fn sync_art_packs(server: &str, install: &Path, done: &AtomicI32, total: &AtomicI32) -> Result<(), String> {
+/// count chunks. `options`: picture options the player picked (ART_OPTIONS),
+/// each listed in option-<name>.json {"chunks", "replaces"}: its chunks take
+/// the place of the chunks it names (an option the server has not is skipped).
+pub fn sync_art_packs(
+    server: &str,
+    install: &Path,
+    options: &[&str],
+    done: &AtomicI32,
+    total: &AtomicI32,
+) -> Result<(), String> {
     let index = http::get(server, "/updates/art/index.json");
     if index.status == 404 {
         return Ok(());
@@ -276,7 +287,25 @@ pub fn sync_art_packs(server: &str, install: &Path, done: &AtomicI32, total: &At
         }
         state.remove(name);
     };
-    let chunks = index.body["chunks"].as_array().cloned().unwrap_or_default();
+    let mut chunks = index.body["chunks"].as_array().cloned().unwrap_or_default();
+    for option in options {
+        let listing = http::get(server, &format!("/updates/art/option-{option}.json"));
+        if listing.status == 404 {
+            continue;
+        }
+        if !listing.ok() || !listing.body.is_object() {
+            return Err(if listing.error.is_empty() { "no picture list".into() } else { listing.error });
+        }
+        let replaces: BTreeSet<String> = listing.body["replaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        chunks.retain(|c| !replaces.contains(s(c, "name")));
+        chunks.extend(listing.body["chunks"].as_array().cloned().unwrap_or_default());
+    }
     let listed: BTreeSet<String> = chunks.iter().map(|c| s(c, "name").to_string()).collect();
     let wanted: Vec<&Value> = chunks
         .iter()

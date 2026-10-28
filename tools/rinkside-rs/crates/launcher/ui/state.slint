@@ -78,6 +78,7 @@ export global LauncherState {
     in property <string> current-install;
     in property <string> rosters-in-use;
     in property <bool> latest-packs;
+    in-out property <bool> jerseys-2627: true;
     in property <bool> rosters-busy;
     in property <bool> game-running;
     callback choose-iso();
@@ -87,6 +88,7 @@ export global LauncherState {
     callback use-folder();
     callback get-rosters();
     callback own-rosters();
+    callback set-jerseys-2627(bool);
 
     // --- Play ---
     in property <bool> launch-busy;

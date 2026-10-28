@@ -4,7 +4,7 @@ import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { LauncherState } from "state.slint";
 import {
-    Icon, Button, IconButton, TextField, Dropdown, Toggle, ProgressBar, Card, CardHeader,
+    Icon, Button, IconButton, TextField, Dropdown, Toggle, Checkbox, ProgressBar, Card, CardHeader,
     Eyebrow, SettingRow, Pill, Avatar, Banner, StatTile, Body, Label,
 } from "widgets.slint";
 
@@ -241,6 +241,12 @@ export component InstallPage inherits Page {
                         : "Get this season's players, ratings, team names, player photos, team logos and jerseys (about 500 MB). Online, you're matched with players on the same rosters. Without them the game keeps its own 2014-15 rosters.";
                     font-size: 12px;
                     color: Theme.text-3;
+                }
+                Checkbox {
+                    text: "2026-27 jerseys, pants and socks (beta)";
+                    checked <=> LauncherState.jerseys-2627;
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    toggled(on) => { LauncherState.set-jerseys-2627(on); }
                 }
                 HorizontalLayout {
                     alignment: start;

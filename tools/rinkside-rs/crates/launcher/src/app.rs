@@ -206,11 +206,11 @@ impl App {
         if self.cfg.install_dir.is_empty() || !self.cfg.latest_packs || self.art.busy() {
             return;
         }
-        let (server, install) = (self.cfg.server.clone(), self.install_path());
+        let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
-        self.art.run(move || packs::sync_art_packs(&server, &install, &done, &total));
+        self.art.run(move || packs::sync_art_packs(&server, &install, &options, &done, &total));
     }
 
     fn finish_art_sync(&mut self) {
@@ -286,7 +286,7 @@ impl App {
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
         self.launch_env = env;
         let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
-        let sync = self.cfg.latest_packs;
+        let (sync, options) = (self.cfg.latest_packs, self.cfg.art_options());
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -300,7 +300,7 @@ impl App {
             // With the latest rosters on, every game starts with the server's
             // pictures and rosters (only what changed is downloaded).
             if sync {
-                if let Err(e) = packs::sync_art_packs(&server, &install, &done, &total) {
+                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &done, &total) {
                     prep.art_error = e;
                 }
                 match packs::sync_roster_pack(&server, &install) {
@@ -652,6 +652,14 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         a.sync_rosters_now();
         a.start_art_sync();
     });
+    on!(on_set_jerseys_2627, |a, ui, on: bool| {
+        a.cfg.jerseys_2627 = on;
+        a.cfg.save();
+        // The other jerseys come down now (only the jersey, pant and sock packs change).
+        if !a.game_running() {
+            a.start_art_sync();
+        }
+    });
     on!(on_own_rosters, |a, ui| {
         if a.game_running() || a.roster.busy() || a.art.busy() {
             return;
@@ -839,6 +847,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         _ => {}
     }
     s.set_latest_packs(a.cfg.latest_packs);
+    s.set_jerseys_2627(a.cfg.jerseys_2627);
     s.set_rosters_busy(a.roster.busy() || a.art.busy());
 
     // Play.
