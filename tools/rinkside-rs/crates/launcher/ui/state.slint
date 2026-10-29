@@ -66,6 +66,8 @@ export global LauncherState {
     in property <string> username;
     in property <string> initial;
     in property <int> incoming-requests;
+    // The friends list down the right side of the window.
+    in-out property <bool> friends-open: true;
     callback navigate(string);
 
     // --- Account ---

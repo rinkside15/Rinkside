@@ -1,0 +1,220 @@
+// The Play page: the game, what's ready, and the button that starts it.
+
+import { Theme } from "theme.slint";
+import { LauncherState } from "state.slint";
+import { Icon, Button, Body, Label, Display, Dot } from "widgets.slint";
+import { Page, Divider } from "page.slint";
+
+export component PlayPage inherits Page {
+    in property <[image]> rank-images: [
+        @image-url("assets/rookie.png"),
+        @image-url("assets/prospect.png"),
+        @image-url("assets/starter.png"),
+        @image-url("assets/all-star.png"),
+        @image-url("assets/hall-of-fame.png"),
+    ];
+    property <bool> online-ready: LauncherState.installed && !LauncherState.classic-rosters && LauncherState.signed-in;
+    property <bool> show-rank: root.online-ready && LauncherState.profile.loaded;
+
+    // The game.
+    Rectangle {
+        height: 340px;
+        border-radius: Theme.radius-xl;
+        clip: true;
+        background: @linear-gradient(120deg, #123b52 0%, #0c2232 42%, #09131d 100%);
+        // Ice: a faint center line and faceoff circle, like looking down at the rink.
+        Rectangle {
+            x: parent.width * 0.72;
+            width: 3px;
+            background: #c4364a1a;
+        }
+        Rectangle {
+            x: parent.width * 0.72 - self.width / 2 + 1.5px;
+            y: (parent.height - self.height) / 2;
+            width: 300px;
+            height: 300px;
+            border-radius: 150px;
+            border-width: 3px;
+            border-color: #5fd8e814;
+        }
+        Image {
+            source: @image-url("assets/logo.png");
+            x: parent.width * 0.72 - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 200px;
+            height: 200px;
+            opacity: 0.22;
+        }
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+
+        // Your rating, a click away from the Profile page.
+        if root.show-rank: rank := Rectangle {
+            x: parent.width - self.width - 24px;
+            y: 24px;
+            width: rank-row.preferred-width + 24px;
+            height: 66px;
+            border-radius: Theme.radius-l;
+            background: rank-touch.has-hover ? #ffffff10 : transparent;
+            animate background { duration: 110ms; }
+            rank-row := HorizontalLayout {
+                x: 12px;
+                height: parent.height;
+                spacing: 12px;
+                if LauncherState.profile.placed: Image {
+                    source: root.rank-images[LauncherState.profile.rank-index];
+                    width: 46px;
+                    height: 46px;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Display {
+                        text: LauncherState.profile.placed ? LauncherState.profile.elo : "Placement";
+                        font-size: 30px;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        text: LauncherState.profile.placed ? LauncherState.profile.rank : LauncherState.profile.placement;
+                        color: LauncherState.profile.placed ? Theme.rank-colors[LauncherState.profile.rank-index] : Theme.text-2;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+            rank-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { LauncherState.navigate("Profile"); }
+            }
+        }
+
+        VerticalLayout {
+            padding: 40px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            alignment: end;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Dot {
+                    y: (parent.height - self.height) / 2;
+                    tone: !LauncherState.installed ? Theme.warn : LauncherState.game-running ? Theme.accent-text : Theme.good;
+                }
+                Text {
+                    text: !LauncherState.installed ? "Not installed yet"
+                        : LauncherState.game-running ? "The game is running"
+                        : LauncherState.classic-rosters ? "Ready, offline"
+                        : "Ready to play";
+                    color: Theme.text-2;
+                    font-size: 13px;
+                    font-weight: 500;
+                }
+            }
+            Display { text: "NHL Legacy"; font-size: 68px; }
+            Text {
+                width: min(parent.width, 420px);
+                text: !LauncherState.installed ? "Install the game from your own disc to start playing."
+                    : LauncherState.classic-rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
+                    : !LauncherState.signed-in ? "Sign in to play ranked and friendly games online."
+                    : "Ranked quick matches and games with friends on the RinkSide server.";
+                color: Theme.text-2;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 26px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 20px;
+                if !LauncherState.installed: Button {
+                    kind: "primary";
+                    large: true;
+                    text: "Install the game";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/download.svg");
+                    clicked => { LauncherState.navigate("Install"); }
+                }
+                if LauncherState.installed && LauncherState.classic-rosters: Button {
+                    kind: "primary";
+                    large: true;
+                    width: 220px;
+                    text: LauncherState.game-running ? "Running" : "Play offline";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/play.svg");
+                    enabled: !LauncherState.game-running && !LauncherState.launch-busy;
+                    clicked => { LauncherState.play-online(); }
+                }
+                if LauncherState.installed && !LauncherState.classic-rosters && !LauncherState.signed-in: Button {
+                    kind: "primary";
+                    large: true;
+                    text: "Sign in to play online";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/login.svg");
+                    clicked => { LauncherState.navigate("Account"); }
+                }
+                if root.online-ready: Button {
+                    kind: "primary";
+                    large: true;
+                    width: 220px;
+                    text: LauncherState.game-running ? "Running" : LauncherState.launch-busy ? "Starting..." : "Play online";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/play.svg");
+                    enabled: !LauncherState.game-running && !LauncherState.launch-busy;
+                    clicked => { LauncherState.play-online(); }
+                }
+                if root.online-ready: VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: LauncherState.launch-busy ? "Updating rosters, photos and logos" : "Server";
+                        color: Theme.text-3;
+                        font-size: 12px;
+                    }
+                    Text { text: LauncherState.server-host; color: Theme.text; font-size: 13px; font-weight: 500; }
+                }
+            }
+        }
+    }
+
+    // How to get into a game, and what to do when that goes wrong.
+    if LauncherState.installed: HorizontalLayout {
+        spacing: 36px;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            spacing: 14px;
+            alignment: start;
+            Text { text: "Finding a game"; color: Theme.text; font-size: 15px; font-weight: 600; }
+            for line[i] in [
+                "Click Play online, then choose Online Versus in NHL Legacy.",
+                "Pick Ranked Quick Match, or create or browse a game.",
+                "Both players need the same game build and rosters. RinkSide keeps those in step.",
+            ]: HorizontalLayout {
+                spacing: 14px;
+                Display { text: i + 1; color: Theme.accent-text; font-size: 22px; width: 14px; y: -3px; }
+                Body { text: line; horizontal-stretch: 1; }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.divider; }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: 10px;
+            alignment: start;
+            Text { text: "Trouble connecting?"; color: Theme.text; font-size: 15px; font-weight: 600; }
+            Body { text: "After closing the game, send its log to the server admins so they can see what went wrong."; }
+            HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Button {
+                    text: LauncherState.report-busy ? "Sending..." : "Report a problem";
+                    enabled: LauncherState.signed-in && !LauncherState.report-busy;
+                    clicked => { LauncherState.report-problem(); }
+                }
+            }
+            Body { text: "Frame rate, resolution and display mode are in Settings."; font-size: 12px; color: Theme.text-3; }
+        }
+    }
+}

@@ -1,59 +1,41 @@
-// The RinkSide launcher window: frameless, with its own title bar.
+// The RinkSide launcher window: frameless, with tabs in its own title bar and
+// the friends list down the right side.
 
+import "assets/fonts/BarlowCondensed-SemiBold.ttf";
+import "assets/fonts/BarlowCondensed-Bold.ttf";
 import { Theme } from "theme.slint";
 import { LauncherState, WindowChrome, Friend, RecentGame, Profile } from "state.slint";
-import { Icon, Avatar, ProgressBar } from "widgets.slint";
+import { Icon, IconButton, Avatar, ProgressBar } from "widgets.slint";
 import { DragArea, CaptionButtons, ResizeEdges } from "chrome.slint";
-import { InstallPage, PlayPage, AccountPage, ProfilePage, FriendsPage, SettingsPage } from "pages.slint";
+import { PlayPage } from "play.slint";
+import { InstallPage } from "install.slint";
+import { AccountPage } from "account.slint";
+import { ProfilePage } from "profile.slint";
+import { SettingsPage } from "settings.slint";
+import { FriendsRail } from "friends.slint";
 
 export { LauncherState, WindowChrome, Friend, RecentGame, Profile }
 
-component NavItem inherits Rectangle {
+component Tab inherits Rectangle {
     in property <string> text;
-    in property <image> icon;
     in property <string> page;
-    in property <int> badge;
     property <bool> selected: LauncherState.page == root.page;
-    height: 40px;
-    border-radius: Theme.radius-m;
-    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-    animate background { duration: 110ms; }
-    Rectangle {
-        x: 0;
-        width: 3px;
-        height: root.selected ? 18px : 0px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 2px;
-        background: Theme.accent-text;
-        animate height { duration: 160ms; easing: ease-out; }
+    width: label.preferred-width + 30px;
+    label := Text {
+        text: root.text;
+        color: root.selected || touch.has-hover ? Theme.text : Theme.text-2;
+        font-size: 14px;
+        font-weight: root.selected ? 600 : 500;
+        animate color { duration: 110ms; }
     }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
-        spacing: 12px;
-        Icon {
-            source: root.icon;
-            tint: root.selected ? Theme.accent-text : Theme.text-2;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - self.height) / 2;
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: root.text;
-            color: root.selected ? Theme.text : Theme.text-2;
-            font-size: 14px;
-            font-weight: root.selected ? 600 : 500;
-            vertical-alignment: center;
-        }
-        if root.badge > 0: Rectangle {
-            width: max(20px, count.preferred-width + 12px);
-            height: 20px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 10px;
-            background: Theme.accent;
-            count := Text { text: root.badge; color: #ffffff; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        }
+    Rectangle {
+        y: parent.height - self.height;
+        height: 2px;
+        width: root.selected ? label.preferred-width + 6px : 0px;
+        x: (parent.width - self.width) / 2;
+        border-radius: 1px;
+        background: Theme.accent-text;
+        animate width { duration: 160ms; easing: ease-out; }
     }
     touch := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -61,146 +43,149 @@ component NavItem inherits Rectangle {
     }
 }
 
+// Who is signed in, in the title bar. Opens the sign-in page when nobody is.
+component AccountChip inherits Rectangle {
+    width: row.preferred-width + 20px;
+    height: 36px;
+    border-radius: 18px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 110ms; }
+    row := HorizontalLayout {
+        x: 8px;
+        spacing: 9px;
+        if LauncherState.signed-in: Avatar {
+            size: 26px;
+            initial: LauncherState.initial;
+            online: true;
+            y: (parent.height - self.height) / 2;
+        }
+        if !LauncherState.signed-in: Rectangle {
+            width: 26px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 13px;
+            background: Theme.surface-3;
+            Icon { source: @image-url("assets/icons/user.svg"); tint: Theme.text-2; width: 14px; height: 14px; }
+        }
+        Text {
+            text: LauncherState.signed-in ? LauncherState.username : "Sign in";
+            color: LauncherState.signed-in ? Theme.text : Theme.accent-text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { LauncherState.navigate(LauncherState.signed-in ? "Profile" : "Account"); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "RinkSide";
     icon: @image-url("../../../../../res/rinkside.png");
     no-frame: true;
-    preferred-width: 1120px;
+    preferred-width: 1200px;
     preferred-height: 740px;
     min-width: 960px;
-    min-height: 640px;
+    min-height: 620px;
     background: Theme.window;
     default-font-size: 14px;
     default-font-family: "Segoe UI";
 
-    HorizontalLayout {
-        // --- Sidebar ---
+    property <length> bar-height: 56px;
+    property <bool> rail: LauncherState.friends-open && LauncherState.page != "Account";
+    property <length> rail-width: 292px;
+
+    VerticalLayout {
+        // --- Title bar: brand, tabs, account, window buttons ---
         Rectangle {
-            width: 236px;
+            height: root.bar-height;
             background: Theme.sidebar;
             DragArea { }
-            VerticalLayout {
-                padding: 14px;
-                padding-top: 0px;
-                spacing: 4px;
-                // The brand, in the title-bar band.
+            HorizontalLayout {
+                padding-left: 22px;
+                spacing: 0px;
+                Image {
+                    source: @image-url("assets/wordmark.png");
+                    height: 24px;
+                    width: 112px;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: contain;
+                }
+                Rectangle { width: 30px; }
+                Tab { text: "Play"; page: "Play"; }
+                Tab { text: "Profile"; page: "Profile"; }
+                Tab { text: "Install"; page: "Install"; }
+                Tab { text: "Settings"; page: "Settings"; }
+                Rectangle { horizontal-stretch: 1; }
+                // Work in progress.
+                if LauncherState.activity != "": HorizontalLayout {
+                    spacing: 10px;
+                    padding-right: 14px;
+                    ProgressBar { indeterminate: true; width: 48px; height: 3px; y: (parent.height - self.height) / 2; }
+                    Text {
+                        width: min(self.preferred-width, 300px);
+                        text: LauncherState.activity;
+                        color: Theme.text-2;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        
+                    }
+                }
+                AccountChip { y: (parent.height - self.height) / 2; }
+                Rectangle { width: 4px; }
+                // Show or hide the friends list, with the number of requests waiting.
                 Rectangle {
-                    height: 64px;
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        Image {
-                            source: @image-url("assets/wordmark.png");
-                            height: 30px;
-                            width: 136px;
-                            y: (parent.height - self.height) / 2;
-                            image-fit: contain;
-                        }
+                    width: 40px;
+                    IconButton {
+                        size: 36px;
+                        icon: @image-url("assets/icons/users.svg");
+                        clicked => { LauncherState.friends-open = !LauncherState.friends-open; }
+                    }
+                    if LauncherState.incoming-requests > 0: Rectangle {
+                        x: 22px;
+                        y: 10px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: Theme.accent;
+                        border-width: 2px;
+                        border-color: Theme.sidebar;
+                        Text { text: LauncherState.incoming-requests; color: #ffffff; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
-                Rectangle { height: 8px; }
-                NavItem { text: "Play"; page: "Play"; icon: @image-url("assets/icons/play.svg"); }
-                NavItem { text: "Install"; page: "Install"; icon: @image-url("assets/icons/download.svg"); }
-                NavItem { text: "Profile"; page: "Profile"; icon: @image-url("assets/icons/trophy.svg"); }
-                NavItem { text: "Friends"; page: "Friends"; icon: @image-url("assets/icons/users.svg"); badge: LauncherState.incoming-requests; }
-                NavItem { text: "Settings"; page: "Settings"; icon: @image-url("assets/icons/sliders.svg"); }
-                Rectangle { vertical-stretch: 1; }
-                // Who is signed in.
-                Rectangle {
-                    height: 60px;
-                    border-radius: Theme.radius-l;
-                    background: account-touch.has-hover ? Theme.surface-2 : Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    animate background { duration: 110ms; }
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        if LauncherState.signed-in: Avatar {
-                            initial: LauncherState.initial;
-                            online: true;
-                            y: (parent.height - self.height) / 2;
-                        }
-                        if !LauncherState.signed-in: Rectangle {
-                            width: 34px;
-                            height: 34px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 17px;
-                            background: Theme.surface-3;
-                            Icon { source: @image-url("assets/icons/user.svg"); tint: Theme.text-2; width: 16px; height: 16px; }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 1px;
-                            Text {
-                                text: LauncherState.signed-in ? LauncherState.username : "Not signed in";
-                                color: Theme.text;
-                                font-size: 13px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: LauncherState.signed-in ? "Online" : "Sign in to play online";
-                                color: LauncherState.signed-in ? Theme.good : Theme.accent-text;
-                                font-size: 11px;
-                            }
-                        }
-                    }
-                    account-touch := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { LauncherState.navigate(LauncherState.signed-in ? "Settings" : "Account"); }
-                    }
-                }
-                Text {
-                    text: "Version " + LauncherState.version;
-                    color: Theme.text-3;
-                    font-size: 11px;
-                    horizontal-alignment: center;
-                }
+                Rectangle { width: 10px; }
+                Rectangle { width: 1px; height: 20px; y: (parent.height - self.height) / 2; background: Theme.divider; }
+                CaptionButtons { }
             }
-            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.divider; }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.divider; }
         }
 
-        // --- Title bar and page ---
-        VerticalLayout {
-            horizontal-stretch: 1;
+        // --- The page, and the friends list beside it ---
+        HorizontalLayout {
+            vertical-stretch: 1;
             Rectangle {
-                height: 44px;
-                DragArea { }
-                HorizontalLayout {
-                    padding-left: 36px;
-                    spacing: 12px;
-                    // Work in progress, in the title bar.
-                    if LauncherState.activity != "": HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-                        ProgressBar { indeterminate: true; width: 60px; height: 4px; y: (parent.height - self.height) / 2; }
-                        Text { text: LauncherState.activity; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    CaptionButtons { }
-                }
-            }
-            Rectangle {
-                vertical-stretch: 1;
+                horizontal-stretch: 1;
                 if LauncherState.page == "Install": InstallPage { }
                 if LauncherState.page == "Play": PlayPage { }
                 if LauncherState.page == "Account": AccountPage { }
                 if LauncherState.page == "Profile": ProfilePage { }
-                if LauncherState.page == "Friends": FriendsPage { }
                 if LauncherState.page == "Settings": SettingsPage { }
             }
+            if root.rail: FriendsRail { width: root.rail-width; }
         }
     }
 
-    // The latest message, floating at the bottom.
+    // The latest message, floating at the bottom of the page.
+    property <length> page-width: root.width - (root.rail ? root.rail-width : 0px);
     if LauncherState.toast != "": toast := Rectangle {
-        x: 236px + (parent.width - 236px - self.width) / 2;
+        x: (root.page-width - self.width) / 2;
         y: parent.height - self.height - 24px;
-        width: min(toast-text.preferred-width + 64px, parent.width - 236px - 80px);
-        height: 44px;
-        border-radius: 22px;
+        width: min(toast-text.preferred-width + 60px, root.page-width - 80px);
+        height: 42px;
+        border-radius: Theme.radius-l;
         background: Theme.surface-3;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -208,14 +193,14 @@ export component AppWindow inherits Window {
         drop-shadow-offset-y: 8px;
         drop-shadow-color: #00000099;
         HorizontalLayout {
-            padding-left: 18px;
+            padding-left: 16px;
             padding-right: 18px;
             spacing: 10px;
             Rectangle {
-                width: 8px;
-                height: 8px;
+                width: 3px;
+                height: 16px;
                 y: (parent.height - self.height) / 2;
-                border-radius: 4px;
+                border-radius: 2px;
                 background: Theme.accent-text;
             }
             toast-text := Text {

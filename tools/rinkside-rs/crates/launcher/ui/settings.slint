@@ -1,0 +1,235 @@
+// The Settings page: graphics, Linux runner, updates, account, about.
+
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { LauncherState } from "state.slint";
+import { Icon, Button, TextField, Dropdown, Toggle, Card, SettingRow, SectionHeading, Body } from "widgets.slint";
+import { Page } from "page.slint";
+
+export component SettingsPage inherits Page {
+    title: "Settings";
+    reading-width: 860px;
+    property <string> current-password;
+    property <string> new-password;
+    property <string> again-password;
+
+    if LauncherState.installed: VerticalLayout {
+        spacing: 12px;
+        SectionHeading { title: "Graphics"; subtitle: "Applied the next time the game starts. The in-game F1 menu changes the same settings."; }
+        Card {
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                SettingRow {
+                    title: "Frame rate";
+                    description: "Uncapped turns V-Sync off. The game speed stays the same.";
+                    Dropdown {
+                        width: 260px;
+                        model: ["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"];
+                        current-index <=> LauncherState.fps-index;
+                        selected(i) => { LauncherState.set-graphic("fps", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Display";
+                    Dropdown {
+                        width: 260px;
+                        model: ["Windowed", "Borderless", "Fullscreen"];
+                        current-index <=> LauncherState.display-index;
+                        selected(i) => { LauncherState.set-graphic("display", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Window size";
+                    description: "Used when the game runs in a window.";
+                    Dropdown {
+                        width: 260px;
+                        model: LauncherState.window-sizes;
+                        enabled: LauncherState.display-index == 0;
+                        current-index <=> LauncherState.window-size-index;
+                        selected(i) => { LauncherState.set-graphic("size", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Render resolution";
+                    description: "1440p is sharper and needs about 4x the GPU work.";
+                    Dropdown {
+                        width: 260px;
+                        model: ["720p (console)", "1440p (sharper)"];
+                        current-index <=> LauncherState.render-index;
+                        selected(i) => { LauncherState.set-graphic("render", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Upscaling";
+                    Dropdown {
+                        width: 260px;
+                        model: LauncherState.upscale-names;
+                        current-index <=> LauncherState.upscale-index;
+                        selected(i) => { LauncherState.set-graphic("upscale", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Texture filtering";
+                    Dropdown {
+                        width: 260px;
+                        model: ["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"];
+                        current-index <=> LauncherState.aniso-index;
+                        selected(i) => { LauncherState.set-graphic("aniso", i); }
+                    }
+                }
+                SettingRow {
+                    title: "Anti-aliasing";
+                    description: "FXAA smooths edges and softens HUD text a little.";
+                    last: true;
+                    Dropdown {
+                        width: 260px;
+                        model: ["Off", "FXAA"];
+                        current-index <=> LauncherState.aa-index;
+                        selected(i) => { LauncherState.set-graphic("aa", i); }
+                    }
+                }
+            }
+        }
+    }
+
+    if LauncherState.show-runner: VerticalLayout {
+        spacing: 12px;
+        SectionHeading { title: "Running on Linux"; }
+        Card {
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                SettingRow {
+                    title: "Run the game with";
+                    description: LauncherState.runner-note;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Dropdown {
+                            width: 300px;
+                            model: LauncherState.runner-names;
+                            current-index <=> LauncherState.runner-index;
+                            selected(i) => { LauncherState.set-runner(i); }
+                        }
+                        Button { text: "Browse"; clicked => { LauncherState.browse-runner(); } }
+                    }
+                }
+                SettingRow {
+                    title: "Proton folder";
+                    description: "Optional. A Proton outside Steam, or a folder of them (like a compatibilitytools.d). Its Protons join the list above.";
+                    last: true;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField {
+                            width: 300px;
+                            placeholder: "~/.local/share/Steam/compatibilitytools.d";
+                            text <=> LauncherState.proton-dir;
+                            edited(text) => { LauncherState.proton-dir-edited(text); }
+                        }
+                        Button { text: "Browse"; clicked => { LauncherState.browse-proton-dir(); } }
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+        SectionHeading { title: "Updates"; }
+        Card {
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                SettingRow {
+                    title: "RinkSide " + LauncherState.version;
+                    description: LauncherState.update-note != "" ? LauncherState.update-note
+                        : LauncherState.packaged ? "Checks the server for a new release." : "A development build: it doesn't update itself.";
+                    last: !LauncherState.packaged;
+                    if LauncherState.packaged: Button {
+                        text: LauncherState.update-busy ? "Checking..." : "Check for updates";
+                        has-icon: true;
+                        icon: @image-url("assets/icons/refresh.svg");
+                        enabled: !LauncherState.update-busy && !LauncherState.game-running;
+                        clicked => { LauncherState.check-updates(); }
+                    }
+                }
+                if LauncherState.packaged: SettingRow {
+                    title: "Update automatically";
+                    description: "Install the server's release when RinkSide starts. Off keeps a build you copied in yourself.";
+                    last: true;
+                    Toggle {
+                        checked <=> LauncherState.auto-update;
+                        toggled(on) => { LauncherState.set-auto-update(on); }
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+        SectionHeading { title: "Account"; }
+        Card {
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                SettingRow {
+                    title: LauncherState.signed-in ? "Signed in as " + LauncherState.username : "Not signed in";
+                    description: LauncherState.signed-in ? "Signing out here also ends the session on the server." : "Sign in to play online.";
+                    last: !LauncherState.signed-in;
+                    if LauncherState.signed-in: Button { kind: "danger"; text: "Sign out"; clicked => { LauncherState.sign-out(); } }
+                    if !LauncherState.signed-in: Button { kind: "primary"; text: "Sign in"; clicked => { LauncherState.navigate("Account"); } }
+                }
+                if LauncherState.signed-in: VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 18px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text { text: "Change password"; color: Theme.text; font-size: 14px; font-weight: 500; }
+                        Text { text: "A new password signs out every other PC."; color: Theme.text-3; font-size: 12px; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { horizontal-stretch: 1; text <=> root.current-password; password: true; placeholder: "Current password"; }
+                        TextField { horizontal-stretch: 1; text <=> root.new-password; password: true; placeholder: "New password (8+)"; }
+                        TextField { horizontal-stretch: 1; text <=> root.again-password; password: true; placeholder: "New password again"; }
+                        Button {
+                            text: "Change";
+                            enabled: !LauncherState.password-busy && root.current-password != "" && root.new-password != "";
+                            clicked => { LauncherState.change-password(root.current-password, root.new-password, root.again-password); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+        SectionHeading { title: "About"; }
+        Card {
+            HorizontalLayout {
+                padding: 18px;
+                padding-left: 22px;
+                spacing: 20px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    Text { text: "RinkSide"; color: Theme.text; font-size: 14px; font-weight: 500; }
+                    Text { text: "The NHL Legacy PC port's launcher. Its interface is built with Slint."; color: Theme.text-3; font-size: 12px; wrap: word-wrap; }
+                }
+                AboutSlint { width: 190px; height: 104px; }
+            }
+        }
+    }
+
+    // The password fields clear once a change goes through.
+    property <int> password-changes: LauncherState.password-changes;
+    changed password-changes => {
+        root.current-password = "";
+        root.new-password = "";
+        root.again-password = "";
+    }
+}

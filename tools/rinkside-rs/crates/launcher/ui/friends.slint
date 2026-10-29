@@ -1,0 +1,287 @@
+// The friends list down the right side of the window: add someone, answer
+// requests, see who's in the game. It scrolls on its own.
+
+import { Theme } from "theme.slint";
+import { LauncherState } from "state.slint";
+import { Icon, Button, IconButton, TextField, Avatar, Body, Scroller, Display } from "widgets.slint";
+
+// A small heading over a group of people, with its count.
+component GroupHeading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> count;
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 14px;
+    padding-bottom: 4px;
+    Text { text: root.text; color: Theme.text-3; font-size: 12px; font-weight: 600; horizontal-stretch: 1; }
+    Text { text: root.count; color: Theme.text-3; font-size: 12px; }
+}
+
+// One person. Buttons on the right; `hover-only` shows them on hover.
+component PersonRow inherits Rectangle {
+    in property <string> name;
+    in property <string> initial;
+    in property <bool> online;
+    in property <bool> dim;
+    in property <string> status;
+    in property <color> status-color: Theme.text-3;
+    in property <bool> can-accept;
+    in property <bool> can-add;
+    in property <bool> can-remove;
+    in property <bool> hover-only;
+    in property <bool> enabled: true;
+    callback accept();
+    callback add();
+    callback remove();
+    property <bool> show: !root.hover-only || hover.has-hover;
+    height: 48px;
+    border-radius: Theme.radius-m;
+    background: hover.has-hover ? Theme.hover : transparent;
+    hover := TouchArea { }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 10px;
+        Avatar {
+            size: 30px;
+            initial: root.initial;
+            online: root.online;
+            opacity: root.dim ? 0.55 : 1.0;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 0px;
+            Text { text: root.name; color: root.dim ? Theme.text-2 : Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+            if root.status != "": Text { text: root.status; color: root.status-color; font-size: 11px; overflow: elide; }
+        }
+        if root.can-accept: IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 28px;
+            icon-size: 14px;
+            primary: true;
+            icon: @image-url("assets/icons/check.svg");
+            enabled: root.enabled;
+            clicked => { root.accept(); }
+        }
+        if root.can-add: IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 28px;
+            icon-size: 14px;
+            icon: @image-url("assets/icons/plus.svg");
+            enabled: root.enabled;
+            clicked => { root.add(); }
+        }
+        if root.can-remove && root.show: IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 28px;
+            icon-size: 14px;
+            danger: true;
+            icon: @image-url("assets/icons/x.svg");
+            enabled: root.enabled;
+            clicked => { root.remove(); }
+        }
+    }
+}
+
+export component FriendsRail inherits Rectangle {
+    property <string> new-friend;
+    property <int> offline-count: LauncherState.friends.length - LauncherState.friends-online;
+    property <int> others: LauncherState.online-players.length;
+    background: Theme.sidebar;
+
+    Rectangle { x: 0; width: 1px; background: Theme.divider; }
+
+    VerticalLayout {
+        padding-top: 18px;
+        padding-left: 1px;
+        spacing: 0px;
+
+        // Heading.
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 10px;
+            spacing: 4px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+                Display { text: "Friends"; font-size: 22px; font-weight: 600; }
+                if LauncherState.signed-in && LauncherState.friends-loaded: Text {
+                    text: LauncherState.friends-online + " of " + LauncherState.friends.length + " in the game";
+                    color: Theme.text-3;
+                    font-size: 12px;
+                }
+            }
+            if LauncherState.signed-in: IconButton {
+                y: 2px;
+                icon: @image-url("assets/icons/refresh.svg");
+                enabled: !LauncherState.friends-busy;
+                clicked => { LauncherState.refresh-friends(); }
+            }
+            IconButton {
+                y: 2px;
+                icon: @image-url("assets/icons/panel-right.svg");
+                clicked => { LauncherState.friends-open = false; }
+            }
+        }
+
+        if !LauncherState.signed-in: VerticalLayout {
+            padding: 18px;
+            padding-top: 28px;
+            spacing: 14px;
+            Body { text: "Sign in to add friends, see who's in the game and answer requests."; }
+            HorizontalLayout {
+                alignment: start;
+                Button { kind: "primary"; text: "Sign in"; clicked => { LauncherState.navigate("Account"); } }
+            }
+        }
+
+        // Add someone.
+        if LauncherState.signed-in: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 14px;
+            padding-bottom: 6px;
+            spacing: 6px;
+            TextField {
+                horizontal-stretch: 1;
+                text <=> root.new-friend;
+                placeholder: "Add a friend by username";
+                has-icon: true;
+                icon: @image-url("assets/icons/user.svg");
+                enabled: !LauncherState.friend-action-busy;
+                accepted => {
+                    if (root.new-friend != "") { LauncherState.add-friend(root.new-friend); root.new-friend = ""; }
+                }
+            }
+            IconButton {
+                size: 38px;
+                primary: root.new-friend != "";
+                icon: @image-url("assets/icons/plus.svg");
+                enabled: !LauncherState.friend-action-busy && root.new-friend != "";
+                clicked => { LauncherState.add-friend(root.new-friend); root.new-friend = ""; }
+            }
+        }
+
+        if LauncherState.signed-in: Scroller {
+            vertical-stretch: 1;
+            gutter: 6px;
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                padding-bottom: 18px;
+                spacing: 0px;
+
+                if !LauncherState.friends-loaded: Body {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: LauncherState.friends-busy ? "Loading your friends..." : "Couldn't reach the server. Check your connection, then refresh.";
+                    font-size: 12px;
+                }
+
+                // Requests.
+                if LauncherState.incoming.length + LauncherState.outgoing.length > 0: GroupHeading {
+                    text: "Requests";
+                    count: LauncherState.incoming.length + LauncherState.outgoing.length;
+                }
+                for who in LauncherState.incoming: PersonRow {
+                    name: who;
+                    initial: "+";
+                    status: "Wants to be friends";
+                    status-color: Theme.warn;
+                    can-accept: true;
+                    can-remove: true;
+                    enabled: !LauncherState.friend-action-busy;
+                    accept => { LauncherState.accept-friend(who); }
+                    remove => { LauncherState.remove-friend(who); }
+                }
+                for who in LauncherState.outgoing: PersonRow {
+                    name: who;
+                    initial: "?";
+                    dim: true;
+                    status: "Request sent";
+                    can-remove: true;
+                    hover-only: true;
+                    enabled: !LauncherState.friend-action-busy;
+                    remove => { LauncherState.remove-friend(who); }
+                }
+
+                // Friends in the game, then the rest.
+                if LauncherState.friends-loaded && LauncherState.friends-online > 0: GroupHeading {
+                    text: "In the game";
+                    count: LauncherState.friends-online;
+                }
+                for f in LauncherState.friends: VerticalLayout {
+                    if f.online: PersonRow {
+                        name: f.name;
+                        initial: f.initial;
+                        online: true;
+                        status: "Playing NHL Legacy";
+                        status-color: Theme.good;
+                        can-remove: true;
+                        hover-only: true;
+                        enabled: !LauncherState.friend-action-busy;
+                        remove => { LauncherState.remove-friend(f.name); }
+                    }
+                }
+                if LauncherState.friends-loaded && root.offline-count > 0: GroupHeading {
+                    text: "Offline";
+                    count: root.offline-count;
+                }
+                for f in LauncherState.friends: VerticalLayout {
+                    if !f.online: PersonRow {
+                        name: f.name;
+                        initial: f.initial;
+                        dim: true;
+                        can-remove: true;
+                        hover-only: true;
+                        enabled: !LauncherState.friend-action-busy;
+                        remove => { LauncherState.remove-friend(f.name); }
+                    }
+                }
+                if LauncherState.friends-loaded && LauncherState.friends.length == 0
+                    && LauncherState.incoming.length + LauncherState.outgoing.length == 0: Body {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: "No friends yet. Add someone by their RinkSide username, or from the players online below.";
+                    font-size: 12px;
+                }
+
+                // Everyone else online.
+                if LauncherState.friends-loaded && root.others > 0: GroupHeading {
+                    text: "Online now";
+                }
+                for p in LauncherState.online-players: VerticalLayout {
+                    if p.relation != "Friend": PersonRow {
+                        name: p.name;
+                        initial: p.initial;
+                        online: true;
+                        status: p.relation != "" ? (p.in-game ? p.relation + ", in a game" : p.relation)
+                                                 : (p.in-game ? "In a game" : "In RinkSide");
+                        status-color: p.in-game ? Theme.good : Theme.text-3;
+                        can-add: p.relation == "";
+                        enabled: !LauncherState.friend-action-busy;
+                        add => { LauncherState.add-friend(p.name); }
+                    }
+                }
+
+                // How playing a friend works.
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 22px;
+                    spacing: 4px;
+                    Text { text: "Playing a friend"; color: Theme.text-2; font-size: 12px; font-weight: 600; }
+                    Body {
+                        text: "Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join.";
+                        font-size: 11px;
+                        color: Theme.text-3;
+                    }
+                }
+            }
+        }
+
+        if !LauncherState.signed-in: Rectangle { vertical-stretch: 1; }
+    }
+}
