@@ -343,6 +343,11 @@ if(WIN32)
     set(RINKSIDE_BRANDING "${CMAKE_CURRENT_SOURCE_DIR}/resources/branding")
     configure_file(resources/branding/branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/branding.rc" @ONLY)
     target_sources(nhllegacy PRIVATE src/branding_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/branding.rc")
+    # The .rc embeds these files: rebuild the resource when the art changes.
+    file(GLOB_RECURSE RINKSIDE_BRANDING_FILES CONFIGURE_DEPENDS
+         "${RINKSIDE_BRANDING}/*.bc3" "${RINKSIDE_BRANDING}/*.png")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/branding.rc" PROPERTIES
+                                OBJECT_DEPENDS "${RINKSIDE_BRANDING_FILES}")
     set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/modern-teams")
     configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
     target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
