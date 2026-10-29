@@ -19,6 +19,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <cstdlib>
 #include <cstring>
@@ -1967,4 +1969,218 @@ extern "C" REX_FUNC(sub_82F999D0) {
   if (ctx.r3.u32 != 0) return;
   const uint32_t dbid = REX_LOAD_U32(card + 616);
   if (dbid >= 6000000 && dbid < 6100000) ctx.r3.u64 = REX_LOAD_U32(card + 676);
+}
+
+// --- HUT: the club's team (logo and jerseys), picked before a game ------------------------
+// A HUT club is a custom team: 130000 is the local user's club in every HUT game (single
+// player, Play a Friend, Online Seasons). Its logo and jerseys were its active logo and kit
+// cards, which no one could change, so every club wore the Ducks' home jersey. Now single
+// player's Select Teams lists the NHL teams on the club's side (tools/ui_patch.py asks
+// ION_Team.GetIDs(31337) for them, the club's team first); the one picked is the club's team
+// while its players play: the club wears that team's logo, and its Select Jerseys lists every
+// jersey of that team (as does the opponent's: its kits' team's). The pick is kept in the
+// account's folder (hut_club_team.txt). Online none of this applies (see ClubTeamOf).
+namespace {
+
+constexpr uint32_t kAptTop = 0x83D953D8;          // the Apt natives' argument stack: top index
+constexpr uint32_t kAptArgs = 0x83D953E0;         // ... and its values
+constexpr uint32_t kGameSetup = 0x83D94190;       // ION_GameSetup's service
+constexpr uint32_t kTeamService = 0x83D942D0;     // ION_Team's
+constexpr uint32_t kUniformService = 0x83D942E8;  // ION_Uniform's
+constexpr uint32_t kTeamList = 0x83B5CFC0;        // ION_Team.GetIDs's list
+constexpr uint32_t kUniformList = 0x83B5CFD8;     // ION_Uniform.GetIDs's list
+constexpr uint32_t kNhlLeague = 0;
+constexpr uint32_t kLocalClub = 130000;
+constexpr uint32_t kTeamListRequest = 31337;
+constexpr uint32_t kCustomTeams = 100000;  // custom (HUT) team ids are above, NHL teams below
+
+std::mutex g_club_mutex;
+std::filesystem::path g_club_file;
+int g_club_team = -2;  // -2: not read yet, -1: none picked
+
+int PickedClubTeam() {
+  std::lock_guard lock(g_club_mutex);
+  if (g_club_team == -2) {
+    g_club_team = -1;
+    std::ifstream in(g_club_file);
+    int team = -1;
+    if (in >> team && team >= 0 && team < int(kCustomTeams)) g_club_team = team;
+  }
+  return g_club_team;
+}
+
+void PickClubTeam(uint32_t team) {
+  std::lock_guard lock(g_club_mutex);
+  g_club_team = int(team);
+  if (g_club_file.empty()) return;
+  std::ofstream out(g_club_file, std::ios::trunc);
+  out << team << "\n";
+}
+
+// The native's argument k (-1 is the first) as an int.
+uint32_t AptArg(PPCContext &ctx, uint8_t *base, int k) {
+  PPCContext c = ctx;
+  c.r3.u64 = REX_LOAD_U32(REX_LOAD_U32(kAptArgs) + (REX_LOAD_U32(kAptTop) + k) * 4);
+  sub_8247AE78(c, base);
+  return c.r3.u32;
+}
+
+// r3 = vcall(object, offset, r4..r8).
+uint32_t VCall(PPCContext &ctx, uint8_t *base, uint32_t object, uint32_t offset, uint64_t r4 = 0,
+               uint64_t r5 = 0, uint64_t r6 = 0, uint64_t r7 = 0, uint64_t r8 = 0) {
+  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(object) + offset);
+  PPCContext c = ctx;
+  c.r3.u64 = object;
+  c.r4.u64 = r4;
+  c.r5.u64 = r5;
+  c.r6.u64 = r6;
+  c.r7.u64 = r7;
+  c.r8.u64 = r8;
+  {
+    PPCContext &ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+    REX_CALL_INDIRECT_FUNC(fn);
+  }
+  return c.r3.u32;
+}
+
+}  // namespace
+
+void nhl::online::SetUserRoot(const std::filesystem::path &root) {
+  std::lock_guard lock(g_club_mutex);
+  g_club_file = root / "hut_club_team.txt";
+}
+
+// The local club's active logo (sub_82FDB800: the asset of the active logo card, which is its
+// team): the team picked, in single player. Online the club keeps its own logo: the home
+// club's also picks the arena, which both consoles must build the same.
+REX_EXTERN(__imp__sub_82FDB800);
+extern "C" REX_FUNC(sub_82FDB800) {
+  const int picked = g_in_game.load() ? -1 : PickedClubTeam();
+  if (picked < 0) {
+    __imp__sub_82FDB800(ctx, base);
+    return;
+  }
+  ctx.r3.u64 = uint32_t(picked);
+}
+
+// ION_GameSetup.SetTeam(side, team) (sub_826F0098): the club's side given an NHL team keeps
+// the club, which wears that team from now on.
+REX_EXTERN(__imp__sub_826F0098);
+extern "C" REX_FUNC(sub_826F0098) {
+  const uint32_t side = AptArg(ctx, base, -1), team = AptArg(ctx, base, -2);
+  const uint32_t setup = REX_LOAD_U32(kGameSetup);
+  const uint32_t current = VCall(ctx, base, setup, 12, side);  // GetTeam(side)
+  if (team >= kCustomTeams || current != kLocalClub) {
+    __imp__sub_826F0098(ctx, base);
+    return;
+  }
+  REXLOG_INFO("[hut] the club wears team {}", team);
+  PickClubTeam(team);
+  // SetTeam(side, the club): left unset, the side would be the team of the jersey it wears.
+  VCall(ctx, base, setup, 16, side, current);
+  sub_826EAE78(ctx, base);  // the native's return value (undefined)
+}
+
+// ION_Team.GetIDs (sub_826F24A0): GetIDs(31337) is the NHL teams, the club's team first.
+REX_EXTERN(__imp__sub_826F24A0);
+extern "C" REX_FUNC(sub_826F24A0) {
+  if (AptArg(ctx, base, -1) != kTeamListRequest) {
+    __imp__sub_826F24A0(ctx, base);
+    return;
+  }
+  { PPCContext c = ctx; c.r3.u64 = kTeamList; sub_826EB708(c, base); }
+  VCall(ctx, base, REX_LOAD_U32(kTeamService), 4, kNhlLeague, 0, 0, 0, kTeamList);
+  const uint32_t list = REX_LOAD_U32(kTeamList + 4);  // its items at +32, how many at +40
+  const uint32_t items = list ? REX_LOAD_U32(list + 32) : 0, count = list ? REX_LOAD_U32(list + 40) : 0;
+  PPCContext c = ctx;
+  sub_82FDB800(c, base);
+  const uint32_t club = c.r3.u32;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t value = REX_LOAD_U32(items + 4 * i);
+    c.r3.u64 = value;
+    sub_8247AE78(c, base);
+    if (c.r3.u32 != club) continue;
+    for (uint32_t j = i; j > 0; --j) REX_STORE_U32(items + 4 * j, REX_LOAD_U32(items + 4 * (j - 1)));
+    REX_STORE_U32(items, value);
+    break;
+  }
+  ctx.r3.u64 = list;
+}
+
+namespace {
+
+// A team's jerseys as ION_Uniform.GetIDs lists them: an NHL team's are team * 100 + n; a HUT
+// club's are its kits, kit card DBID * 100 + asset (Boston's home kit card 6300002 -> 630000217),
+// which the game can only draw as a blank "custom" jersey.
+std::vector<uint32_t> TeamUniforms(PPCContext &ctx, uint8_t *base, uint32_t team, uint32_t filter = 0,
+                                   uint32_t column = 0, uint32_t order = 1) {
+  PPCContext c = ctx;
+  c.r3.u64 = kUniformList;
+  sub_826EB708(c, base);
+  VCall(ctx, base, REX_LOAD_U32(kUniformService), 4, team, filter, column, order, kUniformList);
+  std::vector<uint32_t> ids;
+  const uint32_t list = REX_LOAD_U32(kUniformList + 4);  // its items at +32, how many at +40
+  const uint32_t items = list ? REX_LOAD_U32(list + 32) : 0, count = list ? REX_LOAD_U32(list + 40) : 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    c.r3.u64 = REX_LOAD_U32(items + 4 * i);
+    sub_8247AE78(c, base);
+    ids.push_back(c.r3.u32);
+  }
+  return ids;
+}
+
+// The NHL team a HUT club wears in single player: the local club's is the one picked (or its
+// active logo's), the opponent's its kits' team; -1 for a team that isn't a HUT club. Online
+// the clubs keep the game's own jerseys: a club wearing another team's jersey there threw the
+// consoles out of sync at the opening faceoff.
+int ClubTeamOf(PPCContext &ctx, uint8_t *base, uint32_t team) {
+  if (team < kCustomTeams || g_in_game.load()) return -1;
+  if (team == kLocalClub) {
+    if (const int picked = PickedClubTeam(); picked >= 0) return picked;
+    PPCContext c = ctx;
+    sub_82FDB800(c, base);
+    return int(c.r3.u32);
+  }
+  const std::vector<uint32_t> kits = TeamUniforms(ctx, base, team);
+  if (kits.empty() || kits[0] < 600000000u) return -1;
+  return int((kits[0] / 100) % kCustomTeams);  // the kit card's DBID less its 6300000 / 6400000 base
+}
+
+}  // namespace
+
+// ION_Uniform.GetIDs(team, filter, column, order) (sub_826F2770): a HUT club's jerseys are its
+// team's.
+REX_EXTERN(__imp__sub_826F2770);
+extern "C" REX_FUNC(sub_826F2770) {
+  const int team = ClubTeamOf(ctx, base, AptArg(ctx, base, -1));
+  if (team < 0) {
+    __imp__sub_826F2770(ctx, base);
+    return;
+  }
+  TeamUniforms(ctx, base, uint32_t(team), AptArg(ctx, base, -2), AptArg(ctx, base, -3), AptArg(ctx, base, -4));
+  ctx.r3.u64 = REX_LOAD_U32(kUniformList + 4);
+}
+
+// ION_GameSetup.GetUniform(side) (sub_826F0128), the jersey Select Jerseys starts on: a HUT
+// club's is still one of its squad's (home or away), not one of its team's; it is its team's
+// jersey in the same place (home for home, away for away).
+REX_EXTERN(__imp__sub_826F0128);
+extern "C" REX_FUNC(sub_826F0128) {
+  const uint32_t side = AptArg(ctx, base, -1);
+  const uint32_t setup = REX_LOAD_U32(kGameSetup);
+  uint32_t uniform = VCall(ctx, base, setup, 20, side);
+  const uint32_t club = VCall(ctx, base, setup, 12, side);
+  const int team = ClubTeamOf(ctx, base, club);
+  if (team >= 0) {
+    const std::vector<uint32_t> squad = TeamUniforms(ctx, base, club);
+    const std::vector<uint32_t> jerseys = TeamUniforms(ctx, base, uint32_t(team));
+    if (!jerseys.empty() && std::find(jerseys.begin(), jerseys.end(), uniform) == jerseys.end()) {
+      const size_t at = size_t(std::find(squad.begin(), squad.end(), uniform) - squad.begin());
+      uniform = jerseys[at < jerseys.size() && at < squad.size() ? at : 0];
+    }
+  }
+  PPCContext c = ctx;
+  c.r3.u64 = uniform;
+  sub_82478EB8(c, base);
+  ctx.r3.u64 = c.r3.u64;
 }

@@ -1243,6 +1243,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             mFormation = (int)squadPromise.Value.mFormationId,
             mJerseyAwayDbId = squadPromise.Value.mJerseyAwayDbId,
             mJerseyHomeDbId = squadPromise.Value.mJerseyHomeDbId,
+            mJerseyAwayAsset = squadPromise.Value.mJerseyAwayAsset,
+            mJerseyHomeAsset = squadPromise.Value.mJerseyHomeAsset,
             mLines = squadPromise.Value.mLines,
             mLogoCardDbId = squadPromise.Value.mLogoCardDbId,
             mManager = squadPromise.Value.mManager,

@@ -9,6 +9,11 @@ public static class HutHelper
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    // NHL Legacy keeps 6 stats per card: its card record copies STAT without a bound into
+    // +56..+79, so the 10 that NHL 14 sent ran over the jersey numbers (JERS +80, JERO +81)
+    // and every player in the owner's team wore 0.
+    public const int StatSlots = 6;
+
     public static CardData ReadCardData(NpgsqlDataReader reader)
     {
         var cardData = new CardData
@@ -29,7 +34,7 @@ public static class HutHelper
             mRareFlag = (byte)reader.GetInt16(reader.GetOrdinal("rare_flag")),
             mRating = (byte)reader.GetInt16(reader.GetOrdinal("rating")),
             mSalaryCap = reader.GetInt16(reader.GetOrdinal("salary_cap")),
-            mListStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_stats")).ToList(),
+            mListStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_stats")).Take(StatSlots).ToList(),
             mCardSubTypeId = (CardSubType)reader.GetInt16(reader.GetOrdinal("sub_type")),
             mDateIssued = (uint)reader.GetInt64(reader.GetOrdinal("date_issued")),
             mTeamId = (uint)reader.GetInt32(reader.GetOrdinal("team_id")),

@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "favorite_schedule.h"
+#include "src/online/online.h"
 #include "src/dev_watch.h"
 #include "src/frame_pacing.h"
 #include "src/shader_seed.h"
@@ -183,6 +184,7 @@ class NhllegacyApp : public rex::ReXApp {
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
     nhl::schedule::Initialize(user_data_root());
+    nhl::online::SetUserRoot(user_data_root());
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
