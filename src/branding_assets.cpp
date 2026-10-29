@@ -1510,6 +1510,9 @@ constexpr ArenaSlot Backdrop(uint64_t hash, ArtId art, unsigned x0, unsigned y0,
 constexpr ArenaSlot Disc(uint64_t hash, uint32_t fill = 0) {
   return {hash, {nullptr, nullptr, kTitle, Fit::kBareDisc, false, {144, 144, 880, 880}, {}, fill}};
 }
+constexpr ArenaSlot LogoDisc(uint64_t hash, ArtId art, uint32_t fill = 0) {
+  return {hash, {nullptr, nullptr, art, Fit::kDisc, false, {144, 144, 880, 880}, {}, fill}};
+}
 constexpr ArenaSlot Clear(uint64_t hash) {
   return {hash, {nullptr, nullptr, kEmblem, Fit::kClear}};
 }
@@ -1614,13 +1617,16 @@ const ArenaSlot kArenaSlots[] = {
     Tile(0xE6C31E7F72275F43ull, kEmblem, 40, 296, 216, 472), Tile(0xE6C31E7F72275F43ull, kEmblem, 24, 24, 232, 232),
     Erase(0xE6C31E7F72275F43ull, 0, 10, 96, 38),                 // puck_777
     Tile(0xEB79BEF60ABE4CCCull, kEmblem, 40, 296, 216, 472), Erase(0xEB79BEF60ABE4CCCull, 0, 10, 96, 38), // puck_77
-    // Centre-ice discs (1024x1024, centre 512, rim at about 380): left as
-    // plain ice, no logo.
+    // Centre-ice discs (1024x1024, centre 512, rim at about 380): the EA
+    // SPORTS ones left as plain ice; the Ultimate Team and Hockey League ones
+    // (their modes' arenas) get the RinkSide title in the circle.
     Disc(0x8E24C5083AC16F13ull, 0xE6E8E6),                       // centerlogo_254 EA SPORTS
     Disc(0xCEF2C0C7F450B812ull, 0xE6E8E6),                       // centerlogo_500 EA SPORTS
     Disc(0x547ADADE3611E0A2ull),                                 // centerlogo_515 EA SPORTS (cyan)
-    Disc(0x136283D2BF8608C3ull), Disc(0x3A643B2D5C056C43ull),    // centerlogo_507/508 Hockey UT
-    Disc(0x5CB66B3169902891ull), Disc(0xA06C90D480BDACE3ull),    // centerlogo_510/511 Hockey League
+    LogoDisc(0x136283D2BF8608C3ull, kTitle),
+    LogoDisc(0x3A643B2D5C056C43ull, kTitle),                     // centerlogo_507/508 Hockey UT
+    LogoDisc(0x5CB66B3169902891ull, kTitle),
+    LogoDisc(0xA06C90D480BDACE3ull, kTitle),                     // centerlogo_510/511 Hockey League
     // Ice decals and rafter banners (transparent): replaced whole; the
     // EA SPORTS ice decals are cleared.
     Clear(0x9B07E660056DEB91ull), Clear(0xF7DC62B66FBEC51Dull),                            // EA SPORTS
