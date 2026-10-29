@@ -1202,8 +1202,12 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
 /// without a server or an install.
 fn demo(s: &LauncherState) {
     use crate::RecentGame;
-    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in.
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in (whatever
+    // launcher.json says).
     if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("signedout") {
+        s.set_signed_in(false);
+        s.set_username("".into());
+        s.set_incoming_requests(0);
         s.set_installed(true);
         s.set_current_install(r"D:\Games\NHL Legacy".into());
         s.set_server("https://nhllegacy.duckdns.org".into());
