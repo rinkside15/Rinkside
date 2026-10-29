@@ -161,6 +161,12 @@ HUT_SELECT_TEAMS = "fe/ion/game/screens/playnow/01_selectteams08.big"
 HUT_JERSEY_LABEL = (bytes.fromhex("b909129d000000000015aef0"),
                     bytes.fromhex("735917" "9d000000000015aef0"))
 
+HUT_HUB = "fe/ion/game/screens/cards/gamehub.big"
+# Hockey Ultimate Team's hub: no "Getting Started" overlay (it shows the menu items RinkSide
+# dropped). _InitTutorial's `if (!(showSetting == 0 || menuLevel != 1)) hide the panel` becomes
+# `pop; jump hide the panel`.
+HUT_TUTORIAL_OFF = (bytes.fromhex("5a4912" "9d00000000" "10"), bytes.fromhex("5a4917" "9900000000" "10"))
+
 CLUB_CAMPUS_MENU = "fe/ion/game/screens/online/clubs/clubcampusmenu.big"
 # EASHL's hub: Around the League (`clubCampusMenu.arrRootMenu.push(buildSubmenu(
 # "OSDK_CLUBS_AROUND_THE_LEAGUE", buildAroundTheLeagueSubMenu()))`) and Club Info's Recent
@@ -498,6 +504,15 @@ def patch_hut_select_teams(raw):
     return out, 1, how
 
 
+def patch_hut_hub(raw):
+    script = entry_data(raw, "0")
+    old, new = HUT_TUTORIAL_OFF
+    if script.count(old) != 1:
+        raise ValueError("Hockey Ultimate Team's hub tutorial code was not found (unexpected game version?)")
+    out, how = replace_entry(raw, "0", script.replace(old, new))
+    return out, 1, how
+
+
 def patch_club_campus_menu(raw):
     script = entry_data(raw, "0")
     for item in DROPPED_CLUB_ITEMS:
@@ -557,6 +572,7 @@ PATCHES = (
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
+    (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
