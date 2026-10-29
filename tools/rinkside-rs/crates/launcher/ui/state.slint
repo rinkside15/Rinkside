@@ -86,9 +86,8 @@ export global LauncherState {
     in property <bool> installed;
     in property <string> current-install;
     in property <string> rosters-in-use;
-    in-out property <bool> latest-art: true;
-    in-out property <bool> classic-rosters;
-    in-out property <bool> jerseys-2627: true;
+    in property <bool> latest-art: true;
+    in property <bool> classic-rosters;
     in property <bool> rosters-busy;
     in property <bool> moving;
     in property <bool> game-running;
@@ -101,7 +100,6 @@ export global LauncherState {
     callback get-rosters();
     callback set-latest-art(bool);
     callback set-classic-rosters(bool);
-    callback set-jerseys-2627(bool);
 
     // --- Play ---
     in property <bool> launch-busy;

@@ -52,6 +52,8 @@ pub struct App {
     update_progress: Arc<AtomicU32>,
     update_note: String,
     roster: Job<Result<bool, String>>,
+    /// A roster or picture choice waiting for the downloads or the game to finish.
+    packs_changed: bool,
     art: Job<Result<(), String>>,
     art_done: Arc<AtomicI32>,
     art_total: Arc<AtomicI32>,
@@ -105,6 +107,7 @@ impl App {
             update_progress: Arc::default(),
             update_note: String::new(),
             roster: Job::default(),
+            packs_changed: false,
             art: Job::default(),
             art_done: Arc::default(),
             art_total: Arc::default(),
@@ -241,6 +244,31 @@ impl App {
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
         self.roster.run(move || packs::sync_roster_pack(&server, &install));
+    }
+
+    /// Brings the game folder in line with the roster and picture choices,
+    /// once nothing else is writing there and the game is closed.
+    fn apply_pack_choices(&mut self) {
+        if self.cfg.install_dir.is_empty() {
+            return;
+        }
+        if self.game_running() || self.busy_with_game_files() {
+            self.packs_changed = true;
+            return;
+        }
+        self.packs_changed = false;
+        let install = self.install_path();
+        if self.cfg.classic_rosters {
+            packs::remove_roster_pack(&install);
+            packs::remove_art_packs(&install);
+            return;
+        }
+        self.sync_rosters_now();
+        if self.cfg.wants_art() {
+            self.start_art_sync();
+        } else {
+            packs::remove_art_packs(&install);
+        }
     }
 
     // ------------------------------------------------------------ install --
@@ -720,39 +748,24 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         a.start_art_sync();
     });
     on!(on_set_classic_rosters, |a, ui, on: bool| {
-        if a.game_running() || a.roster.busy() || a.art.busy() {
-            return;
-        }
         a.cfg.classic_rosters = on;
         a.cfg.save();
-        if on {
-            packs::remove_roster_pack(&a.install_path());
-            packs::remove_art_packs(&a.install_path());
-            a.toast("Using the game's own 2014-15 rosters - offline only");
-        } else {
-            a.sync_rosters_now();
-            a.start_art_sync();
-        }
+        ui.global::<LauncherState>().set_classic_rosters(on);
+        a.apply_pack_choices();
+        let waiting = a.packs_changed;
+        a.toast(match (on, waiting) {
+            (true, false) => "Using the original 2014-15 rosters - offline only",
+            (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
+            (false, _) => "Using the 2026-27 rosters",
+        });
     });
     on!(on_set_latest_art, |a, ui, on: bool| {
-        if a.game_running() || a.art.busy() {
-            return;
-        }
         a.cfg.latest_art = on;
         a.cfg.save();
-        if on {
-            a.start_art_sync();
-        } else {
-            packs::remove_art_packs(&a.install_path());
-            a.toast("Back to the game's own photos, logos and jerseys (rosters stay current)");
-        }
-    });
-    on!(on_set_jerseys_2627, |a, ui, on: bool| {
-        a.cfg.jerseys_2627 = on;
-        a.cfg.save();
-        // The other jerseys come down now (only the jersey, pant and sock packs change).
-        if !a.game_running() {
-            a.start_art_sync();
+        ui.global::<LauncherState>().set_latest_art(on);
+        a.apply_pack_choices();
+        if !on {
+            a.toast("Back to the game's own photos, logos and jerseys - online still works");
         }
     });
 
@@ -945,9 +958,11 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         Some(Err(e)) => a.toast(format!("Rosters not updated: {e}")),
         _ => {}
     }
+    if a.packs_changed {
+        a.apply_pack_choices();
+    }
     s.set_latest_art(a.cfg.latest_art);
     s.set_classic_rosters(a.cfg.classic_rosters);
-    s.set_jerseys_2627(a.cfg.jerseys_2627);
     s.set_rosters_busy(a.roster.busy() || a.art.busy());
 
     // Play.

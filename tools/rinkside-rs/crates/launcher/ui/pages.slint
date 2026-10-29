@@ -250,27 +250,31 @@ export component InstallPage inherits Page {
                     color: Theme.text-3;
                 }
                 Checkbox {
-                    text: "Use the original 2014-15 rosters instead (offline only)";
-                    checked <=> LauncherState.classic-rosters;
-                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
-                    toggled(on) => { LauncherState.set-classic-rosters(on); }
+                    radio: true;
+                    text: "2026-27 rosters (needed to play online)";
+                    checked: !LauncherState.classic-rosters;
+                    enabled: !LauncherState.game-running;
+                    toggled => { LauncherState.set-classic-rosters(false); }
                 }
-                if !LauncherState.classic-rosters: Body {
-                    text: "Looks (only on your screen, online play isn't affected):";
+                Checkbox {
+                    radio: true;
+                    text: "Original 2014-15 rosters instead (offline only)";
+                    checked: LauncherState.classic-rosters;
+                    enabled: !LauncherState.game-running;
+                    toggled => { LauncherState.set-classic-rosters(true); }
+                }
+                Body {
+                    text: "Optional - only on your screen, online play works either way:";
                     font-size: 12px;
                     color: Theme.text-2;
                 }
-                if !LauncherState.classic-rosters: Checkbox {
-                    text: "Current player photos, team logos and jerseys";
-                    checked <=> LauncherState.latest-art;
-                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                Checkbox {
+                    text: LauncherState.classic-rosters
+                        ? "Current player photos, team logos and 2026-27 jerseys, pants and socks (needs the 2026-27 rosters)"
+                        : "Current player photos, team logos and 2026-27 jerseys, pants and socks";
+                    checked: LauncherState.latest-art && !LauncherState.classic-rosters;
+                    enabled: !LauncherState.classic-rosters && !LauncherState.game-running;
                     toggled(on) => { LauncherState.set-latest-art(on); }
-                }
-                if !LauncherState.classic-rosters: Checkbox {
-                    text: "2026-27 jerseys, pants and socks (beta)";
-                    checked <=> LauncherState.jerseys-2627;
-                    enabled: LauncherState.latest-art && !LauncherState.rosters-busy && !LauncherState.game-running;
-                    toggled(on) => { LauncherState.set-jerseys-2627(on); }
                 }
                 HorizontalLayout {
                     alignment: start;

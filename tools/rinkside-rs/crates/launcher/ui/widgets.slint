@@ -240,41 +240,57 @@ export component Dropdown inherits Rectangle {
     }
 }
 
-export component Checkbox inherits HorizontalLayout {
+// Clicking reports toggled(new value); `checked` follows the caller's state.
+// `radio`: a round box for one of several choices (clicking a chosen one does nothing).
+export component Checkbox inherits Rectangle {
     in property <string> text;
-    in-out property <bool> checked;
+    in property <bool> checked;
     in property <bool> enabled: true;
+    in property <bool> radio;
     callback toggled(bool);
-    spacing: 10px;
-    alignment: start;
-    Rectangle {
-        width: 18px;
-        height: 18px;
-        y: (parent.height - self.height) / 2;
-        border-radius: 5px;
-        background: root.checked ? (root.enabled ? Theme.accent : Theme.surface-3) : Theme.field;
-        border-width: root.checked ? 0px : 1px;
-        border-color: touch.has-hover && root.enabled ? Theme.accent-text : Theme.border-strong;
-        animate background { duration: 110ms; }
-        if root.checked: Icon {
-            source: @image-url("assets/icons/check.svg");
-            tint: Theme.text-on-accent;
-            width: 12px;
-            height: 12px;
+    min-height: row.min-height;
+    HorizontalLayout {
+        row := HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: root.radio ? 9px : 5px;
+                background: root.checked ? (root.enabled ? Theme.accent : Theme.surface-3) : Theme.field;
+                border-width: root.checked ? 0px : 1px;
+                border-color: touch.has-hover && root.enabled ? Theme.accent-text : Theme.border-strong;
+                animate background { duration: 110ms; }
+                if root.checked && !root.radio: Icon {
+                    source: @image-url("assets/icons/check.svg");
+                    tint: Theme.text-on-accent;
+                    width: 12px;
+                    height: 12px;
+                }
+                if root.checked && root.radio: Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.text-on-accent;
+                }
+            }
+            Text {
+                text: root.text;
+                color: root.enabled ? Theme.text : Theme.text-3;
+                font-size: 13px;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
         }
-    }
-    Text {
-        text: root.text;
-        color: root.enabled ? Theme.text : Theme.text-3;
-        font-size: 13px;
-        vertical-alignment: center;
     }
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
+            if !root.radio || !root.checked {
+                root.toggled(!root.checked);
+            }
         }
     }
 }
