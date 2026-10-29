@@ -3,15 +3,19 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 
 #include <rex/logging.h>
+#include <rex/ui/keybinds.h>
 
 #include "renderer/core/nhl_input_gate.h"
+#include "renderer/core/nhl_settings.h"
 #include "src/chat.h"
+#include "src/frame_pacing.h"
 #include "src/name_tags.h"
 
 namespace nhl::ui {
@@ -33,6 +37,16 @@ constexpr int kShownOpen = 8;     // and while typing
 // Rocket League-style: lines hide themselves soon after arriving, and an
 // empty box closes itself when the player stops typing.
 constexpr float kHoldSeconds = 5.0f, kFadeSeconds = 1.5f, kIdleCloseSeconds = 8.0f;
+// "Chat hidden / shown" note after F6 or a HIDE button.
+constexpr float kNoteSeconds = 2.5f;
+
+std::atomic<bool> g_hidden{false};
+std::atomic<bool> g_hidden_loaded{false};
+std::atomic<int64_t> g_note_at{0};  // steady_clock ticks of the last toggle
+
+const char* RoomName(nhl::chat::Room room) {
+  return room == nhl::chat::Room::kGlobal ? "GLOBAL" : "GAME";
+}
 
 // Text with a soft drop shadow so it reads on ice without a solid backing.
 void ShadowText(ImDrawList* draw, ImFont* font, float size, ImVec2 at, ImU32 color, float alpha,
@@ -56,9 +70,35 @@ ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
 
 ImFont* ChatFont() { return g_font; }
 
-NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {}
+bool ChatHidden() {
+  if (!g_hidden_loaded.exchange(true, std::memory_order_relaxed))
+    g_hidden.store(nhl::LoadChatHidden(), std::memory_order_relaxed);
+  return g_hidden.load(std::memory_order_relaxed);
+}
 
-NhlChatDialog::~NhlChatDialog() { nhl::g_chat_typing.store(false, std::memory_order_relaxed); }
+void SetChatHidden(bool hidden) {
+  g_hidden_loaded.store(true, std::memory_order_relaxed);
+  if (g_hidden.exchange(hidden, std::memory_order_relaxed) == hidden) return;
+  nhl::SaveChatHidden(hidden);
+  g_note_at.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+  REXLOG_INFO("[chat] messages {}", hidden ? "hidden" : "shown");
+}
+
+NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {
+  rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
+                        [] { SetChatHidden(!ChatHidden()); });
+}
+
+NhlChatDialog::~NhlChatDialog() {
+  rex::ui::UnregisterBind("bind_nhl_chat_hide");
+  nhl::g_chat_typing.store(false, std::memory_order_relaxed);
+}
+
+void NhlChatDialog::Close() {
+  open_ = false;
+  closed_frame_ = ImGui::GetFrameCount();
+  nhl::g_chat_typing.store(false, std::memory_order_relaxed);
+}
 
 void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
   // Bahnschrift (Windows 10+) is a condensed DIN-style sans close to the game's
@@ -80,27 +120,27 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   const nhl::chat::Room room = nhl::chat::CurrentRoom();
   if (room == nhl::chat::Room::kNone) {
-    if (open_) {  // the room went away (an offline match started): close the box
-      open_ = false;
-      closed_frame_ = ImGui::GetFrameCount();
-      nhl::g_chat_typing.store(false, std::memory_order_relaxed);
-    }
+    if (open_) Close();  // the room went away (signed out, chat off)
     return;
   }
   const int frame = ImGui::GetFrameCount();
-  // Enter opens the box; in the menus' global room T does too.
+  // Enter opens the box; in the menus T does too (in play it is a game key).
   const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
                         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-                        (room == nhl::chat::Room::kGlobal && ImGui::IsKeyPressed(ImGuiKey_T, false));
+                        (!nhl::frame_pacing::InGameplay() && ImGui::IsKeyPressed(ImGuiKey_T, false));
   if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
     open_ = true;
     focus_pending_ = true;
     buffer_[0] = 0;
     last_typed_ = ImGui::GetTime();
   }
-  if (open_ && buffer_[0] == 0 && ImGui::GetTime() - last_typed_ > kIdleCloseSeconds) {
-    open_ = false;
-    closed_frame_ = frame;
+  if (open_ && buffer_[0] == 0 && ImGui::GetTime() - last_typed_ > kIdleCloseSeconds) Close();
+  // Tab switches between the game's room and the global one.
+  if (open_ && ImGui::IsKeyPressed(ImGuiKey_Tab, false) && nhl::chat::RoomAvailable(nhl::chat::Room::kGame) &&
+      nhl::chat::RoomAvailable(nhl::chat::Room::kGlobal)) {
+    nhl::chat::SelectRoom(room == nhl::chat::Room::kGame ? nhl::chat::Room::kGlobal : nhl::chat::Room::kGame);
+    focus_pending_ = true;
+    last_typed_ = ImGui::GetTime();
   }
   nhl::g_chat_typing.store(open_, std::memory_order_relaxed);
 
@@ -109,11 +149,39 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   const float width = std::max(440.0f * scale, io.DisplaySize.x * 0.27f);
   const float bottom = io.DisplaySize.y - 110.0f * scale;
   const float input_height = 44.0f * scale;
-  DrawMessages(io, scale, x, open_ ? bottom - input_height : bottom, width);
-  if (open_) DrawInput(io, scale, x, bottom, width);
+  // Hidden: nothing pops up, but the box still opens to type.
+  const bool hidden = ChatHidden();
+  float top = bottom;
+  if (open_ || !hidden) top = DrawMessages(io, scale, x, open_ ? bottom - input_height : bottom, width);
+  if (open_) {
+    DrawHeader(scale, x, top, width);
+    if (open_) DrawInput(io, scale, x, bottom, width);  // HIDE may have closed it
+  } else if (top < bottom) {
+    DrawHideButton(scale, x, top);
+  }
+
+  // A short note after hiding or showing, where the lines would be.
+  const auto since = std::chrono::steady_clock::now() -
+                     std::chrono::steady_clock::time_point(
+                         std::chrono::steady_clock::duration(g_note_at.load(std::memory_order_relaxed)));
+  const float note_age = std::chrono::duration<float>(since).count();
+  if (!open_ && g_note_at.load(std::memory_order_relaxed) != 0 && note_age < kNoteSeconds) {
+    ImFont* font = g_font ? g_font : ImGui::GetFont();
+    const float size = (g_font ? kFontPixels * 0.7f : 13.0f) * scale;
+    const float alpha = std::min(1.0f, (kNoteSeconds - note_age) / 0.5f);
+    const char* note = hidden ? "CHAT HIDDEN   F6 TO SHOW   ENTER TO TYPE" : "CHAT SHOWN   F6 TO HIDE";
+    const ImVec2 note_size = font->CalcTextSizeA(size, FLT_MAX, 0, note);
+    const float pad = 10.0f * scale;
+    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    const ImVec2 at(x, bottom - note_size.y - 2 * pad);
+    draw->AddRectFilled(at, ImVec2(at.x + note_size.x + 2 * pad, bottom),
+                        Rgba(kNavy[0], kNavy[1], kNavy[2], 0.75f * alpha));
+    draw->AddRectFilled(at, ImVec2(at.x + 3.0f * scale, bottom), Rgba(kOrange[0], kOrange[1], kOrange[2], alpha));
+    ShadowText(draw, font, size, ImVec2(at.x + pad, at.y + pad), Rgba(255, 255, 255, alpha), alpha, note);
+  }
 }
 
-void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width) {
+float NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width) {
   const size_t limit = open_ ? kShownOpen : kShownClosed;
   const uint64_t revision = nhl::chat::Revision();
   if (revision != messages_revision_ || limit != messages_limit_) {
@@ -149,24 +217,20 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     const ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap - name_width, it->text.c_str());
     lines.push_back({&*it, alpha, text.y + 2 * pad_y, name, name_width + text.x});
   }
-  if (lines.empty() && !open_) return;
+  if (lines.empty() && !open_) return bottom;
 
   float y = bottom;
+  float panel_top = bottom;
   if (open_) {
-    // One panel behind all lines while typing, with the menus' header strip.
+    // One panel behind all lines while typing, with the menus' header strip
+    // (its tabs and buttons come from DrawHeader).
     float total = 0;
     for (const Line& l : lines) total += l.height;
-    const float header = 26.0f * scale;
-    const float top = bottom - total - header - 6.0f * scale;
-    draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.45f));
-    draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, top + 2.0f * scale),
+    const float header = 30.0f * scale;
+    panel_top = bottom - total - header - 6.0f * scale;
+    draw->AddRectFilled(ImVec2(x, panel_top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.45f));
+    draw->AddRectFilled(ImVec2(x, panel_top), ImVec2(x + width, panel_top + 2.0f * scale),
                         Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
-    const char* title = nhl::chat::CurrentRoom() == nhl::chat::Room::kGlobal ? "GLOBAL CHAT" : "GAME CHAT";
-    draw->AddText(font, size * 0.8f, ImVec2(x + pad_x, top + 6.0f * scale), Rgba(255, 255, 255, 0.95f), title);
-    const char* hint = nhl::chat::CanSend() ? "ENTER  SEND     ESC  CLOSE" : "NOT CONNECTED";
-    const ImVec2 hint_size = font->CalcTextSizeA(size * 0.62f, FLT_MAX, 0, hint);
-    draw->AddText(font, size * 0.62f, ImVec2(x + width - pad_x - hint_size.x, top + 8.0f * scale),
-                  Rgba(150, 170, 195, 0.9f), hint);
   }
   for (const Line& l : lines) {
     const float top = y - l.height;
@@ -186,6 +250,117 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
                l.m->text.c_str(), wrap - name_size.x);
     y = top;
   }
+  return open_ ? panel_top : y;
+}
+
+void NhlChatDialog::DrawHeader(float scale, float x, float top, float width) {
+  using nhl::chat::Room;
+  const float height = 30.0f * scale;
+  ImGui::SetNextWindowPos(ImVec2(x, top + 2.0f * scale));
+  ImGui::SetNextWindowSize(ImVec2(width, height));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 3.0f * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 2.0f * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Rgba(255, 255, 255, 0.15f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, Rgba(kOrange[0], kOrange[1], kOrange[2], 0.6f));
+  if (g_font) ImGui::PushFont(g_font);
+  ImGui::Begin("##nhl_chat_header", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoFocusOnAppearing);
+  ImGui::SetWindowFontScale(scale * (g_font ? 0.62f : 1.0f));
+  ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const Room current = nhl::chat::CurrentRoom();
+  const bool both = nhl::chat::RoomAvailable(Room::kGame) && nhl::chat::RoomAvailable(Room::kGlobal);
+  for (Room room : {Room::kGame, Room::kGlobal}) {
+    if (!nhl::chat::RoomAvailable(room)) continue;
+    if (!both) {  // one room: its name, as a title
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(ImVec4(1, 1, 1, 0.95f), "%s CHAT", RoomName(room));
+      ImGui::SameLine();
+      continue;
+    }
+    char label[48];
+    const size_t unread = nhl::chat::Unread(room);
+    if (room != current && unread > 0)
+      std::snprintf(label, sizeof(label), "%s (%zu)##tab%d", RoomName(room), std::min<size_t>(unread, 99), int(room));
+    else
+      std::snprintf(label, sizeof(label), "%s##tab%d", RoomName(room), int(room));
+    ImGui::PushStyleColor(ImGuiCol_Text, room == current ? Rgba(255, 255, 255, 1.0f) : Rgba(150, 170, 195, 0.9f));
+    if (ImGui::Button(label)) {
+      nhl::chat::SelectRoom(room);
+      focus_pending_ = true;
+      last_typed_ = ImGui::GetTime();
+    }
+    ImGui::PopStyleColor();
+    if (room == current) {  // the selected tab's orange underline
+      const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+      draw->AddRectFilled(ImVec2(lo.x, hi.y - 2.0f * scale), hi, Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
+    }
+    ImGui::SameLine();
+  }
+  // Right side: the keys, then HIDE (stops lines popping up, closes the box).
+  const char* hint = both ? "TAB  SWITCH   ESC  CLOSE" : "ENTER  SEND   ESC  CLOSE";
+  const char* hide = "HIDE  X";
+  const ImGuiStyle& style = ImGui::GetStyle();
+  const float hide_width = ImGui::CalcTextSize(hide).x + 2 * style.FramePadding.x;
+  const float hint_width = ImGui::CalcTextSize(hint).x;
+  const float right = ImGui::GetWindowContentRegionMax().x;
+  if (right - hide_width - hint_width - 12.0f * scale > ImGui::GetCursorPosX()) {
+    ImGui::SetCursorPosX(right - hide_width - hint_width - 12.0f * scale);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImVec4(0.59f, 0.67f, 0.76f, 0.9f), "%s", hint);
+    ImGui::SameLine();
+  }
+  ImGui::SetCursorPosX(right - hide_width);
+  bool hide_pressed = false;
+  ImGui::PushStyleColor(ImGuiCol_Text, Rgba(255, 196, 150, 1.0f));
+  if (ImGui::Button(hide)) hide_pressed = true;
+  ImGui::PopStyleColor();
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop chat popping up (F6 brings it back)");
+  ImGui::PopItemFlag();
+  ImGui::End();
+  if (g_font) ImGui::PopFont();
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(5);
+  if (hide_pressed) {
+    SetChatHidden(true);
+    buffer_[0] = 0;
+    Close();
+  }
+}
+
+void NhlChatDialog::DrawHideButton(float scale, float x, float top) {
+  const float height = 22.0f * scale;
+  ImGui::SetNextWindowPos(ImVec2(x, top - height - 2.0f * scale));
+  ImGui::SetNextWindowSize(ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 2.0f * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_Button, Rgba(kNavy[0], kNavy[1], kNavy[2], 0.35f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Rgba(kNavy[0], kNavy[1], kNavy[2], 0.85f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, Rgba(kOrange[0], kOrange[1], kOrange[2], 0.6f));
+  ImGui::PushStyleColor(ImGuiCol_Text, Rgba(220, 228, 238, 0.85f));
+  if (g_font) ImGui::PushFont(g_font);
+  ImGui::Begin("##nhl_chat_hide", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus);
+  ImGui::SetWindowFontScale(scale * (g_font ? 0.55f : 0.9f));
+  ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
+  const bool pressed = ImGui::Button("HIDE CHAT  X");
+  ImGui::PopItemFlag();
+  ImGui::End();
+  if (g_font) ImGui::PopFont();
+  ImGui::PopStyleColor(5);
+  ImGui::PopStyleVar(4);
+  if (pressed) SetChatHidden(true);
 }
 
 void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width) {
@@ -243,9 +418,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   if (sent || cancel) {
     if (sent && nhl::chat::CanSend()) nhl::chat::Post(buffer_);
     buffer_[0] = 0;
-    open_ = false;
-    closed_frame_ = ImGui::GetFrameCount();
-    nhl::g_chat_typing.store(false, std::memory_order_relaxed);
+    Close();
   }
   (void)io;
 }

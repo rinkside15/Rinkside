@@ -15,18 +15,14 @@
 
 #include "src/account.h"
 #include "src/chat_filter.h"
-#include "src/frame_pacing.h"
 #include "src/online/online.h"
 
 namespace nhl::chat {
 namespace {
 
 constexpr size_t kHistory = 50;
-// The global room is polled this often while it is the current room.
+// The global room is polled this often while signed in.
 constexpr auto kPollEvery = std::chrono::seconds(2);
-// Back in the menus after this long away: what arrived meanwhile is history,
-// shown in the open box but not popped up.
-constexpr auto kAwayIsHistory = std::chrono::seconds(10);
 
 std::mutex g_mutex;
 std::deque<Message> g_messages;  // the game room
@@ -35,6 +31,10 @@ std::deque<std::string> g_outgoing;
 std::atomic<uint64_t> g_revision{0};
 std::atomic<bool> g_connected{false};
 std::atomic<int> g_room{int(Room::kNone)};
+std::atomic<int> g_selected{int(Room::kNone)};  // the tab the player picked
+std::atomic<size_t> g_unread_game{0}, g_unread_global{0};
+
+std::atomic<size_t>& UnreadOf(Room room) { return room == Room::kGame ? g_unread_game : g_unread_global; }
 
 bool Flag(const char* name, bool fallback) {
   const char* v = std::getenv(name);
@@ -69,9 +69,15 @@ std::string Clean(std::string_view text) {
   return out.substr(lead);
 }
 
-void Add(std::deque<Message>& room, std::string from, std::string text, bool mine,
+// A line for a room; one that arrives (not the player's own, not history) while
+// the other tab is showing counts as unread there.
+void Add(Room which, std::string from, std::string text, bool mine,
          std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now()) {
+  if (!mine && at != std::chrono::steady_clock::time_point{} &&
+      g_room.load(std::memory_order_relaxed) != int(which))
+    UnreadOf(which).fetch_add(1, std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
+  auto& room = which == Room::kGame ? g_messages : g_global;
   room.push_back({std::move(from), std::move(text), mine, at});
   while (room.size() > kHistory) room.pop_front();
   g_revision.fetch_add(1, std::memory_order_relaxed);
@@ -83,9 +89,9 @@ bool SameName(std::string_view a, std::string_view b) {
          });
 }
 
-// The global room's thread: polls the server while the room is current, sends
-// what the player typed there. Started with the first CurrentRoom() that finds
-// the player signed in.
+// The global room's thread: polls the server while the player is signed in,
+// whichever tab is showing, and sends what the player typed there. Started with
+// the first CurrentRoom() that finds the player signed in.
 class GlobalRoom {
  public:
   void Start() {
@@ -103,7 +109,6 @@ class GlobalRoom {
   void Run() {
     uint64_t last = 0;
     bool loaded = false;
-    std::optional<std::chrono::steady_clock::time_point> away_since;
     for (;;) {
       std::deque<std::string> sending;
       {
@@ -111,31 +116,27 @@ class GlobalRoom {
         wake_.wait_for(lock, kPollEvery, [this] { return !outgoing_.empty(); });
         sending.swap(outgoing_);
       }
-      const bool here = CurrentRoom() == Room::kGlobal;
       for (const std::string& text : sending)
-        if (!nhl::account::SendGlobalChat(text)) Add(g_global, "RinkSide", "Message not sent: can't reach the server", false);
+        if (!nhl::account::SendGlobalChat(text))
+          Add(Room::kGlobal, "RinkSide", "Message not sent: can't reach the server", false);
+      if (!RoomAvailable(Room::kGlobal)) continue;
       const auto now = std::chrono::steady_clock::now();
-      if (!here) {
-        if (loaded && !away_since) away_since = now;
-        continue;
-      }
       auto page = nhl::account::FetchGlobalChat(last);
       if (!page) continue;
-      // The first page, and lines that came while the player was away, are
-      // history: in the room's list but not popped up on the screen.
-      const bool history = !loaded || (away_since && now - *away_since > kAwayIsHistory);
+      // The first page is history: in the room's list but not popped up on
+      // the screen.
+      const bool history = !loaded;
       for (const auto& line : page->lines) {
         std::string text = Censor(Clean(line.text));
         std::string from = Clean(line.from);
         if (text.empty()) continue;
         if (!history) REXLOG_INFO("[chat] global line from {} ({} chars)", from, text.size());
-        Add(g_global, from.empty() ? "Player" : from, std::move(text), SameName(from, LocalName()),
+        Add(Room::kGlobal, from.empty() ? "Player" : from, std::move(text), SameName(from, LocalName()),
             history ? std::chrono::steady_clock::time_point{} : now);
       }
       if (!loaded) REXLOG_INFO("[chat] global room: {} recent lines", page->lines.size());
       last = std::max(last, page->last);
       loaded = true;
-      away_since.reset();
     }
   }
 
@@ -157,18 +158,38 @@ bool Enabled() {
 
 }  // namespace
 
-Room CurrentRoom() {
-  Room room = Room::kNone;
-  if (!Enabled()) {
-  } else if (Echo() || (nhl::online::Enabled() && g_connected.load(std::memory_order_relaxed))) {
-    room = Room::kGame;
-  } else if (nhl::account::Available() && !nhl::frame_pacing::InGameplay()) {
-    room = Room::kGlobal;
-    Global().Start();
+bool RoomAvailable(Room room) {
+  if (!Enabled()) return false;
+  switch (room) {
+    case Room::kGame:
+      return Echo() || (nhl::online::Enabled() && g_connected.load(std::memory_order_relaxed));
+    case Room::kGlobal:
+      return nhl::account::Available();
+    default:
+      return false;
   }
+}
+
+Room CurrentRoom() {
+  const bool game = RoomAvailable(Room::kGame), global = RoomAvailable(Room::kGlobal);
+  if (global) Global().Start();
+  Room room = Room(g_selected.load(std::memory_order_relaxed));
+  if (!(room == Room::kGame ? game : room == Room::kGlobal && global))
+    room = game ? Room::kGame : global ? Room::kGlobal : Room::kNone;
   if (g_room.exchange(int(room), std::memory_order_relaxed) != int(room))
     g_revision.fetch_add(1, std::memory_order_relaxed);
+  if (room != Room::kNone) UnreadOf(room).store(0, std::memory_order_relaxed);
   return room;
+}
+
+void SelectRoom(Room room) {
+  if (!RoomAvailable(room)) return;
+  if (g_selected.exchange(int(room), std::memory_order_relaxed) != int(room))
+    g_revision.fetch_add(1, std::memory_order_relaxed);
+}
+
+size_t Unread(Room room) {
+  return room == Room::kNone ? 0 : UnreadOf(room).load(std::memory_order_relaxed);
 }
 
 bool Available() { return CurrentRoom() != Room::kNone; }
@@ -183,7 +204,7 @@ void Post(std::string_view typed) {
     return;
   }
   if (room != Room::kGame) return;
-  Add(g_messages, LocalName(), text, true);
+  Add(Room::kGame, LocalName(), text, true);
   if (Echo()) {
     std::thread([text] {
       std::this_thread::sleep_for(std::chrono::milliseconds(700));
@@ -221,22 +242,26 @@ void Received(std::string_view from, std::string_view text) {
   std::string name = Clean(from);
   // The sender and length only: chat text is never logged.
   REXLOG_INFO("[chat] line from {} ({} chars)", name, clean.size());
-  Add(g_messages, name.empty() ? "Player" : std::move(name), std::move(clean), false);
+  Add(Room::kGame, name.empty() ? "Player" : std::move(name), std::move(clean), false);
 }
 
 void SetConnected(bool connected) {
-  if (g_connected.exchange(connected, std::memory_order_relaxed) && !connected) Clear();
+  const bool was = g_connected.exchange(connected, std::memory_order_relaxed);
+  if (was && !connected) Clear();
+  // A session starting brings up its game tab.
+  if (!was && connected) g_selected.store(int(Room::kGame), std::memory_order_relaxed);
 }
 
 void Clear() {
   std::lock_guard lock(g_mutex);
   g_messages.clear();
   g_outgoing.clear();
+  g_unread_game.store(0, std::memory_order_relaxed);
   g_revision.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool Connected() { return Echo() || g_connected.load(std::memory_order_relaxed); }
 
-bool CanSend() { return Connected() || CurrentRoom() == Room::kGlobal; }
+bool CanSend() { return CurrentRoom() != Room::kNone; }
 
 }  // namespace nhl::chat

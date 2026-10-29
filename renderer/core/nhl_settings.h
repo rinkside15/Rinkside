@@ -166,6 +166,11 @@ inline void SaveFullscreenKind(int mode) { SaveSetting("fullscreen_kind", std::t
 inline bool LoadShowFps(bool fallback) { return LoadBool("show_fps", fallback); }
 inline void SaveShowFps(bool v) { SaveSetting("show_fps", v ? "1" : "0"); }
 
+// Chat lines popping up on screen (renderer/core/nhl_chat_overlay.cpp, F6 toggles).
+// Hidden, the box still opens with Enter.
+inline bool LoadChatHidden() { return LoadBool("chat_hidden", false); }
+inline void SaveChatHidden(bool v) { SaveSetting("chat_hidden", v ? "1" : "0"); }
+
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }

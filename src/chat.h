@@ -3,11 +3,13 @@
 //           The transport (src/chat_hooks.cpp) takes queued lines and sends them
 //           through the game's own peer messaging, and reports lines that arrive;
 //           lines are dropped when the session ends.
-//   global  every signed-in RinkSide player, in the menus outside an online
-//           session (not during an offline match): the match server's
-//           /api/chat room (src/account.h), polled by a thread of this file.
-// The chat box (renderer/core/nhl_chat_overlay.cpp) shows the current room and
-// posts what the player typed to it. Every line is run through the word filter
+//   global  every signed-in RinkSide player, all the time (menus, offline and
+//           online matches): the match server's /api/chat room (src/account.h),
+//           polled by a thread of this file.
+// When both rooms are there the chat box (renderer/core/nhl_chat_overlay.cpp)
+// shows them as tabs; the current room is the selected tab (the game's when a
+// session starts). The box shows the current room and posts what the player
+// typed to it. Every line is run through the word filter
 // (src/chat_filter.h) before it is shown or sent. Nothing is written to disk or
 // the log.
 //
@@ -34,9 +36,16 @@ struct Message {
 };
 
 enum class Room { kNone, kGame, kGlobal };
-// The room the box talks to now: the game's in an online session (or echo
-// mode), else the global one in the menus when signed in, else none.
+// Whether a room is there now: the game's in an online session (or echo mode),
+// the global one whenever signed in.
+bool RoomAvailable(Room room);
+// The room the box talks to now: the selected one when it is there, else the
+// one that is, else none.
 Room CurrentRoom();
+// Picks the tab (ignored when that room is not there).
+void SelectRoom(Room room);
+// Lines that arrived in a room while it was not the current one.
+size_t Unread(Room room);
 // True when the chat box should be offered (there is a room).
 bool Available();
 // The player typed a line: filtered and sent to the current room (the game
@@ -56,7 +65,8 @@ void Received(std::string_view from, std::string_view text);
 void SetConnected(bool connected);
 void Clear();
 bool Connected();
-// A line typed now goes somewhere (connected to a game, or in the global room).
+// A line typed now goes somewhere (the current room is the connected game's,
+// or the global one).
 bool CanSend();
 
 }  // namespace nhl::chat

@@ -17,6 +17,7 @@
 #include <rex/logging.h>
 #include <rex/ui/keybinds.h>
 
+#include "renderer/core/nhl_chat_overlay.h"
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "renderer/core/nhl_settings.h"
@@ -403,6 +404,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   if (ImGui::Checkbox("Show FPS counter (F2)", &show_fps_)) {
     nhl::SaveShowFps(show_fps_);
   }
+  bool chat_shown = !nhl::ui::ChatHidden();
+  if (ImGui::Checkbox("Show chat messages (F6)", &chat_shown)) nhl::ui::SetChatHidden(!chat_shown);
 
   rinkside::Section("FRAME RATE", g_menu_semibold);
   {

@@ -1,10 +1,12 @@
 // In-game text chat box (src/chat.h), drawn with the SDK ImGui drawer.
 //
-// Enter (in the menus' global room also T) opens a text box in the lower-left
-// corner, Enter sends, Esc cancels;
-// the game ignores the controller while the box is open. Recent lines show
-// above it, see-through, and hide themselves a few seconds after arriving
-// (an empty box closes itself too), so they stay out of the way of play.
+// Enter (in the menus also T) opens a text box in the lower-left corner, Enter
+// sends, Esc cancels; the game ignores the controller while the box is open.
+// In an online game the box has two tabs, GAME and GLOBAL (Tab or a click
+// switches). Recent lines show above it, see-through, and hide themselves a few
+// seconds after arriving (an empty box closes itself too), so they stay out of
+// the way of play. F6, the box's HIDE button or the button on popped-up lines
+// stops lines popping up (remembered); Enter still opens the box.
 // Styled after the game's menus: navy panels, an orange accent, white input
 // bar, condensed type (Windows' Bahnschrift).
 #pragma once
@@ -23,6 +25,10 @@ namespace nhl::ui {
 // The chat font (Bahnschrift at 26 px), or null before AddFont / if missing.
 ImFont* ChatFont();
 
+// Whether chat lines are kept from popping up (saved in the settings).
+bool ChatHidden();
+void SetChatHidden(bool hidden);
+
 class NhlChatDialog : public rex::ui::ImGuiDialog {
  public:
   explicit NhlChatDialog(rex::ui::ImGuiDrawer* drawer);
@@ -35,8 +41,14 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  private:
-  void DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width);
+  // Returns the top of what it drew (bottom when nothing).
+  float DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width);
+  // The open box's header: the room tabs (or the room's name) and HIDE.
+  void DrawHeader(float scale, float x, float top, float width);
+  // A small HIDE CHAT button above lines that popped up.
+  void DrawHideButton(float scale, float x, float top);
   void DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width);
+  void Close();
 
   bool open_ = false;
   bool focus_pending_ = false;
