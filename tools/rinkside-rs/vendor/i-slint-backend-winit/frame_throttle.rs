@@ -51,6 +51,9 @@ impl FrameThrottle for TimerBasedFrameThrottle {
         let refresh_interval_millihertz = winit_window
             .current_monitor()
             .and_then(|monitor| monitor.refresh_rate_millihertz())
+            // RinkSide: Wine/Proton can report a 0 Hz monitor, which made the
+            // division below panic as soon as anything animated (the text caret).
+            .filter(|&rate| rate > 0)
             .unwrap_or(60000) as u64;
         let window_adapter = self.window_adapter.clone();
         let timer = Rc::downgrade(&self.timer);
