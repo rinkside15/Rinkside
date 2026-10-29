@@ -1004,7 +1004,6 @@ export component SettingsPage inherits Page {
                 SettingRow {
                     title: "Run the game with";
                     description: LauncherState.runner-note;
-                    last: true;
                     HorizontalLayout {
                         spacing: 8px;
                         Dropdown {
@@ -1014,6 +1013,21 @@ export component SettingsPage inherits Page {
                             selected(i) => { LauncherState.set-runner(i); }
                         }
                         Button { text: "Browse"; clicked => { LauncherState.browse-runner(); } }
+                    }
+                }
+                SettingRow {
+                    title: "Proton folder";
+                    description: "Optional. A Proton outside Steam, or a folder of them (like a compatibilitytools.d). Its Protons join the list above.";
+                    last: true;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField {
+                            width: 300px;
+                            placeholder: "~/.local/share/Steam/compatibilitytools.d";
+                            text <=> LauncherState.proton-dir;
+                            edited(text) => { LauncherState.proton-dir-edited(text); }
+                        }
+                        Button { text: "Browse"; clicked => { LauncherState.browse-proton-dir(); } }
                     }
                 }
             }

@@ -29,6 +29,8 @@ pub struct Options {
     pub verify_only: bool,
     /// Linux: how to run the Windows archive unpacker ("auto" or a path).
     pub runner: String,
+    /// The launcher's "Proton folder" setting (runner::detect_all).
+    pub proton_dir: String,
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -191,7 +193,7 @@ fn find_unpacker(opts: &Options) -> Option<Unpacker> {
     if !windows.0.is_file() || !windows.1.is_file() {
         return None;
     }
-    match runner::resolve(&opts.runner) {
+    match runner::resolve(&opts.runner, &opts.proton_dir) {
         Some(r) => Some(Unpacker { cli: windows.0, quickbms: windows.1, bms, runner: r }),
         None => {
             println!("  (note: skipping the archive unpacking: no Proton or wine found to run the unpacker)");

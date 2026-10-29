@@ -97,6 +97,7 @@ pub type Shared = Rc<RefCell<App>>;
 
 impl App {
     pub fn new(cfg: Config, exe_dir: PathBuf) -> Self {
+        let runners = runner::detect_all(&cfg.proton_dir);
         Self {
             cfg,
             exe_dir,
@@ -138,7 +139,7 @@ impl App {
             settings: None,
             settings_for: String::new(),
             settings_at: Instant::now(),
-            runners: runner::detect_all(),
+            runners,
             quit: false,
         }
     }
@@ -577,6 +578,17 @@ impl App {
         });
     }
 
+    /// The "Proton folder" setting changed: save it and look for Protons again.
+    fn set_proton_dir(&mut self, dir: String) {
+        let dir = dir.trim().to_string();
+        if dir == self.cfg.proton_dir {
+            return;
+        }
+        self.cfg.proton_dir = dir;
+        self.cfg.save();
+        self.runners = runner::detect_all(&self.cfg.proton_dir);
+    }
+
     fn runner_choices(&self) -> (Vec<String>, i32) {
         let auto = match self.runners.first() {
             Some(best) => format!("Automatic ({})", best.label()),
@@ -593,7 +605,7 @@ impl App {
     }
 
     fn runner_note(&self) -> String {
-        match runner::resolve(&self.cfg.runner) {
+        match runner::resolve(&self.cfg.runner, &self.cfg.proton_dir) {
             None => "No Proton or wine found. Install Steam (with any Proton from its library) or wine, then restart RinkSide.".into(),
             Some(Runner::Proton { proton, .. }) => format!("Uses {}", proton.display()),
             Some(r) => format!("Uses {}", r.label()),
@@ -640,6 +652,7 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         state.set_packaged(updater::packaged_release(&a.exe_dir));
         state.set_auto_update(a.cfg.auto_update);
         state.set_show_runner(!cfg!(windows));
+        state.set_proton_dir(a.cfg.proton_dir.clone().into());
         state.set_iso_path(a.cfg.last_iso.clone().into());
         let install_to = if a.cfg.install_dir.is_empty() {
             a.exe_dir.join("NHL Legacy").to_string_lossy().into_owned()
@@ -702,6 +715,17 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
                 .pick_file()
                 .map(|p| ("runner".to_string(), p))
         });
+    });
+    on!(on_browse_proton_dir, |a, ui| {
+        a.dialog.run(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose a Proton folder, or a folder of Protons")
+                .pick_folder()
+                .map(|p| ("proton_dir".to_string(), p))
+        });
+    });
+    on!(on_proton_dir_edited, |a, ui, text: SharedString| {
+        a.set_proton_dir(text.to_string());
     });
     on!(on_iso_edited, |a, ui, text: SharedString| {
         a.cfg.last_iso = text.to_string();
@@ -866,6 +890,10 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
             }
             "dir" => s.set_install_to(text.into()),
             "move" => a.start_move(&path),
+            "proton_dir" => {
+                s.set_proton_dir(text.clone().into());
+                a.set_proton_dir(text);
+            }
             _ => {
                 a.cfg.runner = text;
                 a.cfg.save();
@@ -1126,12 +1154,14 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
             pushed.settings = key;
         }
     }
-    if !cfg!(windows) && pushed.runner != a.cfg.runner {
+    let runner_key = format!("{}
+{}", a.cfg.runner, a.cfg.proton_dir);
+    if !cfg!(windows) && pushed.runner != runner_key {
         let (names, index) = a.runner_choices();
         s.set_runner_names(strings(names));
         s.set_runner_index(index);
         s.set_runner_note(a.runner_note().into());
-        pushed.runner = a.cfg.runner.clone();
+        pushed.runner = runner_key;
     }
     s.set_update_busy(a.update.busy());
     s.set_update_note(a.update_note.clone().into());
