@@ -2112,9 +2112,10 @@ extern "C" REX_FUNC(sub_826F0128) {
 // a club percentage over 100) for the game: the local club's computed (sub_82FDCB58), the
 // online opponent's as its console sent it (+60 / +64 / +68 of its record). The sender
 // (sub_82F7B0E0) sends the share as int(share * 100), truncated, so a share that isn't exact
-// in floats arrives one lower (30% is 0.29999998 here, sent as 29): the consoles played the
-// game with different shares and fell out of sync at the opening faceoff ("unable to
-// re-synchronize"). Online the game's local club's share (the call without `local`, which
+// in floats arrives one lower (30% is 0.29999998 here, sent as 29): the consoles set up the
+// game with different shares. (Online HUT still falls out of sync at the opening faceoff
+// without it being this; it is one difference less.) Online the game's local club's share
+// (the call without `local`, which
 // sub_82F76A38 sends to the local club) is now the one its opponent gets; the sender's own
 // call (`local` set) keeps the computed share, or it would send one lower again.
 REX_EXTERN(__imp__sub_82F7A7E8);
