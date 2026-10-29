@@ -1,0 +1,82 @@
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 91ac08f..9ecd572 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -29,6 +29,9 @@
+ #include <rex/filesystem.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
++#include <chrono>
++#include <cstdlib>
++
+ #include <rex/thread.h>
+ #include <rex/memory.h>
+ #include <rex/graphics/util/draw.h>
+@@ -1056,9 +1059,26 @@ bool VulkanPipelineCache::ConfigurePipeline(
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+ 
+   // Ensure shaders are translated - needed now for GetCurrentStateDescription.
++  // REX_VK_PIPELINE_LOG=1 logs the command-thread time each new shader or
++  // pipeline costs (stutter attribution).
++  static const bool pipeline_log = [] {
++    const char* e = std::getenv("REX_VK_PIPELINE_LOG");
++    return e && *e && *e != '0';
++  }();
++  const auto translate_start = std::chrono::steady_clock::now();
+   if (!EnsureShadersTranslated(vertex_shader, pixel_shader)) {
+     return false;
+   }
++  if (pipeline_log) {
++    const double ms = std::chrono::duration<double, std::milli>(
++                          std::chrono::steady_clock::now() - translate_start)
++                          .count();
++    if (ms >= 0.25) {
++      REXGPU_INFO("[vk-pipeline] translate_ms={:.2f} vs={:016X} ps={:016X}", ms,
++                  vertex_shader->shader().ucode_data_hash(),
++                  pixel_shader ? pixel_shader->shader().ucode_data_hash() : 0);
++    }
++  }
+   if (shader_storage_file_ &&
+       vertex_shader->shader().ucode_storage_index() != shader_storage_index_) {
+     vertex_shader->shader().set_ucode_storage_index(shader_storage_index_);
+@@ -1148,6 +1168,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
+   }
+ 
+   // Create the pipeline if not already existing.
++  const auto create_start = std::chrono::steady_clock::now();
+   auto& pipeline = *pipelines_.emplace(description, Pipeline()).first;
+   PipelineCreationArguments creation_arguments_real;
+   if (!TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
+@@ -1183,6 +1204,14 @@ bool VulkanPipelineCache::ConfigurePipeline(
+   if (!queued_async_creation) {
+     pipeline.second.is_placeholder.store(false, std::memory_order_release);
+   }
++  if (pipeline_log) {
++    REXGPU_INFO("[vk-pipeline] new async={} cp_thread_ms={:.2f} total={}",
++                queued_async_creation ? 1 : 0,
++                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
++                                                          create_start)
++                    .count(),
++                pipelines_.size());
++  }
+ 
+   if (pipeline_storage_file_) {
+     assert_not_null(storage_write_thread_);
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 4b935ba..eb5f028 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -2514,6 +2514,13 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+                                             REXCVAR_GET(vulkan_async_skip_incomplete_frames) &&
+                                             frame_used_async_placeholder_pipeline_;
+   if (skip_present_due_async_placeholder) {
++    static const bool pipeline_log = [] {
++      const char* e = std::getenv("REX_VK_PIPELINE_LOG");
++      return e && *e && *e != '0';
++    }();
++    if (pipeline_log) {
++      REXGPU_INFO("[vk-pipeline] present skipped: frame drew with a pipeline still compiling");
++    }
+     static bool skipped_incomplete_frame_logged = false;
+     if (!skipped_incomplete_frame_logged) {
+       skipped_incomplete_frame_logged = true;
