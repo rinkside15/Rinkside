@@ -13,8 +13,9 @@ export component PlayPage inherits Page {
         @image-url("assets/all-star.png"),
         @image-url("assets/hall-of-fame.png"),
     ];
-    property <bool> online-ready: LauncherState.installed && !LauncherState.classic-rosters && LauncherState.signed-in;
-    property <bool> show-rank: root.online-ready && LauncherState.profile.loaded;
+    property <bool> online-ready: LauncherState.game-supported && LauncherState.installed && !LauncherState.classic-rosters && LauncherState.signed-in;
+    // On a Mac there's no game to be ready, but the rating still shows.
+    property <bool> show-rank: (root.online-ready || (!LauncherState.game-supported && LauncherState.signed-in)) && LauncherState.profile.loaded;
 
     // The game.
     Rectangle {
@@ -103,10 +104,11 @@ export component PlayPage inherits Page {
                 spacing: 8px;
                 Dot {
                     y: (parent.height - self.height) / 2;
-                    tone: !LauncherState.installed ? Theme.warn : LauncherState.game-running ? Theme.accent-text : Theme.good;
+                    tone: !LauncherState.game-supported ? Theme.text-3 : !LauncherState.installed ? Theme.warn : LauncherState.game-running ? Theme.accent-text : Theme.good;
                 }
                 Text {
-                    text: !LauncherState.installed ? "Not installed yet"
+                    text: !LauncherState.game-supported ? "Coming soon to Mac"
+                        : !LauncherState.installed ? "Not installed yet"
                         : LauncherState.game-running ? "The game is running"
                         : LauncherState.classic-rosters ? "Ready, offline"
                         : "Ready to play";
@@ -118,7 +120,8 @@ export component PlayPage inherits Page {
             Display { text: "NHL Legacy"; font-size: 68px; }
             Text {
                 width: min(parent.width, 420px);
-                text: !LauncherState.installed ? "Install the game from your own disc to start playing."
+                text: !LauncherState.game-supported ? "NHL Legacy can't run on a Mac yet. Mac support is coming soon. Until then you can sign in, check your profile and keep up with friends here."
+                    : !LauncherState.installed ? "Install the game from your own disc to start playing."
                     : LauncherState.classic-rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
                     : !LauncherState.signed-in ? "Sign in to play ranked and friendly games online."
                     : "Ranked quick matches and games with friends on the RinkSide server.";
@@ -130,7 +133,21 @@ export component PlayPage inherits Page {
             HorizontalLayout {
                 alignment: start;
                 spacing: 20px;
-                if !LauncherState.installed: Button {
+                if !LauncherState.game-supported: Button {
+                    kind: "primary";
+                    large: true;
+                    width: 220px;
+                    text: "Coming soon";
+                    enabled: false;
+                }
+                if !LauncherState.signed-in && !LauncherState.game-supported: Button {
+                    large: true;
+                    text: "Sign in";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/login.svg");
+                    clicked => { LauncherState.navigate("Account"); }
+                }
+                if LauncherState.game-supported && !LauncherState.installed: Button {
                     kind: "primary";
                     large: true;
                     text: "Install the game";
@@ -138,7 +155,7 @@ export component PlayPage inherits Page {
                     icon: @image-url("assets/icons/download.svg");
                     clicked => { LauncherState.navigate("Install"); }
                 }
-                if LauncherState.installed && LauncherState.classic-rosters: Button {
+                if LauncherState.game-supported && LauncherState.installed && LauncherState.classic-rosters: Button {
                     kind: "primary";
                     large: true;
                     width: 220px;
@@ -148,7 +165,7 @@ export component PlayPage inherits Page {
                     enabled: !LauncherState.game-running && !LauncherState.launch-busy;
                     clicked => { LauncherState.play-online(); }
                 }
-                if LauncherState.installed && !LauncherState.classic-rosters && !LauncherState.signed-in: Button {
+                if LauncherState.game-supported && LauncherState.installed && !LauncherState.classic-rosters && !LauncherState.signed-in: Button {
                     kind: "primary";
                     large: true;
                     text: "Sign in to play online";
@@ -181,7 +198,7 @@ export component PlayPage inherits Page {
     }
 
     // How to get into a game, and what to do when that goes wrong.
-    if LauncherState.installed: HorizontalLayout {
+    if LauncherState.game-supported && LauncherState.installed: HorizontalLayout {
         spacing: 36px;
         VerticalLayout {
             horizontal-stretch: 3;

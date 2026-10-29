@@ -6,7 +6,7 @@ import {
     Icon, Button, TextField, Checkbox, ProgressBar, Card, Pill, Banner, Body, Label, Display,
     SectionHeading, Dot, Scroller,
 } from "widgets.slint";
-import { Page, Divider } from "page.slint";
+import { Page, ComingSoon, Divider } from "page.slint";
 
 // A numbered step in the install form: these happen in order.
 component Step inherits HorizontalLayout {
@@ -29,9 +29,14 @@ component Step inherits HorizontalLayout {
 
 export component InstallPage inherits Page {
     title: "Install";
-    subtitle: "Turn your own NHL Legacy disc image into the PC port.";
+    subtitle: LauncherState.game-supported ? "Turn your own NHL Legacy disc image into the PC port."
+        : "Installing the game isn't available on a Mac yet.";
 
-    Card {
+    if !LauncherState.game-supported: ComingSoon {
+        body: "Installing and playing NHL Legacy on a Mac isn't supported yet. For now, install it on a Windows or Linux PC.";
+    }
+
+    if LauncherState.game-supported: Card {
         VerticalLayout {
             padding: 26px;
             spacing: 24px;
@@ -152,7 +157,7 @@ export component InstallPage inherits Page {
 
     // The install you have, and its rosters.
     if LauncherState.installed: Divider { }
-    HorizontalLayout {
+    if LauncherState.game-supported: HorizontalLayout {
         spacing: 40px;
         VerticalLayout {
             horizontal-stretch: 1;

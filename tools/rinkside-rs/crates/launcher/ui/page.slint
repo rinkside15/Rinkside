@@ -33,6 +33,31 @@ export component Divider inherits Rectangle {
     background: Theme.divider;
 }
 
+// In place of installing and playing on a system the game doesn't run on yet.
+export component ComingSoon inherits Rectangle {
+    in property <string> title: "Coming soon to Mac";
+    in property <string> body: "NHL Legacy can't run on a Mac yet. You can still use RinkSide here to sign in, check your profile and keep up with friends.";
+    height: 240px;
+    border-radius: Theme.radius-xl;
+    background: @linear-gradient(160deg, #0f2333 0%, Theme.surface 70%);
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        alignment: center;
+        padding-left: 40px;
+        padding-right: 40px;
+        spacing: 10px;
+        Display { text: root.title; font-size: 28px; horizontal-alignment: center; }
+        Text {
+            text: root.body;
+            color: Theme.text-2;
+            font-size: 14px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}
+
 // In place of a page that needs an account.
 export component NeedsAccount inherits Rectangle {
     in property <string> what;

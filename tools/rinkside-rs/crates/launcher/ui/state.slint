@@ -86,6 +86,8 @@ export global LauncherState {
     in property <string> install-failure;
     in property <string> install-log;
     in property <bool> installed;
+    // False on a Mac: the launcher runs there, the game doesn't yet.
+    in property <bool> game-supported: true;
     in property <string> current-install;
     in property <string> rosters-in-use;
     in property <bool> latest-art: true;
