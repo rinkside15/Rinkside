@@ -58,7 +58,13 @@ $log = Join-Path $run "bench.log"
 # script feeds it a step at a time and checks the game's state between steps:
 # [nhl-vk-fps] reports draws/frame, ~60-100 in menus and 1000+ on the ice.
 Set-Content -Path $pad -Value ""
-function Send([string[]]$lines) { Add-Content -Path $pad -Value ($lines -join "`r`n") }
+# The game reads the file while it runs, so a write can briefly find it locked.
+function Send([string[]]$lines) {
+    for ($try = 1; ; $try++) {
+        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        catch [System.IO.IOException] { if ($try -ge 20) { throw } ; Start-Sleep -Milliseconds 100 }
+    }
+}
 function LastDraws {
     if (-not (Test-Path $log)) { return 0 }
     $m = Select-String -Path $log -Pattern "draws/frame=(\d+)" | Select-Object -Last 1
@@ -170,11 +176,19 @@ Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
 python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
 # Seconds in the measured window when the game window was in the background.
-$afterMark = $false; $bg = 0; $fg = 0
+# The fps above counts frames the game rendered; this is what reached the
+# screen (the in-game counter), which is lower when frames are dropped.
+$afterMark = $false; $bg = 0; $fg = 0; $shown = @()
 foreach ($line in Get-Content $log) {
     if ($line -match "\[dev-pad\] mark ingame") { $afterMark = $true }
-    if ($afterMark -and $line -match "\[nhl-present\].* focus=(\d)") {
-        if ($Matches[1] -eq "1") { $fg++ } else { $bg++ }
+    if ($afterMark -and $line -match "\[nhl-present\] fps=([\d.]+).* focus=(\d)") {
+        if ($Matches[2] -eq "1") { $fg++; $shown += [double]$Matches[1] } else { $bg++ }
     }
+}
+if ($shown.Count) {
+    $sorted = $shown | Sort-Object
+    $avg = ($shown | Measure-Object -Average).Average
+    Write-Host ("shown on screen: fps avg {0:N1}  median {1:N1}  5% low {2:N1}" -f $avg,
+        $sorted[[int]($sorted.Count / 2)], $sorted[[int]($sorted.Count * 0.05)])
 }
 Write-Host "window focused: $fg s, in background: $bg s$(if ($bg -gt 0) { '  (WARNING: background seconds are throttled)' })"

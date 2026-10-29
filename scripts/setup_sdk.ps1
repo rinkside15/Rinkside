@@ -64,6 +64,8 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - display modes: exclusive fullscreen (VK_EXT_full_screen_exclusive,
 #      rex::ui::vulkan::SetFullscreenExclusive) and the keyboard/mouse driver
 #      giving back the app's cursor visibility (auto-hide) when it lets go
+#    - REX_VK_PIPELINE_LOG=1: command-thread time of new shaders and pipelines,
+#      and presents skipped while a pipeline compiles
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -76,7 +78,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-early-vblank.patch"),
              (Join-Path $repo "sdk\rexglue-present-prefer-mailbox.patch"),
              (Join-Path $repo "sdk\rexglue-rt-skip-overwritten-transfers.patch"),
-             (Join-Path $repo "sdk\rexglue-display-modes.patch"))
+             (Join-Path $repo "sdk\rexglue-display-modes.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

@@ -28,3 +28,9 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Slint's winit backend with one fix: a monitor that reports 0 Hz (Wine and
+# Proton do) no longer panics with a divide by zero when anything animates,
+# e.g. the caret after clicking a text box. Drop this when upstream fixes it.
+[patch.crates-io]
+i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
