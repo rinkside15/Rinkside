@@ -12,6 +12,7 @@
 #   -Otp                            also run the dedicated game servers (Online Team Play,
 #                                   EASHL drop-in: tools/zamboni) on this PC
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
+#   -Exe <path>                     the game program, relative to the repo (default: the dev build)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
 #
@@ -26,6 +27,7 @@ param(
     [ValidateRange(2, 4)][int]$Count = 2,
     [switch]$Otp,
     [switch]$Tunnel,
+    [string]$Exe = "",
     [switch]$Keep,
     [switch]$Stop
 )
@@ -119,13 +121,14 @@ $started | Set-Content $pids
 $env:NHL_MATCH_SERVER = $api
 # Through the tunnel, each copy proves its account with a game ticket, as the launcher
 # does (friends and invites need it).
+$exeArgs = if ($Exe) { @{ Exe = $Exe } } else { @{} }
 $tunnelArgs = if ($Tunnel) {
     $tickets = foreach ($token in $tokens) {
         (Invoke-RestMethod "$api/api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" }).ticket
     }
     @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
 } else { @{} }
-& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs
+& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs @exeArgs
 $started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
 $started | Set-Content $pids
 foreach ($name in $names) {

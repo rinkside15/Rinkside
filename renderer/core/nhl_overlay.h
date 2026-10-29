@@ -121,6 +121,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // F1 menu tabs (launcher look, renderer/core/rinkside_style.h).
   void DrawGraphicsTab();
   void DrawFriendsTab();
+  void DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   void DrawProfileTab();
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();

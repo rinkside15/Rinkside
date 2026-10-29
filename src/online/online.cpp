@@ -1248,6 +1248,30 @@ extern "C" REX_FUNC(sub_82595A78) {
   t_tunnel_client = 0;
 }
 
+// ProtoTunnel's buffering of one packet before encryption (r4 tunnel, r5 data, r6
+// length, r7 the tunnel port: one per virtual connection). NHL_TUNNEL_DUMP=1 logs the
+// first packets of each, to see which connection a game's traffic goes quiet on.
+REX_EXTERN(__imp__sub_82595D48);
+extern "C" REX_FUNC(sub_82595D48) {
+  static const bool dump = [] {
+    const char* v = std::getenv("NHL_TUNNEL_DUMP");
+    return v && *v && *v != '0';
+  }();
+  if (dump && ctx.r4.u32 && ctx.r5.u32) {
+    static std::atomic<uint32_t> logged{0};
+    if (++logged <= 4000) {
+      const uint32_t length = ctx.r6.u32;
+      std::string hex;
+      for (uint32_t i = 0; i < std::min<uint32_t>(length, 256); ++i) {
+        const uint8_t c = base[ctx.r5.u32 + i];
+        hex += i < 8 || length <= 90 ? fmt::format("{:02x}", c) : std::string(1, c >= 32 && c < 127 ? char(c) : '.');
+      }
+      REXLOG_INFO("[tunnel-tx] client {:08X} port {} len {} {}", LoadBE32(base + ctx.r4.u32), ctx.r7.u32, length, hex);
+    }
+  }
+  __imp__sub_82595D48(ctx, base);
+}
+
 REX_EXTERN(__imp__sub_830D75F0);
 extern "C" REX_FUNC(sub_830D75F0) {
   if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);

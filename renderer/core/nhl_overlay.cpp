@@ -278,6 +278,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool opened = visible_ && !was_visible_;
   was_visible_ = visible_;
   if (!visible_) {
+    DrawInvitePrompt(io, pad);
     return;
   }
   const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
@@ -535,6 +536,49 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
   ImGui::Spacing();
   ImGui::TextDisabled("Display mode and render resolution apply immediately. Settings marked restart apply next launch.");
+}
+
+// A friend's game invite (src/online), on screen while the menu is closed: A or
+// Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
+// game gets no controller input while it shows, nor until the answering button is
+// let go (it would act on that press too).
+void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
+  static bool answered = false;   // waiting for the buttons to be let go
+  static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
+  std::string from;
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
+  if (!pending && !answered) {
+    prev = 0xFFFF;
+    return;
+  }
+  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
+  const uint16_t pressed = pad.buttons & ~prev;
+  prev = pad.buttons;
+  if (answered) {
+    if (!(pad.buttons & (kPadA | kPadB))) answered = false;
+    return;
+  }
+  const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+  const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  if (accept || decline) {
+    nhl::online::AnswerInvite(accept);
+    answered = true;
+    return;
+  }
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowBgAlpha(0.92f);
+  ImGui::Begin("##nhl_invite", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                   ImGuiWindowFlags_NoNav);
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::Text("%s invited you to play", from.c_str());
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A / Enter) Accept");
+  ImGui::SameLine(0, 40);
+  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B / Esc) Decline");
+  ImGui::End();
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
