@@ -46,8 +46,9 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
-           {"match_id", "mode", "quitter", "opponent", "elapsed"} -> {"status": "voided"
-           (within EARLY_DISCONNECT_GRACE seconds) | "forfeit" (quitter loses 0-1)}
+           {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
+           "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
+           game had finished) | "forfeit" (quitter loses 0-1)}
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
 
@@ -665,10 +666,12 @@ class Records:
             self._apply_locked(self._row(match_id))
             return "confirmed"
 
-    def server_forfeit(self, match_id: str, mode: str, quitter: str, opponent: str, elapsed) -> str:
+    def server_forfeit(self, match_id: str, mode: str, quitter: str, opponent: str, elapsed,
+                       no_forfeit: bool = False) -> str:
         """A player the Blaze server saw leave (or drop) mid-game. Before
         EARLY_DISCONNECT_GRACE seconds of play the match is voided for both; after it,
-        the quitter loses 0-1. A result already recorded for the match stands."""
+        the quitter loses 0-1. no_forfeit (both players dropped, or the game had already
+        finished without a full result) voids it too. A result already recorded stands."""
         if mode not in MODES:
             raise ApiError(400, "unknown mode")
         if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
@@ -686,7 +689,7 @@ class Records:
             if self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
                 return "already recorded"
             now = time.time()
-            if elapsed < EARLY_DISCONNECT_GRACE:
+            if no_forfeit or elapsed < EARLY_DISCONNECT_GRACE:
                 self._db.execute(
                     "INSERT INTO matches (id, mode, host_id, guest_id, created, status, resolved_at, "
                     "forfeit_by) VALUES (?, ?, ?, ?, ?, 'voided', ?, ?)",
@@ -1613,7 +1616,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         raise ApiError(403, "bad server key")
                     self._send(200, {"status": records.server_forfeit(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
-                        str(b.get("opponent", "")), b.get("elapsed"))})
+                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True)})
                 elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
                     pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():

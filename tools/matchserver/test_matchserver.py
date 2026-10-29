@@ -319,6 +319,13 @@ class MatchServerTest(unittest.TestCase):
         self.server_result("f3", "Stayer", "Quitter", 2, 1)
         self.assertEqual(forfeit("f3", 900)[1]["status"], "already recorded")
         self.assertEqual(forfeit("f4", 900, quitter="Nobody")[1]["status"], "no account Nobody")
+        # Both games dropped together (or the game had finished): voided, records unchanged.
+        status, body = self.call("POST", "/api/server/forfeit",
+                                 {"match_id": "f5", "mode": "ranked_versus", "quitter": "Quitter",
+                                  "opponent": "Stayer", "elapsed": 900, "no_forfeit": True}, headers=key)
+        self.assertEqual((status, body["status"]), (200, "voided"))
+        stayer, quitter = (self.call("GET", f"/api/players/{n}")[1] for n in ("Stayer", "Quitter"))
+        self.assertEqual((stayer["games"], quitter["games"]), (2, 2))
 
     def test_server_results(self):
         self.register("Home1")
