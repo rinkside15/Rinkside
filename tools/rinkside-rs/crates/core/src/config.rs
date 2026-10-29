@@ -21,13 +21,11 @@ pub struct Config {
     pub last_iso: String,
     /// "Play offline (no account)": skip sign-in until asked.
     pub offline: bool,
-    /// Keep the server's rosters, photos, logos and jerseys installed and up to
-    /// date (on start and before every game). Off until the player asks for them
-    /// after the install ("Get the latest"), or after "Use the game's own".
-    pub latest_packs: bool,
-    /// Whether the settings file said so (an older launcher's file doesn't).
-    pub latest_packs_known: bool,
-    /// With the latest rosters: this season's jerseys, pants and socks (the
+    /// Keep the server's player photos, team logos and jerseys installed and up
+    /// to date. Only looks: the rosters are always the server's (everyone online
+    /// needs the same ones), and these can be turned off without affecting play.
+    pub latest_art: bool,
+    /// With the latest pictures: this season's jerseys, pants and socks (the
     /// "26-27 Conversion" mod, packs::ART_OPTIONS "jerseys2627") instead of
     /// the updater's.
     pub jerseys_2627: bool,
@@ -49,8 +47,7 @@ impl Default for Config {
             install_dir: String::new(),
             last_iso: String::new(),
             offline: false,
-            latest_packs: false,
-            latest_packs_known: false,
+            latest_art: true,
             jerseys_2627: true,
             auto_update: true,
             runner: "auto".into(),
@@ -88,6 +85,7 @@ impl Config {
         take_str("install_dir", &mut cfg.install_dir);
         take_str("last_iso", &mut cfg.last_iso);
         take_str("runner", &mut cfg.runner);
+        let has_latest_art = map.contains_key("latest_art");
         let mut take_bool = |key: &str, into: &mut bool| {
             if let Some(Value::Bool(b)) = map.remove(key) {
                 *into = b;
@@ -95,16 +93,16 @@ impl Config {
         };
         take_bool("offline", &mut cfg.offline);
         take_bool("auto_update", &mut cfg.auto_update);
-        take_bool("jerseys_2627", &mut cfg.jerseys_2627);
-        // 0.11 and older called it auto_rosters (0.12 dropped it: always on).
-        for key in ["latest_packs", "auto_rosters"] {
-            if let Some(Value::Bool(b)) = map.remove(key) {
-                if !cfg.latest_packs_known {
-                    cfg.latest_packs = b;
-                    cfg.latest_packs_known = true;
-                }
-            }
+        // A file from before latest_art (0.13 and older) gets this season's
+        // pictures and jerseys, whatever it said: they're on for everyone.
+        if has_latest_art {
+            take_bool("latest_art", &mut cfg.latest_art);
+            take_bool("jerseys_2627", &mut cfg.jerseys_2627);
         }
+        map.remove("jerseys_2627");
+        // Older switches for the rosters, which are now always the server's.
+        map.remove("latest_packs");
+        map.remove("auto_rosters");
         if cfg.runner.is_empty() {
             cfg.runner = "auto".into();
         }
@@ -121,7 +119,7 @@ impl Config {
             "install_dir": self.install_dir,
             "last_iso": self.last_iso,
             "offline": self.offline,
-            "latest_packs": self.latest_packs,
+            "latest_art": self.latest_art,
             "jerseys_2627": self.jerseys_2627,
             "auto_update": self.auto_update,
             "runner": self.runner,
@@ -136,7 +134,7 @@ impl Config {
 
     /// The picture options to install (packs::ART_OPTIONS).
     pub fn art_options(&self) -> Vec<&'static str> {
-        if self.jerseys_2627 { vec!["jerseys2627"] } else { Vec::new() }
+        if self.latest_art && self.jerseys_2627 { vec!["jerseys2627"] } else { Vec::new() }
     }
 
     /// The per-account save folder, so every account on this PC keeps its own
