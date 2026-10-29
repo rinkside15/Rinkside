@@ -29,6 +29,9 @@ pub struct Config {
     /// "26-27 Conversion" mod, packs::ART_OPTIONS "jerseys2627") instead of
     /// the updater's.
     pub jerseys_2627: bool,
+    /// The game's own 2014-15 rosters and pictures, offline only: online
+    /// everyone plays with the server's rosters.
+    pub classic_rosters: bool,
     /// Install the server's release on start (off: a local build stays).
     pub auto_update: bool,
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
@@ -49,6 +52,7 @@ impl Default for Config {
             offline: false,
             latest_art: true,
             jerseys_2627: true,
+            classic_rosters: false,
             auto_update: true,
             runner: "auto".into(),
             extra: Map::new(),
@@ -93,6 +97,7 @@ impl Config {
         };
         take_bool("offline", &mut cfg.offline);
         take_bool("auto_update", &mut cfg.auto_update);
+        take_bool("classic_rosters", &mut cfg.classic_rosters);
         // A file from before latest_art (0.13 and older) gets this season's
         // pictures and jerseys, whatever it said: they're on for everyone.
         if has_latest_art {
@@ -121,6 +126,7 @@ impl Config {
             "offline": self.offline,
             "latest_art": self.latest_art,
             "jerseys_2627": self.jerseys_2627,
+            "classic_rosters": self.classic_rosters,
             "auto_update": self.auto_update,
             "runner": self.runner,
         });
@@ -130,6 +136,11 @@ impl Config {
         if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
             let _ = write_private(&Self::file(), text.as_bytes());
         }
+    }
+
+    /// Whether to keep the server's pictures installed.
+    pub fn wants_art(&self) -> bool {
+        self.latest_art && !self.classic_rosters
     }
 
     /// The picture options to install (packs::ART_OPTIONS).

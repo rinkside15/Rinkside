@@ -243,22 +243,30 @@ export component InstallPage inherits Page {
                     if LauncherState.rosters-busy: Pill { text: "UPDATING"; tone: Theme.accent; dot: true; }
                 }
                 Body {
-                    text: "This season's players, ratings and team names. RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.";
+                    text: LauncherState.classic-rosters
+                        ? "The game's original 2014-15 players and teams, as on the disc. Online play needs the current rosters, so the game starts offline."
+                        : "This season's players, ratings and team names. RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.";
                     font-size: 12px;
                     color: Theme.text-3;
                 }
-                Body {
+                Checkbox {
+                    text: "Use the original 2014-15 rosters instead (offline only)";
+                    checked <=> LauncherState.classic-rosters;
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    toggled(on) => { LauncherState.set-classic-rosters(on); }
+                }
+                if !LauncherState.classic-rosters: Body {
                     text: "Looks (only on your screen, online play isn't affected):";
                     font-size: 12px;
                     color: Theme.text-2;
                 }
-                Checkbox {
+                if !LauncherState.classic-rosters: Checkbox {
                     text: "Current player photos, team logos and jerseys";
                     checked <=> LauncherState.latest-art;
                     enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
                     toggled(on) => { LauncherState.set-latest-art(on); }
                 }
-                Checkbox {
+                if !LauncherState.classic-rosters: Checkbox {
                     text: "2026-27 jerseys, pants and socks (beta)";
                     checked <=> LauncherState.jerseys-2627;
                     enabled: LauncherState.latest-art && !LauncherState.rosters-busy && !LauncherState.game-running;
@@ -267,7 +275,7 @@ export component InstallPage inherits Page {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
-                    Button {
+                    if !LauncherState.classic-rosters: Button {
                         text: LauncherState.rosters-busy ? "Downloading..." : "Update now";
                         small: true;
                         enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
@@ -315,6 +323,7 @@ export component PlayPage inherits Page {
             Text { text: "NHL Legacy"; color: Theme.text; font-size: 38px; font-weight: 800; }
             Text {
                 text: !LauncherState.installed ? "Install the game from your own disc to start playing."
+                    : LauncherState.classic-rosters ? "Offline with the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
                     : !LauncherState.signed-in ? "Sign in to play ranked and friendly games online."
                     : "Ranked quick matches and games with friends on the RinkSide server.";
                 color: Theme.text-2;
@@ -333,7 +342,17 @@ export component PlayPage inherits Page {
                     icon: @image-url("assets/icons/download.svg");
                     clicked => { LauncherState.navigate("Install"); }
                 }
-                if LauncherState.installed && !LauncherState.signed-in: Button {
+                if LauncherState.installed && LauncherState.classic-rosters: Button {
+                    kind: "primary";
+                    large: true;
+                    width: 200px;
+                    text: LauncherState.game-running ? "Running" : "Play offline";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/play.svg");
+                    enabled: !LauncherState.game-running && !LauncherState.launch-busy;
+                    clicked => { LauncherState.play-online(); }
+                }
+                if LauncherState.installed && !LauncherState.classic-rosters && !LauncherState.signed-in: Button {
                     kind: "primary";
                     large: true;
                     text: "Sign in to play online";
@@ -341,7 +360,7 @@ export component PlayPage inherits Page {
                     icon: @image-url("assets/icons/login.svg");
                     clicked => { LauncherState.navigate("Account"); }
                 }
-                if LauncherState.installed && LauncherState.signed-in: Button {
+                if LauncherState.installed && !LauncherState.classic-rosters && LauncherState.signed-in: Button {
                     kind: "primary";
                     large: true;
                     width: 200px;
@@ -351,7 +370,7 @@ export component PlayPage inherits Page {
                     enabled: !LauncherState.game-running && !LauncherState.launch-busy;
                     clicked => { LauncherState.play-online(); }
                 }
-                if LauncherState.installed && LauncherState.signed-in: VerticalLayout {
+                if LauncherState.installed && !LauncherState.classic-rosters && LauncherState.signed-in: VerticalLayout {
                     alignment: center;
                     spacing: 2px;
                     Text {

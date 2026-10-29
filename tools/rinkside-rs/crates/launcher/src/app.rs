@@ -215,7 +215,7 @@ impl App {
     // ---------------------------------------------------- rosters and art --
 
     pub fn start_art_sync(&mut self) {
-        if self.cfg.install_dir.is_empty() || !self.cfg.latest_art || self.art.busy() {
+        if self.cfg.install_dir.is_empty() || !self.cfg.wants_art() || self.art.busy() {
             return;
         }
         let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
@@ -233,9 +233,10 @@ impl App {
         }
     }
 
-    /// The rosters are always the server's: online, everyone needs the same ones.
+    /// The rosters are the server's (online, everyone needs the same ones),
+    /// unless the player picked the game's own for offline play.
     pub fn sync_rosters_now(&mut self) {
-        if self.cfg.install_dir.is_empty() || self.roster.busy() {
+        if self.cfg.install_dir.is_empty() || self.cfg.classic_rosters || self.roster.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
@@ -306,6 +307,10 @@ impl App {
         if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
             return;
         }
+        if self.cfg.classic_rosters {
+            self.start_game_offline();
+            return;
+        }
         let host = self.cfg.server_host();
         let mut env = launch::game_env(&self.cfg);
         env.insert("NHL_ONLINE".into(), "1".into());
@@ -313,7 +318,7 @@ impl App {
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
         self.launch_env = env;
         let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
-        let (art, options) = (self.cfg.latest_art, self.cfg.art_options());
+        let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -348,6 +353,17 @@ impl App {
             }
             prep
         });
+    }
+
+    /// The game's own rosters: no syncs, no server (online needs the server's rosters).
+    fn start_game_offline(&mut self) {
+        match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
+            Ok(child) => {
+                self.game = Some(child);
+                self.toast("Game started offline with the game's own 2014-15 rosters");
+            }
+            Err(e) => self.toast(e),
+        }
     }
 
     fn finish_game_start(&mut self) {
@@ -703,6 +719,21 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         a.sync_rosters_now();
         a.start_art_sync();
     });
+    on!(on_set_classic_rosters, |a, ui, on: bool| {
+        if a.game_running() || a.roster.busy() || a.art.busy() {
+            return;
+        }
+        a.cfg.classic_rosters = on;
+        a.cfg.save();
+        if on {
+            packs::remove_roster_pack(&a.install_path());
+            packs::remove_art_packs(&a.install_path());
+            a.toast("Using the game's own 2014-15 rosters - offline only");
+        } else {
+            a.sync_rosters_now();
+            a.start_art_sync();
+        }
+    });
     on!(on_set_latest_art, |a, ui, on: bool| {
         if a.game_running() || a.art.busy() {
             return;
@@ -915,6 +946,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         _ => {}
     }
     s.set_latest_art(a.cfg.latest_art);
+    s.set_classic_rosters(a.cfg.classic_rosters);
     s.set_jerseys_2627(a.cfg.jerseys_2627);
     s.set_rosters_busy(a.roster.busy() || a.art.busy());
 
@@ -1134,6 +1166,11 @@ fn demo(s: &LauncherState) {
     s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
     // NHLLAUNCHER_DEMO=fresh: just installed, before the rosters arrive.
     if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("fresh") {
+        s.set_rosters_in_use("the game's own (2014-15)".into());
+    }
+    // NHLLAUNCHER_DEMO=classic: the game's own rosters, offline only.
+    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("classic") {
+        s.set_classic_rosters(true);
         s.set_rosters_in_use("the game's own (2014-15)".into());
     }
     s.set_server_host("nhllegacy.duckdns.org".into());
