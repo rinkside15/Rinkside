@@ -148,6 +148,10 @@ export global LauncherState {
     in property <string> runner-note;
     callback set-runner(int);
     callback browse-runner();
+    // A folder to look for Protons in: one Proton, or a folder of them.
+    in-out property <string> proton-dir;
+    callback proton-dir-edited(string);
+    callback browse-proton-dir();
 
     // --- Settings: version and account ---
     in property <string> version;

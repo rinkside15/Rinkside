@@ -37,7 +37,7 @@ pub fn game_env(cfg: &Config) -> BTreeMap<String, String> {
 /// the configured Proton or Wine on Linux.
 pub fn start_game(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, String> {
     let exe = cfg.game_path();
-    let runner = runner::resolve(&cfg.runner).ok_or_else(|| {
+    let runner = runner::resolve(&cfg.runner, &cfg.proton_dir).ok_or_else(|| {
         "no way to run the game here: install Steam with Proton, or wine (Settings shows what was found)".to_string()
     })?;
     let mut cmd = runner.command(&exe);
