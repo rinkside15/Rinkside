@@ -69,15 +69,29 @@ export component Button inherits Rectangle {
 }
 
 // A square button with only an icon.
+// `primary`: filled with the accent; `danger`: red on hover.
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <length> size: 32px;
+    in property <length> icon-size: 16px;
     callback clicked();
-    width: 32px;
-    height: 32px;
+    width: root.size;
+    height: root.size;
     border-radius: Theme.radius-m;
-    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
-    Icon { source: root.icon; tint: root.enabled ? Theme.text-2 : Theme.text-3; width: 16px; height: 16px; }
+    background: root.primary && root.enabled ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.danger && touch.has-hover ? Theme.bad-soft
+        : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 110ms; }
+    Icon {
+        source: root.icon;
+        tint: !root.enabled ? Theme.text-3 : root.primary ? Theme.text-on-accent
+            : root.danger && touch.has-hover ? Theme.bad : touch.has-hover ? Theme.text : Theme.text-2;
+        width: root.icon-size;
+        height: root.icon-size;
+    }
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
@@ -97,6 +111,7 @@ export component TextField inherits Rectangle {
     callback edited(string);
     callback accepted(string);
     out property <bool> focused: input.has-focus;
+    public function focus-input() { input.focus(); }
 
     height: 38px;
     min-width: 120px;
@@ -427,9 +442,8 @@ export component Pill inherits Rectangle {
         Text {
             text: root.text;
             color: root.tone;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.6px;
+            font-size: 12px;
+            font-weight: 600;
             vertical-alignment: center;
         }
     }
@@ -511,4 +525,97 @@ export component Label inherits Text {
     color: Theme.text;
     font-size: 13px;
     font-weight: 600;
+}
+
+// --- Scrolling ---------------------------------------------------------------
+
+// A scrolling column with a thin themed scrollbar that can be dragged. The
+// children are laid out top to bottom at the scroller's width.
+export component Scroller inherits Rectangle {
+    // Room kept free on the right for the scrollbar.
+    in property <length> gutter: 0px;
+    out property <length> visible-width: flick.width;
+    in-out property <length> content-y <=> flick.content-y;
+    clip: true;
+
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: max(self.height, inner.preferred-height);
+        inner := VerticalLayout {
+            width: flick.width - root.gutter;
+            alignment: start;
+            @children
+        }
+    }
+
+    property <length> range: flick.content-height - flick.height;
+    property <length> track: root.height - 12px;
+    property <length> thumb-h: root.range > 0 ? max(36px, root.track * flick.height / flick.content-height) : 0px;
+    if root.range > 1px: Rectangle {
+        x: root.width - 12px;
+        y: 6px;
+        width: 12px;
+        height: root.track;
+        property <bool> active: bar.has-hover || bar.pressed;
+        Rectangle {
+            x: parent.active ? 3px : 5px;
+            width: parent.active ? 6px : 3px;
+            y: (root.track - root.thumb-h) * (-flick.content-y / root.range);
+            height: root.thumb-h;
+            border-radius: 3px;
+            background: bar.pressed ? Theme.text-3 : parent.active ? Theme.border-strong.brighter(0.35) : Theme.border-strong;
+            animate x, width { duration: 120ms; }
+        }
+        bar := TouchArea {
+            property <length> start;
+            mouse-cursor: MouseCursor.default;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    self.start = flick.content-y;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    flick.content-y = max(-root.range, min(0px,
+                        self.start - (self.mouse-y - self.pressed-y) * root.range / max(1px, root.track - root.thumb-h)));
+                }
+            }
+        }
+    }
+}
+
+// --- Type --------------------------------------------------------------------
+
+// Condensed display type for headings and numbers.
+export component Display inherits Text {
+    font-family: Theme.display-font;
+    font-weight: 700;
+    color: Theme.text;
+    font-size: 28px;
+}
+
+// A section heading inside a page, with an optional line of help under it.
+export component SectionHeading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 2px;
+    Text {
+        text: root.title;
+        font-family: Theme.display-font;
+        font-weight: 600;
+        font-size: 21px;
+        color: Theme.text;
+    }
+    if root.subtitle != "": Text { text: root.subtitle; color: Theme.text-3; font-size: 12px; wrap: word-wrap; }
+}
+
+// A plain status dot.
+export component Dot inherits Rectangle {
+    in property <color> tone: Theme.good;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: root.tone;
 }
