@@ -6,6 +6,7 @@ pub mod config;
 pub mod game_settings;
 pub mod http;
 pub mod launch;
+pub mod mover;
 pub mod packs;
 pub mod paths;
 pub mod runner;

@@ -4,6 +4,9 @@
 #   the roster pack   /opt/nhl/match/latest.nhlpack   (tools/roster_pack.py)
 #   picture packs     /opt/nhl/updates/art/            (tools/art_pack.py)
 # Run tools/roster_default.py (with --photos for the pictures) first.
+# The 2026-27 jerseys (a launcher option, tools/jerseys_x360.py) are packed from
+# out\jerseys2627 when it is there:
+#   python tools\jerseys_x360.py --game <game> --mod "<...>\26-27 Conversion.zip.zip" --out out\jerseys2627 --puckpeak <repo>
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_rosters.ps1 -Game "C:\...\NHL Legacy\game"
 #     -Name   <text>       the pack's name in the launcher (default "Puck Peak 2026-27")
@@ -23,7 +26,10 @@ $opts = @("-i", $Key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept
 
 python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"
 if ($LASTEXITCODE) { throw "roster pack failed" }
-python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art"
+$options = @()
+$jerseys = Join-Path $repo "out\jerseys2627"
+if (Test-Path $jerseys) { $options += @("--option", "jerseys2627=$jerseys") }
+python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art" @options
 if ($LASTEXITCODE) { throw "picture packs failed" }
 
 # Pictures first: a roster that names new photos arrives after them.

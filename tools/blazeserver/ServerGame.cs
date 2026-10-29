@@ -147,7 +147,7 @@ public class ServerGame
                 host.UserIdentification.mAccountId
             },
             mEntryCriteriaMap = request.mEntryCriteriaMap,
-            mGameAttribs = request.mGameAttribs,
+            mGameAttribs = WithRuleValues(request.mGameAttribs),
             mGameId = gameId,
             mGameName = "game" + gameId,
             mGameProtocolVersionHash = GetGameProtocolVersionHash(request.mGameProtocolVersionString),
@@ -275,7 +275,11 @@ public class ServerGame
             if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
         }
 
-        if (ZamboniTopology == ZamboniTopology.Dedicated && ServerPlayers.Count == 1)
+        // The creator of a dedicated game it asked for (resetDedicatedServer) is told the
+        // server was reset; a player matchmaking found the game for keeps its matchmaking
+        // reason, or it leaves the game it did not ask for.
+        if (ZamboniTopology == ZamboniTopology.Dedicated && ServerPlayers.Count == 1 &&
+            setupReason.MatchmakingSetupContext == null && setupReason.IndirectMatchmakingSetupContext == null)
         {
             GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
             {
@@ -384,6 +388,29 @@ public class ServerGame
         }));
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
+    }
+
+    // A search that takes any value of a game rule sends "abstain" for it (Online Team
+    // Play and EASHL do for the rules below), and the game reads that as 0. A period
+    // length of 0 made the clock lose a second every frame (30 game seconds a real
+    // second on the dedicated servers) and the other rules were off. Such games get the
+    // values a Versus search sends.
+    private static readonly Dictionary<string, string> AbstainedRuleValues = new()
+    {
+        ["PeriodLength"] = "5",
+        ["Rules"] = "1",
+        ["Injuries"] = "1",
+        ["Fighting"] = "1",
+        ["Penalties"] = "1",
+    };
+
+    private static SortedDictionary<string, string>? WithRuleValues(SortedDictionary<string, string>? attributes)
+    {
+        if (attributes == null) return null;
+        var resolved = new SortedDictionary<string, string>(attributes);
+        foreach (var (rule, value) in AbstainedRuleValues)
+            if (resolved.TryGetValue(rule, out var asked) && asked == "abstain") resolved[rule] = value;
+        return resolved;
     }
 
     private static SortedDictionary<string, string> ToStringDictionary(MatchmakingCriteriaData matchmakingCriteriaData)

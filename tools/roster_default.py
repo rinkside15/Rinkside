@@ -171,9 +171,26 @@ def menu_texts(text):
     return 1
 
 
+# The Online Versus queue's player counts: the game's own server counted them, ours
+# doesn't (the website shows who is online), so they always said 0. They become a
+# single space: the census lines then show nothing. An empty text crashes the game
+# on Online Versus (a jump to 0x6161206C, 2026-10-28).
+QUEUE_COUNT_KEYS = ("OSDK_TOT_PLAYERS_ONLINE99", "OSDK_TOT_PLAYERS_INGAME99", "OSDK_TOT_PLAYERS_SEARCHING")
+
+
+def queue_counts(text):
+    """The queue's player count lines blanked. The number of texts changed."""
+    changed = 0
+    for e in text.entries:
+        if e[1] in QUEUE_COUNT_KEYS and e[2] != " ":
+            e[2] = " "
+            changed += 1
+    return changed
+
+
 def write_names(game, names):
-    """The text databases with the roster's team names, the overtime texts and the menu
-    patches' texts, into _mods (as Puck Peak's install_names, but written in place:
+    """The text databases with the roster's team names, the overtime texts, the menu
+    patches' texts and blank queue player counts, into _mods (as Puck Peak's install_names, but written in place:
     build_in_place)."""
     from legacy_roster.art import loc
     written = 0
@@ -182,7 +199,7 @@ def write_names(game, names):
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
-        if not overtime_texts(text) + menu_texts(text) and not named:
+        if not overtime_texts(text) + menu_texts(text) + queue_counts(text) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold

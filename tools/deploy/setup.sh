@@ -37,7 +37,9 @@ systemctl stop nhl-blaze nhl-match 2>/dev/null || true
 cp -r "$here/blazeserver-$rid/." /opt/nhl/blaze/
 chmod +x /opt/nhl/blaze/blazeserver
 cp -r "$here/matchserver/." /opt/nhl/match/
-[ -f "$here/latest.nhlpack" ] && cp "$here/latest.nhlpack" /opt/nhl/match/latest.nhlpack
+# Only a first install takes the package's roster pack: tools/deploy/publish_rosters.ps1
+# keeps the live one current, and a server update must not roll it back.
+[ -f "$here/latest.nhlpack" ] && [ ! -f /opt/nhl/match/latest.nhlpack ] && cp "$here/latest.nhlpack" /opt/nhl/match/latest.nhlpack
 
 # The key the Blaze server reports finished games to the match server with.
 [ -f /opt/nhl/server.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/server.key
@@ -138,6 +140,9 @@ open_port tcp 42124
 open_port tcp 16767
 open_port udp 47801
 open_port udp 17600:17700
+# The game server provider's control port (ZProtocolPort) is for the Blaze server on
+# this machine only.
+iptables -C INPUT -p tcp --dport 3737 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 3737 ! -i lo -j DROP
 if [ -n "$domain" ]; then
   open_port tcp 80
   open_port tcp 443

@@ -106,8 +106,8 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
                                              std::function<PadState()> poll_pad,
                                              std::function<PerfSnapshot()> perf,
                                              std::function<void()> on_exit,
-                                             std::function<void(bool)> set_fullscreen,
-                                             std::function<bool()> is_fullscreen,
+                                             std::function<void(int)> set_display_mode,
+                                             std::function<int()> display_mode,
                                              std::function<void(int, int)> set_window_size,
                                              ITunableStore* tunables,
                                              std::function<void()> dev_scan_stick_list)
@@ -115,8 +115,8 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
       poll_pad_(std::move(poll_pad)),
       perf_(std::move(perf)),
       on_exit_(std::move(on_exit)),
-      set_fullscreen_(std::move(set_fullscreen)),
-      is_fullscreen_(std::move(is_fullscreen)),
+      set_display_mode_(std::move(set_display_mode)),
+      display_mode_(std::move(display_mode)),
       set_window_size_(std::move(set_window_size)),
       tunables_(tunables),
       dev_scan_stick_list_(std::move(dev_scan_stick_list)) {
@@ -126,10 +126,11 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   rex::ui::RegisterBind("bind_nhl_overlay", "F1",
                         "Toggle NHL enhancements overlay",
                         [this] { visible_ = !visible_; });
-  // Windowed <-> borderless fullscreen, live and remembered (as the Display mode
-  // combo below).
+  // Windowed <-> the fullscreen kind last used (borderless or fullscreen), live
+  // and remembered (as the Display combo below).
   rex::ui::RegisterBind("bind_nhl_fullscreen", "F11", "Toggle fullscreen", [this] {
-    if (set_fullscreen_) set_fullscreen_(!(is_fullscreen_ && is_fullscreen_()));
+    if (!set_display_mode_ || !display_mode_) return;
+    set_display_mode_(display_mode_() == nhl::kWindowed ? nhl::LoadFullscreenKind() : nhl::kWindowed);
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
@@ -277,6 +278,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool opened = visible_ && !was_visible_;
   was_visible_ = visible_;
   if (!visible_) {
+    DrawInvitePrompt(io, pad);
     return;
   }
   const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
@@ -429,13 +431,17 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
 
   rinkside::Section("DISPLAY", g_menu_semibold);
-  if (set_fullscreen_) {
-    const bool fs = is_fullscreen_ ? is_fullscreen_() : false;
-    int mode = fs ? 1 : 0;
-    const char* kModes[] = {"Windowed", "Fullscreen"};
+  if (set_display_mode_ && display_mode_) {
+    int mode = display_mode_();
+    const char* kModes[] = {"Windowed", "Borderless", "Fullscreen"};
     Row("Display");
     if (ImGui::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
-      set_fullscreen_(mode == 1);  // live; persists internally
+      set_display_mode_(mode);  // live; persists internally
+    }
+    if (mode == nhl::kBorderless) {
+      ImGui::TextDisabled("A window covering the screen: alt-tab and overlays stay smooth.");
+    } else if (mode == nhl::kExclusiveFullscreen) {
+      ImGui::TextDisabled("Exclusive while in front: the lowest latency; minimizes on alt-tab.");
     }
   }
   {
@@ -461,7 +467,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       ImGui::EndCombo();
     }
-    if (is_fullscreen_ && is_fullscreen_()) {
+    if (display_mode_ && display_mode_() != nhl::kWindowed) {
       ImGui::TextDisabled("Fullscreen uses your display's resolution.");
     }
   }
@@ -530,6 +536,49 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
   ImGui::Spacing();
   ImGui::TextDisabled("Display mode and render resolution apply immediately. Settings marked restart apply next launch.");
+}
+
+// A friend's game invite (src/online), on screen while the menu is closed: A or
+// Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
+// game gets no controller input while it shows, nor until the answering button is
+// let go (it would act on that press too).
+void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
+  static bool answered = false;   // waiting for the buttons to be let go
+  static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
+  std::string from;
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
+  if (!pending && !answered) {
+    prev = 0xFFFF;
+    return;
+  }
+  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
+  const uint16_t pressed = pad.buttons & ~prev;
+  prev = pad.buttons;
+  if (answered) {
+    if (!(pad.buttons & (kPadA | kPadB))) answered = false;
+    return;
+  }
+  const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+  const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  if (accept || decline) {
+    nhl::online::AnswerInvite(accept);
+    answered = true;
+    return;
+  }
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowBgAlpha(0.92f);
+  ImGui::Begin("##nhl_invite", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                   ImGuiWindowFlags_NoNav);
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::Text("%s invited you to play", from.c_str());
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A / Enter) Accept");
+  ImGui::SameLine(0, 40);
+  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B / Esc) Decline");
+  ImGui::End();
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {

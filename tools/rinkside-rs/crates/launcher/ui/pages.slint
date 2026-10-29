@@ -4,7 +4,7 @@ import { ScrollView, AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { LauncherState } from "state.slint";
 import {
-    Icon, Button, IconButton, TextField, Dropdown, Toggle, ProgressBar, Card, CardHeader,
+    Icon, Button, IconButton, TextField, Dropdown, Toggle, Checkbox, ProgressBar, Card, CardHeader,
     Eyebrow, SettingRow, Pill, Avatar, Banner, StatTile, Body, Label,
 } from "widgets.slint";
 
@@ -217,7 +217,14 @@ export component InstallPage inherits Page {
                 }
                 HorizontalLayout {
                     alignment: start;
+                    spacing: 8px;
                     Button { text: "Use that folder"; small: true; clicked => { LauncherState.use-folder(); } }
+                    if LauncherState.installed: Button {
+                        text: LauncherState.moving ? "Moving..." : "Move to another folder";
+                        small: true;
+                        enabled: !LauncherState.moving && !LauncherState.game-running && !LauncherState.rosters-busy;
+                        clicked => { LauncherState.move-install(); }
+                    }
                 }
             }
         }
@@ -227,11 +234,43 @@ export component InstallPage inherits Page {
                 padding: 22px;
                 spacing: 12px;
                 alignment: start;
-                CardHeader { title: "Rosters"; subtitle: "In use: " + LauncherState.rosters-in-use; }
+                HorizontalLayout {
+                    CardHeader {
+                        title: LauncherState.latest-packs ? "Rosters" : "Step 2: the latest rosters";
+                        subtitle: "In use: " + LauncherState.rosters-in-use;
+                        horizontal-stretch: 1;
+                    }
+                    if !LauncherState.latest-packs: Pill { text: "RECOMMENDED"; tone: Theme.accent; }
+                }
                 Body {
-                    text: "The community's current players, ratings, team names, photos, logos and jerseys, built from your own game files. RinkSide keeps them up to date on its own: on start and before every game, so everyone online plays with the same rosters.";
+                    text: LauncherState.latest-packs
+                        ? "The community's current players, ratings, team names, photos, logos and jerseys. RinkSide keeps them up to date: on start and before every game, so everyone online plays with the same rosters."
+                        : "Get this season's players, ratings, team names, player photos, team logos and jerseys (about 500 MB). Online, you're matched with players on the same rosters. Without them the game keeps its own 2014-15 rosters.";
                     font-size: 12px;
                     color: Theme.text-3;
+                }
+                Checkbox {
+                    text: "2026-27 jerseys, pants and socks (beta)";
+                    checked <=> LauncherState.jerseys-2627;
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    toggled(on) => { LauncherState.set-jerseys-2627(on); }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    if !LauncherState.latest-packs || LauncherState.rosters-busy: Button {
+                        text: LauncherState.rosters-busy ? "Downloading..." : "Get the latest";
+                        small: true;
+                        kind: "primary";
+                        enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                        clicked => { LauncherState.get-rosters(); }
+                    }
+                    if LauncherState.latest-packs && !LauncherState.rosters-busy: Button {
+                        text: "Use the game's own";
+                        small: true;
+                        enabled: !LauncherState.game-running;
+                        clicked => { LauncherState.own-rosters(); }
+                    }
                 }
             }
         }
@@ -810,6 +849,28 @@ export component FriendsPage inherits Page {
             Card {
                 VerticalLayout {
                     padding: 20px;
+                    spacing: 6px;
+                    CardHeader {
+                        title: "Online now";
+                        subtitle: LauncherState.online-players.length + " in RinkSide or in a game";
+                    }
+                    if LauncherState.online-players.length == 0: Body { text: "Nobody else is online right now."; }
+                    for p in LauncherState.online-players: PersonRow {
+                        name: p.name;
+                        initial: p.initial;
+                        online: true;
+                        status: p.relation != "" ? (p.in-game ? p.relation + " - in a game" : p.relation)
+                                                 : (p.in-game ? "In a game" : "In RinkSide");
+                        status-color: p.in-game ? Theme.good : Theme.text-3;
+                        action: p.relation == "" ? "Add" : "";
+                        enabled: !LauncherState.friend-action-busy;
+                        act => { LauncherState.add-friend(p.name); }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
                     spacing: 8px;
                     CardHeader { title: "Playing a friend"; }
                     Body { text: "Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join."; font-size: 12px; }
@@ -848,7 +909,7 @@ export component SettingsPage inherits Page {
                     title: "Display";
                     Dropdown {
                         width: 260px;
-                        model: ["Windowed", "Fullscreen (borderless)"];
+                        model: ["Windowed", "Borderless", "Fullscreen"];
                         current-index <=> LauncherState.display-index;
                         selected(i) => { LauncherState.set-graphic("display", i); }
                     }

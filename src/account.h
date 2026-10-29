@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,5 +59,19 @@ std::string LastError();
 // Short result of the last friend action, for a status line ("" when none).
 std::string LastAction();
 bool Busy();
+
+// The menus' global chat room on the match server (src/chat.h). Both block: call them from
+// the chat's own thread, never the game's or the renderer's.
+struct ChatLine {
+  uint64_t id = 0;
+  std::string from, text;
+};
+struct ChatPage {
+  std::vector<ChatLine> lines;  // oldest first
+  uint64_t last = 0;            // the room's newest id
+};
+// Lines after id `after` (the room's recent ones for 0); nothing when the server can't be reached.
+std::optional<ChatPage> FetchGlobalChat(uint64_t after);
+bool SendGlobalChat(const std::string& text);
 
 }  // namespace nhl::account

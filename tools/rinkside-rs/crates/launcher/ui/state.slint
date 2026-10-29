@@ -8,6 +8,15 @@ export struct Friend {
     online: bool,
 }
 
+// Someone online now (/api/online): in RinkSide or the game's menus, or in a game.
+export struct OnlinePlayer {
+    name: string,
+    initial: string,
+    in-game: bool,
+    // "": can be added; else why not ("You", "Friend", "Request sent").
+    relation: string,
+}
+
 export struct RecentGame {
     opponent: string,
     opponent-elo: int,
@@ -77,12 +86,20 @@ export global LauncherState {
     in property <bool> installed;
     in property <string> current-install;
     in property <string> rosters-in-use;
+    in property <bool> latest-packs;
+    in-out property <bool> jerseys-2627: true;
+    in property <bool> rosters-busy;
+    in property <bool> moving;
     in property <bool> game-running;
     callback choose-iso();
     callback choose-install-folder();
     callback iso-edited(string);
     callback install();
     callback use-folder();
+    callback move-install();
+    callback get-rosters();
+    callback own-rosters();
+    callback set-jerseys-2627(bool);
 
     // --- Play ---
     in property <bool> launch-busy;
@@ -106,6 +123,7 @@ export global LauncherState {
     in property <bool> friends-loaded;
     in property <bool> friends-busy;
     in property <bool> friend-action-busy;
+    in property <[OnlinePlayer]> online-players;
     callback accept-friend(string);
     callback remove-friend(string);
     callback add-friend(string);
