@@ -52,6 +52,8 @@ pub struct App {
     update_progress: Arc<AtomicU32>,
     update_note: String,
     roster: Job<Result<bool, String>>,
+    /// A roster or picture choice waiting for the downloads or the game to finish.
+    packs_changed: bool,
     art: Job<Result<(), String>>,
     art_done: Arc<AtomicI32>,
     art_total: Arc<AtomicI32>,
@@ -105,6 +107,7 @@ impl App {
             update_progress: Arc::default(),
             update_note: String::new(),
             roster: Job::default(),
+            packs_changed: false,
             art: Job::default(),
             art_done: Arc::default(),
             art_total: Arc::default(),
@@ -215,7 +218,7 @@ impl App {
     // ---------------------------------------------------- rosters and art --
 
     pub fn start_art_sync(&mut self) {
-        if self.cfg.install_dir.is_empty() || !self.cfg.latest_packs || self.art.busy() {
+        if self.cfg.install_dir.is_empty() || !self.cfg.wants_art() || self.art.busy() {
             return;
         }
         let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
@@ -233,12 +236,39 @@ impl App {
         }
     }
 
+    /// The rosters are the server's (online, everyone needs the same ones),
+    /// unless the player picked the game's own for offline play.
     pub fn sync_rosters_now(&mut self) {
-        if self.cfg.install_dir.is_empty() || !self.cfg.latest_packs || self.roster.busy() {
+        if self.cfg.install_dir.is_empty() || self.cfg.classic_rosters || self.roster.busy() {
             return;
         }
         let (server, install) = (self.cfg.server.clone(), self.install_path());
         self.roster.run(move || packs::sync_roster_pack(&server, &install));
+    }
+
+    /// Brings the game folder in line with the roster and picture choices,
+    /// once nothing else is writing there and the game is closed.
+    fn apply_pack_choices(&mut self) {
+        if self.cfg.install_dir.is_empty() {
+            return;
+        }
+        if self.game_running() || self.busy_with_game_files() {
+            self.packs_changed = true;
+            return;
+        }
+        self.packs_changed = false;
+        let install = self.install_path();
+        if self.cfg.classic_rosters {
+            packs::remove_roster_pack(&install);
+            packs::remove_art_packs(&install);
+            return;
+        }
+        self.sync_rosters_now();
+        if self.cfg.wants_art() {
+            self.start_art_sync();
+        } else {
+            packs::remove_art_packs(&install);
+        }
     }
 
     // ------------------------------------------------------------ install --
@@ -283,16 +313,10 @@ impl App {
             self.cfg.install_dir = install_to.to_string();
             self.cfg.last_iso = iso.to_string();
             self.cfg.save();
-            // The rosters and pictures are the second step, on the Install page
-            // ("Get the latest"); a reinstall that had them keeps them coming.
-            if self.cfg.latest_packs {
-                self.toast("Installed - you're ready to play");
-                self.page_after_install = true;
-                self.sync_rosters_now();
-                self.start_art_sync();
-            } else {
-                self.toast("Installed - next, get the latest rosters, jerseys and logos below");
-            }
+            self.toast("Installed - getting the latest rosters, logos and jerseys");
+            self.page_after_install = true;
+            self.sync_rosters_now();
+            self.start_art_sync();
         } else {
             self.install_failure = if !error.is_empty() {
                 error
@@ -311,6 +335,10 @@ impl App {
         if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
             return;
         }
+        if self.cfg.classic_rosters {
+            self.start_game_offline();
+            return;
+        }
         let host = self.cfg.server_host();
         let mut env = launch::game_env(&self.cfg);
         env.insert("NHL_ONLINE".into(), "1".into());
@@ -318,7 +346,7 @@ impl App {
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
         self.launch_env = env;
         let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
-        let (sync, options) = (self.cfg.latest_packs, self.cfg.art_options());
+        let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -329,16 +357,16 @@ impl App {
                 art_error: String::new(),
                 ticket: String::new(),
             };
-            // With the latest rosters on, every game starts with the server's
-            // pictures and rosters (only what changed is downloaded).
-            if sync {
+            // Every game starts with the server's rosters, and its pictures
+            // unless turned off (only what changed is downloaded).
+            if art {
                 if let Err(e) = packs::sync_art_packs(&server, &install, &options, &done, &total) {
                     prep.art_error = e;
                 }
-                match packs::sync_roster_pack(&server, &install) {
-                    Ok(updated) => prep.updated = updated,
-                    Err(e) => prep.result.error = e,
-                }
+            }
+            match packs::sync_roster_pack(&server, &install) {
+                Ok(updated) => prep.updated = updated,
+                Err(e) => prep.result.error = e,
             }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
@@ -353,6 +381,17 @@ impl App {
             }
             prep
         });
+    }
+
+    /// The game's own rosters: no syncs, no server (online needs the server's rosters).
+    fn start_game_offline(&mut self) {
+        match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
+            Ok(child) => {
+                self.game = Some(child);
+                self.toast("Game started offline with the game's own 2014-15 rosters");
+            }
+            Err(e) => self.toast(e),
+        }
     }
 
     fn finish_game_start(&mut self) {
@@ -705,30 +744,29 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         if a.game_running() {
             return;
         }
-        a.cfg.latest_packs = true;
-        a.cfg.latest_packs_known = true;
-        a.cfg.save();
         a.sync_rosters_now();
         a.start_art_sync();
     });
-    on!(on_set_jerseys_2627, |a, ui, on: bool| {
-        a.cfg.jerseys_2627 = on;
+    on!(on_set_classic_rosters, |a, ui, on: bool| {
+        a.cfg.classic_rosters = on;
         a.cfg.save();
-        // The other jerseys come down now (only the jersey, pant and sock packs change).
-        if !a.game_running() {
-            a.start_art_sync();
-        }
+        ui.global::<LauncherState>().set_classic_rosters(on);
+        a.apply_pack_choices();
+        let waiting = a.packs_changed;
+        a.toast(match (on, waiting) {
+            (true, false) => "Using the original 2014-15 rosters - offline only",
+            (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
+            (false, _) => "Using the 2026-27 rosters",
+        });
     });
-    on!(on_own_rosters, |a, ui| {
-        if a.game_running() || a.roster.busy() || a.art.busy() {
-            return;
-        }
-        packs::remove_roster_pack(&a.install_path());
-        packs::remove_art_packs(&a.install_path());
-        a.cfg.latest_packs = false; // until "Get the latest" again
-        a.cfg.latest_packs_known = true;
+    on!(on_set_latest_art, |a, ui, on: bool| {
+        a.cfg.latest_art = on;
         a.cfg.save();
-        a.toast("Back to the game's own rosters and pictures (updates off)");
+        ui.global::<LauncherState>().set_latest_art(on);
+        a.apply_pack_choices();
+        if !on {
+            a.toast("Back to the game's own photos, logos and jerseys - online still works");
+        }
     });
 
     on!(on_play_online, |a, ui| {
@@ -920,8 +958,11 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
         Some(Err(e)) => a.toast(format!("Rosters not updated: {e}")),
         _ => {}
     }
-    s.set_latest_packs(a.cfg.latest_packs);
-    s.set_jerseys_2627(a.cfg.jerseys_2627);
+    if a.packs_changed {
+        a.apply_pack_choices();
+    }
+    s.set_latest_art(a.cfg.latest_art);
+    s.set_classic_rosters(a.cfg.classic_rosters);
     s.set_rosters_busy(a.roster.busy() || a.art.busy());
 
     // Play.
@@ -1138,9 +1179,13 @@ fn demo(s: &LauncherState) {
     s.set_install_to(r"D:\Games\NHL Legacy".into());
     s.set_iso_path(r"D:\Dumps\NHL Legacy.iso".into());
     s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
-    // NHLLAUNCHER_DEMO=fresh: just installed, before the latest rosters (step 2).
+    // NHLLAUNCHER_DEMO=fresh: just installed, before the rosters arrive.
     if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("fresh") {
-        s.set_latest_packs(false);
+        s.set_rosters_in_use("the game's own (2014-15)".into());
+    }
+    // NHLLAUNCHER_DEMO=classic: the game's own rosters, offline only.
+    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("classic") {
+        s.set_classic_rosters(true);
         s.set_rosters_in_use("the game's own (2014-15)".into());
     }
     s.set_server_host("nhllegacy.duckdns.org".into());
