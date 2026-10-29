@@ -21,14 +21,23 @@
 // 6.0 game-s per real second at the stock cap and with a 120 fps cap while the
 // frame rate moved between 65 and 99 fps.
 //
+// Its interval-2 scenes do follow it: the scripted NIS cameras (the shootout's
+// nis\NHL08_Shootout_*.cba, between attempts) step once per frame at 30 fps.
+// Uncapped they ran several times too fast and swung off the play into the
+// crowd. So while the game asks for interval 2+, Swap waits until that many
+// 60 Hz vblanks have passed since the last one, as the console's Present does;
+// gameplay (interval 1) keeps the cap. NHL_PACE_GUEST_INTERVAL=0 disables.
+//
 // 0 = pass-through.
 
 #include "src/frame_pacing.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -68,6 +77,34 @@ bool g_early_vblank = false;
 // The interval the game asked for in its last swap (0 before the first).
 std::atomic<uint32_t> g_guest_interval{0};
 
+// Interval-2+ scenes paced at the console's rate (see the top of the file).
+bool g_pace_guest_interval = false;
+
+// Holds the render thread in Swap until `interval` 60 Hz vblanks have passed
+// since the previous paced swap. A swap that is already late starts the count
+// again, so a slow frame is not followed by a burst of fast ones.
+void PaceGuestInterval(uint32_t interval) {
+  using Clock = std::chrono::steady_clock;
+  static Clock::time_point last{};
+  if (interval < 2) {
+    last = {};
+    return;
+  }
+  const auto period = std::chrono::microseconds(1'000'000 * interval / 60);
+  auto now = Clock::now();
+  if (last != Clock::time_point{}) {
+    const auto due = last + period;
+    if (now < due) {
+      if (due - now > std::chrono::milliseconds(2))
+        std::this_thread::sleep_for(due - now - std::chrono::milliseconds(1));
+      while ((now = Clock::now()) < due) NHL_CPU_PAUSE();
+    }
+    last = now - due < period ? due : now;
+  } else {
+    last = now;
+  }
+}
+
 }  // namespace
 
 namespace nhl::frame_pacing {
@@ -103,6 +140,10 @@ void Configure(int32_t fps_cap) {
     const char* e = std::getenv("NHL_EARLY_VBLANK");
     g_early_vblank = !(e && *e == '0');
   }
+  {
+    const char* e = std::getenv("NHL_PACE_GUEST_INTERVAL");
+    g_pace_guest_interval = !(e && *e == '0');
+  }
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
   REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
               fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
@@ -111,6 +152,14 @@ void Configure(int32_t fps_cap) {
 bool InGameplay() { return g_guest_interval.load(std::memory_order_relaxed) == 1; }
 
 }  // namespace nhl::frame_pacing
+
+// D3D Swap, on the game's render thread. The interval is the one the swap queue
+// last saw, a frame or so behind, which only delays the switch by that much.
+REX_HOOK_RAW(sub_827F0F38) {
+  if (g_pace_guest_interval)
+    PaceGuestInterval(g_guest_interval.load(std::memory_order_relaxed));
+  __imp__sub_827F0F38(ctx, base);
+}
 
 // Swap queue (r3 = swap descriptor; interval in bits 8-11).
 REX_HOOK_RAW(sub_827F0D88) {
