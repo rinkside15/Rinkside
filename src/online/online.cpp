@@ -531,7 +531,26 @@ REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
   ctx.lr = lr;
   TraceLiveRequest("XMsgStartIORequestEx", ctx, base, a);
 }
-NHL_TRACE_IMPORT(XMsgCancelIORequest, 1)
+// The SDK never cancels anything: with wait = 1 it waits on the request's event
+// whatever state the request is in, so a request still pending (one this layer
+// never completes), or one whose event was already consumed, blocks the caller
+// for good: the host of a Play a Friend game froze its online thread at the puck
+// drop, lost Blaze 8 s later and the game was torn down. XAM completes a pending
+// request with ERROR_CANCELLED (which signals its event) and has nothing to wait
+// for on a finished one.
+REX_HOOK_RAW(__imp__XMsgCancelIORequest) {
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  TraceCaller("XMsgCancelIORequest", uint32_t(ctx.lr));
+  const uint32_t result = a[0] ? LoadBE32(base + a[0]) : 0;
+  if (Cfg().trace) {
+    REXLOG_INFO("[online] XMsgCancelIORequest({:08X}): result {:08X}, event {:08X}", a[0], result,
+                a[0] ? LoadBE32(base + a[0] + 0xC) : 0);
+  }
+  if (result == 997) {  // ERROR_IO_PENDING
+    REX_KERNEL_STATE()->CompleteOverlappedImmediateEx(a[0], 1223, 1223, 0);  // ERROR_CANCELLED
+  }
+  ctx.r3.u64 = 0;
+}
 NHL_TRACE_IMPORT(XamShowSigninUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUI, 1)
 NHL_TRACE_IMPORT(XamShowMessageBoxUIEx, 1)
