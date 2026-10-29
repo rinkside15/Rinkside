@@ -36,6 +36,9 @@ pub fn game_env(cfg: &Config) -> BTreeMap<String, String> {
 /// Starts the installed game with `env` added: directly on Windows, through
 /// the configured Proton or Wine on Linux.
 pub fn start_game(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child, String> {
+    if !crate::GAME_RUNS_HERE {
+        return Err("NHL Legacy can't run on a Mac yet. Mac support is coming soon.".into());
+    }
     let exe = cfg.game_path();
     let runner = runner::resolve(&cfg.runner, &cfg.proton_dir).ok_or_else(|| {
         "no way to run the game here: install Steam with Proton, or wine (Settings shows what was found)".to_string()

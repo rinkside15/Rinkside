@@ -14,6 +14,11 @@ pub mod updater;
 
 use sha2::{Digest, Sha256};
 
+/// Whether NHL Legacy can be installed and played on this system. The launcher
+/// itself runs on macOS (sign-in, profile, friends), but the game doesn't yet:
+/// there's no Mac way to run it, so installs, game starts and updates are off.
+pub const GAME_RUNS_HERE: bool = !cfg!(target_os = "macos");
+
 /// Lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
