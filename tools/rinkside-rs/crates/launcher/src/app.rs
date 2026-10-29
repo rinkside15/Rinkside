@@ -465,8 +465,8 @@ impl App {
 
     // ------------------------------------------------------------ friends --
 
-    /// The list every 15 s on the Friends page, every minute elsewhere, so a
-    /// new friend request shows up (a notice, the nav badge).
+    /// The list every 15 s while the friends list is open, every minute when it
+    /// is closed, so a new friend request shows up (a notice, the badge).
     fn poll_friends(&mut self, on_page: bool) {
         if self.cfg.token.is_empty() {
             return;
@@ -497,7 +497,7 @@ impl App {
                 let incoming: Vec<String> = string_list(&r.body, "incoming");
                 for who in incoming {
                     if self.known_incoming.insert(who.clone()) && !self.friends_first && !on_page {
-                        self.toast(format!("{who} sent you a friend request (Friends page)"));
+                        self.toast(format!("{who} sent you a friend request"));
                     }
                 }
                 self.friends_first = false;
@@ -1013,8 +1013,9 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     s.set_username(a.cfg.username.clone().into());
     s.set_initial(initial(&a.cfg.username).into());
 
-    // Profile: loaded on the Profile page, again after Refresh.
-    if signed_in && page == "Profile" && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
+    // Profile: loaded on the Profile page (and Play, which shows the rating),
+    // again after Refresh.
+    if signed_in && (page == "Profile" || page == "Play") && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
         let path = format!("/api/players/{}", http::url_path(&a.cfg.username));
         let work = a.api("GET", path, None);
         a.stats.run(work);
@@ -1035,7 +1036,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     s.set_profile_busy(a.stats.busy());
 
     // Friends.
-    a.poll_friends(page == "Friends");
+    a.poll_friends(s.get_friends_open() && page != "Account");
     if let Some(r) = a.friend_action.take() {
         if !r.ok() {
             if !a.signed_out(&r) {
@@ -1201,6 +1202,13 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
 /// without a server or an install.
 fn demo(s: &LauncherState) {
     use crate::RecentGame;
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in.
+    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("signedout") {
+        s.set_installed(true);
+        s.set_current_install(r"D:\Games\NHL Legacy".into());
+        s.set_server("https://nhllegacy.duckdns.org".into());
+        return;
+    }
     s.set_signed_in(true);
     s.set_username("RinkRat".into());
     s.set_initial("R".into());
