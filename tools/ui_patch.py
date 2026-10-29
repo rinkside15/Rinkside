@@ -154,18 +154,10 @@ def drop_menu_items(script):
     return script, count
 
 HUT_SELECT_TEAMS = "fe/ion/game/screens/playnow/01_selectteams08.big"
-# Hockey Ultimate Team's Select Teams / Select Jerseys (single player): the club's side could
-# only be the club (getTeamIDs returns `[m_userTeamID]`), and its jerseys were the squad's
-# two. Now that side lists the NHL teams: `return [m_userTeamID]` becomes
-# `return ION_Team.GetIDs(31337)`, which src/online/online.cpp answers with the NHL teams,
-# the club's team first. Picking one makes it the club's team (logo and jerseys) while the
-# club's players play. The jerseys keep their own names (`if (!isHut) skip the HUT label`
-# becomes `if (true) skip`): ION_Card.GetHutJerseyLabel names only the squad's two.
-HUT_TEAM_LIST = (bytes.fromhex("a302491c5a423e9900000011"),
-                 bytes.fromhex("b67a69" "5a" "b901afba" "a2a8" "52" "3e"))
-# The club's side is no longer locked (`teamsLocked[side] = userSides[side]` becomes `= false`).
-HUT_TEAM_UNLOCKED = (bytes.fromhex("b902af13ae14" "b903ae144e" "4f" "b902af13ae15" "b903ae154e" "4f"),
-                     bytes.fromhex("b902af13ae14" "7459175917" "4f" "b902af13ae15" "7459175917" "4f"))
+# Hockey Ultimate Team's Select Jerseys (single player): a club's jerseys are its active home
+# and away jersey cards' NHL jerseys (src/online/online.cpp lists them), which keep their own
+# names (`if (!isHut) skip the HUT label` becomes `if (true) skip`): ION_Card.GetHutJerseyLabel
+# names only the squad's own kit ids.
 HUT_JERSEY_LABEL = (bytes.fromhex("b909129d000000000015aef0"),
                     bytes.fromhex("735917" "9d000000000015aef0"))
 
@@ -498,12 +490,12 @@ def patch_fut_menu(raw):
 
 def patch_hut_select_teams(raw):
     script = entry_data(raw, "0")
-    for old, new in (HUT_TEAM_LIST, HUT_TEAM_UNLOCKED, HUT_JERSEY_LABEL):
+    for old, new in (HUT_JERSEY_LABEL,):
         if script.count(old) != 1 or len(old) != len(new):
-            raise ValueError("Hockey Ultimate Team's Select Teams code was not found (unexpected game version?)")
+            raise ValueError("Hockey Ultimate Team's Select Jerseys code was not found (unexpected game version?)")
         script = script.replace(old, new)
     out, how = replace_entry(raw, "0", script)
-    return out, 3, how
+    return out, 1, how
 
 
 def patch_club_campus_menu(raw):
@@ -564,7 +556,7 @@ PATCHES = (
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
     (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
-    (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Teams with the NHL teams for the club's logo and jerseys"),
+    (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),

@@ -42,7 +42,11 @@ public static class HutHelper
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
-        cardData.mJerseyNumber = UltimateTeam.JerseyOf(cardData.mCardDbId);
+        // A jersey card's number is the jersey it is: its team's current home or away jersey
+        // (the game's uniform id is team * 100 + it; src/online/online.cpp reads it).
+        cardData.mJerseyNumber = cardData.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
+            ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
+            : UltimateTeam.JerseyOf(cardData.mCardDbId);
         if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
         return cardData;
     }

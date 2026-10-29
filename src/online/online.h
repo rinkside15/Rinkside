@@ -17,7 +17,6 @@
 #pragma once
 
 #include <cstdint>
-#include <filesystem>
 #include <string>
 
 namespace nhl::online {
@@ -32,10 +31,6 @@ bool PinnedLocalAddr();
 
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);
-
-// The account's folder (--user_data_root): Hockey Ultimate Team keeps the team its club
-// wears there.
-void SetUserRoot(const std::filesystem::path &root);
 
 }  // namespace nhl::online
 

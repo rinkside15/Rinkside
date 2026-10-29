@@ -28,10 +28,15 @@ public static class UltimateTeam
     public static IReadOnlyDictionary<uint, byte> JerseyNumbers { get; set; } = new Dictionary<uint, byte>();
     public static byte JerseyOf(uint cardDbId) => JerseyNumbers.TryGetValue(cardDbId, out var n) ? n : (byte)0;
 
-    // Each NHL team's (home, away) uniform ids (fcc_kituniforms, tools/hut_cards.py): the club wears
+    // Each NHL team's (home, away) jersey numbers (fcc_kituniforms, tools/hut_cards.py): the club wears
     // its active home and away jersey cards' teams (Anaheim's without one), in their current jerseys.
     public static IReadOnlyDictionary<uint, (uint Home, uint Away)> KitUniforms { get; set; } =
         new Dictionary<uint, (uint, uint)>();
+
+    // A club's logo as the game takes it for an opponent (squadLoad's LOGO, squadSearch's): the
+    // logo itself, its team (a logo card is 6000000 + team), not the card's DBID, which the game
+    // has no logo for (every opponent wore the Ducks').
+    public static uint LogoOf(uint logoCardDbId) => logoCardDbId >= 6000000 ? logoCardDbId - 6000000 : logoCardDbId;
 
     public static uint UniformOf(CardData kit, bool away)
     {
