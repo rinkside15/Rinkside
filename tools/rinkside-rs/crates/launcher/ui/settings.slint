@@ -1,6 +1,5 @@
 // The Settings page: graphics, Linux runner, updates, account, about.
 
-import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { LauncherState } from "state.slint";
 import { Icon, Button, TextField, Dropdown, Toggle, Card, SettingRow, SectionHeading, Body } from "widgets.slint";
@@ -220,7 +219,6 @@ export component SettingsPage inherits Page {
                     Text { text: "RinkSide"; color: Theme.text; font-size: 14px; font-weight: 500; }
                     Text { text: "The NHL Legacy PC port's launcher. Its interface is built with Slint."; color: Theme.text-3; font-size: 12px; wrap: word-wrap; }
                 }
-                AboutSlint { width: 190px; height: 104px; }
             }
         }
     }
