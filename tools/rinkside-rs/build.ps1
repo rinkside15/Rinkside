@@ -38,7 +38,8 @@ if ($Linux) {
               "cp `$CARGO_TARGET_DIR/release/rinkside `$CARGO_TARGET_DIR/release/nhl-legacy-builder `$CARGO_TARGET_DIR/release/rinkside-setup '$outWsl/'"
     $wslArgs = @()
     if ($Distro) { $wslArgs += @("-d", $Distro) }
-    wsl @wslArgs -- bash -lc $script
+    # --exec: no outer shell, which would expand $CARGO_TARGET_DIR before bash sets it.
+    wsl @wslArgs --exec bash -lc $script
     if ($LASTEXITCODE -ne 0) { throw "the Linux build in WSL failed" }
     Write-Host "Linux: $out" -ForegroundColor Green
 }
