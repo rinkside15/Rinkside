@@ -1976,18 +1976,38 @@ extern "C" REX_FUNC(sub_82F999D0) {
 
 // sub_82FE5670(club, card id, DBID, kind, &info) describes a card for My Collection; its
 // picture is info's ASSET_ID (+80, a string), which the game leaves "0" for a custom card,
-// so every logo card showed the Ducks' logo (asset 0). A logo card's (6000000 + team) is its
-// team's.
+// so every logo card showed the Ducks' logo (asset 0) and every jersey card a blank jersey.
+// A logo card's (6000000 + team) is its team's; a jersey card's (6300000 + team home,
+// 6400000 + team away) is its jersey's picture (fe/ion/artassets/jerseys/jersey_*), named by
+// the game from its team and asset (info +140: the jersey's number, see sub_82F999D0) as its
+// kit details do (sub_82F720E0(team, asset, &name, size)).
 REX_EXTERN(__imp__sub_82FE5670);
 extern "C" REX_FUNC(sub_82FE5670) {
   const uint32_t info = ctx.r7.u32, dbid = ctx.r5.u32 & 0xFFFFFF;
   __imp__sub_82FE5670(ctx, base);
-  if (dbid < 6000000 || dbid >= 6100000) return;
   PPCContext c = ctx;
-  c.r3.u64 = info + 80;
-  c.r4.u64 = 0x8232DE14;  // "%d"
-  c.r5.u64 = dbid - 6000000;
-  sub_826EF3E0(c, base);
+  c.r1.u64 = ctx.r1.u32 - 0x100;  // the name goes below the caller's stack, the calls below it
+  const uint32_t name = ctx.r1.u32 - 0x40;
+  if (dbid >= 6000000 && dbid < 6100000) {
+    c.r3.u64 = info + 80;
+    c.r4.u64 = 0x8232DE14;  // "%d"
+    c.r5.u64 = dbid - 6000000;
+    sub_826EF3E0(c, base);
+  } else if (dbid >= 6300000 && dbid < 6500000) {
+    REX_STORE_U32(name, 0);
+    c.r3.u64 = dbid % 100000;  // its team
+    c.r4.u64 = REX_LOAD_U32(info + 140);
+    c.r5.u64 = name;
+    c.r6.u64 = 32;
+    sub_82F720E0(c, base);
+    if (REX_LOAD_U8(name) == 0) return;
+    c = ctx;
+    c.r1.u64 = ctx.r1.u32 - 0x100;
+    c.r3.u64 = info + 80;
+    c.r4.u64 = 0x8232E12C;  // "%s"
+    c.r5.u64 = name;
+    sub_826EF3E0(c, base);
+  }
 }
 
 // --- HUT: a club's jerseys --------------------------------------------------------------
