@@ -15,6 +15,10 @@ public class Player
     private List<PlayerInputSubPacket> PendingInputs { get; } = new();
     public bool HasEverSentInput { get; private set; }
     public bool HasPendingInput => PendingInputs.Count > 0;
+    public int PendingInputCount => PendingInputs.Count;
+    // Ticks since the last stats line where this player had no input to give.
+    public int StarvedTicks { get; set; }
+    public byte Slot { get; init; }
     public byte InputsConsumedSinceLastTick { get; private set; }
 
     public Player(uint playerIdentifier, IPEndPoint endpoint, UdpClient serverUdpClient, Stopwatch clock)
@@ -26,9 +30,14 @@ public class Player
 
     public void ResetConsumedCount() => InputsConsumedSinceLastTick = 0;
 
+    public int InputsReceived { get; set; }
+    // When this player started lagging (-1: not lagging); Dedicated.CheckLaggingPlayers.
+    public long LagSinceMs { get; set; } = -1;
+
     public void EnqueueInput(PlayerInputSubPacket input)
     {
         HasEverSentInput = true;
+        InputsReceived++;
         if (PendingInputs.Count > 0 && PendingInputs[^1].InputKind == InputPayloadKind.Supersedable)
         {
             PendingInputs[^1] = input;
@@ -44,6 +53,7 @@ public class Player
     {
         if (PendingInputs.Count == 0)
         {
+            StarvedTicks++;
             return new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>());
         }
 
@@ -55,6 +65,6 @@ public class Player
 
     public override string ToString()
     {
-        return $"[[{PlayerIdentifier}][{IpEndpoint}]]";
+        return $"[[{PlayerIdentifier}][{IpEndpoint}][slot {Slot}]]";
     }
 }
