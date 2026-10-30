@@ -56,7 +56,19 @@ public sealed class Dedicated
     // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
     private const int LagRecoveredUnackedMs = 500;
     private const int LagKickSustainMs = 3000;
-    private const int LagKickSilenceMs = 3000;
+    // Silent this long = kicked while still gone: a lagger dropped before they come back
+    // never re-simulates, so nobody desyncs (see Dropouts below).
+    private const int LagKickSilenceMs = 750;
+    // Dropouts: even well under a second of silence makes the lagger's game re-simulate the
+    // ticks it missed, and that copy's re-simulation does not always land on the same state
+    // (float differences): every copy then sees a sync-check mismatch and the whole lobby
+    // rewinds, and the game disconnects everyone at the 5th (gNumDesyncsBeforeDisconnect).
+    // Healthy players are never silent 300 ms in a match (production NETSTATS), so a silence
+    // of DropoutMs is a dropout, and the second one within DropoutWindowMs is a kick.
+    private const int HiccupLogMs = 300;
+    private const int DropoutMs = 500;
+    private const int DropoutWindowMs = 90000;
+    private const int DropoutKickCount = 2;
     // NHL_DEDICATED_LAGKICK=0 turns it off (tests).
     private static readonly bool LagKickEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") != "0";
     private long _matchStartedMs = -1;
@@ -143,6 +155,32 @@ public sealed class Dedicated
             var connection = player.ReliableConnection;
             long silence = now - connection.LastReceiveMs;
             long unacked = connection.OldestUnacknowledgedAgeMs;
+
+            if (silence < HiccupLogMs)
+            {
+                if (player.SilenceLogged)
+                    Logger.Info($"Player {player} is back after {player.LongestSilenceMs} ms of silence");
+                player.SilenceLogged = false;
+                player.DropoutCounted = false;
+                player.LongestSilenceMs = 0;
+            }
+            else
+            {
+                player.LongestSilenceMs = Math.Max(player.LongestSilenceMs, silence);
+                player.SilenceLogged = true;
+                if (silence >= DropoutMs && !player.DropoutCounted)
+                {
+                    player.DropoutCounted = true;
+                    player.DropoutsMs.RemoveAll(t => now - t > DropoutWindowMs);
+                    player.DropoutsMs.Add(now);
+                    Logger.Info($"Player {player} dropped out ({player.DropoutsMs.Count} in {DropoutWindowMs / 1000} s)");
+                    if (player.DropoutsMs.Count >= DropoutKickCount)
+                    {
+                        Kick(player, $"{player.DropoutsMs.Count} dropouts in {DropoutWindowMs / 1000} s (silent {silence} ms)");
+                        continue;
+                    }
+                }
+            }
             bool lagging = unacked >= (player.LagSinceMs >= 0 ? LagRecoveredUnackedMs : LagKickUnackedMs);
             if (!lagging && silence < LagKickSilenceMs)
             {
@@ -158,13 +196,15 @@ public sealed class Dedicated
             }
 
             if (silence >= LagKickSilenceMs || now - player.LagSinceMs >= LagKickSustainMs)
-            {
-                Logger.Warn($"LAGKICK {player}: lagging for {now - player.LagSinceMs} ms (unacked {unacked} ms, silent {silence} ms). " +
-                            "Dropping them so the others play on.");
-                player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
-                RemovePlayer(player);
-            }
+                Kick(player, $"lagging for {now - player.LagSinceMs} ms (unacked {unacked} ms, silent {silence} ms)");
         }
+    }
+
+    private void Kick(Player player, string why)
+    {
+        Logger.Warn($"LAGKICK {player}: {why}. Dropping them so the others play on.");
+        player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+        RemovePlayer(player);
     }
 
     private const int StatsIntervalMs = 5000;
@@ -399,6 +439,10 @@ public sealed class Dedicated
                             break;
                         }
                         case PlayerInputSubPacket playerInput:
+                            // Test rigs: every input (Guaranteed ones end with the sender's
+                            // sync-check record: tag byte, then two 32-bit values).
+                            if (LagSim.Instance is not null)
+                                Logger.Debug($"INPUTDUMP slot {player.Slot} t {_ticksRun} q {player.PendingInputCount} {playerInput.InputKind} {Convert.ToHexString(playerInput.Payload)}");
                             player.EnqueueInput(playerInput);
                             break;
                     }
