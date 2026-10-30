@@ -21,16 +21,14 @@ pub struct Config {
     pub last_iso: String,
     /// "Play offline (no account)": skip sign-in until asked.
     pub offline: bool,
-    /// Keep the server's rosters, photos, logos and jerseys installed and up to
-    /// date (on start and before every game). Off until the player asks for them
-    /// after the install ("Get the latest"), or after "Use the game's own".
-    pub latest_packs: bool,
-    /// Whether the settings file said so (an older launcher's file doesn't).
-    pub latest_packs_known: bool,
-    /// With the latest rosters: this season's jerseys, pants and socks (the
-    /// "26-27 Conversion" mod, packs::ART_OPTIONS "jerseys2627") instead of
-    /// the updater's.
-    pub jerseys_2627: bool,
+    /// Keep the server's player photos, team logos and 2026-27 jerseys, pants
+    /// and socks (packs::ART_OPTIONS "jerseys2627") installed and up to date.
+    /// Only looks: the rosters are the server's either way (everyone online
+    /// needs the same ones), so this can be turned off without affecting play.
+    pub latest_art: bool,
+    /// The game's own 2014-15 rosters and pictures, offline only: online
+    /// everyone plays with the server's rosters.
+    pub classic_rosters: bool,
     /// Install the server's release on start (off: a local build stays).
     pub auto_update: bool,
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
@@ -52,9 +50,8 @@ impl Default for Config {
             install_dir: String::new(),
             last_iso: String::new(),
             offline: false,
-            latest_packs: false,
-            latest_packs_known: false,
-            jerseys_2627: true,
+            latest_art: true,
+            classic_rosters: false,
             auto_update: true,
             runner: "auto".into(),
             proton_dir: String::new(),
@@ -93,6 +90,7 @@ impl Config {
         take_str("last_iso", &mut cfg.last_iso);
         take_str("runner", &mut cfg.runner);
         take_str("proton_dir", &mut cfg.proton_dir);
+        let has_latest_art = map.contains_key("latest_art");
         let mut take_bool = |key: &str, into: &mut bool| {
             if let Some(Value::Bool(b)) = map.remove(key) {
                 *into = b;
@@ -100,16 +98,17 @@ impl Config {
         };
         take_bool("offline", &mut cfg.offline);
         take_bool("auto_update", &mut cfg.auto_update);
-        take_bool("jerseys_2627", &mut cfg.jerseys_2627);
-        // 0.11 and older called it auto_rosters (0.12 dropped it: always on).
-        for key in ["latest_packs", "auto_rosters"] {
-            if let Some(Value::Bool(b)) = map.remove(key) {
-                if !cfg.latest_packs_known {
-                    cfg.latest_packs = b;
-                    cfg.latest_packs_known = true;
-                }
-            }
+        take_bool("classic_rosters", &mut cfg.classic_rosters);
+        // A file from before latest_art (0.13.1 and older) gets this season's
+        // pictures and jerseys, whatever it said: they're on for everyone.
+        if has_latest_art {
+            take_bool("latest_art", &mut cfg.latest_art);
         }
+        // 0.13.2 had the 2026-27 jerseys as their own option; now part of latest_art.
+        map.remove("jerseys_2627");
+        // Older switches for the rosters, which are now always the server's.
+        map.remove("latest_packs");
+        map.remove("auto_rosters");
         if cfg.runner.is_empty() {
             cfg.runner = "auto".into();
         }
@@ -126,8 +125,8 @@ impl Config {
             "install_dir": self.install_dir,
             "last_iso": self.last_iso,
             "offline": self.offline,
-            "latest_packs": self.latest_packs,
-            "jerseys_2627": self.jerseys_2627,
+            "latest_art": self.latest_art,
+            "classic_rosters": self.classic_rosters,
             "auto_update": self.auto_update,
             "runner": self.runner,
             "proton_dir": self.proton_dir,
@@ -140,9 +139,14 @@ impl Config {
         }
     }
 
+    /// Whether to keep the server's pictures installed.
+    pub fn wants_art(&self) -> bool {
+        self.latest_art && !self.classic_rosters
+    }
+
     /// The picture options to install (packs::ART_OPTIONS).
     pub fn art_options(&self) -> Vec<&'static str> {
-        if self.jerseys_2627 { vec!["jerseys2627"] } else { Vec::new() }
+        if self.wants_art() { vec!["jerseys2627"] } else { Vec::new() }
     }
 
     /// The per-account save folder, so every account on this PC keeps its own

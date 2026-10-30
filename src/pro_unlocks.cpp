@@ -3,14 +3,15 @@
 // Attribute XP. A pro's XP per category (Offense, Defense, Athleticism) is the
 // game's total, sub_82A392B0(level, ?, full, out[3]): with `full` set, 500 (a
 // constant in the code) plus the XP of every progression level reached (sub_82A5E638,
-// from fe/resource_kernel/xp.brk); without it, one level's XP added to out[]. Every
-// copy of it gets kBonusXp on top: the full total, the pool kept with each pro
-// (sub_82966270) and the Edit Attributes screen's table (sub_82ABC138). They must all
-// agree: accepting upgrades checks the screen's XP against the total and otherwise
-// resets the pro's XP ("You do not have the correct amount of XP..."). The game's own
-// values stay below kNaturalMax (about 3000 at the top level), so a copy below it has
-// not had the bonus yet; one above it keeps at least kBonusXp - kNaturalMax after any
-// spending (maxing every attribute costs far less). Attribute caps still apply.
+// from fe/resource_kernel/xp.brk); without it, one level's XP added to out[] (a level
+// up adds it to the pro's pool). The pool kept with each pro starts at 500
+// (sub_82966270, while it is still 0). Every pro, skater or goalie, gets kPoolXp per
+// category whatever its level: the total is kPoolXp, a level adds nothing and a new
+// pool starts at kPoolXp, so every copy the game keeps (the total, the pro's pool, the
+// Edit Attributes table filled from it) agrees. Pools saved with other values (level
+// XP, an older build's bonus) are set to kPoolXp as the screen opens; a pro that had
+// spent more than that gets "You do not have the correct amount of XP..." once and the
+// game resets its upgrades.
 //
 // Hockey Shop. One unlock store (singleton at 0x82BDD2D0) holds two item sets:
 //   163 entries: 0..122 boosts (41 kinds x +3/+5/+7), 123..149 boost slots (9
@@ -34,52 +35,63 @@
 
 namespace {
 
-constexpr int32_t kBonusXp = 500000;
-constexpr int32_t kNaturalMax = 50000;
-
-// The game's value with the bonus added, once.
-uint32_t WithBonus(uint32_t xp) {
-  return int32_t(xp) < kNaturalMax ? xp + uint32_t(kBonusXp) : xp;
-}
+constexpr uint32_t kGameStartXp = 500;
+constexpr uint32_t kPoolXp = 2500;
 
 }  // namespace
 
 // A pro being stored (sub_82966270(owner, 1, pro, slot, ...)): its record, 604 bytes
 // at owner + 0x10000 - 30072 + 4 + 604 * slot (slot -1: the current one, the int at
-// the array's start), keeps the XP per category at +568/+572/+576; the game sets them
-// to 500 only while all are 0 and adds each level's XP later: pros made before this
-// build get the bonus here.
+// the array's start), keeps the XP per category at +568/+572/+576. A new pro's (all 0)
+// start at kPoolXp instead of the game's 500.
 REX_EXTERN(__imp__sub_82966270);
 extern "C" REX_FUNC(sub_82966270) {
   const uint32_t owner = ctx.r3.u32, slot = ctx.r6.u32;
   const bool store = ctx.r4.s32 == 1;
+  uint32_t pool = 0;
+  if (store) {
+    const uint32_t records = owner + 0x10000 - 30072;
+    const int32_t index = int32_t(slot) == -1 ? int32_t(REX_LOAD_U32(records)) : int32_t(slot);
+    if (index >= 0 && index <= 15) pool = records + 4 + 604 * uint32_t(index) + 568;
+  }
+  const bool fresh = pool && !REX_LOAD_U32(pool) && !REX_LOAD_U32(pool + 4) && !REX_LOAD_U32(pool + 8);
   __imp__sub_82966270(ctx, base);
-  if (!store) return;
-  const uint32_t records = owner + 0x10000 - 30072;
-  const int32_t index = int32_t(slot) == -1 ? int32_t(REX_LOAD_U32(records)) : int32_t(slot);
-  if (index < 0 || index > 15) return;
-  const uint32_t pool = records + 4 + 604 * uint32_t(index) + 568;
-  for (uint32_t i = 0; i < 3; ++i) REX_STORE_U32(pool + 4 * i, WithBonus(REX_LOAD_U32(pool + 4 * i)));
+  if (!fresh) return;
+  for (uint32_t i = 0; i < 3; ++i)
+    if (REX_LOAD_U32(pool + 4 * i) == kGameStartXp) REX_STORE_U32(pool + 4 * i, kPoolXp);
 }
 
-// A pro's XP per attribute category: the full total gets the bonus.
+// A pro's XP per attribute category: the full total is kPoolXp, a level adds none.
 REX_EXTERN(__imp__sub_82A392B0);
 extern "C" REX_FUNC(sub_82A392B0) {
-  const bool full = (ctx.r6.u32 & 0xFF) != 0 && ctx.r4.s32 != -1;
+  const bool full = (ctx.r6.u32 & 0xFF) != 0;
   const uint32_t out = ctx.r7.u32;
+  uint32_t before[3];
+  for (uint32_t i = 0; i < 3; ++i) before[i] = REX_LOAD_U32(out + 4 * i);
   __imp__sub_82A392B0(ctx, base);
-  if (!full) return;
-  for (uint32_t i = 0; i < 3; ++i) REX_STORE_U32(out + 4 * i, WithBonus(REX_LOAD_U32(out + 4 * i)));
+  if (full && ctx.r4.s32 == -1) return;  // nothing written
+  for (uint32_t i = 0; i < 3; ++i) REX_STORE_U32(out + 4 * i, full ? kPoolXp : before[i]);
 }
 
-// The Edit Attributes screen's table of XP per category and position
-// (sub_82ABC138(screen): +552 + 4 * category + 12 * position, 3 x 6 ints, filled
-// from the pro's XP before the screen shows and spends it).
+// The Edit Attributes screen fills its XP table (sub_82ABC138) from the pros' pools.
+// The pros (positions 0..5) are the owner's (0x83BC8564 -> owner) records above; each
+// pool is the category's total and the XP spent is kept apart (+580...), so setting
+// the totals to kPoolXp first gives every position the same pool, also one saved with
+// level XP in it.
 REX_EXTERN(__imp__sub_82ABC138);
 extern "C" REX_FUNC(sub_82ABC138) {
-  const uint32_t table = ctx.r3.u32 + 552;
+  constexpr uint32_t kOwnerPointer = 0x83BC8564, kPositions = 6;
+  if (const uint32_t owner = REX_LOAD_U32(kOwnerPointer)) {
+    const uint32_t records = owner + 0x10000 - 30072;
+    for (uint32_t p = 0; p < kPositions; ++p) {
+      const uint32_t pool = records + 4 + 604 * p + 568;
+      for (uint32_t i = 0; i < 3; ++i) {
+        const int32_t xp = int32_t(REX_LOAD_U32(pool + 4 * i));
+        if (xp > 0 && xp != int32_t(kPoolXp) && xp < 1000000) REX_STORE_U32(pool + 4 * i, kPoolXp);
+      }
+    }
+  }
   __imp__sub_82ABC138(ctx, base);
-  for (uint32_t i = 0; i < 18; ++i) REX_STORE_U32(table + 4 * i, WithBonus(REX_LOAD_U32(table + 4 * i)));
 }
 
 // A boost or max boost (0..162): unlocked.
