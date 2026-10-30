@@ -89,7 +89,7 @@ internal class Program
             Logger.Info("https://github.com/Aim4kill/Bug_OldProtoSSL");
         }
 
-        var redirector = Blaze3.CreateBlazeServer("RedirectorServer", new IPEndPoint(IPAddress.Any, RedirectorPort), cert);
+        var redirector = Blaze3.CreateBlazeServer("RedirectorServer", new IPEndPoint(IPAddress.Parse(ZamboniConfig.ListenIp), RedirectorPort), cert);
         redirector.AddComponent<RedirectorComponent>();
         await redirector.Start(-1).ConfigureAwait(false);
     }
@@ -137,7 +137,7 @@ internal class Program
     {
         var tdfFactory = new TdfFactory();
         var tdfDecoder = tdfFactory.CreateDecoder(true);
-        var config = new BlazeServerConfiguration("CoreServer", new IPEndPoint(IPAddress.Any, ZamboniConfig.CoreServerPort), tdfFactory.CreateEncoder(true), tdfDecoder);
+        var config = new BlazeServerConfiguration("CoreServer", new IPEndPoint(IPAddress.Parse(ZamboniConfig.ListenIp), ZamboniConfig.CoreServerPort), tdfFactory.CreateEncoder(true), tdfDecoder);
         // A command that throws answers ERR_SYSTEM; say why in our log.
         config.OnError = (_, e) => Logger.Warn(e, "command failed");
         core = new ZamboniCoreServer(config);

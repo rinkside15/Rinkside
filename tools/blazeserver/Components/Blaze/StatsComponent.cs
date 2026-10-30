@@ -144,11 +144,12 @@ internal class StatsComponent : StatsComponentBase.Server
             mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
             mStatKeyColumns = new List<StatDescSummary>
             {
+                // The board shows at most 8 columns: no draws (rare; on the website).
                 Column("rank", "#", "~rnk", 44), Column("name", "Player", "~nam", 140, "left"),
-                Column("tier", "Rank", "~nam", 104, "left"),
-                Column("rating", "Elo", width: 52), Column("wins", "W", width: 44), Column("losses", "L", width: 44),
-                Column("draws", "D", width: 44), Column("games", "GP", width: 48),
-                Column("status", "Status", "~nam", 130, "left")
+                Column("status", "Status", "~nam", 130, "left"),
+                Column("tier", "Rank", "~nam", 110, "left"),
+                Column("rating", "Elo", width: 56), Column("wins", "W", width: 52), Column("losses", "L", width: 52),
+                Column("games", "GP", width: 56)
             }
         };
     }
@@ -172,12 +173,12 @@ internal class StatsComponent : StatsComponentBase.Server
             return Clubs.Standings().Select(c => new Entry(c.ClubId, c.Name, c.Points.ToString(),
                 new[] { c.Points, c.Wins, c.Losses, c.Otl, c.Games }.Select(v => v.ToString()).ToArray())).ToList();
         // The leaderboard's player card (src/branding_assets.cpp, WithRankCard) reads the Elo
-        // board's cells by position: rank, player, Rank, then these. Keep this order (Status last).
+        // board's cells by position: rank, player, then these. Keep this order.
         // Status: what a signed-in player is doing now (Presence), else the match server's
         // (RinkSide open), else Offline.
         return (await MatchServerClient.Players()).Select(p => new Entry(EntityId(p.Name), p.Name, p.Rating.ToString(),
-            new[] { p.Rank }.Concat(new[] { p.Rating, p.Wins, p.Losses, p.Draws, p.Games }.Select(v => v.ToString()))
-                .Append(Presence.StatusOf(p.Name) ?? p.Status ?? "Offline").ToArray())).ToList();
+            new[] { Presence.StatusOf(p.Name) ?? p.Status ?? "Offline", p.Rank }
+                .Concat(new[] { p.Rating, p.Wins, p.Losses, p.Games }.Select(v => v.ToString())).ToArray())).ToList();
     }
 
     private static LeaderboardStatValuesRow Row(Entry e, int rank) => new()

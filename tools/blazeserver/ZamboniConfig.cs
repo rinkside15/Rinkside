@@ -4,6 +4,9 @@ public class ZamboniConfig
 {
     public string CoreServerIp { get; set; } = "auto";
     public ushort CoreServerPort { get; set; } = 16767;
+    // The address the core and redirector servers listen on: every one by default; one
+    // loopback address (127.0.0.20) runs a second local server beside another.
+    public string ListenIp { get; set; } = "0.0.0.0";
     public string LogLevel { get; set; } = "Debug";
     public string DatabaseConnectionString { get; set; } = "Host=localhost;Port=5432;Username=postgres;Password=password;Database=zamboni";
     public bool HostRedirectorInstance { get; set; } = true;
