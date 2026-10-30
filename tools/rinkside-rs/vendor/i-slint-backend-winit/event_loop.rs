@@ -174,12 +174,11 @@ impl winit::application::ApplicationHandler<SlintEvent> for EventLoopState {
             }
             #[cfg(enable_accesskit)]
             CustomEvent::Accesskit(accesskit_winit::Event { window_id, window_event }) => {
+                // RinkSide: no adapter under Wine.
                 if let Some(window) = self.shared_backend_data.window_by_id(window_id) {
                     let deferred_action = window
                         .accesskit_adapter()
-                        .expect("internal error: accesskit adapter must exist when window exists")
-                        .borrow_mut()
-                        .process_accesskit_event(window_event);
+                        .and_then(|a| a.borrow_mut().process_accesskit_event(window_event));
                     // access kit adapter not borrowed anymore, now invoke the deferred action
                     if let Some(deferred_action) = deferred_action {
                         deferred_action.invoke(window.window());

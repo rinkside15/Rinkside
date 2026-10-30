@@ -222,13 +222,37 @@ fn window_is_resizable(
     }
 }
 
+/// RinkSide: Wine and Proton crash when a text box takes focus with AccessKit
+/// active (Wine 11's uiautomationcore calls through a bad pointer into the
+/// provider), so the screen reader bridge stays off under Wine.
+#[cfg(all(enable_accesskit, target_os = "windows"))]
+fn running_under_wine() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(name: *const u8) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    // SAFETY: both strings are NUL-terminated and ntdll is always loaded.
+    unsafe {
+        let ntdll = GetModuleHandleA(b"ntdll.dll ".as_ptr());
+        !ntdll.is_null() && !GetProcAddress(ntdll, b"wine_get_version ".as_ptr()).is_null()
+    }
+}
+
+#[cfg(all(enable_accesskit, not(target_os = "windows")))]
+fn running_under_wine() -> bool {
+    false
+}
+
 #[allow(clippy::large_enum_variant)]
 enum WinitWindowOrNone {
     HasWindow {
         window: Arc<winit::window::Window>,
         frame_throttle: Box<dyn crate::frame_throttle::FrameThrottle>,
+        // RinkSide: None under Wine, see running_under_wine().
         #[cfg(enable_accesskit)]
-        accesskit_adapter: RefCell<crate::accesskit::AccessKitAdapter>,
+        accesskit_adapter: Option<RefCell<crate::accesskit::AccessKitAdapter>>,
         #[cfg(muda)]
         muda_adapter: RefCell<Option<crate::muda::MudaAdapter>>,
         #[cfg(muda)]
@@ -696,13 +720,15 @@ impl WinitWindowAdapter {
             window: winit_window.clone(),
             frame_throttle,
             #[cfg(enable_accesskit)]
-            accesskit_adapter: crate::accesskit::AccessKitAdapter::new(
-                self.self_weak.clone(),
-                active_event_loop,
-                &winit_window,
-                self.event_loop_proxy.clone(),
-            )
-            .into(),
+            accesskit_adapter: (!running_under_wine()).then(|| {
+                crate::accesskit::AccessKitAdapter::new(
+                    self.self_weak.clone(),
+                    active_event_loop,
+                    &winit_window,
+                    self.event_loop_proxy.clone(),
+                )
+                .into()
+            }),
             #[cfg(muda)]
             muda_adapter: RefCell::new(None),
             #[cfg(muda)]
@@ -1165,7 +1191,7 @@ impl WinitWindowAdapter {
         std::cell::Ref::filter_map(
             self.winit_window_or_none.try_borrow().ok()?,
             |wor: &WinitWindowOrNone| match wor {
-                WinitWindowOrNone::HasWindow { accesskit_adapter, .. } => Some(accesskit_adapter),
+                WinitWindowOrNone::HasWindow { accesskit_adapter, .. } => accesskit_adapter.as_ref(),
                 WinitWindowOrNone::None(..) => None,
             },
         )
@@ -1180,8 +1206,10 @@ impl WinitWindowAdapter {
         let Some(self_) = self_weak.upgrade() else { return };
         let winit_window_or_none = self_.winit_window_or_none.borrow();
         match &*winit_window_or_none {
-            WinitWindowOrNone::HasWindow { accesskit_adapter, .. } => callback(accesskit_adapter),
-            WinitWindowOrNone::None(..) => {}
+            WinitWindowOrNone::HasWindow { accesskit_adapter: Some(accesskit_adapter), .. } => {
+                callback(accesskit_adapter)
+            }
+            WinitWindowOrNone::HasWindow { .. } | WinitWindowOrNone::None(..) => {}
         }
     }
 
@@ -1271,11 +1299,11 @@ impl WinitWindowAdapter {
             return Ok(());
         }
 
+        // RinkSide: no adapter under Wine.
         #[cfg(enable_accesskit)]
-        self.accesskit_adapter()
-            .expect("internal error: accesskit adapter must exist when window exists")
-            .borrow_mut()
-            .process_event(winit_window, &event);
+        if let Some(accesskit_adapter) = self.accesskit_adapter() {
+            accesskit_adapter.borrow_mut().process_event(winit_window, &event);
+        }
 
         let runtime_window = WindowInner::from_pub(self.window());
         self.maybe_set_custom_cursor(event_loop, winit_window);
