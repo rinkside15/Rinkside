@@ -1,0 +1,116 @@
+diff --git a/include/rex/graphics/shared_memory.h b/include/rex/graphics/shared_memory.h
+index b05df6a..dd5f6e1 100644
+--- a/include/rex/graphics/shared_memory.h
++++ b/include/rex/graphics/shared_memory.h
+@@ -79,6 +79,13 @@ class SharedMemory {
+   // the range has been fully updated and is usable.
+   bool RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, size_t count);
+   bool RequestRange(uint32_t start, uint32_t length);
++  // Bumped whenever CPU writes (or a full reset) invalidate pages, so callers
++  // that cache "this range is resident" know when to recheck it.
++  uint64_t invalidation_generation() const {
++    return invalidation_generation_.load(std::memory_order_acquire);
++  }
++  // Lock-free: whether every page of the range is still valid on the GPU.
++  bool IsRangeValid(uint32_t start, uint32_t length) const;
+ 
+   // Marks the range and, if not exact_range, potentially its surroundings
+   // (to up to the first GPU-written page, as an access violation exception
+@@ -193,6 +200,7 @@ class SharedMemory {
+   std::vector<uint64_t> valid_buffer_a_;
+   std::vector<uint64_t> valid_buffer_b_;
+   std::atomic<uint64_t*> active_valid_flags_{nullptr};
++  std::atomic<uint64_t> invalidation_generation_{0};
+   std::atomic<uint64_t*> staging_valid_flags_{nullptr};
+   // Subset of valid pages containing data written by the GPU.
+   std::vector<uint64_t> system_page_flags_valid_and_gpu_written_;
+diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
+index f0d72fb..f38bd2b 100644
+--- a/src/graphics/shared_memory.cpp
++++ b/src/graphics/shared_memory.cpp
+@@ -119,6 +119,7 @@ void SharedMemory::InvalidateAllPages() {
+   }
+ 
+   // Force a refresh on the next frame-end sync.
++  invalidation_generation_.fetch_add(1, std::memory_order_release);
+   dirty_blocks_.store(UINT32_MAX, std::memory_order_relaxed);
+   gpu_written_data_dirty_.store(true, std::memory_order_relaxed);
+ }
+@@ -576,6 +577,25 @@ bool SharedMemory::RequestRanges(const std::pair<uint32_t, uint32_t>* ranges, si
+   return UploadRanges(upload_ranges_);
+ }
+ 
++bool SharedMemory::IsRangeValid(uint32_t start, uint32_t length) const {
++  if (!length) return true;
++  if (start >= kBufferSize) return false;
++  length = std::min(length, kBufferSize - start);
++  const uint64_t* valid_flags = active_valid_flags_.load(std::memory_order_acquire);
++  if (!valid_flags) return false;
++  const uint32_t page_first = start >> page_size_log2_;
++  const uint32_t page_last = (start + length - 1) >> page_size_log2_;
++  for (uint32_t block = page_first >> 6; block <= page_last >> 6; ++block) {
++    uint64_t want = UINT64_MAX;
++    if (block == page_first >> 6) want &= ~((uint64_t(1) << (page_first & 63)) - 1);
++    if (block == page_last >> 6 && (page_last & 63) != 63) {
++      want &= (uint64_t(1) << ((page_last & 63) + 1)) - 1;
++    }
++    if ((valid_flags[block] & want) != want) return false;
++  }
++  return true;
++}
++
+ bool SharedMemory::RequestRange(uint32_t start, uint32_t length) {
+   std::pair<uint32_t, uint32_t> range(start, length);
+   return RequestRanges(&range, 1);
+@@ -642,6 +662,7 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
+   }
+   gpu_written_data_dirty_.store(true, std::memory_order_relaxed);
+   dirty_blocks_.fetch_or(dirty_blocks_mask, std::memory_order_relaxed);
++  invalidation_generation_.fetch_add(1, std::memory_order_release);
+ 
+   FireWatches(page_first, page_last, false);
+ 
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+index e782e1d..b1c3f2e 100644
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -758,6 +758,9 @@ class VulkanCommandProcessor : public CommandProcessor {
+   };
+   std::array<VertexBufferState, 96> vertex_buffer_states_{};
+   uint64_t vertex_buffers_in_sync_[2] = {};
++  // SharedMemory::invalidation_generation() when the vertex buffer states were
++  // last checked against CPU writes.
++  uint64_t vertex_buffers_checked_generation_ = UINT64_MAX;
+   std::unordered_map<uint64_t, ReadbackBuffer> readback_buffers_;
+   std::unordered_map<uint64_t, ReadbackBuffer> memexport_readback_buffers_;
+ 
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index eb5f028..99cdd7e 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -4206,7 +4206,24 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+     return draw_fail("update_bindings");
+   }
+ 
+-  // Ensure vertex buffers are resident.
++  // Ensure vertex buffers are resident. A buffer is skipped while its fetch
++  // constant is unchanged, so forget the ones whose memory the CPU has
++  // rewritten since: otherwise the GPU keeps drawing the old vertices (seen
++  // about once a frame in intros and stoppages).
++  if (const uint64_t generation = shared_memory_->invalidation_generation();
++      generation != vertex_buffers_checked_generation_) {
++    vertex_buffers_checked_generation_ = generation;
++    for (uint32_t k = 0; k < uint32_t(vertex_buffer_states_.size()); ++k) {
++      VertexBufferState& state = vertex_buffer_states_[k];
++      if (state.address == UINT32_MAX ||
++          shared_memory_->IsRangeValid(state.address << 2, state.size << 2)) {
++        continue;
++      }
++      state.address = UINT32_MAX;
++      state.size = UINT32_MAX;
++      vertex_buffers_in_sync_[k >> 6] &= ~(uint64_t(1) << (k & 63));
++    }
++  }
+   const Shader::ConstantRegisterMap& constant_map_vertex = vertex_shader->constant_register_map();
+   for (uint32_t i = 0; i < rex::countof(constant_map_vertex.vertex_fetch_bitmap); ++i) {
+     uint32_t vfetch_bits_remaining = constant_map_vertex.vertex_fetch_bitmap[i];

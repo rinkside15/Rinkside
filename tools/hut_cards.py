@@ -224,17 +224,18 @@ def team_cards(game, static):
 
 
 def kit_uniforms(db):
-    """{team: (home uniform, away uniform)}: the uniform ids (rows of stockteamjerseys) of each
-    NHL team's default style-1 jerseys, dark for home and light for away, as Hockey Ultimate
-    Team's squad names them (JEHA / JEAA): the club wears its active jersey cards' teams."""
+    """{team: (home jersey, away jersey)}: each NHL team's default style-1 jerseys, dark for home
+    and light for away, as their number among the team's jerseys (stockteamjerseys' xnYt; the
+    game's uniform id is team * 100 + it), as Hockey Ultimate Team's squad names them (JEHA /
+    JEAA): the club wears its active jersey cards' teams' (src/online/online.cpp)."""
     jerseys = db.tables["wgjx"]
     out = {}
     for row in range(jerseys.cur_rec):
-        team, style, default, light = (jerseys.get(row, f) for f in ("LQDG", "RLVc", "MSFy", "rhgU"))
+        team, style, default, light, number = (jerseys.get(row, f) for f in ("LQDG", "RLVc", "MSFy", "rhgU", "xnYt"))
         if team >= 32 or style != 1 or not default:
             continue
         home, away = out.get(team, (None, None))
-        out[team] = (home if home is not None or light else row, away if away is not None or not light else row)
+        out[team] = (home if home is not None or light else number, away if away is not None or not light else number)
     return {team: (home if home is not None else away, away if away is not None else home)
             for team, (home, away) in out.items()}
 

@@ -217,7 +217,8 @@ export component FriendsRail inherits Rectangle {
                         name: f.name;
                         initial: f.initial;
                         online: true;
-                        status: "Playing NHL Legacy";
+                        // The server's status when it sends one (older servers don't).
+                        status: f.status != "" ? f.status : "Playing NHL Legacy";
                         status-color: Theme.good;
                         can-remove: true;
                         hover-only: true;
@@ -257,8 +258,9 @@ export component FriendsRail inherits Rectangle {
                         name: p.name;
                         initial: p.initial;
                         online: true;
-                        status: p.relation != "" ? (p.in-game ? p.relation + ", in a game" : p.relation)
-                                                 : (p.in-game ? "In a game" : "In RinkSide");
+                        status: p.status != "" ? (p.relation != "" ? p.relation + ", " + p.status : p.status)
+                              : p.relation != "" ? (p.in-game ? p.relation + ", in a game" : p.relation)
+                              : (p.in-game ? "In a game" : "In RinkSide");
                         status-color: p.in-game ? Theme.good : Theme.text-3;
                         can-add: p.relation == "";
                         enabled: !LauncherState.friend-action-busy;

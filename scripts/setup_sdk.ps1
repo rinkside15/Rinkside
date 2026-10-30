@@ -66,6 +66,14 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      giving back the app's cursor visibility (auto-hide) when it lets go
 #    - REX_VK_PIPELINE_LOG=1: command-thread time of new shaders and pipelines,
 #      and presents skipped while a pipeline compiles
+#    - cached vertex buffers rechecked after CPU writes (the draw path skipped
+#      buffers with an unchanged fetch constant and drew stale vertices)
+#    - REX_SHMEM_STATS=1: per-frame guest memory uploads, write-protection
+#      calls, invalidations and render passes ended
+#    - REX_VK_HOIST_UPLOADS=1 (opt-in): guest memory uploads go into a slot
+#      before the render pass instead of ending it
+#    - write protection re-armed only for pages that become valid (resolved
+#      ranges that were already valid stay watched)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -79,7 +87,11 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-present-prefer-mailbox.patch"),
              (Join-Path $repo "sdk\rexglue-rt-skip-overwritten-transfers.patch"),
              (Join-Path $repo "sdk\rexglue-display-modes.patch"),
-             (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"))
+             (Join-Path $repo "sdk\rexglue-vk-pipeline-log.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-vertex-buffer-recheck.patch"),
+             (Join-Path $repo "sdk\rexglue-shmem-stats.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-hoist-uploads.patch"),
+             (Join-Path $repo "sdk\rexglue-protect-new-pages-only.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

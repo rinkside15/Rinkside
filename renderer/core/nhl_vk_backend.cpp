@@ -22,6 +22,20 @@
 // <windows.h> out of this TU, mirroring the D3D12 path).
 extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState(int v_key);
 
+namespace {
+// CPU time this thread has used, in ms (kernel + user). IssueSwap runs on the
+// command processor thread, so per-frame deltas are its CPU cost per frame:
+// the number that matters on slower CPUs once frame pacing caps the fps.
+double ThreadCpuMs() {
+  FILETIME creation, exit, kernel, user;
+  if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) return 0.0;
+  auto ticks = [](const FILETIME& t) {
+    return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+  };
+  return double(ticks(kernel) + ticks(user)) / 10000.0;
+}
+}  // namespace
+
 namespace nhl::graphics {
 
 namespace {
@@ -398,11 +412,16 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
       p99 = t[hi];
       for (float ms : t) jank += ms > 1.5 * p50 ? 1u : 0u;
     }
+    static double cp_cpu_last = ThreadCpuMs();
+    const double cp_cpu_now = ThreadCpuMs();
+    const double cp_cpu_ms = (cp_cpu_now - cp_cpu_last) / double(window_frames_);
+    cp_cpu_last = cp_cpu_now;
     REXLOG_INFO(
         "[nhl-vk-fps] fps={:.1f} frame_ms={:.2f} max_ms={:.1f} draws/frame={:.0f} "
-        "(last_frame_draws={}) frames_total={} p50_ms={:.2f} p99_ms={:.2f} jank={}",
+        "(last_frame_draws={}) frames_total={} p50_ms={:.2f} p99_ms={:.2f} jank={} "
+        "cp_cpu_ms={:.3f}",
         fps, frame_ms, window_max_ms_, avg_draws, last_frame_draws_, frames_total_, p50, p99,
-        jank);
+        jank, cp_cpu_ms);
     window_max_ms_ = 0.0;
     window_frame_ms_.clear();
     csv.flush();

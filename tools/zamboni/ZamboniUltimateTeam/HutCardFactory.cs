@@ -51,6 +51,17 @@ public static class HutCardFactory
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
+        // Every jersey and logo stays in the collection: one sent to the trade pile comes back,
+        // and one made active before the server fixed its state (the client asks for 60 for a
+        // jersey) is freed, so it can be made active again.
+        await using (var fix = new NpgsqlCommand(
+                         "UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) " +
+                         "THEN state_id ELSE 1 END WHERE user_id = @u AND sub_type IN (11, 13) " +
+                         "AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", conn))
+        {
+            fix.Parameters.AddWithValue("u", owner);
+            await fix.ExecuteNonQueryAsync();
+        }
         var missing = new List<(uint DbId, CardSubType Type, byte Away)>();
         await using (var cmd = new NpgsqlCommand(
                          "SELECT k.carddbid, 11, CASE WHEN k.isaway THEN 1 ELSE 0 END FROM fcc_kitcards k " +

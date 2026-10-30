@@ -15,6 +15,14 @@ public struct SquadLoadResponse
     [TdfMember("FORM")] 
     public int mFormation;
     
+    // The uniforms the squad wears (its active kits' teams', UltimateTeam.UniformOf): without
+    // them a loaded squad (single player's opponent, the online opponent) wore uniform 0, a blank kit.
+    [TdfMember("JEAA")]
+    public uint mJerseyAwayAsset;
+
+    [TdfMember("JEHA")]
+    public uint mJerseyHomeAsset;
+
     [TdfMember("JERA")] 
     public uint mJerseyAwayDbId;
     

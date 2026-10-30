@@ -295,10 +295,7 @@ public static class UltimateDatabase
                 mRating = (byte)rating,
                 mGrade = HutHelper.Grade((byte)rating, reader.GetByte(reader.GetOrdinal("rare"))),
                 mSalaryCap = HutHelper.DetermineSalary(attributes),
-                mListStats = new List<int>
-                {
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-                },
+                mListStats = new List<int>(new int[HutHelper.StatSlots]),
                 mCardSubTypeId = (CardSubType)reader.GetInt16(reader.GetOrdinal("fieldpos")),
                 mDateIssued = UltimateTeam.TimeNowSeconds(),
                 mTeamId = (uint)reader.GetInt32(reader.GetOrdinal("teamid")),

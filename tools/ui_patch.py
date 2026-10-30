@@ -153,6 +153,20 @@ def drop_menu_items(script):
             count += 1
     return script, count
 
+HUT_SELECT_TEAMS = "fe/ion/game/screens/playnow/01_selectteams08.big"
+# Hockey Ultimate Team's Select Jerseys (single player): a club's jerseys are its active home
+# and away jersey cards' NHL jerseys (src/online/online.cpp lists them), which keep their own
+# names (`if (!isHut) skip the HUT label` becomes `if (true) skip`): ION_Card.GetHutJerseyLabel
+# names only the squad's own kit ids.
+HUT_JERSEY_LABEL = (bytes.fromhex("b909129d000000000015aef0"),
+                    bytes.fromhex("735917" "9d000000000015aef0"))
+
+HUT_HUB = "fe/ion/game/screens/cards/gamehub.big"
+# Hockey Ultimate Team's hub: no "Getting Started" overlay (it shows the menu items RinkSide
+# dropped). _InitTutorial's `if (!(showSetting == 0 || menuLevel != 1)) hide the panel` becomes
+# `pop; jump hide the panel`.
+HUT_TUTORIAL_OFF = (bytes.fromhex("5a4912" "9d00000000" "10"), bytes.fromhex("5a4917" "9900000000" "10"))
+
 CLUB_CAMPUS_MENU = "fe/ion/game/screens/online/clubs/clubcampusmenu.big"
 # EASHL's hub: Around the League (`clubCampusMenu.arrRootMenu.push(buildSubmenu(
 # "OSDK_CLUBS_AROUND_THE_LEAGUE", buildAroundTheLeagueSubMenu()))`) and Club Info's Recent
@@ -430,21 +444,8 @@ def patch_online_helpers(raw):
     return raw, 1, f"{how}, constants {how_const}"
 
 
-# Hockey Ultimate Team is off for now (its jerseys and logos are not done): its main menu
-# item stays, but choosing it does nothing. Choosing an item hides the menu and calls the
-# menu's callback, whose TXT_HUT case did the login check and enterCardsModeMenu. That case
-# now brings the menu back (`restoreMenu()`, as the other cases do when they open nothing)
-# and jumps to the callback's end (`jump +0x1748`, as the case itself ends).
-HUT_ENTRY_OFF = (bytes.fromhex("a30142741d5971a301134ea301145273"),
-                 bytes.fromhex("59b066" "9900001748" "01134ea301145273"))
-
-
 def patch_main_menu(raw):
     script, count = drop_menu_items(entry_data(raw, "0"))
-    old, new = HUT_ENTRY_OFF
-    if script.count(old) != 1:
-        raise ValueError("Hockey Ultimate Team's menu entry was not found (unexpected game version?)")
-    script = script.replace(old, new)
     if count != len(DROPPED_MENU_ITEMS):
         raise ValueError("the menu items to drop were not found (unexpected game version?)")
     if script.count(COMMUNITY_ITEM) != 1:
@@ -452,7 +453,7 @@ def patch_main_menu(raw):
     script = script.replace(COMMUNITY_ITEM,
                             no_op(len(COMMUNITY_ITEM) - len(LEADERBOARDS_ITEM)) + LEADERBOARDS_ITEM)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 2, how
+    return out, count + 1, how
 
 
 def patch_leaderboard(raw):
@@ -491,6 +492,25 @@ def patch_fut_menu(raw):
         script = script.replace(item, no_op(len(item)))
     out, how = replace_entry(raw, "0", script)
     return out, len(DROPPED_FUT_ITEMS), how
+
+
+def patch_hut_select_teams(raw):
+    script = entry_data(raw, "0")
+    for old, new in (HUT_JERSEY_LABEL,):
+        if script.count(old) != 1 or len(old) != len(new):
+            raise ValueError("Hockey Ultimate Team's Select Jerseys code was not found (unexpected game version?)")
+        script = script.replace(old, new)
+    out, how = replace_entry(raw, "0", script)
+    return out, 1, how
+
+
+def patch_hut_hub(raw):
+    script = entry_data(raw, "0")
+    old, new = HUT_TUTORIAL_OFF
+    if script.count(old) != 1:
+        raise ValueError("Hockey Ultimate Team's hub tutorial code was not found (unexpected game version?)")
+    out, how = replace_entry(raw, "0", script.replace(old, new))
+    return out, 1, how
 
 
 def patch_club_campus_menu(raw):
@@ -549,8 +569,10 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place; Hockey Ultimate Team off"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
+    (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
+    (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),

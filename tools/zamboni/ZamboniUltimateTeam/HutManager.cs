@@ -282,11 +282,11 @@ public static class HutManager
             var logoCardDbId = logoCardResult.FirstOrDefault().mCardDbId;
 
             var gamerInfo = await GetGamerInfo(loopUserId); //Do this more efficiently
-            var abbreviation = gamerInfo.Value.mTeamAbbreviation;
+            var abbreviation = gamerInfo?.mTeamAbbreviation;
 
             offlineTeams.Add(new OfflineOpponentTeam
             {
-                mLogoDbId = logoCardDbId,
+                mLogoDbId = UltimateTeam.LogoOf(logoCardDbId),
                 mOpponentId = loopUserId,
                 mRatingDefensive = (byte)reader.GetInt32(reader.GetOrdinal("rating_def")),
                 mRatingGoalie = (byte)reader.GetInt32(reader.GetOrdinal("rating_gk")),
@@ -294,7 +294,7 @@ public static class HutManager
                 mStarRating = (byte)reader.GetInt32(reader.GetOrdinal("star_rating")),
                 mSquadId = reader.GetInt32(reader.GetOrdinal("squad_id")),
                 mTeamAbbreviation = abbreviation,
-                mTeamName = reader.GetString(reader.GetOrdinal("squad_name")),
+                mTeamName = gamerInfo?.mTeamName ?? reader.GetString(reader.GetOrdinal("squad_name")),
                 mTOPT = 10 //What is this
             });
         }

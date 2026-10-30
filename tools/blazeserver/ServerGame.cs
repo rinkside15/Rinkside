@@ -335,7 +335,7 @@ public class ServerGame
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
         {
             var opponent = ServerPlayers.Values.First(p => p.UserIdentification.mAccountId != leaver.UserIdentification.mAccountId);
-            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent.UserIdentification.mName,
+            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent,
                                     (DateTime.UtcNow - since).TotalSeconds);
             InGameSince = null;  // the remaining player leaving afterwards is not a second forfeit
         }

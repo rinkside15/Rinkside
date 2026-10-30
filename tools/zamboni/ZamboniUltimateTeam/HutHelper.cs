@@ -9,6 +9,11 @@ public static class HutHelper
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    // NHL Legacy keeps 6 stats per card: its card record copies STAT without a bound into
+    // +56..+79, so the 10 that NHL 14 sent ran over the jersey numbers (JERS +80, JERO +81)
+    // and every player in the owner's team wore 0.
+    public const int StatSlots = 6;
+
     public static CardData ReadCardData(NpgsqlDataReader reader)
     {
         var cardData = new CardData
@@ -29,7 +34,7 @@ public static class HutHelper
             mRareFlag = (byte)reader.GetInt16(reader.GetOrdinal("rare_flag")),
             mRating = (byte)reader.GetInt16(reader.GetOrdinal("rating")),
             mSalaryCap = reader.GetInt16(reader.GetOrdinal("salary_cap")),
-            mListStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_stats")).ToList(),
+            mListStats = reader.GetFieldValue<int[]>(reader.GetOrdinal("list_stats")).Take(StatSlots).ToList(),
             mCardSubTypeId = (CardSubType)reader.GetInt16(reader.GetOrdinal("sub_type")),
             mDateIssued = (uint)reader.GetInt64(reader.GetOrdinal("date_issued")),
             mTeamId = (uint)reader.GetInt32(reader.GetOrdinal("team_id")),
@@ -37,7 +42,11 @@ public static class HutHelper
             mUsesRemaining = (byte)reader.GetInt16(reader.GetOrdinal("uses_remaining"))
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
-        cardData.mJerseyNumber = UltimateTeam.JerseyOf(cardData.mCardDbId);
+        // A jersey card's number is the jersey it is: its team's current home or away jersey
+        // (the game's uniform id is team * 100 + it; src/online/online.cpp reads it).
+        cardData.mJerseyNumber = cardData.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
+            ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
+            : UltimateTeam.JerseyOf(cardData.mCardDbId);
         if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
         return cardData;
     }

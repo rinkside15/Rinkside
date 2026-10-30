@@ -182,6 +182,7 @@ Friends ParseFriends(const Json& j) {
       fr.username = StringOr(e, "username");
       auto online = e.find("online");
       fr.online = online != e.end() && online->is_boolean() && online->get<bool>();
+      fr.status = StringOr(e, "status");
       if (!fr.username.empty()) f.friends.push_back(std::move(fr));
     }
   }
@@ -285,10 +286,25 @@ Client& TheClient() {
   return client;
 }
 
+// Every active player and their status (/api/online), into the friends snapshot.
+void ParseOnline(const Json& j, Friends& f) {
+  auto it = j.find("players");
+  if (it == j.end() || !it->is_array()) return;
+  for (const Json& e : *it) {
+    if (!e.is_object()) continue;
+    OnlinePlayer p{StringOr(e, "username"), StringOr(e, "status")};
+    if (p.status.empty()) p.status = "Online";  // a match server without statuses
+    if (!p.username.empty()) f.online.push_back(std::move(p));
+  }
+}
+
 void FetchFriends(Client& c) {
   Reply r = c.Call(L"GET", L"/api/friends");
   if (r.status != 200 || !r.body.is_object()) return;
   Friends f = ParseFriends(r.body);
+  if (Reply o = c.Call(L"GET", L"/api/online"); o.status == 200 && o.body.is_object()) {
+    ParseOnline(o.body, f);
+  }
   std::lock_guard lock(c.mutex_);
   c.friends_ = std::move(f);
 }
