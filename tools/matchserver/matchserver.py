@@ -926,10 +926,12 @@ class Records:
             s = self._db.execute(
                 "SELECT rating, games, wins, losses, draws, goals_for, goals_against, ranked_games "
                 "FROM stats WHERE user_id = ?", (u[0],)).fetchone() or (START_RATING, 0, 0, 0, 0, 0, 0, 0)
+            # The profile lists ranked games only (casual, friends and Team Play stay off it).
             recent = self._db.execute(
                 PLAYER_MATCH_SELECT + " WHERE (m.host_id = ? OR m.guest_id = ?) "
-                "AND m.status IN ('confirmed', 'reported', 'disputed') "
-                "ORDER BY m.created DESC LIMIT 20", (START_RATING, START_RATING, u[0], u[0])).fetchall()
+                "AND m.status IN ('confirmed', 'reported', 'disputed') AND m.mode IN (%s) "
+                "ORDER BY m.created DESC LIMIT 20" % ",".join("?" * len(RANKED_MODES)),
+                (START_RATING, START_RATING, u[0], u[0], *RANKED_MODES)).fetchall()
         rank = rank_for(s[0], s[7])
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,

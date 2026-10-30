@@ -169,7 +169,7 @@ class MatchServerTest(unittest.TestCase):
         host = self.call("GET", "/api/players/HostA")[1]
         self.assertEqual((host["rating"], host["games"], host["wins"], host["losses"],
                           host["goals_for"], host["goals_against"]), (1016, 2, 1, 1, 5, 5))
-        self.assertEqual(len(host["recent"]), 2)
+        self.assertEqual([m["mode"] for m in host["recent"]], ["ranked_versus"])  # ranked only
 
         # Disputed: counts for nothing.
         mid3 = self.play_match("ranked_versus", ha, gb)
