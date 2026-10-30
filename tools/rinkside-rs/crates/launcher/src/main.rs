@@ -46,6 +46,10 @@ fn screenshot_hook(ui: &AppWindow) -> Option<slint::Timer> {
         let page = match page.as_str() {
             "Home" | "Online" => "Play".to_string(),
             "Stats" => "Profile".to_string(),
+            "Friends" => {
+                ui.global::<LauncherState>().set_friends_open(true);
+                "Play".to_string()
+            }
             other => other.to_string(),
         };
         ui.global::<LauncherState>().set_page(page.into());
@@ -139,7 +143,7 @@ fn main() {
         let weak = ui.as_weak();
         sizer.start(slint::TimerMode::SingleShot, Duration::from_millis(50), move || {
             if let Some(ui) = weak.upgrade() {
-                ui.window().set_size(slint::LogicalSize::new(1120.0, 740.0));
+                ui.window().set_size(slint::LogicalSize::new(1200.0, 740.0));
             }
         });
     }

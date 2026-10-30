@@ -182,7 +182,8 @@ impl App {
     // ------------------------------------------------------------ updates --
 
     pub fn start_update(&mut self) {
-        if !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
+        // No Mac releases yet: the update channels carry Windows and Linux files.
+        if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
             return;
         }
         self.update_progress.store(0, Ordering::Relaxed);
@@ -295,6 +296,10 @@ impl App {
     }
 
     fn start_install(&mut self, iso: String, dir: String) {
+        if !game_runs_here() {
+            self.toast("Installing NHL Legacy on a Mac is coming soon");
+            return;
+        }
         self.install_failure.clear();
         let builder = self.exe_dir.join(paths::builder_name());
         installer::start(&self.install, builder, iso, dir, self.cfg.runner.clone());
@@ -332,6 +337,10 @@ impl App {
     // --------------------------------------------------------------- play --
 
     fn start_game_online(&mut self) {
+        if !game_runs_here() {
+            self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
+            return;
+        }
         // The startup syncs write the same files; Play waits for them.
         if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
             return;
@@ -465,8 +474,8 @@ impl App {
 
     // ------------------------------------------------------------ friends --
 
-    /// The list every 15 s on the Friends page, every minute elsewhere, so a
-    /// new friend request shows up (a notice, the nav badge).
+    /// The list every 15 s while the friends list is open, every minute when it
+    /// is closed, so a new friend request shows up (a notice, the badge).
     fn poll_friends(&mut self, on_page: bool) {
         if self.cfg.token.is_empty() {
             return;
@@ -497,7 +506,7 @@ impl App {
                 let incoming: Vec<String> = string_list(&r.body, "incoming");
                 for who in incoming {
                     if self.known_incoming.insert(who.clone()) && !self.friends_first && !on_page {
-                        self.toast(format!("{who} sent you a friend request (Friends page)"));
+                        self.toast(format!("{who} sent you a friend request"));
                     }
                 }
                 self.friends_first = false;
@@ -642,6 +651,12 @@ struct Pushed {
     settings: String,
 }
 
+/// Whether the game can be installed and played here. NHLLAUNCHER_PREVIEW_MAC=1
+/// shows the Mac version of the pages on any system.
+fn game_runs_here() -> bool {
+    rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
+}
+
 /// Wires the window to the app and starts the tick.
 pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
     let state = ui.global::<LauncherState>();
@@ -651,7 +666,8 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
         state.set_version(updater::release_version(&a.exe_dir).into());
         state.set_packaged(updater::packaged_release(&a.exe_dir));
         state.set_auto_update(a.cfg.auto_update);
-        state.set_show_runner(!cfg!(windows));
+        state.set_game_supported(game_runs_here());
+        state.set_show_runner(!cfg!(windows) && game_runs_here());
         state.set_proton_dir(a.cfg.proton_dir.clone().into());
         state.set_iso_path(a.cfg.last_iso.clone().into());
         let install_to = if a.cfg.install_dir.is_empty() {
@@ -660,7 +676,8 @@ pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
             a.cfg.install_dir.clone()
         };
         state.set_install_to(install_to.into());
-        state.set_page(if a.cfg.installed() { "Play" } else { "Install" }.into());
+        let start_on_play = a.cfg.installed() || !game_runs_here();
+        state.set_page(if start_on_play { "Play" } else { "Install" }.into());
         state.set_window_sizes(strings(WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect()));
         state.set_upscale_names(strings(App::upscale_names("bilinear")));
     }
@@ -1013,8 +1030,9 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     s.set_username(a.cfg.username.clone().into());
     s.set_initial(initial(&a.cfg.username).into());
 
-    // Profile: loaded on the Profile page, again after Refresh.
-    if signed_in && page == "Profile" && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
+    // Profile: loaded on the Profile page (and Play, which shows the rating),
+    // again after Refresh.
+    if signed_in && (page == "Profile" || page == "Play") && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
         let path = format!("/api/players/{}", http::url_path(&a.cfg.username));
         let work = a.api("GET", path, None);
         a.stats.run(work);
@@ -1035,7 +1053,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
     s.set_profile_busy(a.stats.busy());
 
     // Friends.
-    a.poll_friends(page == "Friends");
+    a.poll_friends(s.get_friends_open() && page != "Account");
     if let Some(r) = a.friend_action.take() {
         if !r.ok() {
             if !a.signed_out(&r) {
@@ -1203,6 +1221,17 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
 /// without a server or an install.
 fn demo(s: &LauncherState) {
     use crate::RecentGame;
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in (whatever
+    // launcher.json says).
+    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("signedout") {
+        s.set_signed_in(false);
+        s.set_username("".into());
+        s.set_incoming_requests(0);
+        s.set_installed(true);
+        s.set_current_install(r"D:\Games\NHL Legacy".into());
+        s.set_server("https://nhllegacy.duckdns.org".into());
+        return;
+    }
     s.set_signed_in(true);
     s.set_username("RinkRat".into());
     s.set_initial("R".into());

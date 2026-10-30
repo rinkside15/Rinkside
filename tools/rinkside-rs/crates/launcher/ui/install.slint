@@ -1,0 +1,268 @@
+// The Install page: install from your disc, the current install, rosters.
+
+import { Theme } from "theme.slint";
+import { LauncherState } from "state.slint";
+import {
+    Icon, Button, TextField, Checkbox, ProgressBar, Card, Pill, Banner, Body, Label, Display,
+    SectionHeading, Dot, Scroller,
+} from "widgets.slint";
+import { Page, ComingSoon, Divider } from "page.slint";
+
+// A numbered step in the install form: these happen in order.
+component Step inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> title;
+    in property <string> hint;
+    spacing: 18px;
+    Display { text: root.number; color: Theme.accent-text; font-size: 26px; width: 16px; y: -4px; }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 2px;
+            Label { text: root.title; font-size: 14px; }
+            if root.hint != "": Body { text: root.hint; font-size: 12px; color: Theme.text-3; }
+        }
+        @children
+    }
+}
+
+export component InstallPage inherits Page {
+    title: "Install";
+    subtitle: LauncherState.game-supported ? "Turn your own NHL Legacy disc image into the PC port."
+        : "Installing the game isn't available on a Mac yet.";
+
+    if !LauncherState.game-supported: ComingSoon {
+        body: "Installing and playing NHL Legacy on a Mac isn't supported yet. For now, install it on a Windows or Linux PC.";
+    }
+
+    if LauncherState.game-supported: Card {
+        VerticalLayout {
+            padding: 26px;
+            spacing: 24px;
+            Step {
+                number: 1;
+                title: "Your game disc";
+                hint: "A raw .iso dump of your NHL Legacy disc. It's checked against the supported version first.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        horizontal-stretch: 1;
+                        text <=> LauncherState.iso-path;
+                        placeholder: "Choose your .iso";
+                        has-icon: true;
+                        icon: @image-url("assets/icons/disc.svg");
+                        enabled: !LauncherState.installing;
+                        edited(t) => { LauncherState.iso-edited(t); }
+                    }
+                    Button {
+                        text: "Browse";
+                        enabled: !LauncherState.installing;
+                        clicked => { LauncherState.choose-iso(); }
+                    }
+                }
+            }
+            Step {
+                number: 2;
+                title: "Install location";
+                hint: "About 10 GB. Any folder you can write to.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        horizontal-stretch: 1;
+                        text <=> LauncherState.install-to;
+                        placeholder: "Folder to install the game into";
+                        has-icon: true;
+                        icon: @image-url("assets/icons/folder.svg");
+                        enabled: !LauncherState.installing;
+                    }
+                    Button {
+                        text: "Browse";
+                        enabled: !LauncherState.installing;
+                        clicked => { LauncherState.choose-install-folder(); }
+                    }
+                }
+            }
+            Divider { }
+            if !LauncherState.installing: HorizontalLayout {
+                spacing: 20px;
+                Body {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "Copies the game off your disc, sets up the PC port, then unpacks the game's archives. Usually a few minutes.";
+                    color: Theme.text-3;
+                    font-size: 12px;
+                }
+                Button {
+                    kind: "primary";
+                    large: true;
+                    text: LauncherState.installed ? "Install again" : "Install";
+                    has-icon: true;
+                    icon: @image-url("assets/icons/download.svg");
+                    enabled: LauncherState.iso-path != "" && LauncherState.install-to != "";
+                    clicked => { LauncherState.install(); }
+                }
+            }
+            if LauncherState.installing: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    Label { text: LauncherState.install-step; font-size: 14px; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                    Display { text: Math.round(LauncherState.install-progress * 100) + "%"; color: Theme.accent-text; font-size: 28px; }
+                }
+                ProgressBar { progress: LauncherState.install-progress; height: 6px; }
+                Body { text: LauncherState.install-detail; font-size: 12px; color: Theme.text-3; }
+            }
+        }
+    }
+
+    if !LauncherState.installing && LauncherState.install-failure != "": Banner {
+        title: "Install failed: " + LauncherState.install-failure;
+        text: "Fix that and click Install again. The installer's output is below.";
+    }
+
+    if LauncherState.install-log != "": log := VerticalLayout {
+        property <bool> open: LauncherState.install-failure != "";
+        spacing: 10px;
+        HorizontalLayout {
+            SectionHeading { title: "Installer output"; horizontal-stretch: 1; }
+            Button {
+                kind: "ghost";
+                small: true;
+                text: log.open ? "Hide" : "Show";
+                clicked => { log.open = !log.open; }
+            }
+        }
+        if log.open: Rectangle {
+            height: 200px;
+            background: Theme.field;
+            border-radius: Theme.radius-m;
+            border-width: 1px;
+            border-color: Theme.border;
+            Scroller {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                gutter: 8px;
+                Text {
+                    text: LauncherState.install-log;
+                    color: Theme.text-2;
+                    font-size: 12px;
+                    font-family: "Consolas";
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    // The install you have, and its rosters.
+    if LauncherState.installed: Divider { }
+    if LauncherState.game-supported: HorizontalLayout {
+        spacing: 40px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                SectionHeading { title: "Current install"; horizontal-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 7px;
+                    Dot { tone: LauncherState.installed ? Theme.good : Theme.text-3; y: (parent.height - self.height) / 2; }
+                    Text {
+                        text: LauncherState.installed ? "Installed" : "Not installed";
+                        color: LauncherState.installed ? Theme.good : Theme.text-3;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            if LauncherState.installed: Rectangle {
+                height: 40px;
+                border-radius: Theme.radius-m;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Icon { source: @image-url("assets/icons/folder.svg"); tint: Theme.text-3; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
+                    Text { text: LauncherState.current-install; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                }
+            }
+            if !LauncherState.installed: Body { text: "Install from your disc above, or point RinkSide at a folder you installed before."; }
+            Body {
+                text: "Moved the game? Put its folder (the one with nhllegacy.exe) in the install location box, then use that folder.";
+                font-size: 12px;
+                color: Theme.text-3;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button { text: "Use that folder"; small: true; clicked => { LauncherState.use-folder(); } }
+                if LauncherState.installed: Button {
+                    text: LauncherState.moving ? "Moving..." : "Move to another folder";
+                    small: true;
+                    enabled: !LauncherState.moving && !LauncherState.game-running && !LauncherState.rosters-busy;
+                    clicked => { LauncherState.move-install(); }
+                }
+            }
+        }
+        if LauncherState.installed: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                SectionHeading { title: "Rosters"; horizontal-stretch: 1; }
+                if LauncherState.rosters-busy: Pill { text: "Updating"; tone: Theme.accent-text; dot: true; }
+            }
+            Body { text: "In use: " + LauncherState.rosters-in-use; font-size: 12px; color: Theme.text-2; }
+            Checkbox {
+                radio: true;
+                text: "2026-27 rosters (needed to play online)";
+                checked: !LauncherState.classic-rosters;
+                enabled: !LauncherState.game-running;
+                toggled => { LauncherState.set-classic-rosters(false); }
+            }
+            Checkbox {
+                radio: true;
+                text: "Original 2014-15 rosters instead (offline only)";
+                checked: LauncherState.classic-rosters;
+                enabled: !LauncherState.game-running;
+                toggled => { LauncherState.set-classic-rosters(true); }
+            }
+            Body {
+                text: LauncherState.classic-rosters
+                    ? "The game's original players and teams, as on the disc. Online play needs the current rosters, so the game starts offline."
+                    : "RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.";
+                font-size: 12px;
+                color: Theme.text-3;
+            }
+            Rectangle { height: 2px; }
+            Checkbox {
+                text: LauncherState.classic-rosters
+                    ? "Current player photos, team logos and 2026-27 uniforms (needs the 2026-27 rosters)"
+                    : "Current player photos, team logos and 2026-27 uniforms";
+                checked: LauncherState.latest-art && !LauncherState.classic-rosters;
+                enabled: !LauncherState.classic-rosters && !LauncherState.game-running;
+                toggled(on) => { LauncherState.set-latest-art(on); }
+            }
+            Body { text: "Only on your screen. Online play works either way."; font-size: 12px; color: Theme.text-3; }
+            if !LauncherState.classic-rosters: HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                Button {
+                    text: LauncherState.rosters-busy ? "Downloading..." : "Update now";
+                    small: true;
+                    has-icon: true;
+                    icon: @image-url("assets/icons/refresh.svg");
+                    enabled: !LauncherState.rosters-busy && !LauncherState.game-running;
+                    clicked => { LauncherState.get-rosters(); }
+                }
+            }
+        }
+    }
+}

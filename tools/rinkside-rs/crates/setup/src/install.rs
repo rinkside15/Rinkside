@@ -76,6 +76,10 @@ pub struct Options {
 
 /// Downloads and installs; the launcher's path, or what went wrong.
 pub fn install(opts: &Options, progress: &Progress) -> Result<PathBuf, String> {
+    // The server only has Windows and Linux releases.
+    if cfg!(target_os = "macos") {
+        return Err("RinkSide Setup isn't available on a Mac yet. Mac support is coming soon.".into());
+    }
     // Writable before downloading 100+ MB.
     std::fs::create_dir_all(&opts.dir).map_err(|e| cant_write(&opts.dir, &e))?;
     let probe = opts.dir.join(".rinkside-write-test");
