@@ -178,6 +178,10 @@ $domain {
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 	handle /updates/* {
+		# The downloads are saved, not shown: the Linux setup has no extension, so no
+		# type, and with nosniff a browser would show it as text.
+		header /updates/download/* Content-Disposition attachment
+		header /updates/download/rinkside-setup-linux Content-Type application/octet-stream
 		root * /opt/nhl
 		file_server {
 			precompressed gzip
