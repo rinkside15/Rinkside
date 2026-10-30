@@ -51,24 +51,32 @@ public sealed class Dedicated
     // healthy players send few inputs during stoppages.) Measured on the test rig: a
     // healthy connection stays under 50 ms, 80 ms + jitter with 1% loss about 230 ms.
     private const int LagKickGraceMs = 10000;
+    // A player's own grace starts when their game acknowledges the first packet sent after
+    // the match started (a game still loading sends but doesn't acknowledge): one that took
+    // longer to load was dropped as lagging 10 s in while it was still on the loading screen
+    // (live, 2026-10-30). JoinSettleMs more after that; one that never gets there in
+    // LoadLimitMs is dropped.
+    private const int JoinSettleMs = 5000;
+    private const int LoadLimitMs = 60000;
     private const int LagKickUnackedMs = 1000;
     // Lagging ends only below this (a connection hovering around LagKickUnackedMs would
     // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
     private const int LagRecoveredUnackedMs = 500;
     private const int LagKickSustainMs = 3000;
-    // Silent this long = kicked while still gone: a lagger dropped before they come back
-    // never re-simulates, so nobody desyncs (see Dropouts below).
-    private const int LagKickSilenceMs = 750;
-    // Dropouts: even well under a second of silence makes the lagger's game re-simulate the
-    // ticks it missed, and that copy's re-simulation does not always land on the same state
-    // (float differences): every copy then sees a sync-check mismatch and the whole lobby
-    // rewinds, and the game disconnects everyone at the 5th (gNumDesyncsBeforeDisconnect).
-    // Healthy players are never silent 300 ms in a match (production NETSTATS), so a silence
-    // of DropoutMs is a dropout, and the second one within DropoutWindowMs is a kick.
+    // Silent this long = gone.
+    private const int LagKickSilenceMs = 3000;
+    // Dropouts: a silence makes the lagger's game re-simulate the ticks it missed, and that
+    // re-simulation does not always land on the same state (float differences). That used
+    // to rewind the whole lobby, so 0.75 s of silence was a kick and two 0.5 s dropouts in
+    // 90 s were too: a Wi-Fi blip dropped players all evening (live, 2026-10-30). The game no
+    // longer rewinds the lobby with three players or more (src/online/sync_vote.cpp) and a
+    // copy that really drifted is dropped by the sync vote, so only a connection that keeps
+    // dropping out is kicked here: the DropoutKickCount-th silence of DropoutMs within
+    // DropoutWindowMs.
     private const int HiccupLogMs = 300;
-    private const int DropoutMs = 500;
+    private const int DropoutMs = 1500;
     private const int DropoutWindowMs = 90000;
-    private const int DropoutKickCount = 2;
+    private const int DropoutKickCount = 4;
     // NHL_DEDICATED_LAGKICK=0 turns it off, =vote leaves only the sync vote (tests).
     private static readonly bool LagKickEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") != "0";
     private static readonly bool OnlySyncVote = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") == "vote";
@@ -144,18 +152,33 @@ public sealed class Dedicated
     {
         if (!LagKickEnabled || OnlySyncVote || _matchStartedMs < 0) return;
         long now = _clock.ElapsedMilliseconds;
-        bool inGrace = now - _matchStartedMs < LagKickGraceMs;
-
         foreach (var player in _players)
         {
             if (player is null) continue;
+            var connection = player.ReliableConnection;
+            long start = Math.Max(_matchStartedMs, player.JoinedMs);
+            if (player.InMatchSinceMs < 0)
+            {
+                if (connection.HighestAcknowledged >= player.MatchStartSequence)
+                {
+                    player.InMatchSinceMs = now;
+                    if (now - start > JoinSettleMs)
+                        Logger.Info($"Player {player} reached the match {now - start} ms after it started");
+                }
+                else if (now - start >= LoadLimitMs)
+                {
+                    Kick(player, $"still not in the match {now - start} ms after it started");
+                    continue;
+                }
+            }
+            bool inGrace = player.InMatchSinceMs < 0 || now - start < LagKickGraceMs ||
+                           now - player.InMatchSinceMs < JoinSettleMs;
             if (inGrace)
             {
                 player.LagSinceMs = -1;
                 continue;
             }
 
-            var connection = player.ReliableConnection;
             long silence = now - connection.LastReceiveMs;
             long unacked = connection.OldestUnacknowledgedAgeMs;
 
@@ -445,6 +468,8 @@ public sealed class Dedicated
                                     Logger.Info("All players are done loading, the game will start now");
                                     _matchStartedMs = _clock.ElapsedMilliseconds;
                                     foreach (var peer in _players)
+                                        if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
+                                    foreach (var peer in _players)
                                     {
                                         if (peer is null) continue;
                                         peer.ReliableConnection.Send([new ReadinessSubPacket(true)]);
@@ -520,7 +545,9 @@ public sealed class Dedicated
     private void CreatePlayer(uint playerIdentifier, IPEndPoint ipEndPoint, byte slot)
     {
         Logger.Info($"{playerIdentifier},  {ipEndPoint}, {slot}");
-        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock) { Slot = slot };
+        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock) { Slot = slot, JoinedMs = _clock.ElapsedMilliseconds };
+        // One joining a match in progress: its own start is now.
+        if (_matchStartedMs >= 0) newPlayer.MatchStartSequence = newPlayer.ReliableConnection.NextOutgoingSequence;
         _players[slot] = newPlayer;
 
         newPlayer.ReliableConnection.SendSignalPacket(new ConnectionAcceptPacket(playerIdentifier));

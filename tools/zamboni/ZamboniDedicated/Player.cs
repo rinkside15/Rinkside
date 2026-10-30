@@ -39,6 +39,11 @@ public class Player
     public bool DropoutCounted { get; set; }
     public long LongestSilenceMs { get; set; }
     public List<long> DropoutsMs { get; } = new();
+    // The match (Dedicated.CheckLaggingPlayers): the first packet sent to them after it
+    // started, and when their game first acknowledged one (-1: still loading).
+    public uint MatchStartSequence { get; set; }
+    public long InMatchSinceMs { get; set; } = -1;
+    public long JoinedMs { get; init; }
 
     public void EnqueueInput(PlayerInputSubPacket input)
     {
