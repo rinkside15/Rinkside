@@ -129,6 +129,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
+    # Online sync check: only a copy out of step with most players rewinds.
+    target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.

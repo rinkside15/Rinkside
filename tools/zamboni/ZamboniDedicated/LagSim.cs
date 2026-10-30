@@ -4,9 +4,10 @@ using NLog;
 namespace ZamboniDedicated;
 
 // Test-only network trouble for one player, both directions, set with
-// NHL_DEDICATED_LAG="<ip>[:port],<delay ms>,<jitter ms>[,<loss 0..1>[,<start s>[,<length s>]]]".
+// NHL_DEDICATED_LAG="<ip>[:port],<delay ms>,<jitter ms>[,<loss 0..1>[,<start s>[,<length s>[,<every s>]]]]".
 // The trouble starts <start s> after that player's first packet and lasts <length s>
-// (0 = until the end). Unset in production: every call is a no-op.
+// (0 = until the end), and with <every s> comes back every <every s> (a flaky line).
+// Unset in production: every call is a no-op.
 public sealed class LagSim
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -20,10 +21,11 @@ public sealed class LagSim
     private readonly double _loss;
     private readonly double _startS;
     private readonly double _lengthS;
+    private readonly double _everyS;
     private readonly Random _random = new();
     private DateTime _firstSeen = DateTime.MinValue;
 
-    private LagSim(IPAddress ip, int port, int delayMs, int jitterMs, double loss, double startS, double lengthS)
+    private LagSim(IPAddress ip, int port, int delayMs, int jitterMs, double loss, double startS, double lengthS, double everyS)
     {
         _ip = ip;
         _port = port;
@@ -32,6 +34,7 @@ public sealed class LagSim
         _loss = loss;
         _startS = startS;
         _lengthS = lengthS;
+        _everyS = everyS;
     }
 
     private static LagSim? Parse(string? spec)
@@ -45,7 +48,8 @@ public sealed class LagSim
                 int.Parse(parts[1]), int.Parse(parts[2]),
                 parts.Length > 3 ? double.Parse(parts[3], System.Globalization.CultureInfo.InvariantCulture) : 0,
                 parts.Length > 4 ? double.Parse(parts[4], System.Globalization.CultureInfo.InvariantCulture) : 0,
-                parts.Length > 5 ? double.Parse(parts[5], System.Globalization.CultureInfo.InvariantCulture) : 0);
+                parts.Length > 5 ? double.Parse(parts[5], System.Globalization.CultureInfo.InvariantCulture) : 0,
+                parts.Length > 6 ? double.Parse(parts[6], System.Globalization.CultureInfo.InvariantCulture) : 0);
             Logger.Warn($"LAGSIM on: {spec}");
             return sim;
         }
@@ -64,8 +68,10 @@ public sealed class LagSim
         {
             if (_firstSeen == DateTime.MinValue) _firstSeen = now;
         }
-        double t = (now - _firstSeen).TotalSeconds;
-        return t >= _startS && (_lengthS <= 0 || t < _startS + _lengthS);
+        double t = (now - _firstSeen).TotalSeconds - _startS;
+        if (t < 0) return false;
+        if (_everyS > 0) t %= _everyS;
+        return _lengthS <= 0 || t < _lengthS;
     }
 
     private readonly System.Collections.Concurrent.BlockingCollection<(DateTime Due, Action Deliver)> _inQueue = new();

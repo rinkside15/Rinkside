@@ -1,10 +1,19 @@
 # In-game text chat
 
-Players in an online game (lobby through the end of the match) can chat. Enter
-opens a box in the lower-left corner, Enter sends, Esc closes; the game ignores
-the controller while it's open. Lines are see-through and hide themselves 5 s
-after arriving; an empty box closes itself after 8 s. Names use the sender's
-gamertag color.
+Two rooms. **Global** is every signed-in RinkSide player, all the time (menus,
+offline and online matches), through the match server's `/api/chat`. **Game** is
+the players of an online game (lobby through the end of the match).
+
+Enter (in the menus also T) opens a box in the lower-left corner, Enter sends,
+Esc closes; the game ignores the controller while it's open. In an online game
+the box has GAME and GLOBAL tabs: GAME is selected when the session starts, Tab
+or a click switches, and the other tab counts lines that came meanwhile. Lines
+of both rooms pop up see-through (global ones marked GLOBAL in a session) and
+hide themselves 5 s after arriving; an empty box closes itself after 8 s. Names
+use the sender's gamertag color.
+
+F6 or the box's HIDE CHAT button stops the pop-ups (saved as `chat_hidden` in
+`nhl_enhancements.ini`); Enter still opens the box with both rooms.
 
 | Piece | File |
 |---|---|

@@ -33,6 +33,12 @@ public class Player
     public int InputsReceived { get; set; }
     // When this player started lagging (-1: not lagging); Dedicated.CheckLaggingPlayers.
     public long LagSinceMs { get; set; } = -1;
+    // Silences during the match (Dedicated.CheckLaggingPlayers): the current one, and when
+    // the recent dropouts happened.
+    public bool SilenceLogged { get; set; }
+    public bool DropoutCounted { get; set; }
+    public long LongestSilenceMs { get; set; }
+    public List<long> DropoutsMs { get; } = new();
 
     public void EnqueueInput(PlayerInputSubPacket input)
     {

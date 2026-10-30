@@ -56,10 +56,24 @@ public sealed class Dedicated
     // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
     private const int LagRecoveredUnackedMs = 500;
     private const int LagKickSustainMs = 3000;
-    private const int LagKickSilenceMs = 3000;
-    // NHL_DEDICATED_LAGKICK=0 turns it off (tests).
+    // Silent this long = kicked while still gone: a lagger dropped before they come back
+    // never re-simulates, so nobody desyncs (see Dropouts below).
+    private const int LagKickSilenceMs = 750;
+    // Dropouts: even well under a second of silence makes the lagger's game re-simulate the
+    // ticks it missed, and that copy's re-simulation does not always land on the same state
+    // (float differences): every copy then sees a sync-check mismatch and the whole lobby
+    // rewinds, and the game disconnects everyone at the 5th (gNumDesyncsBeforeDisconnect).
+    // Healthy players are never silent 300 ms in a match (production NETSTATS), so a silence
+    // of DropoutMs is a dropout, and the second one within DropoutWindowMs is a kick.
+    private const int HiccupLogMs = 300;
+    private const int DropoutMs = 500;
+    private const int DropoutWindowMs = 90000;
+    private const int DropoutKickCount = 2;
+    // NHL_DEDICATED_LAGKICK=0 turns it off, =vote leaves only the sync vote (tests).
     private static readonly bool LagKickEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") != "0";
+    private static readonly bool OnlySyncVote = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") == "vote";
     private long _matchStartedMs = -1;
+    private readonly SyncVote _syncVote = new();
 
     private int _consecutiveEmptyTicks;
 
@@ -122,12 +136,13 @@ public sealed class Dedicated
         BuildAndSendCombinedInputs();
         KeepaliveConnections();
         CheckLaggingPlayers();
+        CheckSyncVote();
         LogConnectionStats();
     }
 
     private void CheckLaggingPlayers()
     {
-        if (!LagKickEnabled || _matchStartedMs < 0) return;
+        if (!LagKickEnabled || OnlySyncVote || _matchStartedMs < 0) return;
         long now = _clock.ElapsedMilliseconds;
         bool inGrace = now - _matchStartedMs < LagKickGraceMs;
 
@@ -143,6 +158,32 @@ public sealed class Dedicated
             var connection = player.ReliableConnection;
             long silence = now - connection.LastReceiveMs;
             long unacked = connection.OldestUnacknowledgedAgeMs;
+
+            if (silence < HiccupLogMs)
+            {
+                if (player.SilenceLogged)
+                    Logger.Info($"Player {player} is back after {player.LongestSilenceMs} ms of silence");
+                player.SilenceLogged = false;
+                player.DropoutCounted = false;
+                player.LongestSilenceMs = 0;
+            }
+            else
+            {
+                player.LongestSilenceMs = Math.Max(player.LongestSilenceMs, silence);
+                player.SilenceLogged = true;
+                if (silence >= DropoutMs && !player.DropoutCounted)
+                {
+                    player.DropoutCounted = true;
+                    player.DropoutsMs.RemoveAll(t => now - t > DropoutWindowMs);
+                    player.DropoutsMs.Add(now);
+                    Logger.Info($"Player {player} dropped out ({player.DropoutsMs.Count} in {DropoutWindowMs / 1000} s)");
+                    if (player.DropoutsMs.Count >= DropoutKickCount)
+                    {
+                        Kick(player, $"{player.DropoutsMs.Count} dropouts in {DropoutWindowMs / 1000} s (silent {silence} ms)");
+                        continue;
+                    }
+                }
+            }
             bool lagging = unacked >= (player.LagSinceMs >= 0 ? LagRecoveredUnackedMs : LagKickUnackedMs);
             if (!lagging && silence < LagKickSilenceMs)
             {
@@ -158,13 +199,28 @@ public sealed class Dedicated
             }
 
             if (silence >= LagKickSilenceMs || now - player.LagSinceMs >= LagKickSustainMs)
-            {
-                Logger.Warn($"LAGKICK {player}: lagging for {now - player.LagSinceMs} ms (unacked {unacked} ms, silent {silence} ms). " +
-                            "Dropping them so the others play on.");
-                player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
-                RemovePlayer(player);
-            }
+                Kick(player, $"lagging for {now - player.LagSinceMs} ms (unacked {unacked} ms, silent {silence} ms)");
         }
+    }
+
+    // A player whose game fell out of step with everyone else's (SyncVote) is dropped: the
+    // game no longer rewinds the whole lobby for it (src/online/sync_vote.cpp).
+    private void CheckSyncVote()
+    {
+        if (!LagKickEnabled || _matchStartedMs < 0) return;
+        var connected = _players.Where(p => p is not null).Select(p => p!.Slot).ToList();
+        foreach (var (slot, why) in _syncVote.Judge(connected, _clock.ElapsedMilliseconds))
+        {
+            var player = _players.FirstOrDefault(p => p is not null && p.Slot == slot);
+            if (player is not null) Kick(player, why);
+        }
+    }
+
+    private void Kick(Player player, string why)
+    {
+        Logger.Warn($"LAGKICK {player}: {why}. Dropping them so the others play on.");
+        player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+        RemovePlayer(player);
     }
 
     private const int StatsIntervalMs = 5000;
@@ -399,6 +455,11 @@ public sealed class Dedicated
                             break;
                         }
                         case PlayerInputSubPacket playerInput:
+                            // Test rigs: every input (Guaranteed ones end with the sender's
+                            // sync-check record: tag byte, then two 32-bit values).
+                            if (LagSim.Instance is not null)
+                                Logger.Debug($"INPUTDUMP slot {player.Slot} t {_ticksRun} q {player.PendingInputCount} {playerInput.InputKind} {Convert.ToHexString(playerInput.Payload)}");
+                            if (_matchStartedMs >= 0) _syncVote.Add(player.Slot, playerInput, now);
                             player.EnqueueInput(playerInput);
                             break;
                     }
@@ -470,6 +531,7 @@ public sealed class Dedicated
     private void RemovePlayer(Player player)
     {
         byte index = (byte)Array.IndexOf(_players, player);
+        _syncVote.Forget(player.Slot);
         _players[Array.IndexOf(_players, player)] = null;
         BroadcastRosterUpdate();
         if (!_players.Any(p => p is not null))

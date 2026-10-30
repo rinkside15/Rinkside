@@ -3,6 +3,10 @@
 //
 //   NHL_WATCH=<guest hex address>[:<bytes 1|2|4|8>][,<address>...]   (up to 4)
 //
+// An address *<pointer>+<offset> (hex) watches the guest pointer's target plus
+// the offset, armed once the pointer is set and re-armed when it changes (heap
+// objects).
+//
 // Every thread gets the addresses in its debug registers (DR0-DR3, break on
 // write); every write that changes the value is logged with the call chain that
 // made it (host frames, i.e. the sub_XXXXXXXX guest functions, from
@@ -40,7 +44,11 @@ struct Watch {
   uint32_t guest = 0;
   uint8_t* host = nullptr;
   int len = 4;
+  uint32_t pointer = 0;  // *pointer+offset: guest = [pointer] + offset
+  uint32_t offset = 0;
 };
+
+uint8_t* g_guest_base = nullptr;
 
 std::vector<Watch> g_watches;
 std::mutex g_seen_mutex;
@@ -99,7 +107,7 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
   if (!hit) return EXCEPTION_CONTINUE_SEARCH;
   c->Dr6 = 0;
   for (size_t i = 0; i < g_watches.size(); ++i) {
-    if (!(hit & (1ull << i))) continue;
+    if (!(hit & (1ull << i)) || !g_watches[i].host) continue;
     const uint32_t value = LoadBE(g_watches[i].host, g_watches[i].len);
     {
       std::lock_guard lock(g_seen_mutex);
@@ -122,6 +130,7 @@ void Arm(DWORD tid) {
       DWORD64* dr[4] = {&c.Dr0, &c.Dr1, &c.Dr2, &c.Dr3};
       c.Dr7 = 0;
       for (size_t i = 0; i < g_watches.size() && i < 4; ++i) {
+        if (!g_watches[i].host) continue;
         *dr[i] = reinterpret_cast<DWORD64>(g_watches[i].host);
         const DWORD64 len = g_watches[i].len == 1 ? 0 : g_watches[i].len == 2 ? 1 : g_watches[i].len == 8 ? 2 : 3;
         c.Dr7 |= (1ull << (i * 2)) | (1ull << (16 + i * 4)) | (len << (18 + i * 4));  // local, write
@@ -244,18 +253,39 @@ void StartWatch(uint8_t* guest_base) {
     const std::string item = list.substr(at, comma - at);
     at = comma + 1;
     Watch w;
-    w.guest = uint32_t(std::strtoul(item.c_str(), nullptr, 16));
     if (const size_t colon = item.find(':'); colon != std::string::npos) w.len = std::atoi(item.c_str() + colon + 1);
+    if (item[0] == '*') {
+      char* end = nullptr;
+      w.pointer = uint32_t(std::strtoul(item.c_str() + 1, &end, 16));
+      if (end && *end == '+') w.offset = uint32_t(std::strtoul(end + 1, nullptr, 16));
+      if (w.pointer) g_watches.push_back(w);
+      continue;
+    }
+    w.guest = uint32_t(std::strtoul(item.c_str(), nullptr, 16));
     w.host = guest_base + w.guest;
     if (w.guest) g_watches.push_back(w);
   }
   if (g_watches.empty()) return;
+  g_guest_base = guest_base;
   AddVectoredExceptionHandler(1, OnException);
-  for (const auto& w : g_watches) REXLOG_INFO("[watch] watching {:08X} ({} bytes)", w.guest, w.len);
+  for (const auto& w : g_watches)
+    REXLOG_INFO("[watch] watching {:08X} *{:08X}+{:X} ({} bytes)", w.guest, w.pointer, w.offset, w.len);
   std::thread([] {
     std::unordered_set<DWORD> armed;
     const DWORD self = GetCurrentThreadId();
     for (;;) {
+      bool moved = false;
+      for (auto& w : g_watches) {
+        if (!w.pointer) continue;
+        const uint32_t target = LoadBE(g_guest_base + w.pointer, 4);
+        const uint32_t guest = target ? target + w.offset : 0;
+        if (guest == w.guest) continue;
+        w.guest = guest;
+        w.host = guest ? g_guest_base + guest : nullptr;
+        moved = true;
+        REXLOG_INFO("[watch] *{:08X}+{:X} is now {:08X}", w.pointer, w.offset, guest);
+      }
+      if (moved) armed.clear();
       HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
       THREADENTRY32 te{sizeof(te)};
       if (snap != INVALID_HANDLE_VALUE && Thread32First(snap, &te)) {
@@ -266,7 +296,7 @@ void StartWatch(uint8_t* guest_base) {
         } while (Thread32Next(snap, &te));
       }
       if (snap != INVALID_HANDLE_VALUE) CloseHandle(snap);
-      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
   }).detach();
 }
