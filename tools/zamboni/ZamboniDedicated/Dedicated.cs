@@ -42,6 +42,25 @@ public sealed class Dedicated
     private const int SyncIntervalMs = 200;
     private const int StallKickMs = 5000;
 
+    // Lag kick, during the match only: a player whose connection can't keep up is dropped
+    // so the others play on (a lagging player otherwise drags every copy into the game's
+    // desync/resync loop until the whole lobby disconnects). Bad = the oldest packet we
+    // sent them is still unacknowledged after LagKickUnackedMs (their acks ride on their
+    // own packets, so this catches lag both ways). Bad for LagKickSustainMs in a row, or
+    // silent for LagKickSilenceMs = kicked. (Ticks without their input are no measure:
+    // healthy players send few inputs during stoppages.) Measured on the test rig: a
+    // healthy connection stays under 50 ms, 80 ms + jitter with 1% loss about 230 ms.
+    private const int LagKickGraceMs = 10000;
+    private const int LagKickUnackedMs = 1000;
+    // Lagging ends only below this (a connection hovering around LagKickUnackedMs would
+    // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
+    private const int LagRecoveredUnackedMs = 500;
+    private const int LagKickSustainMs = 3000;
+    private const int LagKickSilenceMs = 3000;
+    // NHL_DEDICATED_LAGKICK=0 turns it off (tests).
+    private static readonly bool LagKickEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") != "0";
+    private long _matchStartedMs = -1;
+
     private int _consecutiveEmptyTicks;
 
     public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone)
@@ -102,6 +121,84 @@ public sealed class Dedicated
         ProcessIncomingPackets();
         BuildAndSendCombinedInputs();
         KeepaliveConnections();
+        CheckLaggingPlayers();
+        LogConnectionStats();
+    }
+
+    private void CheckLaggingPlayers()
+    {
+        if (!LagKickEnabled || _matchStartedMs < 0) return;
+        long now = _clock.ElapsedMilliseconds;
+        bool inGrace = now - _matchStartedMs < LagKickGraceMs;
+
+        foreach (var player in _players)
+        {
+            if (player is null) continue;
+            if (inGrace)
+            {
+                player.LagSinceMs = -1;
+                continue;
+            }
+
+            var connection = player.ReliableConnection;
+            long silence = now - connection.LastReceiveMs;
+            long unacked = connection.OldestUnacknowledgedAgeMs;
+            bool lagging = unacked >= (player.LagSinceMs >= 0 ? LagRecoveredUnackedMs : LagKickUnackedMs);
+            if (!lagging && silence < LagKickSilenceMs)
+            {
+                if (player.LagSinceMs >= 0) Logger.Info($"Player {player} recovered after {now - player.LagSinceMs} ms of lag");
+                player.LagSinceMs = -1;
+                continue;
+            }
+
+            if (player.LagSinceMs < 0)
+            {
+                player.LagSinceMs = now;
+                Logger.Info($"Player {player} is lagging: unacked {unacked} ms, silent {silence} ms");
+            }
+
+            if (silence >= LagKickSilenceMs || now - player.LagSinceMs >= LagKickSustainMs)
+            {
+                Logger.Warn($"LAGKICK {player}: lagging for {now - player.LagSinceMs} ms (unacked {unacked} ms, silent {silence} ms). " +
+                            "Dropping them so the others play on.");
+                player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+                RemovePlayer(player);
+            }
+        }
+    }
+
+    private const int StatsIntervalMs = 5000;
+    private const int StatsInfoIntervalMs = 30000;
+    private long _lastStatsMs;
+    private long _lastInfoStatsMs = -StatsInfoIntervalMs;
+
+    // One line per player every few seconds (Debug; every 30 s at Info, which production
+    // logs): what the lag kick looks at, and how much resending each connection needs.
+    private void LogConnectionStats()
+    {
+        long now = _clock.ElapsedMilliseconds;
+        if (now - _lastStatsMs < StatsIntervalMs) return;
+        _lastStatsMs = now;
+        var level = LogLevel.Debug;
+        if (now - _lastInfoStatsMs >= StatsInfoIntervalMs)
+        {
+            _lastInfoStatsMs = now;
+            level = LogLevel.Info;
+        }
+        foreach (var player in _players)
+        {
+            if (player is null) continue;
+            var connection = player.ReliableConnection;
+            Logger.Log(level, $"NETSTATS {player}: queued inputs {player.PendingInputCount}, starved ticks {player.StarvedTicks}, " +
+                              $"unacked {connection.UnacknowledgedCount} (oldest {connection.OldestUnacknowledgedAgeMs} ms), " +
+                              $"silent {now - connection.LastReceiveMs} ms, sent {connection.PacketsSent}, resend requests {connection.ResendRequests}, " +
+                              $"inputs received {player.InputsReceived}, retransmits {connection.Retransmits}, duplicates {connection.Redundant}, " +
+                              $"requests sent {connection.ResendRequestsSent}, " +
+                              $"in ok/old/ahead {connection.IncomingAccepted}/{connection.IncomingOld}/{connection.IncomingAhead}");
+            player.StarvedTicks = 0;
+            player.InputsReceived = 0;
+            connection.ResetStats();
+        }
     }
 
     private void Cleanup()
@@ -140,7 +237,10 @@ public sealed class Dedicated
             try
             {
                 var packet = PacketDecoder.Decode(result.Buffer);
-                _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet));
+                if (LagSim.Instance is { } lagSim)
+                    lagSim.Pass(result.RemoteEndPoint, true, () => _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet)));
+                else
+                    _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet));
                 Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
             }
             catch (Exception ex)
@@ -230,7 +330,7 @@ public sealed class Dedicated
                         {
                             if (player is not null)
                             {
-                                player.ReliableConnection.RetransmitAllUnackedPackets();
+                                player.ReliableConnection.RetransmitFrom(ResendRequest.FromHeader(packet.Header).MissingSequenceNumber);
                             }
 
                             break;
@@ -287,6 +387,7 @@ public sealed class Dedicated
                                 if (nowAllReady)
                                 {
                                     Logger.Info("All players are done loading, the game will start now");
+                                    _matchStartedMs = _clock.ElapsedMilliseconds;
                                     foreach (var peer in _players)
                                     {
                                         if (peer is null) continue;
@@ -305,7 +406,7 @@ public sealed class Dedicated
 
                 if (missingSeq > 0)
                 {
-                    player.ReliableConnection.SendSignalPacket(new ResendRequest(missingSeq));
+                    player.ReliableConnection.RequestResend(missingSeq);
                 }
 
                 if (now - player.ReliableConnection.LastSyncSentMs > SyncIntervalMs)
@@ -338,6 +439,8 @@ public sealed class Dedicated
         {
             if (player is null) continue;
 
+            player.ReliableConnection.RetransmitOverdue();
+
             if (now - player.ReliableConnection.LastAnySendMs > KeepaliveMs)
             {
                 player.ReliableConnection.BuildAndSendSyncPing();
@@ -356,7 +459,7 @@ public sealed class Dedicated
     private void CreatePlayer(uint playerIdentifier, IPEndPoint ipEndPoint, byte slot)
     {
         Logger.Info($"{playerIdentifier},  {ipEndPoint}, {slot}");
-        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock);
+        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock) { Slot = slot };
         _players[slot] = newPlayer;
 
         newPlayer.ReliableConnection.SendSignalPacket(new ConnectionAcceptPacket(playerIdentifier));
