@@ -23,8 +23,19 @@ and keeps itself up to date:
    adds an applications menu entry. (Or unpack `RinkSide-linux.tar.gz` and run
    `./rinkside`.)
 2. In RinkSide: **Install**, pick your `.iso` and an install folder.
-3. **Play**. RinkSide uses the newest Steam Proton it finds, or `wine`;
+3. **Play**. RinkSide uses the newest Proton it finds, or `wine`;
    **Settings > Linux** shows which and lets you pick another.
+
+RinkSide finds Protons in:
+
+- Steam's own folders and every Steam library, including `compatibilitytools.d`
+  (where GE-Proton and CachyOS Proton usually go)
+- the system-wide `/usr/share/steam/compatibilitytools.d` and
+  `/usr/local/share/steam/compatibilitytools.d`, where distribution packages such
+  as Arch's `proton-cachyos` install
+- the folders in `STEAM_EXTRA_COMPAT_TOOLS_PATHS`
+- **Settings > Linux > Proton folder**: one Proton, or a folder of them, anywhere
+  else (`~` works)
 
 The manual flows below still work without the launcher.
 

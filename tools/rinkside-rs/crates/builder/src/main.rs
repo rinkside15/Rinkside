@@ -147,6 +147,7 @@ fn interactive() -> ExitCode {
         payload_dir: default_payload(),
         verify_only: false,
         runner: default_runner(),
+        proton_dir: rinkside_core::config::Config::load().proton_dir,
     };
     println!();
     let code = run(&opts);
@@ -186,6 +187,7 @@ fn main() -> ExitCode {
         payload_dir: args.payload.unwrap_or_else(default_payload),
         verify_only: args.command.as_deref() == Some("verify"),
         runner: args.runner.unwrap_or_else(default_runner),
+        proton_dir: rinkside_core::config::Config::load().proton_dir,
     };
     run(&opts)
 }

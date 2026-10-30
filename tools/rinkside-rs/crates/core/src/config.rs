@@ -34,6 +34,9 @@ pub struct Config {
     /// Linux: how the game starts. "auto", or the path of a Proton `proton`
     /// script or a `wine` program.
     pub runner: String,
+    /// Linux: a folder to look for Protons in besides Steam's: one Proton
+    /// (holds a `proton` script) or a folder of them. "" for none.
+    pub proton_dir: String,
     /// Settings this version doesn't know, written back unchanged.
     extra: Map<String, Value>,
 }
@@ -51,6 +54,7 @@ impl Default for Config {
             classic_rosters: false,
             auto_update: true,
             runner: "auto".into(),
+            proton_dir: String::new(),
             extra: Map::new(),
         }
     }
@@ -85,6 +89,7 @@ impl Config {
         take_str("install_dir", &mut cfg.install_dir);
         take_str("last_iso", &mut cfg.last_iso);
         take_str("runner", &mut cfg.runner);
+        take_str("proton_dir", &mut cfg.proton_dir);
         let has_latest_art = map.contains_key("latest_art");
         let mut take_bool = |key: &str, into: &mut bool| {
             if let Some(Value::Bool(b)) = map.remove(key) {
@@ -124,6 +129,7 @@ impl Config {
             "classic_rosters": self.classic_rosters,
             "auto_update": self.auto_update,
             "runner": self.runner,
+            "proton_dir": self.proton_dir,
         });
         if let Value::Object(f) = fields {
             map.extend(f);
