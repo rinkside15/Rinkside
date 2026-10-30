@@ -598,6 +598,28 @@ class Records:
                 self._db.execute("ALTER TABLE matches ADD COLUMN guest_elo_after REAL")
             if "forfeit_by" not in match_columns:
                 self._db.execute("ALTER TABLE matches ADD COLUMN forfeit_by INTEGER")
+            # Version 1: records (games, W/L/D, goals) count ranked games only. Older
+            # databases also counted casual Versus and Team Play: rebuild them from the
+            # confirmed ranked matches. Ratings were ranked-only already and stay.
+            if self._db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                self._rebuild_records_locked()
+                self._db.execute("PRAGMA user_version = 1")
+
+    def _rebuild_records_locked(self) -> None:
+        marks = ",".join("?" * len(RANKED_MODES))
+        self._db.execute(
+            "UPDATE stats SET games = 0, wins = 0, losses = 0, draws = 0, goals_for = 0, "
+            "goals_against = 0, ranked_games = 0")
+        for side, mine, theirs in (("host_id", "host_score", "guest_score"),
+                                   ("guest_id", "guest_score", "host_score")):
+            self._db.execute(
+                f"UPDATE stats SET games = games + t.n, ranked_games = ranked_games + t.n, "
+                f"wins = wins + t.w, losses = losses + t.l, draws = draws + t.d, "
+                f"goals_for = goals_for + t.gf, goals_against = goals_against + t.ga "
+                f"FROM (SELECT {side} AS uid, COUNT(*) AS n, SUM({mine} > {theirs}) AS w, "
+                f"SUM({mine} < {theirs}) AS l, SUM({mine} = {theirs}) AS d, SUM({mine}) AS gf, "
+                f"SUM({theirs}) AS ga FROM matches WHERE status = 'confirmed' AND mode IN ({marks}) "
+                f"GROUP BY {side}) AS t WHERE stats.user_id = t.uid", RANKED_MODES)
 
     def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
         with self._lock, self._db:
@@ -722,20 +744,23 @@ class Records:
 
     def _apply_locked(self, m) -> None:
         match_id, mode, host_id, guest_id, _, hs, gs = m
-        ranked = mode in RANKED_MODES
+        if mode not in RANKED_MODES:
+            # Casual Versus and Team Play: in the history, not on anyone's record.
+            self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
+                             (time.time(), match_id))
+            return
         rh, rg = self._rating_locked(host_id), self._rating_locked(guest_id)
         score_h = 1.0 if hs > gs else 0.0 if hs < gs else 0.5
         expect_h = 1.0 / (1.0 + 10 ** ((rg - rh) / 400.0))
-        delta = ELO_K * (score_h - expect_h) if ranked else 0.0
+        delta = ELO_K * (score_h - expect_h)
         for uid, mine, theirs, d, outcome in ((host_id, hs, gs, delta, score_h),
                                              (guest_id, gs, hs, -delta, 1.0 - score_h)):
             self._db.execute(
                 "UPDATE stats SET rating = rating + ?, games = games + 1, wins = wins + ?, "
                 "losses = losses + ?, draws = draws + ?, goals_for = goals_for + ?, "
-                "goals_against = goals_against + ?, ranked_games = ranked_games + ? "
+                "goals_against = goals_against + ?, ranked_games = ranked_games + 1 "
                 "WHERE user_id = ?",
-                (d, int(outcome == 1.0), int(outcome == 0.0), int(outcome == 0.5), mine, theirs,
-                 int(ranked), uid))
+                (d, int(outcome == 1.0), int(outcome == 0.0), int(outcome == 0.5), mine, theirs, uid))
         self._db.execute(
             "UPDATE matches SET host_elo_change=?, guest_elo_change=?, host_elo_after=?, "
             "guest_elo_after=? WHERE id=?",
@@ -872,7 +897,7 @@ class Records:
             for r in reversed(rows) if r[2] is not None]}
 
     def head_to_head(self, a: str, b: str) -> dict:
-        """Counted games between two players, from a's side."""
+        """Counted ranked games between two players, from a's side."""
         with self._lock, self._db:
             self._settle_stale_locked()
             ida, name_a = self._user_id_locked(a)
@@ -880,7 +905,8 @@ class Records:
             rows = self._db.execute(
                 "SELECT host_id, host_score, guest_score, created FROM matches WHERE status = "
                 "'confirmed' AND ((host_id = ? AND guest_id = ?) OR (host_id = ? AND guest_id = ?)) "
-                "ORDER BY created", (ida, idb, idb, ida)).fetchall()
+                "AND mode IN (%s) ORDER BY created" % ",".join("?" * len(RANKED_MODES)),
+                (ida, idb, idb, ida, *RANKED_MODES)).fetchall()
         wins = losses = draws = 0
         for host, hs, gs, _ in rows:
             mine, theirs = (hs, gs) if host == ida else (gs, hs)

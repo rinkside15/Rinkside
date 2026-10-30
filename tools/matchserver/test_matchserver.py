@@ -162,13 +162,15 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual([(p["rank"], p["placement"]["played"]) for p in everyone],
                          [("Prospect", 1), ("Unranked", 0), ("Prospect", 1)])
 
-        # Unranked: counts wins/goals but not rating.
+        # Unranked (casual Versus, Team Play): off the record entirely.
         mid2 = self.play_match("versus", ha, gc)
         self.call("POST", f"/api/matches/{mid2}/result", {"host_score": 2, "guest_score": 4}, ha)
-        self.call("POST", f"/api/matches/{mid2}/confirm", {"agree": True}, gc)
+        self.assertEqual(self.call("POST", f"/api/matches/{mid2}/confirm", {"agree": True}, gc)[1]["status"],
+                         "confirmed")
         host = self.call("GET", "/api/players/HostA")[1]
         self.assertEqual((host["rating"], host["games"], host["wins"], host["losses"],
-                          host["goals_for"], host["goals_against"]), (1016, 2, 1, 1, 5, 5))
+                          host["goals_for"], host["goals_against"]), (1016, 1, 1, 0, 3, 1))
+        self.assertEqual(self.call("GET", "/api/players/GuestC")[1]["games"], 0)
         self.assertEqual([m["mode"] for m in host["recent"]], ["ranked_versus"])  # ranked only
 
         # Disputed: counts for nothing.
@@ -273,7 +275,7 @@ class MatchServerTest(unittest.TestCase):
                          self.call("GET", "/api/players/Alpha")[1]["rating"])
         h2h = self.call("GET", "/api/players/alpha/vs/BETA")[1]
         self.assertEqual((h2h["player"], h2h["opponent"], h2h["games"], h2h["wins"], h2h["losses"],
-                          h2h["draws"]), ("Alpha", "Beta", 8, 6, 1, 1))
+                          h2h["draws"]), ("Alpha", "Beta", 7, 6, 1, 0))  # ranked only
         self.assertEqual(self.call("GET", "/api/players/Alpha/vs/Nobody")[0], 404)
         last = self.call("GET", "/api/players/Alpha/last-ranked")[1]
         self.assertLess(last["change"], 0)
@@ -289,6 +291,25 @@ class MatchServerTest(unittest.TestCase):
         gamma = self.call("GET", "/api/players/Gamma/last-ranked")[1]
         self.assertEqual((gamma["rank_before"], gamma["rank"], gamma["promoted"]),
                          ("Unranked", "Prospect", True))
+
+    def test_records_rebuilt_ranked_only(self):
+        # A database from before records were ranked-only: casual games on the record.
+        self.register("Old1")
+        self.register("Old2")
+        self.server_result("r0", "Old1", "Old2", 3, 1)
+        self.server_result("r1", "Old2", "Old1", 2, 2)
+        self.server_result("v0", "Old1", "Old2", 0, 5, mode="versus")
+        db = self.server.accounts._db
+        with db:
+            db.execute("UPDATE stats SET games = games + 1, wins = wins + 1, goals_for = goals_for + 5 "
+                       "WHERE user_id = (SELECT id FROM users WHERE username = 'Old2')")
+            db.execute("PRAGMA user_version = 0")
+        rating = self.call("GET", "/api/players/Old2")[1]["rating"]
+        matchserver.Records(self.server.accounts)
+        old2 = self.call("GET", "/api/players/Old2")[1]
+        self.assertEqual((old2["rating"], old2["games"], old2["wins"], old2["losses"], old2["draws"],
+                          old2["goals_for"], old2["goals_against"]), (rating, 2, 0, 1, 1, 3, 5))
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
 
     def test_forfeits(self):
         self.register("Stayer")
