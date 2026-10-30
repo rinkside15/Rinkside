@@ -163,9 +163,10 @@ $domain {
 		header_regexp User-Agent (?i)linux
 		not header_regexp User-Agent (?i)android
 	}
-	route /download {
+	# handle (not route): handle blocks are tried before the match server's catch-all.
+	handle /download {
 		redir @linux /updates/download/rinkside-setup-linux 302
-		redir /updates/download/RinkSide-Setup.exe 302
+		redir * /updates/download/RinkSide-Setup.exe 302
 	}
 	redir /download/windows /updates/download/RinkSide-Setup.exe 302
 	redir /download/linux /updates/download/rinkside-setup-linux 302
@@ -177,6 +178,10 @@ $domain {
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 	handle /updates/* {
+		# The downloads are saved, not shown: the Linux setup has no extension, so no
+		# type, and with nosniff a browser would show it as text.
+		header /updates/download/* Content-Disposition attachment
+		header /updates/download/rinkside-setup-linux Content-Type application/octet-stream
 		root * /opt/nhl
 		file_server {
 			precompressed gzip
