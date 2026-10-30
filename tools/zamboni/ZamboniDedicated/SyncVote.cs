@@ -6,10 +6,13 @@ namespace ZamboniDedicated;
 // Who is out of step. Every copy of the game sends sync records in its inputs (an input that
 // carries them has bit 0x80 in its third byte and ends with the newest: a tag byte, three
 // more, then two big-endian 32-bit values of the game state, the second the game time). The
-// game compares the tag byte and the two values (sub_8320E8C0), and so does this: of the three
-// bytes after the tag, the first is a flag and the other two are never written (stack left
-// over from whatever ran before on that copy, sub_83210970), so two copies in step could
-// differ there and the player was dropped for nothing. The
+// vote goes by the game state alone. The tag byte is a frame count of that copy's own
+// (sub_83210970 counts the frames it ran in play and records every 10th), not game state: a
+// copy that ran one frame more or less (a hitch it caught up from) keeps different tags with
+// the same state, and players were dropped with clean connections (live, 2026-10-30: the same
+// player three times, 15-40 s in). Of the three bytes after it, the first is a flag and the
+// other two are never written (stack left over on that copy). The state is a sum of every
+// player's and the puck's position (sub_835443F8): copies that differ there have drifted. The
 // game's own check (only on the host copy) rewinds the whole lobby when any copy differs; the
 // game (src/online/sync_vote.cpp) leaves that to this vote with three players or more: the
 // player whose records disagree with everyone else's is the one to drop.
@@ -52,7 +55,7 @@ public sealed class SyncVote
             _byTime.Remove(time);
             if (players.Count < 3 || records.Count < 3) continue;
 
-            var groups = records.Where(r => players.Contains(r.Key)).GroupBy(r => r.Value).OrderByDescending(g => g.Count()).ToList();
+            var groups = records.Where(r => players.Contains(r.Key)).GroupBy(r => r.Value.State).OrderByDescending(g => g.Count()).ToList();
             int voters = groups.Sum(g => g.Count());
             if (groups.Count == 1 || groups[0].Count() * 2 <= voters)
             {
@@ -66,7 +69,8 @@ public sealed class SyncVote
                 int strikes = _strikes[slot] = _strikes.GetValueOrDefault(slot) + 1;
                 if (strikes == StrikesToKick)
                     drop.Add((slot, $"its game is out of step with the other {groups[0].Count()} of {voters} " +
-                                    $"(sync record at game time {time}, {strikes} in a row)"));
+                                    $"(sync record at game time {time}, {strikes} in a row; slot tag/state: " +
+                                    string.Join(" ", records.OrderBy(r => r.Key).Select(r => $"{r.Key}:{r.Value.Tag}/{r.Value.State:X8}")) + ")"));
             }
         }
 
