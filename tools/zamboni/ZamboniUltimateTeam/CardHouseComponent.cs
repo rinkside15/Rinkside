@@ -917,16 +917,27 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
 
-        var cardList = await HutManager.GetCardList(userId, DeckType.CARDHOUSE_DECK_STICKERBOOK, request.mActiveState);
+        var target = await HutManager.GetCard(request.mCardId, userId);
+        // A jersey card's state is the client's guess (60 for every kit): a kit is the club's
+        // home or away jersey as the card is (its formation byte: 1 away), a logo its logo.
+        var state = target.Card.mCardSubTypeId switch
+        {
+            CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT => target.Card.mFormationId == 1
+                ? CardState.CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT
+                : CardState.CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT,
+            CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE => CardState.CARDHOUSE_CARDSTATE_ACTIVE_BADGE,
+            _ => request.mActiveState,
+        };
+
+        var cardList = await HutManager.GetCardList(userId, DeckType.CARDHOUSE_DECK_STICKERBOOK, state);
         var previousActive = cardList.FirstOrDefault();
-        if (previousActive.mCardId != 0)
+        if (previousActive.mCardId != 0 && previousActive.mCardId != target.Card.mCardId)
         {
             previousActive.mCardStateId = CardState.CARDHOUSE_CARDSTATE_FREE;
             await HutCardFactory.CreateOrUpdateCard(previousActive, userId);
         }
 
-        var target = await HutManager.GetCard(request.mCardId, userId);
-        target.Card.mCardStateId = request.mActiveState;
+        target.Card.mCardStateId = state;
         await HutCardFactory.CreateOrUpdateCard(target.Card, userId);
 
         return new ActivateCardResponse
@@ -1235,6 +1246,9 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         var squadPromise = await HutManager.GetSquad(userId, request.mSquadId, makeActive);
         if (squadPromise == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+        // The game shows this as the club's name (single player's opponent, the online lobby):
+        // the club's own name, not its squad's ("Squad 1").
+        var gamerInfo = await HutManager.GetGamerInfo(userId);
 
         return new SquadLoadResponse
         {
@@ -1243,10 +1257,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             mFormation = (int)squadPromise.Value.mFormationId,
             mJerseyAwayDbId = squadPromise.Value.mJerseyAwayDbId,
             mJerseyHomeDbId = squadPromise.Value.mJerseyHomeDbId,
+            mJerseyAwayAsset = squadPromise.Value.mJerseyAwayAsset,
+            mJerseyHomeAsset = squadPromise.Value.mJerseyHomeAsset,
             mLines = squadPromise.Value.mLines,
-            mLogoCardDbId = squadPromise.Value.mLogoCardDbId,
+            mLogoCardDbId = UltimateTeam.LogoOf(squadPromise.Value.mLogoCardDbId),
             mManager = squadPromise.Value.mManager,
-            mTeamName = squadPromise.Value.mSquadName,
+            mTeamName = gamerInfo?.mTeamName ?? squadPromise.Value.mSquadName,
             mPlayers = squadPromise.Value.mPlayers,
             mStarRating = (int)squadPromise.Value.mStarRating,
             mSquadId = squadPromise.Value.mSquadId,

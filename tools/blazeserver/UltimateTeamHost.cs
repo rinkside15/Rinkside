@@ -89,7 +89,7 @@ public class UltimateTeamHost : IServerProvider
         return numbers;
     }
 
-    // Each NHL team's home and away uniform ids (fcc_kituniforms, tools/hut_cards.py).
+    // Each NHL team's home and away jersey numbers (fcc_kituniforms, tools/hut_cards.py).
     private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
     {
         var uniforms = new Dictionary<uint, (uint, uint)>();

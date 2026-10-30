@@ -1028,7 +1028,8 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                     .map(|f| {
                         let name = f.get("username").and_then(Value::as_str).unwrap_or("");
                         Friend { name: name.into(), initial: initial(name).into(),
-                        online: f.get("online").and_then(Value::as_bool).unwrap_or(false) }
+                        online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
+                        status: f.get("status").and_then(Value::as_str).unwrap_or("").into() }
                     })
                     .collect()
             })
@@ -1074,6 +1075,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                             name: name.into(),
                             initial: initial(name).into(),
                             in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
+                            status: p.get("status").and_then(Value::as_str).unwrap_or("").into(),
                             relation: relation.into(),
                         })
                     })
@@ -1204,16 +1206,21 @@ fn demo(s: &LauncherState) {
         game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
     ]));
     s.set_friends(model(vec![
-        Friend { name: "bigbadbruins".into(), initial: "B".into(), online: true },
-        Friend { name: "habs4life".into(), initial: "H".into(), online: false },
-        Friend { name: "oilerz".into(), initial: "O".into(), online: true },
+        Friend { name: "bigbadbruins".into(), initial: "B".into(), online: true,
+                 status: "Queue: Ranked".into() },
+        Friend { name: "habs4life".into(), initial: "H".into(), online: false, status: "".into() },
+        Friend { name: "oilerz".into(), initial: "O".into(), online: true, status: "Playing Versus".into() },
     ]));
     s.set_friends_online(2);
     s.set_online_players(model(vec![
-        OnlinePlayer { name: "bigbadbruins".into(), initial: "B".into(), in_game: true, relation: "Friend".into() },
-        OnlinePlayer { name: "RinkRat".into(), initial: "R".into(), in_game: false, relation: "You".into() },
-        OnlinePlayer { name: "sniper99".into(), initial: "S".into(), in_game: true, relation: "".into() },
-        OnlinePlayer { name: "twigs".into(), initial: "T".into(), in_game: false, relation: "".into() },
+        OnlinePlayer { name: "bigbadbruins".into(), initial: "B".into(), in_game: true,
+                       status: "Queue: Ranked".into(), relation: "Friend".into() },
+        OnlinePlayer { name: "RinkRat".into(), initial: "R".into(), in_game: false,
+                       status: "In launcher".into(), relation: "You".into() },
+        OnlinePlayer { name: "sniper99".into(), initial: "S".into(), in_game: true,
+                       status: "Playing Team Play".into(), relation: "".into() },
+        OnlinePlayer { name: "twigs".into(), initial: "T".into(), in_game: false,
+                       status: "In launcher".into(), relation: "".into() },
     ]));
     s.set_friends_loaded(true);
     s.set_incoming(strings(vec!["sens_army".into()]));

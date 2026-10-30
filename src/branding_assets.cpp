@@ -1760,10 +1760,10 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
 // Community > Leaderboards: the player card left of the board shows the row the
 // cursor is on. The screen's PlayerSummaryDataWrapper hands the card the row's
 // cells in column order ({property, value} per column, the Blaze server's
-// StatsComponent: # Player Rank Elo W L D GP); the card's own lookup by
+// StatsComponent: # Player Status Rank Elo W L GP); the card's own lookup by
 // property (EA's stat ids) finds none of ours. _loadUserAttributes is
 // rewritten in its own body to read the cells by position: gamertag, record
-// W-L-D, rank "All-Star (#2)", Elo, games played (in the skill row), no DNF
+// W-L, rank "All-Star (#2)", Elo, games played (in the skill row), no DNF
 // row or versus level, and the rank badge (artAssets/ranks/<rank>.swf, see
 // WriteRankIcons) loaded into a clip in the empty bottom right of the card
 // (card coordinates: centred, 302 x 380). Its new strings take
@@ -1826,11 +1826,10 @@ Bytes WithRankCard(const Bytes &original) {
   a({0xB9, 0x01, 0xAF, 0x23});
   a.Store(2);
   text(0x2F), cell(1), a({0x4F});
-  text(0x30), cell(4), a({0xA2, 0x32, 0x47}), cell(5), a({0x47, 0xA2, 0x32, 0x47}), cell(6),
-      a({0x47, 0x4F});
-  text(0x36), cell(2), a({0xA2, 0x10, 0x47}), cell(0), a({0x47, 0xA2, 0x41, 0x47, 0x4F});
+  text(0x30), cell(5), a({0xA2, 0x32, 0x47}), cell(6), a({0x47, 0x4F});
+  text(0x36), cell(3), a({0xA2, 0x10, 0x47}), cell(0), a({0x47, 0xA2, 0x41, 0x47, 0x4F});
   text(0x1A), a({0xA2, 0x34, 0x4F});
-  text(0x38), cell(3), a({0x4F});
+  text(0x38), cell(4), a({0x4F});
   text(0x1C), a({0xA2, 0x42, 0x4F});
   text(0x3A), cell(7), a({0x4F});
   for (const uint8_t hidden : {uint8_t(0x1E), uint8_t(0x3B)})
@@ -1845,7 +1844,7 @@ Bytes WithRankCard(const Bytes &original) {
      0xB9, 0x03, 0xA2, 0x2D, 0xB5, kBadgeY, 0x4F,
      0xB9, 0x03, 0xA2, 0x31, 0xB5, kBadgeScale, 0x4F,
      0xB9, 0x03, 0xA2, 0x33, 0xB5, kBadgeScale, 0x4F, 0xA2, 0x28});
-  cell(2);
+  cell(3);
   a({0x47, 0xA2, 0x06, 0x47, 0x5A, 0xB9, 0x03, 0xB2, 0x2B, 0x76, 0x3E});
   const Bytes code = a.Finish(kSize);
   std::copy(code.begin(), code.end(), actions.begin() + body);

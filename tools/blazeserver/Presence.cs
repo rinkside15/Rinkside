@@ -1,0 +1,103 @@
+using System.Timers;
+using Blaze3SDK.Blaze.GameManager;
+using NLog;
+using Timer = System.Timers.Timer;
+
+namespace Zamboni3;
+
+// What each signed-in player is doing ("In menus", "Queue: Ranked", "Playing Team Play"),
+// for the in-game leaderboard's Status column (StatsComponent) and, sent to the match
+// server every few seconds, for the F1 menu, RinkSide and the website (/api/online).
+public static class Presence
+{
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly Timer Timer;
+    private static string _lastSent = "";
+    private static DateTime _lastSentAt = DateTime.MinValue;
+
+    // The match server drops statuses it hasn't heard again for a while (PRESENCE_TTL there).
+    private static readonly TimeSpan Resend = TimeSpan.FromSeconds(20);
+
+    static Presence()
+    {
+        Timer = new Timer(5000);
+        Timer.Elapsed += (_, _) => _ = Push();
+        Timer.AutoReset = true;
+    }
+
+    public static void Start() => Timer.Enabled = true;
+
+    // A search's or a game's mode, from its OSDK_gameMode (and ClubRules, which EASHL's
+    // searches set and Online Team Play leaves "abstain"; both are mode 3).
+    private static string ModeName(string mode, string clubRules, bool ranked) => mode switch
+    {
+        "1" => ranked ? "Ranked" : "Versus",
+        "3" => clubRules is "" or "abstain" ? "Team Play" : "EASHL Drop-In",
+        "5" => "EASHL Club",
+        "6" => "HUT",
+        _ => "Online"
+    };
+
+    private static string Rule(StartMatchmakingRequest request, string name)
+    {
+        var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
+        return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
+    }
+
+    // A signed-in player's status.
+    public static string StatusOf(ServerPlayer player)
+    {
+        if (ServerManager.GetQueuedPlayer(player) is { } queued)
+        {
+            var search = queued.StartMatchmakingRequest;
+            return "Queue: " + ModeName(Rule(search, "OSDK_gameMode"), Rule(search, "ClubRules"),
+                                         search.mGameSettings.HasFlag(GameSettings.Ranked));
+        }
+        if (ServerManager.GetServerGame(player) is { } game)
+        {
+            var attribs = game.ReplicatedGameData.mGameAttribs;
+            var mode = ModeName(attribs?.GetValueOrDefault("OSDK_gameMode") ?? "",
+                                attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game));
+            return game.ReplicatedGameData.mGameState == GameState.IN_GAME ? "Playing " + mode : "Lobby: " + mode;
+        }
+        return "In menus";
+    }
+
+    // The status of the signed-in player with this name, else null.
+    public static string? StatusOf(string name) =>
+        ServerManager.GetServerPlayerByName(name) is { } player ? StatusOf(player) : null;
+
+    private static async Task Push()
+    {
+        var config = Program.ZamboniConfig;
+        if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
+        try
+        {
+            var players = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var player in ServerManager.GetServerPlayers().Values)
+                if (!string.IsNullOrEmpty(player.UserIdentification.mName))
+                    players[player.UserIdentification.mName] = StatusOf(player);
+            var body = System.Text.Json.JsonSerializer.Serialize(new { players });
+            if (body == _lastSent && DateTime.UtcNow - _lastSentAt < Resend) return;
+            using var message = new HttpRequestMessage(HttpMethod.Post,
+                config.MatchServerUrl.TrimEnd('/') + "/api/server/presence")
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            };
+            message.Headers.Add("X-Server-Key", config.MatchServerKey);
+            var response = await Http.SendAsync(message);
+            if (!response.IsSuccessStatusCode)
+            {
+                Logger.Warn($"presence: match server answered {(int)response.StatusCode}");
+                return;
+            }
+            _lastSent = body;
+            _lastSentAt = DateTime.UtcNow;
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"presence not sent: {e.Message}");
+        }
+    }
+}

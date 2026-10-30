@@ -640,8 +640,8 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
       ImGui::SameLine();
       ImGui::TextUnformatted(fr.username.c_str());
       ImGui::SameLine(U(260));
-      ImGui::TextDisabled(fr.online ? "In game" : "Offline");
-      ImGui::SameLine(U(400));
+      ImGui::TextDisabled("%s", !fr.status.empty() ? fr.status.c_str() : fr.online ? "In game" : "Offline");
+      ImGui::SameLine(U(460));
       if (ImGui::SmallButton("Remove")) nhl::account::RemoveFriend(fr.username);
       ImGui::PopID();
     }
@@ -652,6 +652,42 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
     for (const std::string& name : f.outgoing) {
       ImGui::SameLine();
       ImGui::TextDisabled("%s", name.c_str());
+    }
+  }
+
+  // Everyone active on RinkSide and what they're doing (queueing for which mode, playing,
+  // in the menus or only the launcher open); Add sends a friend request.
+  rinkside::Section("PLAYERS ONLINE", g_menu_semibold);
+  if (!f.loaded) {
+    ImGui::TextDisabled("Loading...");
+  } else if (f.online.empty()) {
+    ImGui::TextDisabled("Nobody else is online right now.");
+  } else {
+    ImGui::TextDisabled("%d online", static_cast<int>(f.online.size()));
+    const std::string me = nhl::account::Username();
+    const auto same = [](const std::string& a, const std::string& b) {
+      return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+             });
+    };
+    for (const auto& p : f.online) {
+      ImGui::PushID(("online:" + p.username).c_str());
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.55f, 1), "\xE2\x97\x8F");
+      ImGui::SameLine();
+      ImGui::TextUnformatted(p.username.c_str());
+      ImGui::SameLine(U(260));
+      ImGui::TextDisabled("%s", p.status.c_str());
+      const bool known = same(p.username, me) ||
+                         std::any_of(f.friends.begin(), f.friends.end(),
+                                     [&](const auto& fr) { return same(fr.username, p.username); }) ||
+                         std::any_of(f.outgoing.begin(), f.outgoing.end(),
+                                     [&](const auto& n) { return same(n, p.username); });
+      if (!known) {
+        ImGui::SameLine(U(460));
+        if (ImGui::SmallButton("Add")) nhl::account::AddFriend(p.username);
+      }
+      ImGui::PopID();
     }
   }
 

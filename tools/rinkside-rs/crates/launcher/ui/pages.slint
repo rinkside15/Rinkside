@@ -805,8 +805,8 @@ export component FriendsPage inherits Page {
                     name: f.name;
                     initial: f.initial;
                     online: f.online;
-                    status: f.online ? "In the game" : "Offline";
-                    status-color: f.online ? Theme.good : Theme.text-3;
+                    status: f.status != "" ? f.status : f.online ? "In the game" : "Offline";
+                    status-color: f.status != "" || f.online ? Theme.good : Theme.text-3;
                     second-action: "Remove";
                     enabled: !LauncherState.friend-action-busy;
                     second-act => { LauncherState.remove-friend(f.name); }
@@ -884,7 +884,9 @@ export component FriendsPage inherits Page {
                         name: p.name;
                         initial: p.initial;
                         online: true;
-                        status: p.relation != "" ? (p.in-game ? p.relation + " - in a game" : p.relation)
+                        // The server's status when it sends one (older servers don't).
+                        status: p.status != "" ? (p.relation != "" ? p.relation + " - " + p.status : p.status)
+                              : p.relation != "" ? (p.in-game ? p.relation + " - in a game" : p.relation)
                                                  : (p.in-game ? "In a game" : "In RinkSide");
                         status-color: p.in-game ? Theme.good : Theme.text-3;
                         action: p.relation == "" ? "Add" : "";

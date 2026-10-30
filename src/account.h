@@ -16,12 +16,19 @@ namespace nhl::account {
 struct Friend {
   std::string username;
   bool online = false;
+  std::string status;  // "In menus", "Queue: Ranked", "Playing Versus", "In launcher"; "" offline
+};
+
+// Someone active on RinkSide (/api/online): the launcher or the game open.
+struct OnlinePlayer {
+  std::string username, status;
 };
 
 struct Friends {
   bool loaded = false;
   std::vector<Friend> friends;
   std::vector<std::string> incoming, outgoing;  // pending requests
+  std::vector<OnlinePlayer> online;             // every active player, with what they're doing
 };
 
 struct RecentGame {

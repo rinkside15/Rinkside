@@ -91,22 +91,58 @@ public static class ResultForwarder
         _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/club-game");
     }
 
-    // A player left (or dropped from) a game in progress. The match server voids it
-    // within its early-disconnect grace period, otherwise the quitter loses; a result
-    // the games already reported for this match stands.
-    public static void Forfeit(ServerGame game, string quitter, string opponent, double elapsedSeconds)
+    // How long a forfeit waits before it is decided: a crash or a network outage often
+    // takes both players' games down within a second or two, and a player leaving right
+    // after the final horn is still followed by the other game's end-of-match report.
+    private static readonly TimeSpan ForfeitWait = TimeSpan.FromSeconds(30);
+
+    // A player left (or dropped from) a game in progress. Decided after ForfeitWait: when
+    // a report shows the game was finished, or the opponent's session ended too (both
+    // games crashed or lost the server), nobody forfeits and the match is voided unless
+    // the reports name its score. Otherwise the match server voids it within its
+    // early-disconnect grace period, else the quitter loses; a result the games already
+    // reported for this match stands.
+    public static void Forfeit(ServerGame game, string quitter, ServerPlayer opponent, double elapsedSeconds)
     {
         var config = Program.ZamboniConfig;
         if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
-        if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponent)) return;
+        var opponentName = opponent.UserIdentification.mName;
+        if (string.IsNullOrEmpty(quitter) || string.IsNullOrEmpty(opponentName)) return;
         if (IsUltimateTeam(game) || IsEashl(game)) return;
+        var gameId = game.ReplicatedGameData.mGameId;
+        var matchId = game.ReplicatedGameData.mUUID;
         var ranked = IsRanked(game);
+        _ = DecideForfeit(config.MatchServerUrl, config.MatchServerKey, gameId, matchId, ranked, quitter,
+                          opponent, Math.Max(0, Math.Round(elapsedSeconds, 1)));
+    }
+
+    private static async Task DecideForfeit(string url, string key, ulong gameId, string matchId, bool ranked,
+                                            string quitter, ServerPlayer opponent, double elapsed)
+    {
+        await Task.Delay(ForfeitWait);
+        var opponentName = opponent.UserIdentification.mName;
+        string? noForfeit = null;
+        if (Games.TryGetValue(gameId, out var pending))
+        {
+            lock (pending)
+            {
+                if (pending.Sent) return;  // both reports came in: that result counts
+                pending.Sent = true;       // a late second report must not count it again
+            }
+            noForfeit = "the game had finished";
+        }
+        else if (!ReferenceEquals(ServerManager.GetServerPlayerByUserId(opponent.UserIdentification.mAccountId), opponent) ||
+                 !ServerManager.IsConnected(opponent))
+        {
+            noForfeit = "both players dropped";
+        }
+        if (noForfeit != null) Logger.Info($"{quitter} left {opponentName}'s game {gameId}: no forfeit, {noForfeit}");
         var payload = new
         {
-            match_id = game.ReplicatedGameData.mUUID, mode = ranked ? "ranked_versus" : "versus",
-            quitter, opponent, elapsed = Math.Max(0, Math.Round(elapsedSeconds, 1))
+            match_id = matchId, mode = ranked ? "ranked_versus" : "versus",
+            quitter, opponent = opponentName, elapsed, no_forfeit = noForfeit != null
         };
-        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/forfeit");
+        await Send(url, key, payload, "/api/server/forfeit");
     }
 
     // An EA SPORTS Hockey League game (a Drop-In or a club game): its matchmaking sets

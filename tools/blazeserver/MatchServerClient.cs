@@ -15,7 +15,9 @@ public static class MatchServerClient
     private static readonly object Lock = new();
     private static (DateTime At, List<PlayerRecord> Players)? _players;
 
-    public record PlayerRecord(string Name, int Rating, int Games, int Wins, int Losses, int Draws, string Rank);
+    // Status: what the match server knows the player is doing (RinkSide open), null when offline.
+    public record PlayerRecord(string Name, int Rating, int Games, int Wins, int Losses, int Draws, string Rank,
+                               string? Status);
 
     // Every account, best rating first (accounts without games at the starting rating).
     public static async Task<List<PlayerRecord>> Players()
@@ -34,7 +36,9 @@ public static class MatchServerClient
                         p.GetProperty("rating").GetInt32(), p.GetProperty("games").GetInt32(),
                         p.GetProperty("wins").GetInt32(), p.GetProperty("losses").GetInt32(),
                         p.GetProperty("draws").GetInt32(),
-                        p.TryGetProperty("rank", out var rank) ? rank.GetString() ?? "Unranked" : "Unranked"));
+                        p.TryGetProperty("rank", out var rank) ? rank.GetString() ?? "Unranked" : "Unranked",
+                        p.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
+                            ? status.GetString() : null));
             }
             catch (Exception e)
             {
