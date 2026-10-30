@@ -242,7 +242,7 @@
       <a href="#leaderboard">Leaderboard</a>
       <a href="#eashl">EASHL</a>
       <a class="hide-sm" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a>
-      <a class="btn btn-play btn-small" href="/download"><span class="tri" style="border-left-width:10px;border-top-width:7px;border-bottom-width:7px"></span>Play</a>
+      <a class="btn btn-play btn-small dl" href="/download"><span class="tri" style="border-left-width:10px;border-top-width:7px;border-bottom-width:7px"></span>Play</a>
     </div>
   </div>
 </nav>
@@ -254,12 +254,13 @@
     <p class="lead">Play NHL Legacy on your PC with this season's rosters, every team's current logo and
       online games against your friends. Free.</p>
     <div class="cta">
-      <a class="btn btn-play" href="/download"><span class="tri"></span>Play now &mdash; download</a>
+      <a class="btn btn-play dl" href="/download"><span class="tri"></span><span id="dl-label">Play now &mdash; download</span></a>
       <a class="btn btn-ghost" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">
         <svg class="discord-icon" viewBox="0 0 24 24"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.8zM8 15.4c-1.2 0-2.1-1.1-2.1-2.4S6.8 10.6 8 10.6s2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4z"/></svg>
         Join the Discord</a>
     </div>
-    <div class="fineprint" id="version">Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image</div>
+    <div class="fineprint"><span id="version">Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image</span>
+      &middot; <a id="other-os" href="/download/linux">Linux version</a></div>
     <div class="stats-row">
       <div class="stat"><b id="s-here">&ndash;</b><span><i class="live"></i>Online</span></div>
       <div class="stat"><b id="s-online">&ndash;</b><span>In a game</span></div>
@@ -291,7 +292,7 @@
     <div class="eyebrow">Getting started</div>
     <h2>On the ice in three steps</h2>
     <div class="grid steps">
-      <div class="card step"><h3>Download</h3><p>Get RinkSide with the Play button, unzip it anywhere and run <b>RinkSide.exe</b>.</p></div>
+      <div class="card step"><h3>Download</h3><p id="step-download">Get RinkSide with the Play button and run <b>RinkSide-Setup.exe</b>: it installs RinkSide and opens it.</p></div>
       <div class="card step"><h3>Create your account</h3><p>Pick a username: it's your name in the game and on the leaderboard.</p></div>
       <div class="card step"><h3>Install and play</h3><p>Point it at your own NHL Legacy disc image, install, and hit <b>Play online</b>.</p></div>
     </div>
@@ -364,7 +365,7 @@
   <div class="wrap">
     <p>RinkSide is a fan project. It ships no game files: you need your own copy of NHL Legacy (Xbox 360).<br>
       Not affiliated with or endorsed by EA, the NHL or Microsoft. Team names and logos belong to their owners.</p>
-    <p><a href="/download">Download</a> &middot; <a href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a></p>
+    <p><a class="dl" href="/download">Download</a> &middot; <a href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a></p>
     <p><a href="https://slint.dev" target="_blank" rel="noopener"><img src="/madewithslint.svg" alt="Made with Slint" width="106" height="48"></a></p>
   </div>
 </footer>
@@ -415,8 +416,24 @@ function loadOnline() {
 }
 loadOnline();
 setInterval(loadOnline, 30000);
-api("/updates/manifest.json").then((m) => {
-  $("#version").innerHTML = `Version ${esc(m.version)} &middot; Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
+// The download for the visitor's system: Linux browsers (not Android) get the Linux
+// setup, everyone else the Windows one; the other is a link away.
+const LINUX = /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
+const OS = LINUX
+  ? {dl: "/download/linux", name: "Linux", other: "/download/windows", otherName: "Windows version",
+     needs: "Linux with Steam and Proton", manifest: "/updates/linux/manifest.json",
+     step: "Get RinkSide with the Play button, make <b>rinkside-setup-linux</b> executable " +
+           "(<code>chmod +x rinkside-setup-linux</code>) and run it: it installs RinkSide and adds it to your menu."}
+  : {dl: "/download/windows", name: "Windows", other: "/download/linux", otherName: "Linux version",
+     needs: "Windows 10/11", manifest: "/updates/manifest.json", step: null};
+document.querySelectorAll("a.dl").forEach((a) => { a.href = OS.dl; });
+$("#dl-label").innerHTML = `Play now &mdash; download for ${OS.name}`;
+$("#other-os").href = OS.other;
+$("#other-os").textContent = OS.otherName;
+if (OS.step) $("#step-download").innerHTML = OS.step;
+$("#version").innerHTML = `${OS.needs} &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
+api(OS.manifest).then((m) => {
+  $("#version").innerHTML = `Version ${esc(m.version)} &middot; ${OS.needs} &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
 }).catch(() => {});
 
 // --- EASHL: club standings and recent club games ---------------------------------------
