@@ -1974,6 +1974,22 @@ extern "C" REX_FUNC(sub_82F999D0) {
   else if (dbid >= 6300000 && dbid < 6500000) ctx.r3.u64 = REX_LOAD_U8(card + 88);
 }
 
+// sub_82FE5670(club, card id, DBID, kind, &info) describes a card for My Collection; its
+// picture is info's ASSET_ID (+80, a string), which the game leaves "0" for a custom card,
+// so every logo card showed the Ducks' logo (asset 0). A logo card's (6000000 + team) is its
+// team's.
+REX_EXTERN(__imp__sub_82FE5670);
+extern "C" REX_FUNC(sub_82FE5670) {
+  const uint32_t info = ctx.r7.u32, dbid = ctx.r5.u32 & 0xFFFFFF;
+  __imp__sub_82FE5670(ctx, base);
+  if (dbid < 6000000 || dbid >= 6100000) return;
+  PPCContext c = ctx;
+  c.r3.u64 = info + 80;
+  c.r4.u64 = 0x8232DE14;  // "%d"
+  c.r5.u64 = dbid - 6000000;
+  sub_826EF3E0(c, base);
+}
+
 // --- HUT: a club's jerseys --------------------------------------------------------------
 // A HUT club (a custom team: 130000 is the local user's club in every HUT game, 140000 single
 // player's opponent, 130001 the online one) wears its active home and away jersey cards,
