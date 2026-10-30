@@ -19,14 +19,19 @@ references the provider project):
   unacknowledged over 1 s for 3 s in a row, who is silent 750 ms (kicked before
   they come back), or who drops out (silent 500 ms) twice within 90 s is dropped
   (LAGKICK in the log) so the others play on instead of everyone falling into the
-  game's resync loop. Why short dropouts matter: the lagger's game re-simulates
-  the ticks it missed and that copy does not always land on the same state (float differences); the sync check
-  (Guaranteed inputs carry each sender's record) then fails on every copy, all of
-  them rewind together, and the 5th one (gNumDesyncsBeforeDisconnect) disconnects
-  everyone. NETSTATS lines (Info every 30 s) show each connection; silences of
-  300 ms+ in a match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs, which can
-  repeat the trouble every N s; never set in production; it also logs every input as
-  INPUTDUMP) and NHL_DEDICATED_LAGKICK=0 (kick off).
+  game's resync loop. Why: the game's sync check (only on the host copy) compares
+  every player's sync records and on any difference rewinds the whole lobby; the
+  5th (gNumDesyncsBeforeDisconnect) disconnects everyone. A lagger's game
+  re-simulates the ticks it missed and does not always land on the same state.
+- Sync vote (SyncVote.cs): with 3+ players the game (src/online/sync_vote.cpp) no
+  longer rewinds the lobby and the host sends its records too; the relay compares
+  every player's records (the last 12 bytes of an input with bit 0x80 in its third
+  byte, keyed by the game time in the last 4) and drops a player out of step with
+  the majority twice in a row. Needs that game build: an older host still rewinds.
+  NETSTATS lines (Info every 30 s) show each connection; silences of 300 ms+ in a
+  match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs, which can repeat the
+  trouble every N s; never set in production; it also logs every input as
+  INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync vote).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits
   (the server's HutMinimumCredits: unlimited coins); a player's own unfinished name
   reservation does not block their club name; empty text fields of a club are stored
