@@ -49,6 +49,9 @@ production - passwords and tokens travel in request bodies/headers):
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
            game had finished) | "forfeit" (quitter loses 0-1)}
+    POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing
+           {"players": {username: status}} -> {"players": count}; shown as "status" in
+           /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
 
@@ -122,6 +125,7 @@ PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a lea
 UNRANKED = "Unranked"
 EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
+PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
 
 
 RANK_THRESHOLDS = ((900, "Prospect"), (1100, "Starter"), (1300, "All-Star"), (1500, "Hall of Fame"))
@@ -1287,6 +1291,30 @@ class Relay(threading.Thread):
 # HTTP API
 # --------------------------------------------------------------------------
 
+class Presence:
+    """What each player is doing, as the Blaze server last said ("In menus", "Queue: Ranked",
+    "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._statuses: dict[str, str] = {}  # lower-case username -> status
+        self._at = 0.0
+
+    def update(self, players) -> int:
+        if not isinstance(players, dict):
+            raise ApiError(400, "players must be an object of username -> status")
+        statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
+        with self._lock:
+            self._statuses, self._at = statuses, time.time()
+        return len(statuses)
+
+    def get(self, username: str) -> str | None:
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return None
+            return self._statuses.get(username.lower())
+
+
 class GlobalChat:
     """The menus' chat room: every signed-in player, outside an online game (the game's own chat
     is the Blaze server's). Only the last HISTORY lines are kept, in memory: nothing is written
@@ -1336,16 +1364,27 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
-                 chat: GlobalChat | None = None):
+                 chat: GlobalChat | None = None, presence: Presence | None = None):
     chat = chat or GlobalChat()
+    presence = presence or Presence()
 
     def online_listing() -> dict:
         """Who is online: signed in recently (RinkSide or the game's menus) or in a game
         through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
         playing = set(tunnel.online_users()) if tunnel else set()
         names = sorted(set(accounts.seen_recently()) | playing, key=str.lower)
-        return {"players": [{"username": n, "in_game": n in playing} for n in names],
+        return {"players": [{"username": n, "in_game": n in playing,
+                             "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
+
+    def status_of(name: str, game_open: bool, seen: bool) -> str | None:
+        """A player's status: the Blaze server's when signed in there, else "In menus" for a
+        game open through the tunnel, "In launcher" for RinkSide alone, None when offline."""
+        return presence.get(name) or ("In menus" if game_open else "In launcher" if seen else None)
+
+    def status_now(name: str) -> str | None:
+        game_open = bool(tunnel and tunnel.online(xuid_for(name)))
+        return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
@@ -1549,7 +1588,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_club_game(
                         str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False))})
                 elif method == "GET" and path == "/api/players":
-                    self._send(200, {"players": records.players()})
+                    seen = {n.lower() for n in accounts.seen_recently()}
+                    playing = {n.lower() for n in tunnel.online_users()} if tunnel else set()
+                    players = records.players()
+                    for p in players:
+                        name = p["username"]
+                        p["status"] = status_of(name, name.lower() in playing, name.lower() in seen)
+                    self._send(200, {"players": players})
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
                     out["online"] = tunnel.online_count() if tunnel else 0
@@ -1584,7 +1629,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     else:
                         listing = friends.listing(uid)
                         online = (lambda n: tunnel.online(xuid_for(n))) if tunnel else (lambda n: False)
-                        listing["friends"] = [{"username": n, "online": online(n)} for n in listing["friends"]]
+                        listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n)}
+                                              for n in listing["friends"]]
                         self._send(200, listing)
                 elif path.startswith("/api/friends/") and method == "DELETE" and friends:
                     uid, _ = self._user()
@@ -1611,6 +1657,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                elif method == "POST" and path == "/api/server/presence":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    self._send(200, {"players": presence.update(b.get("players"))})
                 elif method == "POST" and path == "/api/server/forfeit":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")

@@ -1760,7 +1760,7 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
 // Community > Leaderboards: the player card left of the board shows the row the
 // cursor is on. The screen's PlayerSummaryDataWrapper hands the card the row's
 // cells in column order ({property, value} per column, the Blaze server's
-// StatsComponent: # Player Rank Elo W L D GP); the card's own lookup by
+// StatsComponent: # Player Rank Elo W L D GP Status); the card's own lookup by
 // property (EA's stat ids) finds none of ours. _loadUserAttributes is
 // rewritten in its own body to read the cells by position: gamertag, record
 // W-L-D, rank "All-Star (#2)", Elo, games played (in the skill row), no DNF

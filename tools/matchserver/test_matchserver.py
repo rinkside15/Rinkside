@@ -388,8 +388,28 @@ class MatchServerTest(unittest.TestCase):
         self.register("Bob")
         self.call("GET", "/api/online", token=ta)  # RinkSide's poll
         self.assertEqual(self.call("GET", "/api/online")[1],
-                         {"players": [{"username": "Alice", "in_game": False}], "in_game": 0})
+                         {"players": [{"username": "Alice", "in_game": False, "status": "In launcher"}],
+                          "in_game": 0})
         self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
+        # The Blaze server's statuses: only with its key, and they win over "In launcher".
+        presence = {"players": {"alice": "Queue: Ranked", "Bob": "Playing Versus"}}
+        self.assertEqual(self.call("POST", "/api/server/presence", presence,
+                                   headers={"X-Server-Key": "no"})[0], 403)
+        self.assertEqual(self.call("POST", "/api/server/presence", presence,
+                                   headers={"X-Server-Key": "blaze-key"})[1], {"players": 2})
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"][0]["status"], "Queue: Ranked")
+        statuses = {p["username"]: p["status"] for p in self.call("GET", "/api/players")[1]["players"]}
+        self.assertEqual(statuses, {"Alice": "Queue: Ranked", "Bob": "Playing Versus"})
+        tb = self.call("POST", "/api/login", {"username": "Bob", "password": "correct horse"})[1]["token"]
+        self.call("POST", "/api/friends", {"username": "Bob"}, ta)
+        self.call("POST", "/api/friends", {"username": "Alice"}, tb)
+        self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"][0]["status"], "Playing Versus")
+        # Statuses the Blaze server stopped sending expire.
+        presence = matchserver.Presence()
+        presence.update({"Alice": "In menus"})
+        self.assertEqual(presence.get("ALICE"), "In menus")
+        presence._at -= matchserver.PRESENCE_TTL + 1
+        self.assertIsNone(presence.get("Alice"))
         self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
                                       for k, (n, t) in self.server.accounts._seen.items()}
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
@@ -419,7 +439,8 @@ class MatchServerTest(unittest.TestCase):
         # Asking back accepts.
         self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
         listing = self.call("GET", "/api/friends", token=ta)[1]
-        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False}], "incoming": [], "outgoing": []})
+        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher"}],
+                                   "incoming": [], "outgoing": []})
         self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
         self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
@@ -470,7 +491,7 @@ class MatchServerTest(unittest.TestCase):
         xuid, flags = struct.unpack_from("<QB", data, 13)
         self.assertEqual((xuid, flags, data[22:38].rstrip(b"\0")), (xb, 1, b"Bob"))
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"],
-                         [{"username": "Bob", "online": True}])
+                         [{"username": "Bob", "online": True, "status": "In menus"}])
 
         info = bytes(range(60))
         a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 5, xb, len(info)) + info, ("127.0.0.1", port))

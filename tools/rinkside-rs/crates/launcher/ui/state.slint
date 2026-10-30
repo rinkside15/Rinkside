@@ -6,6 +6,8 @@ export struct Friend {
     name: string,
     initial: string,
     online: bool,
+    // What they're doing ("In menus", "Queue: Ranked", "Playing Versus", "In launcher"); "" offline.
+    status: string,
 }
 
 // Someone online now (/api/online): in RinkSide or the game's menus, or in a game.
@@ -13,6 +15,7 @@ export struct OnlinePlayer {
     name: string,
     initial: string,
     in-game: bool,
+    status: string,  // as Friend's
     // "": can be added; else why not ("You", "Friend", "Request sent").
     relation: string,
 }
