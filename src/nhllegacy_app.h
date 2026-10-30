@@ -82,6 +82,7 @@ REXCVAR_DECLARE(bool, scribble_heap);
 REXCVAR_DECLARE(bool, vsync);
 REXCVAR_DECLARE(bool, vulkan_prefer_present_mode_mailbox);
 REXCVAR_DECLARE(bool, execute_unclipped_draw_vs_on_cpu);
+REXCVAR_DECLARE(bool, clear_memory_page_state);
 REXCVAR_DECLARE(bool, gpu_allow_invalid_fetch_constants);
 // Audio queue depth (frames buffered before the SDL device callback underruns to
 // silence — the audible pop). Default 8 (~43 ms) is thin when the CP thread stalls
@@ -234,6 +235,17 @@ class NhllegacyApp : public rex::ReXApp {
       }
       REXLOG_INFO("[nhl-vk] render target path: {}", rt_path == "fsi" ? "fsi (EDRAM emulation)"
                                                                        : "host render targets");
+      // Frame-end page refresh off (Xenia's default; ReXGlue defaults it on).
+      // On, every frame forgets which CPU-written pages the GPU already has,
+      // so unchanged vertex/index data is uploaded and write-protected again.
+      // Gameplay, per frame: uploads 123 -> 28, protect calls 138 -> 43,
+      // render passes ended ~120 -> ~64. NHL_CLEAR_PAGE_STATE=1 turns it back on.
+      {
+        const char* e = std::getenv("NHL_CLEAR_PAGE_STATE");
+        const bool refresh = e && *e && *e != '0';
+        REXCVAR_SET(clear_memory_page_state, refresh);
+        REXLOG_INFO("[nhl-vk] frame-end page refresh: {}", refresh ? "on" : "off");
+      }
       // Perf measurement wants the present rate uncapped: vsync is forced on below
       // (console-pacing experiment) and would peg fps at the refresh rate, hiding
       // both headroom and dense-scene drops. NHL_VK_NO_VSYNC=1 frees it.

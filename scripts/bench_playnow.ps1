@@ -12,6 +12,8 @@
 #   -Env <k=v,...>    extra environment variables for A/B runs
 #   -Cache <dir>      shader/pipeline cache dir to reuse across runs (default: a
 #                     fresh one per run, so every pipeline compiles in play)
+#   -Shots <n>        n extra screenshots spread over the measured play
+#                     (play_01.png ...), for checking rendering changes
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
 #                     ("--vulkan_allow_present_mode_immediate=false")
 #   -Profile <dir>    user-data dir to copy in as the profile (default:
@@ -32,7 +34,8 @@ param(
     [string]$Env = "",
     [string]$Cache = "",
     [string]$Profile = "",
-    [string]$ExtraArgs = ""
+    [string]$ExtraArgs = "",
+    [int]$Shots = 0
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -164,7 +167,15 @@ if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
     [BenchFg]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 }
 Start-Sleep -Seconds 1
-Send @("shot 04_gameplay", "mark ingame", "wait $($Seconds * 1000)", "shot 05_end", "mark done")
+$measure = @("shot 04_gameplay", "mark ingame")
+if ($Shots -gt 0) {
+    $step = [int]($Seconds * 1000 / ($Shots + 1))
+    for ($s = 1; $s -le $Shots; $s++) { $measure += @("wait $step", ("shot play_{0:D2}" -f $s)) }
+    $measure += "wait $($Seconds * 1000 - $step * $Shots)"
+} else {
+    $measure += "wait $($Seconds * 1000)"
+}
+Send ($measure + @("shot 05_end", "mark done"))
 Write-Host "[bench] in gameplay; measuring $Seconds s"
 $deadline = (Get-Date).AddSeconds($Seconds + 60)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {

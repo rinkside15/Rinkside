@@ -20,6 +20,7 @@ import statistics
 FPS_RE = re.compile(
     r"\[nhl-vk-fps\] fps=([\d.]+) frame_ms=([\d.]+) max_ms=([\d.]+) draws/frame=(\d+)")
 PCT_RE = re.compile(r"frames_total=\d+ p50_ms=([\d.]+) p99_ms=([\d.]+) jank=(\d+)")
+CP_RE = re.compile(r"cp_cpu_ms=([\d.]+)")
 HITCH_RE = re.compile(r"\[nhl-vk-hitch\] frame_ms=([\d.]+) draws=(\d+)")
 
 
@@ -30,7 +31,7 @@ def main():
     ap.add_argument("--after-mark", default=None)
     args = ap.parse_args()
 
-    seconds, hitches, pcts = [], [], []
+    seconds, hitches, pcts, cps = [], [], [], []
     active = args.after_mark is None
     with open(args.log, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -46,6 +47,9 @@ def main():
                     p = PCT_RE.search(line)
                     if p:
                         pcts.append((float(p[1]), float(p[2]), int(p[3]), fps))
+                    c = CP_RE.search(line)
+                    if c:
+                        cps.append(float(c[1]))
                 continue
             h = HITCH_RE.search(line)
             if h and int(h[2]) >= args.min_draws:
@@ -75,6 +79,9 @@ def main():
         print(f"hitches: {len(hitches)}  worst {max(hitches):.1f} ms")
     else:
         print("hitches: 0")
+    if cps:
+        print(f"command thread CPU per frame: median {statistics.median(cps):.3f} ms  "
+              f"max second {max(cps):.3f} ms")
 
 
 if __name__ == "__main__":
