@@ -1,6 +1,7 @@
 // In-game text chat box (src/chat.h), drawn with the SDK ImGui drawer.
 //
-// Enter opens a text box in the lower-left corner, Enter sends, Esc cancels;
+// Enter (in the menus' global room also T) opens a text box in the lower-left
+// corner, Enter sends, Esc cancels;
 // the game ignores the controller while the box is open. Recent lines show
 // above it, see-through, and hide themselves a few seconds after arriving
 // (an empty box closes itself too), so they stay out of the way of play.

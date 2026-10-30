@@ -6,7 +6,7 @@
 //
 //   send:    as sub_82E8E5E0 does it: message = sub_82E84A70(messaging,
 //            'gcht', 0, game + 364, text); sub_82EB8CF0(messaging, reply
-//            listener, message, flags 2) - see Send() for the messaging
+//            listener, message, flags 0) - see Send() for the messaging
 //            service during the match. Run from the network pump
 //            (sub_82E972E8 called by sub_83145B10), i.e. on the guest thread
 //            that services Blaze, inside its lock.
@@ -151,7 +151,10 @@ void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text
   c.r3.u64 = scratch.service;
   c.r4.u64 = scratch.listener;
   c.r5.u64 = message;
-  c.r6.u64 = 2;
+  // The message's FLAG. The lobby's own chat sends 2, which asks the server for the sender's
+  // own copy (it shows a line only as it comes back); Post() already shows ours, so a copy
+  // would show it twice.
+  c.r6.u64 = 0;
   __imp__sub_82EB8CF0(c, base);
   c = ctx;
   c.r3.u64 = message;

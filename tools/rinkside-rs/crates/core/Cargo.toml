@@ -1,0 +1,14 @@
+[package]
+name = "rinkside-core"
+description = "RinkSide's shared logic: settings, server API, roster and picture packs, updates, starting the game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+dirs.workspace = true

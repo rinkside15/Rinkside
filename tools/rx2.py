@@ -25,7 +25,13 @@ import xpr2
 # raster's fetch constant then names DXT5.
 FORMATS = {xpr2.FMT_DXT1: "DXT1", xpr2.FMT_DXT45: "DXT5", xpr2.FMT_DXT23: "DXT5"}
 FMT_DXN = 49           # two channels (normal maps' X and Y), each a BC4 block like DXT5's alpha
-BLOCK_BYTES = {xpr2.FMT_DXT1: 8, xpr2.FMT_DXT23: 16, xpr2.FMT_DXT45: 16, FMT_DXN: 16}
+FMT_8888 = 6           # uncompressed ARGB, 4 bytes a texel (the jerseys' name and number masks)
+BLOCK_BYTES = {xpr2.FMT_DXT1: 8, xpr2.FMT_DXT23: 16, xpr2.FMT_DXT45: 16, FMT_DXN: 16, FMT_8888: 4}
+
+
+def block_dim(fmt):
+    """Texels on a side of one block of the format: 4 for the DXT kinds, 1 uncompressed."""
+    return 1 if fmt == FMT_8888 else 4
 
 
 def _bc4_decode(b):
@@ -102,9 +108,9 @@ def _align(v, a):
     return (v + a - 1) // a * a
 
 
-def packed_mip_offset(width, height, mip):
+def packed_mip_offset(width, height, mip, bd=4):
     """(x, y) in blocks of a mip level inside the packed tail, or None when it is not
-    packed (GetPackedMipOffset, for 2D textures with 4x4 blocks)."""
+    packed (GetPackedMipOffset, for 2D textures with bd x bd texel blocks)."""
     lw, lh = _log2_ceil(width), _log2_ceil(height)
     size = min(lw, lh)
     if size > 4 + mip:
@@ -117,24 +123,26 @@ def packed_mip_offset(width, height, mip):
         x, y = (1 << (lw - base)) >> (packed - 2), 0
     else:
         x, y = 0, (1 << (lh - base)) >> (packed - 2)
-    return x // 4, y // 4
+    return x // bd, y // bd
 
 
-def mip_places(width, height, max_level, packed, bpb):
-    """{level: (offset in the mip chain, pitch in blocks, x block, y block)} for levels 1..max_level."""
+def mip_places(width, height, max_level, packed, bpb, bd=4, pitch_align=32):
+    """{level: (offset in the mip chain, pitch in blocks, x block, y block)} for levels 1..max_level.
+    `pitch_align`: rows are a multiple of this many blocks (32; a linear surface's rows are
+    also a multiple of 256 bytes, see _places)."""
     packed_level = max(_log2_ceil(min(width, height)) - 4, 0) if packed else 99
     places, offset = {}, 0
     for level in range(1, max_level + 1):
         stored = min(level, packed_level)
         if stored == level:
-            pitch = _align((max(_next_pow2(width) >> level, 1) + 3) // 4, 32)
-            rows = _align((max(_next_pow2(height) >> level, 1) + 3) // 4, 32)
+            pitch = _align((max(_next_pow2(width) >> level, 1) + bd - 1) // bd, pitch_align)
+            rows = _align((max(_next_pow2(height) >> level, 1) + bd - 1) // bd, 32)
             tail = offset
             places[level] = (offset, pitch, 0, 0)
             offset += _align(pitch * rows * bpb, 4096)
         if level >= packed_level:
-            pitch = _align((max(_next_pow2(width) >> packed_level, 1) + 3) // 4, 32)
-            x, y = packed_mip_offset(width, height, level)
+            pitch = _align((max(_next_pow2(width) >> packed_level, 1) + bd - 1) // bd, pitch_align)
+            x, y = packed_mip_offset(width, height, level, bd)
             places[level] = (tail, pitch, x, y)
     return places
 
@@ -177,10 +185,14 @@ class Rx2:
 
     # --- levels ------------------------------------------------------------------
     def _places(self, r):
-        bpb = BLOCK_BYTES[r["xenos"]]
-        base_pitch = _align((max(r["pitch"], r["width"]) + 3) // 4, 32)
+        bpb, bd = BLOCK_BYTES[r["xenos"]], block_dim(r["xenos"])
+        # Rows of 32 blocks; a linear (untiled) surface's rows are also 256 bytes at least
+        # (measured on the 32-bit name masks: a 32-texel level has 64-texel rows).
+        align = 32 if r["tiled"] else max(32, 256 // bpb)
+        base_pitch = _align((max(r["pitch"], r["width"]) + bd - 1) // bd, align)
         places = {0: (0, base_pitch, 0, 0)}
-        for level, (off, pitch, x, y) in mip_places(r["width"], r["height"], r["mips"] - 1, r["packed"], bpb).items():
+        for level, (off, pitch, x, y) in mip_places(r["width"], r["height"], r["mips"] - 1, r["packed"], bpb,
+                                                    bd, align).items():
             places[level] = (r["mip_at"] + off, pitch, x, y)
         return places, bpb
 
@@ -188,7 +200,9 @@ class Rx2:
         """Level `level` of raster r as linear DDS-order blocks."""
         places, bpb = self._places(r)
         off, pitch, bx, by = places[level]
-        w, h = max(1, (max(r["width"] >> level, 1) + 3) // 4), max(1, (max(r["height"] >> level, 1) + 3) // 4)
+        bd = block_dim(r["xenos"])
+        w, h = (max(1, (max(r["width"] >> level, 1) + bd - 1) // bd),
+                max(1, (max(r["height"] >> level, 1) + bd - 1) // bd))
         out = bytearray(w * h * bpb)
         for y in range(h):
             for x in range(w):
@@ -200,7 +214,9 @@ class Rx2:
     def _put_level(self, r, level, blocks):
         places, bpb = self._places(r)
         off, pitch, bx, by = places[level]
-        w, h = max(1, (max(r["width"] >> level, 1) + 3) // 4), max(1, (max(r["height"] >> level, 1) + 3) // 4)
+        bd = block_dim(r["xenos"])
+        w, h = (max(1, (max(r["width"] >> level, 1) + bd - 1) // bd),
+                max(1, (max(r["height"] >> level, 1) + bd - 1) // bd))
         blocks = xpr2.swap(blocks, r["endian"])
         for y in range(h):
             for x in range(w):
@@ -217,6 +233,9 @@ class Rx2:
         r = self.rasters[name]
         if r["xenos"] == FMT_DXN:
             return dxn_decode(self._level(r, 0), r["width"], r["height"])
+        if r["xenos"] == FMT_8888:  # as the GPU reads it (after the byte swap): B, G, R, A
+            b, g, rr, a = Image.frombytes("RGBA", (r["width"], r["height"]), self._level(r, 0)).split()
+            return Image.merge("RGBA", (rr, g, b, a))
         if r["format"] is None:
             raise Rx2Error(f"{name} is not DXT1 or DXT5")
         w, h = r["width"], r["height"]
@@ -241,6 +260,15 @@ class Rx2:
             for level in range(r["mips"]):
                 size = (max(1, r["width"] >> level), max(1, r["height"] >> level))
                 self._put_level(r, level, dxn_encode(img if level == 0 else img.resize(size, Image.BOX)))
+            return
+        if r["xenos"] == FMT_8888:
+            img = img.convert("RGBA")
+            if img.size != (r["width"], r["height"]):
+                img = img.resize((r["width"], r["height"]), Image.LANCZOS)
+            for level in range(r["mips"]):
+                size = (max(1, r["width"] >> level), max(1, r["height"] >> level))
+                rr, g, b, a = (img if level == 0 else img.resize(size, Image.BOX)).split()
+                self._put_level(r, level, Image.merge("RGBA", (b, g, rr, a)).tobytes())
             return
         if r["format"] is None:
             raise Rx2Error(f"{name} is not DXT1 or DXT5")

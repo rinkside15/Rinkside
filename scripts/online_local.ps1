@@ -8,11 +8,13 @@
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\online_local.ps1 -GameRoot "C:\...\NHL Legacy\game"
-#   -Count <1|2>      copies to start (default 2)
+#   -Count <1..4>     copies to start (default 2)
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
 #   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2
+#   -Accounts t1,t2   account sessions (NHL_ACCOUNT_TOKEN) of Player1 / Player2, for the
+#                     F1 menu and the global chat on $env:NHL_MATCH_SERVER
 #   -Only <N>         start only copy N (e.g. a second copy next to a running first)
 #   -Pad <dir>        scripted pads (NHL_DEV_PAD): copy N reads <dir>\pN.txt
 #   -DevPad           give each copy a scripted controller (src/dev_pad.cpp):
@@ -21,11 +23,12 @@
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
-    [ValidateRange(1, 2)][int]$Count = 2,
+    [ValidateRange(1, 4)][int]$Count = 2,
     [string]$Server = "127.0.0.1",
     [int]$Trace = 1,
     [string]$Tunnel = "",
     [string]$Tickets = "",
+    [string]$Accounts = "",
     [int]$Only = 0,
     [string]$Pad = "",
     [switch]$DevPad
@@ -49,6 +52,7 @@ for ($i = 1; $i -le $Count; $i++) {
     $env:NHL_ONLINE_TUNNEL = $Tunnel
     $env:NHL_PROFILE_NAME = "Player$i"
     $env:NHL_ONLINE_TICKET = if ($Tickets) { ($Tickets -split ",")[$i - 1] } else { "" }
+    $env:NHL_ACCOUNT_TOKEN = if ($Accounts) { ($Accounts -split ",")[$i - 1] } else { "" }
     $env:NHL_INPUT_FOCUS = if ($Count -gt 1 -and -not $Pad) { "1" } else { "0" }
     if ($Pad) {
         $env:NHL_DEV_PAD = Join-Path $Pad "p$i.txt"

@@ -6,7 +6,13 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\online_test.ps1
 #   -Role1 / -Role2 <dev|donator>   give Player1 / Player2 a gamertag role
 #   -Rating1 / -Rating2 <elo>       start them at this rating, already placed
+#   -Count <2..4>                   game copies (Player1..PlayerN), default 2
+#   -Tunnel                         peer traffic, friends and invites through the match
+#                                   server's game tunnel, as online (UDP 47801)
+#   -Otp                            also run the dedicated game servers (Online Team Play,
+#                                   EASHL drop-in: tools/zamboni) on this PC
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
+#   -Exe <path>                     the game program, relative to the repo (default: the dev build)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
 #
@@ -18,6 +24,10 @@ param(
     [int]$Rating1 = 0,
     [int]$Rating2 = 0,
     [string]$GameRoot = "",
+    [ValidateRange(2, 4)][int]$Count = 2,
+    [switch]$Otp,
+    [switch]$Tunnel,
+    [string]$Exe = "",
     [switch]$Keep,
     [switch]$Stop
 )
@@ -52,11 +62,17 @@ $api = "http://127.0.0.1:8470"
 for ($i = 0; $i -lt 50; $i++) {
     try { Invoke-RestMethod "$api/api/modes" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
 }
-foreach ($name in "Player1", "Player2") {
+$names = 1..$Count | ForEach-Object { "Player$_" }
+foreach ($name in $names) {
     try {
         Invoke-RestMethod "$api/api/register" -Method Post -ContentType "application/json" `
             -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json) | Out-Null
     } catch { if (-not $Keep) { throw } }  # kept database: the account exists
+}
+# Their sessions, as the launcher passes them (F1 menu, global chat).
+$tokens = foreach ($name in $names) {
+    (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" `
+        -Body (@{ username = $name; password = "online-test" } | ConvertTo-Json)).token
 }
 # Roles and starting ratings go straight into the test database (a placed player
 # has PLACEMENT_GAMES ranked games).
@@ -84,21 +100,38 @@ if (-not $env:DOTNET_ROOT -and (Test-Path (Join-Path $userDotnet "dotnet.exe")))
 @"
 CoreServerIp: 127.0.0.1
 ZamboniTopology: PeerHosted
-StartLocalGameServerProvider: false
 MatchServerUrl: $api
 MatchServerKey: $key
-"@ | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
-$blazeProc = Start-Process -FilePath $blaze -WorkingDirectory (Join-Path $run "blaze") -PassThru -WindowStyle Minimized
+"@ + $(if ($Otp) { @"
+
+StartLocalGameServerProvider: true
+GameServerProviders:
+  this:
+    Ip: auto
+    PingSitePort: 17502
+    ZProtocolPort: 3737
+"@ } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
+$blazeProc = Start-Process -FilePath $blaze -WorkingDirectory (Join-Path $run "blaze") -PassThru -WindowStyle Minimized `
+    -RedirectStandardOutput (Join-Path $run "blaze\blaze.log") -RedirectStandardError (Join-Path $run "blaze\blaze.err.log")
 $started += $blazeProc.Id
 Start-Sleep -Seconds 3
 $started | Set-Content $pids
 
 # 3. Two games; they look gamertag tags up on the same match server.
 $env:NHL_MATCH_SERVER = $api
-& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count 2 -DevPad
+# Through the tunnel, each copy proves its account with a game ticket, as the launcher
+# does (friends and invites need it).
+$exeArgs = if ($Exe) { @{ Exe = $Exe } } else { @{} }
+$tunnelArgs = if ($Tunnel) {
+    $tickets = foreach ($token in $tokens) {
+        (Invoke-RestMethod "$api/api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" }).ticket
+    }
+    @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
+} else { @{} }
+& (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs @exeArgs
 $started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
 $started | Set-Content $pids
-foreach ($name in "Player1", "Player2") {
+foreach ($name in $names) {
     $p = Invoke-RestMethod "$api/api/players/$name"
     Write-Host ("[online-test] {0}: {1}, rating {2}, role '{3}', tag {4:X6}" -f $name, $p.rank, $p.rating, $p.role, $p.tag.color)
 }

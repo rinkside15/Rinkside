@@ -110,15 +110,17 @@ def mod_files(game):
                   and not re.fullmatch(r"[tr]9000\d\.big", p.name))
 
 
-def build(game, rels, name, say=print):
-    """The pack (bytes) that makes `rels` (files in <game>/_mods) from the game's files."""
+def build(game, rels, name, say=print, mods=None):
+    """The pack (bytes) that makes `rels` (files in `mods`, default <game>/_mods) from the
+    game's files."""
+    mods = pathlib.Path(mods) if mods else game / "_mods"
     files, body = [], bytearray()
     for rel in rels:
         source = rel if (game / "_compiled" / rel).is_file() else template_for(game, rel)
         if source is None:
             raise SystemExit(f"{rel}: the game has no such file and no template for it")
         old = (game / "_compiled" / source).read_bytes()
-        new = (game / "_mods" / rel).read_bytes()
+        new = (mods / rel).read_bytes()
         ops = delta(old, new)
         assert apply(old, ops) == new
         for op in ops:

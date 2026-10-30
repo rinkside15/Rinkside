@@ -146,9 +146,24 @@ internal class GameManager : GameManagerBase.Server
         return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
     }
 
+    // A search asks for its topology: Online Team Play, EASHL Drop-In and club games ask
+    // for a dedicated game server, which they get from the game server provider. Given a
+    // peer host instead, the host never sends the match start to its clients past the
+    // first and the game drops everyone once it loads. Head-to-head searches use the
+    // configured topology (they play peer hosted). ServerGame falls back to a peer
+    // host when no provider has an instance.
+    private static ZamboniTopology TopologyFor(StartMatchmakingRequest request)
+    {
+        Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology configured);
+        return request.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED &&
+               request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2
+            ? ZamboniTopology.Dedicated
+            : configured;
+    }
+
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest)
     {
-        Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
+        var zamboniTopology = TopologyFor(startMatchmakingRequest);
 
         var serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
 

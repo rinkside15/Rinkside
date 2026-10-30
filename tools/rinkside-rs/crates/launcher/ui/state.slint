@@ -1,0 +1,165 @@
+// Everything the Rust side (src/app.rs) shows and hears about. Pages read
+// these properties and call these callbacks; the Rust side sets the
+// properties and handles the callbacks.
+
+export struct Friend {
+    name: string,
+    initial: string,
+    online: bool,
+}
+
+// Someone online now (/api/online): in RinkSide or the game's menus, or in a game.
+export struct OnlinePlayer {
+    name: string,
+    initial: string,
+    in-game: bool,
+    // "": can be added; else why not ("You", "Friend", "Request sent").
+    relation: string,
+}
+
+export struct RecentGame {
+    opponent: string,
+    opponent-elo: int,
+    score: string,
+    // 0 = not final, 1 = win, 2 = loss, 3 = draw
+    result: int,
+    elo-text: string,
+    // 0 = muted, 1 = gained, 2 = lost
+    elo-tone: int,
+}
+
+export struct Profile {
+    loaded: bool,
+    username: string,
+    joined: string,
+    elo: int,
+    rank: string,
+    rank-index: int,
+    placed: bool,
+    placement: string,
+    wins: int,
+    losses: int,
+    draws: int,
+    games: int,
+    goals-for: int,
+    goals-against: int,
+}
+
+// The frameless window's own title bar and edges (src/main.rs).
+export global WindowChrome {
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    callback start-drag();
+    // 0..7: N, NE, E, SE, S, SW, W, NW
+    callback start-resize(int);
+}
+
+export global LauncherState {
+    // --- Frame ---
+    in-out property <string> page: "Install";
+    in property <string> toast;
+    // "Updating... 40%" or the picture download, over the toast.
+    in property <string> activity;
+    in property <bool> signed-in;
+    in property <string> username;
+    in property <string> initial;
+    in property <int> incoming-requests;
+    callback navigate(string);
+
+    // --- Account ---
+    in property <bool> auth-busy;
+    in property <string> server;
+    callback log-in(string, string);
+    callback create-account(string, string);
+
+    // --- Install ---
+    in-out property <string> iso-path;
+    in-out property <string> install-to;
+    in property <bool> installing;
+    in property <string> install-step;
+    in property <float> install-progress;
+    in property <string> install-detail;
+    in property <string> install-failure;
+    in property <string> install-log;
+    in property <bool> installed;
+    in property <string> current-install;
+    in property <string> rosters-in-use;
+    in property <bool> latest-art: true;
+    in property <bool> classic-rosters;
+    in property <bool> rosters-busy;
+    in property <bool> moving;
+    in property <bool> game-running;
+    callback choose-iso();
+    callback choose-install-folder();
+    callback iso-edited(string);
+    callback install();
+    callback use-folder();
+    callback move-install();
+    callback get-rosters();
+    callback set-latest-art(bool);
+    callback set-classic-rosters(bool);
+
+    // --- Play ---
+    in property <bool> launch-busy;
+    in property <string> server-host;
+    in property <bool> report-busy;
+    callback play-online();
+    callback report-problem();
+
+    // --- Profile ---
+    in property <Profile> profile;
+    in property <[RecentGame]> recent;
+    in property <bool> profile-busy;
+    callback refresh-profile();
+    callback open-leaderboard();
+
+    // --- Friends ---
+    in property <[Friend]> friends;
+    in property <[string]> incoming;
+    in property <[string]> outgoing;
+    in property <int> friends-online;
+    in property <bool> friends-loaded;
+    in property <bool> friends-busy;
+    in property <bool> friend-action-busy;
+    in property <[OnlinePlayer]> online-players;
+    callback accept-friend(string);
+    callback remove-friend(string);
+    callback add-friend(string);
+    callback refresh-friends();
+
+    // --- Settings: graphics (the game's nhl_enhancements.ini) ---
+    in-out property <int> fps-index;
+    in-out property <int> display-index;
+    in property <[string]> window-sizes;
+    in-out property <int> window-size-index;
+    in-out property <int> render-index;
+    in property <[string]> upscale-names;
+    in-out property <int> upscale-index;
+    in-out property <int> aniso-index;
+    in-out property <int> aa-index;
+    callback set-graphic(string, int);
+
+    // --- Settings: Linux, how the game starts ---
+    in property <bool> show-runner;
+    in property <[string]> runner-names;
+    in-out property <int> runner-index;
+    in property <string> runner-note;
+    callback set-runner(int);
+    callback browse-runner();
+
+    // --- Settings: version and account ---
+    in property <string> version;
+    in property <bool> packaged;
+    in property <bool> update-busy;
+    in property <string> update-note;
+    in-out property <bool> auto-update;
+    in property <bool> password-busy;
+    // Counts finished password changes (the page clears its fields).
+    in property <int> password-changes;
+    callback check-updates();
+    callback set-auto-update(bool);
+    callback sign-out();
+    callback change-password(string, string, string);
+}

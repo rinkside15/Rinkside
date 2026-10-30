@@ -15,6 +15,8 @@
 #include "src/shader_seed.h"
 #include "modern_teams.h"
 #include "branding.h"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -49,6 +51,7 @@
 // the default (D3D12-only) build stays link-clean.
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include <rex/graphics/vulkan/graphics_system.h>
+#include <rex/ui/vulkan/presenter.h>  // SetFullscreenExclusive
 #include <rex/input/flags.h>         // guide_button cvar
 #include <rex/input/input.h>         // X_INPUT_STATE, X_INPUT_GAMEPAD_GUIDE
 #include <rex/input/input_system.h>  // rex::input::InputSystem::GetState
@@ -358,13 +361,14 @@ class NhllegacyApp : public rex::ReXApp {
     // dev env overrides) at launch. Both SDK cvars are read once during
     // SetupPresentation, so they must be set before the window is created here.
     {
-      bool start_fullscreen = nhl::LoadFullscreen(/*fallback=*/false);
-      if (const char* e = std::getenv("NHL_VK_FULLSCREEN"); e && *e) {
-        start_fullscreen = (*e != '0');
+      int start_mode = nhl::LoadDisplayMode(nhl::kWindowed);
+      if (const char* e = std::getenv("NHL_VK_FULLSCREEN"); e && *e) {  // 0, 1 borderless, 2 fullscreen
+        start_mode = std::clamp(int(std::strtol(e, nullptr, 10)), 0, 2);
       }
-      if (start_fullscreen) {
+      display_mode_.store(start_mode, std::memory_order_relaxed);
+      if (start_mode != nhl::kWindowed) {
         REXCVAR_SET(fullscreen, true);
-        REXLOG_INFO("[nhl-display] starting in borderless fullscreen");
+        REXLOG_INFO("[nhl-display] starting {}", start_mode == nhl::kBorderless ? "borderless" : "fullscreen");
       }
       int32_t mon = nhl::LoadMonitor(/*fallback=*/0);
       if (const char* e = std::getenv("NHL_VK_MONITOR"); e && *e) {
@@ -719,21 +723,32 @@ class NhllegacyApp : public rex::ReXApp {
     // Fullscreen and windowed resolution changes run on the UI/message thread.
     // Preserve the chosen windowed size while fullscreen is active and restore
     // it when returning to windowed mode.
-    auto set_fullscreen = [this, resize_window_now](bool fs) {
+    // Borderless and fullscreen are the same window covering the monitor; fullscreen
+    // also takes the display exclusively while it is in front (WatchExclusiveFullscreen).
+    auto set_display_mode = [this, resize_window_now](int mode) {
+      mode = std::clamp(mode, 0, 2);
+      display_mode_.store(mode, std::memory_order_relaxed);
+      const bool fs = mode != nhl::kWindowed;
+      if (mode == nhl::kBorderless) rex::ui::vulkan::SetFullscreenExclusive(false);
       app_context().CallInUIThreadDeferred([this, resize_window_now, fs]() {
         if (auto* w = window()) {
-          w->SetFullscreen(fs);
+          if (w->IsFullscreen() != fs) w->SetFullscreen(fs);
           if (!fs) {
             resize_window_now(w, nhl::LoadWindowWidth(1920), nhl::LoadWindowHeight(1080));
           }
         }
       });
-      nhl::SaveFullscreen(fs);
+      nhl::SaveDisplayMode(mode);
+      if (fs) nhl::SaveFullscreenKind(mode);
+      REXLOG_INFO("[nhl-display] {}", mode == nhl::kWindowed     ? "windowed"
+                                      : mode == nhl::kBorderless ? "borderless"
+                                                                 : "fullscreen");
     };
-    auto is_fullscreen = [this]() -> bool {
-      auto* w = window();
-      return w && w->IsFullscreen();
-    };
+    auto display_mode = [this]() -> int { return display_mode_.load(std::memory_order_relaxed); };
+    WatchExclusiveFullscreen();
+    // The mouse pointer hides itself over the game after a few seconds without
+    // moving and comes back as soon as the mouse moves (the SDK's auto-hide).
+    if (auto* w = window()) w->SetCursorVisibility(rex::ui::Window::CursorVisibility::kAutoHidden);
     auto on_exit = []() {
       // The recomp's normal app/kernel/GPU teardown (QuitFromUIThread -> OnDestroy,
       // which joins the still-running guest thread) HANGS when torn down mid-guest-
@@ -797,7 +812,7 @@ class NhllegacyApp : public rex::ReXApp {
     };
     enh_overlay_ = std::make_unique<nhl::ui::NhlEnhancementsDialog>(
         drawer, std::move(poll_pad), std::move(perf), std::move(on_exit),
-        std::move(set_fullscreen), std::move(is_fullscreen), std::move(set_window_size),
+        std::move(set_display_mode), std::move(display_mode), std::move(set_window_size),
         tunable_store_.get(),
         std::move(dev_scan_stick_list));
     REXLOG_INFO("[nhl-vk] enhancements overlay ready (Guide/PS button or F1 to toggle)");
@@ -1154,6 +1169,28 @@ class NhllegacyApp : public rex::ReXApp {
   // In-game enhancements overlay (created in OnCreateDialogs under NHL_VK_BACKEND,
   // destroyed in OnShutdown before the SDK tears down the ImGui drawer).
   std::unique_ptr<nhl::ui::NhlEnhancementsDialog> enh_overlay_;
+  // nhl::DisplayMode now (the overlay's Display combo, F11).
+  std::atomic<int> display_mode_{0};
+
+  // Fullscreen (not borderless) holds the display exclusively only while the game
+  // is in front: on alt-tab the window minimizes and the presenter drops exclusive
+  // mode, as a fullscreen game does; back in front it takes it again.
+  void WatchExclusiveFullscreen() {
+    std::thread([this] {
+      bool was_front = false;
+      for (;;) {
+        ::Sleep(150);
+        auto* w = window();
+        HWND hwnd = w ? static_cast<HWND>(w->GetNativeWindowHandle()) : nullptr;
+        if (!hwnd) continue;
+        const bool exclusive = display_mode_.load(std::memory_order_relaxed) == nhl::kExclusiveFullscreen;
+        const bool front = ::GetForegroundWindow() == hwnd && !::IsIconic(hwnd);
+        rex::ui::vulkan::SetFullscreenExclusive(exclusive && front);
+        if (exclusive && was_front && !front && !::IsIconic(hwnd)) ::ShowWindowAsync(hwnd, SW_MINIMIZE);
+        was_front = front;
+      }
+    }).detach();
+  }
   std::unique_ptr<nhl::ui::NhlChatDialog> chat_overlay_;  // text chat box
   std::unique_ptr<nhl::ui::NhlRatingCard> rating_card_;   // post-game rating summary
 #endif

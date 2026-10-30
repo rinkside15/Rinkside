@@ -98,8 +98,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
                         std::function<PadState()> poll_pad,
                         std::function<PerfSnapshot()> perf,
                         std::function<void()> on_exit,
-                        std::function<void(bool)> set_fullscreen = {},
-                        std::function<bool()> is_fullscreen = {},
+                        std::function<void(int)> set_display_mode = {},
+                        std::function<int()> display_mode = {},
                         std::function<void(int, int)> set_window_size = {},
                         ITunableStore* tunables = nullptr,
                         std::function<void()> dev_scan_stick_list = {});
@@ -121,6 +121,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // F1 menu tabs (launcher look, renderer/core/rinkside_style.h).
   void DrawGraphicsTab();
   void DrawFriendsTab();
+  void DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   void DrawProfileTab();
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();
@@ -156,8 +157,9 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   std::function<PadState()> poll_pad_;
   std::function<PerfSnapshot()> perf_;
   std::function<void()> on_exit_;
-  std::function<void(bool)> set_fullscreen_;
-  std::function<bool()> is_fullscreen_;
+  // nhl::DisplayMode (renderer/core/nhl_settings.h): live, and remembered.
+  std::function<void(int)> set_display_mode_;
+  std::function<int()> display_mode_;
   std::function<void(int, int)> set_window_size_;
   ITunableStore* tunables_ = nullptr;
   std::function<void()> dev_scan_stick_list_;

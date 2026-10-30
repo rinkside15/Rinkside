@@ -375,6 +375,33 @@ class MatchServerTest(unittest.TestCase):
         a.close()
         b.close()
 
+    def test_online_players(self):
+        self.assertEqual(self.call("GET", "/api/online")[1], {"players": [], "in_game": 0})
+        ta = self.register("Alice")
+        self.register("Bob")
+        self.call("GET", "/api/online", token=ta)  # RinkSide's poll
+        self.assertEqual(self.call("GET", "/api/online")[1],
+                         {"players": [{"username": "Alice", "in_game": False}], "in_game": 0})
+        self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
+        self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
+                                      for k, (n, t) in self.server.accounts._seen.items()}
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+
+    def test_global_chat(self):
+        ta, tb = self.register("Alice"), self.register("Bob")
+        self.assertEqual(self.call("GET", "/api/chat")[0], 401)
+        self.assertEqual(self.call("GET", "/api/chat", token=ta)[1], {"messages": [], "last": 0})
+        self.assertEqual(self.call("POST", "/api/chat", {"text": "   "}, ta)[0], 400)
+        self.assertEqual(self.call("POST", "/api/chat", {"text": "hi all\n"}, ta)[1], {"id": 1})
+        self.assertEqual(self.call("POST", "/api/chat", {"text": "x" * 500}, tb)[1], {"id": 2})
+        got = self.call("GET", "/api/chat?after=0", token=tb)[1]
+        self.assertEqual(got["last"], 2)
+        self.assertEqual([(m["from"], m["text"]) for m in got["messages"]], [("Alice", "hi all"), ("Bob", "x" * 96)])
+        self.assertEqual([m["id"] for m in self.call("GET", "/api/chat?after=1", token=ta)[1]["messages"]], [2])
+        for _ in range(4):
+            self.call("POST", "/api/chat", {"text": "spam"}, ta)
+        self.assertEqual(self.call("POST", "/api/chat", {"text": "spam"}, ta)[0], 429)
+
     def test_friends(self):
         ta, tb, tc = self.register("Alice"), self.register("Bob"), self.register("Cara")
         self.assertEqual(self.call("POST", "/api/friends", {"username": "nobody"}, token=ta)[0], 404)
