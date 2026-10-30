@@ -163,9 +163,10 @@ $domain {
 		header_regexp User-Agent (?i)linux
 		not header_regexp User-Agent (?i)android
 	}
-	route /download {
+	# handle (not route): handle blocks are tried before the match server's catch-all.
+	handle /download {
 		redir @linux /updates/download/rinkside-setup-linux 302
-		redir /updates/download/RinkSide-Setup.exe 302
+		redir * /updates/download/RinkSide-Setup.exe 302
 	}
 	redir /download/windows /updates/download/RinkSide-Setup.exe 302
 	redir /download/linux /updates/download/rinkside-setup-linux 302
