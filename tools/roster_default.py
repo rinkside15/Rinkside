@@ -16,6 +16,8 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game "<...>/NHL Legacy/game" --puckpeak <repo>
   python tools/roster_default.py --game ... --puckpeak <repo> --roster SYS-DATA
   python tools/roster_default.py --game ... --remove
+  python tools/roster_default.py --game ... --puckpeak <repo> --link-hut-cards
+      (only links the HUT card players into the roster already in _mods)
 
 The players' equipment then comes from tools/data/player_gear.SYS-DATA (a
 community roster with every player's real gear; tools/roster_gear.py).
@@ -218,6 +220,40 @@ def write_names(game, names):
     print(f"team names written in {written} text databases")
 
 
+# Hockey Ultimate Team's card set (tools/hut_cards.py): a card over 2^24 is a variant of the
+# player its low 24 bits name (a Legacy card, an NHL 12 legend).
+HUT_CARDS = pathlib.Path(__file__).resolve().parent / "zamboni" / "ZamboniUltimateTeam" / "Static" / "fcc12_playercards.sql"
+LINK_LIMIT = 16000  # player links from here up are the game's own (Puck Peak's builder.LINK_LIMIT)
+
+
+def link_card_players(tdb, data):
+    """Every player a HUT card variant names gets a player link (caBZ, exhibitionplayers: link
+    -> player id). A HUT game finds its players through it (sub_82B19F50 queries it by player id
+    for the roster index): one without a link plays as a default player (a stock body, default
+    ratings, a left shot). The Puck Peak update takes the links of players on no team and no
+    free-agent list back, the Legacy players' among them (Datsyuk...), where the game's own
+    roster links every player. A new link takes the lowest free number, as Puck Peak's do."""
+    import hut_cards
+    f = parse_db(tdb, data)
+    links, bio = f.tables["caBZ"], f.tables["cPbu"]
+    players = {bio.get(i, "game_id") for i in range(bio.cur_rec)}
+    linked = {links.get(i, "qFky") for i in range(links.cur_rec)}
+    used = {links.get(i, "qEfv") for i in range(links.cur_rec)}
+    wanted = {card & 0xFFFFFF for card in hut_cards.read_dump(HUT_CARDS) if card >= 1 << 24}
+    missing = sorted(wanted & players - linked)
+    if not missing:
+        return data
+    if links.cur_rec + len(missing) > links.max_rec:
+        raise SystemExit(f"caBZ has no room for {len(missing)} more player links")
+    free = (n for n in range(LINK_LIMIT) if n not in used)
+    for pid in missing:
+        links.add_record({"BERR": 0, "qEfv": next(free), "qFky": pid})
+    out = f.build_db()
+    parse_db(tdb, out)  # re-read: every CRC must hold
+    print(f"linked {len(missing)} HUT card players the roster had no link for")
+    return out
+
+
 def merge(tdb, db, roster_bytes):
     game = parse_db(tdb, db)
     roster = tdb.RosterFile(data=roster_bytes)
@@ -249,6 +285,8 @@ def main():
     ap.add_argument("--gear", help="give the players this roster save's equipment (tools/roster_gear.py; "
                                    "default tools/data/player_gear.SYS-DATA)")
     ap.add_argument("--no-gear", action="store_true", help="keep the roster's own equipment")
+    ap.add_argument("--link-hut-cards", action="store_true",
+                    help="only give the HUT card players links in the roster already in _mods (link_card_players)")
     args = ap.parse_args()
 
     game = pathlib.Path(args.game)
@@ -263,6 +301,11 @@ def main():
     if not args.puckpeak:
         ap.error("--puckpeak is needed (its table code reads and writes the database)")
     pp = load_puckpeak(args.puckpeak)
+    if args.link_hut_cards:
+        out = link_card_players(pp[3], target.read_bytes())
+        target.write_bytes(out)
+        print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
+        return
     db = original.read_bytes()
     names = art = builder = None
     if args.roster:
@@ -272,7 +315,7 @@ def main():
     if not args.no_gear:
         import roster_gear
         roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)
-    out = merge(pp[3], db, roster)
+    out = link_card_players(pp[3], merge(pp[3], db, roster))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")

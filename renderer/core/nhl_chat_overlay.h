@@ -1,10 +1,13 @@
 // In-game text chat box (src/chat.h), drawn with the SDK ImGui drawer.
 //
-// Enter (in the menus' global room also T) opens a text box in the lower-left
-// corner, Enter sends, Esc cancels;
-// the game ignores the controller while the box is open. Recent lines show
-// above it, see-through, and hide themselves a few seconds after arriving
-// (an empty box closes itself too), so they stay out of the way of play.
+// Enter (in the menus also T) opens a text box in the lower-left corner, Enter
+// sends, Esc cancels; the game ignores the controller while the box is open.
+// In an online session the box has a GAME and a GLOBAL tab (Tab or a click
+// switches; a tab shows how many lines came while it wasn't showing). Recent
+// lines of both rooms pop up above it, see-through, and hide themselves a few
+// seconds after arriving (an empty box closes itself too), so they stay out of
+// the way of play. F6 or the box's HIDE button stops the pop-ups (saved as
+// chat_hidden); the box still opens and shows both rooms.
 // Styled after the game's menus: navy panels, an orange accent, white input
 // bar, condensed type (Windows' Bahnschrift).
 #pragma once
@@ -36,6 +39,7 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
 
  private:
   void DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width);
+  void DrawHeader(float scale, float x, float top, float width, float height, float size);
   void DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width);
 
   bool open_ = false;
@@ -46,6 +50,9 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
   std::vector<nhl::chat::Message> messages_;
   uint64_t messages_revision_ = UINT64_MAX;
   size_t messages_limit_ = 0;
+  nhl::chat::Room messages_room_ = nhl::chat::Room::kNone;
+  uint64_t seen_[3] = {};  // per room: its Count() when last shown in the open box
+  bool game_was_open_ = false;
 };
 
 }  // namespace nhl::ui
