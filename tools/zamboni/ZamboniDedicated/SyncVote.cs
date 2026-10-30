@@ -6,6 +6,10 @@ namespace ZamboniDedicated;
 // Who is out of step. Every copy of the game sends sync records in its inputs (an input that
 // carries them has bit 0x80 in its third byte and ends with the newest: a tag byte, three
 // more, then two big-endian 32-bit values of the game state, the second the game time). The
+// game compares the tag byte and the two values (sub_8320E8C0), and so does this: of the three
+// bytes after the tag, the first is a flag and the other two are never written (stack left
+// over from whatever ran before on that copy, sub_83210970), so two copies in step could
+// differ there and the player was dropped for nothing. The
 // game's own check (only on the host copy) rewinds the whole lobby when any copy differs; the
 // game (src/online/sync_vote.cpp) leaves that to this vote with three players or more: the
 // player whose records disagree with everyone else's is the one to drop.
@@ -19,7 +23,7 @@ public sealed class SyncVote
     // every later record of it differs).
     private const int StrikesToKick = 2;
 
-    private readonly Dictionary<uint, (long FirstMs, Dictionary<byte, (uint Tag, uint State)> Records)> _byTime = new();
+    private readonly Dictionary<uint, (long FirstMs, Dictionary<byte, (byte Tag, uint State)> Records)> _byTime = new();
     private readonly Dictionary<byte, int> _strikes = new();
 
     public static bool HasRecord(PlayerInputSubPacket input) =>
@@ -29,11 +33,11 @@ public sealed class SyncVote
     {
         if (!HasRecord(input)) return;
         var record = input.Payload.AsSpan(input.Payload.Length - RecordSize);
-        uint tag = BinaryPrimitives.ReadUInt32BigEndian(record);
+        byte tag = record[0];
         uint state = BinaryPrimitives.ReadUInt32BigEndian(record[4..]);
         uint time = BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
         if (!_byTime.TryGetValue(time, out var entry))
-            _byTime[time] = entry = (nowMs, new Dictionary<byte, (uint, uint)>());
+            _byTime[time] = entry = (nowMs, new Dictionary<byte, (byte, uint)>());
         entry.Records[slot] = (tag, state);
     }
 
