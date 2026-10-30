@@ -3,11 +3,12 @@
 //           The transport (src/chat_hooks.cpp) takes queued lines and sends them
 //           through the game's own peer messaging, and reports lines that arrive;
 //           lines are dropped when the session ends.
-//   global  every signed-in RinkSide player, in the menus outside an online
-//           session (not during an offline match): the match server's
-//           /api/chat room (src/account.h), polled by a thread of this file.
-// The chat box (renderer/core/nhl_chat_overlay.cpp) shows the current room and
-// posts what the player typed to it. Every line is run through the word filter
+//   global  every signed-in RinkSide player, all the time (menus, offline and
+//           online matches): the match server's /api/chat room
+//           (src/account.h), polled by a thread of this file.
+// In an online session both rooms are open and the chat box
+// (renderer/core/nhl_chat_overlay.cpp) has a tab for each; the selected tab is
+// the current room, which the box shows and posts what the player typed to. Every line is run through the word filter
 // (src/chat_filter.h) before it is shown or sent. Nothing is written to disk or
 // the log.
 //
@@ -26,24 +27,34 @@ namespace nhl::chat {
 
 constexpr size_t kMaxLength = 96;  // characters per line
 
+enum class Room { kNone, kGame, kGlobal };
+
 struct Message {
   std::string from;
   std::string text;  // already filtered
   bool mine = false;
-  std::chrono::steady_clock::time_point at;
+  std::chrono::steady_clock::time_point at;  // epoch for history (never popped up)
+  Room room = Room::kNone;
 };
 
-enum class Room { kNone, kGame, kGlobal };
-// The room the box talks to now: the game's in an online session (or echo
-// mode), else the global one in the menus when signed in, else none.
+// The game room is open in an online session (or echo mode), the global one
+// whenever the player is signed in.
+bool GameOpen();
+bool GlobalOpen();
+// The room the box talks to now: the selected tab when that room is open,
+// else whichever is open (the game's first), else none. A new online session
+// selects the game room.
 Room CurrentRoom();
+void Select(Room room);
+// Lines ever added to a room (for the box's unread counts).
+uint64_t Count(Room room);
 // True when the chat box should be offered (there is a room).
 bool Available();
 // The player typed a line: filtered and sent to the current room (the game
 // room shows it at once; the global room as the server takes it).
 void Post(std::string_view text);
-// The current room's newest messages, oldest first.
-std::vector<Message> Recent(size_t max);
+// A room's newest messages, oldest first (kNone: both open rooms, by time).
+std::vector<Message> Recent(Room room, size_t max);
 // Bumped on every new message and room change (lets the box notice cheaply).
 uint64_t Revision();
 

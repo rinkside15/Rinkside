@@ -8,10 +8,16 @@
 #include <cstring>
 #include <filesystem>
 
+#include <atomic>
+#include <mutex>
+
 #include <rex/logging.h>
+#include <rex/ui/keybinds.h>
 
 #include "renderer/core/nhl_input_gate.h"
+#include "renderer/core/nhl_settings.h"
 #include "src/chat.h"
+#include "src/frame_pacing.h"
 #include "src/name_tags.h"
 
 namespace nhl::ui {
@@ -43,6 +49,15 @@ void ShadowText(ImDrawList* draw, ImFont* font, float size, ImVec2 at, ImU32 col
   draw->AddText(font, size, at, color, text, nullptr, wrap);
 }
 
+// Pop-ups hidden (F6 / the box's HIDE button), remembered across restarts.
+std::atomic<bool> g_hidden{false};
+
+void SetHidden(bool hidden) {
+  g_hidden.store(hidden, std::memory_order_relaxed);
+  nhl::SaveSetting("chat_hidden", hidden ? "1" : "0");
+  REXLOG_INFO("[chat] pop-ups {}", hidden ? "hidden" : "shown");
+}
+
 ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
   // The sender's gamertag color (rank / role, src/name_tags.h) when known.
   if (auto style = nhl::name_tags::ForGamertag(m.from)) {
@@ -56,7 +71,14 @@ ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
 
 ImFont* ChatFont() { return g_font; }
 
-NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {}
+NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {
+  static std::once_flag bound;
+  std::call_once(bound, [] {
+    g_hidden.store(nhl::LoadBool("chat_hidden", false), std::memory_order_relaxed);
+    rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
+                          [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
+  });
+}
 
 NhlChatDialog::~NhlChatDialog() { nhl::g_chat_typing.store(false, std::memory_order_relaxed); }
 
@@ -88,10 +110,15 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
     return;
   }
   const int frame = ImGui::GetFrameCount();
-  // Enter opens the box; in the menus' global room T does too.
+  // A new session: what both rooms hold so far counts as read.
+  const bool game_open = nhl::chat::GameOpen();
+  if (game_open && !game_was_open_)
+    for (auto r : {nhl::chat::Room::kGame, nhl::chat::Room::kGlobal}) seen_[int(r)] = nhl::chat::Count(r);
+  game_was_open_ = game_open;
+  // Enter opens the box; in the menus T does too (it's a game key in play).
   const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
                         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-                        (room == nhl::chat::Room::kGlobal && ImGui::IsKeyPressed(ImGuiKey_T, false));
+                        (!nhl::frame_pacing::InGameplay() && ImGui::IsKeyPressed(ImGuiKey_T, false));
   if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
     open_ = true;
     focus_pending_ = true;
@@ -101,6 +128,12 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   if (open_ && buffer_[0] == 0 && ImGui::GetTime() - last_typed_ > kIdleCloseSeconds) {
     open_ = false;
     closed_frame_ = frame;
+  }
+  // Tab switches rooms while the box is open (both are open in a session).
+  if (open_ && game_open && nhl::chat::GlobalOpen() && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+    nhl::chat::Select(room == nhl::chat::Room::kGame ? nhl::chat::Room::kGlobal : nhl::chat::Room::kGame);
+    focus_pending_ = true;
+    last_typed_ = ImGui::GetTime();
   }
   nhl::g_chat_typing.store(open_, std::memory_order_relaxed);
 
@@ -114,12 +147,18 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
 }
 
 void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width) {
+  if (!open_ && g_hidden.load(std::memory_order_relaxed)) return;
   const size_t limit = open_ ? kShownOpen : kShownClosed;
+  // Open: the selected room. Closed: what just arrived in either room.
+  const nhl::chat::Room room = open_ ? nhl::chat::CurrentRoom() : nhl::chat::Room::kNone;
+  if (open_) seen_[int(room)] = nhl::chat::Count(room);
+  const bool both = nhl::chat::GameOpen() && nhl::chat::GlobalOpen();
   const uint64_t revision = nhl::chat::Revision();
-  if (revision != messages_revision_ || limit != messages_limit_) {
-    messages_ = nhl::chat::Recent(limit);
+  if (revision != messages_revision_ || limit != messages_limit_ || room != messages_room_) {
+    messages_ = nhl::chat::Recent(room, limit);
     messages_revision_ = revision;
     messages_limit_ = limit;
+    messages_room_ = room;
   }
   const auto& messages = messages_;
   const auto now = std::chrono::steady_clock::now();
@@ -130,11 +169,14 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
   const float wrap = width - 2 * pad_x - accent;
 
   // Line layout bottom-up: each message is "Name: text", wrapped.
+  // Pop-ups from both rooms mark the global ones.
+  const char* kTag = "GLOBAL ";
   struct Line {
     const nhl::chat::Message* m;
     float alpha, height;
     std::string name;
     float text_width;
+    float tag_width;
   };
   std::vector<Line> lines;
   for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
@@ -145,9 +187,12 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
       if (age > kHoldSeconds) alpha = 1.0f - (age - kHoldSeconds) / kFadeSeconds;
     }
     const std::string name = it->from + ": ";
-    const float name_width = font->CalcTextSizeA(size, FLT_MAX, 0, name.c_str()).x;
+    const float tag_width = !open_ && both && it->room == nhl::chat::Room::kGlobal
+                                ? font->CalcTextSizeA(size * 0.7f, FLT_MAX, 0, kTag).x
+                                : 0.0f;
+    const float name_width = tag_width + font->CalcTextSizeA(size, FLT_MAX, 0, name.c_str()).x;
     const ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, wrap - name_width, it->text.c_str());
-    lines.push_back({&*it, alpha, text.y + 2 * pad_y, name, name_width + text.x});
+    lines.push_back({&*it, alpha, text.y + 2 * pad_y, name, name_width + text.x, tag_width});
   }
   if (lines.empty() && !open_) return;
 
@@ -161,12 +206,7 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, bottom), Rgba(kNavy[0], kNavy[1], kNavy[2], 0.45f));
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + width, top + 2.0f * scale),
                         Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
-    const char* title = nhl::chat::CurrentRoom() == nhl::chat::Room::kGlobal ? "GLOBAL CHAT" : "GAME CHAT";
-    draw->AddText(font, size * 0.8f, ImVec2(x + pad_x, top + 6.0f * scale), Rgba(255, 255, 255, 0.95f), title);
-    const char* hint = nhl::chat::CanSend() ? "ENTER  SEND     ESC  CLOSE" : "NOT CONNECTED";
-    const ImVec2 hint_size = font->CalcTextSizeA(size * 0.62f, FLT_MAX, 0, hint);
-    draw->AddText(font, size * 0.62f, ImVec2(x + width - pad_x - hint_size.x, top + 8.0f * scale),
-                  Rgba(150, 170, 195, 0.9f), hint);
+    DrawHeader(scale, x, top, width, header, size);
   }
   for (const Line& l : lines) {
     const float top = y - l.height;
@@ -179,12 +219,98 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     draw->AddRectFilled(ImVec2(x, top), ImVec2(x + accent, y - 2.0f * scale), Rgba(bar[0], bar[1], bar[2], l.alpha));
     // Name in the sender's tag color, then the text after it (wrapping in the
     // space left on the line).
-    const ImVec2 at(x + accent + pad_x, top + pad_y);
+    ImVec2 at(x + accent + pad_x, top + pad_y);
+    if (l.tag_width > 0) {
+      ShadowText(draw, font, size * 0.7f, ImVec2(at.x, at.y + size * 0.2f), Rgba(kCyan[0], kCyan[1], kCyan[2], l.alpha),
+                 l.alpha, kTag);
+      at.x += l.tag_width;
+    }
     ShadowText(draw, font, size, at, NameColor(*l.m, l.alpha), l.alpha, l.name.c_str());
     const ImVec2 name_size = font->CalcTextSizeA(size, FLT_MAX, 0, l.name.c_str());
     ShadowText(draw, font, size, ImVec2(at.x + name_size.x, at.y), Rgba(255, 255, 255, l.alpha), l.alpha,
-               l.m->text.c_str(), wrap - name_size.x);
+               l.m->text.c_str(), wrap - name_size.x - l.tag_width);
     y = top;
+  }
+}
+
+// The open box's header strip: the room (GAME / GLOBAL tabs in a session),
+// the key hints and the HIDE / SHOW button for the pop-ups. Clicks go through
+// an invisible window over the strip.
+void NhlChatDialog::DrawHeader(float scale, float x, float top, float width, float height, float size) {
+  using nhl::chat::Room;
+  ImFont* font = g_font ? g_font : ImGui::GetFont();
+  const float text_size = size * 0.8f, label_small = size * 0.62f, pad_x = 12.0f * scale;
+  const Room room = nhl::chat::CurrentRoom();
+  const bool tabs = nhl::chat::GameOpen() && nhl::chat::GlobalOpen();
+  const bool hidden = g_hidden.load(std::memory_order_relaxed);
+
+  ImGui::SetNextWindowPos(ImVec2(x, top));
+  ImGui::SetNextWindowSize(ImVec2(width, height));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::Begin("##nhl_chat_header", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  bool clicked = false;
+  // A clickable label; returns true when clicked.
+  auto button = [&](const char* id, float at, const char* label, float label_size, ImU32 color, bool underline) {
+    const ImVec2 extent = font->CalcTextSizeA(label_size, FLT_MAX, 0, label);
+    const float w = extent.x + 12.0f * scale;
+    ImGui::SetCursorScreenPos(ImVec2(at - 6.0f * scale, top));
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, height));
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) draw->AddRectFilled(ImVec2(at - 6.0f * scale, top + 2.0f * scale), ImVec2(at - 6.0f * scale + w, top + height),
+                                     Rgba(255, 255, 255, 0.10f));
+    draw->AddText(font, label_size, ImVec2(at, top + (height - extent.y) / 2 + 1.0f * scale), color, label);
+    if (underline)
+      draw->AddRectFilled(ImVec2(at - 6.0f * scale, top + height - 2.0f * scale), ImVec2(at - 6.0f * scale + w, top + height),
+                          Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f));
+    clicked |= pressed;
+    return std::make_pair(pressed, w);
+  };
+
+  float left = x + pad_x;
+  if (tabs) {
+    for (Room r : {Room::kGame, Room::kGlobal}) {
+      const uint64_t unread = r == room ? 0 : nhl::chat::Count(r) - seen_[int(r)];
+      char label[32];
+      std::snprintf(label, sizeof(label), unread ? "%s (%llu)" : "%s", r == Room::kGame ? "GAME" : "GLOBAL",
+                    static_cast<unsigned long long>(std::min<uint64_t>(unread, 99)));
+      const bool selected = r == room;
+      auto [pressed, w] = button(r == Room::kGame ? "##tab_game" : "##tab_global", left, label, text_size,
+                                 selected ? Rgba(255, 255, 255, 0.95f) : Rgba(150, 170, 195, 0.9f), selected);
+      if (pressed) nhl::chat::Select(r);
+      left += w + 4.0f * scale;
+    }
+  } else {
+    const char* title = room == Room::kGlobal ? "GLOBAL CHAT" : "GAME CHAT";
+    const ImVec2 extent = font->CalcTextSizeA(text_size, FLT_MAX, 0, title);
+    draw->AddText(font, text_size, ImVec2(left, top + (height - extent.y) / 2 + 1.0f * scale), Rgba(255, 255, 255, 0.95f),
+                  title);
+    left += extent.x + 12.0f * scale;
+  }
+
+  const char* toggle = hidden ? "SHOW CHAT" : "HIDE CHAT";
+  const float toggle_width = font->CalcTextSizeA(label_small, FLT_MAX, 0, toggle).x;
+  const float toggle_at = x + width - pad_x - toggle_width;
+  if (button("##chat_hide", toggle_at, toggle, label_small, Rgba(kOrange[0], kOrange[1], kOrange[2], 1.0f), false).first)
+    SetHidden(!hidden);
+  // Key hints in the space left between.
+  const char* hint = !nhl::chat::CanSend() ? "NOT CONNECTED"
+                     : tabs                ? "TAB  ROOM    ESC  CLOSE    F6  HIDE"
+                                           : "ENTER  SEND    ESC  CLOSE    F6  HIDE";
+  const ImVec2 hint_size = font->CalcTextSizeA(label_small, FLT_MAX, 0, hint);
+  const float hint_at = toggle_at - 18.0f * scale - hint_size.x;
+  if (hint_at > left)
+    draw->AddText(font, label_small, ImVec2(hint_at, top + (height - hint_size.y) / 2 + 1.0f * scale), Rgba(150, 170, 195, 0.9f),
+                  hint);
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+  // A click took the keyboard from the text box: give it back.
+  if (clicked) {
+    focus_pending_ = true;
+    last_typed_ = ImGui::GetTime();
   }
 }
 
