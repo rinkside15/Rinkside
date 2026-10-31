@@ -50,8 +50,11 @@ namespace ZamboniUltimateTeam
                 }
             }
 
-            results.Sort((_, _) => Random.Shared.Next(-1, 2));
-            return results;
+            // A real shuffle. Sorting with a random comparer could throw for packs over 16
+            // cards (Jumbo, Starter) after every card was already saved and the coins taken.
+            var shuffled = results.ToArray();
+            Random.Shared.Shuffle(shuffled);
+            return shuffled.ToList();
         }
 
         private static CardSpec PickWeightedItem(RandomizedCategory pool)
