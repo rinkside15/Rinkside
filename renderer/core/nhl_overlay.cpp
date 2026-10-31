@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -133,6 +134,10 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
     set_display_mode_(display_mode_() == nhl::kWindowed ? nhl::LoadFullscreenKind() : nhl::kWindowed);
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
+  show_ping_ = nhl::LoadShowPing();
+  hud_corner_ = nhl::LoadHudCorner();
+  hud_box_ = nhl::LoadHudBox();
+  hud_details_ = nhl::LoadHudDetails();
   rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
     show_fps_ = !show_fps_;
     nhl::SaveShowFps(show_fps_);
@@ -173,29 +178,70 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
   }
 }
 
+// The corner readout: FPS, the ping to the server, and (optional) frame-time
+// details. Plain text with a shadow by default, drawn behind the menus so it
+// never covers them; a box behind it is an option.
 void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
-  if (presented_fps_ <= 0.0) return;
-  const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, 10.0f), ImGuiCond_Always,
-                          ImVec2(1.0f, 0.0f));
-  ImGui::SetNextWindowBgAlpha(0.55f);
-  const ImGuiWindowFlags flags =
-      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
-  if (ImGui::Begin("##nhl_fps", nullptr, flags)) {
+  struct Line {
+    std::string text;
+    ImU32 color;
+  };
+  std::vector<Line> lines;
+  const ImU32 dim = IM_COL32(205, 212, 222, 200);
+  if (show_fps_ && presented_fps_ > 0.0) {
     // Green at or above 144, amber from 60, red below.
-    const ImVec4 color = presented_fps_ >= 143.0  ? ImVec4(0.45f, 0.95f, 0.45f, 1.0f)
-                         : presented_fps_ >= 59.0 ? ImVec4(1.0f, 0.82f, 0.35f, 1.0f)
-                                                  : ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
-    ImGui::TextColored(color, "%.0f FPS", presented_fps_);
-    ImGui::SameLine();
-    ImGui::TextDisabled("slowest %.1f ms", presented_max_ms_);
-    if (p.valid && p.frames_total > 0) {
-      ImGui::TextDisabled("game %.0f fps, %.0f draws", p.fps, p.draws_per_frame);
+    const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
+                        : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
+                                                 : IM_COL32(255, 115, 102, 255);
+    lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
+    if (hud_details_) {
+      lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
+      const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+      if (p.valid && p.frames_total > 0) {
+        lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+      }
     }
   }
-  ImGui::End();
+  if (show_ping_) {
+    const int ping = nhl::online::ServerPingMs();
+    if (ping >= 0) {
+      const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
+                          : ping < 150 ? IM_COL32(255, 209, 89, 255)
+                                       : IM_COL32(255, 115, 102, 255);
+      lines.push_back({fmt::format("Ping {} ms", ping), color});
+    } else if (ping == -2) {
+      lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+    }
+  }
+  if (lines.empty()) return;
+
+  ImFont* font = ImGui::GetFont();
+  const float size = ImGui::GetFontSize();
+  const float gap = 2.0f, margin = 12.0f, pad = hud_box_ ? 7.0f : 0.0f;
+  float width = 0.0f, height = 0.0f;
+  for (const Line& l : lines) {
+    width = std::max(width, font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str()).x);
+    height += size + gap;
+  }
+  height -= gap;
+  const bool right = hud_corner_ == nhl::kHudTopRight || hud_corner_ == nhl::kHudBottomRight;
+  const bool bottom = hud_corner_ == nhl::kHudBottomLeft || hud_corner_ == nhl::kHudBottomRight;
+  const float x0 = right ? io.DisplaySize.x - margin - pad * 2 - width : margin;
+  const float y0 = bottom ? io.DisplaySize.y - margin - pad * 2 - height : margin;
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  if (hud_box_) {
+    draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + width + pad * 2, y0 + height + pad * 2),
+                        IM_COL32(10, 14, 20, 150), 6.0f);
+  }
+  float y = y0 + pad;
+  for (const Line& l : lines) {
+    // Lines line up on the side of the screen edge they sit against.
+    const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str()).x;
+    const float x = right ? x0 + pad + width - w : x0 + pad;
+    if (!hud_box_) draw->AddText(font, size, ImVec2(x + 1.0f, y + 1.0f), IM_COL32(0, 0, 0, 190), l.text.c_str());
+    draw->AddText(font, size, ImVec2(x, y), l.color, l.text.c_str());
+    y += size + gap;
+  }
 }
 
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
@@ -241,7 +287,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
-  if (show_fps_) DrawFpsCounter(io);
+  if (show_fps_ || show_ping_) DrawFpsCounter(io);
   // Poll the pad and toggle on the Guide/PS button's rising edge — this works
   // while hidden, so the button both opens AND closes the overlay.
   PadState pad;
@@ -389,6 +435,26 @@ void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
   }
 }
 
+void NhlEnhancementsDialog::DrawCounterSettings() {
+  rinkside::Section("ON-SCREEN COUNTER", g_menu_semibold);
+  Row("FPS (F2)");
+  if (ImGui::Checkbox("##hud_fps", &show_fps_)) nhl::SaveShowFps(show_fps_);
+  Row("Ping to server");
+  if (ImGui::Checkbox("##hud_ping", &show_ping_)) nhl::SaveShowPing(show_ping_);
+  Row("Position");
+  static const char* const kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+  if (ImGui::Combo("##hud_corner", &hud_corner_, kCorners, IM_ARRAYSIZE(kCorners))) {
+    nhl::SaveHudCorner(hud_corner_);
+  }
+  Row("Background box");
+  if (ImGui::Checkbox("##hud_box", &hud_box_)) nhl::SaveHudBox(hud_box_);
+  Row("Frame details");
+  if (ImGui::Checkbox("##hud_details", &hud_details_)) nhl::SaveHudDetails(hud_details_);
+  if (show_ping_ && nhl::online::ServerPingMs() == -1) {
+    ImGui::TextDisabled("The ping shows when you're playing online.");
+  }
+}
+
 void NhlEnhancementsDialog::DrawGraphicsTab() {
   // Performance: frames shown on screen (overlay present count) and the game's
   // own frame rate (Vulkan IssueSwap tap).
@@ -400,9 +466,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   if (p.valid && p.frames_total > 0) {
     ImGui::TextDisabled("Game: %.0f FPS  (%.1f ms per frame)", p.fps, p.frame_ms);
   }
-  if (ImGui::Checkbox("Show FPS counter (F2)", &show_fps_)) {
-    nhl::SaveShowFps(show_fps_);
-  }
+  DrawCounterSettings();
 
   rinkside::Section("FRAME RATE", g_menu_semibold);
   {

@@ -165,6 +165,18 @@ inline void SaveFullscreenKind(int mode) { SaveSetting("fullscreen_kind", std::t
 // On-screen FPS counter (overlay corner readout, F2 toggles).
 inline bool LoadShowFps(bool fallback) { return LoadBool("show_fps", fallback); }
 inline void SaveShowFps(bool v) { SaveSetting("show_fps", v ? "1" : "0"); }
+// The counter's other options (F1 > Graphics > On-screen counter): the ping to
+// the server under the FPS, which corner it sits in, a box behind it, and the
+// extra frame-time and draw-call figures.
+enum HudCorner { kHudTopLeft = 0, kHudTopRight = 1, kHudBottomLeft = 2, kHudBottomRight = 3 };
+inline bool LoadShowPing() { return LoadBool("show_ping", true); }
+inline void SaveShowPing(bool v) { SaveSetting("show_ping", v ? "1" : "0"); }
+inline int LoadHudCorner() { return LoadInt("hud_corner", kHudTopRight, kHudTopLeft, kHudBottomRight); }
+inline void SaveHudCorner(int v) { SaveSetting("hud_corner", std::to_string(v)); }
+inline bool LoadHudBox() { return LoadBool("hud_box", false); }
+inline void SaveHudBox(bool v) { SaveSetting("hud_box", v ? "1" : "0"); }
+inline bool LoadHudDetails() { return LoadBool("hud_details", false); }
+inline void SaveHudDetails(bool v) { SaveSetting("hud_details", v ? "1" : "0"); }
 
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
