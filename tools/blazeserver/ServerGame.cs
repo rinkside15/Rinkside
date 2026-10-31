@@ -244,6 +244,7 @@ public class ServerGame
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
+        ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
         ReplicatedGamePlayer replicatedGamePlayer;
         switch (ZamboniTopology)
         {
@@ -361,6 +362,7 @@ public class ServerGame
 
         ServerPlayers.TryRemove(leaver.UserIdentification.mAccountId, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
+        ServerManager.SetUserGame(leaver, ReplicatedGameData.mGameId, false);
 
         // A dedicated game (Online Team Play, EASHL) is hosted by its game server, not by a
         // player, so it goes on until the last player leaves. It used to end when its creator
@@ -439,6 +441,8 @@ public class ServerGame
         }));
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
+        foreach (var participant in ServerPlayers.Values.ToList())
+            ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
     }
 
     // A search that takes any value of a game rule sends "abstain" for it (Online Team

@@ -249,6 +249,9 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         };
         Later(Watchers().Concat(Rooms.Values.SelectMany(r => r.Players)).DistinctBy(Id),
             RoomsComponentNotification.RoomPopulationUpdated, update);
+        // A room's game list is its members' games (GameManager.SubscribeUserSet). Outside
+        // this lock: the game lists take their own, then ask PlayersOf.
+        _ = Task.Run(GameManager.UpdateGameLobbies);
     }
 
     // Takes the player out of the room; a host who goes hands the room to the longest member,

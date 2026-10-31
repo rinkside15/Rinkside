@@ -1,4 +1,6 @@
+using Blaze3SDK;
 using Blaze3SDK.Blaze.GameManager;
+using Blaze3SDK.Components;
 using BlazeCommon;
 using NLog;
 
@@ -18,7 +20,25 @@ public class ZamboniCoreServer(BlazeServerConfiguration settings) : BlazeServer(
         if (packet.Frame.Component == 0x0015 ||
             (packet.Frame.Component == 0x0004 && packet.Frame.Command is 100 or 101 or 102))
             Logger.Info($"{connection.ID}: {packet.Frame.Component:X}/{packet.Frame.Command} raw {Convert.ToHexString(packet.Data)}");
+        if (packet.Frame.Component == GameManagerBase.Id && packet.Frame.Command == UserSetGameListCommand &&
+            packet.Frame.MsgType == FireFrame.MessageType.MESSAGE)
+            return UserSetGameListAsync(connection, packet);
         return base.OnProtoFirePacketReceivedAsync(connection, packet);
+    }
+
+    // GameManager getUserSetGameListSubscription (a lobby room's games): the SDK declares no
+    // response for it, but the game wants a GetGameListResponse, so it is answered here.
+    private const ushort UserSetGameListCommand = (ushort)GameManagerBase.GameManagerCommand.getUserSetGameListSubscription;
+
+    private async Task UserSetGameListAsync(ProtoFireConnection connection, ProtoFirePacket packet)
+    {
+        var request = packet.Decode(typeof(GetUserSetGameListSubscriptionRequest), Configuration.Decoder);
+        var player = ServerManager.GetServerPlayerByConnectionId(connection.ID);
+        IBlazePacket response = player == null
+            ? request.CreateResponsePacket(new NullStruct(), (int)Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED)
+            : request.CreateResponsePacket(Components.Blaze.GameManager.SubscribeUserSet(player,
+                (GetUserSetGameListSubscriptionRequest)request.DataObj));
+        await connection.SendAsync(response.ToProtoFirePacket(Configuration.Encoder)).ConfigureAwait(false);
     }
 
     public override Task OnProtoFireDisconnectAsync(ProtoFireConnection connection)

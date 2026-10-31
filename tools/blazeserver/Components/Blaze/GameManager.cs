@@ -294,7 +294,40 @@ internal class GameManager : GameManagerBase.Server
         public uint Id;
         public ServerPlayer Owner = null!;
         public GetGameListRequest Request;
+        // A user set's list (getUserSetGameListSubscription): the games of the set's users,
+        // a lobby room's members (component 21), started or not. 0: a criteria list.
+        public ulong RoomId;
         public HashSet<ulong> Sent = new();
+    }
+
+    // A lobby room's game list: the games its members are in, kept up to date like the
+    // other lists. The SDK gives this command no response type, so ZamboniCoreServer answers
+    // it (a GetGameListResponse) with this.
+    public static GetGameListResponse SubscribeUserSet(ServerPlayer owner, GetUserSetGameListSubscriptionRequest request)
+    {
+        var set = request.mUserSetId;
+        GameList list;
+        lock (GameListLock)
+        {
+            list = new GameList
+            {
+                Id = _nextGameListId++, Owner = owner,
+                RoomId = set.Type.Component == RoomsComponentBase.Id ? (ulong)set.Id : ulong.MaxValue
+            };
+            GameLists[list.Id] = list;
+        }
+        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(100);  // after the answer
+            UpdateGameLobbies();
+        });
+        return new GetGameListResponse
+        {
+            mListId = list.Id,
+            mMaxPossibleFitScore = 10,
+            mNumberOfGamesToBeDownloaded = (uint)ServerManager.GetServerGames().Values.Count(g => Listed(g, list))
+        };
     }
 
     private static readonly object GameListLock = new();
@@ -345,6 +378,11 @@ internal class GameManager : GameManagerBase.Server
     private static bool Listed(ServerGame game, GameList list)
     {
         var data = game.ReplicatedGameData;
+        if (list.RoomId != 0)
+        {
+            var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
+            return game.ServerPlayers.Keys.Any(members.Contains);
+        }
         if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
         if (!game.HasSpaceForPlayer()) return false;
         if (!string.IsNullOrEmpty(list.Request.mGameProtocolVersionString) &&
