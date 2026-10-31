@@ -126,7 +126,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);
   void DrawGamePopupList(ImGuiIO& io, const std::vector<nhl::online::InviteFriend>& friends,
-                         bool loaded, int selected);
+                         bool loaded, int selected, int first);
   void DrawProfileTab();
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();
