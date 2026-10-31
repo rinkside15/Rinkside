@@ -24,6 +24,7 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "renderer/core/nhl_tunable_store.h"
+#include "src/online/online.h"
 
 namespace nhl::ui {
 
@@ -124,6 +125,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // Prompts shown while the menu is closed; true while they hold the controller.
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);
+  void DrawGamePopupList(ImGuiIO& io, const std::vector<nhl::online::InviteFriend>& friends,
+                         bool loaded, int selected);
   void DrawProfileTab();
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();
