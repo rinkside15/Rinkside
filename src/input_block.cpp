@@ -72,8 +72,16 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   if (input_state) {
     uint32_t result = 0;
     rex::input::X_INPUT_STATE* dst = input_state;
-    if (nhl::netplay::GetState(actual_user_index, dst, &result) ||
-        nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
+    if (nhl::netplay::GetState(actual_user_index, dst, &result)) {
+      return result;
+    }
+    // The scripted test pad is gated like a real one, so a test sees what a
+    // player would (focus aside: test copies run in the background).
+    if (nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
+      if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+                                       nhl::g_chat_typing.load(std::memory_order_relaxed))) {
+        std::memset(dst, 0, sizeof(*dst));
+      }
       return result;
     }
   }

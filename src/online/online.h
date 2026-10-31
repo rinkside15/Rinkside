@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace nhl::online {
 
@@ -40,6 +41,21 @@ namespace nhl::online {
 bool PendingInvite(std::string* from);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
+
+// The Guide's friends list, which Online Team Play's "Invite Friends" opens
+// (XamShowFriendsUI): the overlay shows it while open and sends the invites.
+struct InviteFriend {
+  uint64_t xuid = 0;
+  std::string name;
+  bool online = false;
+  // 0 not invited, 1 sending, 2 delivered, 3 not in the game, 4 no answer
+  int invite = 0;
+};
+bool InvitePickerOpen();
+// False while the server is still sending the list.
+bool InvitePickerFriends(std::vector<InviteFriend>* out);
+void InviteToGame(uint64_t xuid);
+void CloseInvitePicker();
 
 // Whether this console is in a game against a friend: the game it joined from an
 // accepted invite, or the one it invited a friend to (an invite marks the game

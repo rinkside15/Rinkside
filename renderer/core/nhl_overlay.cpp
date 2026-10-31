@@ -262,10 +262,12 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   } else {
     io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
   }
-  // Block the guest's controller input while the overlay is open (the game keeps
-  // running but ignores the pad — see src/input_block.cpp). Set every frame so it
-  // clears as soon as the overlay closes.
-  nhl::g_block_guest_input.store(visible_, std::memory_order_relaxed);
+  // Block the guest's controller input while the overlay or one of its prompts is
+  // open (the game keeps running but ignores the pad — see src/input_block.cpp).
+  // Stored once, every frame, so it clears as soon as they close and never drops
+  // for a moment while one shows.
+  const bool prompt = !visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad));
+  nhl::g_block_guest_input.store(visible_ || prompt, std::memory_order_relaxed);
   // Engine tunables only play in games against a friend: write the overrides
   // live while in one and the stock values otherwise (ranked, public, offline).
   const bool friend_game = nhl::online::InFriendGame();
@@ -277,10 +279,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Opening the menu refreshes the account tabs (once, on the opening frame).
   const bool opened = visible_ && !was_visible_;
   was_visible_ = visible_;
-  if (!visible_) {
-    DrawInvitePrompt(io, pad);
-    return;
-  }
+  if (!visible_) return;
   const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
 
   // Enable + feed gamepad navigation while the menu is open so it is fully
@@ -542,28 +541,27 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 // Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
 // game gets no controller input while it shows, nor until the answering button is
 // let go (it would act on that press too).
-void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
+bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
   std::string from;
   const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
   if (!pending && !answered) {
     prev = 0xFFFF;
-    return;
+    return false;
   }
-  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
   const uint16_t pressed = pad.buttons & ~prev;
   prev = pad.buttons;
   if (answered) {
     if (!(pad.buttons & (kPadA | kPadB))) answered = false;
-    return;
+    return true;
   }
   const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
   const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   if (accept || decline) {
     nhl::online::AnswerInvite(accept);
     answered = true;
-    return;
+    return true;
   }
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
                           ImVec2(0.5f, 0.5f));
@@ -579,6 +577,81 @@ void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   ImGui::SameLine(0, 40);
   ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B / Esc) Decline");
   ImGui::End();
+  return true;
+}
+
+// Online Team Play's "Invite Friends" (src/online stands in for the Guide's friends
+// list): the friends, online first; Up / Down choose, A / Enter invites, B / Esc
+// closes. The game gets no controller input while it shows, nor until the closing
+// button is let go (B would leave the lobby).
+bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
+  static bool closing = false;    // waiting for the buttons to be let go
+  static uint16_t prev = 0xFFFF;  // a button held when it opens does nothing
+  static int selected = 0;
+  if (!closing && !nhl::online::InvitePickerOpen()) {
+    prev = 0xFFFF;
+    selected = 0;
+    return false;
+  }
+  const uint16_t pressed = pad.buttons & ~prev;
+  prev = pad.buttons;
+  if (closing) {
+    if (!(pad.buttons & (kPadA | kPadB))) closing = false;
+    return true;
+  }
+  if ((pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    nhl::online::CloseInvitePicker();
+    closing = true;
+    return true;
+  }
+  std::vector<nhl::online::InviteFriend> friends;
+  const bool loaded = nhl::online::InvitePickerFriends(&friends);
+  const int count = int(friends.size());
+  if ((pressed & kPadDpadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) ++selected;
+  if ((pressed & kPadDpadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) --selected;
+  selected = std::clamp(selected, 0, std::max(count - 1, 0));
+  if (((pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) && selected < count &&
+      friends[selected].online)
+    nhl::online::InviteToGame(friends[selected].xuid);
+
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+                          ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowBgAlpha(0.94f);
+  ImGui::Begin("##nhl_invite_friends", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                   ImGuiWindowFlags_NoNav);
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.95f, 1), "INVITE FRIENDS");
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::Spacing();
+  if (!loaded) {
+    ImGui::TextDisabled("Loading friends...");
+  } else if (friends.empty()) {
+    ImGui::TextDisabled("No friends yet: add some in the F1 menu's Friends tab.");
+  }
+  static const char* const kInvite[] = {"Online", "Sending invite...", "Invite sent", "Not in the game",
+                                        "No answer"};
+  for (int i = 0; i < count; ++i) {
+    const auto& f = friends[i];
+    const ImVec4 color = i == selected ? ImVec4(1, 1, 1, 1)
+                         : f.online    ? ImVec4(0.75f, 0.8f, 0.85f, 1)
+                                       : ImVec4(0.45f, 0.5f, 0.56f, 1);
+    ImGui::TextColored(color, "%s %s", i == selected ? ">" : " ", f.name.c_str());
+    ImGui::SameLine(ImGui::GetFontSize() * 12);
+    if (f.online) {
+      ImGui::TextColored(f.invite == 2 ? ImVec4(0.45f, 0.85f, 0.35f, 1) : color, "%s",
+                         kInvite[std::clamp(f.invite, 0, 4)]);
+    } else {
+      ImGui::TextDisabled("Offline");
+    }
+  }
+  ImGui::Spacing();
+  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A / Enter) Invite");
+  ImGui::SameLine(0, 40);
+  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B / Esc) Close");
+  ImGui::End();
+  return true;
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
