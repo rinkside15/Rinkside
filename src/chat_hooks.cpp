@@ -177,6 +177,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
   }
 #ifdef NHL_HAVE_VULKAN_BACKEND
   nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
+  nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
 #endif
   nhl::chat::SetConnected(connected);
   if (!connected) return;
