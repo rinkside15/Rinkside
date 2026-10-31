@@ -1140,6 +1140,7 @@ void OnTunnelLive(const char* p, int n) {
 
 // Dev/test override: NHL_ONLINE_FRIENDS=Name1,Name2 (all shown online).
 std::vector<Friend> FriendList() {
+  StartTunnelReceiver();  // invites arrive through it, whichever list is shown
   if (const char* env = std::getenv("NHL_ONLINE_FRIENDS"); env && *env) {
     std::vector<Friend> out;
     std::string list = env;
@@ -1152,7 +1153,6 @@ std::vector<Friend> FriendList() {
     return out;
   }
   if (!Tunneled()) return {};
-  StartTunnelReceiver();
   const uint32_t nonce = std::random_device{}() | 1;
   TunnelSend(5, &nonce, 4);
   std::unique_lock lock(g_live_mutex);
