@@ -95,16 +95,32 @@ Tested with two copies (2026-10-31):
   dedicated game server starts), P2 joins it from the room, both in Side
   Select with the countdown, pick sides, Starting Lineups.
 
-Not tested yet: room chat (it needs the on-screen keyboard; the server routes
-messages to the room), making a player room (needs a typed name), kick / ban /
-host transfer from the UI, password rooms, Invite a player to this room.
+- Player rooms (the game's own keyboard, driven with the dpad): Create Room
+  with a name, password and logo; it appears with a lock in the other copy's
+  list; a wrong password is refused ("incorrect password"), the right one
+  admits; when the host leaves the next member becomes host (the list's
+  "Room Host" shows the creator); when the last member leaves the room
+  disappears from the others' lists.
+- Room chat (`rcht` messages to the room) reaches the server and comes back
+  to the sender, but other members' screens do not show it. Not pursued:
+  RinkSide's own chat covers it.
+
+What the game itself does not offer here:
+
+- Kick / ban and handing over the host are lounge actions
+  (`OSDK_AP_LOUNGE_KICK`); a normal room's player menu has only Invite to
+  Game, Report Abuse, Send Message, Gamer Card and Player HUB. The server's
+  kickUser / transferRoomHost are ready if lounge rooms are ever turned on.
+- "Invite a player to this room" (RB) opens the Player Hub address book,
+  which RinkSide turns off, so it does nothing.
 
 ## Limitations
 
 - Rooms are not stored: a server restart empties them (players sign in
   again anyway).
 - Team Play sessions need the dedicated game servers, as Play With Friends.
-- The room screen still shows the "Access My Player Hub" hint (R3); the
-  Player Hub is off (`ui_patch.player_hub_off`), so it does nothing.
+- The room screens still show the "Access My Player Hub" (R3) and "Invite a
+  player to this room" (RB) hints; both need the Player Hub, which is off
+  (`ui_patch.player_hub_off`), so they do nothing.
 - One view and two permanent rooms; more (per mode, per region) are a list
   in `RoomsComponent`'s static constructor.
