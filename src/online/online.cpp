@@ -1380,10 +1380,19 @@ extern "C" REX_FUNC(sub_830D74C0) {
 // DWORD XamShowFriendsUI(user): Online Team Play's "Invite Friends" opens the
 // Guide's friends list to invite from; the SDK has no Guide, so the overlay shows
 // the friends instead (nhl::online::InvitePickerOpen) and invites the chosen ones
-// to the presence session, as XInviteSend does.
-REX_HOOK_RAW(__imp__XamShowFriendsUI) {
-  NHL_SDK(XamShowFriendsUI);
-  if (!Cfg().enabled || !Tunneled()) return CallSdk();
+// to the presence session, as XInviteSend does. The game also calls it by itself
+// about a second after any lobby is made; only a call within a second of the right
+// stick reaching the game (NoteInviteButton) opens the list, any other does
+// nothing, as before.
+constexpr int64_t kInviteButtonWindowMs = 1000;
+std::atomic<int64_t> g_invite_button_at{INT64_MIN / 2};  // steady_clock ms
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void OpenInvitePicker() {
   StartTunnelReceiver();
   if (!g_picker_open.exchange(true)) {
     {
@@ -1401,6 +1410,13 @@ REX_HOOK_RAW(__imp__XamShowFriendsUI) {
       g_picker_loaded = true;
     }).detach();
   }
+}
+
+REX_HOOK_RAW(__imp__XamShowFriendsUI) {
+  NHL_SDK(XamShowFriendsUI);
+  CallSdk();  // a stub: nothing shows
+  if (!Cfg().enabled || !Tunneled()) return;
+  if (NowMs() - g_invite_button_at.load(std::memory_order_relaxed) <= kInviteButtonWindowMs) OpenInvitePicker();
   ctx.r3.u64 = 0;
 }
 
@@ -1432,6 +1448,8 @@ void AnswerInvite(bool accept) {
 }
 
 bool InvitePickerOpen() { return g_picker_open.load(std::memory_order_relaxed); }
+
+void NoteInviteButton() { g_invite_button_at.store(NowMs(), std::memory_order_relaxed); }
 
 bool InvitePickerFriends(std::vector<InviteFriend>* out) {
   std::lock_guard lock(g_live_mutex);

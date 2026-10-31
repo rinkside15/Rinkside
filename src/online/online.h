@@ -52,6 +52,9 @@ struct InviteFriend {
   int invite = 0;
 };
 bool InvitePickerOpen();
+// The game was handed a right-stick press (src/input_block.cpp): only a friends
+// list the game asks for right after opens.
+void NoteInviteButton();
 // False while the server is still sending the list.
 bool InvitePickerFriends(std::vector<InviteFriend>* out);
 void InviteToGame(uint64_t xuid);
