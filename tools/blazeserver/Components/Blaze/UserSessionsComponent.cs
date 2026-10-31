@@ -14,12 +14,16 @@ internal class UserSessionsComponent : UserSessionsBase.Server
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         if (serverPlayer == null) return Task.FromResult(new NullStruct());
 
-        var serverPlayerExtendedData = serverPlayer.ExtendedData;
-        SetPublicAddress(request.mAddress, context);
-        serverPlayerExtendedData.mAddress = request.mAddress;
-        serverPlayerExtendedData.mQosData = request.mQosData;
-        serverPlayerExtendedData.mBestPingSiteAlias = request.mPingSiteLatencyByAliasMap.MinBy(pair => pair.Value).Key;
-        serverPlayer.ExtendedData = serverPlayerExtendedData;
+        UserSessionExtendedData serverPlayerExtendedData;
+        lock (serverPlayer)  // as ServerManager.SetUserGame, which writes the same data
+        {
+            serverPlayerExtendedData = serverPlayer.ExtendedData;
+            SetPublicAddress(request.mAddress, context);
+            serverPlayerExtendedData.mAddress = request.mAddress;
+            serverPlayerExtendedData.mQosData = request.mQosData;
+            serverPlayerExtendedData.mBestPingSiteAlias = request.mPingSiteLatencyByAliasMap.MinBy(pair => pair.Value).Key;
+            serverPlayer.ExtendedData = serverPlayerExtendedData;
+        }
 
         NotifyUserSessionExtendedDataUpdateAsync(context.BlazeConnection, new UserSessionExtendedDataUpdate
         {

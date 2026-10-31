@@ -75,12 +75,16 @@ public static class ServerManager
     // offers Join Session). Sent to the player, their room and their game.
     public static void SetUserGame(ServerPlayer player, ulong gameId, bool joined)
     {
-        var data = player.ExtendedData;
-        var list = (data.mBlazeObjectIdList ?? new List<Tdf.BlazeObjectId>())
-            .Where(o => !(o.Type.Component == GameManagerBase.Id && o.Type.Type == 1 && (ulong)o.Id == gameId)).ToList();
-        if (joined) list.Add(new Tdf.BlazeObjectId((long)gameId, GameManagerBase.Id, 1));
-        data.mBlazeObjectIdList = list;
-        player.ExtendedData = data;
+        UserSessionExtendedData data;
+        lock (player)  // two games changing at once must not drop each other's entry
+        {
+            data = player.ExtendedData;
+            var list = (data.mBlazeObjectIdList ?? new List<Tdf.BlazeObjectId>())
+                .Where(o => !(o.Type.Component == GameManagerBase.Id && o.Type.Type == 1 && (ulong)o.Id == gameId)).ToList();
+            if (joined) list.Add(new Tdf.BlazeObjectId((long)gameId, GameManagerBase.Id, 1));
+            data.mBlazeObjectIdList = list;
+            player.ExtendedData = data;
+        }
         var update = new UserSessionExtendedDataUpdate { mExtendedData = data, mUserId = player.UserIdentification.mBlazeId };
         var audience = Components.Blaze.RoomsComponent.PlayersOf(Components.Blaze.RoomsComponent.RoomIdOf(player))
             .Concat(GetServerGame(gameId)?.ServerPlayers.Values ?? Enumerable.Empty<ServerPlayer>())

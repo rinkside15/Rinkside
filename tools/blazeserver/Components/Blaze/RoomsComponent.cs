@@ -287,11 +287,13 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     // A player in a room is in no other: joining one leaves the last.
     private static (JoinRoomResponse, List<ServerPlayer> others) Join(Room room, ServerPlayer me)
     {
+        var already = room.Members.Any(m => Id(m.Player) == Id(me));
+        // A full room turns the player away before they leave the room they are in.
+        if (!already && room.Members.Count >= room.Data.mCapacity) throw Error(Blaze3RpcError.ROOMS_ERR_ROOM_FULL);
         if (RoomOf(me) is { } current && current != room) Leave(current, me);
         var others = room.Players.Where(p => Id(p) != Id(me)).ToList();
-        if (room.Members.All(m => Id(m.Player) != Id(me)))
+        if (!already)
         {
-            if (room.Members.Count >= room.Data.mCapacity) throw Error(Blaze3RpcError.ROOMS_ERR_ROOM_FULL);
             room.Members.Add((me, MemberData(room, me)));
             Logger.Info($"room {room.Data.mRoomId} \"{room.Data.mName}\": {me.UserIdentification.mName} joined ({room.Members.Count})");
         }
