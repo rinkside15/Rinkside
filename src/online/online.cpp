@@ -129,6 +129,39 @@ uint64_t TunnelXuid() {
   return 0x0009000000000000ull | h;
 }
 
+// Ping to the server: every keepalive HELLO carries a fresh nonce, and the
+// WELCOME that echoes it closes the round trip (ServerPingMs, the F1 counter).
+std::atomic<uint32_t> g_ping_nonce{0};
+std::atomic<int64_t> g_ping_sent_us{0};
+std::atomic<int64_t> g_ping_reply_us{0};  // when the last answer came (0: none yet)
+std::atomic<int> g_ping_ms{-1};
+constexpr auto kPingEvery = std::chrono::seconds(2);
+
+int64_t PingNowUs() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void NotePingSent(uint32_t nonce) {
+  g_ping_sent_us.store(PingNowUs());
+  g_ping_nonce.store(nonce);
+}
+
+// A WELCOME (tunnel kind 2): the answer to the last HELLO, if its nonce matches.
+void OnTunnelWelcome(const char* p, int n) {
+  if (n < 16) return;
+  uint32_t nonce = 0;
+  std::memcpy(&nonce, p + 8, 4);
+  if (nonce != g_ping_nonce.load()) return;
+  const int64_t now = PingNowUs();
+  const int ms = int((now - g_ping_sent_us.load() + 500) / 1000);
+  // Smoothed a little so the number doesn't jump around every reading.
+  const int prev = g_ping_ms.load();
+  g_ping_ms.store(prev < 0 ? ms : (prev * 3 + ms + 2) / 4);
+  g_ping_reply_us.store(now);
+}
+
 // NHL_ONLINE_TUNNEL=<host>:<port>: the server's game tunnel (tools/matchserver,
 // Tunnel). Peer traffic goes through it, so nobody needs a forwarded port: the
 // tunnel gives this console a virtual address in 10.66/16, which it advertises
@@ -170,13 +203,16 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
   // Patient: a slow network at startup would otherwise mean playing direct,
   // which fails across the internet.
   for (int attempt = 0; attempt < 8 && !vip; ++attempt) {
+    NotePingSent(nonce);
     ::send(s, hello, hello_len, 0);
     char reply[64];
     const int n = ::recv(s, reply, sizeof(reply), 0);
     uint32_t echoed = 0;
     if (n >= 16) std::memcpy(&echoed, reply + 8, 4);
-    if (n >= 16 && std::memcmp(reply, "NHLT", 4) == 0 && reply[4] == 2 && echoed == nonce)
+    if (n >= 16 && std::memcmp(reply, "NHLT", 4) == 0 && reply[4] == 2 && echoed == nonce) {
       std::memcpy(&vip, reply + 12, 4);
+      OnTunnelWelcome(reply, n);
+    }
   }
   if (!vip) {
     ::closesocket(s);
@@ -185,11 +221,17 @@ uint32_t JoinTunnel(Config& c, const char* spec) {
   timeout_ms = 0;
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   c.tunnel = s;
-  // Re-register now and then: keeps the tunnel's entry (it drops idle ones) and
-  // the router's mapping alive; the answers go to the receive thread, which skips them.
-  std::thread([s, hello_copy = std::string(hello, size_t(hello_len))] {
+  // Re-register every couple of seconds: keeps the tunnel's entry (it drops idle
+  // ones) and the router's mapping alive, and each answer (to the receive thread)
+  // is a ping reading. A HELLO from a registered game is a lookup and a reply on
+  // the server, so this is cheap.
+  std::thread([s, hello_copy = std::string(hello, size_t(hello_len)),
+               next = uint32_t(nonce)]() mutable {
     for (;;) {
-      std::this_thread::sleep_for(std::chrono::seconds(10));
+      std::this_thread::sleep_for(kPingEvery);
+      ++next;
+      std::memcpy(hello_copy.data() + 8, &next, 4);
+      NotePingSent(next);
       ::send(s, hello_copy.data(), int(hello_copy.size()), 0);
     }
   }).detach();
@@ -241,6 +283,7 @@ namespace {
 
 using nhl::online::Cfg;
 using nhl::online::IpStr;
+using nhl::online::OnTunnelWelcome;
 using PPCFn = void (*)(PPCContext&, uint8_t*);
 
 // The SDK's own implementation of a guest import, from rexruntime's exports.
@@ -996,6 +1039,10 @@ void TunnelReceive() {
       continue;
     }
     if (n < 8 || std::memcmp(buf.data(), "NHLT", 4) != 0) continue;
+    if (buf[4] == 2) {
+      OnTunnelWelcome(buf.data(), n);
+      continue;
+    }
     if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9) {
       OnTunnelLive(buf.data(), n);
       continue;
@@ -1384,6 +1431,15 @@ void AnswerInvite(bool accept) {
 }
 
 bool InFriendGame() { return Cfg().enabled && g_friend_game.load(); }
+
+int ServerPingMs() {
+  if (!Cfg().enabled || !Tunneled()) return -1;
+  StartTunnelReceiver();  // the answers are read there
+  const int64_t last = g_ping_reply_us.load();
+  // Three missed answers in a row: the server isn't answering right now.
+  if (last == 0 || PingNowUs() - last > 7'000'000) return -2;
+  return g_ping_ms.load();
+}
 
 void SetInGame(bool in_game) {
   std::lock_guard lock(g_live_mutex);
