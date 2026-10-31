@@ -41,6 +41,10 @@ public sealed class Dedicated
     private const int KeepaliveMs = 500;
     private const int SyncIntervalMs = 200;
     private const int StallKickMs = 5000;
+    // Before the match starts (the lobby, loading into the match) a game can go quiet for a
+    // while: loading a match blocks some copies for several seconds, longer on slow disks or
+    // the first time under Proton. 5 s dropped those players while they loaded.
+    private const int StallKickLoadingMs = 30000;
 
     // Lag kick, during the match only: a player whose connection can't keep up is dropped
     // so the others play on (a lagging player otherwise drags every copy into the game's
@@ -509,7 +513,8 @@ public sealed class Dedicated
 
             long silence = now - player.ReliableConnection.LastReceiveMs;
 
-            if (player.ReliableConnection.LastReceiveMs != 0 && silence >= StallKickMs)
+            long stallKickMs = _matchStartedMs < 0 ? StallKickLoadingMs : StallKickMs;
+            if (player.ReliableConnection.LastReceiveMs != 0 && silence >= stallKickMs)
             {
                 RemovePlayer(player);
                 Logger.Info($"Player {player} stalled. Kicking from server.");
