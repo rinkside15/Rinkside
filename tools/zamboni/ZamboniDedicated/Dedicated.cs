@@ -54,7 +54,9 @@ public sealed class Dedicated
     // silent for LagKickSilenceMs = kicked. (Ticks without their input are no measure:
     // healthy players send few inputs during stoppages.) Measured on the test rig: a
     // healthy connection stays under 50 ms, 80 ms + jitter with 1% loss about 230 ms.
-    private const int LagKickGraceMs = 10000;
+    // The first seconds of a match stutter on some copies (first-time shader builds, the
+    // arena and crowd streaming in). The sync vote still drops a player who falls out of step.
+    private const int LagKickGraceMs = 30000;
     private const int LagKickUnackedMs = 1000;
     // Lagging ends only below this (a connection hovering around LagKickUnackedMs would
     // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
