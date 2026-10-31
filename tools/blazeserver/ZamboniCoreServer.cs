@@ -14,6 +14,10 @@ public class ZamboniCoreServer(BlazeServerConfiguration settings) : BlazeServer(
     {
         if (packet.Frame.Component == 0x0004 && packet.Frame.Command == 0x0009)
             Logger.Info($"{connection.ID}: joinGame raw {Convert.ToHexString(packet.Data)}");
+        // The lobby (Rooms, and the game browser its rooms list their games with): raw too.
+        if (packet.Frame.Component == 0x0015 ||
+            (packet.Frame.Component == 0x0004 && packet.Frame.Command is 100 or 101 or 102))
+            Logger.Info($"{connection.ID}: {packet.Frame.Component:X}/{packet.Frame.Command} raw {Convert.ToHexString(packet.Data)}");
         return base.OnProtoFirePacketReceivedAsync(connection, packet);
     }
 

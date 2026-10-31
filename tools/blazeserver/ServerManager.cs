@@ -66,6 +66,8 @@ public static class ServerManager
             QueuedPlayers.TryRemove(id, out _);
         GetServerGame(player)?.RemoveGameParticipant(player, reason);
         Components.Blaze.PlaygroupsComponent.PlayerLeft(player);
+        Components.Blaze.RoomsComponent.PlayerLeft(player);
+        Components.Blaze.GameManager.PlayerLeft(player);
     }
 
     public static bool IsConnected(ServerPlayer player)

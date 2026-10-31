@@ -308,6 +308,8 @@ public class ServerGame
             mGameId = ReplicatedGameData.mGameId,
             mJoiningPlayer = replicatedGamePlayer
         }, true));
+        // Game browsers (a lobby room's games) show the new head count, or drop a full game.
+        GameManager.UpdateGameLobbies();
     }
 
     private byte FirstFreeSlotId()
@@ -332,6 +334,13 @@ public class ServerGame
     }
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
+    {
+        try { RemoveParticipant(leaver, reason); }
+        // Game browsers (a lobby room's games) show the freed place, or drop the ended game.
+        finally { GameManager.UpdateGameLobbies(); }
+    }
+
+    private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
         if (InGameSince is DateTime since && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))

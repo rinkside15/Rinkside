@@ -18,13 +18,10 @@ mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
 calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}) and
 EA SPORTS Arena's
 ({cbDynamic: gDynamicArenaMenuCB, ...}) become "push 0, pop" (59 17) of the
-same length. So do Community's Lobby (OSDK_LOBBY) and My Highlights
-(TXT_LOCAL_MEDIA).
-
-Main menu: Leaderboards instead of Community (and so no Player Hub): the root item
-{name: TXT_COMMUNITY, subMenu: arrCommunity} is rewritten in place as Community's
-Leaderboards item {name: "Leaderboards", screenID: "$online$"}. Hockey Ultimate
-Team: no Team of the Week, Trading, Stats or Tournaments (futmenuitems' items become no-ops). Leaderboards: A and R3
+same length. Community stays as a root menu, with Lobby (OSDK_LOBBY) and
+Leaderboards. Its Player Hub (OSDK_AP_VIEW_HUB) and My Highlights (TXT_LOCAL_MEDIA)
+are dropped. Hockey Ultimate Team: no Team of the Week, Trading, Stats or Tournaments
+(futmenuitems' items become no-ops). Leaderboards: A and R3
 on a row do nothing (no player popup, no Player Hub).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
@@ -58,18 +55,16 @@ TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
 
 MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
 # The menu items to drop: Play > Online's GM Connected and EA SPORTS Arena;
-# Community's Lobby and My Highlights.
+# Community's Player Hub and My Highlights.
 DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a200a231a201ae2caf32b502435aae2ca302c04ea3018c5d",
     "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
-    "a200a302d1a20ea20fb502435aae2ca302444ea3018c5d",
+    "a200a302cfa20ea20fb502435aae2ca302444ea3018c5d",
     "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
 ))
-# The main menu's Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) becomes
-# Leaderboards ({name: "Leaderboards", screenID: "$online$"}, Community's own item,
-# which the online menu handler opens by its name): no Player Hub in the menus.
+# The main menu's Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) stays, with its
+# Lobby (the game's own OSDK lobby rooms: tools/blazeserver RoomsComponent) and Leaderboards.
 COMMUNITY_ITEM = bytes.fromhex("a200a301c1a201ae2ca302ce4eb50243")
-LEADERBOARDS_ITEM = bytes.fromhex("a200a302d0a20ea20fb50243")
 
 LEADERBOARD = "fe/ion/online/screens/stats/leaderboardscreen.big"
 # The leaderboard's input handler: `input == INPUTCODE.SELECT` (a row's player popup,
@@ -450,10 +445,8 @@ def patch_main_menu(raw):
         raise ValueError("the menu items to drop were not found (unexpected game version?)")
     if script.count(COMMUNITY_ITEM) != 1:
         raise ValueError("the Community menu item was not found (unexpected game version?)")
-    script = script.replace(COMMUNITY_ITEM,
-                            no_op(len(COMMUNITY_ITEM) - len(LEADERBOARDS_ITEM)) + LEADERBOARDS_ITEM)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 1, how
+    return out, count, how
 
 
 def patch_leaderboard(raw):
@@ -569,7 +562,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Leaderboards in Community's place"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Community with Lobby and Leaderboards"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),

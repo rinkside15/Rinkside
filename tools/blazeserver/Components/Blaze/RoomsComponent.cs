@@ -1,23 +1,547 @@
+using Blaze3SDK;
+using Blaze3SDK.Blaze;
 using Blaze3SDK.Blaze.Rooms;
 using Blaze3SDK.Components;
 using BlazeCommon;
+using NLog;
+using static Blaze3SDK.Components.RoomsComponentBase;
 
 namespace Zamboni3.Components.Blaze;
 
-internal class RoomsComponent : RoomsComponentBase.Server
+// Rooms (component 21): the game's own Community > Lobby (EA's OSDK lobby). A view is one
+// of the room list's filters, a category a kind of room in it, a room a place players gather:
+// the room screen shows who is in it, its chat (MessagingComponent, to the room) and the
+// games made from it (GameManager's game browser: games whose OSDK_roomId is the room), and
+// a game is made and joined through the usual GameManager calls. Nothing here is stored; a
+// player who signs off leaves their room, and a room a player made goes when it empties.
+//
+// Its own server component for the reason PlaygroupsComponent is: the SDK gives these
+// commands no types. The structs are the SDK's (the client's TDF tables, guest 0x823280F0
+// on, have the same members).
+internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, RoomsComponentNotification, Blaze3RpcError>
 {
-    public override Task<NullStruct> SelectViewUpdatesAsync(SelectViewUpdatesRequest request, BlazeRpcContext context)
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    public RoomsComponent() : base(RoomsComponentBase.Id, RoomsComponentBase.Name)
+    {
+    }
+
+    private static readonly Dictionary<RoomsComponentCommand, System.Reflection.MethodInfo> Commands =
+        typeof(RoomsComponent).GetMethods()
+            .Select(m => (m, a: m.GetCustomAttributes(typeof(BlazeCommand), false).OfType<BlazeCommand>().FirstOrDefault()))
+            .Where(x => x.a != null).ToDictionary(x => (RoomsComponentCommand)x.a!.Id, x => x.m);
+
+    public override Type GetCommandRequestType(RoomsComponentCommand command) =>
+        Commands.TryGetValue(command, out var m) ? m.GetParameters()[0].ParameterType : typeof(NullStruct);
+
+    public override Type GetCommandResponseType(RoomsComponentCommand command) =>
+        Commands.TryGetValue(command, out var m) ? m.ReturnType.GetGenericArguments()[0] : typeof(NullStruct);
+
+    public override Type GetCommandErrorResponseType(RoomsComponentCommand command) => typeof(NullStruct);
+
+    public override Type GetNotificationType(RoomsComponentNotification notification) =>
+        RoomsComponentBase.GetNotificationType(notification);
+
+    // ---- the lobby's layout ----
+
+    public const uint ViewId = 1;
+    // The view's room categories. The Online Team Play category's id is the client config's
+    // OSDK_OTP_ROOM_CAT_ID (UtilComponent), where OTP's community play finds its room.
+    public const uint VersusCategory = 1, OtpCategory = 2, UserCategory = 3;
+    private const int RoomCapacity = 100, UserRoomCapacity = 24, MaxUserRooms = 50;
+
+    private class Room
+    {
+        public RoomData Data;
+        public readonly List<(ServerPlayer Player, RoomMemberData Member)> Members = new();
+        public IEnumerable<ServerPlayer> Players => Members.Select(m => m.Player);
+    }
+
+    private static readonly object Lock = new();
+    private static readonly Dictionary<uint, RoomCategoryData> Categories = new();
+    private static readonly Dictionary<uint, Room> Rooms = new();
+    // Who watches the view (the room list) and so hears of rooms coming and going.
+    private static readonly HashSet<long> ViewWatchers = new();
+    private static uint _nextRoomId = 1;
+
+    static RoomsComponent()
+    {
+        AddCategory(VersusCategory, "Versus", "Head to head: find an opponent, make or join a game.",
+            RoomMeta("1"));
+        AddCategory(OtpCategory, "Online Team Play", "Team up: up to six a side.",
+            RoomMeta("3"));
+        AddCategory(UserCategory, "Player Rooms", "Rooms players made.", RoomMeta("1"), userCreated: true);
+        AddRoom(VersusCategory, "Versus Lobby", RoomCapacity, attributes: RoomMeta("1"));
+        AddRoom(OtpCategory, "Team Play Lobby", RoomCapacity, attributes: RoomMeta("3"));
+    }
+
+    // A room's (and its category's) OSDK metadata. The game reads a boolean as true when it
+    // starts with T or Y (sub_82EABA58), so "true"/"false". OSDK.games: the room screen offers
+    // Create Match / View Sessions. OSDK.mode: the game mode its games are (1 Online Versus
+    // Play, 3 Online Team Play). OSDK.type: ranked or not.
+    private static SortedDictionary<string, string> RoomMeta(string mode) => new()
+    {
+        ["OSDK.mode"] = mode,
+        ["OSDK.type"] = "1",
+        ["OSDK.games"] = "true",
+        ["OSDK.allowRoomInvites"] = "true"
+    };
+
+    private static RoomViewData View() => new()
+    {
+        mViewId = ViewId,
+        mName = "RinkSide",
+        mDisplayName = "RinkSide",
+        // The game lists a view only if every one of its room module's checks passes
+        // (sub_82E870C0). One looks the view's OSDK.sponsoredeventid up among the sponsored
+        // events (sub_82F264D0) and hides the view when there is no such event: so no
+        // sponsored event id at all (the client reads it as -1, none).
+        mClientMetaData = new SortedDictionary<string, string>
+        {
+            ["OSDK.defaultView"] = "true",
+            ["OSDK.createrooms"] = "true",
+            ["OSDK.createmaxpop"] = UserRoomCapacity.ToString(),
+            ["OSDK.lounge"] = "false"
+        },
+        mGameMetaData = new SortedDictionary<string, string>(),
+        mMaxUserRooms = MaxUserRooms,
+        mNumUserRooms = (uint)Rooms.Values.Count(r => r.Data.mIsUserCreated)
+    };
+
+    private static void AddCategory(uint id, string name, string description, SortedDictionary<string, string> meta,
+                                    bool userCreated = false)
+    {
+        Categories[id] = new RoomCategoryData
+        {
+            mCategoryId = id,
+            mViewId = ViewId,
+            mName = name,
+            mDisplayName = name,
+            mRoomDisplayName = name,
+            mDescription = description,
+            mCapacity = (uint)(userCreated ? UserRoomCapacity : RoomCapacity),
+            mClientMetaData = meta,
+            mGameMetaData = new SortedDictionary<string, string>(),
+            mEntryCriteria = new SortedDictionary<string, string>(),
+            mFlags = RoomCategoryFlags.None,
+            mIsUserCreated = userCreated,
+            mLocale = "",
+            mPassword = ""
+        };
+    }
+
+    private static Room AddRoom(uint category, string name, int capacity, ServerPlayer? creator = null,
+                                string password = "", SortedDictionary<string, string>? attributes = null)
+    {
+        var id = _nextRoomId++;
+        var room = new Room
+        {
+            Data = new RoomData
+            {
+                mRoomId = id,
+                mCategoryId = category,
+                mName = name,
+                mCapacity = capacity,
+                mAttributes = attributes ?? new SortedDictionary<string, string>(),
+                mEntryCriteria = new SortedDictionary<string, string>(),
+                mBannedUsers = new List<long>(),
+                mCreationTime = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                mCreatorPersonaName = creator?.UserIdentification.mName ?? "RinkSide",
+                mCreatorUserId = creator?.UserIdentification.mBlazeId ?? 0,
+                mHostPersonaName = creator?.UserIdentification.mName ?? "",
+                mHostUserId = creator?.UserIdentification.mBlazeId ?? 0,
+                mIsUserCreated = creator != null,
+                mAutoRemove = creator != null,
+                mPassword = password,
+                mPseudoValue = "",
+                mRoomNumber = id,
+                mPopulation = 0
+            }
+        };
+        Rooms[id] = room;
+        return room;
+    }
+
+    // ---- helpers ----
+
+    private static BlazeRpcException Error(Blaze3RpcError error) => new(error);
+
+    private static ServerPlayer Me(BlazeRpcContext context) =>
+        ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ?? throw Error(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+
+    private static long Id(ServerPlayer p) => p.UserIdentification.mBlazeId;
+
+    private static Task Notify(ServerPlayer to, RoomsComponentNotification what, object payload) =>
+        to.BlazeServerConnection.NotifyAsync(RoomsComponentBase.Id, (ushort)what, payload, false);
+
+    // Notifications that follow a command go out after its answer, as the game expects.
+    private static void Later(IEnumerable<ServerPlayer> to, RoomsComponentNotification what, object payload)
+    {
+        var list = to.ToList();
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            foreach (var p in list)
+                try { await Notify(p, what, payload); }
+                catch (Exception e) { Logger.Warn($"rooms: {what} to {p.UserIdentification.mName}: {e.Message}"); }
+        });
+    }
+
+    // Several notifications to one player, in order, after the command's answer.
+    private static void LaterInOrder(ServerPlayer to, List<(RoomsComponentNotification What, object Payload)> list)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            foreach (var (what, payload) in list)
+                try { await Notify(to, what, payload); }
+                catch (Exception e) { Logger.Warn($"rooms: {what} to {to.UserIdentification.mName}: {e.Message}"); }
+        });
+    }
+
+    // Tells `to` about the user `who` (UserAdded and their session data), then that they are in
+    // the room.
+    private static void MemberJoinedLater(ServerPlayer to, ServerPlayer who, RoomMemberData member)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            try
+            {
+                await UserSessionsBase.Server.NotifyUserAddedAsync(to.BlazeServerConnection,
+                    new NotifyUserAdded { mUserInfo = who.UserIdentification });
+                await UserSessionsBase.Server.NotifyUserSessionExtendedDataUpdateAsync(to.BlazeServerConnection,
+                    new UserSessionExtendedDataUpdate { mExtendedData = who.ExtendedData, mUserId = Id(who) });
+                await Notify(to, RoomsComponentNotification.RoomMemberJoined, member);
+            }
+            catch (Exception e) { Logger.Warn($"rooms: member {who.UserIdentification.mName} to {to.UserIdentification.mName}: {e.Message}"); }
+        });
+    }
+
+    private static IEnumerable<ServerPlayer> Watchers() =>
+        ServerManager.GetServerPlayers().Values.Where(p => ViewWatchers.Contains(Id(p)));
+
+    private static Room? RoomOf(ServerPlayer player) =>
+        Rooms.Values.FirstOrDefault(r => r.Members.Any(m => Id(m.Player) == Id(player)));
+
+    private static RoomMemberData MemberData(Room room, ServerPlayer player) => new()
+    {
+        mBlazeId = Id(player),
+        mRoomId = room.Data.mRoomId,
+        mMemberAttributes = new SortedDictionary<string, string>()
+    };
+
+    // The room as everyone sees it now (its population is its members).
+    private static RoomData Snapshot(Room room)
+    {
+        var data = room.Data;
+        data.mPopulation = (uint)room.Members.Count;
+        data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes);
+        return data;
+    }
+
+    private static void PopulationChanged()
+    {
+        var update = new RoomsPopulationUpdate
+        {
+            mPopulation = new SortedDictionary<uint, uint>(Rooms.Values.ToDictionary(r => r.Data.mRoomId, r => (uint)r.Members.Count)),
+            mPopulationAttributes = new SortedDictionary<uint, RoomsPopulationUpdate.RoomAttributes>()
+        };
+        Later(Watchers().Concat(Rooms.Values.SelectMany(r => r.Players)).DistinctBy(Id),
+            RoomsComponentNotification.RoomPopulationUpdated, update);
+    }
+
+    // Takes the player out of the room; a host who goes hands the room to the longest member,
+    // and a player-made room that empties goes away.
+    private static void Leave(Room room, ServerPlayer player, bool kicked = false)
+    {
+        var at = room.Members.FindIndex(m => Id(m.Player) == Id(player));
+        if (at < 0) return;
+        room.Members.RemoveAt(at);
+        var id = room.Data.mRoomId;
+        Logger.Info($"room {id} \"{room.Data.mName}\": {player.UserIdentification.mName} {(kicked ? "kicked" : "left")} ({room.Members.Count})");
+        var removed = new RoomMemberRemoved { mRoomId = id, mUserId = Id(player) };
+        Later(room.Players.Append(player), RoomsComponentNotification.RoomMemberLeft, removed);
+
+        if (room.Data.mIsUserCreated && room.Members.Count == 0)
+        {
+            Rooms.Remove(id);
+            Logger.Info($"room {id} \"{room.Data.mName}\" closed (empty)");
+            Later(Watchers(), RoomsComponentNotification.RoomRemovedNotification, new RoomRemoved { mRoomId = id });
+        }
+        else if (room.Data.mHostUserId == Id(player) && room.Members.Count > 0)
+        {
+            var host = room.Members[0].Player;
+            room.Data.mHostUserId = Id(host);
+            room.Data.mHostPersonaName = host.UserIdentification.mName;
+            Logger.Info($"room {id}: {host.UserIdentification.mName} is the host now");
+            Later(room.Players, RoomsComponentNotification.RoomHostTransfer,
+                new RoomHostTransfered { mRoomId = id, mUserId = Id(host) });
+        }
+        PopulationChanged();
+    }
+
+    // A player in a room is in no other: joining one leaves the last.
+    private static (JoinRoomResponse, List<ServerPlayer> others) Join(Room room, ServerPlayer me)
+    {
+        if (RoomOf(me) is { } current && current != room) Leave(current, me);
+        var others = room.Players.Where(p => Id(p) != Id(me)).ToList();
+        if (room.Members.All(m => Id(m.Player) != Id(me)))
+        {
+            if (room.Members.Count >= room.Data.mCapacity) throw Error(Blaze3RpcError.ROOMS_ERR_ROOM_FULL);
+            room.Members.Add((me, MemberData(room, me)));
+            Logger.Info($"room {room.Data.mRoomId} \"{room.Data.mName}\": {me.UserIdentification.mName} joined ({room.Members.Count})");
+        }
+        // The joiner hears of everyone already there; everyone else of the joiner. A member is
+        // only a Blaze id: the game shows them once it knows the user (UserSessions UserAdded,
+        // as Blaze sends before a member it replicates), so that goes first.
+        var member = MemberData(room, me);
+        foreach (var (player, data) in room.Members.Where(m => Id(m.Player) != Id(me)).ToList())
+            MemberJoinedLater(me, player, data);
+        foreach (var other in others) MemberJoinedLater(other, me, member);
+        PopulationChanged();
+        return (new JoinRoomResponse
+        {
+            mViewData = View(),
+            mCategoryData = Categories[room.Data.mCategoryId],
+            mRoomData = Snapshot(room),
+            mMemberData = member,
+            mFailedCriteria = "",
+            mMapVersion = 1
+        }, others);
+    }
+
+    // ---- what the rest of the server asks ----
+
+    // Everyone in a room (the room chat: MessagingComponent).
+    public static List<ServerPlayer> PlayersOf(ulong roomId)
+    {
+        lock (Lock)
+            return Rooms.TryGetValue((uint)roomId, out var r) ? r.Players.ToList() : new List<ServerPlayer>();
+    }
+
+    // The room a player is in (0: none).
+    public static uint RoomIdOf(ServerPlayer player)
+    {
+        lock (Lock)
+            return RoomOf(player)?.Data.mRoomId ?? 0;
+    }
+
+    // A player who signs off leaves their room and the room list.
+    public static void PlayerLeft(ServerPlayer player)
+    {
+        lock (Lock)
+        {
+            ViewWatchers.Remove(Id(player));
+            if (RoomOf(player) is { } room) Leave(room, player);
+        }
+    }
+
+    // ---- commands ----
+
+    // The room list opens (UPDT 1) or closes (0): the view, then (selectCategoryUpdates)
+    // its categories and rooms.
+    [BlazeCommand((ushort)RoomsComponentCommand.selectViewUpdates)]
+    public Task<NullStruct> SelectViewUpdatesAsync(SelectViewUpdatesRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        Logger.Info($"{me.UserIdentification.mName}: selectViewUpdates {request.mUpdates}");
+        lock (Lock)
+        {
+            if (request.mUpdates == 0)
+            {
+                ViewWatchers.Remove(Id(me));
+                return Task.FromResult(new NullStruct());
+            }
+            ViewWatchers.Add(Id(me));
+            LaterInOrder(me, new() { (RoomsComponentNotification.RoomViewAddedNotification, View()) });
+        }
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.selectCategoryUpdates)]
+    public Task<SelectCategoryUpdatesResponse> SelectCategoryUpdatesAsync(SelectCategoryUpdatesRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        Logger.Info($"{me.UserIdentification.mName}: selectCategoryUpdates view {request.mViewId}");
+        if (request.mViewId != ViewId) throw Error(Blaze3RpcError.ROOMS_ERR_UNKNOWN_VIEW);
+        lock (Lock)
+        {
+            ViewWatchers.Add(Id(me));
+            var list = new List<(RoomsComponentNotification, object)>();
+            list.AddRange(Categories.Values.Select(c => (RoomsComponentNotification.RoomCategoryAddedNotification, (object)c)));
+            list.AddRange(Rooms.Values.Select(r => (RoomsComponentNotification.RoomAddedNotification, (object)Snapshot(r))));
+            LaterInOrder(me, list);
+        }
+        return Task.FromResult(new SelectCategoryUpdatesResponse { mViewId = ViewId });
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.getViews)]
+    public Task<NullStruct> GetViewsAsync(NullStruct request, BlazeRpcContext context)
+    {
+        Logger.Info($"{Me(context).UserIdentification.mName}: getViews");
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.joinRoom)]
+    public Task<JoinRoomResponse> JoinRoomAsync(JoinRoomRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        Logger.Info($"{me.UserIdentification.mName}: joinRoom {request.mRoomId} (category {request.mCategoryId}, invited {request.mIsUserInvited})");
+        lock (Lock)
+        {
+            // A room by its id, else (the game's OTP community play) the category's first room
+            // with space.
+            Room? room = request.mRoomId != 0 ? Rooms.GetValueOrDefault(request.mRoomId) : null;
+            if (room == null && request.mCategoryId != 0)
+                room = Rooms.Values.Where(r => r.Data.mCategoryId == request.mCategoryId)
+                    .FirstOrDefault(r => r.Members.Count < r.Data.mCapacity);
+            if (room == null) throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
+            if (room.Data.mBannedUsers.Contains(Id(me))) throw Error(Blaze3RpcError.ROOMS_ERR_JOIN_BANNED);
+            if (!string.IsNullOrEmpty(room.Data.mPassword) && room.Data.mPassword != (request.mPassword ?? "") &&
+                room.Data.mHostUserId != Id(me) && !request.mIsUserInvited)
+                throw Error(Blaze3RpcError.ROOMS_ERR_JOIN_WRONG_PASSWORD);
+            return Task.FromResult(Join(room, me).Item1);
+        }
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.leaveRoom)]
+    public Task<LeaveRoomResponse> LeaveRoomAsync(LeaveRoomRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        Logger.Info($"{me.UserIdentification.mName}: leaveRoom {request.mRoomId}");
+        lock (Lock)
+        {
+            var room = Rooms.GetValueOrDefault(request.mRoomId) ?? RoomOf(me);
+            if (room == null) throw Error(Blaze3RpcError.ROOMS_ERR_NOT_MEMBER);
+            var response = new LeaveRoomResponse { mRoomId = room.Data.mRoomId, mCategoryId = room.Data.mCategoryId };
+            Leave(room, me);
+            return Task.FromResult(response);
+        }
+    }
+
+    // Create Room: a player's own room in the player rooms category, which they host.
+    [BlazeCommand((ushort)RoomsComponentCommand.createRoom)]
+    public Task<CreateRoomResponse> CreateRoomAsync(CreateRoomRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        var name = (request.mName ?? "").Trim();
+        Logger.Info($"{me.UserIdentification.mName}: createRoom \"{name}\" (category {request.mCategoryId}, capacity {request.mCapacity}, " +
+                    $"attribs {string.Join(",", (request.mRoomAttributes ?? new()).Select(a => a.Key + "=" + a.Value))})");
+        lock (Lock)
+        {
+            if (name.Length == 0) throw Error(Blaze3RpcError.ROOMS_ERR_CREATE_BLANK_NAME);
+            if (name.Length > 32) name = name[..32];
+            if (Rooms.Values.Any(r => r.Data.mName.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                throw Error(Blaze3RpcError.ROOMS_ERR_CREATE_DUPLICATE_NAME);
+            if (Rooms.Values.Count(r => r.Data.mIsUserCreated) >= MaxUserRooms) throw Error(Blaze3RpcError.ROOMS_ERR_CREATE_MAX_ROOMS);
+            var category = Categories.TryGetValue(request.mCategoryId, out var c) && c.mIsUserCreated ? c.mCategoryId : UserCategory;
+            var capacity = Math.Clamp(request.mCapacity <= 0 ? UserRoomCapacity : request.mCapacity, 2, UserRoomCapacity);
+            var room = AddRoom(category, name, capacity, me, request.mPassword ?? "",
+                new SortedDictionary<string, string>(request.mRoomAttributes ?? new()));
+            Logger.Info($"room {room.Data.mRoomId} \"{name}\" made by {me.UserIdentification.mName}");
+            Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room));
+            var (joined, _) = Join(room, me);
+            return Task.FromResult(new CreateRoomResponse
+            {
+                mViewData = joined.mViewData, mCategoryData = joined.mCategoryData,
+                mRoomData = joined.mRoomData, mMemberData = joined.mMemberData
+            });
+        }
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.kickUser)]
+    public Task<NullStruct> KickUserAsync(KickUserRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        lock (Lock)
+        {
+            var room = Rooms.GetValueOrDefault(request.mRoomId) ?? throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
+            if (room.Data.mHostUserId != Id(me)) throw Error(Blaze3RpcError.ROOMS_ERR_NO_PERMISSION);
+            var target = room.Members.FirstOrDefault(m => Id(m.Player) == request.mUserId).Player
+                         ?? throw Error(Blaze3RpcError.ROOMS_ERR_MEMBER_NOT_FOUND);
+            if (request.mBanUser && !room.Data.mBannedUsers.Contains(request.mUserId)) room.Data.mBannedUsers.Add(request.mUserId);
+            Later(room.Players, RoomsComponentNotification.RoomKick, new RoomMemberKicked { mRoomId = request.mRoomId, mUserId = request.mUserId });
+            Leave(room, target, kicked: true);
+        }
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.transferRoomHost)]
+    public Task<NullStruct> TransferRoomHostAsync(TransferRoomHostRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        lock (Lock)
+        {
+            var room = Rooms.GetValueOrDefault(request.mRoomId) ?? throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
+            if (room.Data.mHostUserId != Id(me)) throw Error(Blaze3RpcError.ROOMS_ERR_NO_PERMISSION);
+            var target = room.Members.FirstOrDefault(m => Id(m.Player) == request.mUserId).Player
+                         ?? throw Error(Blaze3RpcError.ROOMS_ERR_MEMBER_NOT_FOUND);
+            room.Data.mHostUserId = Id(target);
+            room.Data.mHostPersonaName = target.UserIdentification.mName;
+            Later(room.Players, RoomsComponentNotification.RoomHostTransfer, new RoomHostTransfered { mRoomId = request.mRoomId, mUserId = Id(target) });
+        }
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.setRoomAttributes)]
+    public Task<NullStruct> SetRoomAttributesAsync(SetRoomAttributesRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        lock (Lock)
+        {
+            var room = Rooms.GetValueOrDefault(request.mRoomId) ?? throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
+            if (room.Members.All(m => Id(m.Player) != Id(me))) throw Error(Blaze3RpcError.ROOMS_ERR_NOT_MEMBER);
+            foreach (var (k, v) in request.mRoomAttributes ?? new()) room.Data.mAttributes[k] = v;
+            Later(room.Players, RoomsComponentNotification.RoomAttributesSet, new RoomAttributesSet
+            {
+                mRoomId = request.mRoomId, mRoomAttributes = new SortedDictionary<string, string>(room.Data.mAttributes)
+            });
+        }
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.setMemberAttributes)]
+    public Task<NullStruct> SetMemberAttributesAsync(SetMemberAttributesRequest request, BlazeRpcContext context)
+    {
+        var me = Me(context);
+        lock (Lock)
+        {
+            var room = Rooms.GetValueOrDefault(request.mRoomId) ?? throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
+            var who = request.mBlazeId != 0 ? request.mBlazeId : Id(me);
+            if (who != Id(me) && room.Data.mHostUserId != Id(me)) throw Error(Blaze3RpcError.ROOMS_ERR_NO_PERMISSION);
+            var at = room.Members.FindIndex(m => Id(m.Player) == who);
+            if (at < 0) throw Error(Blaze3RpcError.ROOMS_ERR_MEMBER_NOT_FOUND);
+            var member = room.Members[at].Member;
+            foreach (var (k, v) in request.mMemberAttributes ?? new()) member.mMemberAttributes[k] = v;
+            room.Members[at] = (room.Members[at].Player, member);
+            Later(room.Players, RoomsComponentNotification.MemberAttributesSet, new MemberAttributesSet
+            {
+                mRoomId = request.mRoomId, mBlazeId = who, mMemberAttributes = new SortedDictionary<string, string>(member.mMemberAttributes)
+            });
+        }
+        return Task.FromResult(new NullStruct());
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.lookupRoomData)]
+    public Task<LookupRoomDataList> LookupRoomDataAsync(LookupRoomDataRequest request, BlazeRpcContext context)
+    {
+        lock (Lock)
+            return Task.FromResult(new LookupRoomDataList
+            {
+                mRoomDataList = (request.mRoomIdList ?? new()).Where(Rooms.ContainsKey).Select(id => Snapshot(Rooms[id])).ToList()
+            });
+    }
+
+    [BlazeCommand((ushort)RoomsComponentCommand.toggleJoinedRoomNotifications)]
+    public Task<NullStruct> ToggleJoinedRoomNotificationsAsync(ToggleRoomNotificationsRequest request, BlazeRpcContext context)
     {
         return Task.FromResult(new NullStruct());
     }
 
-    public override Task<NullStruct> SelectCategoryUpdatesAsync(NullStruct request, BlazeRpcContext context)
+    [BlazeCommand((ushort)RoomsComponentCommand.checkEntryCriteria)]
+    public Task<CheckEntryCriteriaResponse> CheckEntryCriteriaAsync(CheckEntryCriteriaRequest request, BlazeRpcContext context)
     {
-        return Task.FromResult(new NullStruct());
-    }
-
-    public override Task<NullStruct> ToggleJoinedRoomNotificationsAsync(NullStruct request, BlazeRpcContext context)
-    {
-        return Task.FromResult(new NullStruct());
+        return Task.FromResult(new CheckEntryCriteriaResponse());
     }
 }
