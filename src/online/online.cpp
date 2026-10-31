@@ -1140,6 +1140,7 @@ void OnTunnelLive(const char* p, int n) {
 
 // Dev/test override: NHL_ONLINE_FRIENDS=Name1,Name2 (all shown online).
 std::vector<Friend> FriendList() {
+  StartTunnelReceiver();  // invites arrive through it, whichever list is shown
   if (const char* env = std::getenv("NHL_ONLINE_FRIENDS"); env && *env) {
     std::vector<Friend> out;
     std::string list = env;
@@ -1152,7 +1153,6 @@ std::vector<Friend> FriendList() {
     return out;
   }
   if (!Tunneled()) return {};
-  StartTunnelReceiver();
   const uint32_t nonce = std::random_device{}() | 1;
   TunnelSend(5, &nonce, 4);
   std::unique_lock lock(g_live_mutex);
@@ -1291,39 +1291,60 @@ extern "C" REX_FUNC(sub_82595D48) {
   __imp__sub_82595D48(ctx, base);
 }
 
-REX_EXTERN(__imp__sub_830D75F0);
-extern "C" REX_FUNC(sub_830D75F0) {
-  if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
-  StartTunnelReceiver();
-  const uint32_t count = ctx.r4.u32, xuids = ctx.r5.u32, overlapped = ctx.r7.u32;
+// The invite picker (XamShowFriendsUI below): its list and each friend's invite
+// (nhl::online::InviteFriend::invite), under g_live_mutex.
+std::atomic<bool> g_picker_open{false};
+bool g_picker_loaded = false;
+std::vector<Friend> g_picker_friends;
+struct PickerInvite {
+  int state = 0;
+  uint32_t id = 0;  // the invite it shows (an older one's answer is not this one's)
+};
+std::unordered_map<uint64_t, PickerInvite> g_picker_invites;
+
+// The picker's invite to a friend has an answer.
+void SetPickerInvite(uint64_t to, uint32_t id, int state) {
+  if (auto it = g_picker_invites.find(to); it != g_picker_invites.end() && it->second.id == id)
+    it->second.state = state;
+}
+
+// Sends a friend an invite to this console's presence session through the server.
+void SendInvite(uint64_t to, uint32_t id = std::random_device{}()) {
   std::vector<uint8_t> info(kSessionInfoSize, 0);
   {
     std::lock_guard lock(g_live_mutex);
     if (auto it = g_sessions.find(g_presence_session); it != g_sessions.end()) info = it->second;
   }
-  for (uint32_t i = 0; i < count && xuids; ++i) {
-    const uint64_t to = LoadBE64(base + xuids + i * 8);
-    const uint32_t id = std::random_device{}();
-    std::vector<char> body(13 + info.size());
-    std::memcpy(body.data(), &id, 4);
-    std::memcpy(body.data() + 4, &to, 8);
-    body[12] = char(info.size());
-    std::memcpy(body.data() + 13, info.data(), info.size());
-    // Datagrams can be lost: repeat until the server answers.
-    std::thread([id, to, body = std::move(body)] {
-      for (int attempt = 0; attempt < 5; ++attempt) {
-        TunnelSend(7, body.data(), body.size());
-        std::unique_lock lock(g_live_mutex);
-        if (g_live_cv.wait_for(lock, std::chrono::milliseconds(700), [&] { return g_invite_acks.count(id) != 0; })) {
-          static const char* const kStatus[] = {"delivered", "not in the game", "not a friend"};
-          const uint8_t status = g_invite_acks[id];
-          REXLOG_INFO("[online] invite to {:016X}: {}", to, status < 3 ? kStatus[status] : "refused");
-          return;
-        }
+  std::vector<char> body(13 + info.size());
+  std::memcpy(body.data(), &id, 4);
+  std::memcpy(body.data() + 4, &to, 8);
+  body[12] = char(info.size());
+  std::memcpy(body.data() + 13, info.data(), info.size());
+  // Datagrams can be lost: repeat until the server answers.
+  std::thread([id, to, body = std::move(body)] {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      TunnelSend(7, body.data(), body.size());
+      std::unique_lock lock(g_live_mutex);
+      if (g_live_cv.wait_for(lock, std::chrono::milliseconds(700), [&] { return g_invite_acks.count(id) != 0; })) {
+        static const char* const kStatus[] = {"delivered", "not in the game", "not a friend"};
+        const uint8_t status = g_invite_acks[id];
+        REXLOG_INFO("[online] invite to {:016X}: {}", to, status < 3 ? kStatus[status] : "refused");
+        SetPickerInvite(to, id, status == 0 ? 2 : 3);
+        return;
       }
-      REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
-    }).detach();
-  }
+    }
+    REXLOG_WARN("[online] invite to {:016X}: no answer from the server", to);
+    std::lock_guard lock(g_live_mutex);
+    SetPickerInvite(to, id, 4);
+  }).detach();
+}
+
+REX_EXTERN(__imp__sub_830D75F0);
+extern "C" REX_FUNC(sub_830D75F0) {
+  if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
+  StartTunnelReceiver();
+  const uint32_t count = ctx.r4.u32, xuids = ctx.r5.u32, overlapped = ctx.r7.u32;
+  for (uint32_t i = 0; i < count && xuids; ++i) SendInvite(LoadBE64(base + xuids + i * 8));
   if (count) MarkFriendGame();
   if (Cfg().trace) REXLOG_INFO("[online] XInviteSend({} players)", count);
   if (overlapped) {
@@ -1356,6 +1377,49 @@ extern "C" REX_FUNC(sub_830D74C0) {
   ctx.r3.u64 = 0;
 }
 
+// DWORD XamShowFriendsUI(user): Online Team Play's "Invite Friends" opens the
+// Guide's friends list to invite from; the SDK has no Guide, so the overlay shows
+// the friends instead (nhl::online::InvitePickerOpen) and invites the chosen ones
+// to the presence session, as XInviteSend does. The game also calls it by itself
+// about a second after any lobby is made; only a call within a second of the right
+// stick reaching the game (NoteInviteButton) opens the list, any other does
+// nothing, as before.
+constexpr int64_t kInviteButtonWindowMs = 1000;
+std::atomic<int64_t> g_invite_button_at{INT64_MIN / 2};  // steady_clock ms
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void OpenInvitePicker() {
+  StartTunnelReceiver();
+  if (!g_picker_open.exchange(true)) {
+    {
+      std::lock_guard lock(g_live_mutex);
+      g_picker_loaded = false;
+      g_picker_invites.clear();
+    }
+    REXLOG_INFO("[online] invite friends");
+    // FriendList waits for the server's answer: not on the guest's thread.
+    std::thread([] {
+      std::vector<Friend> list = FriendList();
+      std::stable_partition(list.begin(), list.end(), [](const Friend& f) { return f.online; });
+      std::lock_guard lock(g_live_mutex);
+      g_picker_friends = std::move(list);
+      g_picker_loaded = true;
+    }).detach();
+  }
+}
+
+REX_HOOK_RAW(__imp__XamShowFriendsUI) {
+  NHL_SDK(XamShowFriendsUI);
+  CallSdk();  // a stub: nothing shows
+  if (!Cfg().enabled || !Tunneled()) return;
+  if (NowMs() - g_invite_button_at.load(std::memory_order_relaxed) <= kInviteButtonWindowMs) OpenInvitePicker();
+  ctx.r3.u64 = 0;
+}
+
 }  // namespace
 
 namespace nhl::online {
@@ -1382,6 +1446,35 @@ void AnswerInvite(bool accept) {
     REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
   }
 }
+
+bool InvitePickerOpen() { return g_picker_open.load(std::memory_order_relaxed); }
+
+void NoteInviteButton() { g_invite_button_at.store(NowMs(), std::memory_order_relaxed); }
+
+bool InvitePickerFriends(std::vector<InviteFriend>* out) {
+  std::lock_guard lock(g_live_mutex);
+  out->clear();
+  if (!g_picker_loaded) return false;
+  for (const Friend& f : g_picker_friends) {
+    const auto it = g_picker_invites.find(f.xuid);
+    out->push_back({f.xuid, f.name, f.online, it != g_picker_invites.end() ? it->second.state : 0});
+  }
+  return true;
+}
+
+void InviteToGame(uint64_t xuid) {
+  const uint32_t id = std::random_device{}();
+  {
+    std::lock_guard lock(g_live_mutex);
+    PickerInvite& invite = g_picker_invites[xuid];
+    if (invite.state == 1) return;  // already on its way
+    invite = {1, id};
+  }
+  SendInvite(xuid, id);
+  MarkFriendGame();
+}
+
+void CloseInvitePicker() { g_picker_open.store(false); }
 
 bool InFriendGame() { return Cfg().enabled && g_friend_game.load(); }
 
