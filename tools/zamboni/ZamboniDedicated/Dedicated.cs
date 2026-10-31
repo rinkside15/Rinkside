@@ -68,9 +68,13 @@ public sealed class Dedicated
     // Lagging ends only below this (a connection hovering around LagKickUnackedMs would
     // otherwise restart LagKickSustainMs every few hundred ms and never be dropped).
     private const int LagRecoveredUnackedMs = 500;
-    private const int LagKickSustainMs = 3000;
-    // Silent this long = gone.
-    private const int LagKickSilenceMs = 3000;
+    // A player whose packets still arrive but who stops acknowledging ours only slows their
+    // own copy (the others never wait for them; the sync vote catches a copy that drifts).
+    // 3 s dropped a player on a clean line with a minute left (unacked 1900 ms, silent
+    // 34 ms; live, 2026-10-31), so only a long stretch counts.
+    private const int LagKickSustainMs = 10000;
+    // Silent this long = gone (the stall kick, StallKickMs, is the same).
+    private const int LagKickSilenceMs = 5000;
     // Dropouts: a silence makes the lagger's game re-simulate the ticks it missed, and that
     // re-simulation does not always land on the same state (float differences). That used
     // to rewind the whole lobby, so 0.75 s of silence was a kick and two 0.5 s dropouts in
