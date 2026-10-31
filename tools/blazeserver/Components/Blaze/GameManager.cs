@@ -123,6 +123,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        LogCreate("resetDedicatedServer", host, request);
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
 
@@ -506,6 +507,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         var serverGame = await ServerGame.CreateAsync(host, request, zamboniTopology);
 
@@ -516,6 +518,13 @@ internal class GameManager : GameManagerBase.Server
         {
             mGameId = serverGame.ReplicatedGameData.mGameId
         };
+    }
+
+    private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)
+    {
+        Logger.Info($"{host?.UserIdentification.mName}: {rpc} (topology {request.mNetworkTopology}, " +
+                    $"slots {string.Join("/", request.mSlotCapacities ?? new())}, settings {request.mGameSettings}, " +
+                    $"attribs {string.Join(",", (request.mGameAttribs ?? new()).Select(a => a.Key + "=" + a.Value))})");
     }
 
     public static void UpdateGameLobbies()
