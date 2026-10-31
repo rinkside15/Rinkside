@@ -41,6 +41,10 @@ public sealed class Dedicated
     private const int KeepaliveMs = 500;
     private const int SyncIntervalMs = 200;
     private const int StallKickMs = 5000;
+    // Before the match starts (the lobby, loading into the match) a game can go quiet for a
+    // while: loading a match blocks some copies for several seconds, longer on slow disks or
+    // the first time under Proton. 5 s dropped those players while they loaded.
+    private const int StallKickLoadingMs = 30000;
 
     // Lag kick, during the match only: a player whose connection can't keep up is dropped
     // so the others play on (a lagging player otherwise drags every copy into the game's
@@ -50,7 +54,9 @@ public sealed class Dedicated
     // silent for LagKickSilenceMs = kicked. (Ticks without their input are no measure:
     // healthy players send few inputs during stoppages.) Measured on the test rig: a
     // healthy connection stays under 50 ms, 80 ms + jitter with 1% loss about 230 ms.
-    private const int LagKickGraceMs = 10000;
+    // The first seconds of a match stutter on some copies (first-time shader builds, the
+    // arena and crowd streaming in). The sync vote still drops a player who falls out of step.
+    private const int LagKickGraceMs = 30000;
     // A player's own grace starts when their game acknowledges the first packet sent after
     // the match started (a game still loading sends but doesn't acknowledge): one that took
     // longer to load was dropped as lagging 10 s in while it was still on the loading screen
@@ -534,7 +540,8 @@ public sealed class Dedicated
 
             long silence = now - player.ReliableConnection.LastReceiveMs;
 
-            if (player.ReliableConnection.LastReceiveMs != 0 && silence >= StallKickMs)
+            long stallKickMs = _matchStartedMs < 0 ? StallKickLoadingMs : StallKickMs;
+            if (player.ReliableConnection.LastReceiveMs != 0 && silence >= stallKickMs)
             {
                 RemovePlayer(player);
                 Logger.Info($"Player {player} stalled. Kicking from server.");
