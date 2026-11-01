@@ -735,6 +735,9 @@ class NhllegacyApp : public rex::ReXApp {
       display_mode_.store(mode, std::memory_order_relaxed);
       const bool fs = mode != nhl::kWindowed;
       if (mode == nhl::kBorderless) rex::ui::vulkan::SetFullscreenExclusive(false);
+      // Picking fullscreen again tries exclusive mode again after a refusal (the
+      // presenter otherwise stays borderless for the session once refused).
+      if (mode == nhl::kExclusiveFullscreen) rex::ui::vulkan::RetryFullscreenExclusive();
       app_context().CallInUIThreadDeferred([this, resize_window_now, fs]() {
         if (auto* w = window()) {
           if (w->IsFullscreen() != fs) w->SetFullscreen(fs);
