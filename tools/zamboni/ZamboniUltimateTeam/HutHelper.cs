@@ -170,15 +170,9 @@ public static class HutHelper
     public static async Task<bool> Withdraw(long userId, int amount)
     {
         if (UltimateTeam.Sandbox) return true;
-        var generalIfo = await HutManager.GetGeneralInfo(userId);
-        var currentCredits = generalIfo.Value.mCredits;
-
-        if (currentCredits < amount) return false;
         if (amount <= 0) return true;
 
-        var updated = generalIfo.Value with { mCredits = currentCredits - amount };
-
-        await HutManager.SetGeneralInfo(updated, userId);
+        if (!await HutManager.AddPucks(userId, -amount)) return false;
         await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
 
         return true;
@@ -193,11 +187,7 @@ public static class HutHelper
             return false;
         }
 
-        var generalInfo = await HutManager.GetGeneralInfo(userId);
-
-        var updated = generalInfo.Value with { mCredits = generalInfo.Value.mCredits + amount };
-
-        await HutManager.SetGeneralInfo(updated, userId);
+        if (!await HutManager.AddPucks(userId, amount)) return false;
         await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
 
         return true;
@@ -212,9 +202,6 @@ public static class HutHelper
 
     public static async Task IncrementGeneralInfo(long userId, Outcome outcome)
     {
-        var generalInfo = await HutManager.GetGeneralInfo(userId);
-        var stats = new List<int>(generalInfo.Value.mStats);
-
         var index = outcome switch
         {
             Outcome.WIN => 8,
@@ -223,11 +210,7 @@ public static class HutHelper
             _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         };
 
-        stats[index]++;
-
-        var updated = generalInfo.Value with { mStats = stats };
-
-        await HutManager.SetGeneralInfo(updated, userId);
+        await HutManager.IncrementStat(userId, index);
         await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
     }
 
