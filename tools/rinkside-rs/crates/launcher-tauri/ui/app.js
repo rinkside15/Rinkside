@@ -341,7 +341,7 @@
     const chip = $("#accountChip");
     rebuild(chip, `${S.signed_in}|${S.username}|${S.initial}`, () => S.signed_in
       ? `<span class="avatar">${esc(S.initial || "?")}<span class="on"></span></span><span class="who">${esc(S.username)}</span>`
-      : `<span class="avatar ghost">${icon("user")}</span><span class="cta">Sign in</span>`);
+      : `<span class="avatar ghost">${icon("user")}</span><span class="chip-cta">Sign in</span>`);
     const badge = $("#railBadge");
     show(badge, S.incoming_requests > 0);
     setText(badge, S.incoming_requests);
@@ -620,7 +620,7 @@
       : `<table class="tbl"><thead><tr><th>Result</th><th>Opponent</th><th class="n">Score</th><th class="n">Rating</th></tr></thead><tbody>` +
         S.recent.map((g, k) => {
           const r = [["p", "-"], ["w", "W"], ["l", "L"], ["d", "D"]][g.result] || ["p", "-"];
-          const tone = g.elo_tone === 1 ? "up" : g.elo_tone === 2 ? "down" : "muted";
+          const tone = g.elo_tone === 1 ? "gain" : g.elo_tone === 2 ? "loss" : "muted";
           return `<tr style="--k:${k}"><td><span class="res ${r[0]}">${r[1]}</span></td>
             <td><b>vs ${esc(g.opponent)}</b><small>Rated ${esc(g.opponent_elo)}</small></td>
             <td class="n strong">${esc(g.score.replace(/\s+-\s+/, "-"))}</td><td class="n ${tone}">${esc(g.elo_text)}</td></tr>`;
