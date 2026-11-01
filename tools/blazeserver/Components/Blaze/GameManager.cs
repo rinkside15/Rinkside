@@ -15,7 +15,6 @@ internal class GameManager : GameManagerBase.Server
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private static readonly Timer Timer;
-    public static ConcurrentQueue<ulong> StaleGames = new();
 
     static GameManager()
     {
@@ -65,10 +64,20 @@ internal class GameManager : GameManagerBase.Server
                 users.Remove(queuedPlayerB);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerA.ServerPlayer.UserIdentification.mAccountId);
                 ServerManager.RemoveQueuedPlayerByUserId(queuedPlayerB.ServerPlayer.UserIdentification.mAccountId);
+                // An EASHL practice is one club's game: every member who searched goes into it
+                // (each member searches on their own, all at once), not two by two.
+                var rest = new List<QueuedPlayer>();
+                if (Rule(queuedPlayerA, "ClubIDPractice") != "")
+                {
+                    rest.AddRange(users);
+                    users.Clear();
+                    foreach (var r in rest) ServerManager.RemoveQueuedPlayerByUserId(r.ServerPlayer.UserIdentification.mAccountId);
+                }
 
                 Logger.Info($"match: {queuedPlayerA.ServerPlayer.UserIdentification.mName} (host) vs " +
-                            $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}");
-                _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest);
+                            $"{queuedPlayerB.ServerPlayer.UserIdentification.mName}" +
+                            string.Concat(rest.Select(r => ", " + r.ServerPlayer.UserIdentification.mName)));
+                _ = SendToMatchMakingGame(queuedPlayerA, queuedPlayerB, queuedPlayerA.StartMatchmakingRequest, rest);
             }
         }
     }
@@ -99,7 +108,7 @@ internal class GameManager : GameManagerBase.Server
         if (Rule(queued, "OSDK_gameMode") == "5") return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
         if (data.mGameAttribs == null ||
-            MatchRules.Any(r => (data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
+            MatchRules.Any(r => Normal(r, data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
         var capacity = data.mSlotCapacities.Sum(c => (int)c);
         return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= capacity;
@@ -136,16 +145,21 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
-    // The rules two searches (or a search and an open game) must agree on.
-    private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules" };
+    // The rules two searches (or a search and an open game) must agree on. An EASHL
+    // practice searches as a Drop-In (mode 3, ClubRules 1) with its club in ClubIDPractice:
+    // it only meets the same club's practice, and a Drop-In never lands in a practice.
+    private static readonly string[] MatchRules = { "OSDK_gameMode", "OSDK_rosterVersion", "ClubRules", "ClubIDPractice" };
 
     private static string Rule(QueuedPlayer player, string name) => Rule(player.StartMatchmakingRequest, name);
 
     private static string Rule(StartMatchmakingRequest request, string name)
     {
         var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
-        return prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "";
+        return Normal(name, prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "");
     }
+
+    // No practice club is "" (a search may also say 0).
+    private static string Normal(string rule, string value) => rule == "ClubIDPractice" && value == "0" ? "" : value;
 
     // A search asks for its topology: Online Team Play, EASHL Drop-In and club games ask
     // for a dedicated game server, which they get from the game server provider. Given a
@@ -162,7 +176,8 @@ internal class GameManager : GameManagerBase.Server
             : configured;
     }
 
-    private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest)
+    private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
+                                                    List<QueuedPlayer>? more = null)
     {
         var zamboniTopology = TopologyFor(startMatchmakingRequest);
 
@@ -173,6 +188,15 @@ internal class GameManager : GameManagerBase.Server
         await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
         await AddCompanions(serverGame, host);
         await AddCompanions(serverGame, notHost);
+        foreach (var joiner in more ?? new List<QueuedPlayer>())
+        {
+            if (!ServerManager.IsConnected(joiner.ServerPlayer) || !serverGame.HasSpaceForPlayer()) continue;
+            await Task.Delay(500);
+            await serverGame.AddGameParticipant(joiner.ServerPlayer,
+                ServerGame.MatchmakingReason(joiner.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+            await AddCompanions(serverGame, joiner);
+        }
+        UpdateGameLobbies();
     }
 
     // The rest of a group whose leader found the game (an EASHL club lobby) follow
@@ -287,12 +311,14 @@ internal class GameManager : GameManagerBase.Server
         return null;
     }
 
-    // A game browser list a client subscribed to (the lobby room's games, a game browser
-    // screen): its criteria, and the games it was last sent, so updates name what went away.
-    private class GameList
+    // A game list (the game browser, EASHL's club and practice rooms looking for their club's
+    // game): each subscription is its own list, told only of the open games its criteria
+    // take (see Matches), as Blaze does. Every list used to get every open game on the server
+    // (an EASHL room asking for its own club's game got strangers' Drop-In lobbies).
+    private sealed class GameList
     {
         public uint Id;
-        public ServerPlayer Owner = null!;
+        public ServerPlayer Player = null!;
         public GetGameListRequest Request;
         // A user set's list (getUserSetGameListSubscription): the games of the set's users,
         // a lobby room's members (component 21), started or not. 0: a criteria list.
@@ -300,82 +326,90 @@ internal class GameManager : GameManagerBase.Server
         public HashSet<ulong> Sent = new();
     }
 
-    // A lobby room's game list: the games its members are in, kept up to date like the
-    // other lists. The SDK gives this command no response type, so ZamboniCoreServer answers
-    // it (a GetGameListResponse) with this.
+    // A lobby room's game list (Community > Lobby): the games its members are in, kept up to
+    // date like the other lists. The SDK gives this command no response type, so
+    // ZamboniCoreServer answers it (a GetGameListResponse) with this.
     public static GetGameListResponse SubscribeUserSet(ServerPlayer owner, GetUserSetGameListSubscriptionRequest request)
     {
         var set = request.mUserSetId;
         GameList list;
-        lock (GameListLock)
+        lock (ListLock)
         {
             list = new GameList
             {
-                Id = _nextGameListId++, Owner = owner,
+                Id = _nextListId++, Player = owner,
                 RoomId = set.Type.Component == RoomsComponentBase.Id ? (ulong)set.Id : ulong.MaxValue
             };
-            GameLists[list.Id] = list;
+            Lists[list.Id] = list;
         }
-        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}");
+        var games = Matching(list).ToList();
+        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}: {games.Count} games");
         _ = Task.Run(async () =>
         {
             await Task.Delay(100);  // after the answer
-            UpdateGameLobbies();
+            SendList(list, games);
         });
         return new GetGameListResponse
         {
             mListId = list.Id,
             mMaxPossibleFitScore = 10,
-            mNumberOfGamesToBeDownloaded = (uint)ServerManager.GetServerGames().Values.Count(g => Listed(g, list))
+            mNumberOfGamesToBeDownloaded = (uint)games.Count
         };
     }
 
-    private static readonly object GameListLock = new();
-    private static readonly Dictionary<uint, GameList> GameLists = new();
-    private static uint _nextGameListId = 1;
+    private static readonly object ListLock = new();
+    private static readonly Dictionary<uint, GameList> Lists = new();
+    private static uint _nextListId = 1;
 
     public override Task<GetGameListResponse> GetGameListSubscriptionAsync(GetGameListRequest request, BlazeRpcContext context)
     {
-        var owner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)
-                    ?? throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+        var player = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (player == null) throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
         GameList list;
-        lock (GameListLock)
+        lock (ListLock)
         {
-            list = new GameList { Id = _nextGameListId++, Owner = owner, Request = request };
-            GameLists[list.Id] = list;
+            list = new GameList { Id = _nextListId++, Player = player, Request = request };
+            Lists[list.Id] = list;
         }
-        var rules = request.mListCriteria.mGenericRulePrefsList ?? new();
-        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} \"{request.mListConfigName}\" (capacity {request.mListCapacity}, " +
-                    $"rules {string.Join(",", rules.Select(r => r.mRuleName + "=" + string.Join("/", r.mDesiredValues ?? new())))})");
-        var count = (uint)ServerManager.GetServerGames().Values.Count(g => Listed(g, list));
-        UpdateGameLobbies();
-
+        var games = Matching(list).Take(Math.Max(1, (int)request.mListCapacity)).ToList();
+        Logger.Debug($"{player.UserIdentification.mName}: game list {list.Id} ({ListRules(request)}): {games.Count} games");
+        // The list's contents follow the answer, as one final update.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(50);
+            SendList(list, games);
+        });
         return Task.FromResult(new GetGameListResponse
         {
             mListId = list.Id,
             mMaxPossibleFitScore = 10,
-            mNumberOfGamesToBeDownloaded = count
+            mNumberOfGamesToBeDownloaded = (uint)games.Count
         });
     }
 
     public override Task<NullStruct> DestroyGameListAsync(DestroyGameListRequest request, BlazeRpcContext context)
     {
-        lock (GameListLock) GameLists.Remove(request.mListId);
+        lock (ListLock) Lists.Remove(request.mListId);
         return Task.FromResult(new NullStruct());
     }
 
     // A player who signs off: their game lists go.
     public static void PlayerLeft(ServerPlayer player)
     {
-        lock (GameListLock)
-            foreach (var id in GameLists.Values.Where(l => ReferenceEquals(l.Owner, player)).Select(l => l.Id).ToList())
-                GameLists.Remove(id);
+        lock (ListLock)
+            foreach (var id in Lists.Values.Where(l => ReferenceEquals(l.Player, player)).Select(l => l.Id).ToList())
+                Lists.Remove(id);
     }
 
-    // A game a list shows: one that can still be joined, with the list's protocol, whose
-    // attributes agree with every rule of the list's criteria the game has an attribute for
-    // (the game mode, the roster version, the lobby room it was made in: OSDK_roomId).
-    private static bool Listed(ServerGame game, GameList list)
+    private static string ListRules(GetGameListRequest request) =>
+        string.Join(",", (request.mListCriteria.mGenericRulePrefsList ?? new())
+            .Where(r => r.mMinFitThresholdName == "OSDK_matchExact")
+            .Select(r => r.mRuleName + "=" + string.Join("/", r.mDesiredValues ?? new())));
+
+    // An open game a list takes: same protocol, joinable, and for every rule the list asks to
+    // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
+    // A lobby room's list (RoomId) takes every game one of the room's members is in.
+    private static bool Matches(GameList list, ServerGame game)
     {
         var data = game.ReplicatedGameData;
         if (list.RoomId != 0)
@@ -385,16 +419,37 @@ internal class GameManager : GameManagerBase.Server
         }
         if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
         if (!game.HasSpaceForPlayer()) return false;
-        if (!string.IsNullOrEmpty(list.Request.mGameProtocolVersionString) &&
-            list.Request.mGameProtocolVersionString != data.mGameProtocolVersionString) return false;
-        var attribs = data.mGameAttribs ?? new SortedDictionary<string, string>();
-        foreach (var rule in list.Request.mListCriteria.mGenericRulePrefsList ?? new())
+        var request = list.Request;
+        if (!string.IsNullOrEmpty(request.mGameProtocolVersionString) &&
+            request.mGameProtocolVersionString != data.mGameProtocolVersionString) return false;
+        foreach (var rule in request.mListCriteria.mGenericRulePrefsList ?? new())
         {
-            var wanted = rule.mDesiredValues ?? new();
-            if (wanted.Count == 0 || wanted.Contains("abstain") || !attribs.TryGetValue(rule.mRuleName, out var value)) continue;
-            if (!wanted.Contains(value)) return false;
+            if (rule.mMinFitThresholdName != "OSDK_matchExact" || rule.mDesiredValues is not { Count: > 0 }) continue;
+            var have = Normal(rule.mRuleName, data.mGameAttribs?.GetValueOrDefault(rule.mRuleName) ?? "");
+            if (!rule.mDesiredValues.Any(v => Normal(rule.mRuleName, v) == have)) return false;
         }
         return true;
+    }
+
+    private static IEnumerable<ServerGame> Matching(GameList list) =>
+        ServerManager.GetServerGames().Values.Where(g => Matches(list, g));
+
+    private static void SendList(GameList list, List<ServerGame> games)
+    {
+        List<ulong> removed;
+        lock (ListLock)
+        {
+            var now = games.Select(g => g.ReplicatedGameData.mGameId).ToHashSet();
+            removed = list.Sent.Where(id => !now.Contains(id)).ToList();
+            list.Sent = now;
+        }
+        NotifyGameListUpdateAsync(list.Player.BlazeServerConnection, new NotifyGameListUpdate
+        {
+            mIsFinalUpdate = 1,
+            mListId = list.Id,
+            mRemovedGameList = removed,
+            mUpdatedGames = games.Select(g => BrowserData(g, list.Player)).ToList()
+        }, true);
     }
 
     public override Task<NullStruct> FinalizeGameCreationAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
@@ -597,6 +652,7 @@ internal class GameManager : GameManagerBase.Server
                 mGameSettings = request.mGameSettings,
                 mGameId = request.mGameId
             });
+        UpdateGameLobbies();
         return Task.FromResult(new NullStruct());
     }
 
@@ -623,87 +679,67 @@ internal class GameManager : GameManagerBase.Server
                     $"attribs {string.Join(",", (request.mGameAttribs ?? new()).Select(a => a.Key + "=" + a.Value))})");
     }
 
-    // Every game list gets the games it shows now, and the ids of those it showed that it no
-    // longer does (ended, full, started, changed).
+    // Every open list hears of the games that now match it and of those that no longer do.
     public static void UpdateGameLobbies()
     {
-        List<(GameList List, List<ServerGame> Games, List<ulong> Removed)> updates = new();
-        lock (GameListLock)
-            foreach (var list in GameLists.Values.ToList())
-            {
-                if (!ServerManager.IsConnected(list.Owner))
-                {
-                    GameLists.Remove(list.Id);
-                    continue;
-                }
-                var games = ServerManager.GetServerGames().Values.Where(g => Listed(g, list)).ToList();
-                var now = games.Select(g => g.ReplicatedGameData.mGameId).ToHashSet();
-                var removed = list.Sent.Where(id => !now.Contains(id)).ToList();
-                if (games.Count == 0 && removed.Count == 0 && list.Sent.Count > 0) continue;
-                list.Sent = now;
-                updates.Add((list, games, removed));
-            }
-        foreach (var (list, games, removed) in updates)
-            NotifyGameListUpdateAsync(list.Owner.BlazeServerConnection, new NotifyGameListUpdate
-            {
-                mIsFinalUpdate = 1,
-                mListId = list.Id,
-                mRemovedGameList = removed,
-                mUpdatedGames = GetLobbies(list.Owner, games)
-            }, true);
+        List<GameList> lists;
+        lock (ListLock)
+        {
+            foreach (var gone in Lists.Values.Where(l => !ServerManager.IsConnected(l.Player)).ToList())
+                Lists.Remove(gone.Id);
+            lists = Lists.Values.ToList();
+        }
+        foreach (var list in lists)
+        {
+            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList()); }
+            catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
+        }
     }
 
-    private static List<GameBrowserMatchData> GetLobbies(ServerPlayer searcher, List<ServerGame> games)
+    private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher)
     {
-        var lobbies = new List<GameBrowserMatchData>();
-        foreach (var serverGame in games)
-        {
-
-            var participants = new List<GameBrowserPlayerData>();
-            foreach (var gamePlayer in serverGame.ReplicatedGamePlayers.Values)
-                participants.Add(new GameBrowserPlayerData
-                {
-                    mAccountLocale = gamePlayer.mAccountLocale,
-                    mExternalId = gamePlayer.mExternalId,
-                    mPlayerAttribs = gamePlayer.mPlayerAttribs,
-                    mPlayerId = gamePlayer.mPlayerId,
-                    mPlayerName = gamePlayer.mPlayerName,
-                    mPlayerState = gamePlayer.mPlayerState,
-                    mTeamIndex = gamePlayer.mTeamIndex
-                });
-
-            lobbies.Add(new GameBrowserMatchData
+        var participants = new List<GameBrowserPlayerData>();
+        foreach (var gamePlayer in serverGame.ReplicatedGamePlayers.Values)
+            participants.Add(new GameBrowserPlayerData
             {
-                mFitScore = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1),
-                mGameData = new GameBrowserGameData
-                {
-                    mAdminPlayerList = serverGame.ReplicatedGameData.mAdminPlayerList,
-                    mEntryCriteriaMap = serverGame.ReplicatedGameData.mEntryCriteriaMap,
-                    mGameAttribs = serverGame.ReplicatedGameData.mGameAttribs,
-                    mGameId = serverGame.ReplicatedGameData.mGameId,
-                    mGameName = serverGame.ReplicatedGameData.mGameName,
-                    mGameProtocolVersionString = serverGame.ReplicatedGameData.mGameProtocolVersionString,
-                    mGameRoster = participants,
-                    mGameSettings = serverGame.ReplicatedGameData.mGameSettings,
-                    mGameState = serverGame.ReplicatedGameData.mGameState,
-                    mHostId = serverGame.ReplicatedGameData.mPlatformHostInfo.mPlayerId,
-                    mHostNetworkAddressList = serverGame.ReplicatedGameData.mHostNetworkAddressList,
-                    mNetworkTopology = serverGame.ReplicatedGameData.mNetworkTopology,
-                    mPersistedGameId = serverGame.ReplicatedGameData.mPersistedGameId,
-                    mPingSiteAlias = serverGame.ReplicatedGameData.mPingSiteAlias,
-                    mPlayerCounts = new List<ushort>
-                    {
-                        (ushort)serverGame.ReplicatedGamePlayers.Count
-                    },
-                    mPresenceMode = serverGame.ReplicatedGameData.mPresenceMode,
-                    mQueueCapacity = serverGame.ReplicatedGameData.mQueueCapacity,
-                    mQueueCount = serverGame.ReplicatedGameData.mQueueCapacity,
-                    mSlotCapacities = serverGame.ReplicatedGameData.mSlotCapacities,
-                    mVoipTopology = VoipTopology.VOIP_DISABLED
-                }
+                mAccountLocale = gamePlayer.mAccountLocale,
+                mExternalId = gamePlayer.mExternalId,
+                mPlayerAttribs = gamePlayer.mPlayerAttribs,
+                mPlayerId = gamePlayer.mPlayerId,
+                mPlayerName = gamePlayer.mPlayerName,
+                mPlayerState = gamePlayer.mPlayerState,
+                mTeamIndex = gamePlayer.mTeamIndex
             });
-        }
 
-        return lobbies;
+        return new GameBrowserMatchData
+        {
+            mFitScore = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1),
+            mGameData = new GameBrowserGameData
+            {
+                mAdminPlayerList = serverGame.ReplicatedGameData.mAdminPlayerList,
+                mEntryCriteriaMap = serverGame.ReplicatedGameData.mEntryCriteriaMap,
+                mGameAttribs = serverGame.ReplicatedGameData.mGameAttribs,
+                mGameId = serverGame.ReplicatedGameData.mGameId,
+                mGameName = serverGame.ReplicatedGameData.mGameName,
+                mGameProtocolVersionString = serverGame.ReplicatedGameData.mGameProtocolVersionString,
+                mGameRoster = participants,
+                mGameSettings = serverGame.ReplicatedGameData.mGameSettings,
+                mGameState = serverGame.ReplicatedGameData.mGameState,
+                mHostId = serverGame.ReplicatedGameData.mPlatformHostInfo.mPlayerId,
+                mHostNetworkAddressList = serverGame.ReplicatedGameData.mHostNetworkAddressList,
+                mNetworkTopology = serverGame.ReplicatedGameData.mNetworkTopology,
+                mPersistedGameId = serverGame.ReplicatedGameData.mPersistedGameId,
+                mPingSiteAlias = serverGame.ReplicatedGameData.mPingSiteAlias,
+                mPlayerCounts = new List<ushort>
+                {
+                    (ushort)serverGame.ReplicatedGamePlayers.Count
+                },
+                mPresenceMode = serverGame.ReplicatedGameData.mPresenceMode,
+                mQueueCapacity = serverGame.ReplicatedGameData.mQueueCapacity,
+                mQueueCount = serverGame.ReplicatedGameData.mQueueCapacity,
+                mSlotCapacities = serverGame.ReplicatedGameData.mSlotCapacities,
+                mVoipTopology = VoipTopology.VOIP_DISABLED
+            }
+        };
     }
 }

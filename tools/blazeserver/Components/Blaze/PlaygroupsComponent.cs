@@ -52,6 +52,10 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
 
     private static BlazeRpcException Error(Blaze3RpcError error) => new(error);
 
+    // A room's attributes for the log (lineup, practice type, a member's pro card; no chat).
+    private static string Attrs(SortedDictionary<string, string>? attributes) =>
+        string.Join(",", (attributes ?? new()).Select(a => a.Key + "=" + (a.Value.Length > 60 ? a.Value[..60] + "..." : a.Value)));
+
     private static ServerPlayer Me(BlazeRpcContext context) =>
         ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ?? throw Error(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
 
@@ -235,6 +239,7 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
             var group = Find(request.mPlaygroupId);
             foreach (var (k, v) in request.mPlaygroupAttributes ?? new SortedDictionary<string, string>())
                 group.Info.mPlaygroupAttributes[k] = v;
+            Logger.Info($"playgroup {request.mPlaygroupId}: attributes {Attrs(request.mPlaygroupAttributes)}");
             var attributes = new SortedDictionary<string, string>(group.Info.mPlaygroupAttributes);
             ToAll(group.Players, p => PlaygroupsComponentBase.Server.NotifyPlaygroupAttributesSetAsync(p.BlazeServerConnection, new NotifyPlaygroupAttributesSet
             {
@@ -259,6 +264,7 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
             group.Members[at] = (group.Members[at].Player, member);
             foreach (var (k, v) in request.mMemberAttributes ?? new SortedDictionary<string, string>())
                 member.mMemberAttributes[k] = v;
+            Logger.Info($"playgroup {request.mPlaygroupId}: {group.Members[at].Player.UserIdentification.mName} sets {Attrs(request.mMemberAttributes)}");
             var attributes = new SortedDictionary<string, string>(member.mMemberAttributes);
             ToAll(group.Players, p => PlaygroupsComponentBase.Server.NotifyMemberAttributesSetAsync(p.BlazeServerConnection, new NotifyMemberAttributesSet
             {

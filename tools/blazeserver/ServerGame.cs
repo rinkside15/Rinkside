@@ -417,13 +417,6 @@ public class ServerGame
 
     private void RemoveGame()
     {
-        GameManager.StaleGames.Enqueue(ReplicatedGameData.mGameId);
-
-        while (GameManager.StaleGames.Count > 20)
-        {
-            GameManager.StaleGames.TryDequeue(out _);
-        }
-
         _ = GameServerCommunicator.DestroyInstance(this);
 
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
@@ -443,6 +436,7 @@ public class ServerGame
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
         foreach (var participant in ServerPlayers.Values.ToList())
             ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
+        GameManager.UpdateGameLobbies();
     }
 
     // A search that takes any value of a game rule sends "abstain" for it (Online Team

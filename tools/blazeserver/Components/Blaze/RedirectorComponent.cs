@@ -34,6 +34,8 @@ internal class RedirectorComponent : RedirectorComponentBase.Server
     // internet get the public address (CoreServerIp).
     private static string CoreServerHost(BlazeRpcContext context)
     {
+        // Test rigs: NHL_TEST_CORE_HOST sends every game to that address (a delaying proxy).
+        if (Environment.GetEnvironmentVariable("NHL_TEST_CORE_HOST") is { Length: > 0 } forced) return forced;
         var socket = context.Connection.Socket;
         if (socket.RemoteEndPoint is IPEndPoint remote && socket.LocalEndPoint is IPEndPoint local)
         {

@@ -32,7 +32,7 @@ own and no second matchmaking system.
 | Rooms (component 21): views, categories, rooms, members | `tools/blazeserver/Components/Blaze/RoomsComponent.cs` |
 | Room chat (Messaging to component 21) | `MessagingComponent.cs` |
 | A room's games: `getUserSetGameListSubscription` | `GameManager.SubscribeUserSet`, answered in `ZamboniCoreServer.cs` |
-| Game browser lists (per subscription, criteria, removals) | `GameManager.cs` (`GameList`, `Listed`, `UpdateGameLobbies`) |
+| Game browser lists (per subscription, criteria, removals) | `GameManager.cs` (`GameList`, `Matches`, `SubscribeUserSet`, `UpdateGameLobbies`) |
 | Who is in which game (session data ULST, game objects 4/1) | `ServerManager.SetUserGame`, called from `ServerGame.cs` |
 | Team Play's room category for the client | `UtilComponent.cs` (`OSDK_OTP_ROOM_CAT_ID`) |
 
