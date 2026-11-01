@@ -218,21 +218,23 @@ Bytes Replace(const Bytes &original, const Bytes &blocks, const char *key,
     }
   if (!replaced)
     throw std::runtime_error("title texture entry missing");
-  if (height == 512)
-    for (auto &entry : entries)
-      if (entry.name == "1") {
-        auto constants = Unpack(entry.bytes);
-        const std::string field = "TitleScreen_Copyright";
-        auto found = std::search(constants.begin(), constants.end(),
-                                 field.begin(), field.end());
-        if (found == constants.end())
-          throw std::runtime_error("title copyright binding not found");
-        std::fill(found, found + field.size(), 0);
-        // Leave the copyright field and logo bindings independent. An empty
-        // localization key resolves to empty text.
-        entry.bytes = Pack(constants);
-      }
   return Repack(original, entries);
+}
+// PRESS START's EA copyright line: its binding is blanked. Leave the copyright
+// field and logo bindings independent. An empty localization key resolves to
+// empty text.
+void WithoutCopyright(std::vector<Entry> &entries) {
+  for (auto &entry : entries)
+    if (entry.name == "1") {
+      auto constants = Unpack(entry.bytes);
+      const std::string field = "TitleScreen_Copyright";
+      auto found = std::search(constants.begin(), constants.end(),
+                               field.begin(), field.end());
+      if (found == constants.end())
+        throw std::runtime_error("title copyright binding not found");
+      std::fill(found, found + field.size(), 0);
+      entry.bytes = Pack(constants);
+    }
 }
 // The EA SPORTS logo movie between LEGAL and PRESS START is the only entry
 // GeneralHelpers.UpdateBootflowMoviePaths stores in _global.BOOTFLOW_MOVIES.
@@ -1569,6 +1571,65 @@ Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
   return out;
 }
 
+// PRESS START's title (03_pressstart.big): texture entry 4, a 512x512 DXT5
+// XPR2, drawn by shape entry 5, a 476x365 quad (-2.2..473.8, -1..364) whose
+// bitmap fill maps shape units to texels one to one (scale 1, offset 2.2, 1).
+// A 512 logo is blocky on a large screen, so the texture is rebuilt at
+// 1024x1024 from the full-size art and the fill's scale and offset doubled:
+// the quad shows the same area at twice the detail. The quad covers texels
+// 0..476, so the art is centred on 238 across (not 256), and 163 down, where
+// the EA logo sat.
+Bytes WithTitle(const Bytes &original, const Art &art) {
+  constexpr unsigned kOld = 512, kSize = 1024, kScale = kSize / kOld;
+  auto entries = Parse(original);
+  const auto find = [&](const char *name) {
+    auto it = std::find_if(entries.begin(), entries.end(),
+                           [&](const Entry &e) { return e.name == name && !e.marker; });
+    if (it == entries.end())
+      throw std::runtime_error(std::string("title entry ") + name + " missing");
+    return it;
+  };
+  auto tex = find("4"), shape = find("5");
+  const auto texture = Unpack(tex->bytes);
+  if (texture.size() != 96 + kOld * kOld || Word(texture, 0) != 0x58505232 ||
+      Word(texture, 4) != 0x54 || Word(texture, 8) != kOld * kOld)
+    throw std::runtime_error("unsupported title XPR2 layout");
+  Layout l = Describe(texture);
+  if (l.format != kDxt5 || l.w != kOld || l.h != kOld || l.max_level)
+    throw std::runtime_error("unsupported title texture");
+  // The fill: a 2x2 matrix then the offset, big-endian floats at 0x40.
+  auto geometry = Unpack(shape->bytes);
+  const uint32_t fill[6] = {0x3F800000, 0, 0, 0x3F800000, 0x400CCCCD, 0x3F800000};  // 1 0 0 1 2.2 1
+  for (unsigned i = 0; i < 6; ++i)
+    if (Word(geometry, 0x40 + 4 * i) != fill[i])
+      throw std::runtime_error("unexpected title shape fill");
+  const uint32_t doubled[6] = {0x40000000, 0, 0, 0x40000000, 0x408CCCCD, 0x40000000};  // 2 0 0 2 4.4 2
+  for (unsigned i = 0; i < 6; ++i)
+    Store(geometry, 0x40 + 4 * i, doubled[i]);
+  shape->bytes = std::move(geometry);
+
+  Image img{kSize, kSize, Bytes(size_t(kSize) * kSize * 4, 0)};
+  unsigned h = 290 * kScale, w = unsigned(h * art.aspect() + 0.5);
+  if (w > 440 * kScale)
+    w = 440 * kScale, h = unsigned(w / art.aspect() + 0.5);
+  const float cx = 238.0f * kScale, cy = 163.0f * kScale;
+  Over(img, art.Draw(w, h, false), unsigned(cx - w / 2.0f + 0.5f), unsigned(cy - h / 2.0f + 0.5f));
+
+  l.w = l.h = kSize;
+  l.pitch = kSize / 4;
+  l.pitch_div32 = kSize / 32;
+  const size_t size = size_t(l.pitch) * (kSize / 4) * l.bytes();
+  Bytes out(texture.begin(), texture.begin() + 96);
+  out.resize(96 + size, 0);
+  Encode(out, l, img, 0, 0, kSize, kSize);
+  Store(out, 8, uint32_t(size));
+  Store(out, 0x48, (Word(out, 0x48) & ~(0x1FFu << 22)) | (l.pitch_div32 << 22));
+  Store(out, 0x50, (Word(out, 0x50) & ~0x3FFFFFFu) | ((kSize - 1) << 13) | (kSize - 1));
+  tex->bytes = std::move(out);
+  WithoutCopyright(entries);
+  return Repack(original, entries);
+}
+
 // --- EA logos in the arenas ---------------------------------------------------
 // Arena textures (rendering/stadium containers, jumbotron screens) are matched
 // by an FNV-1a hash of their texels, base level plus mips, so every arena that
@@ -2020,8 +2081,10 @@ void PrepareAssets(const std::filesystem::path &root,
         "fe/ion/game/screens/bootflow/03_pressstart.big";
     const std::filesystem::path secondary =
         "fe/ion/artassets/pressstart/pressstartlogo.big";
-    Write(cache / title,
-          Replace(Source(root, title), Resource(10201), "4", 512));
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+      throw std::runtime_error("COM unavailable");
+    Write(cache / title, WithTitle(Source(root, title), Art(10205)));
     Write(cache / secondary,
           Replace(Source(root, secondary), Resource(10202), "2", 256));
     REXLOG_INFO("[branding] Rinkside title overlays ready");
