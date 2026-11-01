@@ -289,11 +289,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public override async Task<AssignCardsResponse> AssignCardsAsync(AssignCardsRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
-        await Task.WhenAll(request.mList.Select(async assignCardCard =>
+        // Every card must be the caller's before any of them moves (saving a card makes the
+        // caller its owner).
+        var cards = await Task.WhenAll(request.mList.Select(async assignCardCard =>
+            (Assign: assignCardCard, Card: await GetOwnedCard(assignCardCard.mCardId, userId))));
+        await Task.WhenAll(cards.Select(async pair =>
         {
-            var cardData = (await HutManager.GetCard(assignCardCard.mCardId)).Card;
-            cardData.mCardStateId = assignCardCard.mCardStateId;
-            await HutCardFactory.CreateOrUpdateCard(cardData, userId, assignCardCard.mDeckType);
+            var cardData = pair.Card;
+            cardData.mCardStateId = pair.Assign.mCardStateId;
+            await HutCardFactory.CreateOrUpdateCard(cardData, userId, pair.Assign.mDeckType);
         }));
 
         await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.Unassigned);
@@ -886,7 +890,11 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
     public override async Task<ISAdminOfferResponse> ISAdminOfferAsync(ISAdminOfferRequest request, BlazeRpcContext context)
     {
+        var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
         var tradeId = await HutTradeManager.GetTradeId(request.mOfferId);
+        // Only the seller decides on the offers made for their card.
+        if (tradeId == 0 || await HutTradeManager.GetTradeSeller(tradeId) != userId)
+            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NO_SUCH_TRADE);
         BlazeRpcException? exception;
         switch (request.mOfferState)
         {
@@ -986,8 +994,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         if (request.mTargetCards.Count > 1) throw new NotImplementedException();
 
-        var target = await HutManager.GetCard(request.mTargetCards[0]);
+        var target = await HutManager.GetCard(request.mTargetCards[0], userId);
         var consumable = await HutManager.GetCard(request.mCardId, userId);
+        if (target.Card.mCardId == 0 || consumable.Card.mCardId == 0)
+            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
 
         var updated = target.Card;
 
@@ -1079,7 +1089,9 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         var updateTasks = request.mCardDataList.Select(async loopVar =>
         {
-            var cardResult = await HutManager.GetCard(loopVar.mCardId);
+            // Only the caller's own cards (saving a card makes the caller its owner).
+            var cardResult = await HutManager.GetCard(loopVar.mCardId, userId);
+            if (cardResult.Card.mCardId == 0) return;
             CardData cardData = cardResult.Card;
 
             if (UltimateTeam.Sandbox)
@@ -1103,6 +1115,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         await Task.WhenAll(updateTasks);
         _cardsToDecrementContract.TryRemove(userId, out _);
         return new ChangePlayersResponse();
+    }
+
+    // One of the caller's cards, or the request fails (an id of a card that is gone, or another
+    // club's).
+    private static async Task<CardData> GetOwnedCard(long cardId, long userId)
+    {
+        var card = await HutManager.GetCard(cardId, userId);
+        if (card.Card.mCardId == 0) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+        return card.Card;
     }
 
     public static CardSubType ToCardSubType(TournamentType type)
@@ -1167,13 +1188,18 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 }
             }
 
-            if (request.mTournamentId >= 1 && request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP)
+            // Only a tournament of tournaments.yml gives a trophy (an id the client makes up does not).
+            var tournament = UltimateTeam.TournamentConfig.Tournaments
+                .FirstOrDefault(t => t.TournamentId == request.mTournamentId);
+            if (tournament != null && request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP)
             {
-                var card = await HutManager.GetCard((uint)(8200000 + request.mTournamentId), userId);
+                // Looked up by the id it is made with, so a second cup adds to the first.
+                var trophyDbId = (uint)tournament.TrophyCardDbId;
+                var card = await HutManager.GetCard(trophyDbId, userId);
                 if (card.Card.mCardId == 0)
                 {
                     created = true;
-                    await HutCardFactory.CreateNonPlayerCard(userId, (uint)(8200000 + request.mTournamentId - 1), ToCardSubType(request.mTournamentType));
+                    await HutCardFactory.CreateNonPlayerCard(userId, trophyDbId, ToCardSubType(request.mTournamentType));
                 }
                 else
                 {
@@ -1282,12 +1308,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                    ?? packs.FirstOrDefault(pack => pack.PackId == (int)request.mPackType);
         if (pack == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_IMPLEMENTED);
 
-        if (!await HutHelper.Withdraw(userId, pack.StorePackTypeData.mCoinCost))
-        {
-            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
-        }
-
-        var cards = await HutPackFactory.RollPackAsync(pack, userId);
+        var cards = await HutPackFactory.OpenPackAsync(pack, userId);
+        if (cards == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
         var duplicates = await HutManager.FindDuplicates(userId, cards);
 
         var versionInfo = await HutManager.GetVersionInfo(userId);

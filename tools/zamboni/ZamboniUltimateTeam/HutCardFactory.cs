@@ -9,14 +9,17 @@ public static class HutCardFactory
     
     public static async Task<CardData> CreateNonPlayerCard(long owner, uint dbId, CardSubType cardSubType, byte formationId = 0)
     {
-        CardState cardState = CardState.CARDHOUSE_CARDSTATE_FREE;
-        DeckType deckType = DeckType.CARDHOUSE_DECK_UNASSIGNED;
-        if (CardHouseComponent.TrophyTypes.Contains(cardSubType))
-        {
-            deckType = DeckType.CARDHOUSE_DECK_STICKERBOOK;
-        }
+        DeckType deckType = CardHouseComponent.TrophyTypes.Contains(cardSubType)
+            ? DeckType.CARDHOUSE_DECK_STICKERBOOK
+            : DeckType.CARDHOUSE_DECK_UNASSIGNED;
+        return await CreateOrUpdateCard(await BuildNonPlayerCard(dbId, cardSubType, formationId), owner, deckType);
+    }
 
-        var cardData = new CardData()
+    // A new card that is not a player, not saved yet.
+    public static async Task<CardData> BuildNonPlayerCard(uint dbId, CardSubType cardSubType, byte formationId = 0)
+    {
+        CardState cardState = CardState.CARDHOUSE_CARDSTATE_FREE;
+        return new CardData()
         {
             mAttributes = await ConsumableAttributes(dbId, cardSubType),
             mCardStateId = cardState,
@@ -42,7 +45,6 @@ public static class HutCardFactory
             mListTrainingCards = new List<int>(),
             mUsesRemaining = (byte)(CardHouseComponent.TrophyTypes.Contains(cardSubType) ? 1 : 0)
         };
-        return await CreateOrUpdateCard(cardData, owner, deckType);
     }
 
     // RinkSide's sandbox: a club owns every jersey (home and away kits) and every logo, in its
@@ -105,15 +107,28 @@ public static class HutCardFactory
 
     public static async Task<CardData> CreatePlayerCard(long owner, uint dbId)
     {
-        var staticCardData = await UltimateDatabase.GetPlayerCardDataByDbId(dbId);
-        if (!staticCardData.HasValue) throw new Exception();
-        return await CreateOrUpdateCard(staticCardData.Value, owner, DeckType.CARDHOUSE_DECK_UNASSIGNED);
+        return await CreateOrUpdateCard(await BuildPlayerCard(dbId), owner, DeckType.CARDHOUSE_DECK_UNASSIGNED);
     }
 
-    public static async Task<CardData> CreateOrUpdateCard(CardData cardData, long ownerUserId, DeckType? deckType = null)
+    // A new player card, not saved yet.
+    public static async Task<CardData> BuildPlayerCard(uint dbId)
     {
-        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
-        await conn.OpenAsync();
+        var staticCardData = await UltimateDatabase.GetPlayerCardDataByDbId(dbId);
+        if (!staticCardData.HasValue) throw new Exception($"No player card {dbId}");
+        return staticCardData.Value;
+    }
+
+    // Saves a card (a new one when its id is 0), on its own connection or in the caller's
+    // transaction.
+    public static async Task<CardData> CreateOrUpdateCard(CardData cardData, long ownerUserId, DeckType? deckType = null,
+        NpgsqlConnection? conn = null, NpgsqlTransaction? tx = null)
+    {
+        await using var own = conn == null ? new NpgsqlConnection(UltimateDatabase.ConnectionString) : null;
+        if (own != null)
+        {
+            await own.OpenAsync();
+            conn = own;
+        }
 
         string cardIdValue = cardData.mCardId == 0 ? "DEFAULT" : "@card_id";
         bool updateDeck = deckType.HasValue;
@@ -162,7 +177,7 @@ public static class HutCardFactory
             {(updateDeck ? ", deck_type = EXCLUDED.deck_type" : "")}
         RETURNING card_id;";
 
-        await using var cmd = new NpgsqlCommand(sql, conn);
+        await using var cmd = new NpgsqlCommand(sql, conn, tx);
 
         if (cardData.mCardId != 0) cmd.Parameters.AddWithValue("card_id", cardData.mCardId);
 

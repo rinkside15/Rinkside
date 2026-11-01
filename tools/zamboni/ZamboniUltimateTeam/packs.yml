@@ -85,7 +85,7 @@ Packs:
         ZRating:
           RangeStart: 0
           RangeEnd: 80
-        rare: 0
+        Rare: 0
 - PackId: 2
   PackStoreId: 60
   CoinCost: 250
@@ -334,7 +334,7 @@ Packs:
           ZRating:
             RangeStart: 73
             RangeEnd: 84
-        Rare: 0
+          Rare: 0
       - Category: Training
         CardType: Training
         Filters:
