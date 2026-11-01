@@ -34,6 +34,15 @@ try {
 } finally {
     Pop-Location
 }
+# The launcher players get on Windows: the Tauri one (its own workspace,
+# crates\launcher-tauri\target\release\rinkside.exe; release\package_online.ps1 ships it).
+Push-Location (Join-Path $here "crates\launcher-tauri")
+try {
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo build (Tauri launcher) failed" }
+} finally {
+    Pop-Location
+}
 Write-Host "Windows: $here\target\release" -ForegroundColor Green
 
 if ($Linux -and -not $Wsl) {
