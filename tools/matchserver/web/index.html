@@ -1,572 +1,736 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RinkSide</title>
-<meta name="description" content="RinkSide: NHL Legacy on PC with today's rosters, current team logos and online play.">
+<meta name="description" content="NHL Legacy for the Xbox 360, on your PC, with today's rosters and online play. Free. You need your own disc image.">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+  // The visitor's theme before the first paint, so the page never flashes the other one.
+  try {
+    var p = localStorage.getItem("rs-theme") || "light";
+    var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = d ? "dark" : "light";
+  } catch (e) {}
+</script>
 <style>
+  /* RinkSide's website, drawn like the launcher: big flush-left type on a plain
+     ground, rink markings (centre circle, red line, blue line, goal line) as the
+     only pictures, soft rounded controls. Light and dark share every rule. */
   :root {
-    --bg: #050b16;
-    --bg2: #0a1424;
-    --panel: rgba(18, 31, 52, .72);
-    --panel-solid: #111e33;
-    --line: rgba(120, 170, 230, .16);
-    --text: #eaf2fc;
-    --muted: #8ea3bd;
-    --ice: #3fc6ff;
-    --ice2: #1b8fff;
-    --silver: #c9d3df;
-    --win: #39d38a;
-    --loss: #ff6b6b;
-    --gold: #f2c94c;
-    --discord: #5865f2;
-    --radius: 16px;
+    color-scheme: light;
+    --ground: #f5f5f2; --ground-2: #ecece7; --ground-3: #e1e1db; --paper: #fbfbf9;
+    --ink: #111; --ink-2: #4a4a47; --ink-3: #77776f;
+    --rule: rgba(17, 17, 17, .12); --rule-2: rgba(17, 17, 17, .28);
+    --red: #c8102e; --blue: #0033a0; --good: #137a4b; --bad: #c8102e; --discord: #5865f2;
+    --hover: rgba(17, 17, 17, .055);
+    --shadow: 0 22px 48px -18px rgba(17, 17, 17, .3), 0 2px 8px rgba(17, 17, 17, .06);
+    --nav-bg: rgba(245, 245, 242, .78);
+    --rank-0: #5b6b7c; --rank-1: #127a55; --rank-2: #0b5fc4; --rank-3: #7a3fc0; --rank-4: #a07000;
+    --ease: cubic-bezier(.2, .8, .2, 1); --ease-io: cubic-bezier(.65, 0, .35, 1); --spring: cubic-bezier(.34, 1.45, .64, 1);
+    --r-s: 8px; --r-m: 12px; --r-l: 18px; --r-xl: 28px;
+    --gut: clamp(20px, 5vw, 56px);
   }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e0e0d; --ground-2: #171716; --ground-3: #232321; --paper: #1a1a19;
+    --ink: #f2f2ee; --ink-2: #b4b4ad; --ink-3: #828279;
+    --rule: rgba(242, 242, 238, .1); --rule-2: rgba(242, 242, 238, .26);
+    --red: #e3203d; --blue: #5482ff; --good: #3ddc97; --bad: #ff5a6e;
+    --hover: rgba(242, 242, 238, .06);
+    --shadow: 0 22px 48px -18px rgba(0, 0, 0, .8), 0 2px 8px rgba(0, 0, 0, .4);
+    --nav-bg: rgba(14, 14, 13, .78);
+    --rank-0: #a6b8cc; --rank-1: #66d6ad; --rank-2: #66b8ff; --rank-3: #c294f5; --rank-4: #f0bf59;
+  }
+
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; -webkit-text-size-adjust: 100%; }
   body {
-    margin: 0;
-    color: var(--text);
-    background: var(--bg);
-    font: 15px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    -webkit-font-smoothing: antialiased;
+    margin: 0; background: var(--ground); color: var(--ink);
+    font: 400 16px/1.55 Archivo, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
-  body::before {               /* rink glow behind everything */
-    content: ""; position: fixed; inset: -20vh -10vw auto; height: 90vh; z-index: -1;
-    background:
-      radial-gradient(60% 55% at 50% 30%, rgba(27, 143, 255, .28), transparent 70%),
-      radial-gradient(35% 40% at 15% 10%, rgba(63, 198, 255, .14), transparent 70%),
-      radial-gradient(35% 40% at 85% 15%, rgba(120, 90, 255, .12), transparent 70%);
-  }
+  h1, h2, h3, p, dl, dd, ol, ul, figure { margin: 0; }
   a { color: inherit; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
-  h1, h2, h3, .display { font-family: "Barlow Condensed", Inter, sans-serif; letter-spacing: .5px; }
+  img, svg { display: block; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  ::selection { background: var(--red); color: #fff; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+  /* Headings focused for screen readers (a profile opening) aren't controls: no ring. */
+  [tabindex="-1"]:focus { outline: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding-inline: var(--gut); }
+  .muted { color: var(--ink-2); }
+  .fine { font-size: 13px; color: var(--ink-3); }
+  .ic { width: 18px; height: 18px; flex: none; }
 
-  /* --- nav --- */
-  nav { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px);
-        background: rgba(5, 11, 22, .7); border-bottom: 1px solid var(--line); }
-  nav .wrap { display: flex; align-items: center; gap: 22px; height: 64px; }
-  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-  .brand img { width: 36px; height: 36px; }
-  .brand b { font: 800 26px/1 "Barlow Condensed", sans-serif; letter-spacing: 1px; }
-  .brand b span { color: var(--ice); }
-  nav .links { display: flex; gap: 22px; margin-left: auto; align-items: center; }
-  nav .links a { text-decoration: none; color: var(--muted); font-weight: 500; }
-  nav .links a:hover { color: var(--text); }
-  nav .links a.btn-play { color: #021022; }
+  /* Switching theme: a circle of the new one grows from the switch (or colours fade). */
+  .theming, .theming * { transition: background-color .4s var(--ease), color .4s var(--ease), border-color .4s, box-shadow .4s !important; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: wipe .7s var(--ease-io); }
+  @keyframes wipe { from { clip-path: circle(0 at var(--vx, 50%) var(--vy, 0)); } to { clip-path: circle(var(--vr, 150%) at var(--vx, 50%) var(--vy, 0)); } }
 
-  /* --- buttons --- */
-  .btn { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; cursor: pointer;
-         border: 0; border-radius: 999px; font: 700 16px/1 Inter, sans-serif; padding: 14px 24px;
-         transition: transform .15s, box-shadow .15s, background .15s; }
-  .btn:hover { transform: translateY(-2px); }
-  .btn-play { color: #021022; background: linear-gradient(135deg, #7be0ff, var(--ice) 45%, var(--ice2));
-              box-shadow: 0 10px 40px rgba(63, 198, 255, .35), inset 0 1px 0 rgba(255,255,255,.5);
-              font-size: 20px; padding: 20px 38px; }
-  .btn-play:hover { box-shadow: 0 14px 50px rgba(63, 198, 255, .55), inset 0 1px 0 rgba(255,255,255,.5); }
-  .btn-play .tri { width: 0; height: 0; border-left: 15px solid #021022; border-top: 10px solid transparent;
-                   border-bottom: 10px solid transparent; }
-  .btn-ghost { color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line); }
-  .btn-discord { color: #fff; background: var(--discord); box-shadow: 0 8px 30px rgba(88, 101, 242, .35); }
-  .btn-small { padding: 10px 18px; font-size: 14px; }
-  .discord-icon { width: 22px; height: 22px; fill: currentColor; }
+  /* --- Top bar --- */
+  .nav { position: sticky; top: 0; z-index: 30; background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(16px); -webkit-backdrop-filter: saturate(1.4) blur(16px); border-bottom: 1px solid transparent; transition: border-color .3s; }
+  .nav.scrolled { border-bottom-color: var(--rule); }
+  .nav .wrap { display: flex; align-items: center; gap: 8px; height: 68px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: 18px; text-decoration: none; font-size: 20px; font-weight: 800; letter-spacing: -.03em; }
+  .brand img { width: 32px; height: 32px; }
+  :root:not([data-theme="dark"]) .brand img, :root:not([data-theme="dark"]) .foot-logo { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .4)) drop-shadow(0 0 .5px rgba(0, 0, 0, .5)); }
+  .links { display: flex; gap: 2px; list-style: none; padding: 0; }
+  .links a { display: inline-flex; align-items: center; height: 38px; padding: 0 12px; border-radius: 999px; text-decoration: none; font-size: 15px; font-weight: 600; color: var(--ink-2); transition: background-color .2s, color .2s; }
+  .links a:hover { background: var(--hover); color: var(--ink); }
+  .grow { flex: 1; }
 
-  /* --- hero --- */
-  .hero { padding: 72px 0 40px; text-align: center; position: relative; }
-  .hero .logo { width: 210px; height: 210px; filter: drop-shadow(0 20px 60px rgba(63,198,255,.35));
-                animation: float 6s ease-in-out infinite; }
-  @keyframes float { 50% { transform: translateY(-10px); } }
-  .hero h1 { font-size: clamp(44px, 7vw, 82px); line-height: .95; margin: 22px 0 14px; font-weight: 800;
-             text-transform: uppercase; }
-  .hero h1 span { background: linear-gradient(90deg, #9feaff, var(--ice), var(--ice2));
-                  -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero p.lead { color: var(--silver); font-size: 19px; max-width: 640px; margin: 0 auto 32px; }
-  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; align-items: center; }
-  .fineprint { color: var(--muted); font-size: 13px; margin-top: 16px; }
-  .stats-row { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; margin-top: 46px; }
-  .stat { min-width: 170px; padding: 16px 22px; background: var(--panel); border: 1px solid var(--line);
-          border-radius: var(--radius); }
-  .stat b { display: block; font: 800 38px/1 "Barlow Condensed", sans-serif; }
-  .stat span { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
-  .stat .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--win);
-                margin-right: 6px; box-shadow: 0 0 0 0 rgba(57,211,138,.6); animation: pulse 2s infinite; }
-  @keyframes pulse { 70% { box-shadow: 0 0 0 10px rgba(57,211,138,0); } 100% { box-shadow: 0 0 0 0 rgba(57,211,138,0); } }
+  .seg { position: relative; display: inline-grid; grid-auto-flow: column; padding: 4px; border-radius: 999px; background: var(--ground-3); }
+  .seg button { position: relative; z-index: 1; display: grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; color: var(--ink-3); transition: color .3s; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { color: var(--ink); }
+  .seg button .ic { width: 16px; height: 16px; }
+  .seg-ink { position: absolute; top: 4px; bottom: 4px; left: 0; width: 36px; border-radius: 999px; background: var(--paper); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); transition: transform .45s var(--spring); }
 
-  /* --- sections --- */
-  section { padding: 56px 0; }
-  .eyebrow { color: var(--ice); font-weight: 700; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; }
-  h2 { font-size: clamp(34px, 4.5vw, 48px); margin: 6px 0 28px; text-transform: uppercase; font-weight: 800; }
-  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px;
-          transition: border-color .2s, transform .2s; }
-  .card:hover { border-color: rgba(63,198,255,.45); transform: translateY(-3px); }
-  .card .icon { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 24px;
-                background: linear-gradient(135deg, rgba(63,198,255,.25), rgba(27,143,255,.08));
-                border: 1px solid rgba(63,198,255,.3); margin-bottom: 14px; }
-  .card h3 { font-size: 24px; margin: 0 0 6px; text-transform: uppercase; }
-  .card p { margin: 0; color: var(--muted); }
-
-  .steps { counter-reset: step; }
-  .step { position: relative; padding-left: 70px; }
-  .step::before { counter-increment: step; content: counter(step); position: absolute; left: 22px; top: 22px;
-                  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-                  font: 800 20px/1 "Barlow Condensed", sans-serif; color: #021022;
-                  background: linear-gradient(135deg, #9feaff, var(--ice)); }
-
-  /* --- leaderboard --- */
-  .board-head { display: flex; align-items: end; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
-  .board-head h2 { margin-bottom: 0; }
-  .tabs { display: flex; gap: 6px; background: var(--panel); border: 1px solid var(--line); padding: 5px;
-          border-radius: 999px; margin-left: auto; }
-  .tab { border: 0; background: none; color: var(--muted); font: 600 14px Inter, sans-serif; padding: 8px 16px;
-         border-radius: 999px; cursor: pointer; }
-  .tab.on { background: linear-gradient(135deg, var(--ice), var(--ice2)); color: #021022; }
-  form.search { display: flex; gap: 8px; }
-  form.search input { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 999px;
-                      padding: 10px 16px; font: inherit; width: 200px; outline: none; }
-  form.search input:focus { border-color: var(--ice); }
-  .table { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 13px 16px; text-align: right; white-space: nowrap; }
-  th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; font-weight: 600;
-       border-bottom: 1px solid var(--line); }
-  td { border-bottom: 1px solid rgba(120,170,230,.07); }
-  tr:last-child td { border-bottom: 0; }
-  tbody tr { cursor: pointer; transition: background .15s; }
-  tbody tr:hover { background: rgba(63,198,255,.07); }
-  th:nth-child(1), td:nth-child(1), th:nth-child(2), td:nth-child(2) { text-align: left; }
-  .rank { font: 800 20px/1 "Barlow Condensed", sans-serif; color: var(--muted); width: 56px; }
-  .r1 .rank { color: var(--gold); } .r2 .rank { color: #d8e1ea; } .r3 .rank { color: #e0a36b; }
-  .player { display: flex; align-items: center; gap: 10px; font-weight: 600; }
-  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none;
-            font: 800 16px/1 "Barlow Condensed", sans-serif; color: #021022; }
-  .rating { font: 800 22px/1 "Barlow Condensed", sans-serif; color: var(--ice); }
-  .pos { color: var(--win); } .neg { color: var(--loss); }
-  .empty { padding: 40px; text-align: center; color: var(--muted); }
-
-  /* --- results feed --- */
-  .results { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-  .result { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
-  .result .line { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; }
-  .result .line > span { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .result a, .game a { text-decoration: none; }
-  .result a:hover, .game a:hover { color: var(--ice); }
-  .result .line b { font: 800 22px/1 "Barlow Condensed", sans-serif; }
-  .result .won { color: var(--text); font-weight: 600; } .result .lost { color: var(--muted); }
-  .result .meta { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; justify-content: space-between; }
-  .badge { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px;
-           border-radius: 999px; background: rgba(63,198,255,.14); color: var(--ice); }
-
-  /* --- player profile --- */
-  .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(2, 6, 14, .72); backdrop-filter: blur(6px);
-             display: none; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; }
-  .overlay.open { display: flex; }
-  .profile { width: min(720px, 100%); background: linear-gradient(180deg, #13223a, var(--panel-solid));
-             border: 1px solid var(--line); border-radius: 20px; padding: 28px; position: relative;
-             box-shadow: 0 30px 80px rgba(0,0,0,.5); }
-  .profile .close { position: absolute; right: 16px; top: 14px; background: none; border: 0; color: var(--muted);
-                    font-size: 28px; cursor: pointer; }
-  .profile .who { display: flex; align-items: center; gap: 16px; }
-  .profile .who .avatar { width: 64px; height: 64px; font-size: 32px; }
-  .profile h3 { font-size: 40px; margin: 0; line-height: 1; }
-  .profile .since { color: var(--muted); font-size: 13px; }
-  .pstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 22px 0; }
-  .pstats div { background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 12px; padding: 12px; text-align: center; }
-  .pstats b { display: block; font: 800 30px/1 "Barlow Condensed", sans-serif; }
-  .pstats span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
-  .games { display: grid; gap: 8px; }
-  .game { display: flex; align-items: center; gap: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line);
-          border-radius: 12px; padding: 10px 14px; }
-  .chip { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; flex: none; }
-  .chip.w { background: rgba(57,211,138,.18); color: var(--win); } .chip.l { background: rgba(255,107,107,.16); color: var(--loss); }
-  .chip.d { background: rgba(242,201,76,.16); color: var(--gold); }
-  .game .score { margin-left: auto; font: 800 22px/1 "Barlow Condensed", sans-serif; }
-  .graph { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px;
-           padding: 10px 12px; margin-bottom: 22px; }
-  .graph svg { display: block; width: 100%; height: 140px; }
-  .graph .axis { stroke: var(--line); stroke-width: 1; }
-  .graph .tier { fill: var(--muted); font-size: 10px; }
-  .graph .line { fill: none; stroke: var(--ice); stroke-width: 2; vector-effect: non-scaling-stroke; }
-  .rivals { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); margin-bottom: 22px; }
-  .rival { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
-  .rival a { text-decoration: none; } .rival a:hover { color: var(--ice); }
-  .rival .rec { color: var(--muted); font-size: 13px; }
-  .role { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px;
-          border-radius: 999px; margin-left: 8px; vertical-align: middle; }
-  .game .when { color: var(--muted); font-size: 12px; }
-
-  /* --- discord band & footer --- */
-  .band { margin: 30px 0 0; border-radius: 24px; padding: 40px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap;
-          background: radial-gradient(120% 140% at 0% 0%, rgba(88,101,242,.45), transparent 60%), var(--panel);
-          border: 1px solid rgba(88,101,242,.4); }
-  .band h2 { margin: 0 0 6px; }
-  .band p { margin: 0; color: var(--silver); max-width: 520px; }
-  .band .btn { margin-left: auto; }
-  footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; text-align: center; }
-  footer a { color: var(--silver); }
-
-  @media (max-width: 720px) {
-    nav .links a.hide-sm { display: none; }
-    .hero { padding-top: 40px; }
-    .hero .logo { width: 150px; height: 150px; }
-    .tabs { margin-left: 0; }
-    .pstats { grid-template-columns: repeat(2, 1fr); }
-    th.hide-sm, td.hide-sm { display: none; }
-    th, td { padding: 11px 10px; }
-    .band { padding: 28px; }
-    .band .btn { margin-left: 0; }
+  /* --- Buttons --- */
+  .pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px;
+    border-radius: 999px; background: var(--ink); color: var(--ground); text-decoration: none; font-size: 15px; font-weight: 700; white-space: nowrap;
+    transition: opacity .2s, transform .2s var(--spring);
   }
-  .online { display: flex; flex-wrap: wrap; gap: 10px; }
-  .online a { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px;
-              background: var(--card, rgba(255,255,255,.04)); color: inherit; text-decoration: none; font-weight: 600; }
-  .online a:hover { outline: 1px solid var(--muted); }
-  .online .avatar { width: 26px; height: 26px; font-size: 13px; }
-  .online .badge { margin-left: 2px; }
+  .pill:hover { opacity: .86; }
+  .pill:active { transform: scale(.97); }
+  .pill.line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+  .pill.line:hover { opacity: 1; background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .slab {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 32px;
+    min-width: 320px; min-height: 68px; padding: 0 24px 0 30px; border-radius: var(--r-l);
+    background: var(--red); color: #fff; text-decoration: none; font-size: 22px; font-weight: 700; letter-spacing: -.015em;
+    transition: transform .3s var(--spring), box-shadow .35s var(--ease);
+  }
+  .slab .ic { width: 26px; height: 26px; transition: transform .35s var(--spring); }
+  .slab:hover { transform: translateY(-2px); box-shadow: 0 16px 32px -14px color-mix(in srgb, var(--red) 75%, transparent); }
+  .slab:hover .ic { transform: translateY(3px); }
+  .slab:active { transform: scale(.98); box-shadow: none; }
+  .slab.discord { background: var(--discord); }
+  .slab.discord:hover { box-shadow: 0 16px 32px -14px color-mix(in srgb, var(--discord) 75%, transparent); }
+  .slab.discord:hover .ic { transform: translateX(4px); }
+
+  /* --- Hero: the first screen is only this --- */
+  .hero { position: relative; min-height: calc(100svh - 68px); display: grid; align-items: center; padding-block: 48px 96px; }
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(48px, 6vw, 96px); width: 100%; }
+  .live { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .live .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 50%, transparent); animation: ping 2.2s var(--ease) infinite; }
+  @keyframes ping { 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+  .live b { color: var(--ink); font-weight: 800; }
+  .hero h1 { margin: 22px 0 0 -.05em; font-size: clamp(64px, 9vw, 148px); font-weight: 800; line-height: .84; letter-spacing: -.055em; }
+  .hero .line { margin-top: 26px; font-size: clamp(20px, 2.2vw, 28px); font-weight: 600; line-height: 1.25; letter-spacing: -.02em; max-width: 26ch; }
+  .hero .go { margin-top: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .hero .go a.other { font-size: 15px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: .25em; }
+  .hero .go a.other:hover { color: var(--ink); }
+  .hero .fine { margin-top: 18px; max-width: 46ch; line-height: 1.5; }
+  /* Centre ice, whole: the circle fits its column, the red line runs through it. */
+  .ice { position: relative; justify-self: end; width: min(100%, 480px); aspect-ratio: 1; }
+  .ice .redline { position: absolute; left: calc(50% - 5px); top: -6%; bottom: -6%; width: 10px; border-radius: 999px; background: var(--red); transform-origin: top; animation: down 1s var(--ease) both .15s; }
+  .ice svg { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ink); overflow: visible; }
+  .ice .ring { stroke-dasharray: 620; stroke-dashoffset: 620; animation: draw 1.5s var(--ease-io) forwards .25s; }
+  @keyframes down { from { transform: scaleY(0); } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .scroll-cue { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); text-decoration: none; }
+  .scroll-cue .ic { animation: nudge 2s var(--ease-io) infinite; }
+  @keyframes nudge { 50% { transform: translateY(5px); } }
+
+  /* --- Sections --- */
+  section { padding-block: 104px; }
+  .mark { height: 10px; border-radius: 999px; margin-bottom: 48px; transform-origin: left; }
+  .mark.blue { background: var(--blue); }
+  .mark.red { background: var(--red); }
+  h2 { font-size: clamp(48px, 7.4vw, 112px); font-weight: 800; line-height: .9; letter-spacing: -.05em; margin-left: -.04em; }
+  h3 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+  .lede { margin-top: 20px; font-size: 20px; line-height: 1.45; max-width: 40ch; color: var(--ink-2); }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-top: 48px; }
+  .card { padding: 28px; border-radius: var(--r-xl); background: var(--ground-2); }
+
+  /* Reveal on scroll. */
+  .reveal { opacity: 0; transform: translateY(18px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  /* Ranks: five cards, Rookie to Hall of Fame. */
+  .ranks { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 44px; }
+  .ranks li { display: grid; justify-items: center; gap: 2px; padding: 26px 10px 22px; border-radius: var(--r-l); background: var(--ground-2); text-align: center; transition: transform .35s var(--spring); }
+  .ranks li:hover { transform: translateY(-4px); }
+  .ranks img { width: 84px; height: 84px; object-fit: contain; margin-bottom: 12px; }
+  .ranks b { font-size: 16px; font-weight: 800; color: var(--rank-c); }
+  .ranks span { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ranks li.unranked { background: none; box-shadow: inset 0 0 0 1.5px var(--rule-2); align-content: center; }
+  .ranks li.unranked b { color: var(--ink); }
+
+  .who h3 { margin-bottom: 4px; }
+  .people { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; list-style: none; padding: 0; }
+  .people a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--paper); text-decoration: none; font-weight: 600; font-size: 14px; box-shadow: inset 0 0 0 1px var(--rule); transition: box-shadow .2s, transform .2s var(--spring); }
+  .people a:hover { box-shadow: inset 0 0 0 1.5px var(--ink); transform: translateY(-1px); }
+  .people .tag { font-size: 11px; font-weight: 800; color: var(--good); }
+  .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; flex: none; }
+
+  /* Tables. */
+  .table-box { margin-top: 36px; overflow-x: auto; border-radius: var(--r-xl); background: var(--ground-2); padding: 8px 24px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th { text-align: left; font-size: 12px; font-weight: 700; color: var(--ink-3); padding: 16px 12px 10px 0; border-bottom: 1px solid var(--rule-2); }
+  td { height: 54px; padding: 0 12px 0 0; border-bottom: 1px solid var(--rule); }
+  tbody tr:last-child td { border-bottom: 0; }
+  .n { text-align: right; }
+  .pos { width: 44px; color: var(--ink-3); font-weight: 700; }
+  .strong { font-weight: 800; font-size: 18px; letter-spacing: -.02em; }
+  .board tbody tr { cursor: pointer; transition: background-color .15s; }
+  .board tbody tr:hover td { background: var(--hover); }
+  .board tbody tr:hover .pos { color: var(--red); }
+  td.msg { white-space: normal; height: 80px; color: var(--ink-2); }
+  .name { text-decoration: none; font-weight: 600; }
+  .name:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .won { font-weight: 800; }
+  .gain { color: var(--good); font-weight: 700; } .loss { color: var(--bad); font-weight: 700; }
+  .rk { font-weight: 700; font-size: 14px; }
+
+  .find { display: flex; gap: 10px; margin-top: 32px; max-width: 520px; }
+  .field { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 18px; border-radius: var(--r-m); background: var(--ground-2); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink-3); transition: box-shadow .25s, background-color .2s; }
+  .field:focus-within { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 4px var(--hover); color: var(--ink); }
+  .field input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 16px; font-weight: 500; color: var(--ink); caret-color: var(--red); }
+  .field input::placeholder { color: var(--ink-3); }
+  .find .pill { min-height: 50px; padding: 0 22px; }
+
+  .feed { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 20px; font-variant-numeric: tabular-nums; }
+  .feed li { padding: 14px 18px; border-radius: var(--r-l); background: var(--ground-2); }
+  .feed .row { display: flex; justify-content: space-between; gap: 12px; }
+  .feed .row span { overflow-wrap: anywhere; }
+  .feed .meta { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+
+  /* Get started. */
+  .steps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 48px; }
+  .steps li { padding: 28px; border-radius: var(--r-xl); background: var(--ground-2); }
+  .steps .num { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 22px; font-weight: 800; margin-bottom: 22px; }
+  .steps p { margin-top: 8px; color: var(--ink-2); }
+  .steps code { font: 600 .92em Archivo, sans-serif; background: var(--ground-3); padding: 1px 6px; border-radius: 6px; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin-top: 64px; }
+  .facts div { padding: 22px 0; border-top: 1px solid var(--rule); }
+  .facts dt { font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+  .facts dd { margin-top: 6px; color: var(--ink-2); max-width: 52ch; }
+
+  /* Discord. */
+  .band { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 32px; padding: clamp(32px, 5vw, 64px); border-radius: var(--r-xl); background: var(--ground-2); }
+  .band h2 { font-size: clamp(44px, 6vw, 88px); }
+  .band .lede { margin-top: 14px; }
+  .band .arc { position: absolute; right: -120px; bottom: -220px; width: 440px; height: 440px; border-radius: 50%; box-shadow: inset 0 0 0 14px var(--red); opacity: .9; pointer-events: none; z-index: 0; }
+  .band > :not(.arc) { position: relative; z-index: 1; }
+
+  footer { padding-block: 56px 72px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--ink-2); }
+  footer .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 28px; align-items: start; }
+  .foot-logo { width: 48px; height: 48px; }
+  footer p + p { margin-top: 10px; }
+  footer .links-row a { font-weight: 600; color: var(--ink); }
+  .badge-link { display: inline-block; border-radius: 8px; }
+
+  /* --- Player profile (#player/<name>) --- */
+  .profile { padding-block: 40px 104px; min-height: calc(100svh - 68px); }
+  .back { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--ground-2); font-weight: 700; font-size: 14px; transition: background-color .2s, transform .2s var(--spring); }
+  .back:hover { background: var(--ground-3); }
+  .back:active { transform: scale(.97); }
+  .p-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 28px; margin-top: 36px; }
+  .p-head img { width: 120px; height: 120px; object-fit: contain; }
+  .p-head .av { width: 104px; height: 104px; font-size: 46px; }
+  .p-head h2 { font-size: clamp(44px, 7vw, 96px); overflow-wrap: anywhere; }
+  .p-head .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+  .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
+  /* The server's name tag: its colour and glow in both themes; on the light ground the
+     glow is kept faint so the letters stay crisp. */
+  .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 4px color-mix(in srgb, var(--glow-c) 55%, transparent), 0 0 14px color-mix(in srgb, var(--glow-c) 40%, transparent); }
+  :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 18px var(--glow-c); }
+  .chip.role { color: color-mix(in srgb, var(--tag) 75%, var(--ink)); }
+  :root[data-theme="dark"] .chip.role { color: var(--tag); }
+  .p-elo { text-align: right; }
+  .p-elo b { display: block; font-size: clamp(56px, 8vw, 104px); font-weight: 800; line-height: .85; letter-spacing: -.05em; color: var(--rank-c, var(--ink)); font-variant-numeric: tabular-nums; }
+  .p-elo small { display: block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--ink-3); }
+  .p-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 40px; font-variant-numeric: tabular-nums; }
+  .p-stats div { padding: 18px 20px; border-radius: var(--r-l); background: var(--ground-2); }
+  .p-stats dt { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .p-stats dd { font-size: clamp(28px, 3.4vw, 40px); font-weight: 800; letter-spacing: -.03em; line-height: 1.15; white-space: nowrap; }
+  .p-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .p-grid h3 { margin-bottom: 14px; }
+  .graph { width: 100%; height: auto; overflow: visible; font: 600 12px Archivo, sans-serif; }
+  .graph .ref { stroke: var(--rule-2); stroke-width: 1; stroke-dasharray: 4 4; }
+  .graph .refl { fill: var(--ink-3); }
+  .graph .line { fill: none; stroke: var(--blue); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+  .graph .area { fill: color-mix(in srgb, var(--blue) 12%, transparent); }
+  .res { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-weight: 800; font-size: 13px; }
+  .res.w { background: var(--ink); color: var(--ground); }
+  .res.l, .res.d { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .p-games { margin-top: 16px; }
+
+  /* --- Smaller screens --- */
+  @media (max-width: 980px) {
+    .links { display: none; }
+    .hero .wrap { grid-template-columns: 1fr; gap: 40px; }
+    .ice { width: min(56vw, 340px); justify-self: center; }
+    .two, .p-grid { grid-template-columns: 1fr; }
+    .ranks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .steps { grid-template-columns: 1fr; }
+    .facts { grid-template-columns: 1fr; }
+    .band { grid-template-columns: 1fr; }
+    footer .wrap { grid-template-columns: 1fr; }
+    .scroll-cue { display: none; }
+  }
+  @media (max-width: 620px) {
+    section { padding-block: 72px; }
+    .slab { min-width: 0; width: 100%; }
+    .ranks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .p-head { grid-template-columns: auto minmax(0, 1fr); }
+    .p-elo { grid-column: 1 / -1; text-align: left; }
+    .p-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hide-sm { display: none; }
+    .table-box { padding: 4px 14px; }
+    .nav .pill.dl span { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
 </style>
 </head>
 <body>
-
-<nav>
+<nav class="nav" id="nav" aria-label="Main">
   <div class="wrap">
-    <a class="brand" href="#top"><img src="rinkside.png" alt=""><b>Rink<span>Side</span></b></a>
-    <div class="links">
-      <a class="hide-sm" href="#features">Features</a>
-      <a class="hide-sm" href="#start">How to play</a>
-      <a class="hide-sm" href="#online">Online</a>
-      <a href="#leaderboard">Leaderboard</a>
-      <a href="#eashl">EASHL</a>
-      <a class="hide-sm" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a>
-      <a class="btn btn-play btn-small dl" href="/download"><span class="tri" style="border-left-width:10px;border-top-width:7px;border-bottom-width:7px"></span>Play</a>
+    <a class="brand" href="#top" data-home><img src="logo.svg" alt="" width="32" height="32">RinkSide</a>
+    <ul class="links">
+      <li><a href="#online" data-home>Online</a></li>
+      <li><a href="#standings" data-home>Standings</a></li>
+      <li><a href="#clubs" data-home>Clubs</a></li>
+      <li><a href="#results" data-home>Results</a></li>
+      <li><a href="#start" data-home>Get started</a></li>
+    </ul>
+    <span class="grow"></span>
+    <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
+      <span class="seg-ink" aria-hidden="true"></span>
+      <button type="button" role="radio" data-v="light" aria-label="Light" title="Light"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg></button>
+      <button type="button" role="radio" data-v="dark" aria-label="Dark" title="Dark"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+      <button type="button" role="radio" data-v="system" aria-label="Match your system" title="Match your system"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
     </div>
+    <a class="pill dl" href="/download/windows"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download</span></a>
   </div>
 </nav>
 
+<div id="home">
 <header class="hero" id="top">
   <div class="wrap">
-    <img class="logo" src="rinkside.png" alt="RinkSide">
-    <h1>NHL Legacy.<br><span>Back on the ice.</span></h1>
-    <p class="lead">Play NHL Legacy on your PC with this season's rosters, every team's current logo and
-      online games against your friends. Free.</p>
-    <div class="cta">
-      <a class="btn btn-play dl" href="/download"><span class="tri"></span><span id="dl-label">Play now &mdash; download</span></a>
-      <a class="btn btn-ghost" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">
-        <svg class="discord-icon" viewBox="0 0 24 24"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.8zM8 15.4c-1.2 0-2.1-1.1-2.1-2.4S6.8 10.6 8 10.6s2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4z"/></svg>
-        Join the Discord</a>
+    <div>
+      <p class="live"><span class="dot" aria-hidden="true"></span><span id="live">Checking who's online</span></p>
+      <h1>RinkSide</h1>
+      <p class="line">NHL Legacy for the Xbox 360, on your PC, with online play.</p>
+      <div class="go">
+        <a class="slab dl" href="/download/windows"><span class="os-label">Download for Windows</span><svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3"><path d="M16 3v21M7 15l9 9 9-9M4 29h24"/></svg></a>
+        <a class="other" id="other" href="/download/linux">Download for Linux</a>
+      </div>
+      <p class="fine" id="fine">Free. Windows 10/11, about 100 MB. You need your own copy of NHL Legacy (Xbox 360) as a disc image: RinkSide doesn't include any game files.</p>
     </div>
-    <div class="fineprint"><span id="version">Windows 10/11 &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image</span>
-      &middot; <a id="other-os" href="/download/linux">Linux version</a></div>
-    <div class="stats-row">
-      <div class="stat"><b id="s-here">&ndash;</b><span><i class="live"></i>Online</span></div>
-      <div class="stat"><b id="s-online">&ndash;</b><span>In a game</span></div>
-      <div class="stat"><b id="s-players">&ndash;</b><span>Players</span></div>
-      <div class="stat"><b id="s-games">&ndash;</b><span>Online games</span></div>
+    <div class="ice" aria-hidden="true">
+      <span class="redline"></span>
+      <svg viewBox="0 0 200 200"><circle class="ring" cx="100" cy="100" r="98" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="100" cy="100" r="4" fill="currentColor"/></svg>
     </div>
   </div>
+  <a class="scroll-cue" href="#online"><span>Online versus</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></a>
 </header>
 
-<section id="features">
+<main>
+<section id="online" aria-labelledby="h-online">
   <div class="wrap">
-    <div class="eyebrow">What you get</div>
-    <h2>The game you remember, up to date</h2>
-    <div class="grid">
-      <div class="card"><div class="icon">&#127954;</div><h3>2026-27 rosters</h3>
-        <p>Every player on his current team, with current photos and ratings. Updated on their own before you play.</p></div>
-      <div class="card"><div class="icon">&#127760;</div><h3>Online versus</h3>
-        <p>Ranked quick matches, or invite a friend straight into your game. No router setup.</p></div>
-      <div class="card"><div class="icon">&#9201;</div><h3>Today's rules</h3>
-        <p>3-on-3 overtime with the power play adding a skater, then the shootout. Utah, Seattle and Vegas in their own colours.</p></div>
-      <div class="card"><div class="icon">&#9889;</div><h3>Always current</h3>
-        <p>The launcher keeps the game, rosters and pictures up to date by itself. Your settings and saves stay put.</p></div>
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-online" class="reveal">Online versus</h2>
+    <p class="lede reveal">Ranked games move your rating. After 5 placement games you get a rank.</p>
+    <ol class="ranks reveal" aria-label="Ranks by rating">
+      <li style="--rank-c:var(--rank-0)"><img src="ranks/rookie.png" alt=""><b>Rookie</b><span>Below 900</span></li>
+      <li style="--rank-c:var(--rank-1)"><img src="ranks/prospect.png" alt=""><b>Prospect</b><span>900 to 1099</span></li>
+      <li style="--rank-c:var(--rank-2)"><img src="ranks/starter.png" alt=""><b>Starter</b><span>1100 to 1299</span></li>
+      <li style="--rank-c:var(--rank-3)"><img src="ranks/all-star.png" alt=""><b>All-Star</b><span>1300 to 1499</span></li>
+      <li style="--rank-c:var(--rank-4)"><img src="ranks/hall-of-fame.png" alt=""><b>Hall of Fame</b><span>1500 and up</span></li>
+    </ol>
+    <div class="card who reveal" style="margin-top:16px">
+      <h3>Who's online now</h3>
+      <p class="muted" id="counts">Loading.</p>
+      <ul class="people" id="people"></ul>
     </div>
   </div>
 </section>
 
-<section id="start">
+<section id="standings" aria-labelledby="h-standings">
+  <span id="leaderboard" aria-hidden="true"></span>
   <div class="wrap">
-    <div class="eyebrow">Getting started</div>
-    <h2>On the ice in three steps</h2>
-    <div class="grid steps">
-      <div class="card step"><h3>Download</h3><p id="step-download">Get RinkSide with the Play button and run <b>RinkSide-Setup.exe</b>: it installs RinkSide and opens it.</p></div>
-      <div class="card step"><h3>Create your account</h3><p>Pick a username: it's your name in the game and on the leaderboard.</p></div>
-      <div class="card step"><h3>Install and play</h3><p>Point it at your own NHL Legacy disc image, install, and hit <b>Play online</b>.</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="online">
-  <div class="wrap">
-    <div class="eyebrow">Right now</div>
-    <h2>Online players</h2>
-    <div class="online" id="online-list"><div class="empty">Loading&hellip;</div></div>
-  </div>
-</section>
-
-<section id="leaderboard">
-  <div class="wrap">
-    <div class="board-head">
-      <div><div class="eyebrow">Leaderboard</div><h2>Top players</h2></div>
-      <form class="search" id="search"><input id="q" placeholder="Find a player..." autocomplete="off"></form>
-    </div>
-    <div class="table">
-      <table>
-        <thead><tr><th>#</th><th>Player</th><th id="metric">Rating</th><th id="rank-head">Rank</th><th>GP</th><th>W</th><th>L</th>
-          <th class="hide-sm">GF</th><th class="hide-sm">GA</th><th class="hide-sm">+/&minus;</th></tr></thead>
-        <tbody id="board"><tr><td colspan="9" class="empty">Loading&hellip;</td></tr></tbody>
+    <div class="mark red reveal" aria-hidden="true"></div>
+    <h2 id="h-standings" class="reveal">Standings</h2>
+    <form class="find reveal" id="find" role="search">
+      <label class="field"><span class="sr">Find a player</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Find a player"></label>
+      <button class="pill" type="submit">Open profile</button>
+    </form>
+    <div class="table-box reveal">
+      <table class="board">
+        <caption class="sr">Ranked leaderboard. Select a player to open their profile.</caption>
+        <thead><tr><th class="pos" scope="col">#</th><th scope="col">Player</th><th class="n" scope="col">Rating</th><th scope="col">Rank</th>
+          <th class="n" scope="col"><abbr title="Games played">GP</abbr></th><th class="n" scope="col"><abbr title="Wins">W</abbr></th><th class="n" scope="col"><abbr title="Losses">L</abbr></th>
+          <th class="n hide-sm" scope="col"><abbr title="Goals for">GF</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals against">GA</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
+        <tbody id="board"><tr><td class="msg" colspan="10">Loading the standings.</td></tr></tbody>
       </table>
     </div>
   </div>
 </section>
 
-<section id="eashl">
+<section id="clubs" aria-labelledby="h-clubs">
+  <span id="eashl" aria-hidden="true"></span>
   <div class="wrap">
-    <div class="board-head">
-      <div><div class="eyebrow">EA SPORTS Hockey League</div><h2>Club standings</h2></div>
-    </div>
-    <div class="table">
-      <table>
-        <thead><tr><th>#</th><th>Club</th><th>PTS</th><th>GP</th><th>W</th><th>L</th><th>OTL</th>
-          <th class="hide-sm">GF</th><th class="hide-sm">GA</th><th class="hide-sm">+/&minus;</th></tr></thead>
-        <tbody id="clubs"><tr><td colspan="10" class="empty">Loading&hellip;</td></tr></tbody>
-      </table>
-    </div>
-    <h2 style="margin-top:40px">Recent club games</h2>
-    <div class="results" id="club-games"></div>
-  </div>
-</section>
-
-<section id="results">
-  <div class="wrap">
-    <div class="eyebrow">Latest</div>
-    <h2>Recent games</h2>
-    <div class="results" id="recent"></div>
-    <div class="band">
-      <div>
-        <h2>Find someone to play</h2>
-        <p>The RinkSide Discord is where players set up games, share tips and hear about updates first.</p>
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-clubs" class="reveal">EASHL clubs</h2>
+    <div class="two">
+      <div class="reveal">
+        <div class="table-box" style="margin-top:0">
+          <table>
+            <caption class="sr">EASHL club standings</caption>
+            <thead><tr><th class="pos" scope="col">#</th><th scope="col">Club</th><th class="n" scope="col"><abbr title="Points">PTS</abbr></th>
+              <th class="n" scope="col"><abbr title="Games played">GP</abbr></th><th class="n" scope="col"><abbr title="Wins">W</abbr></th><th class="n" scope="col"><abbr title="Losses">L</abbr></th>
+              <th class="n" scope="col"><abbr title="Overtime losses">OTL</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals for">GF</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals against">GA</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
+            <tbody id="clubtable"><tr><td class="msg" colspan="10">Loading the club standings.</td></tr></tbody>
+          </table>
+        </div>
       </div>
-      <a class="btn btn-discord" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">
-        <svg class="discord-icon" viewBox="0 0 24 24"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.7.1 18.2a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.8zM8 15.4c-1.2 0-2.1-1.1-2.1-2.4S6.8 10.6 8 10.6s2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4zm8 0c-1.2 0-2.1-1.1-2.1-2.4s.9-2.4 2.1-2.4 2.2 1.1 2.1 2.4c0 1.3-.9 2.4-2.1 2.4z"/></svg>
-        Join the Discord</a>
+      <div class="reveal">
+        <h3>Recent club games</h3>
+        <ol class="feed" id="clubgames"><li>Loading.</li></ol>
+      </div>
     </div>
   </div>
 </section>
+
+<section id="results" aria-labelledby="h-results">
+  <div class="wrap">
+    <div class="mark red reveal" aria-hidden="true"></div>
+    <h2 id="h-results" class="reveal">Results</h2>
+    <p class="lede reveal" id="totals"></p>
+    <div class="table-box reveal">
+      <table>
+        <caption class="sr">Recent 1v1 games</caption>
+        <thead><tr><th scope="col" class="n">Home</th><th scope="col" style="text-align:center">Score</th><th scope="col">Away</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
+        <tbody id="recent"><tr><td class="msg" colspan="5">Loading recent games.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="start" aria-labelledby="h-start">
+  <span id="features" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-start" class="reveal">Get started</h2>
+    <ol class="steps">
+      <li class="reveal"><span class="num">1</span><h3>Download</h3><p id="step1">Run RinkSide-Setup.exe. It installs the RinkSide launcher and opens it.</p></li>
+      <li class="reveal"><span class="num">2</span><h3>Make an account</h3><p>Your username is your name in the game and on the standings.</p></li>
+      <li class="reveal"><span class="num">3</span><h3>Install and play</h3><p>Pick your NHL Legacy disc image and install. It takes a few minutes and needs about 10 GB. Then press Play online.</p></li>
+    </ol>
+    <dl class="facts reveal">
+      <div><dt>2026-27 rosters</dt><dd>Every player on his current team, with current ratings and photos. The launcher updates them before you play.</dd></div>
+      <div><dt>Online versus</dt><dd>Ranked quick matches, or invite a friend into your game. No router setup.</dd></div>
+      <div><dt>Today's rules</dt><dd>3-on-3 overtime, a skater added for the power play, then the shootout. Utah, Seattle and Vegas in their own colours.</dd></div>
+      <div><dt>Keeps itself current</dt><dd>The launcher keeps the game, rosters and pictures up to date. Your settings and saves stay put.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="discord" aria-labelledby="h-discord" style="padding-top:0">
+  <div class="wrap">
+    <div class="band reveal">
+      <div>
+        <h2 id="h-discord">Discord</h2>
+        <p class="lede">Players set up games, share tips and hear about updates first.</p>
+      </div>
+      <a class="slab discord" href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Join the Discord<svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3"><path d="M3 16h24M18 7l9 9-9 9"/></svg></a>
+      <span class="arc" aria-hidden="true"></span>
+    </div>
+  </div>
+</section>
+</main>
+</div>
+
+<div id="profilewall" hidden>
+  <section class="profile" id="profile" aria-live="polite"></section>
+</div>
 
 <footer>
   <div class="wrap">
-    <p>RinkSide is a fan project. It ships no game files: you need your own copy of NHL Legacy (Xbox 360).<br>
-      Not affiliated with or endorsed by EA, the NHL or Microsoft. Team names and logos belong to their owners.</p>
-    <p><a class="dl" href="/download">Download</a> &middot; <a href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a></p>
-    <p><a href="https://slint.dev" target="_blank" rel="noopener"><img src="/madewithslint.svg" alt="Made with Slint" width="106" height="48"></a></p>
+    <img class="foot-logo" src="logo.svg" alt="RinkSide" width="48" height="48">
+    <div>
+      <p>RinkSide is a fan project. It ships no game files: you need your own copy of NHL Legacy (Xbox 360). Not affiliated with or endorsed by EA, the NHL or Microsoft. Team names and logos belong to their owners.</p>
+      <p class="links-row"><a class="dl" href="/download/windows">Download</a> &middot; <a href="https://discord.gg/cWepfJU5ZM" target="_blank" rel="noopener">Discord</a> <span class="fine" id="colover"></span></p>
+    </div>
+    <a class="badge-link" href="https://slint.dev" target="_blank" rel="noopener"><img src="madewithslint.svg" alt="Made with Slint" width="106" height="48"></a>
   </div>
 </footer>
 
-<div class="overlay" id="overlay"><div class="profile" id="profile"></div></div>
-
 <script>
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const api = (path) => fetch(path).then((r) => r.ok ? r.json() : Promise.reject(r.status));
-const COLOURS = ["#3fc6ff", "#7be0ff", "#f2c94c", "#39d38a", "#ff8f6b", "#b79bff", "#ff6bb0", "#c9d3df"];
-function avatar(name) {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return `<span class="avatar" style="background:${COLOURS[h % COLOURS.length]}">${esc(name[0].toUpperCase())}</span>`;
-}
-function ago(t) {
-  const s = Date.now() / 1000 - t;
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-}
-const modeName = (m) => m === "ranked_versus" ? "Ranked" : "Versus";
-
-// --- summary, version -------------------------------------------------------
-api("/api/summary").then((s) => {
-  $("#s-online").textContent = s.online;
-  $("#s-players").textContent = s.players;
-  $("#s-games").textContent = s.games;
-  $("#recent").innerHTML = s.recent.length ? s.recent.map((m) => {
-    const homeWon = m.host_score > m.guest_score;
-    return `<div class="result">
-      <div class="line"><span class="${homeWon ? "won" : "lost"}">${avatar(m.host)} <a href="#player/${encodeURIComponent(m.host)}">${esc(m.host)}</a></span><b>${m.host_score}</b></div>
-      <div class="line"><span class="${homeWon ? "lost" : "won"}">${avatar(m.guest)} <a href="#player/${encodeURIComponent(m.guest)}">${esc(m.guest)}</a></span><b>${m.guest_score}</b></div>
-      <div class="meta"><span class="badge">${modeName(m.mode)}</span><span>${ago(m.created)}</span></div></div>`;
-  }).join("") : `<div class="empty">No games yet. Be the first!</div>`;
-}).catch(() => {});
-// --- online players (RinkSide open, in the menus or in a game); refreshed ---------------
-function loadOnline() {
-  api("/api/online").then((d) => {
-    $("#s-here").textContent = d.players.length;
-    $("#s-online").textContent = d.in_game;
-    $("#online-list").innerHTML = d.players.length ? d.players.map((p) =>
-      `<a href="#player/${encodeURIComponent(p.username)}">${avatar(p.username)}${esc(p.username)}` +
-      `${p.in_game ? `<span class="badge">In game</span>` : ""}</a>`).join("")
-      : `<div class="empty">Nobody online right now.</div>`;
-  }).catch(() => {});
-}
-loadOnline();
-setInterval(loadOnline, 30000);
-// The download for the visitor's system: Linux browsers (not Android) get the Linux
-// setup, everyone else the Windows one; the other is a link away.
-const LINUX = /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
-const OS = LINUX
-  ? {dl: "/download/linux", name: "Linux", other: "/download/windows", otherName: "Windows version",
-     needs: "Linux with Steam and Proton", manifest: "/updates/linux/manifest.json",
-     step: "Get RinkSide with the Play button, make <b>rinkside-setup-linux</b> executable " +
-           "(<code>chmod +x rinkside-setup-linux</code>) and run it: it installs RinkSide and adds it to your menu."}
-  : {dl: "/download/windows", name: "Windows", other: "/download/linux", otherName: "Linux version",
-     needs: "Windows 10/11", manifest: "/updates/manifest.json", step: null};
-document.querySelectorAll("a.dl").forEach((a) => { a.href = OS.dl; });
-$("#dl-label").innerHTML = `Play now &mdash; download for ${OS.name}`;
-$("#other-os").href = OS.other;
-$("#other-os").textContent = OS.otherName;
-if (OS.step) $("#step-download").innerHTML = OS.step;
-$("#version").innerHTML = `${OS.needs} &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
-api(OS.manifest).then((m) => {
-  $("#version").innerHTML = `Version ${esc(m.version)} &middot; ${OS.needs} &middot; about 100 MB &middot; you need your own NHL Legacy (Xbox 360) disc image`;
-}).catch(() => {});
-
-// --- EASHL: club standings and recent club games ---------------------------------------
-api("/api/eashl").then((d) => {
-  $("#clubs").innerHTML = d.clubs.length ? d.clubs.map((c, i) => {
-    const diff = c.goals_for - c.goals_against;
-    return `<tr class="r${i + 1}"><td class="rank">${i + 1}</td>
-      <td><span class="player">${avatar(c.name)}${esc(c.name)}</span></td>
-      <td class="rating">${c.points}</td><td>${c.games}</td><td>${c.wins}</td><td>${c.losses}</td><td>${c.otl}</td>
-      <td class="hide-sm">${c.goals_for}</td><td class="hide-sm">${c.goals_against}</td>
-      <td class="hide-sm ${diff > 0 ? "pos" : diff < 0 ? "neg" : ""}">${diff > 0 ? "+" : ""}${diff}</td></tr>`;
-  }).join("") : `<tr><td colspan="10" class="empty">No club games yet. Make a club in EASHL and play one.</td></tr>`;
-  $("#club-games").innerHTML = d.games.length ? d.games.map((g) => {
-    const homeWon = g.home_score > g.away_score;
-    return `<div class="result">
-      <div class="line"><span class="${homeWon ? "won" : "lost"}">${avatar(g.home)} ${esc(g.home)}</span><b>${g.home_score}</b></div>
-      <div class="line"><span class="${homeWon ? "lost" : "won"}">${avatar(g.away)} ${esc(g.away)}</span><b>${g.away_score}</b></div>
-      <div class="meta"><span class="badge">${g.overtime ? "EASHL &middot; OT" : "EASHL"}</span><span>${ago(g.created)}</span></div></div>`;
-  }).join("") : `<div class="empty">No club games yet.</div>`;
-}).catch(() => { $("#clubs").innerHTML = `<tr><td colspan="10" class="empty">The standings are resting. Try again soon.</td></tr>`; });
-
-// --- leaderboard ---------------------------------------------------------------
-let mode = "ranked_versus";
-function loadBoard() {
-  const ranked = mode === "ranked_versus";
-  $("#metric").textContent = ranked ? "Rating" : "Wins";
-  $("#rank-head").hidden = !ranked;
-  api(`/api/leaderboard?mode=${mode}&limit=50`).then((d) => {
-    $("#board").innerHTML = d.players.length ? d.players.map((p, i) => {
-      const diff = p.goals_for - p.goals_against;
-      return `<tr class="r${i + 1}" data-name="${esc(p.username)}">
-        <td class="rank">${i + 1}</td>
-        <td><span class="player">${avatar(p.username)}${esc(p.username)}</span></td>
-        <td class="rating">${mode === "ranked_versus" ? p.rating : p.wins}</td>
-        ${ranked ? `<td class="tier">${esc(p.rank)}</td>` : ""}
-        <td>${p.games}</td><td>${p.wins}</td><td>${p.losses}</td>
-        <td class="hide-sm">${p.goals_for}</td><td class="hide-sm">${p.goals_against}</td>
-        <td class="hide-sm ${diff > 0 ? "pos" : diff < 0 ? "neg" : ""}">${diff > 0 ? "+" : ""}${diff}</td></tr>`;
-    }).join("") : `<tr><td colspan="9" class="empty">No ${modeName(mode).toLowerCase()} games yet. Play one and you're on the board.</td></tr>`;
-  }).catch(() => { $("#board").innerHTML = `<tr><td colspan="9" class="empty">The leaderboard is resting. Try again soon.</td></tr>`; });
-}
-document.querySelectorAll(".tab").forEach((t) => t.onclick = () => {
-  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("on", x === t));
-  mode = t.dataset.mode;
-  loadBoard();
-});
-$("#board").onclick = (e) => {
-  const row = e.target.closest("tr[data-name]");
-  if (row) location.hash = "player/" + encodeURIComponent(row.dataset.name);
-};
-$("#search").onsubmit = (e) => {
-  e.preventDefault();
-  const q = $("#q").value.trim();
-  if (q) location.hash = "player/" + encodeURIComponent(q);
-};
-loadBoard();
-
-// --- player profile (#player/<name>) ------------------------------------------------------
-const hex = (rgb) => "#" + rgb.toString(16).padStart(6, "0");
-// Rating after each ranked game, with the rank thresholds as guide lines.
-function ratingGraph(h) {
-  const pts = [h.start, ...h.points.map((x) => x.rating)];
-  if (pts.length < 2) return "";
-  const lo = Math.min(...pts, 900) - 40, hi = Math.max(...pts, 1100) + 40;
-  const W = 600, H = 140, x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - ((v - lo) / (hi - lo)) * H;
-  const tiers = [[900, "Prospect"], [1100, "Starter"], [1300, "All-Star"], [1500, "Hall of Fame"]]
-    .filter(([v]) => v > lo && v < hi)
-    .map(([v, n]) => `<line class="axis" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/>
-      <text class="tier" x="4" y="${y(v) - 3}">${n}</text>`).join("");
-  return `<div class="eyebrow" style="margin-bottom:10px">Rating</div><div class="graph">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${tiers}
-    <polyline class="line" points="${pts.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/></svg></div>`;
-}
-// Most-played opponents among recent games, with the full head-to-head record.
-function rivals(p) {
-  const counts = {};
-  for (const m of p.recent) {
-    const other = m.host.toLowerCase() === p.username.toLowerCase() ? m.guest : m.host;
-    counts[other] = (counts[other] || 0) + 1;
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const api = (path) => fetch(path).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+  const num = (n) => Number(n).toLocaleString("en-US");
+  const signed = (d) => (d > 0 ? "+" : "") + d;
+  const fail = (what) => `Couldn't load ${what}. Refresh to try again.`;
+  const plink = (n) => `<a class="name" href="#player/${encodeURIComponent(n)}">${esc(n)}</a>`;
+  const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  function ago(t) {
+    const s = Date.now() / 1000 - t;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
   }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
-}
-function showPlayer(name) {
-  $("#overlay").classList.add("open");
-  $("#profile").innerHTML = `<div class="empty">Loading&hellip;</div>`;
-  api("/api/players/" + encodeURIComponent(name)).then((p) => Promise.all([
-    p, api(`/api/players/${encodeURIComponent(p.username)}/history`).catch(() => ({start: 1000, points: []})),
-    Promise.all(rivals(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
-  ])).then(([p, history, h2h]) => {
-    const games = p.recent.map((m) => {
-      const home = m.host.toLowerCase() === p.username.toLowerCase();
-      const mine = home ? m.host_score : m.guest_score, theirs = home ? m.guest_score : m.host_score;
-      const r = mine > theirs ? "w" : mine < theirs ? "l" : "d";
-      const other = home ? m.guest : m.host;
-      return `<div class="game"><span class="chip ${r}">${r.toUpperCase()}</span>
-        <div><div>vs <a href="#player/${encodeURIComponent(other)}">${esc(other)}</a></div>
-        <div class="when">${modeName(m.mode)} &middot; ${ago(m.created)}</div></div>
-        <span class="score">${mine}&ndash;${theirs}</span></div>`;
-    }).join("");
-    const pct = p.games ? Math.round(100 * p.wins / p.games) : 0;
-    const tag = p.tag || {color: 0xffffff, glow: null};
-    const nameStyle = `color:${hex(tag.color)}${tag.glow != null ? `;text-shadow:0 0 12px ${hex(tag.glow)}` : ""}`;
-    const role = p.role ? `<span class="role" style="background:${hex(tag.color)}26;color:${hex(tag.color)}">${esc(p.role)}</span>` : "";
-    const placed = p.rank !== "Unranked";
-    const rivalCards = h2h.filter(Boolean).map((r) => `<div class="rival">
-        <a href="#player/${encodeURIComponent(r.opponent)}">${esc(r.opponent)}</a>
-        <div class="rec">${r.wins > r.losses ? "Leads" : r.wins < r.losses ? "Trails" : "Even"} ${r.wins}&ndash;${r.losses}${r.draws ? "&ndash;" + r.draws : ""} &middot; ${r.games} GP</div></div>`).join("");
-    $("#profile").innerHTML = `<button class="close" aria-label="Close">&times;</button>
-      <div class="who">${avatar(p.username)}<div><h3 style="${nameStyle}">${esc(p.username)}${role}</h3>
-        <div class="since">On RinkSide since ${new Date(p.joined * 1000).toLocaleDateString(undefined, {month: "long", year: "numeric"})}</div></div></div>
-      <div class="pstats">
-        <div><b class="rating">${placed ? p.rating : "&ndash;"}</b><span>${placed ? esc(p.rank) + " · Rating"
-          : `Placement ${p.placement ? p.placement.played + "/" + p.placement.required : ""}`}</span></div>
-        <div><b>${p.wins}&ndash;${p.losses}${p.draws ? "&ndash;" + p.draws : ""}</b><span>Record</span></div>
-        <div><b>${pct}%</b><span>Win rate</span></div>
-        <div><b>${p.goals_for}:${p.goals_against}</b><span>Goals</span></div>
-      </div>
-      ${ratingGraph(history)}
-      ${rivalCards ? `<div class="eyebrow" style="margin-bottom:10px">Rivals</div><div class="rivals">${rivalCards}</div>` : ""}
-      <div class="eyebrow" style="margin-bottom:10px">Recent games</div>
-      <div class="games">${games || `<div class="empty">No games yet.</div>`}</div>`;
-  }).catch(() => {
-    $("#profile").innerHTML = `<button class="close" aria-label="Close">&times;</button>
-      <div class="empty">No player called <b>${esc(name)}</b>.</div>`;
+  const RANKS = [[900, "Prospect"], [1100, "Starter"], [1300, "All-Star"], [1500, "Hall of Fame"]];
+  const RANK_INDEX = { "Rookie": 0, "Prospect": 1, "Starter": 2, "All-Star": 3, "Hall of Fame": 4 };
+  const RANK_IMG = ["rookie", "prospect", "starter", "all-star", "hall-of-fame"];
+
+  // --- Theme: light, dark or the visitor's system --------------------------------
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  let pref = (() => { try { return localStorage.getItem("rs-theme") || "light"; } catch (e) { return "light"; } })();
+  const seg = $("#theme");
+  function paintSeg() {
+    seg.querySelectorAll("button").forEach((b, i) => {
+      const on = b.dataset.v === pref;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+      if (on) seg.firstElementChild.style.transform = `translateX(${b.offsetLeft - 4}px)`;
+    });
+  }
+  function setTheme(next, from) {
+    pref = next;
+    try { localStorage.setItem("rs-theme", next); } catch (e) {}
+    paintSeg();
+    const root = document.documentElement;
+    const want = next === "system" ? (darkQuery.matches ? "dark" : "light") : next;
+    if (root.dataset.theme === want) return;
+    const swap = () => { root.dataset.theme = want; };
+    if (from && document.startViewTransition && !reduce.matches) {
+      const x = from.clientX, y = from.clientY;
+      root.style.setProperty("--vx", x + "px");
+      root.style.setProperty("--vy", y + "px");
+      root.style.setProperty("--vr", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + "px");
+      document.startViewTransition(swap);
+    } else {
+      root.classList.add("theming");
+      swap();
+      setTimeout(() => root.classList.remove("theming"), 450);
+    }
+  }
+  seg.addEventListener("click", (e) => { const b = e.target.closest("button[data-v]"); if (b && b.dataset.v !== pref) setTheme(b.dataset.v, e); });
+  darkQuery.addEventListener("change", () => { if (pref === "system") setTheme("system", null); });
+  paintSeg();
+
+  // A line under the top bar once the page scrolls; blocks rise in as they come into view.
+  const nav = $("#nav");
+  addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
+  const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+    if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
+  }), { rootMargin: "0px 0px -8% 0px" });
+  document.querySelectorAll(".reveal").forEach((el) => seen.observe(el));
+
+  // --- The download for the visitor's system ----------------------------------
+  const LINUX = /linux/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
+  const OS = LINUX
+    ? { dl: "/download/linux", name: "Linux", other: "/download/windows", otherName: "Windows", needs: "Linux with Steam and Proton", manifest: "/updates/linux/manifest.json" }
+    : { dl: "/download/windows", name: "Windows", other: "/download/linux", otherName: "Linux", needs: "Windows 10/11", manifest: "/updates/manifest.json" };
+  document.querySelectorAll("a.dl").forEach((a) => { a.href = OS.dl; });
+  $(".os-label").textContent = `Download for ${OS.name}`;
+  $("#other").href = OS.other;
+  $("#other").textContent = `Download for ${OS.otherName}`;
+  const fineText = (v) => `Free. ${v ? `Version ${v}, ` : ""}${OS.needs}, about 100 MB. You need your own copy of NHL Legacy (Xbox 360) as a disc image: RinkSide doesn't include any game files.`;
+  $("#fine").textContent = fineText("");
+  if (LINUX) $("#step1").innerHTML = "Download rinkside-setup-linux, make it executable (<code>chmod +x rinkside-setup-linux</code>) and run it. It installs RinkSide and adds it to your menu.";
+  api(OS.manifest).then((m) => {
+    $("#fine").textContent = fineText(m.version);
+    $("#colover").textContent = `RinkSide ${m.version}`;
+  }).catch(() => {});
+
+  // --- Who's online (refreshed) ------------------------------------------------------
+  let totals = "";
+  function loadOnline() {
+    api("/api/online").then((d) => {
+      const n = d.players.length;
+      $("#live").innerHTML = `<b>${num(n)}</b> ${n === 1 ? "player" : "players"} online now, <b>${num(d.in_game)}</b> in a game`;
+      $("#counts").textContent = n ? `${num(n)} online, ${num(d.in_game)} in a game.` : "Nobody online right now.";
+      $("#people").innerHTML = d.players.map((p) =>
+        `<li><a href="#player/${encodeURIComponent(p.username)}"><span class="av">${esc(p.username[0].toUpperCase())}</span>${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
+    }).catch(() => {
+      $("#live").textContent = "Online play on the RinkSide server";
+      $("#counts").textContent = fail("who's online");
+    });
+  }
+  loadOnline();
+  setInterval(loadOnline, 30000);
+
+  // --- Results ------------------------------------------------------------------------
+  api("/api/summary").then((s) => {
+    $("#totals").textContent = `${num(s.players)} players have played ${num(s.games)} online games.`;
+    $("#recent").innerHTML = s.recent.length ? s.recent.map((m) => {
+      const hw = m.host_score > m.guest_score, gw = m.guest_score > m.host_score;
+      return `<tr><td class="n ${hw ? "won" : ""}">${plink(m.host)}</td><td class="strong" style="text-align:center">${m.host_score}-${m.guest_score}</td>
+        <td class="${gw ? "won" : ""}">${plink(m.guest)}</td><td>${modeName(m.mode)}</td><td class="hide-sm muted">${ago(m.created)}</td></tr>`;
+    }).join("") : `<tr><td class="msg" colspan="5">No games yet.</td></tr>`;
+  }).catch(() => { $("#recent").innerHTML = `<tr><td class="msg" colspan="5">${fail("recent games")}</td></tr>`; });
+
+  // --- Standings ----------------------------------------------------------------------
+  api("/api/leaderboard?mode=ranked_versus&limit=50").then((d) => {
+    $("#board").innerHTML = d.players.length ? d.players.map((p, i) => {
+      const k = RANK_INDEX[p.rank];
+      return `<tr data-name="${esc(p.username)}"><td class="pos">${i + 1}</td><td>${plink(p.username)}</td>
+        <td class="n strong">${p.rating}</td><td class="rk" style="color:${k >= 0 ? `var(--rank-${k})` : "var(--ink-3)"}">${esc(p.rank)}</td>
+        <td class="n">${p.games}</td><td class="n">${p.wins}</td><td class="n">${p.losses}</td>
+        <td class="n hide-sm">${p.goals_for}</td><td class="n hide-sm">${p.goals_against}</td><td class="n hide-sm">${signed(p.goals_for - p.goals_against)}</td></tr>`;
+    }).join("") : `<tr><td class="msg" colspan="10">No ranked games yet. Play one and you're on the board.</td></tr>`;
+  }).catch(() => { $("#board").innerHTML = `<tr><td class="msg" colspan="10">${fail("the standings")}</td></tr>`; });
+  $("#board").addEventListener("click", (e) => {
+    const row = e.target.closest("tr[data-name]");
+    if (row && !e.target.closest("a")) location.hash = "player/" + encodeURIComponent(row.dataset.name);
   });
-}
-function route() {
-  const m = location.hash.match(/^#player\/(.+)$/);
-  if (m) showPlayer(decodeURIComponent(m[1]));
-  else $("#overlay").classList.remove("open");
-}
-$("#overlay").onclick = (e) => {
-  if (e.target.id === "overlay" || e.target.classList.contains("close")) history.pushState("", "", location.pathname + "#leaderboard"), route();
-};
-addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#overlay").classList.contains("open")) $("#overlay").click(); });
-addEventListener("hashchange", route);
-route();
+  $("#find").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $("#q").value.trim();
+    if (q) location.hash = "player/" + encodeURIComponent(q);
+  });
+
+  // --- EASHL ----------------------------------------------------------------------------
+  api("/api/eashl").then((d) => {
+    $("#clubtable").innerHTML = d.clubs.length ? d.clubs.map((c, i) => `<tr><td class="pos">${i + 1}</td><td><b>${esc(c.name)}</b></td>
+      <td class="n strong">${c.points}</td><td class="n">${c.games}</td><td class="n">${c.wins}</td><td class="n">${c.losses}</td><td class="n">${c.otl}</td>
+      <td class="n hide-sm">${c.goals_for}</td><td class="n hide-sm">${c.goals_against}</td><td class="n hide-sm">${signed(c.goals_for - c.goals_against)}</td></tr>`).join("")
+      : `<tr><td class="msg" colspan="10">No club games yet. Make a club in EASHL and play one.</td></tr>`;
+    $("#clubgames").innerHTML = d.games.length ? d.games.map((g) => {
+      const hw = g.home_score > g.away_score, aw = g.away_score > g.home_score;
+      return `<li><div class="row"><span class="${hw ? "won" : ""}">${esc(g.home)}</span><b>${g.home_score}</b></div>
+        <div class="row"><span class="${aw ? "won" : ""}">${esc(g.away)}</span><b>${g.away_score}</b></div>
+        <p class="meta">${g.overtime ? "Overtime, " : ""}${ago(g.created)}</p></li>`;
+    }).join("") : `<li class="muted">No club games yet.</li>`;
+  }).catch(() => {
+    $("#clubtable").innerHTML = `<tr><td class="msg" colspan="10">${fail("the club standings")}</td></tr>`;
+    $("#clubgames").innerHTML = `<li class="muted">${fail("club games")}</li>`;
+  });
+
+  // --- Player profile at #player/<name> ----------------------------------------------------
+  const BACK = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;
+  const head = () => `<div class="wrap"><button class="back" type="button" data-close>${BACK}Back</button>`;
+  function graph(h) {
+    const pts = [h.start, ...h.points.map((x) => x.rating)];
+    if (pts.length < 2) return `<p class="muted">No ranked games yet.</p>`;
+    const W = 640, H = 220, R = 110;
+    const lo = Math.min(...pts, 900) - 40, hi = Math.max(...pts, 1100) + 40;
+    const x = (i) => (i / (pts.length - 1)) * (W - R), y = (v) => H - ((v - lo) / (hi - lo)) * H;
+    const refs = RANKS.filter(([v]) => v > lo && v < hi).map(([v, n]) =>
+      `<line class="ref" x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="refl" x="${W}" y="${y(v) - 6}" text-anchor="end">${n} ${v}</text>`).join("");
+    const line = pts.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const last = pts[pts.length - 1];
+    return `<svg class="graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating from ${pts[0]} to ${last}">${refs}
+      <polygon class="area" points="0,${H} ${line} ${x(pts.length - 1).toFixed(1)},${H}"/>
+      <polyline class="line" points="${line}"/><circle cx="${x(pts.length - 1)}" cy="${y(last)}" r="5.5" fill="var(--blue)"/></svg>`;
+  }
+  function rivalsOf(p) {
+    const counts = {};
+    for (const m of p.recent) {
+      const o = m.host.toLowerCase() === p.username.toLowerCase() ? m.guest : m.host;
+      counts[o] = (counts[o] || 0) + 1;
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
+  }
+  // fromHome: the profile was opened from this page, so Back can step back to it.
+  let homeY = 0, token = 0, fromHome = false;
+  function openProfile(name) {
+    const mine = ++token;
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = true; }
+    $("#home").hidden = true;
+    $("#profilewall").hidden = false;
+    const el = $("#profile");
+    el.innerHTML = head(name) + `<p class="lede" style="margin-top:40px">Loading ${esc(name)}.</p></div>`;
+    scrollTo(0, 0);
+    api("/api/players/" + encodeURIComponent(name)).then((p) => Promise.all([
+      p, api(`/api/players/${encodeURIComponent(p.username)}/history`).catch(() => null),
+      Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
+    ])).then(([p, hist, h2h]) => {
+      if (mine !== token) return;
+      const placed = p.rank !== "Unranked";
+      const k = placed ? RANK_INDEX[p.rank] : -1;
+      const c = k >= 0 ? `var(--rank-${k})` : "var(--ink-2)";
+      const pct = p.games ? Math.round(100 * p.wins / p.games) : 0;
+      // The server's name tag (rank colour, staff colour, glow), as in the game.
+      const hex = (rgb) => "#" + Number(rgb).toString(16).padStart(6, "0");
+      const tag = p.tag && p.tag.color != null && p.tag.color !== 0xffffff ? p.tag : null;
+      const tagStyle = tag ? `--tag:${hex(tag.color)};--glow-c:${tag.glow != null ? hex(tag.glow) : "transparent"}` : "";
+      const role = p.role ? `<span class="chip role" style="--tag:${hex((p.tag && p.tag.color) ?? 0x888888)}">${esc(p.role)}</span>` : "";
+      const since = new Date(p.joined * 1000).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+      const games = p.recent.map((m) => {
+        const home = m.host.toLowerCase() === p.username.toLowerCase();
+        const a = home ? m.host_score : m.guest_score, b = home ? m.guest_score : m.host_score;
+        const r = a > b ? ["w", "W", "Win"] : a < b ? ["l", "L", "Loss"] : ["d", "D", "Draw"];
+        return `<tr><td><span class="res ${r[0]}"><span aria-hidden="true">${r[1]}</span><span class="sr">${r[2]}</span></span></td>
+          <td class="strong">${a}-${b}</td><td>vs ${plink(home ? m.guest : m.host)}</td><td>${modeName(m.mode)}</td><td class="hide-sm muted">${ago(m.created)}</td></tr>`;
+      }).join("");
+      const rivals = h2h.filter(Boolean).map((r) => `<li><div class="row"><span>${plink(r.opponent)}</span><b>${r.wins}-${r.losses}${r.draws ? "-" + r.draws : ""}</b></div>
+        <p class="meta">${r.wins > r.losses ? "Leads" : r.wins < r.losses ? "Trails" : "Even"} after ${r.games} ${r.games === 1 ? "game" : "games"}</p></li>`).join("");
+      el.innerHTML = head(p.username) + `
+        <header class="p-head" style="--rank-c:${c}">
+          ${k >= 0 ? `<img src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">` : `<span class="av">${esc(p.username[0].toUpperCase())}</span>`}
+          <div><h2 tabindex="-1" class="${tag ? "tagged" : ""}" style="${tagStyle}">${esc(p.username)}</h2>
+            <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p></div>
+          <div class="p-elo">${placed ? `<b>${p.rating}</b><small>Rating</small>` : `<b>${p.placement ? `${p.placement.played}/${p.placement.required}` : "0/5"}</b><small>Placement games</small>`}</div>
+        </header>
+        <dl class="p-stats">
+          <div><dt>Record</dt><dd>${p.wins}-${p.losses}${p.draws ? "-" + p.draws : ""}</dd></div>
+          <div><dt>Games</dt><dd>${p.games}</dd></div>
+          <div><dt>Win rate</dt><dd>${pct}%</dd></div>
+          <div><dt>Goals for:against</dt><dd>${p.goals_for}:${p.goals_against}</dd></div>
+        </dl>
+        <div class="p-grid">
+          <div class="card"><h3>Rating</h3>${hist ? graph(hist) : `<p class="muted">${fail("the rating history")}</p>`}</div>
+          <div class="card"><h3>Rivals</h3>${rivals ? `<ol class="feed" style="margin-top:0">${rivals.replaceAll("<li>", '<li style="background:var(--paper)">')}</ol>` : `<p class="muted">No rivals yet.</p>`}</div>
+        </div>
+        <div class="table-box p-games">${games ? `<table><caption class="sr">Recent games</caption><thead><tr><th scope="col">Result</th><th scope="col">Score</th><th scope="col">Opponent</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
+          <tbody>${games}</tbody></table>` : `<p class="muted" style="padding:20px 0">No games yet.</p>`}</div></div>`;
+      const h2 = el.querySelector("h2");
+      if (h2) h2.focus({ preventScroll: true });
+    }).catch((e) => {
+      if (mine !== token) return;
+      el.innerHTML = head(name) + `<h2 style="margin-top:40px">${esc(name)}</h2><p class="lede">${e === 404 ? "There's no player with that name." : fail("this profile")}</p></div>`;
+    });
+  }
+  function closeProfile() {
+    if (!$("#home").hidden) return;
+    token++;
+    fromHome = false;
+    $("#profilewall").hidden = true;
+    $("#home").hidden = false;
+    scrollTo(0, homeY);
+  }
+  function route() {
+    const m = location.hash.match(/^#player\/(.+)$/);
+    let name = null;
+    try { name = m && decodeURIComponent(m[1]); } catch (e) { name = m && m[1]; }
+    if (name) openProfile(name); else closeProfile();
+  }
+  $("#profile").addEventListener("click", (e) => {
+    if (e.target.closest("[data-close]")) leave();
+  });
+  function leave() {
+    if (fromHome) history.back(); else location.hash = "standings";
+  }
+  // Section links in the top bar lead back from a profile too.
+  document.querySelectorAll("[data-home]").forEach((a) => a.addEventListener("click", () => { if ($("#home").hidden) closeProfile(); }));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#home").hidden) leave(); });
+  addEventListener("hashchange", route);
+  route();
+})();
 </script>
 </body>
 </html>
