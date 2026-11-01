@@ -24,6 +24,7 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     public const uint ChatType = 0x67636874;  // 'gcht'
+    public const uint ControlType = 0x7063746C;  // 'pctl', a club room's playgroup control message
     public const uint TextAttribute = 0xFF02;
     private const uint EchoFlag = 2;
     private const int MaxText = 200;
@@ -45,6 +46,12 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         // What a message is and where it goes, never its text.
         Logger.Debug($"message: type {request.mType:X8} flags {request.mFlags:X} to {request.mTargetType.Component:X}/{request.mTargetType.Type} " +
                      $"[{string.Join(",", request.mTargetIds ?? new())}]");
+        // A club room's control messages (lineup requests and the captain's answers; never chat)
+        // are logged in full: a room that never finishes loading shows up here.
+        if (request.mType == ControlType && sender != null)
+            Logger.Info($"room control from {sender.UserIdentification.mName} to {request.mTargetType.Component:X}/{request.mTargetType.Type} " +
+                        $"[{string.Join(",", request.mTargetIds ?? new())}]: " +
+                        string.Join(" ", (request.mAttrMap ?? new()).Select(a => $"{a.Key:X}={a.Value}")));
         if (sender == null || request.mAttrMap == null) return Task.FromResult(response);
         var account = sender.UserIdentification.mAccountId;
 
@@ -53,6 +60,10 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         List<ServerPlayer> to;
         if (request.mTargetType.Component == PlaygroupsComponentBase.Id)
             to = (request.mTargetIds ?? new()).SelectMany(g => PlaygroupsComponent.PlayersOf(g)).ToList();
+        // Users by their ids (UserSessions' user objects): a club's alerts to a player.
+        else if (request.mTargetType.Component == UserSessionsBase.Id && request.mType != ChatType)
+            to = (request.mTargetIds ?? new()).Select(id => ServerManager.GetServerPlayerByUserId((long)id))
+                .Where(p => p != null).Select(p => p!).ToList();
         else if (ServerManager.GetServerGame(sender) is { } game)
             to = game.ServerPlayers.Values.ToList();
         else
