@@ -17,6 +17,14 @@
 
 namespace rinkside {
 
+// The window being drawn. ImGui::GetCurrentWindow() reads the GImGui global,
+// which the SDK's runtime DLL doesn't export; the context comes through a call.
+inline ImGuiWindow* CurrentWindow() {
+  ImGuiContext* g = ImGui::GetCurrentContext();
+  g->CurrentWindow->WriteAccessed = true;
+  return g->CurrentWindow;
+}
+
 // --- Palette --------------------------------------------------------------------
 
 struct Palette {
@@ -204,7 +212,7 @@ inline void Note(const char* text) {
 
 // A hairline across the current column.
 inline void Rule(float alpha = 1.0f) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   const float y = w->DC.CursorPos.y;
   const float x0 = w->DC.CursorPos.x, x1 = w->WorkRect.Max.x;
   w->DrawList->AddLine(ImVec2(x0, y), ImVec2(x1, y), U32(P().rule, alpha), 1.0f);
@@ -213,7 +221,7 @@ inline void Rule(float alpha = 1.0f) {
 
 // A rounded label with a tinted background: rank, status, "Restart".
 inline void Chip(const char* text, const ImVec4& color) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return;
   const float fs = ImGui::GetFontSize() * 0.78f;
   ImFont* font = GetFonts().semibold ? GetFonts().semibold : ImGui::GetFont();
@@ -232,7 +240,7 @@ inline void Chip(const char* text, const ImVec4& color) {
 
 // Apple's switch, in rink blue: the knob springs across and stretches while held.
 inline bool Toggle(const char* id, bool* value, bool enabled = true) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return false;
   const Palette& p = P();
   const ImGuiID gid = w->GetID(id);
@@ -278,7 +286,7 @@ inline float SegmentedWidth(const char* const* items, int count, bool big = fals
 // A row of choices in a pill track; a raised pill slides to the one picked.
 // `big` is the menu's page tabs. Returns true when the choice changed.
 inline bool Segmented(const char* id, int* current, const char* const* items, int count, bool big = false) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return false;
   const Palette& p = P();
   ImGui::PushID(id);
@@ -337,10 +345,10 @@ inline bool Segmented(const char* id, int* current, const char* const* items, in
 // The chevron at the right of the dropdown just drawn (BeginCombo with
 // ImGuiComboFlags_NoArrowButton); it turns over while the list is open.
 inline void ComboChevron(bool open) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return;
   const ImRect r(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-  const float t = Approach(ImGui::GetItemID() + 7, open ? 1.0f : 0.0f, 18.0f);
+  const float t = Approach(ImGui::GetCurrentContext()->LastItemData.ID + 7, open ? 1.0f : 0.0f, 18.0f);
   const float s = ImGui::GetFontSize() * 0.24f;
   const ImVec2 c(r.Max.x - ImGui::GetStyle().FramePadding.x - s, r.GetCenter().y);
   const float dy = s * 0.5f * (1.0f - 2.0f * t);  // points down closed, up open
@@ -373,7 +381,7 @@ inline bool Combo(const char* id, int* current, const char* const* items, int co
 // Soft fade over the bottom of the scrolling area being drawn, while there's
 // more below (call last inside the child).
 inline void ScrollFade() {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) return;
   const float h = ImGui::GetFontSize() * 2.2f;
   const ImVec2 a(w->InnerRect.Min.x, w->InnerRect.Max.y - h), b(w->InnerRect.Max.x, w->InnerRect.Max.y);
@@ -385,7 +393,7 @@ enum class Kind { Primary, Solid, Line, Ghost, Danger };
 
 // A button: Primary is the red slab, the rest are pills.
 inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImVec2(0, 0), bool enabled = true) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return false;
   const Palette& p = P();
   const ImGuiID gid = w->GetID(label);
@@ -456,7 +464,7 @@ inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImV
 
 // A round initial for a person, with a green dot when they're online.
 inline void Avatar(const char* name, bool online, bool dim = false, float size = 0.0f) {
-  ImGuiWindow* w = ImGui::GetCurrentWindow();
+  ImGuiWindow* w = CurrentWindow();
   if (w->SkipItems) return;
   const Palette& p = P();
   if (size <= 0) size = std::round(ImGui::GetFontSize() * 1.7f);
