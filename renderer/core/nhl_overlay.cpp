@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +18,8 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/ui/keybinds.h>
+
+#include <objbase.h>  // CoInitializeEx, for the menu's logo (AddImages)
 
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_present_pacing.h"
@@ -77,12 +80,28 @@ REXCVAR_DECLARE(double, present_fsr_sharpness_reduction);
 
 namespace nhl::ui {
 
+// From nhl_rating_card.cpp: the exe's PNG resources and the rank icons.
+std::vector<uint8_t> DecodePngResource(int resource, int size);
+void DrawRankIcon(ImDrawList* draw, int rank, ImVec2 center, float size, float alpha);
+
 namespace {
-ImFont* g_menu_font = nullptr;      // Segoe UI (AddFonts)
-ImFont* g_menu_semibold = nullptr;  // Segoe UI Semibold, for section titles
+// Archivo, as on the website and the launcher (resources/branding/fonts, inside
+// the exe); Segoe UI when the exe has none. The drawer's atlas bakes each font
+// once, so text is baked at menu size and the bold one big (headings and numbers
+// are drawn from it smaller, which stays sharp).
+ImFont* g_menu_font = nullptr;      // regular: body text
+ImFont* g_menu_semibold = nullptr;  // labels, buttons, tabs
+ImFont* g_menu_bold = nullptr;      // ExtraBold: headings, big numbers
+constexpr float kBoldBakeSize = 56.0f;
+
+// The RinkSide mark (resources/branding/rinkside-mark.png) in the UI atlas.
+constexpr int kMarkPixels = 128;
+ImFontAtlasRectId g_mark_rect = ImFontAtlasRectId_Invalid;
+ImVec2 g_mark_uv0, g_mark_uv1;
+bool g_mark_ready = false;
 
 // The menu is laid out for a 1080p window and grows with taller ones.
-constexpr float kMenuFontSize = 20.0f;
+constexpr float kMenuFontSize = 19.0f;
 float g_menu_scale = 1.0f;
 float U(float v) { return v * g_menu_scale; }
 
@@ -101,6 +120,135 @@ constexpr uint16_t kPadA = 0x1000;
 constexpr uint16_t kPadB = 0x2000;
 constexpr uint16_t kPadX = 0x4000;
 constexpr uint16_t kPadY = 0x8000;
+
+// Whether Windows' apps use the dark theme (the menu's "System" choice). Light
+// when the setting is missing (older Windows, Wine).
+bool SystemPrefersDark() {
+  DWORD value = 1, size = sizeof(value);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                   L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) {
+    return false;
+  }
+  return value == 0;
+}
+
+// A font from the exe's resources. The resource stays mapped, so the atlas
+// reads it in place.
+ImFont* ResourceFont(ImFontAtlas* atlas, int resource, float size) {
+  HMODULE module = GetModuleHandleW(nullptr);
+  HRSRC found = FindResourceW(module, MAKEINTRESOURCEW(resource), MAKEINTRESOURCEW(10));  // RT_RCDATA
+  if (!found) return nullptr;
+  const DWORD length = SizeofResource(module, found);
+  void* data = LockResource(LoadResource(module, found));
+  if (!data || !length) return nullptr;
+  ImFontConfig config;
+  config.FontDataOwnedByAtlas = false;
+  config.OversampleH = 2;
+  config.OversampleV = 2;
+  return atlas->AddFontFromMemoryTTF(data, int(length), size, &config, atlas->GetGlyphRangesDefault());
+}
+
+// The game dims behind the open menu, and the panel casts a soft shadow.
+void DrawBackdrop(const ImGuiIO& io, ImVec2 pos, ImVec2 size, float t) {
+  ImDrawList* bg = ImGui::GetBackgroundDrawList();
+  bg->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, int(115 * t)));
+  for (int i = 0; i < 8; ++i) {
+    const float g = U(3.0f + float(i) * 5.0f);
+    bg->AddRectFilled(ImVec2(pos.x - g, pos.y - g + U(12)), ImVec2(pos.x + size.x + g, pos.y + size.y + g + U(12)),
+                      IM_COL32(0, 0, 0, int(9 * t)), U(24) + g);
+  }
+}
+
+// A setting: its name (and a line of help) on the left, its control on the
+// right, centred on the text. RowBegin leaves the cursor where the control goes,
+// `control_w` wide; RowEnd draws the hairline under the row.
+void RowBegin(const char* label, const char* help, float control_w, bool restart = false) {
+  const float x0 = ImGui::GetCursorPosX();
+  const float avail = ImGui::GetContentRegionAvail().x;
+  const float top = ImGui::GetCursorPosY();
+  ImGui::BeginGroup();
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(U(10), U(3)));
+  ImGui::PushFont(g_menu_semibold, 0.0f);
+  ImGui::TextUnformatted(label);
+  ImGui::PopFont();
+  if (restart) {
+    ImGui::SameLine(0, U(10));
+    rinkside::Chip("Restart", rinkside::P().warn);
+  }
+  if (help && help[0]) {
+    ImGui::PushTextWrapPos(x0 + avail - control_w - U(36));
+    rinkside::Note(help);
+    ImGui::PopTextWrapPos();
+  }
+  ImGui::PopStyleVar();
+  ImGui::EndGroup();
+  const float h = ImGui::GetItemRectSize().y;
+  ImGui::SameLine(x0 + avail - control_w);
+  ImGui::SetCursorPosY(top + std::max(0.0f, (h - ImGui::GetFrameHeight()) * 0.5f));
+  ImGui::SetNextItemWidth(control_w);
+}
+
+void RowEnd() {
+  ImGui::Dummy(ImVec2(0, U(2)));
+  rinkside::Rule();
+  ImGui::Dummy(ImVec2(0, U(2)));
+}
+
+// How wide the switch is (rinkside::Toggle), for RowBegin.
+float ToggleWidth() { return std::round(std::round(ImGui::GetFontSize() * 1.5f) * 1.68f); }
+
+// The height a person row's buttons line up at (PersonBegin sets it).
+float g_person_buttons_y = 0;
+
+// The next button in a person row: beside the last, at the same height.
+void NextButton() {
+  ImGui::SameLine();
+  ImGui::SetCursorPosY(g_person_buttons_y);
+}
+
+// One person: a round initial, their name and what they're doing. Leaves the
+// cursor at the right for `buttons_w` of buttons, centred on the row, and
+// returns the row's top for PersonEnd.
+float PersonBegin(const std::string& name, const std::string& status, const ImVec4& status_color, bool online,
+                 bool dim, float buttons_w) {
+  const rinkside::Palette& p = rinkside::P();
+  const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+  const float top = ImGui::GetCursorPosY(), size = U(40);
+  rinkside::Avatar(name.c_str(), online, dim, size);
+  ImGui::SameLine(0, U(14));
+  ImGui::SetCursorPosY(top + U(1));
+  ImGui::BeginGroup();
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+  ImGui::PushFont(g_menu_semibold, 0.0f);
+  ImGui::PushStyleColor(ImGuiCol_Text, dim ? p.ink2 : p.ink);
+  ImGui::TextUnformatted(name.c_str());
+  ImGui::PopStyleColor();
+  ImGui::PopFont();
+  if (!status.empty()) {
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.82f);
+    ImGui::PushStyleColor(ImGuiCol_Text, status_color);
+    ImGui::TextUnformatted(status.c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+  ImGui::PopStyleVar();
+  ImGui::EndGroup();
+  if (buttons_w > 0) {
+    ImGui::SameLine(x0 + avail - buttons_w);
+    g_person_buttons_y = std::round(top + (size - rinkside::ButtonHeight()) * 0.5f);
+    ImGui::SetCursorPosY(g_person_buttons_y);
+  }
+  return top;
+}
+
+// The row after a person: their line ends here.
+void PersonEnd(float top_before) {
+  const float bottom = top_before + U(40) + U(10);
+  if (ImGui::GetCursorPosY() < bottom) ImGui::SetCursorPosY(bottom);
+}
+
+// How wide a pill button is (rinkside::Button, not Primary) for this label.
+float PillWidth(const char* label) { return rinkside::ButtonWidth(label); }
 constexpr int kInviteRows = 7;  // invite list rows on screen; it scrolls past that
 }  // namespace
 
@@ -135,6 +283,9 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
     set_display_mode_(display_mode_() == nhl::kWindowed ? nhl::LoadFullscreenKind() : nhl::kWindowed);
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
+  theme_ = nhl::LoadMenuTheme();
+  menu_scale_ = nhl::LoadMenuScale();
+  nhl::LoadMenuPlace(menu_place_);
   show_ping_ = nhl::LoadShowPing();
   hud_corner_ = nhl::LoadHudCorner();
   hud_box_ = nhl::LoadHudBox();
@@ -340,62 +491,88 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     friends_polled_at_ = ImGui::GetTime();
   }
 
-  // RinkSide's launcher look, for this window only (the SDK's own dialogs and the
-  // chat box keep theirs).
+  // RinkSide's look (the launcher's and the website's), for this window only:
+  // the SDK's own dialogs and the chat box keep theirs.
   ImGuiStyle saved_style = ImGui::GetStyle();
-  g_menu_scale = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
+  // Laid out for 1080p and grown with the window, times the player's Menu size.
+  g_menu_scale = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f) * float(menu_scale_) / 100.0f;
+  ApplyTheme();
   ImGuiStyle& style = ImGui::GetStyle();
   rinkside::ApplyStyle(style);
   style.ScaleAllSizes(g_menu_scale);
+  // Opening: the game dims behind and the panel fades and rises into place.
+  open_anim_ = opened ? 0.0f : std::min(1.0f, open_anim_ + io.DeltaTime / 0.22f);
+  const float ease = 1.0f - std::pow(1.0f - open_anim_, 3.0f);
+  style.Alpha = std::max(ease, 0.01f);
   ImGui::PushFont(g_menu_font, U(kMenuFontSize));
 
-  const ImVec2 size(std::min(U(760), io.DisplaySize.x * 0.92f),
-                    std::min(U(620), io.DisplaySize.y * 0.9f));
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                          ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-  ImGui::SetNextWindowBgAlpha(0.96f);
+  const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
+  const bool dev = dev_overlays && std::strcmp(dev_overlays, "1") == 0;
+  const int pages = dev ? 4 : 3;
+  if (opened && game_invite_waiting) tab_ = 1;  // an invite opens on Friends
+  if (tab_ >= pages) tab_ = 0;
+
+  // Where the panel goes: centred at its normal size until the player drags its
+  // top bar or pulls an edge, then where they left it. Worked out again from the
+  // saved fractions on opening and when the screen size changes.
+  const ImVec2 ds = io.DisplaySize;
+  const ImVec2 smallest(std::min(U(640), ds.x * 0.94f), std::min(U(440), ds.y * 0.92f));
+  bool place = opened || open_anim_ < 1.0f || ds.x != menu_display_[0] || ds.y != menu_display_[1];
+  if (place) {
+    ImVec2 size(std::min(U(880), ds.x * 0.94f), std::min(U(700), ds.y * 0.92f));
+    if (menu_place_[2] > 0.0f && menu_place_[3] > 0.0f) size = ImVec2(menu_place_[2] * ds.x, menu_place_[3] * ds.y);
+    size = ImVec2(std::clamp(size.x, smallest.x, ds.x), std::clamp(size.y, smallest.y, ds.y));
+    ImVec2 centre(ds.x * 0.5f, ds.y * 0.5f);
+    if (menu_place_[0] >= 0.0f && menu_place_[1] >= 0.0f) centre = ImVec2(menu_place_[0] * ds.x, menu_place_[1] * ds.y);
+    menu_rect_[0] = std::round(std::clamp(centre.x - size.x * 0.5f, 0.0f, ds.x - size.x));
+    menu_rect_[1] = std::round(std::clamp(centre.y - size.y * 0.5f, 0.0f, ds.y - size.y));
+    menu_rect_[2] = size.x;
+    menu_rect_[3] = size.y;
+    menu_display_[0] = ds.x;
+    menu_display_[1] = ds.y;
+    menu_dragging_ = false;
+  }
+  DrawBackdrop(io, ImVec2(menu_rect_[0], menu_rect_[1]), ImVec2(menu_rect_[2], menu_rect_[3]), ease);
+  if (place) {
+    ImGui::SetNextWindowPos(ImVec2(menu_rect_[0], menu_rect_[1] + std::round((1.0f - ease) * U(16))),
+                            ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(menu_rect_[2], menu_rect_[3]), ImGuiCond_Always);
+  }
+  ImGui::SetNextWindowSizeConstraints(smallest, ds);
+  // Resizable from every edge and corner (no title bar or grip drawn); moved by
+  // the top bar only, so a click that misses a control doesn't shift it.
   if (ImGui::Begin("##rinkside_menu", nullptr,
-                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                       ImGuiWindowFlags_NoMove)) {
-    ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.95f, 1), "RINKSIDE");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Game paused for input while this menu is open  -  F1 / Guide to close");
-    ImGui::Spacing();
-    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
-    if (ImGui::BeginTabBar("##rinkside_tabs")) {
-      if (ImGui::BeginTabItem("Graphics")) {
-        ImGui::BeginChild("##graphics", ImVec2(0, -footer));
-        DrawGraphicsTab();
-        ImGui::EndChild();
-        ImGui::EndTabItem();
-      }
-      const char* friends_label = game_invite_waiting ? "Friends (Invite)" : "Friends";
-      const ImGuiTabItemFlags friends_flags = opened && game_invite_waiting
-                                                   ? ImGuiTabItemFlags_SetSelected
-                                                   : ImGuiTabItemFlags_None;
-      if (ImGui::BeginTabItem(friends_label, nullptr, friends_flags)) {
-        ImGui::BeginChild("##friends", ImVec2(0, -footer));
-        DrawFriendsTab();
-        ImGui::EndChild();
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem("Profile")) {
-        ImGui::BeginChild("##profile", ImVec2(0, -footer));
-        DrawProfileTab();
-        ImGui::EndChild();
-        ImGui::EndTabItem();
-      }
-      const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
-      if (dev_overlays && std::strcmp(dev_overlays, "1") == 0 &&
-          ImGui::BeginTabItem("Developer")) {
-        ImGui::BeginChild("##developer", ImVec2(0, -footer));
-        DrawDeveloperTab(friend_game);
-        ImGui::EndChild();
-        ImGui::EndTabItem();
-      }
-      ImGui::EndTabBar();
+                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse |
+                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
+    // LB / RB: the previous / next page.
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) tab_ = (tab_ + pages - 1) % pages;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) tab_ = (tab_ + 1) % pages;
+    DrawHeader(pages, game_invite_waiting);
+    if (!place) TrackMenuPlace(io, ImGui::GetCursorScreenPos().y);
+
+    // A new page fades in and slides a little.
+    if (tab_ != shown_tab_) {
+      tab_anim_ = shown_tab_ < 0 ? 1.0f : 0.0f;
+      shown_tab_ = tab_;
     }
+    tab_anim_ = std::min(1.0f, tab_anim_ + io.DeltaTime / 0.2f);
+    const float page_ease = 1.0f - std::pow(1.0f - tab_anim_, 3.0f);
+    const float footer = U(84);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, style.Alpha * (0.25f + 0.75f * page_ease));
+    ImGui::BeginChild("##page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (1.0f - page_ease) * U(14));
+    ImGui::BeginGroup();
+    switch (tab_) {
+      case 0: DrawGraphicsTab(); break;
+      case 1: DrawFriendsTab(); break;
+      case 2: DrawProfileTab(); break;
+      default: DrawDeveloperTab(friend_game); break;
+    }
+    ImGui::EndGroup();
+    ImGui::Dummy(ImVec2(0, U(12)));
+    rinkside::ScrollFade();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
     DrawFooter();
   }
   ImGui::End();
@@ -403,72 +580,237 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   ImGui::GetStyle() = saved_style;
 }
 
-namespace {
-constexpr ImVec4 kRestartColor(1.0f, 0.85f, 0.3f, 1.0f);
-
-// Label column + fixed-width control, as on the launcher's Graphics page.
-void Row(const char* label) {
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(label);
-  ImGui::SameLine(U(190));
-  ImGui::SetNextItemWidth(U(300));
+void NhlEnhancementsDialog::TrackMenuPlace(const ImGuiIO& io, float bar_bottom) {
+  ImVec2 at = ImGui::GetWindowPos();
+  const ImVec2 size = ImGui::GetWindowSize();
+  // Pressed on the top bar's empty space (not a page tab, the theme picker or
+  // an edge being resized): the panel follows the mouse until it is let go.
+  const bool on_bar = ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive() &&
+                      io.MousePos.y < bar_bottom;
+  if (on_bar && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) menu_dragging_ = true;
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) menu_dragging_ = false;
+  if (on_bar || menu_dragging_) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  if (menu_dragging_) {
+    at.x += io.MouseDelta.x;
+    at.y += io.MouseDelta.y;
+  }
+  // Always wholly on screen, so it can't be lost off an edge.
+  const ImVec2 kept(std::round(std::clamp(at.x, 0.0f, std::max(0.0f, io.DisplaySize.x - size.x))),
+                    std::round(std::clamp(at.y, 0.0f, std::max(0.0f, io.DisplaySize.y - size.y))));
+  const ImVec2 now = ImGui::GetWindowPos();
+  if (kept.x != now.x || kept.y != now.y) ImGui::SetWindowPos(kept);
+  if (kept.x != menu_rect_[0] || kept.y != menu_rect_[1] || size.x != menu_rect_[2] || size.y != menu_rect_[3]) {
+    menu_rect_[0] = kept.x;
+    menu_rect_[1] = kept.y;
+    menu_rect_[2] = size.x;
+    menu_rect_[3] = size.y;
+    menu_place_[0] = (kept.x + size.x * 0.5f) / io.DisplaySize.x;
+    menu_place_[1] = (kept.y + size.y * 0.5f) / io.DisplaySize.y;
+    menu_place_[2] = size.x / io.DisplaySize.x;
+    menu_place_[3] = size.y / io.DisplaySize.y;
+    menu_place_dirty_ = true;
+  }
+  if (menu_place_dirty_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    nhl::SaveMenuPlace(menu_place_);
+    menu_place_dirty_ = false;
+  }
 }
 
-void RestartTag() {
-  ImGui::SameLine();
-  ImGui::TextColored(kRestartColor, "restart");
+void NhlEnhancementsDialog::ApplyTheme() {
+  bool dark = theme_ == nhl::kMenuDark;
+  if (theme_ == nhl::kMenuSystem) {
+    // Checked every few seconds: switching Windows' theme shows on the next open.
+    if (ImGui::GetTime() - system_checked_ > 5.0) {
+      system_dark_ = SystemPrefersDark();
+      system_checked_ = ImGui::GetTime();
+    }
+    dark = system_dark_;
+  }
+  rinkside::SetDark(dark);
 }
-}  // namespace
+
+void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
+  const rinkside::Palette& p = rinkside::P();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  static const char* const kThemes[] = {"Light", "Dark", "System"};
+  const char* tabs[] = {"Graphics", invite ? "Friends (invite)" : "Friends", "Profile", "Developer"};
+  const float row_h = rinkside::SegmentedHeight(true);  // the page tabs' height
+  const float x0 = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY();
+  const float avail = ImGui::GetContentRegionAvail().x;
+
+  // The mark and the name.
+  const float mark = U(36);
+  ImGui::SetCursorPosY(top + (row_h - mark) * 0.5f);
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  if (g_mark_ready) {
+    dl->AddImage(ImGui::GetIO().Fonts->TexRef, at, ImVec2(at.x + mark, at.y + mark), g_mark_uv0, g_mark_uv1,
+                 rinkside::U32(rinkside::Rgb(0xFFFFFF)));
+  }
+  ImGui::Dummy(ImVec2(g_mark_ready ? mark : 0.0f, mark));
+  ImGui::SameLine(0, g_mark_ready ? U(12) : 0.0f);
+  ImGui::PushFont(g_menu_bold, U(26));
+  ImGui::SetCursorPosY(top + (row_h - ImGui::GetTextLineHeight()) * 0.5f);
+  ImGui::TextUnformatted("RinkSide");
+  ImGui::PopFont();
+
+  // The pages.
+  ImGui::SameLine(0, U(30));
+  ImGui::SetCursorPosY(top);
+  const float tabs_x = ImGui::GetCursorPosX();
+  rinkside::Segmented("##pages", &tab_, tabs, pages, true);
+
+  // Light, dark or the system's, at the right when it fits (else on Graphics).
+  const float theme_w = rinkside::SegmentedWidth(kThemes, 3);
+  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs, pages, true) + U(16) < x0 + avail - theme_w;
+  if (theme_in_header_) {
+    ImGui::SameLine(x0 + avail - theme_w);
+    const float theme_h = rinkside::SegmentedHeight();
+    ImGui::SetCursorPosY(top + (row_h - theme_h) * 0.5f);
+    DrawThemePicker();
+  }
+  ImGui::SetCursorPosY(top + row_h + U(10));
+  ImGui::PushStyleColor(ImGuiCol_Text, p.ink3);
+  ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.82f);
+  ImGui::TextUnformatted("The game ignores your controller while this menu is open. LB and RB change the page.");
+  ImGui::PopFont();
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, U(4)));
+  rinkside::Rule();
+}
+
+void NhlEnhancementsDialog::DrawThemePicker() {
+  static const char* const kThemes[] = {"Light", "Dark", "System"};
+  if (rinkside::Segmented("##theme", &theme_, kThemes, 3)) {
+    nhl::SaveMenuTheme(theme_);
+    system_checked_ = -1e9;
+  }
+}
 
 void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
+  g_menu_font = ResourceFont(atlas, 10212, kMenuFontSize);
+  g_menu_semibold = ResourceFont(atlas, 10213, kMenuFontSize);
+  g_menu_bold = ResourceFont(atlas, 10214, kBoldBakeSize);
+  // An exe without them (an older resource file): Segoe UI.
   ImFontConfig config;
   config.OversampleH = 2;
   config.OversampleV = 2;
-  constexpr const char* kRegular = "C:\\Windows\\Fonts\\segoeui.ttf";
-  constexpr const char* kSemibold = "C:\\Windows\\Fonts\\seguisb.ttf";
-  if (std::filesystem::exists(kRegular)) {
-    g_menu_font = atlas->AddFontFromFileTTF(kRegular, 20.0f, &config, atlas->GetGlyphRangesDefault());
-  }
-  if (std::filesystem::exists(kSemibold)) {
-    g_menu_semibold =
-        atlas->AddFontFromFileTTF(kSemibold, 20.0f, &config, atlas->GetGlyphRangesDefault());
-  }
+  const auto system_font = [&](const char* path, float size) -> ImFont* {
+    return std::filesystem::exists(path)
+               ? atlas->AddFontFromFileTTF(path, size, &config, atlas->GetGlyphRangesDefault())
+               : nullptr;
+  };
+  if (!g_menu_font) g_menu_font = system_font("C:\\Windows\\Fonts\\segoeui.ttf", kMenuFontSize);
+  if (!g_menu_semibold) g_menu_semibold = system_font("C:\\Windows\\Fonts\\seguisb.ttf", kMenuFontSize);
+  if (!g_menu_bold) g_menu_bold = system_font("C:\\Windows\\Fonts\\segoeuib.ttf", kBoldBakeSize);
+  if (!g_menu_semibold) g_menu_semibold = g_menu_font;
+  if (!g_menu_bold) g_menu_bold = g_menu_semibold;
+  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold};
+  g_mark_rect = atlas->AddCustomRect(kMarkPixels, kMarkPixels);
 }
 
+void NhlEnhancementsDialog::AddImages(ImFontAtlas* atlas) {
+  if (g_mark_rect == ImFontAtlasRectId_Invalid) return;
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const std::vector<uint8_t> mark = DecodePngResource(10211, kMarkPixels);
+  unsigned char* pixels = nullptr;
+  int width = 0, height = 0;
+  atlas->GetTexDataAsRGBA32(&pixels, &width, &height);
+  ImFontAtlasRect rect;
+  if (!mark.empty() && pixels && atlas->GetCustomRect(g_mark_rect, &rect)) {
+    for (int y = 0; y < kMarkPixels; ++y) {
+      std::memcpy(pixels + (size_t(rect.y + y) * width + rect.x) * 4, mark.data() + size_t(y) * kMarkPixels * 4,
+                  size_t(kMarkPixels) * 4);
+    }
+    g_mark_uv0 = rect.uv0;
+    g_mark_uv1 = rect.uv1;
+    g_mark_ready = true;
+  }
+  if (SUCCEEDED(com)) CoUninitialize();
+}
+
+// The Graphics tab's On-screen counter section: what the corner readout shows
+// and where (DrawFpsCounter).
 void NhlEnhancementsDialog::DrawCounterSettings() {
-  rinkside::Section("ON-SCREEN COUNTER", g_menu_semibold);
-  Row("FPS (F2)");
-  if (ImGui::Checkbox("##hud_fps", &show_fps_)) nhl::SaveShowFps(show_fps_);
-  Row("Ping to server");
-  if (ImGui::Checkbox("##hud_ping", &show_ping_)) nhl::SaveShowPing(show_ping_);
-  Row("Position");
+  rinkside::Section("On-screen counter");
+  RowBegin("FPS", "Frames shown on screen. F2 shows or hides it.", ToggleWidth());
+  if (rinkside::Toggle("##hud_fps", &show_fps_)) nhl::SaveShowFps(show_fps_);
+  RowEnd();
+  RowBegin("Ping to server",
+           show_ping_ && nhl::online::ServerPingMs() == -1 ? "Shows when you're playing online." : "",
+           ToggleWidth());
+  if (rinkside::Toggle("##hud_ping", &show_ping_)) nhl::SaveShowPing(show_ping_);
+  RowEnd();
   static const char* const kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
-  if (ImGui::Combo("##hud_corner", &hud_corner_, kCorners, IM_ARRAYSIZE(kCorners))) {
+  RowBegin("Position", "The corner of the screen it sits in.", U(300));
+  if (rinkside::Combo("##hud_corner", &hud_corner_, kCorners, IM_ARRAYSIZE(kCorners))) {
     nhl::SaveHudCorner(hud_corner_);
   }
-  Row("Background box");
-  if (ImGui::Checkbox("##hud_box", &hud_box_)) nhl::SaveHudBox(hud_box_);
-  Row("Frame details");
-  if (ImGui::Checkbox("##hud_details", &hud_details_)) nhl::SaveHudDetails(hud_details_);
-  if (show_ping_ && nhl::online::ServerPingMs() == -1) {
-    ImGui::TextDisabled("The ping shows when you're playing online.");
-  }
+  RowEnd();
+  RowBegin("Background box", "A dark box behind the text.", ToggleWidth());
+  if (rinkside::Toggle("##hud_box", &hud_box_)) nhl::SaveHudBox(hud_box_);
+  RowEnd();
+  RowBegin("Frame details", "The slowest frame and the game's own frame rate.", ToggleWidth());
+  if (rinkside::Toggle("##hud_details", &hud_details_)) nhl::SaveHudDetails(hud_details_);
+  RowEnd();
 }
 
 void NhlEnhancementsDialog::DrawGraphicsTab() {
+  const float combo_w = U(300);
   // Performance: frames shown on screen (overlay present count) and the game's
   // own frame rate (Vulkan IssueSwap tap).
   const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-  if (presented_fps_ > 0.0) {
-    ImGui::TextDisabled("On screen: %.0f FPS, slowest frame %.1f ms", presented_fps_,
+  {
+    char line[160] = {};
+    int n = 0;
+    if (presented_fps_ > 0.0) {
+      n = std::snprintf(line, sizeof(line), "On screen: %.0f FPS, slowest frame %.1f ms.", presented_fps_,
                         presented_max_ms_);
+    }
+    if (p.valid && p.frames_total > 0 && n >= 0 && n < int(sizeof(line))) {
+      std::snprintf(line + n, sizeof(line) - n, "%sGame: %.0f FPS (%.1f ms per frame).", n ? "  " : "", p.fps,
+                    p.frame_ms);
+    }
+    if (line[0]) {
+      ImGui::Dummy(ImVec2(0, U(4)));
+      rinkside::Note(line);
+    }
   }
-  if (p.valid && p.frames_total > 0) {
-    ImGui::TextDisabled("Game: %.0f FPS  (%.1f ms per frame)", p.fps, p.frame_ms);
+  // The menu itself: its size (and its theme when the header has no room).
+  rinkside::Section("Menu");
+  if (!theme_in_header_) {
+    static const char* const kThemes[] = {"Light", "Dark", "System"};
+    RowBegin("Theme", "As on the launcher and the website.", rinkside::SegmentedWidth(kThemes, 3));
+    DrawThemePicker();
+    RowEnd();
   }
-  DrawCounterSettings();
+  {
+    static const int kScales[] = {80, 90, 100, 110, 125};
+    static const char* const kScaleNames[] = {"80%", "90%", "100%", "110%", "125%"};
+    int pick = 2;
+    for (int i = 0; i < int(std::size(kScales)); ++i) {
+      if (kScales[i] == menu_scale_) pick = i;
+    }
+    RowBegin("Menu size", "Makes the text and everything else in this menu smaller or larger.",
+             rinkside::SegmentedWidth(kScaleNames, int(std::size(kScaleNames))));
+    if (rinkside::Segmented("##menu_scale", &pick, kScaleNames, int(std::size(kScaleNames)))) {
+      menu_scale_ = kScales[pick];
+      nhl::SaveMenuScale(menu_scale_);
+    }
+    RowEnd();
+  }
+  {
+    const bool moved = menu_place_[0] >= 0.0f || menu_place_[2] > 0.0f;
+    RowBegin("Position", "Drag the top bar to move the menu, or pull an edge or corner to resize it.",
+             rinkside::ButtonWidth("Reset"));
+    if (rinkside::Button("Reset", rinkside::Kind::Line, ImVec2(0, 0), moved)) {
+      for (float& v : menu_place_) v = -1.0f;
+      nhl::SaveMenuPlace(menu_place_);
+      menu_display_[0] = 0.0f;  // centred at the normal size from the next frame
+    }
+    RowEnd();
+  }
 
-  rinkside::Section("FRAME RATE", g_menu_semibold);
+  rinkside::Section("Frame rate");
   {
     static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
     static const char* const kCapNames[] = {"Game default (30 / 60)", "60 fps", "120 fps",
@@ -480,33 +822,35 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       return 0;
     }();
-    Row("Frame rate");
-    if (ImGui::Combo("##fps", &cap_index, kCapNames, int(std::size(kCapNames)))) {
+    RowBegin("Frame rate", "Uncapped turns V-Sync off. The game speed stays the same.", combo_w, true);
+    if (rinkside::Combo("##fps", &cap_index, kCapNames, int(std::size(kCapNames)))) {
       nhl::SaveFpsCap(kCaps[cap_index]);
     }
-    RestartTag();
+    RowEnd();
     bool vsync_on = REXCVAR_GET(vsync);
-    Row("V-Sync");
-    if (ImGui::Checkbox("##vsync", &vsync_on)) {
+    RowBegin("V-Sync", "Waits for your display: no tearing, a little more latency.", ToggleWidth(), true);
+    if (rinkside::Toggle("##vsync", &vsync_on)) {
       REXCVAR_SET(vsync, vsync_on);
       nhl::SaveVsync(vsync_on);
     }
-    RestartTag();
+    RowEnd();
   }
 
-  rinkside::Section("DISPLAY", g_menu_semibold);
+  DrawCounterSettings();
+
+  rinkside::Section("Display");
   if (set_display_mode_ && display_mode_) {
     int mode = display_mode_();
     const char* kModes[] = {"Windowed", "Borderless", "Fullscreen"};
-    Row("Display");
-    if (ImGui::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
+    const char* help = mode == nhl::kBorderless ? "A window covering the screen: alt-tab and overlays stay smooth."
+                       : mode == nhl::kExclusiveFullscreen
+                           ? "Exclusive while in front: the lowest latency; minimizes on alt-tab."
+                           : "F11 switches between a window and fullscreen.";
+    RowBegin("Display", help, combo_w);
+    if (rinkside::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
       set_display_mode_(mode);  // live; persists internally
     }
-    if (mode == nhl::kBorderless) {
-      ImGui::TextDisabled("A window covering the screen: alt-tab and overlays stay smooth.");
-    } else if (mode == nhl::kExclusiveFullscreen) {
-      ImGui::TextDisabled("Exclusive while in front: the lowest latency; minimizes on alt-tab.");
-    }
+    RowEnd();
   }
   {
     struct Size { int w, h; const char* name; };
@@ -521,8 +865,12 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
         break;
       }
     }
-    Row("Render resolution");
-    if (ImGui::BeginCombo("##size", preview)) {
+    const bool fullscreen = display_mode_ && display_mode_() != nhl::kWindowed;
+    RowBegin("Render resolution", fullscreen ? "Fullscreen uses your display's resolution." : "The window's size.",
+             combo_w);
+    const bool size_open = ImGui::BeginCombo("##size", preview, ImGuiComboFlags_NoArrowButton);
+    rinkside::ComboChevron(size_open);
+    if (size_open) {
       for (const Size& sz : kSizes) {
         if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
           nhl::SaveWindowSize(sz.w, sz.h);
@@ -531,24 +879,22 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       ImGui::EndCombo();
     }
-    if (display_mode_ && display_mode_() != nhl::kWindowed) {
-      ImGui::TextDisabled("Fullscreen uses your display's resolution.");
-    }
+    RowEnd();
   }
 
-  rinkside::Section("SUPERSAMPLING", g_menu_semibold);
+  rinkside::Section("Image quality");
   {
     // Supersampling, capped at 2x (nhl_settings.h).
     int render = REXCVAR_GET(draw_resolution_scale_x) >= 2 ? 1 : 0;
     static const char* const kRenders[] = {"Off (native rendering)",
                                            "2x (sharper, needs a stronger GPU)"};
-    Row("Internal render scale");
-    if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
+    RowBegin("Internal render scale", "Renders the game at twice the size and scales it down.", combo_w, true);
+    if (rinkside::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
       REXCVAR_SET(draw_resolution_scale_x, render + 1);
       REXCVAR_SET(draw_resolution_scale_y, render + 1);
       nhl::SaveSupersampling(render + 1);
     }
-    RestartTag();
+    RowEnd();
   }
 #if defined(REX_HAS_FIDELITYFX_SDK)
   {
@@ -560,8 +906,11 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
       if (cur == kEffects[i]) idx = i;
     }
-    Row("Upscaling");
-    if (ImGui::BeginCombo("##upscale", idx >= 0 ? kEffectNames[idx] : cur.c_str())) {
+    RowBegin("Upscaling", "How the picture is scaled to your window.", combo_w, true);
+    const bool upscale_open =
+        ImGui::BeginCombo("##upscale", idx >= 0 ? kEffectNames[idx] : cur.c_str(), ImGuiComboFlags_NoArrowButton);
+    rinkside::ComboChevron(upscale_open);
+    if (upscale_open) {
       for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
         if (ImGui::Selectable(kEffectNames[i], i == idx)) {
           REXCVAR_SET(present_effect, std::string(kEffects[i]));
@@ -570,36 +919,39 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       ImGui::EndCombo();
     }
-    RestartTag();
+    RowEnd();
   }
 #endif
   {
     static const char* const kAniso[] = {"Off", "1x", "2x", "4x", "8x", "16x (sharpest)"};
     int aniso = REXCVAR_GET(anisotropic_override);
     if (aniso < 0 || aniso > 5) aniso = 5;
-    Row("Texture filtering");
-    if (ImGui::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
+    RowBegin("Texture filtering", "Sharper ice and boards at an angle.", combo_w);
+    if (rinkside::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
       REXCVAR_SET(anisotropic_override, aniso);  // live
       nhl::SaveAnisotropic(aniso);
     }
+    RowEnd();
   }
   {
     static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
     int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
-    Row("Anti-aliasing");
-    if (ImGui::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) nhl::SaveFxaa(aa == 1);
-    RestartTag();
+    RowBegin("Anti-aliasing", "Smooths jagged edges.", combo_w, true);
+    if (rinkside::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) nhl::SaveFxaa(aa == 1);
+    RowEnd();
   }
   {
     bool soften = REXCVAR_GET(shadow_filter_linear);
-    Row("Soft shadows");
-    if (ImGui::Checkbox("##shadows", &soften)) {
+    RowBegin("Soft shadows", "Smooths the edges of player shadows.", ToggleWidth());
+    if (rinkside::Toggle("##shadows", &soften)) {
       REXCVAR_SET(shadow_filter_linear, soften);  // live
       nhl::SaveShadowFilterLinear(soften);
     }
+    RowEnd();
   }
-  ImGui::Spacing();
-  ImGui::TextDisabled("Display mode and render resolution apply immediately. Settings marked restart apply next launch.");
+  ImGui::Dummy(ImVec2(0, U(6)));
+  rinkside::Note("Display and render resolution change right away. Settings marked Restart apply the next time "
+                 "the game starts.");
 }
 
 // A friend's game invite (src/online), on screen while the menu is closed: A or
@@ -628,20 +980,59 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
     answered = true;
     return true;
   }
+  ApplyTheme();
+  const rinkside::Palette& pal = rinkside::P();
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always,
                           ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowBgAlpha(0.92f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 24.0f * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(30.0f * s, 24.0f * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * s, 6.0f * s));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(pal.paper.x, pal.paper.y, pal.paper.z, 0.97f));
+  ImGui::PushStyleColor(ImGuiCol_Text, pal.ink);
   ImGui::Begin("##nhl_invite", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                    ImGuiWindowFlags_NoNav);
-  ImGui::SetWindowFontScale(1.6f);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImGui::PushFont(g_menu_semibold, 14.0f * s);
+  ImGui::TextColored(pal.ink3, "GAME INVITE");
+  ImGui::PopFont();
+  ImGui::PushFont(g_menu_bold, 34.0f * s);
   ImGui::Text("%s invited you to play", from.c_str());
-  ImGui::SetWindowFontScale(1.3f);
-  ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.35f, 1), "(A / Enter) Accept");
-  ImGui::SameLine(0, 40);
-  ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.35f, 1), "(B / Esc) Decline");
+  ImGui::PopFont();
+  ImGui::Dummy(ImVec2(0, 6.0f * s));
+  // (A) Accept   (B) Decline, as the pad's buttons.
+  const auto hint = [&](const char* key, const char* action, const char* alt, const ImVec4& color) {
+    const float d = 30.0f * s;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    dl->AddCircleFilled(ImVec2(at.x + d * 0.5f, at.y + d * 0.5f), d * 0.5f, rinkside::U32(color), 32);
+    ImFont* bold = g_menu_bold ? g_menu_bold : ImGui::GetFont();
+    const ImVec2 ks = bold->CalcTextSizeA(16.0f * s, FLT_MAX, 0, key);
+    dl->AddText(bold, 16.0f * s, ImVec2(at.x + (d - ks.x) * 0.5f, at.y + (d - ks.y) * 0.5f), IM_COL32_WHITE, key);
+    const float row_y = ImGui::GetCursorPosY();
+    ImGui::Dummy(ImVec2(d, d));
+    ImGui::SameLine(0, 10.0f * s);
+    ImGui::PushFont(g_menu_semibold, 20.0f * s);
+    const float action_y = row_y + (d - ImGui::GetTextLineHeight()) * 0.5f;
+    const float baseline = action_y + ImGui::GetFontBaked()->Ascent;
+    ImGui::SetCursorPosY(action_y);
+    ImGui::TextUnformatted(action);
+    ImGui::PopFont();
+    ImGui::SameLine(0, 6.0f * s);
+    ImGui::PushFont(g_menu_font, 16.0f * s);
+    // On the same baseline as the action.
+    ImGui::SetCursorPosY(baseline - ImGui::GetFontBaked()->Ascent);
+    ImGui::TextColored(pal.ink3, "%s", alt);
+    ImGui::PopFont();
+  };
+  hint("A", "Accept", "or Enter", pal.good);
+  ImGui::SameLine(0, 34.0f * s);
+  hint("B", "Decline", "or Esc", pal.bad);
   ImGui::End();
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(4);
   return true;
 }
 
@@ -814,17 +1205,26 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
+  const rinkside::Palette& pal = rinkside::P();
   std::string inviter;
   if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter)) {
-    rinkside::Section("GAME INVITE", g_menu_semibold);
-    ImGui::TextWrapped("%s invited you to play.", inviter.c_str());
-    if (ImGui::Button("Accept")) nhl::online::AnswerInvite(true);
+    ImGui::Dummy(ImVec2(0, U(8)));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.ground2);
+    ImGui::BeginChild("##invite", ImVec2(0, 0),
+                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
+                          ImGuiChildFlags_NavFlattened);
+    ImGui::PushFont(g_menu_bold, U(26));
+    ImGui::Text("%s invited you to play", inviter.c_str());
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, U(2)));
+    if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);
     ImGui::SameLine();
-    if (ImGui::Button("Decline")) nhl::online::AnswerInvite(false);
-    ImGui::Spacing();
+    if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::online::AnswerInvite(false);
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
   }
   if (!nhl::account::Available()) {
-    rinkside::Section("FRIENDS", g_menu_semibold);
+    rinkside::Section("Friends");
     ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "
                        "friends here.");
     return;
@@ -836,66 +1236,70 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
   }
   const nhl::account::Friends f = nhl::account::GetFriends();
   const std::string error = nhl::account::LastError();
-  if (!error.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.42f, 1), "%s", error.c_str());
+  if (!error.empty()) {
+    ImGui::Dummy(ImVec2(0, U(4)));
+    ImGui::TextColored(pal.bad, "%s", error.c_str());
+  }
   if (const std::string action = nhl::account::LastAction(); !action.empty()) {
-    ImGui::TextDisabled("%s", action.c_str());
+    ImGui::Dummy(ImVec2(0, U(4)));
+    rinkside::Note(action.c_str());
   }
 
   if (!f.incoming.empty()) {
-    rinkside::Section("FRIEND REQUESTS", g_menu_semibold);
+    rinkside::Section("Friend requests");
     for (const std::string& name : f.incoming) {
       ImGui::PushID(name.c_str());
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(name.c_str());
-      ImGui::SameLine(U(260));
-      if (ImGui::SmallButton("Accept")) nhl::account::AddFriend(name);
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Decline")) nhl::account::RemoveFriend(name);
+      const float bw = PillWidth("Accept") + PillWidth("Decline") + ImGui::GetStyle().ItemSpacing.x;
+      const float top = PersonBegin(name, "Wants to be friends", pal.warn, false, false, bw);
+      if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::account::AddFriend(name);
+      NextButton();
+      if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::account::RemoveFriend(name);
+      PersonEnd(top);
       ImGui::PopID();
     }
   }
 
-  rinkside::Section("FRIENDS", g_menu_semibold);
+  rinkside::Section("Friends");
   if (!f.loaded) {
-    ImGui::TextDisabled("Loading...");
+    rinkside::Note("Loading...");
   } else if (f.friends.empty()) {
-    ImGui::TextDisabled("No friends yet: add one by username below.");
+    rinkside::Note("No friends yet: add one by username below.");
   } else {
     int online = 0;
     for (const auto& fr : f.friends) online += fr.online;
-    ImGui::TextDisabled("%d online", online);
+    char count[32];
+    std::snprintf(count, sizeof(count), "%d online", online);
+    rinkside::Chip(count, online ? pal.good : pal.ink3);
+    ImGui::Dummy(ImVec2(0, U(2)));
     for (const auto& fr : f.friends) {
       ImGui::PushID(fr.username.c_str());
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(fr.online ? ImVec4(0.35f, 0.84f, 0.55f, 1) : ImVec4(0.45f, 0.5f, 0.56f, 1),
-                         fr.online ? "\xE2\x97\x8F" : "\xE2\x97\x8B");
-      ImGui::SameLine();
-      ImGui::TextUnformatted(fr.username.c_str());
-      ImGui::SameLine(U(260));
-      ImGui::TextDisabled("%s", !fr.status.empty() ? fr.status.c_str() : fr.online ? "In game" : "Offline");
-      ImGui::SameLine(U(460));
-      if (ImGui::SmallButton("Remove")) nhl::account::RemoveFriend(fr.username);
+      const std::string status = !fr.status.empty() ? fr.status : fr.online ? "In game" : "Offline";
+      const float top =
+          PersonBegin(fr.username, status, fr.online ? pal.good : pal.ink3, fr.online, !fr.online, PillWidth("Remove"));
+      if (rinkside::Button("Remove", rinkside::Kind::Ghost)) nhl::account::RemoveFriend(fr.username);
+      PersonEnd(top);
       ImGui::PopID();
     }
   }
   if (!f.outgoing.empty()) {
-    ImGui::Spacing();
-    ImGui::TextDisabled("Waiting for: ");
-    for (const std::string& name : f.outgoing) {
-      ImGui::SameLine();
-      ImGui::TextDisabled("%s", name.c_str());
-    }
+    std::string waiting = "Waiting for: ";
+    for (size_t i = 0; i < f.outgoing.size(); ++i) waiting += (i ? ", " : "") + f.outgoing[i];
+    ImGui::Dummy(ImVec2(0, U(2)));
+    rinkside::Note(waiting.c_str());
   }
 
   // Everyone active on RinkSide and what they're doing (queueing for which mode, playing,
   // in the menus or only the launcher open); Add sends a friend request.
-  rinkside::Section("PLAYERS ONLINE", g_menu_semibold);
+  rinkside::Section("Players online");
   if (!f.loaded) {
-    ImGui::TextDisabled("Loading...");
+    rinkside::Note("Loading...");
   } else if (f.online.empty()) {
-    ImGui::TextDisabled("Nobody else is online right now.");
+    rinkside::Note("Nobody else is online right now.");
   } else {
-    ImGui::TextDisabled("%d online", static_cast<int>(f.online.size()));
+    char count[32];
+    std::snprintf(count, sizeof(count), "%d online", static_cast<int>(f.online.size()));
+    rinkside::Chip(count, pal.good);
+    ImGui::Dummy(ImVec2(0, U(2)));
     const std::string me = nhl::account::Username();
     const auto same = [](const std::string& a, const std::string& b) {
       return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -904,43 +1308,38 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
     };
     for (const auto& p : f.online) {
       ImGui::PushID(("online:" + p.username).c_str());
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(ImVec4(0.35f, 0.84f, 0.55f, 1), "\xE2\x97\x8F");
-      ImGui::SameLine();
-      ImGui::TextUnformatted(p.username.c_str());
-      ImGui::SameLine(U(260));
-      ImGui::TextDisabled("%s", p.status.c_str());
       const bool known = same(p.username, me) ||
                          std::any_of(f.friends.begin(), f.friends.end(),
                                      [&](const auto& fr) { return same(fr.username, p.username); }) ||
                          std::any_of(f.outgoing.begin(), f.outgoing.end(),
                                      [&](const auto& n) { return same(n, p.username); });
-      if (!known) {
-        ImGui::SameLine(U(460));
-        if (ImGui::SmallButton("Add")) nhl::account::AddFriend(p.username);
-      }
+      const float top = PersonBegin(p.username, p.status, pal.ink3, true, false, known ? 0.0f : PillWidth("Add"));
+      if (!known && rinkside::Button("Add", rinkside::Kind::Line)) nhl::account::AddFriend(p.username);
+      PersonEnd(top);
       ImGui::PopID();
     }
   }
 
-  rinkside::Section("ADD A FRIEND", g_menu_semibold);
-  ImGui::SetNextItemWidth(U(260));
+  rinkside::Section("Add a friend");
+  ImGui::SetNextItemWidth(U(320));
   const bool enter = ImGui::InputTextWithHint("##add_friend", "Username", add_friend_,
                                               sizeof(add_friend_),
                                               ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
-  if ((ImGui::Button("Send request") || enter) && add_friend_[0]) {
+  if ((rinkside::Button("Send request", rinkside::Kind::Solid, ImVec2(0, ImGui::GetFrameHeight())) || enter) &&
+      add_friend_[0]) {
     nhl::account::AddFriend(add_friend_);
     add_friend_[0] = 0;
   }
-  ImGui::Spacing();
-  ImGui::TextWrapped("To play a friend: Online Versus, Play a Friend, then invite them from the "
-                     "team screen. For incoming game invites, press F1, open Friends, and click Accept.");
+  ImGui::Dummy(ImVec2(0, U(6)));
+  rinkside::Note("To play a friend: Online Versus, Play a Friend, then invite them from the team screen. A game "
+                 "invite shows at the bottom of the screen; it's here on Friends too.");
 }
 
 void NhlEnhancementsDialog::DrawProfileTab() {
+  const rinkside::Palette& pal = rinkside::P();
   if (!nhl::account::Available()) {
-    rinkside::Section("PROFILE", g_menu_semibold);
+    rinkside::Section("Profile");
     ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "
                        "rank and record here.");
     return;
@@ -948,82 +1347,162 @@ void NhlEnhancementsDialog::DrawProfileTab() {
   const nhl::account::Profile pr = nhl::account::GetProfile();
   if (!pr.loaded) {
     const std::string error = nhl::account::LastError();
-    ImGui::TextDisabled("%s", error.empty() ? "Loading your profile..." : error.c_str());
+    ImGui::Dummy(ImVec2(0, U(16)));
+    rinkside::Note(error.empty() ? "Loading your profile..." : error.c_str());
     return;
   }
   const bool placed = !pr.rank.empty() && pr.rank != "Unranked";
-  rinkside::Section("PLAYER", g_menu_semibold);
-  ImGui::SetWindowFontScale(1.6f);
-  ImGui::TextUnformatted(pr.username.c_str());
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::SameLine(U(330));
-  ImGui::BeginGroup();
-  ImGui::TextDisabled("ELO RATING");
-  ImGui::SetWindowFontScale(1.6f);
-  ImGui::Text("%d", pr.rating);
-  ImGui::SetWindowFontScale(1.0f);
-  if (placed) {
-    ImGui::TextColored(rinkside::EloRankColor(pr.rating), "%s", pr.rank.c_str());
-  } else {
-    ImGui::TextDisabled("Placement %d/%d", pr.placement_played, pr.placement_required);
-  }
-  ImGui::EndGroup();
-  ImGui::SameLine(U(520));
-  ImGui::BeginGroup();
-  ImGui::TextDisabled("RECORD");
-  ImGui::Text("%d-%d-%d", pr.wins, pr.losses, pr.draws);
-  ImGui::TextDisabled("%d games, %d-%d goals", pr.games, pr.goals_for, pr.goals_against);
-  ImGui::EndGroup();
+  const int rank = placed ? rinkside::EloRankIndex(pr.rating) : -1;
+  const ImVec4 rank_color = placed ? pal.rank[rank] : pal.ink2;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
 
-  rinkside::Section("RECENT GAMES", g_menu_semibold);
+  // Who and where: the rank icon, the name, the rating.
+  ImGui::Dummy(ImVec2(0, U(14)));
+  const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+  const float top = ImGui::GetCursorPosY(), badge = U(104);
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  if (placed) {
+    DrawRankIcon(dl, rank, ImVec2(at.x + badge * 0.5f, at.y + badge * 0.5f), badge, ImGui::GetStyle().Alpha);
+    ImGui::Dummy(ImVec2(badge, badge));
+  } else {
+    ImGui::SetCursorPosY(top + U(6));
+    rinkside::Avatar(pr.username.c_str(), false, false, U(92));
+  }
+  ImGui::SameLine(0, U(22));
+  ImGui::SetCursorPosY(top + U(10));
+  ImGui::BeginGroup();
+  ImGui::PushFont(g_menu_bold, U(44));
+  ImGui::TextUnformatted(pr.username.c_str());
+  ImGui::PopFont();
+  char placement[48];
+  std::snprintf(placement, sizeof(placement), "Placement %d/%d", pr.placement_played, pr.placement_required);
+  rinkside::Chip(placed ? pr.rank.c_str() : placement, rank_color);
+  ImGui::EndGroup();
+  // The rating (or the placement games) at the right, in the rank's colour.
+  {
+    char big[32], caption[32];
+    if (placed) {
+      std::snprintf(big, sizeof(big), "%d", pr.rating);
+      std::snprintf(caption, sizeof(caption), "Rating");
+    } else {
+      std::snprintf(big, sizeof(big), "%d/%d", pr.placement_played, pr.placement_required);
+      std::snprintf(caption, sizeof(caption), "Placement games");
+    }
+    ImFont* bold = g_menu_bold ? g_menu_bold : ImGui::GetFont();
+    const float bs = U(64);
+    const ImVec2 bsz = bold->CalcTextSizeA(bs, FLT_MAX, 0, big);
+    const float right = ImGui::GetWindowPos().x + x0 + avail - ImGui::GetScrollX();
+    const float y = ImGui::GetWindowPos().y + top + U(8) - ImGui::GetScrollY();
+    dl->AddText(bold, bs, ImVec2(right - bsz.x, y), rinkside::U32(placed ? rank_color : pal.ink), big);
+    ImFont* semi = g_menu_semibold ? g_menu_semibold : ImGui::GetFont();
+    const float cs = U(14);
+    const ImVec2 csz = semi->CalcTextSizeA(cs, FLT_MAX, 0, caption);
+    dl->AddText(semi, cs, ImVec2(right - csz.x, y + bsz.y * 0.92f), rinkside::U32(pal.ink3), caption);
+  }
+  ImGui::SetCursorPosY(top + badge + U(18));
+
+  // The record, as cards.
+  {
+    char record[32], games[16], pct[16], goals[32];
+    std::snprintf(record, sizeof(record), "%d-%d-%d", pr.wins, pr.losses, pr.draws);
+    std::snprintf(games, sizeof(games), "%d", pr.games);
+    std::snprintf(pct, sizeof(pct), "%d%%", pr.games > 0 ? int(std::lround(100.0 * pr.wins / pr.games)) : 0);
+    std::snprintf(goals, sizeof(goals), "%d:%d", pr.goals_for, pr.goals_against);
+    const char* captions[] = {"Record", "Games", "Win rate", "Goals for:against"};
+    const char* values[] = {record, games, pct, goals};
+    const float gap = U(12), w = (avail - gap * 3) / 4, h = U(92);
+    const ImVec2 base = ImGui::GetCursorScreenPos();
+    ImFont* semi = g_menu_semibold ? g_menu_semibold : ImGui::GetFont();
+    ImFont* bold = g_menu_bold ? g_menu_bold : ImGui::GetFont();
+    for (int i = 0; i < 4; ++i) {
+      const ImVec2 a(base.x + (w + gap) * float(i), base.y), b(a.x + w, a.y + h);
+      dl->AddRectFilled(a, b, rinkside::U32(pal.ground2), U(18));
+      dl->AddText(semi, U(14), ImVec2(a.x + U(18), a.y + U(14)), rinkside::U32(pal.ink2), captions[i]);
+      dl->AddText(bold, U(34), ImVec2(a.x + U(18), a.y + U(38)), rinkside::U32(pal.ink), values[i]);
+    }
+    ImGui::Dummy(ImVec2(avail, h));
+  }
+
+  // Recent games, with a Refresh at the right of the heading.
+  {
+    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
+    const float y = ImGui::GetCursorPosY();
+    ImGui::PushFont(g_menu_bold, ImGui::GetFontSize() * 1.25f);
+    ImGui::TextUnformatted("Recent games");
+    const float heading_h = ImGui::GetTextLineHeight();
+    ImGui::PopFont();
+    const float bw = PillWidth("Refresh"), bh = rinkside::ButtonHeight();
+    ImGui::SameLine(x0 + avail - bw);
+    ImGui::SetCursorPosY(y + (heading_h - bh) * 0.5f);
+    if (rinkside::Button("Refresh", rinkside::Kind::Ghost)) nhl::account::RefreshProfile();
+    ImGui::SetCursorPosY(y + std::max(heading_h, bh) + ImGui::GetFontSize() * 0.15f);
+  }
   if (pr.recent.empty()) {
-    ImGui::TextDisabled("No recent matches yet.");
-  } else if (ImGui::BeginTable("##recent", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-                                                  ImGuiTableFlags_SizingStretchProp)) {
-    ImGui::TableSetupColumn("MATCH", ImGuiTableColumnFlags_WidthStretch, 2.5f);
-    ImGui::TableSetupColumn("SCORE", ImGuiTableColumnFlags_WidthFixed, U(90));
-    ImGui::TableSetupColumn("RESULT", ImGuiTableColumnFlags_WidthFixed, U(80));
-    ImGui::TableSetupColumn("ELO", ImGuiTableColumnFlags_WidthFixed, U(110));
+    rinkside::Note("No recent matches yet.");
+  } else if (ImGui::BeginTable("##recent", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp |
+                                                  ImGuiTableFlags_PadOuterX)) {
+    ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthFixed, U(70));
+    ImGui::TableSetupColumn("Opponent", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+    ImGui::TableSetupColumn("Score", ImGuiTableColumnFlags_WidthFixed, U(90));
+    ImGui::TableSetupColumn("Rating", ImGuiTableColumnFlags_WidthFixed, U(130));
+    ImGui::PushStyleColor(ImGuiCol_Text, pal.ink3);
+    ImGui::PushFont(g_menu_semibold, ImGui::GetFontSize() * 0.78f);
     ImGui::TableHeadersRow();
+    ImGui::PopFont();
+    ImGui::PopStyleColor();
     for (const auto& g : pr.recent) {
       const bool complete = g.confirmed && g.my_score >= 0 && g.their_score >= 0;
-      ImGui::TableNextRow();
+      ImGui::TableNextRow(ImGuiTableRowFlags_None, U(46));
       ImGui::TableSetColumnIndex(0);
-      ImGui::Text("vs %s", g.opponent.c_str());
-      ImGui::TableSetColumnIndex(1);
-      if (g.my_score >= 0 && g.their_score >= 0) {
-        ImGui::Text("%d - %d", g.my_score, g.their_score);
-      } else {
-        ImGui::TextDisabled("-");
+      {
+        // W / L / D in a circle: filled for a win, outlined otherwise.
+        const char* letter = !complete ? "-" : g.my_score > g.their_score ? "W" : g.my_score < g.their_score ? "L" : "D";
+        const float d = U(30);
+        const ImVec2 c0 = ImGui::GetCursorScreenPos();
+        const ImVec2 c(c0.x + d * 0.5f, c0.y + d * 0.5f + U(4));
+        const bool win = complete && g.my_score > g.their_score;
+        if (win) {
+          dl->AddCircleFilled(c, d * 0.5f, rinkside::U32(pal.ink), 32);
+        } else {
+          dl->AddCircle(c, d * 0.5f - 0.75f, rinkside::U32(complete ? pal.ink : pal.rule2), 32, 1.5f);
+        }
+        ImFont* bold = g_menu_bold ? g_menu_bold : ImGui::GetFont();
+        const ImVec2 ls = bold->CalcTextSizeA(U(14), FLT_MAX, 0, letter);
+        dl->AddText(bold, U(14), ImVec2(c.x - ls.x * 0.5f, c.y - ls.y * 0.5f),
+                    rinkside::U32(win ? pal.ground : complete ? pal.ink : pal.ink3), letter);
+        ImGui::Dummy(ImVec2(d, d + U(8)));
       }
+      ImGui::TableSetColumnIndex(1);
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + U(8));
+      ImGui::PushFont(g_menu_semibold, 0.0f);
+      ImGui::Text("vs %s", g.opponent.c_str());
+      ImGui::PopFont();
       ImGui::TableSetColumnIndex(2);
-      if (!complete) {
-        ImGui::TextDisabled("-");
-      } else if (g.my_score > g.their_score) {
-        ImGui::TextColored(ImVec4(0.25f, 0.86f, 0.60f, 1), "WIN");
-      } else if (g.my_score < g.their_score) {
-        ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.42f, 1), "LOSS");
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + U(5));
+      if (g.my_score >= 0 && g.their_score >= 0) {
+        ImGui::PushFont(g_menu_bold, U(22));
+        ImGui::Text("%d-%d", g.my_score, g.their_score);
+        ImGui::PopFont();
       } else {
-        ImGui::TextColored(ImVec4(0.82f, 0.77f, 0.45f, 1), "DRAW");
+        ImGui::TextDisabled("-");
       }
       ImGui::TableSetColumnIndex(3);
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + U(8));
       if (!g.ranked) {
         ImGui::TextDisabled("Unranked");
       } else if (!g.confirmed) {
         ImGui::TextDisabled("Pending");
       } else if (g.has_elo) {
-        const ImVec4 color = g.elo_change > 0   ? ImVec4(0.25f, 0.86f, 0.60f, 1)
-                             : g.elo_change < 0 ? ImVec4(0.95f, 0.42f, 0.42f, 1)
-                                                : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        const ImVec4 color = g.elo_change > 0 ? pal.good : g.elo_change < 0 ? pal.bad : pal.ink3;
+        ImGui::PushFont(g_menu_semibold, 0.0f);
         ImGui::TextColored(color, "%.0f  %+.0f", g.elo_after, g.elo_change);
+        ImGui::PopFont();
       } else {
         ImGui::TextDisabled("-");
       }
     }
     ImGui::EndTable();
   }
-  ImGui::Spacing();
-  if (ImGui::Button("Refresh")) nhl::account::RefreshProfile();
 }
 
 // Developers only (NHL_DEV_OVERLAYS): color grade, engine tunables, RE tools.
@@ -1079,30 +1558,44 @@ void NhlEnhancementsDialog::DrawDeveloperTab(bool friend_game) {
 }
 
 void NhlEnhancementsDialog::DrawFooter() {
-  ImGui::Separator();
-  if (ImGui::Button("Resume", ImVec2(U(140), 0))) {
+  const rinkside::Palette& p = rinkside::P();
+  rinkside::Rule();
+  ImGui::Dummy(ImVec2(0, U(8)));
+  const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+  const float top = ImGui::GetCursorPosY(), slab = U(54);
+  const float pill = rinkside::ButtonHeight();
+  if (rinkside::Button("Resume", rinkside::Kind::Primary, ImVec2(U(230), slab))) {
     visible_ = false;
     confirm_exit_ = false;
     nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
   }
-  ImGui::SameLine();
+  ImGui::SameLine(0, U(14));
+  ImGui::SetCursorPosY(top + (slab - pill) * 0.5f);
   if (!confirm_exit_) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
-    if (ImGui::Button("Quit game", ImVec2(U(140), 0))) confirm_exit_ = true;
-    ImGui::PopStyleColor();
+    if (rinkside::Button("Quit game", rinkside::Kind::Line)) confirm_exit_ = true;
   } else {
-    ImGui::AlignTextToFramePadding();
+    ImGui::SetCursorPosY(top + (slab - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::PushFont(g_menu_semibold, 0.0f);
     ImGui::TextUnformatted("Quit to desktop?");
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.1f, 0.1f, 1.0f));
-    if (ImGui::Button("Quit") && on_exit_) {
+    ImGui::PopFont();
+    ImGui::SameLine(0, U(12));
+    ImGui::SetCursorPosY(top + (slab - pill) * 0.5f);
+    if (rinkside::Button("Quit", rinkside::Kind::Danger) && on_exit_) {
       nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
       on_exit_();
     }
-    ImGui::PopStyleColor();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) confirm_exit_ = false;
+    ImGui::SetCursorPosY(top + (slab - pill) * 0.5f);
+    if (rinkside::Button("Cancel", rinkside::Kind::Ghost)) confirm_exit_ = false;
   }
+  // How to close it, at the right.
+  const char* hint = "F1 or Guide closes the menu";
+  ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.82f);
+  const float hw = ImGui::CalcTextSize(hint).x;
+  ImGui::SameLine(x0 + avail - hw);
+  ImGui::SetCursorPosY(top + (slab - ImGui::GetTextLineHeight()) * 0.5f);
+  ImGui::TextColored(p.ink3, "%s", hint);
+  ImGui::PopFont();
 }
 
 namespace {

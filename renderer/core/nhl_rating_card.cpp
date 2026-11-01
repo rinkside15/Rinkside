@@ -104,6 +104,12 @@ constexpr float kSlideIn = 0.35f, kHold = 10.0f, kFadeOut = 0.8f;
 
 }  // namespace
 
+std::vector<uint8_t> DecodePngResource(int resource, int size) { return DecodeIcon(resource, size); }
+
+void DrawRankIcon(ImDrawList* draw, int rank, ImVec2 center, float size, float alpha) {
+  DrawIcon(draw, rank, center, size, alpha);
+}
+
 void NhlRatingCard::AddIcons(ImFontAtlas* atlas) {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   std::vector<uint8_t> decoded[kRankCount];

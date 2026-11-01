@@ -110,16 +110,23 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  public:
-  // The launcher's fonts for the menu (Segoe UI, Segoe UI Semibold). Call from
-  // OnConfigureFonts before the atlas is built.
+  // The menu's fonts (Archivo, from the exe's resources) and room in the atlas
+  // for its logo. Call from OnConfigureFonts before the atlas is built.
   static void AddFonts(ImFontAtlas* atlas);
+  // The logo's pixels, into the atlas once it's built (after the rating card's
+  // AddIcons, which builds it).
+  static void AddImages(ImFontAtlas* atlas);
 
  protected:
 
  private:
   // Feed the current pad state into ImGui's gamepad-nav input queue.
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
-  // F1 menu tabs (launcher look, renderer/core/rinkside_style.h).
+  // F1 menu pages (the launcher's and the website's look, rinkside_style.h).
+  void ApplyTheme();                          // light or dark, from theme_
+  void DrawHeader(int pages, bool invite);    // logo, page tabs, theme picker
+  void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
+  void DrawThemePicker();                     // Light / Dark / System
   void DrawGraphicsTab();
   void DrawFriendsTab();
   // Prompts shown while the menu is closed; true while they hold the controller.
@@ -191,6 +198,20 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   uint32_t present_window_paints_ = 0;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
+  int tab_ = 0;                  // page: Graphics, Friends, Profile, Developer
+  int shown_tab_ = -1;           // the page last drawn (a new one fades in)
+  float tab_anim_ = 1.0f;        // 0..1 since the page changed
+  float open_anim_ = 1.0f;       // 0..1 since the menu opened
+  int theme_ = 0;                // nhl::MenuTheme
+  int menu_scale_ = 100;         // percent of the menu's normal size (nhl::LoadMenuScale)
+  float menu_place_[4] = {-1, -1, -1, -1};  // centre x/y, width/height as screen fractions (nhl::LoadMenuPlace)
+  float menu_rect_[4] = {0, 0, 0, 0};       // the panel now, in pixels: x, y, width, height
+  float menu_display_[2] = {0, 0};          // the screen size menu_rect_ was worked out for
+  bool menu_dragging_ = false;              // the top bar is being dragged
+  bool menu_place_dirty_ = false;           // moved or resized: save once the mouse is let go
+  bool theme_in_header_ = true;  // else the picker is on the Graphics page (four tabs)
+  bool system_dark_ = false;     // Windows' app theme, for kMenuSystem
+  double system_checked_ = -1e9;
   bool was_visible_ = false;       // opened this frame: refresh the account tabs
   double friends_polled_at_ = -1e9;  // ImGui time of the last friends refresh
   char add_friend_[32] = {};
