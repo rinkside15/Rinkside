@@ -90,8 +90,14 @@ cargo build --release          # target/release/rinkside(.exe)
 ```
 
 - Windows: uses the system WebView2 (part of Windows 10 and 11).
-- Linux: needs `webkit2gtk-4.1` and `libsoup-3.0` at run time and their `-dev`
-  packages to build (Ubuntu 22.04, Debian 12 or newer: glibc 2.35+).
+- Linux: ships as an AppImage (`crates/launcher-tauri/build-appimage.sh`, built
+  on Ubuntu 22.04; CI builds it too). WebKitGTK, GTK and libsoup are inside it,
+  so it runs on SteamOS and Bazzite, which don't have them. From the system it
+  takes glibc 2.35+, the graphics drivers, fontconfig, freetype and harfbuzz,
+  which every desktop has. The file is named `rinkside`, the name setup,
+  shortcuts and self-update use. A plain `cargo build` needs the `-dev`
+  packages of `webkit2gtk-4.1` and `libsoup-3.0`, and the result needs them
+  installed to run.
 - macOS: builds on a Mac only.
 - `NHLLAUNCHER_DEMO=1` and `NHLLAUNCHER_TAB=<page>` work as in the Slint one.
   No screenshot hook: the `ui/` folder renders in any Chromium browser given a
