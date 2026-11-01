@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+struct PPCContext;
+
 namespace nhl::online {
 
 bool Enabled();
@@ -67,6 +69,11 @@ void CloseInvitePicker();
 bool InFriendGame();
 // The network pump reports whether a Blaze game is joined (src/chat_hooks.cpp).
 void SetInGame(bool in_game);
+
+// EASHL rules (src/online/match_rules.cpp): the network pump hands over the joined
+// Blaze game (0 for none); in an EASHL game a major brings no game misconduct.
+void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
+bool EashlRules();
 
 // Round trip to the RinkSide server in milliseconds, measured every couple of
 // seconds on the game tunnel. -1: not online through the tunnel; -2: the server

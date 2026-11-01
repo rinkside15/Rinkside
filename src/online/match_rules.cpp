@@ -1,0 +1,102 @@
+// EASHL rules: a major penalty no longer brings a game misconduct.
+//
+// A major (penalty flag 4) goes through sub_83481650(rules, player, type), which returns flag
+// 32, a game misconduct, for some penalty types (3-6, 9, 18, 24, and 10 / 11 in some cases)
+// unless the engine's gNeverCallGameMisconducts tunable (byte +29 of the tweak at 0x83C988F0)
+// is set. Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct
+// ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI
+// took his place. In an EASHL game (Club, or Drop-In: Online Team Play with club rules) the
+// hook answers "no misconduct": the 5 minutes stay, then the player plays on. Every other mode
+// (Play Now, Versus, Online Team Play, HUT, offline) is untouched.
+//
+// Every copy in a match must decide the same way (the game is simulated in lockstep): the
+// mode comes from the Blaze game's own attributes, which all players share, and it is set
+// from the lobby on, before the puck drops.
+//   OSDK_gameMode: 5 = EASHL Club; 3 = Online Team Play, whose EASHL Drop-In searches set
+//   ClubRules (Online Team Play's leave it "abstain"); tools/blazeserver/Presence.cs.
+// Online Team Play itself plays by the standard rules, as the user asked (2026-10-31).
+// The game's attributes (the SDK game, src/chat_hooks.cpp CurrentGame): a sorted list of
+// 24-byte entries {char* name, u32 length, u32, char* value, u32 length, u32} from u32[game +
+// 0xD8] to u32[game + 0xDC] (found on the test rig: OSDK_gameMode "3" in a Team Play lobby).
+
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "src/online/online.h"
+
+REX_EXTERN(__imp__sub_83481650);
+
+namespace {
+
+constexpr uint32_t kAttributes = 0xD8;  // game: first entry, then the end at +4
+constexpr uint32_t kEntrySize = 24, kMaxEntries = 64;
+constexpr int32_t kModeTeamPlay = 3, kModeClub = 5;
+
+std::atomic<bool> g_eashl{false};
+
+std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
+  std::string s;
+  if (!va) return s;
+  for (uint32_t i = 0; i < max; ++i) {
+    const char c = char(REX_LOAD_U8(va + i));
+    if (!c) break;
+    s += c;
+  }
+  return s;
+}
+
+// A game attribute's value ("" when the game has none by that name).
+std::string Attribute(uint8_t *base, uint32_t game, const char *name) {
+  const uint32_t first = REX_LOAD_U32(game + kAttributes), end = REX_LOAD_U32(game + kAttributes + 4);
+  if (!first || end < first || end - first > kEntrySize * kMaxEntries) return "";
+  for (uint32_t e = first; e + kEntrySize <= end; e += kEntrySize)
+    if (GuestString(base, REX_LOAD_U32(e), 64) == name) return GuestString(base, REX_LOAD_U32(e + 12), 64);
+  return "";
+}
+
+int32_t Number(const std::string &s) { return s.empty() ? -1 : int32_t(std::strtol(s.c_str(), nullptr, 10)); }
+
+}  // namespace
+
+namespace nhl::online {
+
+void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
+  (void)ctx;
+  std::string mode, club_rules;
+  if (game) {
+    mode = Attribute(base, game, "OSDK_gameMode");
+    club_rules = Attribute(base, game, "ClubRules");
+  }
+  const int32_t m = Number(mode);
+  // As the server tells them apart (tools/blazeserver/ResultForwarder.cs IsEashl).
+  const bool eashl = m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain");
+  static std::string logged = "?";
+  const std::string now = mode + "/" + club_rules;
+  if (now != logged) {
+    REXLOG_INFO("[match-rules] game {:08X}: OSDK_gameMode '{}', ClubRules '{}' -> {}", game, mode, club_rules,
+                eashl ? "EASHL (majors without game misconducts)" : "standard rules");
+    logged = now;
+  }
+  g_eashl.store(eashl, std::memory_order_relaxed);
+}
+
+bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
+
+}  // namespace nhl::online
+
+// sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0.
+extern "C" REX_FUNC(sub_83481650) {
+  if (g_eashl.load(std::memory_order_relaxed)) {
+    REXLOG_INFO("[match-rules] EASHL: major (type {}) without a game misconduct", int32_t(ctx.r5.u32));
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_83481650(ctx, base);
+}
