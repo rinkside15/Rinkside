@@ -235,7 +235,7 @@ float PersonBegin(const std::string& name, const std::string& status, const ImVe
   ImGui::EndGroup();
   if (buttons_w > 0) {
     ImGui::SameLine(x0 + avail - buttons_w);
-    g_person_buttons_y = std::round(top + (size - std::round(ImGui::GetFontSize() * 0.92f + 20.0f)) * 0.5f);
+    g_person_buttons_y = std::round(top + (size - rinkside::ButtonHeight()) * 0.5f);
     ImGui::SetCursorPosY(g_person_buttons_y);
   }
   return top;
@@ -248,10 +248,7 @@ void PersonEnd(float top_before) {
 }
 
 // How wide a pill button is (rinkside::Button, not Primary) for this label.
-float PillWidth(const char* label) {
-  ImFont* font = g_menu_semibold ? g_menu_semibold : ImGui::GetFont();
-  return std::round(font->CalcTextSizeA(ImGui::GetFontSize() * 0.92f, FLT_MAX, 0, label).x + 36.0f);
-}
+float PillWidth(const char* label) { return rinkside::ButtonWidth(label); }
 }  // namespace
 
 NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
@@ -286,6 +283,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
+  menu_scale_ = nhl::LoadMenuScale();
   rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
     show_fps_ = !show_fps_;
     nhl::SaveShowFps(show_fps_);
@@ -450,7 +448,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // RinkSide's look (the launcher's and the website's), for this window only:
   // the SDK's own dialogs and the chat box keep theirs.
   ImGuiStyle saved_style = ImGui::GetStyle();
-  g_menu_scale = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
+  // Laid out for 1080p and grown with the window, times the player's Menu size.
+  g_menu_scale = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f) * float(menu_scale_) / 100.0f;
   ApplyTheme();
   ImGuiStyle& style = ImGui::GetStyle();
   rinkside::ApplyStyle(style);
@@ -529,7 +528,7 @@ void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   static const char* const kThemes[] = {"Light", "Dark", "System"};
   const char* tabs[] = {"Graphics", invite ? "Friends (invite)" : "Friends", "Profile", "Developer"};
-  const float row_h = std::round(ImGui::GetFontSize() + 22.0f) + 8.0f;  // the page tabs' height
+  const float row_h = rinkside::SegmentedHeight(true);  // the page tabs' height
   const float x0 = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY();
   const float avail = ImGui::GetContentRegionAvail().x;
 
@@ -559,7 +558,7 @@ void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs, pages, true) + U(16) < x0 + avail - theme_w;
   if (theme_in_header_) {
     ImGui::SameLine(x0 + avail - theme_w);
-    const float theme_h = std::round(ImGui::GetFontSize() * 0.86f + 16.0f) + 8.0f;
+    const float theme_h = rinkside::SegmentedHeight();
     ImGui::SetCursorPosY(top + (row_h - theme_h) * 0.5f);
     DrawThemePicker();
   }
@@ -644,11 +643,27 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       rinkside::Note(line);
     }
   }
+  // The menu itself: its size (and its theme when the header has no room).
+  rinkside::Section("Menu");
   if (!theme_in_header_) {
     static const char* const kThemes[] = {"Light", "Dark", "System"};
-    rinkside::Section("Appearance");
     RowBegin("Theme", "As on the launcher and the website.", rinkside::SegmentedWidth(kThemes, 3));
     DrawThemePicker();
+    RowEnd();
+  }
+  {
+    static const int kScales[] = {80, 90, 100, 110, 125};
+    static const char* const kScaleNames[] = {"80%", "90%", "100%", "110%", "125%"};
+    int pick = 2;
+    for (int i = 0; i < int(std::size(kScales)); ++i) {
+      if (kScales[i] == menu_scale_) pick = i;
+    }
+    RowBegin("Menu size", "Makes the text and everything else in this menu smaller or larger.",
+             rinkside::SegmentedWidth(kScaleNames, int(std::size(kScaleNames))));
+    if (rinkside::Segmented("##menu_scale", &pick, kScaleNames, int(std::size(kScaleNames)))) {
+      menu_scale_ = kScales[pick];
+      nhl::SaveMenuScale(menu_scale_);
+    }
     RowEnd();
   }
 
@@ -1108,7 +1123,7 @@ void NhlEnhancementsDialog::DrawProfileTab() {
     ImGui::TextUnformatted("Recent games");
     const float heading_h = ImGui::GetTextLineHeight();
     ImGui::PopFont();
-    const float bw = PillWidth("Refresh"), bh = std::round(ImGui::GetFontSize() * 0.92f + 20.0f);
+    const float bw = PillWidth("Refresh"), bh = rinkside::ButtonHeight();
     ImGui::SameLine(x0 + avail - bw);
     ImGui::SetCursorPosY(y + (heading_h - bh) * 0.5f);
     if (rinkside::Button("Refresh", rinkside::Kind::Ghost)) nhl::account::RefreshProfile();
@@ -1240,7 +1255,7 @@ void NhlEnhancementsDialog::DrawFooter() {
   ImGui::Dummy(ImVec2(0, U(8)));
   const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
   const float top = ImGui::GetCursorPosY(), slab = U(54);
-  const float pill = std::round(ImGui::GetFontSize() * 0.92f + 20.0f);
+  const float pill = rinkside::ButtonHeight();
   if (rinkside::Button("Resume", rinkside::Kind::Primary, ImVec2(U(230), slab))) {
     visible_ = false;
     confirm_exit_ = false;

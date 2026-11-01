@@ -192,6 +192,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   float tab_anim_ = 1.0f;        // 0..1 since the page changed
   float open_anim_ = 1.0f;       // 0..1 since the menu opened
   int theme_ = 0;                // nhl::MenuTheme
+  int menu_scale_ = 100;         // percent of the menu's normal size (nhl::LoadMenuScale)
   bool theme_in_header_ = true;  // else the picker is on the Graphics page (four tabs)
   bool system_dark_ = false;     // Windows' app theme, for kMenuSystem
   double system_checked_ = -1e9;

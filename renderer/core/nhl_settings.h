@@ -177,6 +177,11 @@ inline void SaveMenuTheme(int theme) {
   SaveSetting("menu_theme", theme == kMenuDark ? "dark" : theme == kMenuSystem ? "system" : "light");
 }
 
+// The F1 menu's size, in percent of its normal size for the window (text,
+// controls and the panel all scale): smaller on big screens, larger to read.
+inline int LoadMenuScale() { return LoadInt("menu_scale", 100, 60, 160); }
+inline void SaveMenuScale(int percent) { SaveSetting("menu_scale", std::to_string(percent)); }
+
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }

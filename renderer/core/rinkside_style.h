@@ -171,6 +171,10 @@ inline void ApplyStyle(ImGuiStyle& s) {
 
 // --- Motion -------------------------------------------------------------------------------
 
+// Sizes below are designed for 19 px text and follow the current text size,
+// so the controls grow and shrink with it (the F1 menu's Menu size).
+inline float Px(float v) { return v * ImGui::GetFontSize() / 19.0f; }
+
 // A value that eases toward `target` over a few frames (per item id, in the
 // current window's storage). `rate` is how fast: higher is snappier.
 inline float Approach(ImGuiID id, float target, float rate = 14.0f) {
@@ -226,7 +230,7 @@ inline void Chip(const char* text, const ImVec4& color) {
   const float fs = ImGui::GetFontSize() * 0.78f;
   ImFont* font = GetFonts().semibold ? GetFonts().semibold : ImGui::GetFont();
   const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, text);
-  const float h = fs + 10.0f, pad = 10.0f;
+  const float h = fs + Px(10.0f), pad = Px(10.0f);
   ImVec2 pos = w->DC.CursorPos;
   pos.y += std::max(0.0f, (ImGui::GetTextLineHeight() - h) * 0.5f);
   const ImRect bb(pos, ImVec2(pos.x + ts.x + pad * 2, pos.y + h));
@@ -276,11 +280,17 @@ inline bool Toggle(const char* id, bool* value, bool enabled = true) {
 inline float SegmentedWidth(const char* const* items, int count, bool big = false) {
   ImFont* font = GetFonts().semibold ? GetFonts().semibold : ImGui::GetFont();
   const float fs = ImGui::GetFontSize() * (big ? 1.0f : 0.86f);
-  const float item_pad = big ? 20.0f : 14.0f;
-  float total = 8.0f;
+  const float item_pad = Px(big ? 20.0f : 14.0f);
+  float total = Px(4.0f) * 2;
   for (int i = 0; i < std::min(count, 8); ++i)
     total += std::round(font->CalcTextSizeA(fs, FLT_MAX, 0, items[i]).x + item_pad * 2);
   return total;
+}
+
+// How tall Segmented() draws.
+inline float SegmentedHeight(bool big = false) {
+  const float fs = ImGui::GetFontSize() * (big ? 1.0f : 0.86f);
+  return std::round(fs + Px(big ? 22.0f : 16.0f)) + Px(4.0f) * 2;
 }
 
 // A row of choices in a pill track; a raised pill slides to the one picked.
@@ -293,8 +303,8 @@ inline bool Segmented(const char* id, int* current, const char* const* items, in
   const ImGuiID gid = w->GetID("##seg");
   ImFont* font = GetFonts().semibold ? GetFonts().semibold : ImGui::GetFont();
   const float fs = ImGui::GetFontSize() * (big ? 1.0f : 0.86f);
-  const float pad = 4.0f, item_pad = big ? 20.0f : 14.0f;
-  const float h = std::round(fs + (big ? 22.0f : 16.0f));
+  const float pad = Px(4.0f), item_pad = Px(big ? 20.0f : 14.0f);
+  const float h = std::round(fs + Px(big ? 22.0f : 16.0f));
   float widths[8] = {};
   float total = pad * 2;
   count = std::min(count, 8);
@@ -391,6 +401,13 @@ inline void ScrollFade() {
 
 enum class Kind { Primary, Solid, Line, Ghost, Danger };
 
+// The size of a pill button (any Kind but Primary) with this label.
+inline float ButtonHeight() { return std::round(ImGui::GetFontSize() * 0.92f + Px(20.0f)); }
+inline float ButtonWidth(const char* label) {
+  ImFont* font = GetFonts().semibold ? GetFonts().semibold : ImGui::GetFont();
+  return std::round(font->CalcTextSizeA(ImGui::GetFontSize() * 0.92f, FLT_MAX, 0, label).x + Px(36.0f));
+}
+
 // A button: Primary is the red slab, the rest are pills.
 inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImVec2(0, 0), bool enabled = true) {
   ImGuiWindow* w = CurrentWindow();
@@ -402,8 +419,8 @@ inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImV
   const bool primary = kind == Kind::Primary;
   const float fs = ImGui::GetFontSize() * (primary ? 1.1f : 0.92f);
   const ImVec2 ts = font->CalcTextSizeA(fs, FLT_MAX, 0, label, end);
-  const float h = size.y > 0 ? size.y : std::round(fs + (primary ? 30.0f : 20.0f));
-  const float width = size.x > 0 ? size.x : std::round(ts.x + (primary ? 56.0f : 36.0f));
+  const float h = size.y > 0 ? size.y : std::round(fs + Px(primary ? 30.0f : 20.0f));
+  const float width = size.x > 0 ? size.x : std::round(ts.x + Px(primary ? 56.0f : 36.0f));
   const ImVec2 pos = w->DC.CursorPos;
   const ImRect bb(pos, ImVec2(pos.x + width, pos.y + h));
   ImGui::ItemSize(bb.GetSize());
@@ -413,10 +430,10 @@ inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImV
   const float hover = Approach(gid, hovered && enabled ? 1.0f : 0.0f, 18.0f);
   const float press = Approach(gid + 1, held ? 1.0f : 0.0f, 26.0f);
   const float alpha = enabled ? 1.0f : 0.4f;
-  const float r = primary ? 16.0f : h * 0.5f;
+  const float r = primary ? Px(16.0f) : h * 0.5f;
   ImDrawList* dl = w->DrawList;
   // A little lift on hover, a little press when held.
-  const float lift = primary ? (hover * 2.0f - press * 2.0f) : 0.0f;
+  const float lift = primary ? Px(hover * 2.0f - press * 2.0f) : 0.0f;
   ImRect drawn(ImVec2(bb.Min.x, bb.Min.y - lift), ImVec2(bb.Max.x, bb.Max.y - lift));
   if (press > 0.0f) drawn.Expand(-press * 1.5f);
   ImVec4 fill(0, 0, 0, 0), text = p.ink;
@@ -425,7 +442,7 @@ inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImV
       fill = p.red;
       text = Rgb(0xFFFFFF);
       if (hover > 0.0f && enabled) {
-        dl->AddRectFilled(ImVec2(drawn.Min.x + 6, drawn.Min.y + 10), ImVec2(drawn.Max.x - 6, drawn.Max.y + 8),
+        dl->AddRectFilled(ImVec2(drawn.Min.x + Px(6), drawn.Min.y + Px(10)), ImVec2(drawn.Max.x - Px(6), drawn.Max.y + Px(8)),
                           U32(p.red, 0.22f * hover), r);
       }
       break;
@@ -448,11 +465,11 @@ inline bool Button(const char* label, Kind kind = Kind::Solid, ImVec2 size = ImV
   dl->AddRectFilled(drawn.Min, drawn.Max, U32(fill, alpha), r);
   if (kind == Kind::Line) dl->AddRect(drawn.Min, drawn.Max, U32(hover > 0.5f ? p.ink : p.rule2, alpha), r, 0, 1.5f);
   if (kind == Kind::Danger) dl->AddRect(drawn.Min, drawn.Max, U32(p.bad, alpha * (1.0f - hover)), r, 0, 1.5f);
-  const float tx = primary ? drawn.Min.x + 26.0f : drawn.Min.x + (drawn.GetWidth() - ts.x) * 0.5f;
+  const float tx = primary ? drawn.Min.x + Px(26.0f) : drawn.Min.x + (drawn.GetWidth() - ts.x) * 0.5f;
   dl->AddText(font, fs, ImVec2(tx, drawn.Min.y + (drawn.GetHeight() - ts.y) * 0.5f), U32(text, alpha), label, end);
   if (primary) {
     // The website's arrow at the right of the slab.
-    const float ax = drawn.Max.x - 26.0f, ay = drawn.GetCenter().y, s = fs * 0.42f;
+    const float ax = drawn.Max.x - Px(26.0f), ay = drawn.GetCenter().y, s = fs * 0.42f;
     const ImU32 ac = U32(text, alpha);
     dl->AddLine(ImVec2(ax - s * 2.0f + hover * 3, ay), ImVec2(ax + hover * 3, ay), ac, 2.4f);
     dl->AddLine(ImVec2(ax - s + hover * 3, ay - s), ImVec2(ax + hover * 3, ay), ac, 2.4f);
