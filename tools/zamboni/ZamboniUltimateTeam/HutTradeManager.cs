@@ -238,8 +238,18 @@ public static class HutTradeManager
     }
 
 
+    // A card the user owns that is not already up for trade or offered (an offer or listing
+    // of anything else would fail after its trade or pucks were already saved).
+    private static async Task<bool> CanTrade(long cardId, long userId)
+    {
+        var card = await HutManager.GetCard(cardId, userId);
+        return card.Card.mCardId != 0 && card.Card.mCardStateId != CardState.CARDHOUSE_CARDSTATE_ONLINESWAP;
+    }
+
     public static async Task<long> InsertTrade(ISStartRequest request, long userId, string sellerName)
     {
+        if (!await CanTrade(request.mCardId, userId)) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
@@ -305,6 +315,15 @@ public static class HutTradeManager
                 )
             )
             RETURNING offer_id;";
+
+            if (containsCards)
+            {
+                foreach (var offeredCardId in request.mCardList!)
+                {
+                    if (!await CanTrade(offeredCardId, userId))
+                        return (0, new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_TRADE_MISMATCH));
+                }
+            }
 
             if (!await HutHelper.Withdraw(userId, request.mCredits))
             {
