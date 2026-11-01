@@ -1303,12 +1303,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                    ?? packs.FirstOrDefault(pack => pack.PackId == (int)request.mPackType);
         if (pack == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_IMPLEMENTED);
 
-        if (!await HutHelper.Withdraw(userId, pack.StorePackTypeData.mCoinCost))
-        {
-            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
-        }
-
-        var cards = await HutPackFactory.RollPackAsync(pack, userId);
+        var cards = await HutPackFactory.OpenPackAsync(pack, userId);
+        if (cards == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
         var duplicates = await HutManager.FindDuplicates(userId, cards);
 
         var versionInfo = await HutManager.GetVersionInfo(userId);
