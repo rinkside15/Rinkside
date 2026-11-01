@@ -241,6 +241,9 @@
   .p-head h2 { font-size: clamp(44px, 7vw, 96px); overflow-wrap: anywhere; }
   .p-head .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
   .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
+  :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); text-shadow: var(--glow); }
+  .chip.role { color: color-mix(in srgb, var(--tag) 75%, var(--ink)); }
+  :root[data-theme="dark"] .chip.role { color: var(--tag); }
   .p-elo { text-align: right; }
   .p-elo b { display: block; font-size: clamp(56px, 8vw, 104px); font-weight: 800; line-height: .85; letter-spacing: -.05em; color: var(--rank-c, var(--ink)); font-variant-numeric: tabular-nums; }
   .p-elo small { display: block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--ink-3); }
@@ -356,6 +359,7 @@
 </section>
 
 <section id="standings" aria-labelledby="h-standings">
+  <span id="leaderboard" aria-hidden="true"></span>
   <div class="wrap">
     <div class="mark red reveal" aria-hidden="true"></div>
     <h2 id="h-standings" class="reveal">Standings</h2>
@@ -376,6 +380,7 @@
 </section>
 
 <section id="clubs" aria-labelledby="h-clubs">
+  <span id="eashl" aria-hidden="true"></span>
   <div class="wrap">
     <div class="mark blue reveal" aria-hidden="true"></div>
     <h2 id="h-clubs" class="reveal">EASHL clubs</h2>
@@ -386,8 +391,8 @@
             <caption class="sr">EASHL club standings</caption>
             <thead><tr><th class="pos" scope="col">#</th><th scope="col">Club</th><th class="n" scope="col"><abbr title="Points">PTS</abbr></th>
               <th class="n" scope="col"><abbr title="Games played">GP</abbr></th><th class="n" scope="col"><abbr title="Wins">W</abbr></th><th class="n" scope="col"><abbr title="Losses">L</abbr></th>
-              <th class="n" scope="col"><abbr title="Overtime losses">OTL</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
-            <tbody id="clubtable"><tr><td class="msg" colspan="8">Loading the club standings.</td></tr></tbody>
+              <th class="n" scope="col"><abbr title="Overtime losses">OTL</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals for">GF</abbr></th><th class="n hide-sm" scope="col"><abbr title="Goals against">GA</abbr></th><th class="n hide-sm" scope="col">+/-</th></tr></thead>
+            <tbody id="clubtable"><tr><td class="msg" colspan="10">Loading the club standings.</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -415,6 +420,7 @@
 </section>
 
 <section id="start" aria-labelledby="h-start">
+  <span id="features" aria-hidden="true"></span>
   <div class="wrap">
     <div class="mark blue reveal" aria-hidden="true"></div>
     <h2 id="h-start" class="reveal">Get started</h2>
@@ -596,8 +602,8 @@
   api("/api/eashl").then((d) => {
     $("#clubtable").innerHTML = d.clubs.length ? d.clubs.map((c, i) => `<tr><td class="pos">${i + 1}</td><td><b>${esc(c.name)}</b></td>
       <td class="n strong">${c.points}</td><td class="n">${c.games}</td><td class="n">${c.wins}</td><td class="n">${c.losses}</td><td class="n">${c.otl}</td>
-      <td class="n hide-sm">${signed(c.goals_for - c.goals_against)}</td></tr>`).join("")
-      : `<tr><td class="msg" colspan="8">No club games yet. Make a club in EASHL and play one.</td></tr>`;
+      <td class="n hide-sm">${c.goals_for}</td><td class="n hide-sm">${c.goals_against}</td><td class="n hide-sm">${signed(c.goals_for - c.goals_against)}</td></tr>`).join("")
+      : `<tr><td class="msg" colspan="10">No club games yet. Make a club in EASHL and play one.</td></tr>`;
     $("#clubgames").innerHTML = d.games.length ? d.games.map((g) => {
       const hw = g.home_score > g.away_score, aw = g.away_score > g.home_score;
       return `<li><div class="row"><span class="${hw ? "won" : ""}">${esc(g.home)}</span><b>${g.home_score}</b></div>
@@ -605,7 +611,7 @@
         <p class="meta">${g.overtime ? "Overtime, " : ""}${ago(g.created)}</p></li>`;
     }).join("") : `<li class="muted">No club games yet.</li>`;
   }).catch(() => {
-    $("#clubtable").innerHTML = `<tr><td class="msg" colspan="8">${fail("the club standings")}</td></tr>`;
+    $("#clubtable").innerHTML = `<tr><td class="msg" colspan="10">${fail("the club standings")}</td></tr>`;
     $("#clubgames").innerHTML = `<li class="muted">${fail("club games")}</li>`;
   });
 
@@ -653,6 +659,11 @@
       const k = placed ? RANK_INDEX[p.rank] : -1;
       const c = k >= 0 ? `var(--rank-${k})` : "var(--ink-2)";
       const pct = p.games ? Math.round(100 * p.wins / p.games) : 0;
+      // The server's name tag (rank colour, staff colour, glow), as in the game.
+      const hex = (rgb) => "#" + Number(rgb).toString(16).padStart(6, "0");
+      const tag = p.tag && p.tag.color != null && p.tag.color !== 0xffffff ? p.tag : null;
+      const tagStyle = tag ? `--tag:${hex(tag.color)};--glow:${tag.glow != null ? `0 0 18px ${hex(tag.glow)}` : "none"}` : "";
+      const role = p.role ? `<span class="chip role" style="--tag:${hex((p.tag && p.tag.color) ?? 0x888888)}">${esc(p.role)}</span>` : "";
       const since = new Date(p.joined * 1000).toLocaleDateString("en-US", { month: "long", year: "numeric" });
       const games = p.recent.map((m) => {
         const home = m.host.toLowerCase() === p.username.toLowerCase();
@@ -666,9 +677,9 @@
       el.innerHTML = head(p.username) + `
         <header class="p-head" style="--rank-c:${c}">
           ${k >= 0 ? `<img src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">` : `<span class="av">${esc(p.username[0].toUpperCase())}</span>`}
-          <div><h2 tabindex="-1">${esc(p.username)}</h2>
-            <p class="sub"><span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p></div>
-          <div class="p-elo"><b>${placed ? p.rating : "-"}</b><small>Rating</small></div>
+          <div><h2 tabindex="-1" class="${tag ? "tagged" : ""}" style="${tagStyle}">${esc(p.username)}</h2>
+            <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p></div>
+          <div class="p-elo">${placed ? `<b>${p.rating}</b><small>Rating</small>` : `<b>${p.placement ? `${p.placement.played}/${p.placement.required}` : "0/5"}</b><small>Placement games</small>`}</div>
         </header>
         <dl class="p-stats">
           <div><dt>Record</dt><dd>${p.wins}-${p.losses}${p.draws ? "-" + p.draws : ""}</dd></div>
