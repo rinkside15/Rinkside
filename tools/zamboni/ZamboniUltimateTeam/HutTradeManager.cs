@@ -787,6 +787,19 @@ public static class HutTradeManager
         var result = await cmd.ExecuteScalarAsync();
         return result != null ? (long)result : 0;
     }
+
+    // Who listed the trade (0 when there is no such trade).
+    public static async Task<long> GetTradeSeller(long tradeId)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        await using var cmd = new NpgsqlCommand("SELECT user_id FROM hut_trade_info WHERE trade_id = @tid;", conn);
+        cmd.Parameters.AddWithValue("tid", tradeId);
+
+        var result = await cmd.ExecuteScalarAsync();
+        return result is long seller ? seller : 0;
+    }
     
     public static async Task HardDeleteTrade(long tradeId)
     {

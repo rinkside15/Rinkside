@@ -886,7 +886,11 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
     public override async Task<ISAdminOfferResponse> ISAdminOfferAsync(ISAdminOfferRequest request, BlazeRpcContext context)
     {
+        var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
         var tradeId = await HutTradeManager.GetTradeId(request.mOfferId);
+        // Only the seller decides on the offers made for their card.
+        if (tradeId == 0 || await HutTradeManager.GetTradeSeller(tradeId) != userId)
+            throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NO_SUCH_TRADE);
         BlazeRpcException? exception;
         switch (request.mOfferState)
         {
