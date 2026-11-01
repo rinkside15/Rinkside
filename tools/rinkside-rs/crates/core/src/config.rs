@@ -37,6 +37,8 @@ pub struct Config {
     /// Linux: a folder to look for Protons in besides Steam's: one Proton
     /// (holds a `proton` script) or a folder of them. "" for none.
     pub proton_dir: String,
+    /// The launcher's look: "light", "dark" or "system".
+    pub theme: String,
     /// Settings this version doesn't know, written back unchanged.
     extra: Map<String, Value>,
 }
@@ -55,6 +57,7 @@ impl Default for Config {
             auto_update: true,
             runner: "auto".into(),
             proton_dir: String::new(),
+            theme: "light".into(),
             extra: Map::new(),
         }
     }
@@ -90,6 +93,7 @@ impl Config {
         take_str("last_iso", &mut cfg.last_iso);
         take_str("runner", &mut cfg.runner);
         take_str("proton_dir", &mut cfg.proton_dir);
+        take_str("theme", &mut cfg.theme);
         let has_latest_art = map.contains_key("latest_art");
         let mut take_bool = |key: &str, into: &mut bool| {
             if let Some(Value::Bool(b)) = map.remove(key) {
@@ -109,6 +113,9 @@ impl Config {
         // Older switches for the rosters, which are now always the server's.
         map.remove("latest_packs");
         map.remove("auto_rosters");
+        if !matches!(cfg.theme.as_str(), "light" | "dark" | "system") {
+            cfg.theme = "light".into();
+        }
         if cfg.runner.is_empty() {
             cfg.runner = "auto".into();
         }
@@ -130,6 +137,7 @@ impl Config {
             "auto_update": self.auto_update,
             "runner": self.runner,
             "proton_dir": self.proton_dir,
+            "theme": self.theme,
         });
         if let Value::Object(f) = fields {
             map.extend(f);

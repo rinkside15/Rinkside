@@ -75,6 +75,28 @@ payload carries native `extract_big_cli` and `quickbms` builds.
 - `NHLLAUNCHER_DEMO=1` fills every page with sample data (no server or install needed).
 - `RINKSIDE_SETUP_SHOT=<file.png>` does the same for the setup.
 
+## Tauri launcher (concept)
+
+`crates/launcher-tauri` is the same launcher on Tauri 2, with an HTML/CSS/JS
+interface in its `ui/` folder drawn like the website's poster wall, a Light /
+Dark / System theme (Settings > Appearance, saved as `theme` in launcher.json),
+and animated controls. All the behavior is the Slint launcher's, on the same
+`rinkside-core`. It has its own Cargo workspace, so the Slint programs and their
+Linux build don't need WebKitGTK.
+
+```
+cd crates/launcher-tauri
+cargo build --release          # target/release/rinkside(.exe)
+```
+
+- Windows: uses the system WebView2 (part of Windows 10 and 11).
+- Linux: needs `webkit2gtk-4.1` and `libsoup-3.0` at run time and their `-dev`
+  packages to build (Ubuntu 22.04, Debian 12 or newer: glibc 2.35+).
+- macOS: builds on a Mac only.
+- `NHLLAUNCHER_DEMO=1` and `NHLLAUNCHER_TAB=<page>` work as in the Slint one.
+  No screenshot hook: the `ui/` folder renders in any Chromium browser given a
+  stand-in for `window.__TAURI__` (`window.RS_PREVIEW`, see the top of `app.js`).
+
 ## License note
 
 Slint is used under its royalty-free desktop license, which asks for
