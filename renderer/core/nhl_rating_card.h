@@ -11,10 +11,14 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
+
+#include <imgui.h>
 
 #include <rex/ui/imgui_dialog.h>
 
@@ -23,6 +27,13 @@
 struct ImFontAtlas;
 
 namespace nhl::ui {
+
+// A PNG from the exe's resources (resources/branding/branding.rc.in), scaled to
+// size x size straight RGBA; empty if missing. COM must be initialized.
+std::vector<uint8_t> DecodePngResource(int resource, int size);
+
+// A rank's icon (0 Rookie .. 4 Hall of Fame) from the UI atlas, once AddIcons ran.
+void DrawRankIcon(ImDrawList* draw, int rank, ImVec2 center, float size, float alpha = 1.0f);
 
 class NhlRatingCard : public rex::ui::ImGuiDialog {
  public:
