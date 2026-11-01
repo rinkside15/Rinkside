@@ -39,8 +39,13 @@ pub fn prefix_dir() -> PathBuf {
     dir
 }
 
-/// This program's own file.
+/// This program's own file. Run from an AppImage, that is the AppImage (its
+/// APPIMAGE variable), not the program inside its read-only mount: the files
+/// the launcher keeps beside itself and its self-update live by the AppImage.
 pub fn self_path() -> PathBuf {
+    if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return image;
+    }
     std::env::current_exe().unwrap_or_default()
 }
 
