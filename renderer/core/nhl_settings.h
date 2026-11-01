@@ -166,6 +166,17 @@ inline void SaveFullscreenKind(int mode) { SaveSetting("fullscreen_kind", std::t
 inline bool LoadShowFps(bool fallback) { return LoadBool("show_fps", fallback); }
 inline void SaveShowFps(bool v) { SaveSetting("show_fps", v ? "1" : "0"); }
 
+// The F1 menu's look, as on the launcher and the website: 0 light, 1 dark,
+// 2 the system's (Windows' app theme).
+enum MenuTheme { kMenuLight = 0, kMenuDark = 1, kMenuSystem = 2 };
+inline int LoadMenuTheme() {
+  const std::string v = LoadString("menu_theme", "light");
+  return v == "dark" ? kMenuDark : v == "system" ? kMenuSystem : kMenuLight;
+}
+inline void SaveMenuTheme(int theme) {
+  SaveSetting("menu_theme", theme == kMenuDark ? "dark" : theme == kMenuSystem ? "system" : "light");
+}
+
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }
