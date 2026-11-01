@@ -505,7 +505,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     if (mode == nhl::kBorderless) {
       ImGui::TextDisabled("A window covering the screen: alt-tab and overlays stay smooth.");
     } else if (mode == nhl::kExclusiveFullscreen) {
-      ImGui::TextDisabled("Exclusive while in front: the lowest latency; minimizes on alt-tab.");
+      ImGui::TextDisabled("Exclusive while in front: the lowest latency; minimizes on alt-tab. Borderless if the driver refuses.");
     }
   }
   {
