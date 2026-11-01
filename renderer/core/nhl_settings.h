@@ -194,6 +194,23 @@ inline void SaveMenuTheme(int theme) {
 inline int LoadMenuScale() { return LoadInt("menu_scale", 100, 60, 160); }
 inline void SaveMenuScale(int percent) { SaveSetting("menu_scale", std::to_string(percent)); }
 
+// Where the F1 menu sits once the player has dragged or resized it: its centre
+// and size as fractions of the screen (so a new resolution keeps the spot).
+// Stored in 1/10000ths; -1 = centred at the normal size.
+inline void LoadMenuPlace(float out[4]) {
+  static const char* const kKeys[] = {"menu_x", "menu_y", "menu_w", "menu_h"};
+  for (int i = 0; i < 4; ++i) {
+    const int v = LoadInt(kKeys[i], -1, -1, 10000);
+    out[i] = v < 0 ? -1.0f : float(v) / 10000.0f;
+  }
+}
+inline void SaveMenuPlace(const float place[4]) {
+  static const char* const kKeys[] = {"menu_x", "menu_y", "menu_w", "menu_h"};
+  for (int i = 0; i < 4; ++i) {
+    SaveSetting(kKeys[i], std::to_string(place[i] < 0 ? -1 : int(place[i] * 10000.0f + 0.5f)));
+  }
+}
+
 // V-Sync (SDK `vsync` cvar). Restart-required; persist so it survives a relaunch.
 // Pass the SDK default as `fallback` so an absent key leaves the default intact.
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }

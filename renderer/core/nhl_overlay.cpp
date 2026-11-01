@@ -285,6 +285,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
   menu_scale_ = nhl::LoadMenuScale();
+  nhl::LoadMenuPlace(menu_place_);
   show_ping_ = nhl::LoadShowPing();
   hud_corner_ = nhl::LoadHudCorner();
   hud_box_ = nhl::LoadHudBox();
@@ -511,19 +512,43 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   if (opened && game_invite_waiting) tab_ = 1;  // an invite opens on Friends
   if (tab_ >= pages) tab_ = 0;
 
-  const ImVec2 size(std::min(U(880), io.DisplaySize.x * 0.94f), std::min(U(700), io.DisplaySize.y * 0.92f));
-  const ImVec2 pos(std::round(io.DisplaySize.x * 0.5f - size.x * 0.5f),
-                   std::round(io.DisplaySize.y * 0.5f - size.y * 0.5f + (1.0f - ease) * U(16)));
-  DrawBackdrop(io, pos, size, ease);
-  ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
-  ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+  // Where the panel goes: centred at its normal size until the player drags its
+  // top bar or pulls an edge, then where they left it. Worked out again from the
+  // saved fractions on opening and when the screen size changes.
+  const ImVec2 ds = io.DisplaySize;
+  const ImVec2 smallest(std::min(U(640), ds.x * 0.94f), std::min(U(440), ds.y * 0.92f));
+  bool place = opened || open_anim_ < 1.0f || ds.x != menu_display_[0] || ds.y != menu_display_[1];
+  if (place) {
+    ImVec2 size(std::min(U(880), ds.x * 0.94f), std::min(U(700), ds.y * 0.92f));
+    if (menu_place_[2] > 0.0f && menu_place_[3] > 0.0f) size = ImVec2(menu_place_[2] * ds.x, menu_place_[3] * ds.y);
+    size = ImVec2(std::clamp(size.x, smallest.x, ds.x), std::clamp(size.y, smallest.y, ds.y));
+    ImVec2 centre(ds.x * 0.5f, ds.y * 0.5f);
+    if (menu_place_[0] >= 0.0f && menu_place_[1] >= 0.0f) centre = ImVec2(menu_place_[0] * ds.x, menu_place_[1] * ds.y);
+    menu_rect_[0] = std::round(std::clamp(centre.x - size.x * 0.5f, 0.0f, ds.x - size.x));
+    menu_rect_[1] = std::round(std::clamp(centre.y - size.y * 0.5f, 0.0f, ds.y - size.y));
+    menu_rect_[2] = size.x;
+    menu_rect_[3] = size.y;
+    menu_display_[0] = ds.x;
+    menu_display_[1] = ds.y;
+    menu_dragging_ = false;
+  }
+  DrawBackdrop(io, ImVec2(menu_rect_[0], menu_rect_[1]), ImVec2(menu_rect_[2], menu_rect_[3]), ease);
+  if (place) {
+    ImGui::SetNextWindowPos(ImVec2(menu_rect_[0], menu_rect_[1] + std::round((1.0f - ease) * U(16))),
+                            ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(menu_rect_[2], menu_rect_[3]), ImGuiCond_Always);
+  }
+  ImGui::SetNextWindowSizeConstraints(smallest, ds);
+  // Resizable from every edge and corner (no title bar or grip drawn); moved by
+  // the top bar only, so a click that misses a control doesn't shift it.
   if (ImGui::Begin("##rinkside_menu", nullptr,
-                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                       ImGuiWindowFlags_NoMove)) {
+                   ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse |
+                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
     // LB / RB: the previous / next page.
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) tab_ = (tab_ + pages - 1) % pages;
     if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) tab_ = (tab_ + 1) % pages;
     DrawHeader(pages, game_invite_waiting);
+    if (!place) TrackMenuPlace(io, ImGui::GetCursorScreenPos().y);
 
     // A new page fades in and slides a little.
     if (tab_ != shown_tab_) {
@@ -553,6 +578,42 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   ImGui::End();
   ImGui::PopFont();
   ImGui::GetStyle() = saved_style;
+}
+
+void NhlEnhancementsDialog::TrackMenuPlace(const ImGuiIO& io, float bar_bottom) {
+  ImVec2 at = ImGui::GetWindowPos();
+  const ImVec2 size = ImGui::GetWindowSize();
+  // Pressed on the top bar's empty space (not a page tab, the theme picker or
+  // an edge being resized): the panel follows the mouse until it is let go.
+  const bool on_bar = ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive() &&
+                      io.MousePos.y < bar_bottom;
+  if (on_bar && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) menu_dragging_ = true;
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) menu_dragging_ = false;
+  if (on_bar || menu_dragging_) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  if (menu_dragging_) {
+    at.x += io.MouseDelta.x;
+    at.y += io.MouseDelta.y;
+  }
+  // Always wholly on screen, so it can't be lost off an edge.
+  const ImVec2 kept(std::round(std::clamp(at.x, 0.0f, std::max(0.0f, io.DisplaySize.x - size.x))),
+                    std::round(std::clamp(at.y, 0.0f, std::max(0.0f, io.DisplaySize.y - size.y))));
+  const ImVec2 now = ImGui::GetWindowPos();
+  if (kept.x != now.x || kept.y != now.y) ImGui::SetWindowPos(kept);
+  if (kept.x != menu_rect_[0] || kept.y != menu_rect_[1] || size.x != menu_rect_[2] || size.y != menu_rect_[3]) {
+    menu_rect_[0] = kept.x;
+    menu_rect_[1] = kept.y;
+    menu_rect_[2] = size.x;
+    menu_rect_[3] = size.y;
+    menu_place_[0] = (kept.x + size.x * 0.5f) / io.DisplaySize.x;
+    menu_place_[1] = (kept.y + size.y * 0.5f) / io.DisplaySize.y;
+    menu_place_[2] = size.x / io.DisplaySize.x;
+    menu_place_[3] = size.y / io.DisplaySize.y;
+    menu_place_dirty_ = true;
+  }
+  if (menu_place_dirty_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    nhl::SaveMenuPlace(menu_place_);
+    menu_place_dirty_ = false;
+  }
 }
 
 void NhlEnhancementsDialog::ApplyTheme() {
@@ -734,6 +795,17 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     if (rinkside::Segmented("##menu_scale", &pick, kScaleNames, int(std::size(kScaleNames)))) {
       menu_scale_ = kScales[pick];
       nhl::SaveMenuScale(menu_scale_);
+    }
+    RowEnd();
+  }
+  {
+    const bool moved = menu_place_[0] >= 0.0f || menu_place_[2] > 0.0f;
+    RowBegin("Position", "Drag the top bar to move the menu, or pull an edge or corner to resize it.",
+             rinkside::ButtonWidth("Reset"));
+    if (rinkside::Button("Reset", rinkside::Kind::Line, ImVec2(0, 0), moved)) {
+      for (float& v : menu_place_) v = -1.0f;
+      nhl::SaveMenuPlace(menu_place_);
+      menu_display_[0] = 0.0f;  // centred at the normal size from the next frame
     }
     RowEnd();
   }
