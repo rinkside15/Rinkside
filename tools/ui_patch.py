@@ -88,6 +88,15 @@ COMPONENTS = "fe/ion/online/components/framework.big"
 LEADERBOARD_COMPONENT = "fe/ion/online/components/stats/leaderboardcomponent.big"
 ROW_POPUP = bytes.fromhex("b9035ab902af94a301134ea301145d")
 
+ROOM_LIST = "fe/ion/online/screens/rooms/roomlistscreen.big"
+# Community > Lobby's room list: its view carousel (one view, RinkSide) has ◀ ▶ arrows that
+# lead nowhere. `this.mcCarousel.SetArrowVerticalPosition(RoomListScreen.CAROUSEL_ARROW_POSITION)`
+# gets -10000 instead (push short), so the arrows sit far off the screen; the shared carousel
+# (Online Versus' tiles and the rest) is left alone.
+ROOM_LIST_ARROW_ARG = bytes.fromhex("ae01af03af04af05a301334e")
+ROOM_LIST_ARROW_CALL = bytes.fromhex("5ab901af58a301345d")
+ROOM_LIST_ARROW_OFFSCREEN = bytes.fromhex("b6d8f0")  # push short -10000
+
 ZONE_ONLINE_MAIN = "fe/ion/external/ion_online/main/zoneonlinemain.big"
 # PlayerHubModule, which every online screen asks before it offers the Player Hub (R3, the
 # player popups' View Player HUB): IsPlayerHubEnabled() returns false, Show() returns at once,
@@ -477,6 +486,17 @@ def patch_zone_online_main(raw):
     return out, len(player_hub_off()), how
 
 
+def patch_room_list(raw):
+    script = entry_data(raw, "0")
+    old = ROOM_LIST_ARROW_ARG + ROOM_LIST_ARROW_CALL
+    if script.count(old) != 1:
+        raise ValueError("the room list's carousel arrows were not found (unexpected game version?)")
+    pad = len(ROOM_LIST_ARROW_ARG) - len(ROOM_LIST_ARROW_OFFSCREEN)
+    new = no_op(pad) + ROOM_LIST_ARROW_OFFSCREEN + ROOM_LIST_ARROW_CALL
+    out, how = replace_entry(raw, "0", script.replace(old, new))
+    return out, 1, how
+
+
 def patch_fut_menu(raw):
     script = entry_data(raw, "0")
     for item in DROPPED_FUT_ITEMS:
@@ -570,7 +590,8 @@ PATCHES = (
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
-    (ZONE_ONLINE_MAIN, patch_zone_online_main, "no Player Hub anywhere (R3, View Player HUB)"),
+    (ROOM_LIST, patch_room_list, "Community > Lobby's room list without the view carousel's arrows"),
+    (ZONE_ONLINE_MAIN, patch_zone_online_main,"no Player Hub anywhere (R3, View Player HUB)"),
 )
 
 
