@@ -61,21 +61,13 @@
             <p class="lede" id="playLede"></p>
             <div class="cta" id="playCta"></div>
           </div>
-          <div class="split" id="playHelp" hidden>
-            <div>
-              <h3>Finding a game</h3>
-              <ol class="steps">
-                <li><span class="num">1</span><p>Click Play online, then choose Online Versus in NHL Legacy.</p></li>
-                <li><span class="num">2</span><p>Pick Ranked Quick Match, or create or browse a game.</p></li>
-                <li><span class="num">3</span><p>Both players need the same game build and rosters. RinkSide keeps those in step.</p></li>
-              </ol>
-            </div>
-            <div>
-              <h3>Trouble connecting?</h3>
-              <p class="body-text">After closing the game, send its log to the server admins so they can see what went wrong.</p>
-              <button type="button" class="btn" id="reportBtn">Report a problem</button>
-              <p class="fine">Frame rate, resolution and display mode are in Settings.</p>
-            </div>
+          <div class="play-foot" id="playHelp" hidden>
+            <ol class="mini-steps" aria-label="Finding a game">
+              <li><b>1</b>Play online</li>
+              <li><b>2</b>Online Versus</li>
+              <li><b>3</b>Ranked Quick Match, or play a friend</li>
+            </ol>
+            <button type="button" class="btn ghost small" id="reportBtn" title="After closing the game, sends its log to the server admins so they can see what went wrong.">Report a problem</button>
           </div>
         </div>
       </section>
