@@ -62,6 +62,8 @@
   [hidden] { display: none !important; }
   ::selection { background: var(--red); color: #fff; }
   :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+  /* Headings focused for screen readers (a profile opening) aren't controls: no ring. */
+  [tabindex="-1"]:focus { outline: none; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .wrap { max-width: 1240px; margin: 0 auto; padding-inline: var(--gut); }
   .muted { color: var(--ink-2); }
