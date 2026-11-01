@@ -14,6 +14,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "name_tags.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -88,12 +89,14 @@ void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
 // Glow: the label routine sets constants (sub_836589C8), binds the texture,
 // applies the pass (sub_82E302D0) and draws (sub_82E2CE90). For a label with a
 // glow color, the draw hook first replays constants + texture + pass + draw for
-// two rings of copies around the text in the glow color at low alpha, then restores
-// the text's constants, texture and pass and lets the real draw go on top.
+// two rings of copies around the text in the glow color at low alpha. Every styled
+// label then gets a tight dark outline (light rank colors on white ice were hard to
+// read), drawn after the glow so the halo can't wash it out. Finally the text's
+// constants, texture and pass are restored and the real draw goes on top.
 constexpr uint32_t kLabelBind = 0x8365FDF4, kLabelApply = 0x8365FE08, kLabelSubmit = 0x8365FE18;
 struct GlowDraw {
-  bool pending = false, have_bind = false, have_apply = false;
-  uint32_t color = 0;
+  bool pending = false, have_bind = false, have_apply = false, outline = false;
+  std::optional<uint32_t> glow;
   PPCContext setup, bind, apply;
 };
 thread_local GlowDraw g_glow;
@@ -104,6 +107,9 @@ struct Ring {
   float radius, alpha;
 };
 constexpr Ring kRings[] = {{0.016f, 0.05f}, {0.008f, 0.12f}};
+// Outline: one ring ~1.5 px out at 1080p, near-black and near opaque.
+constexpr Ring kOutline = {0.0028f, 0.85f};
+constexpr uint32_t kOutlineColor = 0x101418;
 constexpr float kAspect = 9.0f / 16.0f, kDiagonal = 0.7071f;
 constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
                                {kDiagonal, kDiagonal}, {-kDiagonal, kDiagonal},
@@ -152,15 +158,19 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
     ShotForTesting(tag);
   }
   SetTint(ctx, base, style->color, std::nullopt);
-  // NHL_NAME_TAG_GLOW=0 turns the halo off (color only).
-  static const bool glow_on = [] {
-    const char *v = std::getenv("NHL_NAME_TAG_GLOW");
+  // NHL_NAME_TAG_GLOW=0 turns the halo off, NHL_NAME_TAG_OUTLINE=0 the outline.
+  const auto enabled = [](const char *name) {
+    const char *v = std::getenv(name);
     return !v || std::strcmp(v, "0") != 0;
-  }();
-  if (style->glow && glow_on) {
+  };
+  static const bool glow_on = enabled("NHL_NAME_TAG_GLOW");
+  static const bool outline_on = enabled("NHL_NAME_TAG_OUTLINE");
+  const bool glow = style->glow && glow_on;
+  if (glow || outline_on) {
     g_glow.pending = true;
     g_glow.have_bind = g_glow.have_apply = false;
-    g_glow.color = *style->glow;
+    g_glow.glow = glow ? style->glow : std::nullopt;
+    g_glow.outline = outline_on;
     g_glow.setup = ctx;
   }
   return true;
@@ -186,17 +196,20 @@ void DrawGlow(const PPCContext &submit, uint8_t *base) {
     PPCContext a = glow.apply;
     __imp__sub_82E302D0(a, base);
   };
-  for (const Ring &ring : kRings) {
+  const auto copies = [&](const Ring &ring, uint32_t color) {
     for (const auto &tap : kTaps) {
       PPCContext c = glow.setup;
       c.f1.f64 += tap[0] * ring.radius * kAspect;
       c.f2.f64 += tap[1] * ring.radius;
-      SetTint(c, base, glow.color, alpha * ring.alpha);
+      SetTint(c, base, color, alpha * ring.alpha);
       replay(c);
       PPCContext s = submit;
       __imp__sub_82E2CE90(s, base);
     }
-  }
+  };
+  if (glow.glow)
+    for (const Ring &ring : kRings) copies(ring, *glow.glow);
+  if (glow.outline) copies(kOutline, kOutlineColor);
   for (int i = 0; i < 4; ++i) REX_STORE_U32(tint + 4 * i, saved[i]);
   replay(glow.setup);
 }
@@ -265,4 +278,67 @@ extern "C" REX_FUNC(sub_82E2CE90) {
 extern "C" REX_FUNC(sub_836589C8) {
   if (ctx.lr == kLabelDraw) Restyle(ctx, base);
   __imp__sub_836589C8(ctx, base);
+}
+
+// Hold: sub_83665BC0 updates the indicator records (r3 = indicator renderer,
+// record at r3 + 2432 + 24*id: +2432 timer, +2440 label alpha, +2444 state, 2 =
+// gamertag). Each update eases the alpha toward a per-status target, so gamertags
+// faded out within a second or so of appearing. After the update, a gamertag
+// label whose alpha started dropping keeps its peak alpha for the hold time
+// (NHL_NAME_TAG_HOLD_MS, default 3000, 0 = the game's own fade), then the game's
+// fade carries on from there. A rising target always resets the hold.
+REX_EXTERN(__imp__sub_83665BC0);
+namespace {
+struct Held {
+  float peak = 0.0f;
+  std::optional<std::chrono::steady_clock::time_point> falling_since;
+};
+int HoldMs() {
+  static const int ms = [] {
+    const char *v = std::getenv("NHL_NAME_TAG_HOLD_MS");
+    return v && *v ? std::max(0, std::atoi(v)) : 3000;
+  }();
+  return ms;
+}
+float LoadFloat(uint8_t *base, uint32_t at) {
+  const uint32_t bits = REX_LOAD_U32(at);
+  float value;
+  std::memcpy(&value, &bits, 4);
+  return value;
+}
+}  // namespace
+
+extern "C" REX_FUNC(sub_83665BC0) {
+  const uint32_t self = ctx.r3.u32;
+  __imp__sub_83665BC0(ctx, base);
+  const int hold_ms = HoldMs();
+  if (!hold_ms || !self) return;
+  static std::mutex mutex;
+  static std::unordered_map<uint64_t, Held> held;  // (renderer << 8 | id)
+  std::lock_guard lock(mutex);
+  const auto now = std::chrono::steady_clock::now();
+  for (uint32_t id = 0; id < 14; ++id) {
+    const uint32_t record = self + 2432 + 24 * id;
+    const uint64_t key = uint64_t(self) << 8 | id;
+    if (REX_LOAD_U32(record + 12) != 2) {
+      held.erase(key);
+      continue;
+    }
+    Held &h = held[key];
+    const float alpha = LoadFloat(base, record + 8);
+    if (!(alpha >= 0.0f && alpha <= 1.0f)) continue;
+    if (alpha >= h.peak - 1e-4f) {  // fading in or steady
+      h.peak = alpha;
+      h.falling_since.reset();
+      continue;
+    }
+    if (!h.falling_since) h.falling_since = now;
+    if (now - *h.falling_since < std::chrono::milliseconds(hold_ms)) {
+      uint32_t bits;
+      std::memcpy(&bits, &h.peak, 4);
+      REX_STORE_U32(record + 8, bits);
+    } else {
+      h.peak = alpha;  // hold over: follow the game's fade
+    }
+  }
 }
