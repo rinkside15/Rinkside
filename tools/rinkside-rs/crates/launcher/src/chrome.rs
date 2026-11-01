@@ -27,8 +27,22 @@ pub fn start_resize(window: &slint::Window, direction: i32) {
     });
 }
 
+/// Windows 11 rounds a frameless window's corners only when asked (Windows 10
+/// ignores the request). False until the native window exists.
+#[cfg(windows)]
+pub fn round_corners(window: &slint::Window) -> bool {
+    use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
+    window.with_winit_window(|w| w.set_corner_preference(CornerPreference::Round)).is_some()
+}
+
+#[cfg(not(windows))]
+pub fn round_corners(_window: &slint::Window) -> bool {
+    true
+}
+
 /// Wires a window's WindowChrome global: `$global` is that crate's generated
-/// WindowChrome type. Returns a timer keeping the maximized state current.
+/// WindowChrome type. Returns a timer keeping the maximized state current
+/// (it also rounds the corners once the native window is up).
 macro_rules! wire_chrome {
     ($ui:expr, $global:ty) => {{
         use slint::ComponentHandle;
@@ -64,8 +78,12 @@ macro_rules! wire_chrome {
         // Maximizing by snap or double-click happens outside our buttons.
         let weak = $ui.as_weak();
         let timer = slint::Timer::default();
+        let mut rounded = false;
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(200), move || {
             if let Some(ui) = weak.upgrade() {
+                if !rounded {
+                    rounded = crate::chrome::round_corners(ui.window());
+                }
                 let maximized = ui.window().is_maximized();
                 let chrome = ui.global::<$global>();
                 if chrome.get_maximized() != maximized {
