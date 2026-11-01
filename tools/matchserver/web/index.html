@@ -241,7 +241,10 @@
   .p-head h2 { font-size: clamp(44px, 7vw, 96px); overflow-wrap: anywhere; }
   .p-head .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
   .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
-  :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); text-shadow: var(--glow); }
+  /* The server's name tag: its colour and glow in both themes; on the light ground the
+     colour is deepened a little so pale tags stay readable. */
+  .p-head h2.tagged { color: color-mix(in srgb, var(--tag) 82%, #000); text-shadow: var(--glow); }
+  :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); }
   .chip.role { color: color-mix(in srgb, var(--tag) 75%, var(--ink)); }
   :root[data-theme="dark"] .chip.role { color: var(--tag); }
   .p-elo { text-align: right; }
