@@ -408,10 +408,11 @@
       const pr = S.profile;
       const img = $("#playRankImg");
       show(img, pr.placed);
+      rank.classList.toggle("text-only", !pr.placed);
       if (pr.placed) img.src = RANK_IMG[pr.rank_index];
       rank.style.setProperty("--rank-c", pr.placed ? rankColor(pr.rank_index) : "var(--ink-2)");
       if (pr.placed) countTo($("#playElo"), pr.elo); else setText($("#playElo"), "Placement");
-      setText($("#playRankName"), pr.placed ? pr.rank : pr.placement);
+      setText($("#playRankName"), pr.placed ? pr.rank : /\//.test(pr.placement) ? pr.placement + " games played" : pr.placement);
     }
 
     show($("#playHelp"), supported && S.installed);
@@ -608,11 +609,12 @@
     setText($("#ranksSub"), !pr.placed ? "Finish your placement games to get a rank."
       : rank >= 4 ? "You're at the top: Hall of Fame."
       : `${RANK_FLOORS[rank + 1] - pr.elo} points to ${RANK_NAMES[rank + 1]}.`);
-    // Top rank first, like the website's ladder; the bar grows with the rank.
-    rebuild($("#ladder"), `${rank}|${pr.placed}`, () => [4, 3, 2, 1, 0].map((i, k) => {
+    // The five ranks side by side, Rookie to Hall of Fame (the match server's
+    // thresholds); yours stands out, the ones ahead are faded.
+    rebuild($("#ladder"), `${rank}|${pr.placed}`, () => [0, 1, 2, 3, 4].map((i) => {
       const cls = i === rank ? "cur" : pr.placed && i > rank ? "ahead" : "";
       const range = i === 0 ? "Below 900" : i === 4 ? "1500 and up" : `${RANK_FLOORS[i]} to ${RANK_FLOORS[i + 1] - 1}`;
-      return `<li class="${cls}" style="--n:${i + 1};--k:${k};--rank-c:${rankColor(i)}"><img src="${RANK_IMG[i]}" alt=""><i></i><span><b>${RANK_NAMES[i]}</b>${range}</span></li>`;
+      return `<li class="${cls}" style="--k:${i};--rank-c:${rankColor(i)}"><img src="${RANK_IMG[i]}" alt=""><b>${RANK_NAMES[i]}</b><span>${range}</span></li>`;
     }).join(""));
 
     rebuild($("#recentBox"), JSON.stringify(S.recent), () => S.recent.length === 0
