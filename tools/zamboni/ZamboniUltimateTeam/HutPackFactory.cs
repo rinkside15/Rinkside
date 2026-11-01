@@ -21,7 +21,39 @@ namespace ZamboniUltimateTeam
             { "Healing", ("fcc_healingcards", null) },
         };
 
-        public static async Task<List<CardData>> RollPackAsync(Pack pack, long userId)
+        // Opens a pack: its price and its cards in one transaction, so a failure part way takes
+        // nothing and gives nothing. Null when the club cannot pay for it.
+        public static async Task<List<CardData>?> OpenPackAsync(Pack pack, long userId)
+        {
+            int cost = UltimateTeam.Sandbox ? 0 : pack.StorePackTypeData.mCoinCost;
+            if (cost > 0 && (await HutManager.GetGeneralInfo(userId))?.mCredits < cost) return null;
+
+            var cards = await RollPackAsync(pack);
+
+            await using (var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString))
+            {
+                await conn.OpenAsync();
+                await using var tx = await conn.BeginTransactionAsync();
+                if (cost > 0 && !await HutManager.AddPucks(userId, -cost, conn, tx))
+                {
+                    await tx.RollbackAsync();
+                    return null;
+                }
+
+                for (int i = 0; i < cards.Count; i++)
+                    cards[i] = await HutCardFactory.CreateOrUpdateCard(cards[i], userId, DeckType.CARDHOUSE_DECK_UNASSIGNED, conn, tx);
+
+                await tx.CommitAsync();
+            }
+
+            // The new cards are in the club's unassigned items: the game reloads them on this.
+            await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.Unassigned);
+            if (cost > 0) await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
+            return cards;
+        }
+
+        // A pack's cards, not saved yet.
+        private static async Task<List<CardData>> RollPackAsync(Pack pack)
         {
             var results = new List<CardData>();
             var categoryCounts = new Dictionary<string, int>();
@@ -30,7 +62,7 @@ namespace ZamboniUltimateTeam
             {
                 for (int i = 0; i < cardSpec.Count; i++)
                 {
-                    results.Add(await RollCard(userId, cardSpec.CardType, cardSpec.Filters, results));
+                    results.Add(await RollCard(cardSpec.CardType, cardSpec.Filters, results));
                 }
             }
 
@@ -44,14 +76,17 @@ namespace ZamboniUltimateTeam
                         item = PickWeightedItem(randomizedCategory);
                     } while (pack.Loot.Limits.TryGetValue(item.CardType, out int limit) && categoryCounts.GetValueOrDefault(item.CardType) >= limit);
 
-                    var result = await RollCard(userId, item.CardType, item.Filters, results);
+                    var result = await RollCard(item.CardType, item.Filters, results);
                     categoryCounts[item.CardType] = categoryCounts.GetValueOrDefault(item.CardType) + 1;
                     results.Add(result);
                 }
             }
 
-            results.Sort((_, _) => Random.Shared.Next(-1, 2));
-            return results;
+            // A real shuffle. Sorting with a random comparer could throw for packs over 16
+            // cards (Jumbo, Starter) after every card was already saved and the coins taken.
+            var shuffled = results.ToArray();
+            Random.Shared.Shuffle(shuffled);
+            return shuffled.ToList();
         }
 
         private static CardSpec PickWeightedItem(RandomizedCategory pool)
@@ -68,7 +103,7 @@ namespace ZamboniUltimateTeam
             return pool.Items.Last();
         }
 
-        private static async Task<CardData> RollCard(long userId, string cardType, Filters? filters, List<CardData> alreadyRolled)
+        private static async Task<CardData> RollCard(string cardType, Filters? filters, List<CardData> alreadyRolled)
         {
             if (!CardTypeTableMap.TryGetValue(cardType, out var table)) throw new Exception($"Card type: {cardType} not mapped to a table");
 
@@ -87,31 +122,31 @@ namespace ZamboniUltimateTeam
 
             if (cardType.Equals("Player"))
             {
-                return await HutCardFactory.CreatePlayerCard(userId, dbId);
+                return await HutCardFactory.BuildPlayerCard(dbId);
             }
 
             CardSubType? subType = CardTypeTableMap[cardType].SubType;
             if (subType.HasValue)
             {
-                return await HutCardFactory.CreateNonPlayerCard(userId, dbId, subType.Value);
+                return await HutCardFactory.BuildNonPlayerCard(dbId, subType.Value);
             }
 
             if (cardType.Equals("Healing"))
             {
                 var healingCard = await UltimateDatabase.GetHealingCardByDbIdAsync(dbId);
-                return await HutCardFactory.CreateNonPlayerCard(userId, dbId, (CardSubType)healingCard.CardSubType);
+                return await HutCardFactory.BuildNonPlayerCard(dbId, (CardSubType)healingCard.CardSubType);
             }
 
             if (cardType.Equals("Training"))
             {
                 var trainingCard = await UltimateDatabase.GetTrainingCardByDbIdAsync(dbId);
-                return await HutCardFactory.CreateNonPlayerCard(userId, dbId, (CardSubType)trainingCard.CardSubType);
+                return await HutCardFactory.BuildNonPlayerCard(dbId, (CardSubType)trainingCard.CardSubType);
             }
 
             if (cardType.Equals("Kit"))
             {
                 var kitCard = await UltimateDatabase.GetKitCardByDbIdAsync(dbId);
-                return await HutCardFactory.CreateNonPlayerCard(userId, dbId, CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT, (byte)(kitCard.IsAway ? 1 : 0));
+                return await HutCardFactory.BuildNonPlayerCard(dbId, CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT, (byte)(kitCard.IsAway ? 1 : 0));
             }
 
             throw new Exception();

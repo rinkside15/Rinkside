@@ -29,6 +29,10 @@ public class ReliableConnection
     public static uint SequenceMax => 16777215;
 
     public long LastAnySendMs { get; private set; }
+    // The sequence our next packet gets, and the highest one they acknowledged (their game
+    // acknowledges only while it runs the match: one still loading sends but doesn't ack).
+    public uint NextOutgoingSequence => CurrentOutgoingSequence;
+    public uint HighestAcknowledged { get; private set; }
     public int UnacknowledgedCount => SentUnacknowledgedPackets.Count;
     // How long the oldest packet they haven't confirmed has been waiting (0 = none).
     public long OldestUnacknowledgedAgeMs =>
@@ -172,6 +176,7 @@ public class ReliableConnection
         {
             return;
         }
+        if (ackValue > HighestAcknowledged) HighestAcknowledged = ackValue;
 
         while (SentUnacknowledgedPackets.Count > 0 && SentUnacknowledgedPackets[0].Header.SequenceNumber <= ackValue)
         {

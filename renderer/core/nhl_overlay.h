@@ -24,6 +24,7 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "renderer/core/nhl_tunable_store.h"
+#include "src/online/online.h"
 
 namespace nhl::ui {
 
@@ -127,7 +128,11 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawThemePicker();                     // Light / Dark / System
   void DrawGraphicsTab();
   void DrawFriendsTab();
-  void DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
+  // Prompts shown while the menu is closed; true while they hold the controller.
+  bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
+  bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);
+  void DrawGamePopupList(ImGuiIO& io, const std::vector<nhl::online::InviteFriend>& friends,
+                         bool loaded, int selected, int first);
   void DrawProfileTab();
   void DrawDeveloperTab(bool friend_game);  // NHL_DEV_OVERLAYS only
   void DrawFooter();
@@ -137,6 +142,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // [nhl-vk-fps] tap, which counts guest swaps before presentation.
   void UpdatePresentStats();
   void DrawFpsCounter(ImGuiIO& io);
+  void DrawCounterSettings();  // the Graphics tab's ON-SCREEN COUNTER section
 
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
@@ -175,6 +181,10 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
 
   bool visible_ = false;
   bool show_fps_ = true;
+  bool show_ping_ = true;    // the counter's options (nhl_settings.h)
+  int hud_corner_ = 1;       // nhl::HudCorner
+  bool hud_box_ = false;
+  bool hud_details_ = false;
   // Presented-frame stats for the FPS counter (1 s windows).
   std::chrono::steady_clock::time_point present_window_start_{};
   std::chrono::steady_clock::time_point last_present_{};

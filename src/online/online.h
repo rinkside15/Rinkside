@@ -18,6 +18,9 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
+
+struct PPCContext;
 
 namespace nhl::online {
 
@@ -41,6 +44,24 @@ bool PendingInvite(std::string* from);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
 
+// The Guide's friends list, which Online Team Play's "Invite Friends" opens
+// (XamShowFriendsUI): the overlay shows it while open and sends the invites.
+struct InviteFriend {
+  uint64_t xuid = 0;
+  std::string name;
+  bool online = false;
+  // 0 not invited, 1 sending, 2 delivered, 3 not in the game, 4 no answer
+  int invite = 0;
+};
+bool InvitePickerOpen();
+// The game was handed a right-stick press (src/input_block.cpp): only a friends
+// list the game asks for right after opens.
+void NoteInviteButton();
+// False while the server is still sending the list.
+bool InvitePickerFriends(std::vector<InviteFriend>* out);
+void InviteToGame(uint64_t xuid);
+void CloseInvitePicker();
+
 // Whether this console is in a game against a friend: the game it joined from an
 // accepted invite, or the one it invited a friend to (an invite marks the game
 // it's in, or else the next one joined within a few minutes), until that game is
@@ -48,5 +69,15 @@ void AnswerInvite(bool accept);
 bool InFriendGame();
 // The network pump reports whether a Blaze game is joined (src/chat_hooks.cpp).
 void SetInGame(bool in_game);
+
+// EASHL rules (src/online/match_rules.cpp): the network pump hands over the joined
+// Blaze game (0 for none); in an EASHL game a major brings no game misconduct.
+void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
+bool EashlRules();
+
+// Round trip to the RinkSide server in milliseconds, measured every couple of
+// seconds on the game tunnel. -1: not online through the tunnel; -2: the server
+// hasn't answered for a few seconds.
+int ServerPingMs();
 
 }  // namespace nhl::online

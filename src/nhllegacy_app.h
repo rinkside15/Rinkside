@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "favorite_schedule.h"
+#include "src/dev_pad.h"
 #include "src/dev_watch.h"
 #include "src/frame_pacing.h"
 #include "src/shader_seed.h"
@@ -675,8 +676,12 @@ class NhllegacyApp : public rex::ReXApp {
         rex::input::X_INPUT_STATE state{};
         // GetState returns rex::X_RESULT; 0 == X_ERROR_SUCCESS. (The macro itself
         // expands to an unqualified X_RESULT cast that only resolves inside
-        // namespace rex, so compare the literal here.)
-        if (input->GetState(user, &state) != 0) {
+        // namespace rex, so compare the literal here.) A scripted test pad
+        // (NHL_DEV_PAD) stands in for pad 0 here too, as it does for the game.
+        uint32_t scripted = 0;
+        if (user == 0 && nhl::dev_pad::GetState(0, &state, &scripted)) {
+          if (scripted != 0) continue;
+        } else if (input->GetState(user, &state) != 0) {
           continue;
         }
         pad.connected = true;

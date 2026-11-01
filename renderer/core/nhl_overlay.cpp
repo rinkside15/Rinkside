@@ -249,6 +249,7 @@ void PersonEnd(float top_before) {
 
 // How wide a pill button is (rinkside::Button, not Primary) for this label.
 float PillWidth(const char* label) { return rinkside::ButtonWidth(label); }
+constexpr int kInviteRows = 7;  // invite list rows on screen; it scrolls past that
 }  // namespace
 
 NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
@@ -284,6 +285,10 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
   menu_scale_ = nhl::LoadMenuScale();
+  show_ping_ = nhl::LoadShowPing();
+  hud_corner_ = nhl::LoadHudCorner();
+  hud_box_ = nhl::LoadHudBox();
+  hud_details_ = nhl::LoadHudDetails();
   rex::ui::RegisterBind("bind_nhl_fps_counter", "F2", "Toggle FPS counter", [this] {
     show_fps_ = !show_fps_;
     nhl::SaveShowFps(show_fps_);
@@ -324,29 +329,70 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
   }
 }
 
+// The corner readout: FPS, the ping to the server, and (optional) frame-time
+// details. Plain text with a shadow by default, drawn behind the menus so it
+// never covers them; a box behind it is an option.
 void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
-  if (presented_fps_ <= 0.0) return;
-  const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, 10.0f), ImGuiCond_Always,
-                          ImVec2(1.0f, 0.0f));
-  ImGui::SetNextWindowBgAlpha(0.55f);
-  const ImGuiWindowFlags flags =
-      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
-  if (ImGui::Begin("##nhl_fps", nullptr, flags)) {
+  struct Line {
+    std::string text;
+    ImU32 color;
+  };
+  std::vector<Line> lines;
+  const ImU32 dim = IM_COL32(205, 212, 222, 200);
+  if (show_fps_ && presented_fps_ > 0.0) {
     // Green at or above 144, amber from 60, red below.
-    const ImVec4 color = presented_fps_ >= 143.0  ? ImVec4(0.45f, 0.95f, 0.45f, 1.0f)
-                         : presented_fps_ >= 59.0 ? ImVec4(1.0f, 0.82f, 0.35f, 1.0f)
-                                                  : ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
-    ImGui::TextColored(color, "%.0f FPS", presented_fps_);
-    ImGui::SameLine();
-    ImGui::TextDisabled("slowest %.1f ms", presented_max_ms_);
-    if (p.valid && p.frames_total > 0) {
-      ImGui::TextDisabled("game %.0f fps, %.0f draws", p.fps, p.draws_per_frame);
+    const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
+                        : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
+                                                 : IM_COL32(255, 115, 102, 255);
+    lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
+    if (hud_details_) {
+      lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
+      const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+      if (p.valid && p.frames_total > 0) {
+        lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+      }
     }
   }
-  ImGui::End();
+  if (show_ping_) {
+    const int ping = nhl::online::ServerPingMs();
+    if (ping >= 0) {
+      const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
+                          : ping < 150 ? IM_COL32(255, 209, 89, 255)
+                                       : IM_COL32(255, 115, 102, 255);
+      lines.push_back({fmt::format("Ping {} ms", ping), color});
+    } else if (ping == -2) {
+      lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+    }
+  }
+  if (lines.empty()) return;
+
+  ImFont* font = ImGui::GetFont();
+  const float size = ImGui::GetFontSize();
+  const float gap = 2.0f, margin = 12.0f, pad = hud_box_ ? 7.0f : 0.0f;
+  float width = 0.0f, height = 0.0f;
+  for (const Line& l : lines) {
+    width = std::max(width, font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str()).x);
+    height += size + gap;
+  }
+  height -= gap;
+  const bool right = hud_corner_ == nhl::kHudTopRight || hud_corner_ == nhl::kHudBottomRight;
+  const bool bottom = hud_corner_ == nhl::kHudBottomLeft || hud_corner_ == nhl::kHudBottomRight;
+  const float x0 = right ? io.DisplaySize.x - margin - pad * 2 - width : margin;
+  const float y0 = bottom ? io.DisplaySize.y - margin - pad * 2 - height : margin;
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  if (hud_box_) {
+    draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + width + pad * 2, y0 + height + pad * 2),
+                        IM_COL32(10, 14, 20, 150), 6.0f);
+  }
+  float y = y0 + pad;
+  for (const Line& l : lines) {
+    // Lines line up on the side of the screen edge they sit against.
+    const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.text.c_str()).x;
+    const float x = right ? x0 + pad + width - w : x0 + pad;
+    if (!hud_box_) draw->AddText(font, size, ImVec2(x + 1.0f, y + 1.0f), IM_COL32(0, 0, 0, 190), l.text.c_str());
+    draw->AddText(font, size, ImVec2(x, y), l.color, l.text.c_str());
+    y += size + gap;
+  }
 }
 
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
@@ -392,7 +438,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
-  if (show_fps_) DrawFpsCounter(io);
+  if (show_fps_ || show_ping_) DrawFpsCounter(io);
   // Poll the pad and toggle on the Guide/PS button's rising edge — this works
   // while hidden, so the button both opens AND closes the overlay.
   PadState pad;
@@ -413,10 +459,12 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   } else {
     io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
   }
-  // Block the guest's controller input while the overlay is open (the game keeps
-  // running but ignores the pad — see src/input_block.cpp). Set every frame so it
-  // clears as soon as the overlay closes.
-  nhl::g_block_guest_input.store(visible_, std::memory_order_relaxed);
+  // Block the guest's controller input while the overlay or one of its prompts is
+  // open (the game keeps running but ignores the pad — see src/input_block.cpp).
+  // Stored once, every frame, so it clears as soon as they close and never drops
+  // for a moment while one shows.
+  const bool prompt = !visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad));
+  nhl::g_block_guest_input.store(visible_ || prompt, std::memory_order_relaxed);
   // Engine tunables only play in games against a friend: write the overrides
   // live while in one and the stock values otherwise (ranked, public, offline).
   const bool friend_game = nhl::online::InFriendGame();
@@ -428,10 +476,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Opening the menu refreshes the account tabs (once, on the opening frame).
   const bool opened = visible_ && !was_visible_;
   was_visible_ = visible_;
-  if (!visible_) {
-    DrawInvitePrompt(io, pad);
-    return;
-  }
+  if (!visible_) return;
   const bool game_invite_waiting = nhl::online::Enabled() && nhl::online::PendingInvite(nullptr);
 
   // Enable + feed gamepad navigation while the menu is open so it is fully
@@ -622,6 +667,32 @@ void NhlEnhancementsDialog::AddImages(ImFontAtlas* atlas) {
   if (SUCCEEDED(com)) CoUninitialize();
 }
 
+// The Graphics tab's On-screen counter section: what the corner readout shows
+// and where (DrawFpsCounter).
+void NhlEnhancementsDialog::DrawCounterSettings() {
+  rinkside::Section("On-screen counter");
+  RowBegin("FPS", "Frames shown on screen. F2 shows or hides it.", ToggleWidth());
+  if (rinkside::Toggle("##hud_fps", &show_fps_)) nhl::SaveShowFps(show_fps_);
+  RowEnd();
+  RowBegin("Ping to server",
+           show_ping_ && nhl::online::ServerPingMs() == -1 ? "Shows when you're playing online." : "",
+           ToggleWidth());
+  if (rinkside::Toggle("##hud_ping", &show_ping_)) nhl::SaveShowPing(show_ping_);
+  RowEnd();
+  static const char* const kCorners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+  RowBegin("Position", "The corner of the screen it sits in.", U(300));
+  if (rinkside::Combo("##hud_corner", &hud_corner_, kCorners, IM_ARRAYSIZE(kCorners))) {
+    nhl::SaveHudCorner(hud_corner_);
+  }
+  RowEnd();
+  RowBegin("Background box", "A dark box behind the text.", ToggleWidth());
+  if (rinkside::Toggle("##hud_box", &hud_box_)) nhl::SaveHudBox(hud_box_);
+  RowEnd();
+  RowBegin("Frame details", "The slowest frame and the game's own frame rate.", ToggleWidth());
+  if (rinkside::Toggle("##hud_details", &hud_details_)) nhl::SaveHudDetails(hud_details_);
+  RowEnd();
+}
+
 void NhlEnhancementsDialog::DrawGraphicsTab() {
   const float combo_w = U(300);
   // Performance: frames shown on screen (overlay present count) and the game's
@@ -691,12 +762,9 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       nhl::SaveVsync(vsync_on);
     }
     RowEnd();
-    RowBegin("FPS counter", "In the top right corner. F2 shows or hides it.", ToggleWidth());
-    if (rinkside::Toggle("##fps_counter", &show_fps_)) {
-      nhl::SaveShowFps(show_fps_);
-    }
-    RowEnd();
   }
+
+  DrawCounterSettings();
 
   rinkside::Section("Display");
   if (set_display_mode_ && display_mode_) {
@@ -818,28 +886,27 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 // Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
 // game gets no controller input while it shows, nor until the answering button is
 // let go (it would act on that press too).
-void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
+bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
   std::string from;
   const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
   if (!pending && !answered) {
     prev = 0xFFFF;
-    return;
+    return false;
   }
-  nhl::g_block_guest_input.store(true, std::memory_order_relaxed);
   const uint16_t pressed = pad.buttons & ~prev;
   prev = pad.buttons;
   if (answered) {
     if (!(pad.buttons & (kPadA | kPadB))) answered = false;
-    return;
+    return true;
   }
   const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
   const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   if (accept || decline) {
     nhl::online::AnswerInvite(accept);
     answered = true;
-    return;
+    return true;
   }
   ApplyTheme();
   const rinkside::Palette& pal = rinkside::P();
@@ -894,6 +961,175 @@ void NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   ImGui::End();
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(4);
+  return true;
+}
+
+// "Invite Friends" in the Online Team Play and Versus lobbies (src/online stands in
+// for the Guide's friends list): the friends, online first; Up / Down (D-pad, left
+// stick or arrow keys, held to repeat) choose, LB / RB page, A / Enter invites,
+// B / Esc closes. The game gets no controller input while it shows, nor until the
+// closing button is let go (B would leave the lobby).
+bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
+  static bool closing = false;    // waiting for the buttons to be let go
+  static uint16_t prev = 0xFFFF;  // a button held when it opens does nothing
+  static int selected = 0, first = 0;
+  static int held_dir = 0;        // -1 up, +1 down while a direction is held
+  static double next_repeat = 0;  // ImGui time of that direction's next step
+  if (!closing && !nhl::online::InvitePickerOpen()) {
+    prev = 0xFFFF;
+    selected = first = held_dir = 0;
+    return false;
+  }
+  const uint16_t pressed = pad.buttons & ~prev;
+  prev = pad.buttons;
+  if (closing) {
+    if (!(pad.buttons & (kPadA | kPadB))) closing = false;
+    return true;
+  }
+  if ((pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    nhl::online::CloseInvitePicker();
+    closing = true;
+    return true;
+  }
+  std::vector<nhl::online::InviteFriend> friends;
+  const bool loaded = nhl::online::InvitePickerFriends(&friends);
+  const int count = int(friends.size());
+
+  // One step on a press, then repeating while held (as the game's menus do).
+  const int dir = (pad.buttons & kPadDpadDown) || pad.ly < -0.5f ? 1
+                  : (pad.buttons & kPadDpadUp) || pad.ly > 0.5f  ? -1
+                                                                 : 0;
+  const double now = ImGui::GetTime();
+  int step = 0;
+  if (dir != held_dir) {
+    held_dir = dir;
+    step = dir;
+    next_repeat = now + 0.4;
+  } else if (dir && now >= next_repeat) {
+    step = dir;
+    next_repeat = now + 0.08;
+  }
+  if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) step = 1;
+  if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
+  if ((pressed & kPadRShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) step = kInviteRows;
+  if ((pressed & kPadLShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) step = -kInviteRows;
+  selected = std::clamp(selected + step, 0, std::max(count - 1, 0));
+  // The view moves only when the choice leaves it.
+  if (selected < first) first = selected;
+  if (selected >= first + kInviteRows) first = selected - kInviteRows + 1;
+  first = std::clamp(first, 0, std::max(count - kInviteRows, 0));
+
+  if (((pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) && selected < count &&
+      friends[selected].online)
+    nhl::online::InviteToGame(friends[selected].xuid);
+
+  DrawGamePopupList(io, friends, loaded, selected, first);
+  return true;
+}
+
+// The invite list as a game-style popup, centred: the screen dimmed, a black box
+// with a thin light border, a title and hint over a divider, the friends (the
+// chosen one on a light bar behind the green A button, its invite on the right,
+// a scroll bar when they don't all fit) and the button hints under a second
+// divider. Sized on a 720-line frame.
+void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
+                                              const std::vector<nhl::online::InviteFriend>& friends,
+                                              bool loaded, int selected, int first) {
+  const float s = io.DisplaySize.y / 720.0f;
+  ImDrawList* dl = ImGui::GetForegroundDrawList();
+  ImFont* bold = g_menu_semibold ? g_menu_semibold : ImGui::GetFont();
+  ImFont* font = g_menu_font ? g_menu_font : bold;
+  const float text = 18.0f * s, note = 15.0f * s, row = 34.0f * s, pad = 28.0f * s;
+  const ImU32 white = IM_COL32(255, 255, 255, 255), grey = IM_COL32(140, 146, 152, 255);
+  const ImU32 rule = IM_COL32(255, 255, 255, 40);
+
+  const int count = int(friends.size());
+  const int shown = std::max(1, std::min(count, kInviteRows));
+  const bool scrolls = count > kInviteRows;
+
+  const float w = 500.0f * s, header = 74.0f * s, footer = 52.0f * s;
+  const float h = header + 12.0f * s + shown * row + 12.0f * s + footer;
+  const float x0 = (io.DisplaySize.x - w) * 0.5f, y0 = (io.DisplaySize.y - h) * 0.5f;
+  const float x1 = x0 + w, y1 = y0 + h;
+  dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 140));
+  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(8, 10, 12, 245));
+  dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(205, 205, 205, 255), 0.0f, 0, 1.5f * s);
+
+  dl->AddText(bold, 22.0f * s, ImVec2(x0 + pad, y0 + 18.0f * s), white, "INVITE FRIENDS");
+  dl->AddText(font, note, ImVec2(x0 + pad, y0 + 46.0f * s), grey, "Choose a friend to invite to your game session.");
+  if (count > 1) {  // where the choice is in the list
+    char where[32];
+    std::snprintf(where, sizeof(where), "%d / %d", selected + 1, count);
+    const float ww = font->CalcTextSizeA(note, FLT_MAX, 0.0f, where).x;
+    dl->AddText(font, note, ImVec2(x1 - pad - ww, y0 + 22.0f * s), grey, where);
+  }
+  dl->AddLine(ImVec2(x0 + pad, y0 + header), ImVec2(x1 - pad, y0 + header), rule, 1.0f * s);
+
+  // A face button as the game draws it: a coloured disc with the letter centred
+  // on its glyph (not its line box, which sits it low).
+  auto button = [&](ImVec2 c, ImU32 fill, char letter) {
+    const float r = 10.0f * s, size = 14.0f * s;
+    dl->AddCircleFilled(c, r, fill, 24);
+    const char str[2] = {letter, 0};
+    ImVec2 at(c.x - size * 0.3f, c.y - size * 0.5f);
+    if (const ImFontGlyph* g = bold->GetFontBaked(size)->FindGlyph(ImWchar(letter)))
+      at = ImVec2(c.x - (g->X0 + g->X1) * 0.5f, c.y - (g->Y0 + g->Y1) * 0.5f);
+    dl->AddText(bold, size, at, white, str);
+  };
+  static const char* const kInvite[] = {"Online", "Sending invite...", "Invite sent", "Not in the game",
+                                        "No answer"};
+  const float list0 = y0 + header + 12.0f * s;
+  float y = list0;
+  const float bar0 = x0 + pad - 8.0f * s, bar1 = x1 - pad + 8.0f * s - (scrolls ? 14.0f * s : 0.0f);
+  const float name_x = x0 + pad + 26.0f * s, status_x = bar1 - 8.0f * s;
+  if (!loaded || friends.empty()) {
+    const char* msg = !loaded ? "Loading friends..." : "No friends yet: add some in the F1 menu's Friends tab.";
+    const float mw = font->CalcTextSizeA(text, FLT_MAX, 0.0f, msg).x;
+    dl->AddText(font, text, ImVec2((x0 + x1 - mw) * 0.5f, y + (row - text) * 0.5f), grey, msg);
+  }
+  for (int i = first; i < count && i < first + kInviteRows; ++i, y += row) {
+    const auto& f = friends[i];
+    const bool on = i == selected;
+    const float ty = y + (row - text) * 0.5f;
+    if (on) {
+      dl->AddRectFilledMultiColor(ImVec2(bar0, y + 2.0f * s), ImVec2(bar1, y + row - 2.0f * s),
+                                  IM_COL32(238, 240, 242, 255), IM_COL32(238, 240, 242, 255),
+                                  IM_COL32(196, 200, 204, 255), IM_COL32(196, 200, 204, 255));
+      button(ImVec2(x0 + pad + 8.0f * s, y + row * 0.5f), IM_COL32(96, 168, 48, 255), 'A');
+    }
+    const ImU32 ink = on ? IM_COL32(16, 16, 16, 255) : f.online ? white : grey;
+    dl->AddText(bold, text, ImVec2(name_x, ty), ink, f.name.c_str());
+    const char* status = f.online ? kInvite[std::clamp(f.invite, 0, 4)] : "Offline";
+    const ImU32 status_ink = f.online && f.invite == 2 ? (on ? IM_COL32(40, 120, 20, 255)
+                                                             : IM_COL32(120, 200, 80, 255))
+                                                       : on ? IM_COL32(70, 74, 78, 255) : grey;
+    const float sw = font->CalcTextSizeA(note, FLT_MAX, 0.0f, status).x;
+    dl->AddText(font, note, ImVec2(status_x - sw, y + (row - note) * 0.5f), status_ink, status);
+  }
+  if (scrolls) {  // a thin rail with a thumb the size of the visible share
+    const float rx = x1 - pad + 4.0f * s, top = list0 + 2.0f * s, bottom = list0 + shown * row - 2.0f * s;
+    const float span = bottom - top;
+    const float thumb = std::max(span * kInviteRows / count, 16.0f * s);
+    const float t = top + (span - thumb) * first / float(count - kInviteRows);
+    dl->AddRectFilled(ImVec2(rx - 1.5f * s, top), ImVec2(rx + 1.5f * s, bottom), IM_COL32(255, 255, 255, 30),
+                      2.0f * s);
+    dl->AddRectFilled(ImVec2(rx - 2.5f * s, t), ImVec2(rx + 2.5f * s, t + thumb), IM_COL32(205, 205, 205, 220),
+                      3.0f * s);
+  }
+
+  // The button hints, centred under a divider.
+  const float fy = y1 - footer;
+  dl->AddLine(ImVec2(x0 + pad, fy), ImVec2(x1 - pad, fy), rule, 1.0f * s);
+  const float invite_w = font->CalcTextSizeA(text, FLT_MAX, 0.0f, "Invite").x;
+  const float close_w = font->CalcTextSizeA(text, FLT_MAX, 0.0f, "Close").x;
+  const float gap = 30.0f * s, icon = 26.0f * s;
+  float hx = (x0 + x1 - (icon + invite_w + gap + icon + close_w)) * 0.5f;
+  const float hy = fy + footer * 0.5f;
+  button(ImVec2(hx + 10.0f * s, hy), IM_COL32(96, 168, 48, 255), 'A');
+  dl->AddText(font, text, ImVec2(hx + icon, hy - text * 0.5f), white, "Invite");
+  hx += icon + invite_w + gap;
+  button(ImVec2(hx + 10.0f * s, hy), IM_COL32(200, 40, 30, 255), 'B');
+  dl->AddText(font, text, ImVec2(hx + icon, hy - text * 0.5f), white, "Close");
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {

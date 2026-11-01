@@ -40,6 +40,10 @@ the two in sync itself.
   Versus; one picks Play a Friend and, on the team screen, presses the right
   stick and picks the friend. The friend sees "<you> invited you to play" at
   the bottom of their screen: A to join, B to decline.
+- Online Team Play with friends: Online Team Play -> Play With Friends ->
+  Invite to Game opens your lobby. Press the right stick (Invite Friends):
+  your friends list opens; pick a friend with A (B closes it). Friends who
+  accept join your lobby.
 - Rosters stay up to date on their own: each time you click Play, the
   launcher installs the community's current rosters and team names if they
   changed (made from your own game files). Online you're only matched with

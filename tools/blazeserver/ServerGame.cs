@@ -5,6 +5,7 @@ using Blaze3SDK.Blaze;
 using Blaze3SDK.Blaze.GameManager;
 using Blaze3SDK.Components;
 using BlazeCommon;
+using NLog;
 using Zamboni3.Components.Blaze;
 using ZProtocol;
 
@@ -12,6 +13,7 @@ namespace Zamboni3;
 
 public class ServerGame
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     public ConcurrentDictionary<long, ServerPlayer> ServerPlayers { get; } = new();
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
@@ -351,8 +353,15 @@ public class ServerGame
         ServerPlayers.TryRemove(leaver.UserIdentification.mAccountId, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
 
-        if (ZamboniTopology == ZamboniTopology.Dedicated && ReplicatedGameData.mGameState == GameState.IN_GAME && !ServerPlayers.IsEmpty)
+        // A dedicated game (Online Team Play, EASHL) is hosted by its game server, not by a
+        // player, so it goes on until the last player leaves. It used to end when its creator
+        // left outside IN_GAME (the lobby, loading into the match): the creator is still named
+        // as the platform host, and ending the game stops the game server, which disconnects
+        // everyone.
+        if (ZamboniTopology == ZamboniTopology.Dedicated)
         {
+            if (ServerPlayers.IsEmpty) RemoveGame();
+            else HandOverAdmin(leaver);
             return;
         }
 
@@ -360,6 +369,39 @@ public class ServerGame
         {
             RemoveGame();
         }
+    }
+
+    // A leaving admin's rights (starting the match, the game's settings) pass to the player in
+    // the lowest slot when no other player has them, so the lobby can still start.
+    private void HandOverAdmin(ServerPlayer leaver)
+    {
+        var data = ReplicatedGameData;
+        var admins = data.mAdminPlayerList;
+        long[] leaverIds = [leaver.UserIdentification.mBlazeId, leaver.UserIdentification.mAccountId];
+        if (admins == null || admins.RemoveAll(id => leaverIds.Contains(id)) == 0) return;
+
+        bool IsAdmin(ServerPlayer p) =>
+            admins.Contains(p.UserIdentification.mBlazeId) || admins.Contains(p.UserIdentification.mAccountId);
+        var next = ServerPlayers.Values.Any(IsAdmin)
+            ? null
+            : ServerPlayers.Values
+                .OrderBy(p => ReplicatedGamePlayers.TryGetValue(p.UserIdentification.mAccountId, out var r) ? r.mSlotId : byte.MaxValue)
+                .FirstOrDefault();
+        if (next != null) admins.Add(next.UserIdentification.mBlazeId);
+        data.mAdminPlayerList = admins;
+        ReplicatedGameData = data;
+
+        var change = new NotifyAdminListChange
+        {
+            mGameId = (uint)ReplicatedGameData.mGameId,
+            mAdminPlayerId = next?.UserIdentification.mBlazeId ?? leaver.UserIdentification.mBlazeId,
+            mOperation = next != null ? UpdateAdminListOperation.GM_ADMIN_MIGRATED : UpdateAdminListOperation.GM_ADMIN_REMOVED,
+            mUpdaterPlayerId = leaver.UserIdentification.mBlazeId
+        };
+        if (next != null)
+            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left, {next.UserIdentification.mName} is admin now");
+        ServerPlayers.Values.ToList().ForEach(participant =>
+            GameManagerBase.Server.NotifyAdminListChangeAsync(participant.BlazeServerConnection, change));
     }
 
     private void RemoveGame()

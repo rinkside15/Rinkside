@@ -29,6 +29,7 @@
 #include "renderer/core/nhl_input_gate.h"
 #include "src/dev_pad.h"
 #include "src/netplay.h"
+#include "src/online/online.h"
 
 namespace {
 
@@ -55,6 +56,14 @@ bool HasFocus() {
   return pid == GetCurrentProcessId();
 }
 
+// The game is handed a right-stick press ("Invite Friends" in an online lobby):
+// its friends-list call that follows opens the invite list (src/online).
+void NoteInviteButton(u32 result, const rex::input::X_INPUT_STATE* state) {
+  if (result == kXErrorSuccess &&
+      (uint16_t(state->gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB))
+    nhl::online::NoteInviteButton();
+}
+
 u32 NhlXamInputGetState(u32 user_index, u32 flags,
                         ppc_ptr_t<rex::input::X_INPUT_STATE> input_state) {
   // Same flag/user handling as the SDK's XamInputGetState_entry.
@@ -72,8 +81,17 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   if (input_state) {
     uint32_t result = 0;
     rex::input::X_INPUT_STATE* dst = input_state;
-    if (nhl::netplay::GetState(actual_user_index, dst, &result) ||
-        nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
+    if (nhl::netplay::GetState(actual_user_index, dst, &result)) {
+      return result;
+    }
+    // The scripted test pad is gated like a real one, so a test sees what a
+    // player would (focus aside: test copies run in the background).
+    if (nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
+      if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
+                                       nhl::g_chat_typing.load(std::memory_order_relaxed))) {
+        std::memset(dst, 0, sizeof(*dst));
+      }
+      NoteInviteButton(result, dst);
       return result;
     }
   }
@@ -92,6 +110,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     rex::input::X_INPUT_STATE* dst = input_state;
     std::memset(dst, 0, sizeof(*dst));
   }
+  if (input_state) NoteInviteButton(result, input_state);
   return result;
 }
 

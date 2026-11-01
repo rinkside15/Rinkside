@@ -440,7 +440,10 @@ public class Database
         };
 
         var gameId = (decimal)request.mGameReport.mGameReportingId;
-        var reportData = ((Report)request.mGameReport.mReport).mPlayerReports;
+        // A player dropped in the first seconds of a match reports no player data (live,
+        // 2026-10-31: this threw and the game got ERR_SYSTEM back).
+        var reportData = request.mGameReport.mReport is Report report ? report.mPlayerReports : null;
+        if (reportData is null) return;
 
         foreach (var user_id in reportData.Keys)
         {

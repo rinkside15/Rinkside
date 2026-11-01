@@ -39,19 +39,36 @@ public class Player
     public bool DropoutCounted { get; set; }
     public long LongestSilenceMs { get; set; }
     public List<long> DropoutsMs { get; } = new();
+    // The match (Dedicated.CheckLaggingPlayers): the first packet sent to them after it
+    // started, and when their game first acknowledged one (-1: still loading).
+    public uint MatchStartSequence { get; set; }
+    public long InMatchSinceMs { get; set; } = -1;
+    public long JoinedMs { get; init; }
+
+    // A player is never sent their own inputs: each tick tells them how many of theirs were
+    // used (RecipientInputsConsumedSinceLastTick), and their game takes that many off the
+    // front of its own list, the last one being its input for the tick. A newer input
+    // replaces a pending Supersedable one, so each pending entry counts the inputs it stands
+    // for, and they are counted on the tick the entry is used. (Counting a replaced input when
+    // it was replaced, with a Guaranteed one still in front, had the player's game apply a
+    // different input for its own skater than everyone else's did: its copy drifted, and the
+    // sync vote dropped it.)
+    private List<byte> PendingWeights { get; } = new();
 
     public void EnqueueInput(PlayerInputSubPacket input)
     {
         HasEverSentInput = true;
         InputsReceived++;
-        if (PendingInputs.Count > 0 && PendingInputs[^1].InputKind == InputPayloadKind.Supersedable)
+        if (PendingInputs.Count > 0 && PendingInputs[^1].InputKind == InputPayloadKind.Supersedable &&
+            PendingWeights[^1] < byte.MaxValue)
         {
             PendingInputs[^1] = input;
-            InputsConsumedSinceLastTick++;
+            PendingWeights[^1]++;
         }
         else
         {
             PendingInputs.Add(input);
+            PendingWeights.Add(1);
         }
     }
 
@@ -64,8 +81,9 @@ public class Player
         }
 
         var input = PendingInputs[0];
+        InputsConsumedSinceLastTick = (byte)Math.Min(byte.MaxValue, InputsConsumedSinceLastTick + PendingWeights[0]);
         PendingInputs.RemoveAt(0);
-        InputsConsumedSinceLastTick++;
+        PendingWeights.RemoveAt(0);
         return input;
     }
 

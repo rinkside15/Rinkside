@@ -159,6 +159,55 @@ public static class HutManager
         return generalInfo;
     }
 
+    // Adds delta to the club's pucks in one statement, so two changes at once (a pack opened
+    // while a card sells) both count. A balance under the minimum counts as the minimum, as
+    // GetGeneralInfo shows it. False, and nothing changes, when the club has no record or a
+    // withdrawal is more than it has.
+    public static async Task<bool> AddPucks(long userId, int delta, NpgsqlConnection? conn = null, NpgsqlTransaction? tx = null)
+    {
+        NpgsqlConnection? own = null;
+        if (conn == null)
+        {
+            own = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+            await own.OpenAsync();
+            conn = own;
+        }
+
+        try
+        {
+            const string sql = @"
+            UPDATE hut_general_info SET pucks = GREATEST(pucks, @min) + @delta
+            WHERE user_id = @uid AND GREATEST(pucks, @min) + @delta >= 0;";
+
+            await using var cmd = new NpgsqlCommand(sql, conn, tx);
+            cmd.Parameters.AddWithValue("uid", userId);
+            cmd.Parameters.AddWithValue("min", UltimateTeam.MinimumCredits);
+            cmd.Parameters.AddWithValue("delta", delta);
+            return await cmd.ExecuteNonQueryAsync() == 1;
+        }
+        finally
+        {
+            if (own != null) await own.DisposeAsync();
+        }
+    }
+
+    // Adds one to a club stat (wins, losses...) without rewriting the pucks beside it.
+    public static async Task IncrementStat(long userId, int index)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        // Postgres arrays count from 1.
+        const string sql = @"
+        UPDATE hut_general_info SET stats[@i] = stats[@i] + 1
+        WHERE user_id = @uid AND array_length(stats, 1) >= @i;";
+
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("uid", userId);
+        cmd.Parameters.AddWithValue("i", index + 1);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private static int chngDebugCounter = 0;
 
     public static async Task<List<SquadInfo>> GetSquadList(long userId)

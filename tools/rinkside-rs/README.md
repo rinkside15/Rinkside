@@ -25,11 +25,18 @@ crates/setup     the setup; its window reuses the launcher's ui files
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1          # Windows
-powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1 -Linux   # also Linux, in WSL
+powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1 -Linux   # also Linux
 ```
 
-Rust 1.92 or newer. Linux needs only Rust and gcc: fontconfig is loaded when
-the program starts, so no `-dev` packages are needed to build.
+Rust 1.92 or newer. The Linux programs are cross-built from Windows with
+[cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) against glibc
+2.31, so they run on Ubuntu 20.04, Debian 11, SteamOS and anything newer (not
+only on up-to-date distros). Setup: `cargo install cargo-zigbuild`,
+`rustup target add x86_64-unknown-linux-gnu` and `pip install ziglang`.
+`-LinuxGlibc 2.28` picks another floor; `-Linux -Wsl` builds in WSL instead
+and runs the tests there, but then needs that distro's glibc. X11, Wayland
+and fontconfig are loaded when the program starts, so no `-dev` packages are
+needed to build.
 
 Programs: `target\release` (Windows) and `target\linux` (Linux).
 
