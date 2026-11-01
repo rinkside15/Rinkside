@@ -46,7 +46,7 @@ impl Runner {
     /// caller adds the arguments (as the program should see them: use
     /// `paths::guest_path` for paths), environment and working folder.
     pub fn command(&self, exe: &Path) -> Command {
-        match self {
+        let mut cmd = match self {
             Runner::Native => Command::new(exe),
             Runner::Proton { proton, steam_root, .. } => {
                 let mut c = Command::new(proton);
@@ -65,7 +65,9 @@ impl Runner {
                 c.env("WINEDLLOVERRIDES", "mscoree,mshtml=");
                 c
             }
-        }
+        };
+        crate::launch::outside_appimage(&mut cmd);
+        cmd
     }
 }
 

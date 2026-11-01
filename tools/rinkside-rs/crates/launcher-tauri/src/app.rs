@@ -780,7 +780,7 @@ impl App {
 
             "refresh_profile" => self.stats_for = None,
             "open_leaderboard" => {
-                let _ = open::that_detached(&self.cfg.server);
+                open_url(&self.cfg.server);
             }
 
             "accept_friend" => self.friend_action("POST", text("name")),
@@ -1230,6 +1230,19 @@ pub fn start(handle: AppHandle, app: Shared) {
             }
         }
     });
+}
+
+/// Opens a web address in the browser. On Linux through xdg-open, so the
+/// browser starts outside the AppImage's GTK (launch::outside_appimage).
+fn open_url(url: &str) {
+    if cfg!(target_os = "linux") {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        rinkside_core::launch::outside_appimage(&mut cmd);
+        let _ = cmd.spawn();
+    } else {
+        let _ = open::that_detached(url);
+    }
 }
 
 /// NHLLAUNCHER_DEMO=1: sample data on every page, for reviewing the design
