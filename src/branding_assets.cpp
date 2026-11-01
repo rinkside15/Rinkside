@@ -7,8 +7,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <rex/graphics/pipeline/texture/util.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
@@ -1925,6 +1927,159 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
     throw std::runtime_error("title overlay write failed");
 }
 
+// --- The game's texts (fe/loc/nhl_<language>.db) ----------------------------
+// A "DB" with one table, LanguageStrings: records of {key offset, text offset,
+// key hash} (sorted by hash), then a Huffman tree and the strings, each its
+// length (1 byte for a key, 2 for a text, big-endian) then its bits, most
+// significant first, in bits / 8 + 1 bytes. Tree node n is the 2-byte entries
+// 2n (bit 0) and 2n + 1 (bit 1): (k, 0) leads to node k, (0, c) is byte c.
+// Checksums are CRC-32/MPEG-2. Format as read by Puck Peak's legacy_roster
+// (art/loc.py, MIT). Changed texts are appended and their records pointed at
+// them; every other string stays where it is.
+uint32_t Crc32Mpeg2(std::span<const uint8_t> data) {
+  uint32_t crc = 0xFFFFFFFF;
+  for (const uint8_t b : data) {
+    crc ^= uint32_t(b) << 24;
+    for (int i = 0; i < 8; ++i)
+      crc = crc & 0x80000000u ? (crc << 1) ^ 0x04C11DB7u : crc << 1;
+  }
+  return crc;
+}
+// The database with every text `edit` changes (it sees each text whole, UTF-8).
+Bytes WithTexts(const Bytes &db, const std::function<std::string(const std::string &)> &edit,
+                unsigned *changed) {
+  *changed = 0;
+  if (db.size() < 0x48 || db[0] != 'D' || db[1] != 'B' || Word(db, 0x10) != 1)
+    throw std::runtime_error("not a text database");
+  const size_t size = Word(db, 8);
+  if (size != db.size())
+    throw std::runtime_error("text database size mismatch");
+  const size_t t = 0x20;  // the table
+  const unsigned fields = db.at(t + 0x1C), rec_len = Word(db, t + 8),
+                 count = (unsigned(db.at(t + 0x16)) << 8) | db.at(t + 0x17);
+  const size_t r0 = t + 0x28 + size_t(fields) * 16, tail = r0 + size_t(count) * rec_len,
+               end = Word(db, t + 0x10);
+  if (rec_len < 12 || tail > size || end > size - tail)
+    throw std::runtime_error("unexpected text database layout");
+  const auto at = [&](size_t p) { return db.at(tail + p); };
+  // The tree's codes: byte -> bits (as '0' / '1').
+  std::string codes[256];
+  std::vector<std::pair<unsigned, std::string>> todo{{0, ""}};
+  unsigned nodes = 0;
+  while (!todo.empty()) {
+    auto [node, prefix] = todo.back();
+    todo.pop_back();
+    if (++nodes > 4096)
+      throw std::runtime_error("bad text tree");
+    for (unsigned k = 0; k < 2; ++k) {
+      const uint8_t e0 = at(4 * node + 2 * k), e1 = at(4 * node + 2 * k + 1);
+      if (e0)
+        todo.push_back({e0, prefix + char('0' + k)});
+      else
+        codes[e1] = prefix + char('0' + k);
+    }
+  }
+  const auto read = [&](uint32_t off) {
+    const size_t n = (size_t(at(off)) << 8) | at(off + 1);
+    std::string out;
+    size_t bit = (size_t(off) + 2) * 8;
+    unsigned node = 0;
+    while (out.size() < n) {
+      const unsigned b = (at(bit >> 3) >> (7 - (bit & 7))) & 1;
+      ++bit;
+      const uint8_t e0 = at(4 * node + 2 * b), e1 = at(4 * node + 2 * b + 1);
+      if (e0)
+        node = e0;
+      else
+        out += char(e1), node = 0;
+    }
+    return out;
+  };
+  Bytes out(db.begin(), db.begin() + tail + end);
+  for (unsigned i = 0; i < count; ++i) {
+    const size_t rec = r0 + size_t(i) * rec_len;
+    const uint32_t off = Word(db, rec + 4);
+    if (off == 0xFFFFFFFF)
+      continue;
+    const std::string text = read(off), now = edit(text);
+    if (now == text)
+      continue;
+    if (now.size() > 0xFFFF)
+      throw std::runtime_error("text too long");
+    std::string bits;
+    for (const char c : now) {
+      if (codes[uint8_t(c)].empty())
+        throw std::runtime_error("text needs a character the file can't store");
+      bits += codes[uint8_t(c)];
+    }
+    Store(out, rec + 4, uint32_t(out.size() - tail));
+    out.push_back(uint8_t(now.size() >> 8));
+    out.push_back(uint8_t(now.size()));
+    bits.append(8 - bits.size() % 8, '0');  // 1-8 bits of padding, as the game writes
+    for (size_t b = 0; b < bits.size(); b += 8)
+      out.push_back(uint8_t(std::stoul(bits.substr(b, 8), nullptr, 2)));
+    ++*changed;
+  }
+  if (!*changed)
+    return db;
+  Store(out, t + 0x10, uint32_t(out.size() - tail));
+  out.resize(out.size() + (8 - (out.size() - tail) % 8) % 8, 0);
+  Store(out, t + 0x24, Crc32Mpeg2(std::span<const uint8_t>(out).subspan(t + 4, 0x20)));
+  Store(out, t, Crc32Mpeg2(std::span<const uint8_t>(out).subspan(0x18, 8)));  // the table index
+  const uint32_t table_crc = Crc32Mpeg2(std::span<const uint8_t>(out).subspan(t + 0x28));
+  for (int k = 3; k >= 0; --k)
+    out.push_back(uint8_t(table_crc >> (8 * k)));
+  Store(out, 8, uint32_t(out.size()));
+  Store(out, 0x14, Crc32Mpeg2(std::span<const uint8_t>(out).subspan(0, 0x14)));
+  return out;
+}
+// The servers the game connects to are RinkSide's: every language's words for
+// "the EA servers" name RinkSide. EA's terms, accounts and Season Ticket stay.
+std::string RinkSideServers(const std::string &language, const std::string &text) {
+  struct Rule {
+    std::regex from;
+    const char *to;
+  };
+  static const auto rules = [] {
+    const auto e = std::regex::ECMAScript;
+    const std::string word = "[^\\s.,!?;:()]*";  // the rest of a word (any UTF-8 bytes)
+    const auto w = [&](const std::string &before, const std::string &after) {
+      return std::regex(before + word + after, e);
+    };
+    const std::string ser = "\xD1\x81\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80";   // сервер
+    const std::string Ser = "\xD0\xA1\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80";   // Сервер
+    const std::string ea = "\\bEA(?:\xE2\x84\xA2)?";             // EA, or EA with the TM sign
+    const std::string after = "(?:\xE2\x84\xA2)?(?![A-Za-z])(?! SPORTS)";  // ...EA[TM], not EA SPORTS
+    // Each language's own words first; then the English ones in every file (a
+    // few English texts sit in the other languages' files too).
+    std::vector<std::pair<std::string, std::vector<Rule>>> all;
+    all.push_back({"fre", {{std::regex("\\b([Ss]erveurs?) (?:d')?EA" + after, e), "$1 RinkSide"},
+                           {std::regex("\\b(SERVEURS?) (?:D')?EA" + after, e), "$1 RINKSIDE"}}});
+    all.push_back({"ger", {{w(ea + "[- ](Server", ")"), "RinkSide-$1"},
+                           {w(ea + "-(SERVER", ")"), "RINKSIDE-$1"}}});
+    all.push_back({"swe", {{w(ea + "-(serv", ")"), "RinkSide-$1"}, {w(ea + ":s (serv", ")"), "RinkSides $1"},
+                           {w(ea + "-(SERV", ")"), "RINKSIDE-$1"}, {w(ea + ":S (SERV", ")"), "RINKSIDES $1"}}});
+    all.push_back({"fin", {{w(ea + ":n (palvelim", ")"), "RinkSiden $1"},
+                           {w(ea + "-(palvelim", ")"), "RinkSide-$1"},
+                           {w(ea + " Server -(palvelim", ")"), "RinkSide-$1"},
+                           {w(ea + ":N (PALVELIM", ")"), "RINKSIDEN $1"},
+                           {w(ea + "-(PALVELIM", ")"), "RINKSIDE-$1"}}});
+    all.push_back({"cze", {{w("\\b([Ss]erver", ") EA" + after), "$1 RinkSide"},
+                           {w("\\b(SERVER", ") EA" + after), "$1 RINKSIDE"}}});
+    all.push_back({"rus", {{w("(" + ser, ") EA" + after), "$1 RinkSide"},
+                           {w("(" + Ser, ") EA" + after), "$1 RinkSide"}}});
+    all.push_back({"", {{std::regex(ea + " (?:SPORTS )?SERVER", e), "RINKSIDE SERVER"},
+                        {std::regex(ea + " (?:SPORTS |Sports )?[Ss]erver", e), "RinkSide server"}}});
+    return all;
+  }();
+  std::string out = text;
+  for (const auto &[lang, list] : rules)
+    if (language.starts_with(lang))
+      for (const auto &rule : list)
+        out = std::regex_replace(out, rule.from, rule.to);
+  return out;
+}
+
 } // namespace
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
@@ -1977,6 +2132,32 @@ void PrepareAssets(const std::filesystem::path &root,
     REXLOG_INFO("[branding] menu notification: {}", text);
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
+  }
+  try {
+    // The language files (fe/loc/nhl_<language>.db), from _mods when the roster
+    // pack replaced them: the EA servers become RinkSide's.
+    unsigned files = 0, texts = 0;
+    std::error_code ec;
+    for (const auto &item : std::filesystem::directory_iterator(root / "fe" / "loc", ec)) {
+      const std::string name = item.path().filename().string();
+      if (!name.starts_with("nhl_") || item.path().extension() != ".db")
+        continue;
+      const std::filesystem::path rel = std::filesystem::path("fe") / "loc" / name;
+      const std::string language = name.substr(4);
+      try {
+        unsigned changed = 0;
+        const auto out = WithTexts(Source(root, rel),
+                                   [&](const std::string &s) { return RinkSideServers(language, s); },
+                                   &changed);
+        if (changed)
+          Write(cache / rel, out), ++files, texts += changed;
+      } catch (const std::exception &e) {
+        REXLOG_WARN("[branding] {} texts kept: {}", name, e.what());
+      }
+    }
+    REXLOG_INFO("[branding] {} texts in {} language files name the RinkSide servers", texts, files);
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] server texts kept: {}", e.what());
   }
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {
