@@ -190,18 +190,62 @@ def queue_counts(text):
     return changed
 
 
+# The online texts that name EA's servers ("<0> is connecting to the EA Servers...",
+# "Lost connection to EA Servers"...) name RinkSide's: our servers answer them. The texts
+# are picked in English (an EA server / connection / sign-in line); the terms, account and
+# credits texts stay EA's. In every language only the bare EA becomes RinkSide ("serveurs
+# EA", "EA-Servern", "EA:n palvelimiin" -> "RinkSiden"); "EA SPORTS" (the brand), "EA®"
+# and "EA Access" stay, while "EA Sports" (only ever "the EA Sports servers") goes.
+RINKSIDE = "RinkSide"
+EA_SERVER_TEXT = re.compile(r"\bEA(?: Sports)? servers?\b|\b(?:signed in|connected) to EA\b", re.I)
+EA_KEEP_KEYS = re.compile(r"TOS|TOC|TERMS|RTRTC|ACCT|ACCOUNT|CREDITS|ORIGIN|DISCLAIMER|CONFTOC|UNDERAGE_ERROR_DDP", re.I)
+EA_POSSESSIVE = re.compile(r"(?<![\w-])EA:(n|s)\b")  # Finnish EA:n, Swedish EA:s
+EA_SPORTS_SERVERS = re.compile(r"(?<![\w-])EA Sports\b(?! Season)")
+BARE_EA = re.compile(r"(?<![\w-])EA(?![\w®™]|\s?SPORTS|\s?Access)")
+
+
+def rinkside(text):
+    """`text` with RinkSide for EA (see RINKSIDE)."""
+    text = EA_POSSESSIVE.sub(lambda m: RINKSIDE + m.group(1), text)
+    return BARE_EA.sub(RINKSIDE, EA_SPORTS_SERVERS.sub(RINKSIDE, text))
+
+
+def rinkside_keys(english):
+    """The keys of the texts about EA's servers, from the English text file."""
+    return {e[1] for e in english.entries
+            if e[1] and e[2] and EA_SERVER_TEXT.search(e[2]) and not EA_KEEP_KEYS.search(e[1])}
+
+
+def rinkside_texts(text, keys):
+    """RinkSide for EA in the `keys` texts (rinkside_keys). Texts needing a byte the file's
+    Huffman tree cannot encode stay as they are. The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        if e[1] not in keys or not e[2]:
+            continue
+        new = rinkside(e[2])
+        if new != e[2] and all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 def write_names(game, names):
     """The text databases with the roster's team names, the overtime texts, the menu
-    patches' texts and blank queue player counts, into _mods (as Puck Peak's install_names, but written in place:
+    patches' texts, blank queue player counts and RinkSide for EA in the server texts, into _mods (as Puck Peak's install_names, but written in place:
     build_in_place)."""
     from legacy_roster.art import loc
     written = 0
-    for original in sorted((game / "_compiled" / "fe" / "loc").glob("nhl_*.db")):
+    loc_dir = game / "_compiled" / "fe" / "loc"
+    servers = rinkside_keys(loc.LocFile((loc_dir / "nhl_eng_us.db").read_bytes()))
+    for original in sorted(loc_dir.glob("nhl_*.db")):
         raw = original.read_bytes()
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
-        if not overtime_texts(text) + menu_texts(text) + queue_counts(text) and not named:
+        if not (overtime_texts(text) + menu_texts(text) + queue_counts(text)
+                + rinkside_texts(text, servers)) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
