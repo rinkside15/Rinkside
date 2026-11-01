@@ -243,7 +243,7 @@
   .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
   /* The server's name tag: its colour and glow in both themes; on the light ground the
      glow is kept faint so the letters stay crisp. */
-  .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 6px color-mix(in srgb, var(--glow-c) 40%, transparent); }
+  .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 4px color-mix(in srgb, var(--glow-c) 55%, transparent), 0 0 14px color-mix(in srgb, var(--glow-c) 40%, transparent); }
   :root[data-theme="dark"] .p-head h2.tagged { color: var(--tag); text-shadow: 0 0 18px var(--glow-c); }
   .chip.role { color: color-mix(in srgb, var(--tag) 75%, var(--ink)); }
   :root[data-theme="dark"] .chip.role { color: var(--tag); }
