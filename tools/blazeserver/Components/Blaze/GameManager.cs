@@ -287,20 +287,114 @@ internal class GameManager : GameManagerBase.Server
         return null;
     }
 
+    // A game browser list a client subscribed to (the lobby room's games, a game browser
+    // screen): its criteria, and the games it was last sent, so updates name what went away.
+    private class GameList
+    {
+        public uint Id;
+        public ServerPlayer Owner = null!;
+        public GetGameListRequest Request;
+        // A user set's list (getUserSetGameListSubscription): the games of the set's users,
+        // a lobby room's members (component 21), started or not. 0: a criteria list.
+        public ulong RoomId;
+        public HashSet<ulong> Sent = new();
+    }
+
+    // A lobby room's game list: the games its members are in, kept up to date like the
+    // other lists. The SDK gives this command no response type, so ZamboniCoreServer answers
+    // it (a GetGameListResponse) with this.
+    public static GetGameListResponse SubscribeUserSet(ServerPlayer owner, GetUserSetGameListSubscriptionRequest request)
+    {
+        var set = request.mUserSetId;
+        GameList list;
+        lock (GameListLock)
+        {
+            list = new GameList
+            {
+                Id = _nextGameListId++, Owner = owner,
+                RoomId = set.Type.Component == RoomsComponentBase.Id ? (ulong)set.Id : ulong.MaxValue
+            };
+            GameLists[list.Id] = list;
+        }
+        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(100);  // after the answer
+            UpdateGameLobbies();
+        });
+        return new GetGameListResponse
+        {
+            mListId = list.Id,
+            mMaxPossibleFitScore = 10,
+            mNumberOfGamesToBeDownloaded = (uint)ServerManager.GetServerGames().Values.Count(g => Listed(g, list))
+        };
+    }
+
+    private static readonly object GameListLock = new();
+    private static readonly Dictionary<uint, GameList> GameLists = new();
+    private static uint _nextGameListId = 1;
+
     public override Task<GetGameListResponse> GetGameListSubscriptionAsync(GetGameListRequest request, BlazeRpcContext context)
     {
+        var owner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)
+                    ?? throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+        GameList list;
+        lock (GameListLock)
+        {
+            list = new GameList { Id = _nextGameListId++, Owner = owner, Request = request };
+            GameLists[list.Id] = list;
+        }
+        var rules = request.mListCriteria.mGenericRulePrefsList ?? new();
+        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} \"{request.mListConfigName}\" (capacity {request.mListCapacity}, " +
+                    $"rules {string.Join(",", rules.Select(r => r.mRuleName + "=" + string.Join("/", r.mDesiredValues ?? new())))})");
+        var count = (uint)ServerManager.GetServerGames().Values.Count(g => Listed(g, list));
         UpdateGameLobbies();
 
         return Task.FromResult(new GetGameListResponse
         {
-            mListId = 1,
-            mMaxPossibleFitScore = 10
+            mListId = list.Id,
+            mMaxPossibleFitScore = 10,
+            mNumberOfGamesToBeDownloaded = count
         });
     }
 
     public override Task<NullStruct> DestroyGameListAsync(DestroyGameListRequest request, BlazeRpcContext context)
     {
+        lock (GameListLock) GameLists.Remove(request.mListId);
         return Task.FromResult(new NullStruct());
+    }
+
+    // A player who signs off: their game lists go.
+    public static void PlayerLeft(ServerPlayer player)
+    {
+        lock (GameListLock)
+            foreach (var id in GameLists.Values.Where(l => ReferenceEquals(l.Owner, player)).Select(l => l.Id).ToList())
+                GameLists.Remove(id);
+    }
+
+    // A game a list shows: one that can still be joined, with the list's protocol, whose
+    // attributes agree with every rule of the list's criteria the game has an attribute for
+    // (the game mode, the roster version, the lobby room it was made in: OSDK_roomId).
+    private static bool Listed(ServerGame game, GameList list)
+    {
+        var data = game.ReplicatedGameData;
+        if (list.RoomId != 0)
+        {
+            var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
+            return game.ServerPlayers.Keys.Any(members.Contains);
+        }
+        if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
+        if (!game.HasSpaceForPlayer()) return false;
+        if (!string.IsNullOrEmpty(list.Request.mGameProtocolVersionString) &&
+            list.Request.mGameProtocolVersionString != data.mGameProtocolVersionString) return false;
+        var attribs = data.mGameAttribs ?? new SortedDictionary<string, string>();
+        foreach (var rule in list.Request.mListCriteria.mGenericRulePrefsList ?? new())
+        {
+            var wanted = rule.mDesiredValues ?? new();
+            if (wanted.Count == 0 || wanted.Contains("abstain") || !attribs.TryGetValue(rule.mRuleName, out var value)) continue;
+            if (!wanted.Contains(value)) return false;
+        }
+        return true;
     }
 
     public override Task<NullStruct> FinalizeGameCreationAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
@@ -345,6 +439,8 @@ internal class GameManager : GameManagerBase.Server
                 mNewGameState = request.mNewGameState
             }, true);
         }
+        // A game that started (or went back to its lobby) leaves (or rejoins) game browsers.
+        UpdateGameLobbies();
 
         return Task.FromResult(new NullStruct());
     }
@@ -527,25 +623,41 @@ internal class GameManager : GameManagerBase.Server
                     $"attribs {string.Join(",", (request.mGameAttribs ?? new()).Select(a => a.Key + "=" + a.Value))})");
     }
 
+    // Every game list gets the games it shows now, and the ids of those it showed that it no
+    // longer does (ended, full, started, changed).
     public static void UpdateGameLobbies()
     {
-        ServerManager.GetServerPlayers().Values.ToList().ForEach(sp => NotifyGameListUpdateAsync(sp.BlazeServerConnection, new NotifyGameListUpdate
-        {
-            mIsFinalUpdate = 1,
-            mListId = 1,
-            mRemovedGameList = StaleGames.ToList(),
-            mUpdatedGames = GetLobbies(sp)
-        }, true));
+        List<(GameList List, List<ServerGame> Games, List<ulong> Removed)> updates = new();
+        lock (GameListLock)
+            foreach (var list in GameLists.Values.ToList())
+            {
+                if (!ServerManager.IsConnected(list.Owner))
+                {
+                    GameLists.Remove(list.Id);
+                    continue;
+                }
+                var games = ServerManager.GetServerGames().Values.Where(g => Listed(g, list)).ToList();
+                var now = games.Select(g => g.ReplicatedGameData.mGameId).ToHashSet();
+                var removed = list.Sent.Where(id => !now.Contains(id)).ToList();
+                if (games.Count == 0 && removed.Count == 0 && list.Sent.Count > 0) continue;
+                list.Sent = now;
+                updates.Add((list, games, removed));
+            }
+        foreach (var (list, games, removed) in updates)
+            NotifyGameListUpdateAsync(list.Owner.BlazeServerConnection, new NotifyGameListUpdate
+            {
+                mIsFinalUpdate = 1,
+                mListId = list.Id,
+                mRemovedGameList = removed,
+                mUpdatedGames = GetLobbies(list.Owner, games)
+            }, true);
     }
 
-    private static List<GameBrowserMatchData> GetLobbies(ServerPlayer searcher)
+    private static List<GameBrowserMatchData> GetLobbies(ServerPlayer searcher, List<ServerGame> games)
     {
         var lobbies = new List<GameBrowserMatchData>();
-        foreach (var serverGame in ServerManager.GetServerGames().Values)
+        foreach (var serverGame in games)
         {
-            if (serverGame.ReplicatedGameData.mGameState != GameState.PRE_GAME && serverGame.ReplicatedGameData.mGameState != GameState.INITIALIZING) continue;
-
-            if (!serverGame.HasSpaceForPlayer()) continue;
 
             var participants = new List<GameBrowserPlayerData>();
             foreach (var gamePlayer in serverGame.ReplicatedGamePlayers.Values)

@@ -4,7 +4,8 @@
 // order and the file is emptied, so a driver script can append commands while
 // the game runs. Pad 0 then reads the scripted state alone: a controller or
 // keyboard on the PC would reach every test copy at once, focused or not
-// (NHL_DEV_PAD_REAL=1 merges the real controller back in). One command per line:
+// (NHL_DEV_PAD_REAL=1 merges the real controller back in; with NHL_INPUT_FOCUS=1
+// only into the copy whose window is in front). One command per line:
 //   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB | LS | RS [ms]
 //                       tap a button (held 120 ms by default)
 //   LT | RT [ms]        pull a trigger fully
@@ -41,6 +42,13 @@
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include <rex/ui/presenter.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "tools/replay/src/image_dump.h"
 
@@ -207,8 +215,23 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
     const char* v = std::getenv("NHL_DEV_PAD_REAL");
     return v && *v && *v != '0';
   }();
+  // With two test copies (NHL_INPUT_FOCUS=1) the real controller reaches only the
+  // copy in front, as without the dev pad (src/input_block.cpp).
+  static const bool needs_focus = [] {
+    const char* v = std::getenv("NHL_INPUT_FOCUS");
+    return v && *v == '1';
+  }();
+  bool focused = true;
+#ifdef _WIN32
+  if (needs_focus) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    focused = pid == GetCurrentProcessId();
+  }
+#endif
   rex::input::X_INPUT_STATE real{};
-  if (!merge_real || is->GetState(0, &real) != kXErrorSuccess) std::memset(&real, 0, sizeof(real));
+  if (!merge_real || !focused || is->GetState(0, &real) != kXErrorSuccess)
+    std::memset(&real, 0, sizeof(real));
   std::memset(out, 0, sizeof(*out));
   out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed);
   out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load());
