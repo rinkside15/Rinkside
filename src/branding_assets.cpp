@@ -218,21 +218,23 @@ Bytes Replace(const Bytes &original, const Bytes &blocks, const char *key,
     }
   if (!replaced)
     throw std::runtime_error("title texture entry missing");
-  if (height == 512)
-    for (auto &entry : entries)
-      if (entry.name == "1") {
-        auto constants = Unpack(entry.bytes);
-        const std::string field = "TitleScreen_Copyright";
-        auto found = std::search(constants.begin(), constants.end(),
-                                 field.begin(), field.end());
-        if (found == constants.end())
-          throw std::runtime_error("title copyright binding not found");
-        std::fill(found, found + field.size(), 0);
-        // Leave the copyright field and logo bindings independent. An empty
-        // localization key resolves to empty text.
-        entry.bytes = Pack(constants);
-      }
   return Repack(original, entries);
+}
+// PRESS START's EA copyright line: its binding is blanked. Leave the copyright
+// field and logo bindings independent. An empty localization key resolves to
+// empty text.
+void WithoutCopyright(std::vector<Entry> &entries) {
+  for (auto &entry : entries)
+    if (entry.name == "1") {
+      auto constants = Unpack(entry.bytes);
+      const std::string field = "TitleScreen_Copyright";
+      auto found = std::search(constants.begin(), constants.end(),
+                               field.begin(), field.end());
+      if (found == constants.end())
+        throw std::runtime_error("title copyright binding not found");
+      std::fill(found, found + field.size(), 0);
+      entry.bytes = Pack(constants);
+    }
 }
 // The EA SPORTS logo movie between LEGAL and PRESS START is the only entry
 // GeneralHelpers.UpdateBootflowMoviePaths stores in _global.BOOTFLOW_MOVIES.
@@ -1081,6 +1083,8 @@ enum class Fit {
             // disc is repainted (fill colour, or the colour just inside its
             // rim) and the art drawn inside
   kBareDisc, // as kDisc, without art: plain ice where the logo was
+  kSplash,   // full-screen boot picture: rebuilt at twice its size (see Splash),
+             // the clip refilled from its sides and the art centred on screen
 };
 struct Slot {
   const char *archive, *entry;
@@ -1175,10 +1179,10 @@ const Slot kSlots[] = {
     // Boot splash shown before language select (16:9 and 4:3, two copies
     // each), and the save/load indicator. Entries of a .rx2 are its rasters
     // in dictionary order.
-    {"rendering/boot/texlib_0.rx2", "0", kTitle, Fit::kBackdrop, false, {416, 148, 868, 476}},
-    {"rendering/boot/texlib_5.rx2", "0", kTitle, Fit::kBackdrop, false, {416, 148, 868, 476}},
-    {"rendering/boot/texlib_1.rx2", "0", kTitle, Fit::kBackdrop, false, {152, 92, 488, 336}},
-    {"rendering/boot/texlib_6.rx2", "0", kTitle, Fit::kBackdrop, false, {152, 92, 488, 336}},
+    {"rendering/boot/texlib_0.rx2", "0", kTitle, Fit::kSplash, false, {416, 148, 868, 476}},
+    {"rendering/boot/texlib_5.rx2", "0", kTitle, Fit::kSplash, false, {416, 148, 868, 476}},
+    {"rendering/boot/texlib_1.rx2", "0", kTitle, Fit::kSplash, false, {152, 92, 488, 336}},
+    {"rendering/boot/texlib_6.rx2", "0", kTitle, Fit::kSplash, false, {152, 92, 488, 336}},
     {kSave, "0", kTitle, Fit::kBackdrop, false, {0, 0, 160, 176}},
     {kSave, "1", kEmblem, Fit::kStretch, true}, {kSave, "2", kEmblem, Fit::kStretch, true},
     {kSave, "3", kEmblem, Fit::kStretch, true}, {kSave, "4", kEmblem, Fit::kStretch, true},
@@ -1486,6 +1490,146 @@ Layout Rx2Raster(const Bytes &rx2, unsigned index) {
   return rasters[index];
 }
 
+// The boot splash (shown before language select) is a 1280x720 DXT1 picture
+// (640x480 for 4:3) stretched to the screen, so a logo drawn into it at its own
+// size comes out blocky. Rebuilt here at twice the size: the picture is
+// decoded, the EA logo's clip refilled from its sides, the clouds upscaled,
+// and the art drawn at full detail, centred, at the height the old logo had.
+// The file holds one raster whose texels end the file, so they are replaced
+// by the larger ones and the three places that record their size updated:
+// the header, the texel resource's dictionary entry and the fetch constant.
+Bytes Splash(const Bytes &rx2, const Slot &slot, const Art &art) {
+  constexpr unsigned kScale = 2;
+  const uint32_t count = Word(rx2, 0x20), dict = Word(rx2, 0x30), base = Word(rx2, 0x44);
+  size_t raster = 0, resource = 0;
+  for (uint32_t i = 1; i < count && i < 4096; ++i) {
+    const size_t e = dict + size_t(i) * 24, prev = e - 24;
+    if (Word(rx2, e + 20) == 0x00020003 && Word(rx2, prev + 20) == 0x00010031) {
+      if (raster)
+        throw std::runtime_error("splash library holds more than one raster");
+      raster = Word(rx2, e), resource = prev;
+    }
+  }
+  if (!raster)
+    throw std::runtime_error("splash raster missing");
+  const Layout old = Rx2Raster(rx2, 0);
+  const uint32_t old_size = Word(rx2, resource + 8);
+  if (old.format != kDxt1 || old.max_level || old.data + old_size != rx2.size() ||
+      Word(rx2, 0x54) != old_size || old.data != base + Word(rx2, resource))
+    throw std::runtime_error("unexpected splash layout");
+
+  // The original, with the EA logo's clip refilled from the clouds beside it.
+  Image orig = Decode(rx2, old);
+  const unsigned *c = slot.clip;
+  if (c[2] > orig.w || c[3] > orig.h)
+    throw std::runtime_error("texture smaller than expected");
+  FillFromSides(orig, c[0], c[1], c[2], c[3], 0, orig.w);
+
+  // Twice the size, bilinear (the clouds are soft; only the art needs detail).
+  Image big{orig.w * kScale, orig.h * kScale, {}};
+  big.rgba.resize(size_t(big.w) * big.h * 4);
+  for (unsigned y = 0; y < big.h; ++y) {
+    const float fy = std::clamp((y + 0.5f) / kScale - 0.5f, 0.f, float(orig.h - 1));
+    const unsigned y0 = unsigned(fy), y1 = std::min(y0 + 1, orig.h - 1);
+    const float v = fy - y0;
+    for (unsigned x = 0; x < big.w; ++x) {
+      const float fx = std::clamp((x + 0.5f) / kScale - 0.5f, 0.f, float(orig.w - 1));
+      const unsigned x0 = unsigned(fx), x1 = std::min(x0 + 1, orig.w - 1);
+      const float u = fx - x0;
+      for (unsigned k = 0; k < 4; ++k) {
+        const float top = orig.at(x0, y0)[k] * (1 - u) + orig.at(x1, y0)[k] * u,
+                    bottom = orig.at(x0, y1)[k] * (1 - u) + orig.at(x1, y1)[k] * u;
+        big.at(x, y)[k] = uint8_t(top * (1 - v) + bottom * v + 0.5f);
+      }
+    }
+  }
+
+  // The art: as tall as the old logo was (the clip's height), centred.
+  unsigned h = (c[3] - c[1]) * kScale, w = unsigned(h * art.aspect() + 0.5);
+  if (w > (c[2] - c[0]) * kScale)
+    w = (c[2] - c[0]) * kScale, h = unsigned(w / art.aspect() + 0.5);
+  Over(big, art.Draw(w, h, slot.white), (big.w - w) / 2, (big.h - h) / 2);
+
+  // The larger raster: same format and tiling, pitch and height in whole
+  // 32-block tiles as the guest lays them out.
+  Layout l = old;
+  l.w = big.w, l.h = big.h;
+  l.pitch = ((l.w + 3) / 4 + 31) & ~31u;
+  l.pitch_div32 = l.pitch * 4 / 32;
+  const size_t size = size_t(l.pitch) * ((((l.h + 3) / 4) + 31) & ~31u) * l.bytes();
+  if (l.pitch_div32 > 0x1FF || l.w > 0x2000 || l.h > 0x2000 || size > 0xFFFFFFFFu)
+    throw std::runtime_error("splash too large");
+  Bytes out(rx2.begin(), rx2.begin() + l.data);
+  out.resize(l.data + size, 0);
+  Encode(out, l, big, 0, 0, l.w, l.h);
+
+  const size_t fetch = raster + 0x1C;
+  Store(out, fetch, (Word(out, fetch) & ~(0x1FFu << 22)) | (l.pitch_div32 << 22));
+  Store(out, fetch + 8, (Word(out, fetch + 8) & ~0x3FFFFFFu) | ((l.h - 1) << 13) | (l.w - 1));
+  Store(out, resource + 8, uint32_t(size));
+  Store(out, 0x54, uint32_t(size));
+  return out;
+}
+
+// PRESS START's title (03_pressstart.big): texture entry 4, a 512x512 DXT5
+// XPR2, drawn by shape entry 5, a 476x365 quad (-2.2..473.8, -1..364) whose
+// bitmap fill maps shape units to texels one to one (scale 1, offset 2.2, 1).
+// A 512 logo is blocky on a large screen, so the texture is rebuilt at
+// 1024x1024 from the full-size art and the fill's scale and offset doubled:
+// the quad shows the same area at twice the detail. The quad covers texels
+// 0..476, so the art is centred on 238 across (not 256), and 163 down, where
+// the EA logo sat.
+Bytes WithTitle(const Bytes &original, const Art &art) {
+  constexpr unsigned kOld = 512, kSize = 1024, kScale = kSize / kOld;
+  auto entries = Parse(original);
+  const auto find = [&](const char *name) {
+    auto it = std::find_if(entries.begin(), entries.end(),
+                           [&](const Entry &e) { return e.name == name && !e.marker; });
+    if (it == entries.end())
+      throw std::runtime_error(std::string("title entry ") + name + " missing");
+    return it;
+  };
+  auto tex = find("4"), shape = find("5");
+  const auto texture = Unpack(tex->bytes);
+  if (texture.size() != 96 + kOld * kOld || Word(texture, 0) != 0x58505232 ||
+      Word(texture, 4) != 0x54 || Word(texture, 8) != kOld * kOld)
+    throw std::runtime_error("unsupported title XPR2 layout");
+  Layout l = Describe(texture);
+  if (l.format != kDxt5 || l.w != kOld || l.h != kOld || l.max_level)
+    throw std::runtime_error("unsupported title texture");
+  // The fill: a 2x2 matrix then the offset, big-endian floats at 0x40.
+  auto geometry = Unpack(shape->bytes);
+  const uint32_t fill[6] = {0x3F800000, 0, 0, 0x3F800000, 0x400CCCCD, 0x3F800000};  // 1 0 0 1 2.2 1
+  for (unsigned i = 0; i < 6; ++i)
+    if (Word(geometry, 0x40 + 4 * i) != fill[i])
+      throw std::runtime_error("unexpected title shape fill");
+  const uint32_t doubled[6] = {0x40000000, 0, 0, 0x40000000, 0x408CCCCD, 0x40000000};  // 2 0 0 2 4.4 2
+  for (unsigned i = 0; i < 6; ++i)
+    Store(geometry, 0x40 + 4 * i, doubled[i]);
+  shape->bytes = std::move(geometry);
+
+  Image img{kSize, kSize, Bytes(size_t(kSize) * kSize * 4, 0)};
+  unsigned h = 290 * kScale, w = unsigned(h * art.aspect() + 0.5);
+  if (w > 440 * kScale)
+    w = 440 * kScale, h = unsigned(w / art.aspect() + 0.5);
+  const float cx = 238.0f * kScale, cy = 163.0f * kScale;
+  Over(img, art.Draw(w, h, false), unsigned(cx - w / 2.0f + 0.5f), unsigned(cy - h / 2.0f + 0.5f));
+
+  l.w = l.h = kSize;
+  l.pitch = kSize / 4;
+  l.pitch_div32 = kSize / 32;
+  const size_t size = size_t(l.pitch) * (kSize / 4) * l.bytes();
+  Bytes out(texture.begin(), texture.begin() + 96);
+  out.resize(96 + size, 0);
+  Encode(out, l, img, 0, 0, kSize, kSize);
+  Store(out, 8, uint32_t(size));
+  Store(out, 0x48, (Word(out, 0x48) & ~(0x1FFu << 22)) | (l.pitch_div32 << 22));
+  Store(out, 0x50, (Word(out, 0x50) & ~0x3FFFFFFu) | ((kSize - 1) << 13) | (kSize - 1));
+  tex->bytes = std::move(out);
+  WithoutCopyright(entries);
+  return Repack(original, entries);
+}
+
 // --- EA logos in the arenas ---------------------------------------------------
 // Arena textures (rendering/stadium containers, jumbotron screens) are matched
 // by an FNV-1a hash of their texels, base level plus mips, so every arena that
@@ -1739,9 +1883,13 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
     try {
       auto original = Source(root, name);
       if (name.ends_with(".rx2")) {
-        for (size_t i = first; i < end; ++i)
-          Redraw(original, Rx2Raster(original, unsigned(std::stoul(kSlots[i].entry))),
-                 kSlots[i], art[kSlots[i].art]);
+        for (size_t i = first; i < end; ++i) {
+          if (kSlots[i].fit == Fit::kSplash)
+            original = Splash(original, kSlots[i], art[kSlots[i].art]);
+          else
+            Redraw(original, Rx2Raster(original, unsigned(std::stoul(kSlots[i].entry))),
+                   kSlots[i], art[kSlots[i].art]);
+        }
         Write(cache / name, original);
       } else {
         auto entries = Parse(original);
@@ -1933,8 +2081,10 @@ void PrepareAssets(const std::filesystem::path &root,
         "fe/ion/game/screens/bootflow/03_pressstart.big";
     const std::filesystem::path secondary =
         "fe/ion/artassets/pressstart/pressstartlogo.big";
-    Write(cache / title,
-          Replace(Source(root, title), Resource(10201), "4", 512));
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+      throw std::runtime_error("COM unavailable");
+    Write(cache / title, WithTitle(Source(root, title), Art(10205)));
     Write(cache / secondary,
           Replace(Source(root, secondary), Resource(10202), "2", 256));
     REXLOG_INFO("[branding] Rinkside title overlays ready");
