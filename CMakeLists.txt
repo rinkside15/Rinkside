@@ -131,6 +131,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
+    target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.

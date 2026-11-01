@@ -6,7 +6,6 @@
 #   -Stage     the unpacked Windows release (release\package_online.ps1 -Rust)
 #              default out\release\RinkSide-<Version>
 #   -LinuxBin  the Linux programs (tools\rinkside-rs\build.ps1 -Linux)
-#   -Distro    the WSL distribution that builds the archive (default: WSL's default)
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_linux.ps1 -Version 0.9.0
 #
@@ -16,8 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Stage = "",
     [string]$LinuxBin = "tools\rinkside-rs\target\linux",
-    [string]$OutDir = "out\release",
-    [string]$Distro = ""
+    [string]$OutDir = "out\release"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -47,19 +45,12 @@ Copy-Item (Join-Path $bin "rinkside") $linuxStage
 Copy-Item (Join-Path $bin "nhl-legacy-builder") $linuxStage
 Copy-Item (Need (Join-Path $PSScriptRoot "README.linux.txt")) (Join-Path $linuxStage "README.txt") -Force
 
-# The archive is made in WSL, from a private copy, so the programs keep their
-# executable bit and the files their normal modes.
-function To-Wsl($p) { "/mnt/" + $p.Substring(0, 1).ToLower() + $p.Substring(2).Replace('\', '/') }
+# The archive sets the Linux file modes itself (the programs executable), so
+# it needs no WSL.
 $tarWin = Join-Path $out "$name.tar.gz"
 Remove-Item $tarWin -ErrorAction SilentlyContinue
-$script = "set -e; work=`$(mktemp -d); cp -r '$(To-Wsl $linuxStage)' `"`$work/$name`"; cd `"`$work`"; " +
-          "find '$name' -type d -exec chmod 755 {} +; find '$name' -type f -exec chmod 644 {} +; " +
-          "chmod 755 '$name/rinkside' '$name/nhl-legacy-builder'; " +
-          "tar -czf '$(To-Wsl $tarWin)' --owner=0 --group=0 '$name'; rm -rf `"`$work`""
-$wslArgs = @()
-if ($Distro) { $wslArgs += @("-d", $Distro) }
-wsl @wslArgs -- bash -lc $script
-if ($LASTEXITCODE -ne 0) { throw "making the archive in WSL failed" }
+python (Join-Path $PSScriptRoot "linux_tar.py") $linuxStage $tarWin rinkside nhl-legacy-builder
+if ($LASTEXITCODE -ne 0) { throw "making the archive failed" }
 Copy-Item (Join-Path $bin "rinkside-setup") (Join-Path $out "rinkside-setup-linux") -Force
 $size = [math]::Round((Get-Item $tarWin).Length / 1MB)
 Write-Host "Packaged $tarWin ($size MB) and rinkside-setup-linux"
