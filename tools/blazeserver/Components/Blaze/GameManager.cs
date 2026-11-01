@@ -320,7 +320,41 @@ internal class GameManager : GameManagerBase.Server
         public uint Id;
         public ServerPlayer Player = null!;
         public GetGameListRequest Request;
+        // A user set's list (getUserSetGameListSubscription): the games of the set's users,
+        // a lobby room's members (component 21), started or not. 0: a criteria list.
+        public ulong RoomId;
         public HashSet<ulong> Sent = new();
+    }
+
+    // A lobby room's game list (Community > Lobby): the games its members are in, kept up to
+    // date like the other lists. The SDK gives this command no response type, so
+    // ZamboniCoreServer answers it (a GetGameListResponse) with this.
+    public static GetGameListResponse SubscribeUserSet(ServerPlayer owner, GetUserSetGameListSubscriptionRequest request)
+    {
+        var set = request.mUserSetId;
+        GameList list;
+        lock (ListLock)
+        {
+            list = new GameList
+            {
+                Id = _nextListId++, Player = owner,
+                RoomId = set.Type.Component == RoomsComponentBase.Id ? (ulong)set.Id : ulong.MaxValue
+            };
+            Lists[list.Id] = list;
+        }
+        var games = Matching(list).ToList();
+        Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}: {games.Count} games");
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(100);  // after the answer
+            SendList(list, games);
+        });
+        return new GetGameListResponse
+        {
+            mListId = list.Id,
+            mMaxPossibleFitScore = 10,
+            mNumberOfGamesToBeDownloaded = (uint)games.Count
+        };
     }
 
     private static readonly object ListLock = new();
@@ -359,6 +393,14 @@ internal class GameManager : GameManagerBase.Server
         return Task.FromResult(new NullStruct());
     }
 
+    // A player who signs off: their game lists go.
+    public static void PlayerLeft(ServerPlayer player)
+    {
+        lock (ListLock)
+            foreach (var id in Lists.Values.Where(l => ReferenceEquals(l.Player, player)).Select(l => l.Id).ToList())
+                Lists.Remove(id);
+    }
+
     private static string ListRules(GetGameListRequest request) =>
         string.Join(",", (request.mListCriteria.mGenericRulePrefsList ?? new())
             .Where(r => r.mMinFitThresholdName == "OSDK_matchExact")
@@ -366,9 +408,15 @@ internal class GameManager : GameManagerBase.Server
 
     // An open game a list takes: same protocol, joinable, and for every rule the list asks to
     // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
+    // A lobby room's list (RoomId) takes every game one of the room's members is in.
     private static bool Matches(GameList list, ServerGame game)
     {
         var data = game.ReplicatedGameData;
+        if (list.RoomId != 0)
+        {
+            var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
+            return game.ServerPlayers.Keys.Any(members.Contains);
+        }
         if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
         if (!game.HasSpaceForPlayer()) return false;
         var request = list.Request;
@@ -446,6 +494,7 @@ internal class GameManager : GameManagerBase.Server
                 mNewGameState = request.mNewGameState
             }, true);
         }
+        // A game that started (or went back to its lobby) leaves (or rejoins) game browsers.
         UpdateGameLobbies();
 
         return Task.FromResult(new NullStruct());
@@ -642,7 +691,7 @@ internal class GameManager : GameManagerBase.Server
         }
         foreach (var list in lists)
         {
-            try { SendList(list, Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList()); }
+            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList()); }
             catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
         }
     }

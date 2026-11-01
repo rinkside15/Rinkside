@@ -244,6 +244,7 @@ public class ServerGame
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
+        ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
         ReplicatedGamePlayer replicatedGamePlayer;
         switch (ZamboniTopology)
         {
@@ -308,6 +309,8 @@ public class ServerGame
             mGameId = ReplicatedGameData.mGameId,
             mJoiningPlayer = replicatedGamePlayer
         }, true));
+        // Game browsers (a lobby room's games) show the new head count, or drop a full game.
+        GameManager.UpdateGameLobbies();
     }
 
     private byte FirstFreeSlotId()
@@ -333,6 +336,13 @@ public class ServerGame
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
+        try { RemoveParticipant(leaver, reason); }
+        // Game browsers (a lobby room's games) show the freed place, or drop the ended game.
+        finally { GameManager.UpdateGameLobbies(); }
+    }
+
+    private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
+    {
         if (InGameSince is DateTime since && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
         {
@@ -352,6 +362,7 @@ public class ServerGame
 
         ServerPlayers.TryRemove(leaver.UserIdentification.mAccountId, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
+        ServerManager.SetUserGame(leaver, ReplicatedGameData.mGameId, false);
 
         // A dedicated game (Online Team Play, EASHL) is hosted by its game server, not by a
         // player, so it goes on until the last player leaves. It used to end when its creator
@@ -423,6 +434,8 @@ public class ServerGame
         }));
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
+        foreach (var participant in ServerPlayers.Values.ToList())
+            ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
         GameManager.UpdateGameLobbies();
     }
 

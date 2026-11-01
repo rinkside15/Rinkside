@@ -64,6 +64,9 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         else if (request.mTargetType.Component == UserSessionsBase.Id && request.mType != ChatType)
             to = (request.mTargetIds ?? new()).Select(id => ServerManager.GetServerPlayerByUserId((long)id))
                 .Where(p => p != null).Select(p => p!).ToList();
+        // A lobby room's chat (Community > Lobby): its members.
+        else if (request.mTargetType.Component == RoomsComponentBase.Id)
+            to = (request.mTargetIds ?? new()).SelectMany(r => RoomsComponent.PlayersOf(r)).ToList();
         else if (ServerManager.GetServerGame(sender) is { } game)
             to = game.ServerPlayers.Values.ToList();
         else

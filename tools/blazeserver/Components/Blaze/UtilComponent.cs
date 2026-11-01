@@ -182,7 +182,10 @@ internal class UtilComponent : UtilComponentBase.Server
         ["OSDK_CLUBS_REGIONS_ID_TAG_MAP"] = Regions,
         // A club plays with whoever is in its dressing room, even one player (EA wanted 2).
         ["OSDK_CLUBS_MIN_USERS_FOR_GAME"] = "1",
-        ["OSDK_CLUBS_MIN_USERS_LEAGUE_0"] = "1"
+        ["OSDK_CLUBS_MIN_USERS_LEAGUE_0"] = "1",
+        // Community > Lobby (RoomsComponent): Online Team Play's community play enters a room
+        // of this category.
+        ["OSDK_OTP_ROOM_CAT_ID"] = RoomsComponent.OtpCategory.ToString()
     };
 
     public override Task<FetchConfigResponse> FetchClientConfigAsync(FetchClientConfigRequest request, BlazeRpcContext context)
