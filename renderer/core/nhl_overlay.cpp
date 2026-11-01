@@ -329,42 +329,26 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
 void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
   if (presented_fps_ <= 0.0) return;
   const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-  ApplyTheme();
-  const rinkside::Palette& pal = rinkside::P();
-  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 1.0f, 2.0f);
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * s, 12.0f * s), ImGuiCond_Always,
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 10.0f, 10.0f), ImGuiCond_Always,
                           ImVec2(1.0f, 0.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f * s);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * s, 8.0f * s));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * s, 1.0f * s));
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(pal.paper.x, pal.paper.y, pal.paper.z, 0.88f));
-  ImGui::PushStyleColor(ImGuiCol_Text, pal.ink);
-  ImGui::PushStyleColor(ImGuiCol_TextDisabled, pal.ink3);
+  ImGui::SetNextWindowBgAlpha(0.55f);
   const ImGuiWindowFlags flags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove;
   if (ImGui::Begin("##nhl_fps", nullptr, flags)) {
     // Green at or above 144, amber from 60, red below.
-    const ImVec4 color = presented_fps_ >= 143.0 ? pal.good : presented_fps_ >= 59.0 ? pal.warn : pal.bad;
-    ImGui::PushFont(g_menu_bold, 20.0f * s);
-    ImGui::TextColored(color, "%.0f", presented_fps_);
-    ImGui::PopFont();
-    ImGui::SameLine(0, 5.0f * s);
-    ImGui::PushFont(g_menu_semibold, 13.0f * s);
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 5.0f * s);
-    ImGui::TextUnformatted("FPS");
-    ImGui::SameLine(0, 10.0f * s);
+    const ImVec4 color = presented_fps_ >= 143.0  ? ImVec4(0.45f, 0.95f, 0.45f, 1.0f)
+                         : presented_fps_ >= 59.0 ? ImVec4(1.0f, 0.82f, 0.35f, 1.0f)
+                                                  : ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
+    ImGui::TextColored(color, "%.0f FPS", presented_fps_);
+    ImGui::SameLine();
     ImGui::TextDisabled("slowest %.1f ms", presented_max_ms_);
     if (p.valid && p.frames_total > 0) {
       ImGui::TextDisabled("game %.0f fps, %.0f draws", p.fps, p.draws_per_frame);
     }
-    ImGui::PopFont();
   }
   ImGui::End();
-  ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar(4);
 }
 
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
