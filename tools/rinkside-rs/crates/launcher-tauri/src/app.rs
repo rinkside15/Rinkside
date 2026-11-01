@@ -1,0 +1,1318 @@
+//! The launcher's behavior: what each page's buttons do (`call`), and a tick
+//! (10 a second) that collects finished background work and refreshes the
+//! view the window shows. Same behavior as the Slint launcher
+//! (crates/launcher/src/app.rs); only the window side differs.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, FilePath};
+
+use rinkside_core::config::Config;
+use rinkside_core::game_settings::GameSettings;
+use rinkside_core::http::{self, Body, HttpResult};
+use rinkside_core::runner::{self, Runner};
+use rinkside_core::{launch, mover, packs, paths, updater};
+
+use crate::installer::{self, InstallState};
+use crate::jobs::Job;
+use crate::profile;
+use crate::view::{Friend, OnlinePlayer, Profile, View};
+
+const TOAST_FOR: Duration = Duration::from_secs(8);
+
+// Frame rate (src/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
+const FPS_CAPS: [i32; 7] = [0, 60, 120, 144, 165, 240, -1];
+const WINDOW_SIZES: [(i32, i32); 5] = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
+// Upscaling (ffx_effect, src/nhllegacy_app.h).
+const EFFECTS: [&str; 3] = ["bilinear", "fsr", "cas"];
+const EFFECT_NAMES: [&str; 3] = ["Off (plain scaling)", "AMD FSR 1 (sharper upscale)", "AMD CAS (sharpen only)"];
+
+struct LaunchPrep {
+    result: HttpResult,
+    updated: bool,
+    /// Why the pictures couldn't be brought up to date (empty: they are).
+    art_error: String,
+    ticket: String,
+}
+
+pub struct App {
+    cfg: Config,
+    exe_dir: PathBuf,
+    handle: Option<AppHandle>,
+    pub view: View,
+    toast: String,
+    toast_at: Instant,
+
+    auth: Job<HttpResult>,
+    update: Job<Result<updater::UpdateResult, String>>,
+    update_progress: Arc<AtomicU32>,
+    update_note: String,
+    roster: Job<Result<bool, String>>,
+    /// A roster or picture choice waiting for the downloads or the game to finish.
+    packs_changed: bool,
+    art: Job<Result<(), String>>,
+    art_done: Arc<AtomicI32>,
+    art_total: Arc<AtomicI32>,
+    report: Job<HttpResult>,
+    launch: Job<LaunchPrep>,
+    launch_env: BTreeMap<String, String>,
+    stats: Job<HttpResult>,
+    stats_for: Option<String>,
+    friends: Job<HttpResult>,
+    friend_action: Job<HttpResult>,
+    friends_body: Value,
+    friends_for: String,
+    friends_at: Option<Instant>,
+    /// Who is online (/api/online), polled with the friends.
+    online: Job<HttpResult>,
+    online_body: Value,
+    known_incoming: BTreeSet<String>,
+    friends_first: bool,
+    password: Job<HttpResult>,
+    password_changes: i32,
+    /// A file or folder the player picked: (what it was for, the path).
+    picked: Arc<Mutex<Option<(String, PathBuf)>>>,
+    /// Moving the game to another folder (mover): the new folder and a note.
+    moving: Job<Result<(PathBuf, String), String>>,
+    move_done: Arc<AtomicU64>,
+    move_total: Arc<AtomicU64>,
+
+    install: Arc<Mutex<InstallState>>,
+    install_failure: String,
+    game: Option<Child>,
+
+    settings: Option<GameSettings>,
+    settings_for: String,
+    settings_at: Instant,
+    settings_key: String,
+    runners: Vec<Runner>,
+    runner_key: String,
+    pub quit: bool,
+}
+
+pub type Shared = Arc<Mutex<App>>;
+
+impl App {
+    pub fn new(cfg: Config, exe_dir: PathBuf) -> Self {
+        let runners = runner::detect_all(&cfg.proton_dir);
+        let install_to = if cfg.install_dir.is_empty() {
+            exe_dir.join("NHL Legacy").to_string_lossy().into_owned()
+        } else {
+            cfg.install_dir.clone()
+        };
+        let start_on_play = cfg.installed() || !game_runs_here();
+        let mut page = if start_on_play { "Play" } else { "Install" }.to_string();
+        // NHLLAUNCHER_TAB=<page>: open on that page (design review).
+        if let Ok(tab) = std::env::var("NHLLAUNCHER_TAB") {
+            page = tab;
+        }
+        let view = View {
+            page,
+            friends_open: true,
+            theme: cfg.theme.clone(),
+            server: cfg.server.clone(),
+            version: updater::release_version(&exe_dir),
+            packaged: updater::packaged_release(&exe_dir),
+            auto_update: cfg.auto_update,
+            game_supported: game_runs_here(),
+            show_runner: !cfg!(windows) && game_runs_here(),
+            proton_dir: cfg.proton_dir.clone(),
+            iso_path: cfg.last_iso.clone(),
+            install_to,
+            latest_art: true,
+            window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
+            upscale_names: App::upscale_names("bilinear"),
+            ..View::default()
+        };
+        Self {
+            cfg,
+            exe_dir,
+            handle: None,
+            view,
+            toast: String::new(),
+            toast_at: Instant::now(),
+            auth: Job::default(),
+            update: Job::default(),
+            update_progress: Arc::default(),
+            update_note: String::new(),
+            roster: Job::default(),
+            packs_changed: false,
+            art: Job::default(),
+            art_done: Arc::default(),
+            art_total: Arc::default(),
+            report: Job::default(),
+            launch: Job::default(),
+            launch_env: BTreeMap::new(),
+            stats: Job::default(),
+            stats_for: None,
+            friends: Job::default(),
+            friend_action: Job::default(),
+            friends_body: Value::Null,
+            friends_for: String::new(),
+            friends_at: None,
+            online: Job::default(),
+            online_body: Value::Null,
+            known_incoming: BTreeSet::new(),
+            friends_first: true,
+            password: Job::default(),
+            password_changes: 0,
+            picked: Arc::default(),
+            moving: Job::default(),
+            move_done: Arc::default(),
+            move_total: Arc::default(),
+            install: Arc::default(),
+            install_failure: String::new(),
+            game: None,
+            settings: None,
+            settings_for: String::new(),
+            settings_at: Instant::now(),
+            settings_key: String::new(),
+            runners,
+            runner_key: String::new(),
+            quit: false,
+        }
+    }
+
+    fn toast(&mut self, text: impl Into<String>) {
+        self.toast = text.into();
+        self.toast_at = Instant::now();
+    }
+
+    fn install_path(&self) -> PathBuf {
+        PathBuf::from(&self.cfg.install_dir)
+    }
+
+    fn game_running(&mut self) -> bool {
+        launch::running(&mut self.game)
+    }
+
+    /// A sign-in the server no longer accepts (another server, expired): back
+    /// to signed out. True when that happened.
+    fn signed_out(&mut self, r: &HttpResult) -> bool {
+        if r.status != 401 {
+            return false;
+        }
+        self.cfg.token.clear();
+        self.cfg.offline = false;
+        self.cfg.save();
+        let server = self.cfg.server.clone();
+        self.toast(format!("Please sign in to {server} again"));
+        true
+    }
+
+    fn api(&self, method: &'static str, path: String, body: Option<Value>) -> impl FnOnce() -> HttpResult + Send + 'static {
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        move || match body {
+            Some(b) => http::request(method, &server, &path, Body::Json(&b), &token),
+            None => http::request(method, &server, &path, Body::None, &token),
+        }
+    }
+
+    /// Opens the system's file or folder picker; the choice lands in `picked`.
+    fn pick(&self, kind: &'static str, title: &str, folder: bool, iso: bool) {
+        let Some(h) = &self.handle else { return };
+        let mut dialog = h.dialog().file().set_title(title);
+        if iso {
+            dialog = dialog.add_filter("Disc image", &["iso", "ISO"]);
+        }
+        if let Some(w) = h.get_webview_window("main") {
+            dialog = dialog.set_parent(&w);
+        }
+        let slot = Arc::clone(&self.picked);
+        let done = move |p: Option<FilePath>| {
+            if let Some(path) = p.and_then(|p| p.into_path().ok()) {
+                *slot.lock().unwrap() = Some((kind.to_string(), path));
+            }
+        };
+        if folder {
+            dialog.pick_folder(done);
+        } else {
+            dialog.pick_file(done);
+        }
+    }
+
+    // ------------------------------------------------------------ updates --
+
+    pub fn start_update(&mut self) {
+        // No Mac releases yet: the update channels carry Windows and Linux files.
+        if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
+            return;
+        }
+        self.update_progress.store(0, Ordering::Relaxed);
+        let server = self.cfg.server.clone();
+        let app_dir = self.exe_dir.clone();
+        let install = (!self.cfg.install_dir.is_empty()).then(|| self.install_path());
+        let progress = Arc::clone(&self.update_progress);
+        self.update.run(move || {
+            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress)
+        });
+    }
+
+    fn finish_update(&mut self) {
+        let Some(r) = self.update.take() else { return };
+        match r {
+            Err(e) => {
+                self.update_note = format!("Update failed: {e}");
+                let note = self.update_note.clone();
+                self.toast(note);
+            }
+            Ok(u) => {
+                self.update_note = if u.changed > 0 { format!("Updated to {}", u.version) } else { "Up to date".into() };
+                if u.changed > 0 {
+                    let note = self.update_note.clone();
+                    self.toast(note);
+                }
+                if u.restart && launch::start_detached(&paths::self_path()).is_ok() {
+                    self.quit = true; // the new launcher is starting
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------- rosters and art --
+
+    pub fn start_art_sync(&mut self) {
+        if self.cfg.install_dir.is_empty() || !self.cfg.wants_art() || self.art.busy() {
+            return;
+        }
+        let (server, install, options) = (self.cfg.server.clone(), self.install_path(), self.cfg.art_options());
+        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
+        done.store(0, Ordering::Relaxed);
+        total.store(0, Ordering::Relaxed);
+        self.art.run(move || packs::sync_art_packs(&server, &install, &options, &done, &total));
+    }
+
+    fn finish_art_sync(&mut self) {
+        match self.art.take() {
+            Some(Err(e)) => self.toast(format!("Photos and logos not updated: {e}")),
+            Some(Ok(())) if self.art_total.load(Ordering::Relaxed) > 0 => self.toast("Player photos and team logos are up to date"),
+            _ => {}
+        }
+    }
+
+    /// The rosters are the server's (online, everyone needs the same ones),
+    /// unless the player picked the game's own for offline play.
+    pub fn sync_rosters_now(&mut self) {
+        if self.cfg.install_dir.is_empty() || self.cfg.classic_rosters || self.roster.busy() {
+            return;
+        }
+        let (server, install) = (self.cfg.server.clone(), self.install_path());
+        self.roster.run(move || packs::sync_roster_pack(&server, &install));
+    }
+
+    /// Brings the game folder in line with the roster and picture choices,
+    /// once nothing else is writing there and the game is closed.
+    fn apply_pack_choices(&mut self) {
+        if self.cfg.install_dir.is_empty() {
+            return;
+        }
+        if self.game_running() || self.busy_with_game_files() {
+            self.packs_changed = true;
+            return;
+        }
+        self.packs_changed = false;
+        let install = self.install_path();
+        if self.cfg.classic_rosters {
+            packs::remove_roster_pack(&install);
+            packs::remove_art_packs(&install);
+            return;
+        }
+        self.sync_rosters_now();
+        if self.cfg.wants_art() {
+            self.start_art_sync();
+        } else {
+            packs::remove_art_packs(&install);
+        }
+    }
+
+    // ------------------------------------------------------------ install --
+
+    /// Downloads or a move write into the game folder.
+    fn busy_with_game_files(&self) -> bool {
+        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy()
+    }
+
+    /// Moves the game into the folder the player picked (mover::target_for).
+    fn start_move(&mut self, chosen: &Path) {
+        if self.cfg.install_dir.is_empty() || self.game_running() || self.busy_with_game_files() {
+            return;
+        }
+        let from = self.install_path();
+        if self.exe_dir.starts_with(&from) {
+            self.toast("RinkSide is inside the game folder; move it with File Explorer instead");
+            return;
+        }
+        let to = mover::target_for(&from, chosen);
+        let (done, total) = (Arc::clone(&self.move_done), Arc::clone(&self.move_total));
+        self.moving.run(move || mover::move_install(&from, &to, &done, &total));
+    }
+
+    fn start_install(&mut self, iso: String, dir: String) {
+        if !game_runs_here() {
+            self.toast("Installing NHL Legacy on a Mac is coming soon");
+            return;
+        }
+        self.install_failure.clear();
+        let builder = self.exe_dir.join(paths::builder_name());
+        installer::start(&self.install, builder, iso, dir, self.cfg.runner.clone());
+    }
+
+    fn finish_install(&mut self) {
+        let (finished, code, error) = {
+            let mut s = self.install.lock().unwrap();
+            let f = std::mem::take(&mut s.finished);
+            (f, s.exit_code, s.error.clone())
+        };
+        if !finished {
+            return;
+        }
+        let install_to = self.view.install_to.clone();
+        let game = Path::new(&install_to).join(paths::GAME_EXE);
+        if code == 0 && game.is_file() {
+            self.cfg.install_dir = install_to;
+            self.cfg.last_iso = self.view.iso_path.clone();
+            self.cfg.save();
+            self.toast("Installed - getting the latest rosters, logos and jerseys");
+            self.view.page = "Play".into();
+            self.sync_rosters_now();
+            self.start_art_sync();
+        } else {
+            self.install_failure = if !error.is_empty() {
+                error
+            } else if code == 0 {
+                format!("the install finished but {} isn't in that folder", paths::GAME_EXE)
+            } else {
+                format!("the installer stopped (code {code})")
+            };
+        }
+    }
+
+    // --------------------------------------------------------------- play --
+
+    fn start_game_online(&mut self) {
+        if !game_runs_here() {
+            self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
+            return;
+        }
+        // The startup syncs write the same files; Play waits for them.
+        if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
+            return;
+        }
+        if self.cfg.classic_rosters {
+            self.start_game_offline();
+            return;
+        }
+        let host = self.cfg.server_host();
+        let mut env = launch::game_env(&self.cfg);
+        env.insert("NHL_ONLINE".into(), "1".into());
+        env.insert("NHL_ONLINE_SERVER".into(), host.clone());
+        env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
+        self.launch_env = env;
+        let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
+        let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
+        let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
+        done.store(0, Ordering::Relaxed);
+        total.store(0, Ordering::Relaxed);
+        self.launch.run(move || {
+            let mut prep = LaunchPrep {
+                result: HttpResult::done(String::new()),
+                updated: false,
+                art_error: String::new(),
+                ticket: String::new(),
+            };
+            // Every game starts with the server's rosters, and its pictures
+            // unless turned off (only what changed is downloaded).
+            if art {
+                if let Err(e) = packs::sync_art_packs(&server, &install, &options, &done, &total) {
+                    prep.art_error = e;
+                }
+            }
+            match packs::sync_roster_pack(&server, &install) {
+                Ok(updated) => prep.updated = updated,
+                Err(e) => prep.result.error = e,
+            }
+            // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
+            if !token.is_empty() {
+                let t = http::request("POST", &server, "/api/game-ticket", Body::Json(&json!({})), &token);
+                if t.status == 401 {
+                    prep.result = t;
+                    return prep;
+                }
+                if t.ok() {
+                    prep.ticket = t.str("ticket");
+                }
+            }
+            prep
+        });
+    }
+
+    /// The game's own rosters: no syncs, no server (online needs the server's rosters).
+    fn start_game_offline(&mut self) {
+        match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
+            Ok(child) => {
+                self.game = Some(child);
+                self.toast("Game started offline with the game's own 2014-15 rosters");
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    fn finish_game_start(&mut self) {
+        let Some(prep) = self.launch.take() else { return };
+        if self.signed_out(&prep.result) {
+            self.toast("Sign in again to play online");
+            return;
+        }
+        if !prep.ticket.is_empty() {
+            self.launch_env.insert("NHL_ONLINE_TICKET".into(), prep.ticket);
+        }
+        let note = if !prep.result.error.is_empty() {
+            format!(" (rosters not updated: {})", prep.result.error)
+        } else if !prep.art_error.is_empty() {
+            format!(" (photos and logos not updated: {})", prep.art_error)
+        } else if prep.updated {
+            " with the latest rosters".into()
+        } else {
+            String::new()
+        };
+        match launch::start_game(&self.cfg, &self.launch_env) {
+            Ok(child) => {
+                self.game = Some(child);
+                self.toast(format!("Game started{note} - go to Online Versus"));
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    /// The newest game log, for "Report a problem".
+    fn newest_game_log(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.install_path().join("logs"))
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().extension().map(|x| x == "log").unwrap_or(false))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .max_by_key(|(t, _)| *t)
+            .map(|(_, p)| p)
+    }
+
+    fn report_problem(&mut self) {
+        if self.report.busy() || self.cfg.token.is_empty() || !self.cfg.installed() {
+            return;
+        }
+        let Some(log) = self.newest_game_log() else {
+            self.toast("No game log yet - play first, then report");
+            return;
+        };
+        let Ok(mut text) = std::fs::read(&log) else {
+            self.toast("No game log yet - play first, then report");
+            return;
+        };
+        const MAX: usize = 3 << 20; // the end of the log is what matters
+        if text.len() > MAX {
+            text.drain(..text.len() - MAX);
+        }
+        let mut body = format!(
+            "launcher: user {}, server {}, log {}\n",
+            self.cfg.username,
+            self.cfg.server,
+            log.file_name().unwrap_or_default().to_string_lossy()
+        )
+        .into_bytes();
+        body.extend(text);
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        self.report.run(move || {
+            http::request("POST", &server, "/api/reports", Body::Raw(&body, "text/plain; charset=utf-8"), &token)
+        });
+    }
+
+    // ------------------------------------------------------------ friends --
+
+    /// The list every 15 s while the friends list is open, every minute when it
+    /// is closed, so a new friend request shows up (a notice, the badge).
+    fn poll_friends(&mut self, on_page: bool) {
+        if self.cfg.token.is_empty() {
+            return;
+        }
+        if self.friends_for != self.cfg.username {
+            self.friends_for = self.cfg.username.clone();
+            self.friends_body = Value::Null;
+            self.friends_at = None;
+        }
+        let every = Duration::from_secs(if on_page { 15 } else { 60 });
+        let due = self.friends_at.map(|t| t.elapsed() > every).unwrap_or(true);
+        if due && !self.friends.busy() {
+            let work = self.api("GET", "/api/friends".into(), None);
+            self.friends.run(work);
+            if !self.online.busy() {
+                let work = self.api("GET", "/api/online".into(), None);
+                self.online.run(work);
+            }
+            self.friends_at = Some(Instant::now());
+        }
+        if let Some(r) = self.online.take() {
+            if r.ok() {
+                self.online_body = r.body;
+            }
+        }
+        if let Some(r) = self.friends.take() {
+            if r.ok() {
+                let incoming: Vec<String> = string_list(&r.body, "incoming");
+                for who in incoming {
+                    if self.known_incoming.insert(who.clone()) && !self.friends_first && !on_page {
+                        self.toast(format!("{who} sent you a friend request"));
+                    }
+                }
+                self.friends_first = false;
+                self.friends_body = r.body;
+            } else if on_page && !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+    }
+
+    fn friend_action(&mut self, method: &'static str, name: String) {
+        if self.friend_action.busy() || name.is_empty() {
+            return;
+        }
+        let work = if method == "DELETE" {
+            self.api("DELETE", format!("/api/friends/{}", http::url_path(&name)), None)
+        } else {
+            self.api("POST", "/api/friends".into(), Some(json!({"username": name})))
+        };
+        self.friend_action.run(work);
+    }
+
+    // ----------------------------------------------------------- settings --
+
+    /// The game's settings, re-read every couple of seconds: the in-game F1
+    /// menu edits the same file.
+    fn game_settings(&mut self) -> &mut GameSettings {
+        let stale = self.settings.is_none()
+            || self.settings_for != self.cfg.install_dir
+            || self.settings_at.elapsed() > Duration::from_secs(2);
+        if stale {
+            self.settings = Some(GameSettings::load(&self.install_path()));
+            self.settings_for = self.cfg.install_dir.clone();
+            self.settings_at = Instant::now();
+        }
+        self.settings.as_mut().unwrap()
+    }
+
+    fn upscale_names(effect: &str) -> Vec<String> {
+        let mut names: Vec<String> = EFFECT_NAMES.iter().map(|s| s.to_string()).collect();
+        // Another effect picked in the F1 menu shows as is.
+        if !EFFECTS.contains(&effect) {
+            names.push(effect.to_string());
+        }
+        names
+    }
+
+    fn set_graphic(&mut self, key: &str, index: i32) {
+        let i = index.max(0) as usize;
+        let s = self.game_settings();
+        match key {
+            "fps" => s.set_int("fps_cap", FPS_CAPS[i.min(FPS_CAPS.len() - 1)]),
+            // The game's display_mode (0 windowed, 1 borderless, 2 fullscreen); "fullscreen"
+            // too, for game builds that only know that one.
+            "display" => {
+                s.set_int("display_mode", i.min(2) as i32);
+                s.set_bool("fullscreen", i > 0);
+            }
+            "size" => {
+                let (w, h) = WINDOW_SIZES[i.min(WINDOW_SIZES.len() - 1)];
+                s.set_int("window_width", w);
+                s.set_int("window_height", h);
+            }
+            "render" => s.set_int("supersampling", i as i32 + 1),
+            "upscale" if i < EFFECTS.len() => s.set_str("ffx_effect", EFFECTS[i]),
+            "upscale" => return,
+            "aniso" => s.set_int("anisotropic", i as i32),
+            "aa" => s.set_bool("fxaa", i == 1),
+            _ => return,
+        }
+        let saved = s.save();
+        self.settings_at = Instant::now();
+        let running = self.game_running();
+        self.toast(match (saved, running) {
+            (true, true) => "Saved - restart the game to apply",
+            (true, false) => "Saved",
+            (false, _) => "Couldn't save the game's settings (is the install folder writable?)",
+        });
+    }
+
+    /// The "Proton folder" setting changed: save it and look for Protons again.
+    fn set_proton_dir(&mut self, dir: String) {
+        let dir = dir.trim().to_string();
+        if dir == self.cfg.proton_dir {
+            return;
+        }
+        self.cfg.proton_dir = dir;
+        self.cfg.save();
+        self.runners = runner::detect_all(&self.cfg.proton_dir);
+    }
+
+    fn runner_choices(&self) -> (Vec<String>, i32) {
+        let auto = match self.runners.first() {
+            Some(best) => format!("Automatic ({})", best.label()),
+            None => "Automatic (nothing found)".into(),
+        };
+        let mut names = vec![auto];
+        names.extend(self.runners.iter().map(Runner::label));
+        let mut index = self.runners.iter().position(|r| r.setting() == self.cfg.runner).map(|i| i as i32 + 1).unwrap_or(0);
+        if index == 0 && self.cfg.runner != "auto" && !self.cfg.runner.is_empty() {
+            names.push(format!("Custom ({})", self.cfg.runner));
+            index = names.len() as i32 - 1;
+        }
+        (names, index)
+    }
+
+    fn runner_note(&self) -> String {
+        match runner::resolve(&self.cfg.runner, &self.cfg.proton_dir) {
+            None => "No Proton or wine found. Install Steam (with any Proton from its library) or wine, then restart RinkSide.".into(),
+            Some(Runner::Proton { proton, .. }) => format!("Uses {}", proton.display()),
+            Some(r) => format!("Uses {}", r.label()),
+        }
+    }
+
+    // ------------------------------------------------------- the window's --
+
+    /// What a button, field or switch in the window asked for.
+    pub fn call(&mut self, action: &str, args: &Value) {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(0) as i32;
+        match action {
+            "navigate" => self.view.page = text("page"),
+            "set_friends_open" => self.view.friends_open = flag("open"),
+            "set_theme" => {
+                let theme = text("theme");
+                if matches!(theme.as_str(), "light" | "dark" | "system") {
+                    self.cfg.theme = theme.clone();
+                    self.cfg.save();
+                    self.view.theme = theme;
+                }
+            }
+
+            "log_in" | "create_account" => {
+                let body = json!({"username": text("user"), "password": text("pass")});
+                let server = self.cfg.server.clone();
+                let path = if action == "log_in" { "/api/login" } else { "/api/register" };
+                self.auth.run(move || http::request("POST", &server, path, Body::Json(&body), ""));
+            }
+
+            "choose_iso" => self.pick("iso", "Choose your NHL Legacy disc image", false, true),
+            "choose_install_folder" => self.pick("dir", "Choose where to install the game", true, false),
+            "browse_runner" => self.pick("runner", "Choose a Proton 'proton' script or a 'wine' program", false, false),
+            "browse_proton_dir" => self.pick("proton_dir", "Choose a Proton folder, or a folder of Protons", true, false),
+            "proton_dir_edited" => {
+                self.view.proton_dir = text("text");
+                self.set_proton_dir(text("text"));
+            }
+            "iso_edited" => {
+                self.view.iso_path = text("text");
+                self.cfg.last_iso = text("text");
+                self.cfg.save();
+            }
+            "install_to_edited" => self.view.install_to = text("text"),
+            "install" => {
+                let (iso, dir) = (self.view.iso_path.clone(), self.view.install_to.clone());
+                if !iso.is_empty() && !dir.is_empty() && !self.install.lock().unwrap().running {
+                    self.cfg.last_iso = iso.clone();
+                    self.cfg.save();
+                    self.start_install(iso, dir);
+                }
+            }
+            "move_install" => {
+                if self.game_running() || self.busy_with_game_files() {
+                    self.toast("Close the game and wait for the downloads before moving it");
+                    return;
+                }
+                self.pick("move", "Choose the folder to move the game to", true, false);
+            }
+            "use_folder" => {
+                let dir = self.view.install_to.clone();
+                if Path::new(&dir).join(paths::GAME_EXE).is_file() {
+                    self.cfg.install_dir = dir.clone();
+                    self.cfg.save();
+                    self.view.page = "Play".into();
+                    self.toast(format!("Using {dir}"));
+                } else {
+                    self.toast(format!("No {} in that folder", paths::GAME_EXE));
+                }
+            }
+            "get_rosters" => {
+                if !self.game_running() {
+                    self.sync_rosters_now();
+                    self.start_art_sync();
+                }
+            }
+            "set_classic_rosters" => {
+                let on = flag("on");
+                self.cfg.classic_rosters = on;
+                self.cfg.save();
+                self.apply_pack_choices();
+                let waiting = self.packs_changed;
+                self.toast(match (on, waiting) {
+                    (true, false) => "Using the original 2014-15 rosters - offline only",
+                    (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
+                    (false, _) => "Using the 2026-27 rosters",
+                });
+            }
+            "set_latest_art" => {
+                let on = flag("on");
+                self.cfg.latest_art = on;
+                self.cfg.save();
+                self.apply_pack_choices();
+                if !on {
+                    self.toast("Back to the game's own photos, logos and jerseys - online still works");
+                }
+            }
+
+            "play_online" => self.start_game_online(),
+            "report_problem" => self.report_problem(),
+
+            "refresh_profile" => self.stats_for = None,
+            "open_leaderboard" => {
+                let _ = open::that_detached(&self.cfg.server);
+            }
+
+            "accept_friend" => self.friend_action("POST", text("name")),
+            "remove_friend" => self.friend_action("DELETE", text("name")),
+            "add_friend" => self.friend_action("POST", text("name").trim().to_string()),
+            "refresh_friends" => self.friends_at = None,
+
+            "set_graphic" => self.set_graphic(&text("key"), int("index")),
+            "set_runner" => {
+                let index = int("index");
+                let setting = match index {
+                    i if i >= 1 && (i as usize) <= self.runners.len() => self.runners[i as usize - 1].setting(),
+                    i if i >= 1 => return, // the custom entry: unchanged
+                    _ => "auto".into(),
+                };
+                self.cfg.runner = setting;
+                self.cfg.save();
+            }
+            "check_updates" => self.start_update(),
+            "set_auto_update" => {
+                self.cfg.auto_update = flag("on");
+                self.view.auto_update = self.cfg.auto_update;
+                self.cfg.save();
+            }
+            "sign_out" => {
+                // Ends the sign-in on the server too (fire and forget: signed out here either way).
+                let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+                std::thread::spawn(move || http::request("POST", &server, "/api/logout", Body::Json(&json!({})), &token));
+                self.cfg.token.clear();
+                self.cfg.save();
+                self.stats_for = None;
+            }
+            "change_password" => {
+                if text("fresh") != text("again") {
+                    self.toast("The new passwords don't match");
+                    return;
+                }
+                let body = json!({"password": text("current"), "new_password": text("fresh")});
+                let work = self.api("POST", "/api/password".into(), Some(body));
+                self.password.run(work);
+            }
+            _ => eprintln!("launcher: unknown action {action}"),
+        }
+        self.tick();
+    }
+
+    /// Collects finished work and brings the view up to date.
+    pub fn tick(&mut self) {
+        self.finish_update();
+        self.finish_art_sync();
+        let page = self.view.page.clone();
+
+        // File and folder pickers.
+        let picked = self.picked.lock().unwrap().take();
+        if let Some((kind, path)) = picked {
+            let text = path.to_string_lossy().into_owned();
+            match kind.as_str() {
+                "iso" => {
+                    self.view.iso_path = text.clone();
+                    self.cfg.last_iso = text;
+                    self.cfg.save();
+                }
+                "dir" => self.view.install_to = text,
+                "move" => self.start_move(&path),
+                "proton_dir" => {
+                    self.view.proton_dir = text.clone();
+                    self.set_proton_dir(text);
+                }
+                _ => {
+                    self.cfg.runner = text;
+                    self.cfg.save();
+                }
+            }
+        }
+
+        // Moving the game.
+        match self.moving.take() {
+            Some(Ok((dir, note))) => {
+                let text = dir.to_string_lossy().into_owned();
+                self.cfg.install_dir = text.clone();
+                self.cfg.save();
+                self.view.install_to = text.clone();
+                self.toast(if note.is_empty() { format!("Moved to {text}") } else { format!("Moved to {text}; {note}") });
+            }
+            Some(Err(e)) => self.toast(format!("Not moved: {e}")),
+            None => {}
+        }
+        self.view.moving = self.moving.busy();
+
+        // Account.
+        if let Some(r) = self.auth.take() {
+            if r.ok() {
+                self.cfg.token = r.str("token");
+                let name = r.str("username");
+                if !name.is_empty() {
+                    self.cfg.username = name;
+                }
+                self.cfg.offline = false;
+                self.cfg.save();
+                self.view.page = "Play".into();
+                let user = self.cfg.username.clone();
+                self.toast(format!("Signed in as {user}"));
+            } else {
+                self.toast(r.error);
+            }
+        }
+        self.view.auth_busy = self.auth.busy();
+        if let Some(r) = self.password.take() {
+            if r.ok() {
+                self.cfg.token = r.str("token");
+                self.cfg.save();
+                self.password_changes += 1;
+                self.toast("Password changed - every other PC is signed out");
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+
+        // Install.
+        self.finish_install();
+        {
+            let st = self.install.lock().unwrap();
+            self.view.installing = st.running;
+            if st.running {
+                self.view.install_step = if st.stage > 0 {
+                    format!("Step {} of {}: {}", st.stage, st.stage_count, st.stage_text)
+                } else {
+                    st.stage_text.clone()
+                };
+                self.view.install_progress = st.overall();
+                let secs = st.started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+                let item = if st.item.is_empty() { String::new() } else { format!("{}   ", st.item) };
+                self.view.install_detail =
+                    format!("{item}{}:{:02} elapsed - keep RinkSide open until it says you're ready", secs / 60, secs % 60);
+            }
+            if self.view.install_log.len() != st.log.len() {
+                self.view.install_log = st.log.clone();
+            }
+        }
+        self.view.install_failure = self.install_failure.clone();
+        let installed = self.cfg.installed();
+        self.view.installed = installed;
+        self.view.current_install = self.cfg.install_dir.clone();
+        if installed {
+            let pack = packs::installed_pack(&self.install_path());
+            self.view.rosters_in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
+        }
+        match self.roster.take() {
+            Some(Ok(true)) => {
+                let pack = packs::installed_pack(&self.install_path());
+                self.toast(format!("Rosters installed: {pack}"));
+            }
+            Some(Err(e)) => self.toast(format!("Rosters not updated: {e}")),
+            _ => {}
+        }
+        if self.packs_changed {
+            self.apply_pack_choices();
+        }
+        self.view.latest_art = self.cfg.latest_art;
+        self.view.classic_rosters = self.cfg.classic_rosters;
+        self.view.rosters_busy = self.roster.busy() || self.art.busy();
+
+        // Play.
+        self.finish_game_start();
+        self.view.game_running = self.game_running();
+        self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
+        self.view.server_host = self.cfg.server_host();
+        if let Some(r) = self.report.take() {
+            if !self.signed_out(&r) {
+                let msg = if r.ok() { format!("Report sent ({}) - thanks!", r.str("report")) } else { r.error };
+                self.toast(msg);
+            }
+        }
+        self.view.report_busy = self.report.busy();
+
+        // Account state.
+        let signed_in = !self.cfg.token.is_empty();
+        self.view.signed_in = signed_in;
+        self.view.username = self.cfg.username.clone();
+        self.view.initial = initial(&self.cfg.username);
+
+        // Profile: loaded on the Profile page (and Play, which shows the
+        // rating), again after Refresh.
+        if signed_in
+            && (page == "Profile" || page == "Play")
+            && self.stats_for.as_deref() != Some(self.cfg.username.as_str())
+            && !self.stats.busy()
+        {
+            let path = format!("/api/players/{}", http::url_path(&self.cfg.username));
+            let work = self.api("GET", path, None);
+            self.stats.run(work);
+            self.stats_for = Some(self.cfg.username.clone());
+        }
+        if let Some(r) = self.stats.take() {
+            if r.ok() {
+                self.view.profile = profile::profile(&r.body, &self.cfg.username);
+                self.view.recent = profile::recent_games(&r.body, &self.cfg.username);
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+        if !signed_in && self.view.profile.loaded {
+            self.view.profile = Profile::default();
+            self.view.recent.clear();
+        }
+        self.view.profile_busy = self.stats.busy();
+
+        // Friends.
+        self.poll_friends(self.view.friends_open && page != "Account");
+        if let Some(r) = self.friend_action.take() {
+            if !r.ok() {
+                if !self.signed_out(&r) {
+                    self.toast(r.error);
+                }
+            } else if r.str("status") == "requested" {
+                self.toast("Friend request sent");
+            }
+            self.friends_at = None; // refresh now
+        }
+        if !signed_in {
+            self.friends_body = Value::Null;
+        }
+        self.refresh_people();
+        self.view.friends_busy = self.friends.busy();
+        self.view.friend_action_busy = self.friend_action.busy();
+
+        // Settings.
+        if installed && page == "Settings" {
+            self.refresh_graphics();
+        }
+        let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
+        if !cfg!(windows) && self.runner_key != runner_key {
+            let (names, index) = self.runner_choices();
+            self.view.runner_names = names;
+            self.view.runner_index = index;
+            self.view.runner_note = self.runner_note();
+            self.runner_key = runner_key;
+        }
+        self.view.update_busy = self.update.busy();
+        self.view.update_note = self.update_note.clone();
+        self.view.password_busy = self.password.busy();
+        self.view.password_changes = self.password_changes;
+
+        // The status line.
+        self.view.activity = if self.update.busy() {
+            format!("Updating... {}%", self.update_progress.load(Ordering::Relaxed) / 10)
+        } else if self.moving.busy() {
+            let (done, total) = (self.move_done.load(Ordering::Relaxed), self.move_total.load(Ordering::Relaxed));
+            if total > 0 {
+                format!("Moving the game... {}%", done * 100 / total)
+            } else {
+                "Moving the game...".into()
+            }
+        } else if (self.art.busy() || self.launch.busy()) && self.art_total.load(Ordering::Relaxed) > 0 {
+            format!(
+                "Downloading player photos and team logos... {} of {}",
+                self.art_done.load(Ordering::Relaxed),
+                self.art_total.load(Ordering::Relaxed)
+            )
+        } else {
+            String::new()
+        };
+        self.view.toast = if self.toast_at.elapsed() < TOAST_FOR { self.toast.clone() } else { String::new() };
+        if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
+            demo(&mut self.view);
+        }
+    }
+
+    /// The friends list and who's online, from the server's last answers.
+    fn refresh_people(&mut self) {
+        let body = &self.friends_body;
+        let friends: Vec<Friend> = body
+            .get("friends")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|f| {
+                        let name = f.get("username").and_then(Value::as_str).unwrap_or("");
+                        Friend {
+                            name: name.into(),
+                            initial: initial(name),
+                            online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
+                            status: f.get("status").and_then(Value::as_str).unwrap_or("").into(),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.view.friends_online = friends.iter().filter(|f| f.online).count() as i32;
+        self.view.friends = friends;
+        let incoming = string_list(body, "incoming");
+        self.view.incoming_requests = incoming.len() as i32;
+        self.view.incoming = incoming;
+        self.view.outgoing = string_list(body, "outgoing");
+        self.view.friends_loaded = body.is_object();
+
+        let me = self.cfg.username.to_lowercase();
+        let among = |key: &str, name: &str| {
+            let n = name.to_lowercase();
+            body.get(key).and_then(Value::as_array).is_some_and(|list| {
+                list.iter()
+                    .any(|v| v.as_str().or_else(|| v.get("username").and_then(Value::as_str)).is_some_and(|f| f.to_lowercase() == n))
+            })
+        };
+        self.view.online_players = self
+            .online_body
+            .get("players")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| {
+                        let name = p.get("username").and_then(Value::as_str)?;
+                        let relation = if name.to_lowercase() == me {
+                            "You"
+                        } else if among("friends", name) {
+                            "Friend"
+                        } else if among("outgoing", name) {
+                            "Request sent"
+                        } else if among("incoming", name) {
+                            "Wants to be friends"
+                        } else {
+                            ""
+                        };
+                        Some(OnlinePlayer {
+                            name: name.into(),
+                            initial: initial(name),
+                            in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
+                            status: p.get("status").and_then(Value::as_str).unwrap_or("").into(),
+                            relation: relation.into(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// The graphics choices, as the game's settings file has them now.
+    fn refresh_graphics(&mut self) {
+        let gs = self.game_settings().clone();
+        let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
+        let effect = gs.str("ffx_effect", "bilinear");
+        let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
+        // As the game reads it (nhl_settings.h LoadDisplayMode): display_mode, else the old switch.
+        let display = match gs.int("display_mode", -1) {
+            m @ 0..=2 => m,
+            _ => gs.bool("fullscreen", false) as i32,
+        };
+        let key = format!(
+            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}",
+            gs.int("supersampling", 1),
+            gs.int("anisotropic", 5),
+            gs.bool("fxaa", false)
+        );
+        if self.settings_key == key {
+            return;
+        }
+        let v = &mut self.view;
+        v.fps_index = FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32;
+        v.display_index = display;
+        let mut sizes: Vec<String> = WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect();
+        let size_index = match WINDOW_SIZES.iter().position(|&s| s == (w, h)) {
+            Some(i) => i,
+            None => {
+                sizes.push(format!("{w} x {h}"));
+                sizes.len() - 1
+            }
+        };
+        v.window_sizes = sizes;
+        v.window_size_index = size_index as i32;
+        v.render_index = (gs.int("supersampling", 1) >= 2) as i32;
+        let names = App::upscale_names(&effect);
+        v.upscale_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1) as i32;
+        v.upscale_names = names;
+        let aniso = gs.int("anisotropic", 5);
+        v.aniso_index = if (0..=5).contains(&aniso) { aniso } else { 5 };
+        v.aa_index = gs.bool("fxaa", false) as i32;
+        self.settings_key = key;
+    }
+}
+
+fn string_list(body: &Value, key: &str) -> Vec<String> {
+    body.get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// A person's first letter, for their avatar.
+fn initial(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
+}
+
+/// Whether the game can be installed and played here. NHLLAUNCHER_PREVIEW_MAC=1
+/// shows the Mac version of the pages on any system.
+fn game_runs_here() -> bool {
+    rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
+}
+
+// ---------------------------------------------------------------- window --
+
+/// The view as the window first draws it.
+#[tauri::command]
+pub fn snapshot(app: tauri::State<'_, Shared>) -> View {
+    let mut a = app.lock().unwrap();
+    a.tick();
+    a.view.clone()
+}
+
+/// A button, field or switch; answers with the view after it.
+#[tauri::command]
+pub fn call(app: tauri::State<'_, Shared>, action: String, args: Option<Value>) -> View {
+    let mut a = app.lock().unwrap();
+    a.call(&action, &args.unwrap_or(Value::Null));
+    a.view.clone()
+}
+
+/// Starts the tick: every 100 ms, the view goes to the window when it changed.
+pub fn start(handle: AppHandle, app: Shared) {
+    app.lock().unwrap().handle = Some(handle.clone());
+    let h = handle.clone();
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let (view, quit) = {
+                let mut a = app.lock().unwrap();
+                a.tick();
+                (a.view.clone(), a.quit)
+            };
+            let text = serde_json::to_string(&view).unwrap_or_default();
+            if text != last {
+                let _ = handle.emit("state", &view);
+                last = text;
+            }
+            if quit {
+                handle.exit(0);
+                break;
+            }
+        }
+    });
+    // The window shows itself once it has drawn; this is in case it can't.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2500));
+        if let Some(w) = h.get_webview_window("main") {
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.show();
+            }
+        }
+    });
+}
+
+/// NHLLAUNCHER_DEMO=1: sample data on every page, for reviewing the design
+/// without a server or an install.
+fn demo(v: &mut View) {
+    use crate::view::RecentGame;
+    let mode = std::env::var("NHLLAUNCHER_DEMO").unwrap_or_default();
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in.
+    if mode == "signedout" {
+        v.signed_in = false;
+        v.username.clear();
+        v.incoming_requests = 0;
+        v.installed = true;
+        v.current_install = r"D:\Games\NHL Legacy".into();
+        v.server = "https://nhllegacy.duckdns.org".into();
+        return;
+    }
+    v.signed_in = true;
+    v.username = "RinkRat".into();
+    v.initial = "R".into();
+    v.installed = true;
+    v.current_install = r"D:\Games\NHL Legacy".into();
+    v.rosters_in_use = "RinkSide 2026-27 (Oct 20)".into();
+    if mode == "fresh" {
+        v.rosters_in_use = "the game's own (2014-15)".into();
+    }
+    if mode == "classic" {
+        v.classic_rosters = true;
+        v.rosters_in_use = "the game's own (2014-15)".into();
+    }
+    v.server_host = "nhllegacy.duckdns.org".into();
+    v.profile = Profile {
+        loaded: true,
+        username: "RinkRat".into(),
+        joined: "2025-09-14".into(),
+        elo: 1184,
+        rank: "Starter".into(),
+        rank_index: 2,
+        placed: true,
+        placement: String::new(),
+        wins: 23,
+        losses: 14,
+        draws: 3,
+        games: 40,
+        goals_for: 131,
+        goals_against: 102,
+    };
+    let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
+        opponent: o.into(),
+        opponent_elo: elo,
+        score: score.into(),
+        result,
+        elo_text: e.into(),
+        elo_tone: tone,
+    };
+    v.recent = vec![
+        game("mapleleafs_fan", 1210, "4  -  2", 1, "1184  +14", 1),
+        game("bigbadbruins", 1120, "1  -  3", 2, "1170  -11", 2),
+        game("habs4life", 990, "2  -  2", 3, "Unranked", 0),
+        game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
+    ];
+    let friend = |n: &str, online: bool, status: &str| Friend { name: n.into(), initial: initial(n), online, status: status.into() };
+    v.friends = vec![
+        friend("bigbadbruins", true, "Queue: Ranked"),
+        friend("habs4life", false, ""),
+        friend("oilerz", true, "Playing Versus"),
+    ];
+    v.friends_online = 2;
+    let player = |n: &str, in_game: bool, status: &str, relation: &str| OnlinePlayer {
+        name: n.into(),
+        initial: initial(n),
+        in_game,
+        status: status.into(),
+        relation: relation.into(),
+    };
+    v.online_players = vec![
+        player("bigbadbruins", true, "Queue: Ranked", "Friend"),
+        player("RinkRat", false, "In launcher", "You"),
+        player("sniper99", true, "Playing Team Play", ""),
+        player("twigs", false, "In launcher", ""),
+    ];
+    v.friends_loaded = true;
+    v.incoming = vec!["sens_army".into()];
+    v.incoming_requests = 1;
+    v.outgoing = vec!["canucks99".into()];
+}

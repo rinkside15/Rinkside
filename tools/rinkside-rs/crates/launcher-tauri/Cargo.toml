@@ -1,0 +1,37 @@
+# RinkSide's launcher on Tauri 2: the same behavior as crates/launcher (Slint),
+# with an HTML/CSS interface in ui/ that matches the website. Its own workspace,
+# so the Slint programs and their Linux build don't need WebKitGTK.
+#
+#   cargo build --release      (from this folder)
+#
+# Linux needs webkit2gtk-4.1 and libsoup-3.0 (build: their -dev packages).
+[package]
+name = "rinkside-tauri"
+description = "RinkSide: install NHL Legacy from your own disc, play online, profile and friends"
+version = "0.9.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT"
+
+[workspace]
+
+[[bin]]
+name = "rinkside"
+path = "src/main.rs"
+
+[dependencies]
+rinkside-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.12", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2.8"
+open = "5"
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

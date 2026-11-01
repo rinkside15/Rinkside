@@ -1,0 +1,818 @@
+// The launcher window. The Rust side (src/app.rs) sends one state object
+// whenever anything changes (the "state" event); this draws it, and every
+// button, field and switch goes back as call(action, args). Nothing here
+// decides anything the Rust side should.
+
+(() => {
+  "use strict";
+
+  const TAURI = window.__TAURI__;
+  // A browser preview (scripts outside this folder) can stand in for Tauri.
+  const bridge = TAURI
+    ? { invoke: TAURI.core.invoke, listen: TAURI.event.listen, win: TAURI.window.getCurrentWindow() }
+    : window.RS_PREVIEW;
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  // --- Icons ---------------------------------------------------------------
+
+  const P = {
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M15.5 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.3c2.1.8 3.5 2.9 3.5 5.7"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/>',
+    panel: '<rect x="3" y="4" width="18" height="16"/><path d="M15 4v16"/>',
+    plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    x: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    chev: '<path d="M6 9l6 6 6-6"/>',
+    disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+    folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
+    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>',
+    server: '<rect x="3" y="4" width="18" height="7"/><rect x="3" y="13" width="18" height="7"/><path d="M7 7.5h.01"/><path d="M7 16.5h.01"/>',
+    winMin: '<path d="M5 12h14"/>',
+    winMax: '<rect x="5.5" y="5.5" width="13" height="13"/>',
+    winRestore: '<rect x="5.5" y="8.5" width="10" height="10"/><path d="M8.5 8.5v-3h10v10h-3"/>',
+    winClose: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+  };
+  // The website's own arrows (heavier, square ends, 32 grid).
+  const P32 = {
+    arrow: '<path d="M3 16h24M18 7l9 9-9 9"/>',
+    down: '<path d="M16 3v21M7 15l9 9 9-9M4 29h24"/>',
+    play: '<path d="M8 4v24l20-12z" fill="currentColor" stroke-linejoin="miter"/>',
+  };
+  function icon(name) {
+    if (P32[name]) {
+      return `<svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">${P32[name]}</svg>`;
+    }
+    const w = name.startsWith("win") ? 1.3 : 2;
+    return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="square" aria-hidden="true">${P[name] || ""}</svg>`;
+  }
+  function fillIcons(root = document) {
+    $$("i[data-i]", root).forEach((el) => { el.outerHTML = icon(el.dataset.i); });
+  }
+
+  // --- Talking to the Rust side -----------------------------------------------
+
+  let S = null;
+  let lastJson = "";
+
+  function call(action, args = {}) {
+    return bridge.invoke("call", { action, args }).then(apply).catch((e) => console.error("call", action, e));
+  }
+  function apply(next) {
+    if (!next) return;
+    const json = JSON.stringify(next);
+    if (json === lastJson) return;
+    lastJson = json;
+    S = next;
+    render();
+  }
+
+  // Small DOM helpers that only touch what changed (so focus, hover and
+  // running animations are left alone).
+  function setText(el, v) { v = String(v ?? ""); if (el.textContent !== v) el.textContent = v; }
+  function show(el, on) { if (el.hidden === !!on) el.hidden = !on; }
+  function setVal(input, v) { if (document.activeElement !== input && input.value !== v) input.value = v; }
+  function rebuild(el, key, make) { if (el._key !== key) { el._key = key; el.innerHTML = make(); fillIcons(el); } }
+  const held = (el) => el._hold && el._hold > Date.now();
+  const hold = (el, ms = 900) => { el._hold = Date.now() + ms; };
+
+  // --- Controls ---------------------------------------------------------------
+
+  // Apple's switch. Flips at once; the Rust side's answer confirms it.
+  function Switch(el, onToggle) {
+    el.setAttribute("role", "switch");
+    el.setAttribute("aria-checked", "false");
+    el.innerHTML = '<span class="knob"></span>';
+    el.addEventListener("click", () => {
+      const on = el.getAttribute("aria-checked") !== "true";
+      el.setAttribute("aria-checked", String(on));
+      hold(el);
+      onToggle(on);
+    });
+    return {
+      set(on, enabled = true) {
+        el.disabled = !enabled;
+        if (!held(el)) el.setAttribute("aria-checked", String(!!on));
+      },
+    };
+  }
+
+  // A dropdown: the current choice on a rule, a menu that drops out of it.
+  let openMenu = null;
+  function closeMenu() {
+    if (!openMenu) return;
+    const { menu, btn } = openMenu;
+    openMenu = null;
+    btn.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    menu.classList.add("closing");
+    menu.addEventListener("animationend", () => menu.remove(), { once: true });
+    setTimeout(() => menu.remove(), 300);
+  }
+  function Select(host, onPick) {
+    host.innerHTML = `<button type="button" class="select-btn" aria-haspopup="listbox" aria-expanded="false"><span></span>${icon("chev")}</button>`;
+    const btn = host.firstElementChild;
+    const label = btn.firstElementChild;
+    let options = [];
+    let index = 0;
+    const paint = () => setText(label, options[index] ?? "");
+    function pick(i) {
+      index = i;
+      paint();
+      hold(btn);
+      closeMenu();
+      onPick(i);
+      btn.focus({ preventScroll: true });
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (openMenu && openMenu.btn === btn) { closeMenu(); return; }
+      closeMenu();
+      const menu = document.createElement("div");
+      menu.className = "menu";
+      menu.setAttribute("role", "listbox");
+      menu.innerHTML = options.map((o, i) =>
+        `<button type="button" role="option" data-i="${i}" class="${i === index ? "on" : ""}"><span>${esc(o)}</span>${i === index ? icon("check") : ""}</button>`).join("");
+      document.body.appendChild(menu);
+      const r = btn.getBoundingClientRect();
+      const h = menu.offsetHeight;
+      const below = innerHeight - r.bottom - 12;
+      menu.style.minWidth = r.width + "px";
+      menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 12) + "px";
+      if (below < h && r.top > below) {
+        menu.classList.add("up");
+        menu.style.top = Math.max(12, r.top - h - 6) + "px";
+      } else {
+        menu.style.top = r.bottom + 6 + "px";
+      }
+      menu.addEventListener("click", (ev) => {
+        const b = ev.target.closest("button[data-i]");
+        if (b) pick(Number(b.dataset.i));
+      });
+      let hl = index;
+      const mark = () => $$("button", menu).forEach((b, i) => b.classList.toggle("hl", i === hl));
+      menu._key = (ev) => {
+        if (ev.key === "ArrowDown") { hl = Math.min(options.length - 1, hl + 1); mark(); ev.preventDefault(); }
+        else if (ev.key === "ArrowUp") { hl = Math.max(0, hl - 1); mark(); ev.preventDefault(); }
+        else if (ev.key === "Enter" || ev.key === " ") { pick(hl); ev.preventDefault(); }
+      };
+      btn.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+      openMenu = { menu, btn };
+    });
+    return {
+      set(opts, i, enabled = true) {
+        btn.disabled = !enabled;
+        options = opts;
+        if (!held(btn)) index = i;
+        paint();
+      },
+    };
+  }
+  document.addEventListener("click", (e) => { if (openMenu && !openMenu.menu.contains(e.target)) closeMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (!openMenu) return;
+    if (e.key === "Escape") { const b = openMenu.btn; closeMenu(); b.focus(); return; }
+    openMenu.menu._key(e);
+  });
+  addEventListener("resize", closeMenu);
+  document.addEventListener("scroll", closeMenu, true);
+
+  // A segmented choice with a sliding block of ink.
+  function Seg(host, items, onPick) {
+    host.innerHTML = '<span class="seg-ink"></span>' +
+      items.map(([v, t]) => `<button type="button" role="radio" data-v="${v}">${esc(t)}</button>`).join("");
+    const ink = host.firstElementChild;
+    let value = null;
+    function place() {
+      const b = $(`button[data-v="${value}"]`, host);
+      if (!b || !b.offsetWidth) return;
+      ink.style.width = b.offsetWidth + "px";
+      ink.style.transform = `translateX(${b.offsetLeft}px)`;
+    }
+    function paint() {
+      $$("button", host).forEach((b) => {
+        const on = b.dataset.v === value;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", String(on));
+      });
+      place();
+    }
+    host.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b || b.dataset.v === value) return;
+      value = b.dataset.v;
+      paint();
+      hold(host);
+      onPick(value, e);
+    });
+    return {
+      set(v) { if (!held(host) && v !== value) { value = v; paint(); } },
+      place,
+    };
+  }
+
+  // A number that counts to its new value.
+  function countTo(el, to) {
+    to = Number(to) || 0;
+    const from = Number(el.dataset.v ?? 0);
+    if (from === to && el.textContent !== "") return;
+    el.dataset.v = String(to);
+    if (reduceMotion.matches) { el.textContent = String(to); return; }
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 900);
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = String(Math.round(from + (to - from) * e));
+      if (k < 1 && el.dataset.v === String(to)) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // --- Theme ------------------------------------------------------------------
+
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  let themePref = (() => { try { return localStorage.getItem("rs-theme") || "light"; } catch (e) { return "light"; } })();
+  const resolveTheme = (p) => (p === "system" ? (darkQuery.matches ? "dark" : "light") : p);
+  function applyTheme(pref, from) {
+    themePref = pref;
+    try { localStorage.setItem("rs-theme", pref); } catch (e) {}
+    const root = document.documentElement;
+    const next = resolveTheme(pref);
+    if (root.dataset.theme === next) return;
+    const swap = () => { root.dataset.theme = next; };
+    if (from && document.startViewTransition && !reduceMotion.matches) {
+      // A circle of the new theme grows from where it was picked.
+      const x = from.clientX || innerWidth / 2;
+      const y = from.clientY || innerHeight / 2;
+      root.style.setProperty("--vx", x + "px");
+      root.style.setProperty("--vy", y + "px");
+      root.style.setProperty("--vr", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + "px");
+      document.startViewTransition(swap);
+    } else {
+      root.classList.add("theming");
+      swap();
+      setTimeout(() => root.classList.remove("theming"), 450);
+    }
+  }
+  darkQuery.addEventListener("change", () => { if (themePref === "system") applyTheme("system", null); });
+
+  // --- Frame: tabs, account, friends toggle, window buttons ---------------------
+
+  const app = $("#app");
+  const tabInk = $("#tabInk");
+  let page = null;
+  let pendingPage = null;
+
+  function placeTabInk() {
+    const b = $(`#tabs button[data-page="${page}"]`);
+    if (!b) { tabInk.style.opacity = "0"; return; }
+    tabInk.style.opacity = "1";
+    tabInk.style.width = b.offsetWidth - 20 + "px";
+    tabInk.style.transform = `translateX(${b.offsetLeft + 10}px)`;
+  }
+  function showPage(p) {
+    if (p === page) return;
+    page = p;
+    $$(".page").forEach((el) => {
+      const on = el.dataset.page === p;
+      el.hidden = !on;
+      if (on) {
+        el.classList.remove("enter");
+        void el.offsetWidth;
+        [...el.querySelectorAll(":scope > *, :scope > .inner > *")].forEach((c, i) => c.style.setProperty("--i", String(i)));
+        el.classList.add("enter");
+        el.scrollTop = 0;
+      }
+    });
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.page === p));
+    placeTabInk();
+    themeSeg.place();
+    closeMenu();
+  }
+  function navigate(p) {
+    pendingPage = p;
+    setTimeout(() => { if (pendingPage === p) pendingPage = null; }, 800);
+    showPage(p);
+    call("navigate", { page: p });
+  }
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) navigate(b.dataset.page); });
+  document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) navigate(g.dataset.go); });
+  $("#accountChip").addEventListener("click", () => navigate(S && S.signed_in ? "Profile" : "Account"));
+
+  let railOpen = true;
+  function setRail(open) {
+    railOpen = open;
+    hold($("#rail"));
+    paintRail();
+    call("set_friends_open", { open });
+  }
+  function paintRail() {
+    app.classList.toggle("rail-closed", !(railOpen && page !== "Account"));
+  }
+  $("#railToggle").addEventListener("click", () => setRail(!railOpen));
+  $("#railClose").addEventListener("click", () => setRail(false));
+
+  const win = bridge && bridge.win;
+  $("#winMin").addEventListener("click", () => win && win.minimize());
+  $("#winMax").addEventListener("click", () => win && win.toggleMaximize());
+  $("#winClose").addEventListener("click", () => win && win.close());
+  async function syncMaximized() {
+    if (!win || !win.isMaximized) return;
+    const max = await win.isMaximized();
+    app.classList.toggle("max", max);
+    $("#winMax").innerHTML = icon(max ? "winRestore" : "winMax");
+    $("#winMax").setAttribute("aria-label", max ? "Restore" : "Maximize");
+  }
+  if (win && win.onResized) win.onResized(syncMaximized);
+  addEventListener("resize", () => { placeTabInk(); themeSeg.place(); });
+
+  function renderFrame() {
+    const p = pendingPage || S.page;
+    if (pendingPage && S.page === pendingPage) pendingPage = null;
+    showPage(p);
+    if (!held($("#rail"))) railOpen = S.friends_open;
+    paintRail();
+
+    const chip = $("#accountChip");
+    rebuild(chip, `${S.signed_in}|${S.username}|${S.initial}`, () => S.signed_in
+      ? `<span class="avatar">${esc(S.initial || "?")}<span class="on"></span></span><span class="who">${esc(S.username)}</span>`
+      : `<span class="avatar ghost">${icon("user")}</span><span class="cta">Sign in</span>`);
+    const badge = $("#railBadge");
+    show(badge, S.incoming_requests > 0);
+    setText(badge, S.incoming_requests);
+    show($("#activity"), S.activity !== "");
+    setText($("#activityText"), S.activity);
+
+    const toast = $("#toast");
+    if (S.toast) setText($("#toastText"), S.toast);
+    toast.classList.toggle("show", S.toast !== "");
+
+    if (S.theme !== themePref) applyTheme(S.theme, null);
+    themeSeg.set(S.theme);
+  }
+
+  // --- Play ---------------------------------------------------------------------
+
+  const RANK_IMG = ["rookie", "prospect", "starter", "all-star", "hall-of-fame"].map((n) => `assets/${n}.png`);
+  const RANK_NAMES = ["Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame"];
+  const RANK_FLOORS = [0, 900, 1100, 1300, 1500];
+  const rankColor = (i) => (i >= 0 ? `var(--rank-${i})` : "");
+
+  function renderPlay() {
+    const supported = S.game_supported;
+    const onlineReady = supported && S.installed && !S.classic_rosters && S.signed_in;
+    const showRank = (onlineReady || (!supported && S.signed_in)) && S.profile.loaded;
+
+    const dot = $("#playDot");
+    dot.className = "sq " + (!supported ? "" : !S.installed ? "warn" : S.game_running ? "live" : "good");
+    setText($("#playStatus"), !supported ? "Coming soon to Mac"
+      : !S.installed ? "Not installed yet"
+      : S.game_running ? "The game is running"
+      : S.classic_rosters ? "Ready, offline"
+      : "Ready to play");
+    setText($("#playLede"), !supported ? "NHL Legacy can't run on a Mac yet. Mac support is coming soon. Until then you can sign in, check your profile and keep up with friends here."
+      : !S.installed ? "Install the game from your own disc to start playing."
+      : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
+      : !S.signed_in ? "Sign in to play ranked and friendly games online."
+      : "Ranked quick matches and games with friends on the RinkSide server.");
+
+    // The buttons for where things stand: [label, icon, action, enabled, kind].
+    const b = [];
+    if (!supported) {
+      b.push(["Coming soon", "arrow", "", false]);
+      if (!S.signed_in) b.push(["Sign in", "", "go:Account", true, "line"]);
+    } else if (!S.installed) {
+      b.push(["Install the game", "down", "go:Install", true]);
+    } else if (S.classic_rosters) {
+      b.push([S.game_running ? "Running" : "Play offline", "play", "play_online", !S.game_running && !S.launch_busy]);
+    } else if (!S.signed_in) {
+      b.push(["Sign in to play online", "arrow", "go:Account", true]);
+    } else {
+      b.push([S.game_running ? "Running" : S.launch_busy ? "Starting..." : "Play online", "play", "play_online", !S.game_running && !S.launch_busy, S.launch_busy ? "busy" : ""]);
+    }
+    const meta = onlineReady ? [S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
+    const cta = $("#playCta");
+    rebuild(cta, JSON.stringify([b, meta]), () => b.map(([t, ic, act, en, kind]) => kind === "line"
+      ? `<button type="button" class="btn line" data-act="${act}" ${en ? "" : "disabled"}>${esc(t)}</button>`
+      : `<button type="button" class="block ${kind || ""}" data-act="${act}" ${en ? "" : "disabled"}><span>${esc(t)}</span>${ic ? icon(ic) : ""}</button>`).join("")
+      + (meta ? `<p class="meta ${S.launch_busy ? "busy" : ""}"><span>${esc(meta[0])}</span><b>${esc(meta[1])}</b></p>` : ""));
+
+    const rank = $("#playRank");
+    show(rank, showRank);
+    if (showRank) {
+      const pr = S.profile;
+      const img = $("#playRankImg");
+      show(img, pr.placed);
+      if (pr.placed) img.src = RANK_IMG[pr.rank_index];
+      rank.style.setProperty("--rank-c", pr.placed ? rankColor(pr.rank_index) : "var(--ink-2)");
+      if (pr.placed) countTo($("#playElo"), pr.elo); else setText($("#playElo"), "Placement");
+      setText($("#playRankName"), pr.placed ? pr.rank : pr.placement);
+    }
+
+    show($("#playHelp"), supported && S.installed);
+    const report = $("#reportBtn");
+    report.disabled = !S.signed_in || S.report_busy;
+    setText(report, S.report_busy ? "Sending..." : "Report a problem");
+  }
+  $("#playCta").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.act;
+    if (act.startsWith("go:")) navigate(act.slice(3)); else if (act) call(act);
+  });
+  $("#playRank").addEventListener("click", () => navigate("Profile"));
+  $("#reportBtn").addEventListener("click", () => call("report_problem"));
+
+  // --- Install ------------------------------------------------------------------
+
+  const artSwitch = Switch($("#artSwitch"), (on) => call("set_latest_art", { on }));
+  let logOpen = null;
+
+  function renderInstall() {
+    const supported = S.game_supported;
+    setText($("#installSub"), supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
+    show($("#installSoon"), !supported);
+    show($("#installForm"), supported);
+    show($("#installFacts"), supported);
+
+    const iso = $("#isoPath");
+    const to = $("#installTo");
+    setVal(iso, S.iso_path);
+    setVal(to, S.install_to);
+    for (const el of [iso, to]) { el.disabled = S.installing; el.parentElement.classList.toggle("off", S.installing); }
+    $("#isoBrowse").disabled = S.installing;
+    $("#dirBrowse").disabled = S.installing;
+
+    show($("#installGo"), !S.installing);
+    show($("#installRun"), S.installing);
+    setText($("#installBtnText"), S.installed ? "Install again" : "Install");
+    $("#installBtn").disabled = !(S.iso_path && S.install_to);
+    if (S.installing) {
+      setText($("#installStep"), S.install_step);
+      setText($("#installPct"), Math.round(S.install_progress * 100) + "%");
+      $("#installBar").style.width = (S.install_progress * 100).toFixed(2) + "%";
+      setText($("#installDetail"), S.install_detail);
+    }
+
+    const failed = !S.installing && S.install_failure !== "";
+    show($("#installFail"), failed);
+    setText($("#installFailTitle"), "Install failed: " + S.install_failure);
+    show($("#installLogBox"), S.install_log !== "");
+    if (logOpen === null || (failed && !$("#installFail")._seen)) logOpen = failed;
+    $("#installFail")._seen = failed;
+    show($("#installLog"), logOpen);
+    setText($("#logToggle"), logOpen ? "Hide" : "Show");
+    const pre = $("#installLog");
+    if (pre.textContent !== S.install_log) {
+      const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+      pre.textContent = S.install_log;
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    }
+
+    const state = $("#instState");
+    state.className = "state" + (S.installed ? " good" : "");
+    setText(state, S.installed ? "Installed" : "Not installed");
+    show($("#instPath"), S.installed);
+    setText($("#instPathText"), S.current_install);
+    show($("#instNone"), !S.installed);
+    const move = $("#moveBtn");
+    show(move, S.installed);
+    move.disabled = S.moving || S.game_running || S.rosters_busy;
+    setText(move, S.moving ? "Moving..." : "Move to another folder");
+
+    show($("#rostersBox"), S.installed);
+    show($("#rostersBusy"), S.rosters_busy);
+    setText($("#rostersInUse"), "In use: " + S.rosters_in_use);
+    for (const [id, on] of [["#rosNew", !S.classic_rosters], ["#rosOld", S.classic_rosters]]) {
+      const r = $(id);
+      r.disabled = S.game_running;
+      if (!held(r)) r.setAttribute("aria-checked", String(on));
+    }
+    setText($("#rostersNote"), S.classic_rosters
+      ? "The game's original players and teams, as on the disc. Online play needs the current rosters, so the game starts offline."
+      : "RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.");
+    setText($("#artTitle"), S.classic_rosters
+      ? "Current player photos, team logos and 2026-27 uniforms (needs the 2026-27 rosters)"
+      : "Current player photos, team logos and 2026-27 uniforms");
+    artSwitch.set(S.latest_art && !S.classic_rosters, !S.classic_rosters && !S.game_running);
+    const now = $("#rostersNow");
+    show(now, !S.classic_rosters);
+    now.disabled = S.rosters_busy || S.game_running;
+    setText($("span", now), S.rosters_busy ? "Downloading..." : "Update now");
+  }
+  $("#isoPath").addEventListener("input", (e) => call("iso_edited", { text: e.target.value }));
+  $("#installTo").addEventListener("input", (e) => call("install_to_edited", { text: e.target.value }));
+  $("#isoBrowse").addEventListener("click", () => call("choose_iso"));
+  $("#dirBrowse").addEventListener("click", () => call("choose_install_folder"));
+  $("#installBtn").addEventListener("click", () => call("install"));
+  $("#logToggle").addEventListener("click", () => { logOpen = !logOpen; render(); });
+  $("#useFolder").addEventListener("click", () => call("use_folder"));
+  $("#moveBtn").addEventListener("click", () => call("move_install"));
+  $("#rostersNow").addEventListener("click", () => call("get_rosters"));
+  for (const [id, classic] of [["#rosNew", false], ["#rosOld", true]]) {
+    $(id).addEventListener("click", () => {
+      if (S.classic_rosters === classic) return;
+      $("#rosNew").setAttribute("aria-checked", String(!classic));
+      $("#rosOld").setAttribute("aria-checked", String(classic));
+      hold($("#rosNew")); hold($("#rosOld"));
+      call("set_classic_rosters", { on: classic });
+    });
+  }
+
+  // --- Account ------------------------------------------------------------------
+
+  let creating = false;
+  const acct = { user: $("#acctUser"), pass: $("#acctPass"), again: $("#acctAgain") };
+
+  function renderAccount() {
+    const busy = S.auth_busy;
+    const user = acct.user.value, pass = acct.pass.value, again = acct.again.value;
+    const short = creating && pass !== "" && [...pass].length < 8;
+    const mismatch = creating && again !== "" && again !== pass;
+    setText($("#acctTitle"), creating ? "Create your account" : "Sign in");
+    setText($("#acctLede"), creating
+      ? "Pick a username other players will see. You can sign in with it on any PC."
+      : "Play online, keep your Elo rating and your friends.");
+    acct.user.placeholder = creating ? "Choose a username" : "Your RinkSide username";
+    acct.pass.placeholder = creating ? "Choose a password" : "Password";
+    const note = $("#passNote");
+    setText(note, short ? "At least 8 characters" : creating ? "8 or more characters" : "");
+    note.classList.toggle("warn", short);
+    setText($("#againNote"), mismatch ? "Doesn't match" : "");
+    $("#againBox").classList.toggle("open", creating);
+    acct.again.tabIndex = creating ? 0 : -1;
+    for (const el of Object.values(acct)) el.disabled = busy;
+    const can = !busy && user !== "" && pass !== "" && (!creating || (!short && again === pass));
+    const submit = $("#acctSubmit");
+    submit.disabled = !can;
+    submit.classList.toggle("busy", busy);
+    setText($("#acctSubmitText"), creating ? (busy ? "Creating your account..." : "Create account") : (busy ? "Signing in..." : "Sign in"));
+    setText($("#acctSwitchText"), creating ? "Already have an account?" : "Don't have an account?");
+    const sw = $("#acctSwitch");
+    setText(sw, creating ? "Sign in" : "Create one");
+    sw.disabled = busy;
+    setText($("#acctServer"), S.server);
+  }
+  for (const el of Object.values(acct)) el.addEventListener("input", renderAccount);
+  acct.user.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); acct.pass.focus(); } });
+  acct.pass.addEventListener("keydown", (e) => { if (e.key === "Enter" && creating) { e.preventDefault(); acct.again.focus(); } });
+  $("#acctForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#acctSubmit").disabled) return;
+    call(creating ? "create_account" : "log_in", { user: acct.user.value, pass: acct.pass.value });
+  });
+  $("#acctSwitch").addEventListener("click", () => {
+    creating = !creating;
+    acct.pass.value = "";
+    acct.again.value = "";
+    for (const id of ["#acctTitle", "#acctLede"]) { const el = $(id); el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
+    renderAccount();
+  });
+
+  // --- Profile ------------------------------------------------------------------
+
+  function renderProfile() {
+    const pr = S.profile;
+    const ready = S.signed_in && pr.loaded;
+    show($("#profNeeds"), !S.signed_in);
+    show($("#profLoading"), S.signed_in && !pr.loaded);
+    show($("#profReady"), ready);
+    if (S.signed_in && !pr.loaded) {
+      setText($("#profLoadingText"), S.profile_busy ? "Loading your profile..." : "Your profile isn't available right now. Check your connection, then try again.");
+      show($("#profLoadingBar"), S.profile_busy);
+      show($("#profRetry"), !S.profile_busy);
+    }
+    if (!ready) return;
+
+    const rank = pr.placed ? pr.rank_index : -1;
+    const c = rank >= 0 ? rankColor(rank) : "var(--ink-2)";
+    $("#profReady").style.setProperty("--rank-c", c);
+    rebuild($("#profBadge"), `${rank}|${S.initial}`, () => rank >= 0
+      ? `<img src="${RANK_IMG[rank]}" alt="${esc(RANK_NAMES[rank])}">`
+      : `<span class="avatar">${esc(S.initial || "?")}</span>`);
+    setText($("#profName"), pr.username);
+    setText($("#profRank"), pr.placed ? pr.rank : "Placement " + pr.placement);
+    setText($("#profSince"), pr.joined ? "Member since " + pr.joined : "");
+    countTo($("#profElo"), pr.elo);
+    setText($("#stGames"), pr.games);
+    setText($("#stRecord"), `${pr.wins}-${pr.losses}-${pr.draws}`);
+    setText($("#stPct"), (pr.games > 0 ? Math.round(pr.wins * 100 / pr.games) : 0) + "%");
+    setText($("#stGf"), pr.goals_for);
+    setText($("#stGa"), pr.goals_against);
+
+    setText($("#ranksSub"), !pr.placed ? "Finish your placement games to get a rank."
+      : rank >= 4 ? "You're at the top: Hall of Fame."
+      : `${RANK_FLOORS[rank + 1] - pr.elo} points to ${RANK_NAMES[rank + 1]}.`);
+    // Top rank first, like the website's ladder; the bar grows with the rank.
+    rebuild($("#ladder"), `${rank}|${pr.placed}`, () => [4, 3, 2, 1, 0].map((i, k) => {
+      const cls = i === rank ? "cur" : pr.placed && i > rank ? "ahead" : "";
+      const range = i === 0 ? "Below 900" : i === 4 ? "1500 and up" : `${RANK_FLOORS[i]} to ${RANK_FLOORS[i + 1] - 1}`;
+      return `<li class="${cls}" style="--n:${i + 1};--k:${k};--rank-c:${rankColor(i)}"><img src="${RANK_IMG[i]}" alt=""><i></i><span><b>${RANK_NAMES[i]}</b>${range}</span></li>`;
+    }).join(""));
+
+    rebuild($("#recentBox"), JSON.stringify(S.recent), () => S.recent.length === 0
+      ? `<p class="body-text" style="margin-top:14px">No games yet. Your online games show up here.</p>`
+      : `<table class="tbl"><thead><tr><th>Result</th><th>Opponent</th><th class="n">Score</th><th class="n">Rating</th></tr></thead><tbody>` +
+        S.recent.map((g, k) => {
+          const r = [["p", "-"], ["w", "W"], ["l", "L"], ["d", "D"]][g.result] || ["p", "-"];
+          const tone = g.elo_tone === 1 ? "up" : g.elo_tone === 2 ? "down" : "muted";
+          return `<tr style="--k:${k}"><td><span class="res ${r[0]}">${r[1]}</span></td>
+            <td><b>vs ${esc(g.opponent)}</b><small>Rated ${esc(g.opponent_elo)}</small></td>
+            <td class="n strong">${esc(g.score.replace(/\s+-\s+/, "-"))}</td><td class="n ${tone}">${esc(g.elo_text)}</td></tr>`;
+        }).join("") + `</tbody></table>`);
+    $("#profRefresh").disabled = S.profile_busy;
+  }
+  $("#profRetry").addEventListener("click", () => call("refresh_profile"));
+  $("#profRefresh").addEventListener("click", () => call("refresh_profile"));
+  $("#leaderBtn").addEventListener("click", () => call("open_leaderboard"));
+
+  // --- Settings -----------------------------------------------------------------
+
+  const themeSeg = Seg($("#themeSeg"), [["light", "Light"], ["dark", "Dark"], ["system", "System"]], (v, e) => {
+    applyTheme(v, e);
+    call("set_theme", { theme: v });
+  });
+  const gfx = (key) => (i) => call("set_graphic", { key, index: i });
+  const sel = {
+    fps: Select($("#selFps"), gfx("fps")),
+    display: Select($("#selDisplay"), gfx("display")),
+    size: Select($("#selSize"), gfx("size")),
+    render: Select($("#selRender"), gfx("render")),
+    upscale: Select($("#selUpscale"), gfx("upscale")),
+    aniso: Select($("#selAniso"), gfx("aniso")),
+    aa: Select($("#selAa"), gfx("aa")),
+    runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
+  };
+  const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  let passwordChanges = null;
+
+  function renderSettings() {
+    show($("#gfxSec"), S.installed);
+    if (S.installed) {
+      sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
+      sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
+      sel.render.set(["720p (console)", "1440p (sharper)"], S.render_index);
+      sel.upscale.set(S.upscale_names, S.upscale_index);
+      sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
+      sel.aa.set(["Off", "FXAA"], S.aa_index);
+    }
+    show($("#runnerSec"), S.show_runner);
+    if (S.show_runner) {
+      sel.runner.set(S.runner_names, S.runner_index);
+      setText($("#runnerNote"), S.runner_note);
+      setVal($("#protonDir"), S.proton_dir);
+    }
+
+    setText($("#verTitle"), "RinkSide " + S.version);
+    setText($("#verNote"), S.update_note !== "" ? S.update_note
+      : S.packaged ? "Checks the server for a new release." : "A development build: it doesn't update itself.");
+    const up = $("#updateBtn");
+    show(up, S.packaged);
+    up.disabled = S.update_busy || S.game_running;
+    setText($("#updateBtnText"), S.update_busy ? "Checking..." : "Check for updates");
+    show($("#autoRow"), S.packaged);
+    autoSwitch.set(S.auto_update);
+
+    setText($("#acctRowTitle"), S.signed_in ? "Signed in as " + S.username : "Not signed in");
+    setText($("#acctRowNote"), S.signed_in ? "Signing out here also ends the session on the server." : "Sign in to play online.");
+    show($("#signOutBtn"), S.signed_in);
+    show($("#signInBtn"), !S.signed_in);
+    show($("#pwForm"), S.signed_in);
+    // The password fields clear once a change goes through.
+    if (passwordChanges !== null && S.password_changes !== passwordChanges) {
+      for (const id of ["#pwCur", "#pwNew", "#pwAgain"]) $(id).value = "";
+    }
+    passwordChanges = S.password_changes;
+    paintPasswordButton();
+  }
+  function paintPasswordButton() {
+    if (!S) return;
+    $("#pwBtn").disabled = S.password_busy || $("#pwCur").value === "" || $("#pwNew").value === "";
+  }
+  for (const id of ["#pwCur", "#pwNew", "#pwAgain"]) $(id).addEventListener("input", paintPasswordButton);
+  $("#pwForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#pwBtn").disabled) return;
+    call("change_password", { current: $("#pwCur").value, fresh: $("#pwNew").value, again: $("#pwAgain").value });
+  });
+  $("#updateBtn").addEventListener("click", () => call("check_updates"));
+  $("#signOutBtn").addEventListener("click", () => call("sign_out"));
+  $("#signInBtn").addEventListener("click", () => navigate("Account"));
+  $("#runnerBrowse").addEventListener("click", () => call("browse_runner"));
+  $("#protonBrowse").addEventListener("click", () => call("browse_proton_dir"));
+  $("#protonDir").addEventListener("change", (e) => call("proton_dir_edited", { text: e.target.value }));
+
+  // --- Friends ------------------------------------------------------------------
+
+  function person({ name, initial, online, dim, status, tone, accept, add, remove, hoverOnly }) {
+    const acts = [];
+    if (accept) acts.push(`<button type="button" class="iconbtn solid" data-f="accept" data-n="${esc(name)}" aria-label="Accept ${esc(name)}">${icon("check")}</button>`);
+    if (add) acts.push(`<button type="button" class="iconbtn" data-f="add" data-n="${esc(name)}" aria-label="Add ${esc(name)}">${icon("plus")}</button>`);
+    if (remove) acts.push(`<button type="button" class="iconbtn danger ${hoverOnly ? "hover-only" : ""}" data-f="remove" data-n="${esc(name)}" aria-label="Remove ${esc(name)}">${icon("x")}</button>`);
+    return `<div class="person ${dim ? "dim" : ""}">
+      <span class="avatar ${dim ? "dim" : ""}">${esc(initial || "?")}${online ? '<span class="on"></span>' : ""}</span>
+      <span class="who"><b>${esc(name)}</b>${status ? `<span class="${tone || ""}">${esc(status)}</span>` : ""}</span>${acts.join("")}</div>`;
+  }
+  const group = (t, n) => `<p class="group"><span>${esc(t)}</span><span>${n ?? ""}</span></p>`;
+
+  function renderRail() {
+    show($("#railOut"), !S.signed_in);
+    show($("#railAdd"), S.signed_in);
+    show($("#railRefresh"), S.signed_in);
+    $("#railRefresh").disabled = S.friends_busy;
+    setText($("#railCount"), S.signed_in && S.friends_loaded ? `${S.friends_online} of ${S.friends.length} in the game` : "");
+    const name = $("#railAddName");
+    name.disabled = S.friend_action_busy;
+    $("#railAddBtn").disabled = S.friend_action_busy || name.value.trim() === "";
+
+    const list = $("#railList");
+    if (!S.signed_in) { rebuild(list, "out", () => ""); return; }
+    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.online_players, S.friends_loaded, S.friends_busy, S.friend_action_busy]);
+    rebuild(list, key, () => {
+      const h = [];
+      if (!S.friends_loaded) {
+        h.push(`<p class="rail-msg">${S.friends_busy ? "Loading your friends..." : "Couldn't reach the server. Check your connection, then refresh."}</p>`);
+      }
+      const requests = S.incoming.length + S.outgoing.length;
+      if (requests > 0) h.push(group("Requests", requests));
+      for (const who of S.incoming) h.push(person({ name: who, initial: "+", status: "Wants to be friends", tone: "warn", accept: true, remove: true }));
+      for (const who of S.outgoing) h.push(person({ name: who, initial: "?", dim: true, status: "Request sent", remove: true, hoverOnly: true }));
+      if (S.friends_loaded && S.friends_online > 0) h.push(group("In the game", S.friends_online));
+      for (const f of S.friends.filter((f) => f.online)) {
+        h.push(person({ name: f.name, initial: f.initial, online: true, status: f.status || "Playing NHL Legacy", tone: "good", remove: true, hoverOnly: true }));
+      }
+      const offline = S.friends.length - S.friends_online;
+      if (S.friends_loaded && offline > 0) h.push(group("Offline", offline));
+      for (const f of S.friends.filter((f) => !f.online)) {
+        h.push(person({ name: f.name, initial: f.initial, dim: true, remove: true, hoverOnly: true }));
+      }
+      if (S.friends_loaded && S.friends.length === 0 && requests === 0) {
+        h.push(`<p class="rail-msg">No friends yet. Add someone by their RinkSide username, or from the players online below.</p>`);
+      }
+      const others = S.online_players.filter((p) => p.relation !== "Friend");
+      if (S.friends_loaded && S.online_players.length > 0) h.push(group("Online now"));
+      for (const p of others) {
+        const status = p.status !== "" ? (p.relation !== "" ? `${p.relation}, ${p.status}` : p.status)
+          : p.relation !== "" ? (p.in_game ? `${p.relation}, in a game` : p.relation)
+          : (p.in_game ? "In a game" : "In RinkSide");
+        h.push(person({ name: p.name, initial: p.initial, online: true, status, tone: p.in_game ? "good" : "", add: p.relation === "" }));
+      }
+      h.push(`<div class="rail-note"><b>Playing a friend</b><p>Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join.</p></div>`);
+      return h.join("");
+    });
+    $$("#railList button[data-f]").forEach((b) => { b.disabled = S.friend_action_busy; });
+  }
+  $("#railList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-f]");
+    if (!b || b.disabled) return;
+    const action = { accept: "accept_friend", add: "add_friend", remove: "remove_friend" }[b.dataset.f];
+    call(action, { name: b.dataset.n });
+  });
+  $("#railAddName").addEventListener("input", () => { if (S) renderRail(); });
+  $("#railAdd").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#railAddName");
+    const name = input.value.trim();
+    if (!name || S.friend_action_busy) return;
+    input.value = "";
+    call("add_friend", { name });
+  });
+  $("#railRefresh").addEventListener("click", () => call("refresh_friends"));
+
+  // --- Start ----------------------------------------------------------------------
+
+  function render() {
+    if (!S) return;
+    renderFrame();
+    renderPlay();
+    renderInstall();
+    renderAccount();
+    renderProfile();
+    renderSettings();
+    renderRail();
+  }
+
+  fillIcons();
+  if (!bridge) {
+    document.body.classList.remove("booting");
+    return;
+  }
+  bridge.listen("state", (e) => apply(e.payload));
+  bridge.invoke("snapshot").then((s) => {
+    apply(s);
+    syncMaximized();
+    // Shown once it has drawn, then faded in.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (win && win.show) win.show();
+      document.body.classList.remove("booting");
+      placeTabInk();
+      themeSeg.place();
+    }));
+  });
+})();
