@@ -1188,13 +1188,13 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 }
             }
 
-            if (request.mTournamentId >= 1 && request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP)
+            // Only a tournament of tournaments.yml gives a trophy (an id the client makes up does not).
+            var tournament = UltimateTeam.TournamentConfig.Tournaments
+                .FirstOrDefault(t => t.TournamentId == request.mTournamentId);
+            if (tournament != null && request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP)
             {
-                // The tournament's trophy (tournament 1 is 8200000): looked up by the id it is
-                // made with, so a second cup adds to the first.
-                var trophyDbId = (uint)(UltimateTeam.TournamentConfig.Tournaments
-                    .FirstOrDefault(t => t.TournamentId == request.mTournamentId)?.TrophyCardDbId
-                    ?? 8200000 + request.mTournamentId - 1);
+                // Looked up by the id it is made with, so a second cup adds to the first.
+                var trophyDbId = (uint)tournament.TrophyCardDbId;
                 var card = await HutManager.GetCard(trophyDbId, userId);
                 if (card.Card.mCardId == 0)
                 {
