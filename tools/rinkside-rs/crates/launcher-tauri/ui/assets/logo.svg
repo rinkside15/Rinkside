@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" width="360" height="360">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 12 336 336" width="360" height="360">
   <defs>
     <!-- Background disc -->
     <radialGradient id="bg" cx="50%" cy="45%" r="55%">
@@ -52,9 +52,6 @@
     <clipPath id="rightInner"><rect x="204" y="0" width="156" height="360"/></clipPath>
   </defs>
 
-  <!-- Base disc -->
-  <circle cx="180" cy="180" r="176" fill="url(#bg)" stroke="url(#rim)" stroke-width="4"/>
-  <circle cx="180" cy="180" r="171" fill="none" stroke="#020814" stroke-width="3" opacity="0.8"/>
 
   <!-- Center glow -->
 

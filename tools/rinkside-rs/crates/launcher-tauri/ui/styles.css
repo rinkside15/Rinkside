@@ -130,6 +130,8 @@ body.booting .app { opacity: 0; }
   position: relative; z-index: 20;
 }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: 26px; }
+/* The silver logo needs a little shadow to hold its shape on the light ground. */
+:root:not([data-theme="dark"]) .brand img, :root:not([data-theme="dark"]) .acct-logo { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .45)) drop-shadow(0 0 .5px rgba(0, 0, 0, .5)); }
 .brand span { font-size: 18px; font-weight: 800; letter-spacing: -.03em; }
 .grow { flex: 1; align-self: stretch; }
 
