@@ -1190,11 +1190,16 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
             if (request.mTournamentId >= 1 && request.mMatchResult == MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP)
             {
-                var card = await HutManager.GetCard((uint)(8200000 + request.mTournamentId), userId);
+                // The tournament's trophy (tournament 1 is 8200000): looked up by the id it is
+                // made with, so a second cup adds to the first.
+                var trophyDbId = (uint)(UltimateTeam.TournamentConfig.Tournaments
+                    .FirstOrDefault(t => t.TournamentId == request.mTournamentId)?.TrophyCardDbId
+                    ?? 8200000 + request.mTournamentId - 1);
+                var card = await HutManager.GetCard(trophyDbId, userId);
                 if (card.Card.mCardId == 0)
                 {
                     created = true;
-                    await HutCardFactory.CreateNonPlayerCard(userId, (uint)(8200000 + request.mTournamentId - 1), ToCardSubType(request.mTournamentType));
+                    await HutCardFactory.CreateNonPlayerCard(userId, trophyDbId, ToCardSubType(request.mTournamentType));
                 }
                 else
                 {
