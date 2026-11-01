@@ -1065,7 +1065,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
-enum ArtId { kEmblem, kWordmark, kTitle, kBoot }; // kBoot: menu slots only (not the arenas)
+enum ArtId { kEmblem, kWordmark, kTitle };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
   kContain, // keep the art's proportions inside the footprint
@@ -1090,7 +1090,6 @@ struct Slot {
   unsigned clip[4] = {}; // x0, y0, x1, y1: only this part holds the logo
   unsigned area[4] = {}; // kBackdrop: the picture the clip sits in (default: all)
   uint32_t fill = 0;     // kDisc: 0xRRGGBB repaint colour (0: sample the rim)
-  unsigned place[4] = {}; // kBackdrop: where the art goes instead of the clip (default: the clip)
 };
 constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.big",
                      *kMatchup = "fe/ion/game/components/nhlmatchuppanel.big",
@@ -1176,15 +1175,10 @@ const Slot kSlots[] = {
     // Boot splash shown before language select (16:9 and 4:3, two copies
     // each), and the save/load indicator. Entries of a .rx2 are its rasters
     // in dictionary order.
-    // The EA logo there sits above the middle; ours goes in the middle.
-    {"rendering/boot/texlib_0.rx2", "0", kBoot, Fit::kBackdrop, false, {416, 148, 868, 476}, {}, 0,
-     {450, 180, 830, 540}},
-    {"rendering/boot/texlib_5.rx2", "0", kBoot, Fit::kBackdrop, false, {416, 148, 868, 476}, {}, 0,
-     {450, 180, 830, 540}},
-    {"rendering/boot/texlib_1.rx2", "0", kBoot, Fit::kBackdrop, false, {152, 92, 488, 336}, {}, 0,
-     {180, 106, 460, 374}},
-    {"rendering/boot/texlib_6.rx2", "0", kBoot, Fit::kBackdrop, false, {152, 92, 488, 336}, {}, 0,
-     {180, 106, 460, 374}},
+    {"rendering/boot/texlib_0.rx2", "0", kTitle, Fit::kBackdrop, false, {416, 148, 868, 476}},
+    {"rendering/boot/texlib_5.rx2", "0", kTitle, Fit::kBackdrop, false, {416, 148, 868, 476}},
+    {"rendering/boot/texlib_1.rx2", "0", kTitle, Fit::kBackdrop, false, {152, 92, 488, 336}},
+    {"rendering/boot/texlib_6.rx2", "0", kTitle, Fit::kBackdrop, false, {152, 92, 488, 336}},
     {kSave, "0", kTitle, Fit::kBackdrop, false, {0, 0, 160, 176}},
     {kSave, "1", kEmblem, Fit::kStretch, true}, {kSave, "2", kEmblem, Fit::kStretch, true},
     {kSave, "3", kEmblem, Fit::kStretch, true}, {kSave, "4", kEmblem, Fit::kStretch, true},
@@ -1346,11 +1340,6 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
       for (unsigned y = y0; y < y1; ++y)
         for (unsigned x = x0; x < x1; ++x)
           std::copy_n(img.at(0, 0), 4, img.at(x, y));
-    if (slot.place[2]) {
-      x0 = slot.place[0], y0 = slot.place[1], x1 = slot.place[2], y1 = slot.place[3];
-      if (x1 > img.w || y1 > img.h)
-        throw std::runtime_error("art placement outside the picture");
-    }
   } else if (slot.fit == Fit::kPanel) {
     // Repaint the panel in its dominant colour, then inset by its height so
     // slanted ends stay clear.
@@ -1382,8 +1371,7 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
       h = std::max(1u, unsigned(w / art.aspect() + 0.5));
   }
   Over(img, art.Draw(w, h, slot.white), x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2);
-  // Everything changed (the art can be placed outside the clip).
-  return {std::min(rx0, x0), std::min(ry0, y0), std::max(rx1, x1), std::max(ry1, y1)};
+  return {rx0, ry0, rx1, ry1};
 }
 // Rebuilds mip levels 1.. inside the region [x0, x1) x [y0, y1) (base-level
 // texels) from the redrawn base level, so the old art does not return at a
@@ -1741,7 +1729,7 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(com) && com != RPC_E_CHANGED_MODE)
     throw std::runtime_error("COM unavailable");
-  const Art art[] = {Art(10203), Art(10204), Art(10205), Art(10215)};
+  const Art art[] = {Art(10203), Art(10204), Art(10205)};
   unsigned done = 0;
   for (size_t first = 0; first < std::size(kSlots);) {
     const std::string_view name = kSlots[first].archive;
