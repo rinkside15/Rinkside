@@ -136,6 +136,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // [nhl-vk-fps] tap, which counts guest swaps before presentation.
   void UpdatePresentStats();
   void DrawFpsCounter(ImGuiIO& io);
+  void DrawCounterSettings();  // the Graphics tab's ON-SCREEN COUNTER section
 
   // "Engine Tunables" section (live World-B constant editor).
   void DrawTunables();
@@ -174,6 +175,10 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
 
   bool visible_ = false;
   bool show_fps_ = true;
+  bool show_ping_ = true;    // the counter's options (nhl_settings.h)
+  int hud_corner_ = 1;       // nhl::HudCorner
+  bool hud_box_ = false;
+  bool hud_details_ = false;
   // Presented-frame stats for the FPS counter (1 s windows).
   std::chrono::steady_clock::time_point present_window_start_{};
   std::chrono::steady_clock::time_point last_present_{};

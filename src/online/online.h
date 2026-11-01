@@ -68,4 +68,9 @@ bool InFriendGame();
 // The network pump reports whether a Blaze game is joined (src/chat_hooks.cpp).
 void SetInGame(bool in_game);
 
+// Round trip to the RinkSide server in milliseconds, measured every couple of
+// seconds on the game tunnel. -1: not online through the tunnel; -2: the server
+// hasn't answered for a few seconds.
+int ServerPingMs();
+
 }  // namespace nhl::online
