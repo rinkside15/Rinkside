@@ -304,6 +304,8 @@
   .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
   .lbl { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 0 8px; font-size: 14px; font-weight: 700; }
   .lbl small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+  .forgot { margin-top: 10px; font-size: 14px; }
+  .forgot small { color: var(--ink-3); font-size: 13px; }
   .form-err { min-height: 22px; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--bad); }
   .form-ok { color: var(--good); }
   .switch-line { margin-top: 14px; color: var(--ink-2); font-size: 15px; }
@@ -563,6 +565,7 @@
           <div class="field"><input id="authUser" name="username" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
           <label class="lbl" for="authPass">Password <small id="authPassNote"></small></label>
           <div class="field"><input id="authPass" name="password" type="password" autocomplete="current-password"></div>
+          <p class="forgot" id="authForgotLine"><button type="button" class="link" id="authForgot">Forgot password?</button> <small>Uses your linked Discord account.</small></p>
           <div id="authAgainBox" hidden>
             <label class="lbl" for="authAgain">Confirm password</label>
             <div class="field"><input id="authAgain" type="password" autocomplete="new-password"></div>
@@ -660,6 +663,8 @@
   }
   // Friends: the same list as the launcher's (GET /api/friends).
   let friends = null;
+  // After "Forgot password?": the one-time key that sets a new password without the old one.
+  let resetKey = "";
   function loadFriends() {
     if (!me) { friends = null; return Promise.resolve(); }
     return call("GET", "/api/friends").then((d) => { friends = d; }).catch(() => {}).then(redrawFriends);
@@ -725,6 +730,7 @@
     if (was) call("POST", "/api/logout", {}).catch(() => {});
     me = null;
     friends = null;
+    resetKey = "";
     saveSession();
     renderNav();
     location.hash = "top";
@@ -990,6 +996,11 @@
         ${isMe(p.username) ? friendsCard() + accountCard() : ""}</div>`;
       const h2 = el.querySelector("h2");
       if (h2) h2.focus({ preventScroll: true });
+      if (isMe(p.username) && resetKey) {
+        $("#pwForm")?.scrollIntoView({ block: "center" });
+        $("#pwNew")?.focus({ preventScroll: true });
+        acctMsg("Signed in with Discord. Set your new password.", true);
+      }
     }).catch((e) => {
       if (mine !== token) return;
       el.innerHTML = head(name) + `<h2 style="margin-top:40px">${esc(name)}</h2><p class="lede">${e === 404 ? "There's no player with that name." : fail("this profile")}</p></div>`;
@@ -1016,6 +1027,7 @@
     $("#authPassNote").textContent = creating ? "8 or more characters" : "";
     $("#authPass").autocomplete = creating ? "new-password" : "current-password";
     $("#authAgainBox").hidden = !creating;
+    $("#authForgotLine").hidden = creating;
     $("#authSubmitText").textContent = creating ? "Create account" : "Sign in";
     $("#authSwitchText").textContent = creating ? "Already have an account?" : "Don't have an account?";
     $("#authSwitch").textContent = creating ? "Sign in" : "Create one";
@@ -1061,6 +1073,14 @@
       (msg) => { authWait(""); authErr(msg); });
   });
   $("#authCancel").addEventListener("click", () => { discordCancel(); authWait(""); });
+  $("#authForgot").addEventListener("click", () => {
+    authErr("");
+    discordStart("reset", authWait, (d) => {
+      authWait("");
+      resetKey = d.reset || "";
+      signedIn(d.token, d.username);
+    }, (msg) => { authWait(""); authErr(msg); });
+  });
 
   // --- Your account, on your own profile ----------------------------------------------------
   function accountCard() {
@@ -1073,10 +1093,12 @@
           <button type="button" class="pill" data-acct="link" style="background:var(--discord);color:#fff">${DISCORD}Link Discord</button>
           <div class="wait" id="linkWait" hidden style="flex-basis:100%"><p class="fine">Finish in the Discord window. Only confirm there if it shows this code:</p>
             <p class="code" id="linkCode"></p><button type="button" class="link" data-acct="cancel">Cancel</button></div></div>`;
-    const setting = me.has_password === false;
+    const reset = !!resetKey;
+    const setting = me.has_password === false || reset;
     return `<div class="card acct" id="acct"><h3>Your account</h3><p class="muted">Signed in on this browser as ${esc(me.username)}.</p>
       <div class="acct-rows">${discordRow}
-        <div class="acct-row"><div class="txt"><b>${setting ? "Set a password" : "Password"}</b><span>${setting
+        <div class="acct-row"><div class="txt"><b>${reset ? "Set a new password" : setting ? "Set a password" : "Password"}</b><span>${reset
+          ? "You signed in with Discord, so your old password isn't needed." : setting
           ? "Then you can also sign in with your username." : "Changing it signs you out everywhere else."}</span></div>
           <form class="pw" id="pwForm" novalidate>
             ${setting ? "" : `<div class="field"><input type="password" id="pwOld" placeholder="Current password" autocomplete="current-password" aria-label="Current password"></div>`}
@@ -1133,10 +1155,15 @@
     const old = $("#pwOld"), now = $("#pwNew").value;
     if (now.length < 8) return acctMsg("Use 8 or more characters for your new password.");
     if (old && !old.value) return acctMsg("Enter your current password.");
-    call("POST", "/api/password", { password: old ? old.value : "", new_password: now }).then((d) => {
+    const body = resetKey ? { reset: resetKey, new_password: now } : { password: old ? old.value : "", new_password: now };
+    call("POST", "/api/password", body).then((d) => {
       if (d.token) { me.token = d.token; saveSession(); }
+      resetKey = "";
       return refreshMe();
-    }).then(() => redrawAccount(old ? "Password changed." : "Password set.", true)).catch((err) => acctMsg(err.message));
+    }).then(() => redrawAccount(old ? "Password changed." : "Password set.", true)).catch((err) => {
+      if (err.status === 403 && resetKey) { resetKey = ""; redrawAccount(); }
+      acctMsg(err.message);
+    });
   });
 
   function route() {
