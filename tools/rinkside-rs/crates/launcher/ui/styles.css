@@ -448,12 +448,10 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .hero .lede { max-width: min(34ch, 50cqw); }
 .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 34px; }
 /* The Play page's live line: what's going on online right now. */
-.live-line { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
-.live-line li { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 12px; border-radius: 999px;
-  background: var(--ground-2); font-size: 13px; color: var(--ink-2); }
+.live-line { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 22px 0 0; padding: 0; list-style: none; }
+.live-line li { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .live-line li b { font-weight: 700; color: var(--ink); }
 .live-line .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
-.live-line li.open { background: color-mix(in srgb, var(--good) 12%, var(--ground-2)); }
 .live-line li.open span:last-child { color: var(--good); font-weight: 700; }
 .live-line li.open .pulse { background: var(--good); animation: live-pulse 1.6s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; transform: scale(.75); } }
