@@ -10,6 +10,7 @@ the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, League
 
 A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
 """
+import datetime
 import json
 import logging
 import re
@@ -24,6 +25,40 @@ log = logging.getLogger("gmconnected")
 PREFIX = re.compile(r"^/nhl16_hm/+\d+/+")
 
 
+# A new league's states (type, tier) -> value: what the game's own league creation (offline Be a GM,
+# the same code) sets for the NHL (tier 1 = its AHL side). EA's template carried them; a GM Connected
+# game only sends the ones its creation screen changes, and without the others the league is broken
+# (state 79 = 1 makes the salary logic that every advance uses: a crash without it). Read with
+# NHL_GMC_TRACE=1 (src/online/gmc_trace.cpp, "state set") on 2026-11-02.
+DEFAULT_STATES = {
+    (0, 0): 42256, (0, 1): 42256, (1, 0): 6, (1, 1): 0,  # today (2015-09-11, a day number), the phase
+    (2, 0): 1, (2, 1): 2, (3, 0): 1, (3, 1): 2097152, (4, 0): 0, (4, 1): 51, (5, 0): 50462976,
+    (5, 1): 50462976, (6, 0): 117835012, (6, 1): 117835012, (7, 0): 185207048, (7, 1): 185207048,
+    (8, 0): 252579084, (8, 1): 252579084, (9, 0): 84148480, (9, 1): 84148480, (10, 0): 218892552,
+    (10, 1): 218892552, (11, 0): 201851904, (11, 1): 201851904, (12, 0): 2048, (12, 1): 2048, (13, 0): 2015,
+    (14, 0): 0, (14, 1): 0, (15, 0): 575000, (15, 1): 575000, (16, 0): 14280000, (16, 1): 14280000,
+    (17, 0): 925000, (17, 1): 925000, (18, 0): 52800000, (18, 1): 52800000, (19, 0): 71400000,
+    (19, 1): 71400000, (20, 0): 30, (20, 1): 30, (21, 0): 0, (21, 1): 30, (23, 0): 78, (23, 1): 72,
+    (24, 0): 78, (24, 1): 72, (25, 0): 0, (25, 1): 0, (26, 0): 3, (26, 1): 3, (27, 0): 8, (27, 1): 9,
+    (28, 0): 0, (28, 1): 0, (29, 0): 0, (29, 1): 0, (30, 0): 0, (30, 1): 0, (31, 0): 3, (31, 1): 3, (32, 0): 3,
+    (32, 1): 3, (33, 0): 3, (33, 1): 3, (34, 0): 3, (34, 1): 3, (35, 0): 3, (35, 1): 3, (36, 0): 3, (36, 1): 3,
+    (37, 0): 16, (37, 1): 16, (38, 0): 0, (38, 1): 1, (39, 0): 998, (39, 1): 998, (40, 0): 0, (40, 1): 0,
+    (41, 0): 1, (41, 1): 0, (42, 0): 0, (42, 1): 0, (43, 0): 1, (43, 1): 1, (44, 0): 1, (44, 1): 0, (45, 0): 1,
+    (45, 1): 1, (48, 0): 2, (48, 1): 2, (49, 0): 2, (49, 1): 2, (50, 0): 0, (50, 1): 0, (51, 0): 1, (51, 1): 1,
+    (53, 0): 630751232, (54, 0): 2, (54, 1): 0, (55, 0): 60, (56, 0): 61, (57, 0): 62, (58, 0): 63, (64, 0): 0,
+    (64, 1): 0, (67, 0): 0, (67, 1): 0, (68, 0): 1, (68, 1): 1, (69, 0): 1, (69, 1): 1, (70, 0): 1, (70, 1): 1,
+    (71, 0): 0, (71, 1): 0, (72, 0): 0, (72, 1): 0, (73, 0): 0, (73, 1): 0, (74, 0): 0, (74, 1): 0, (75, 0): 1,
+    (75, 1): 1, (76, 0): 1, (76, 1): 1, (77, 0): 1, (77, 1): 1, (78, 0): 1, (78, 1): 1, (79, 0): 1, (79, 1): 1,
+    (80, 0): 1, (80, 1): 1, (81, 0): 4, (81, 1): 4, (82, 0): 0, (82, 1): 0, (83, 0): 0, (83, 1): 1, (84, 0): 0,
+    (84, 1): 0, (85, 0): 2, (85, 1): 2, (86, 0): 1, (86, 1): 1, (87, 0): 1, (87, 1): 1, (88, 0): 0, (88, 1): 0,
+    (90, 0): 0, (90, 1): 0, (91, 0): 1, (91, 1): 1, (92, 0): 0, (92, 1): 0, (93, 0): 1, (93, 1): 1, (94, 0): 1,
+    (94, 1): 1, (95, 0): 1, (95, 1): 1, (96, 0): 1, (96, 1): 1, (97, 0): 1, (97, 1): 1, (98, 0): 1, (98, 1): 1,
+    (99, 0): 1000000, (99, 1): 1000000, (100, 0): 0, (100, 1): 0, (101, 0): 2147483647, (101, 1): 2147483647,
+    (102, 0): 0, (102, 1): 0, (103, 0): 1055424512, (103, 1): 1055424512, (104, 0): 0, (104, 1): 0,
+    (105, 0): 0, (105, 1): 0,
+}
+
+
 class Store:
     """The leagues, in SQLite: leagues (info, settings), members, states, and every other record
     as a JSON document in a collection (players by playerId, teams by teamId, ...)."""
@@ -31,6 +66,7 @@ class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.lock = threading.RLock()
+        self.cache = {}  # (league, collection) -> its records, parsed (dropped on every write)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
@@ -41,6 +77,12 @@ class Store:
                 tier INTEGER NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (league, type, tier));
             CREATE TABLE IF NOT EXISTS gmc_docs (league INTEGER NOT NULL, coll TEXT NOT NULL, key TEXT NOT NULL,
                 doc TEXT NOT NULL, PRIMARY KEY (league, coll, key));
+            -- A league as it was when its advance started (tickprocessing/restore puts it back).
+            CREATE TABLE IF NOT EXISTS gmc_tick_docs (league INTEGER NOT NULL, coll TEXT NOT NULL, key TEXT NOT NULL,
+                doc TEXT NOT NULL, PRIMARY KEY (league, coll, key));
+            CREATE TABLE IF NOT EXISTS gmc_tick_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
+                tier INTEGER NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (league, type, tier));
+            CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL);
         """)
 
     def tx(self):
@@ -57,18 +99,88 @@ class _Tx:
         return self.store.db
 
     def __exit__(self, kind, *_):
+        if kind:
+            self.store.cache.clear()
         self.store.db.execute("ROLLBACK" if kind else "COMMIT")
         self.store.lock.release()
 
 
+# The league's record collections: the endpoint name -> the records' root key (the game's descriptor;
+# the collection is stored under it), and the fields that make a record's identity.
+COLLECTIONS = {
+    "gmdata": ("gmdata", ("teamId",)),
+    "scoutstaff": ("staff", ("teamId",)),
+    "scoutmisc": ("scoutmisc", ("leagueScoutMiscDataId",)),
+    "rookies": ("rookies", ("playerId",)),
+    "leaguetasks": ("tasks", ("id",)),
+    "scoutvisit": ("scoutvisit", ("consolekey",)),
+    "draftpick": ("draftPick", ("consoleKey",)),
+    "freeagent": ("freeagent", ("playerId",)),
+    "freeagentmisc": ("freeagentmisc", ("index",)),
+    "cbainfo": ("cbainfo", ("leaguePlayerBuyoutId",)),
+    "cbainfos": ("cbainfo", ("leaguePlayerBuyoutId",)),
+    "contractoffers": ("contractoffers", ("playerId", "teamId")),
+    "leaguetransaction": ("leaguetransaction", None),
+    "playerstreak": ("playerstreak", ("consoleKey",)),
+    "retirement": ("retirement", ("playerArtId", "firstName", "lastName")),
+    "retirements": ("retirement", ("playerArtId", "firstName", "lastName")),
+    "rfa": ("rfa", ("playerId",)),
+    "rfas": ("rfa", ("playerId",)),
+    "tradeblock": ("tradeblock", ("consoleKey",)),
+    "draftlist": ("draftList", ("consoleKey",)),
+    "newsitem": ("newsItems", None),
+    "leaguetweet": ("tweets", None),
+    "mailboxitem": ("mailBoxItem", None),
+}
+ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
+# Lists that would not fit the game's 200 KB reply buffer with every field written out.
+COMPACT = {"rookies", "scoutvisit", "draftPick"}
+# The template's collection names that differ from their root key.
+TEMPLATE_COLLECTIONS = {"draftpicks": "draftPick"}
+
+
 def doc_key(coll, doc, fallback):
     """A record's identity in its collection (an update replaces it)."""
+    if coll == "arenas":
+        return str(doc["arenaid"])
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
+    if coll in ("teams", "strategies"):
+        return str(doc["teamId"])
+    ids = ROOT_IDS.get(coll)
+    if ids and all(k in doc for k in ids):
+        return "|".join(str(doc[k]) for k in ids)
+    if ids is None and coll in ROOT_IDS:  # a log: every record is new
+        return f"#{fallback}"
     for k in ("teamId", "playerId", "playerID", "id", "gameId", "consoleKey", "key", "index"):
         if k in doc:
-            return f"{k}={doc[k]}" if coll not in ("teams",) else str(doc[k])
+            return f"{k}={doc[k]}"
     return str(fallback)
+
+
+def own(doc, league):
+    """A record as this league's (the template's records say competition 0)."""
+    for k in ("competitionId", "competitionid"):
+        if k in doc and doc[k] != league:
+            return dict(doc, **{k: league})
+    return doc
+
+
+def matches(doc, q):
+    """A list's query filters (owner=, team=, player=, year=, ...) against a record (any key case)."""
+    low = {k.lower(): v for k, v in doc.items()}
+    names = {"owner": ("owner",), "origteam": ("origteamid",), "year": ("year",), "round": ("round",),
+             "player": ("playerindex", "playerid"), "team": ("teamid", "team"), "teamid": ("teamid",),
+             "playerid": ("playerid",), "status": ("status",), "league": ("league",),
+             "mailboxitemtype": ("mailboxitemtype",)}
+    for k, v in q.items():
+        keys = names.get(k.lower())
+        if not keys or k in ("firstResult", "maxResults", "firstresult", "numrecords", "maxRecords", "count"):
+            continue
+        have = [low[x] for x in keys if x in low]
+        if have and str(have[0]) != str(v):
+            return False
+    return True
 
 
 class GmConnected:
@@ -159,14 +271,20 @@ class GmConnected:
                     "mbrs": 1, "teams": tpl.get("nhlTeams", 30), "season": 0}
             db.execute("UPDATE gmc_leagues SET info = ?, settings = ? WHERE id = ?",
                        (json.dumps(info), json.dumps(settings), league))
+            db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
+                           [(league, t, tier, v) for (t, tier), v in DEFAULT_STATES.items()])
             member = {"competitionid": league, "id": 1, "teamid": b.get("teamid", 0), "personaid": me,
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
             db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", (league, me, json.dumps(member)))
-            for coll in ("teams", "players", "draftpicks"):
+            for name, records in tpl.items():  # the schedule: made on the first schedule/list
+                if name == "schedule" or not isinstance(records, list):
+                    continue
+                coll = TEMPLATE_COLLECTIONS.get(name, name)
                 rows = [(league, coll, doc_key(coll, d, i), json.dumps(d, ensure_ascii=False))
-                        for i, d in enumerate(tpl.get(coll, []))]
+                        for i, d in enumerate(records)]
                 db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
+                self.store.cache.pop((league, coll), None)
         log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
         return league
 
@@ -183,11 +301,81 @@ class GmConnected:
             out.append(team_summary(t, by_team.get(t["teamId"], []), aff, by_team.get(aff["teamId"], []) if aff else []))
         return out
 
+    # --- the schedule ------------------------------------------------------------------------------
+    def make_schedule(self, db, league, year):
+        """The regular season starting in `year` (the template's games; months from August on are
+        `year`, the rest the next year)."""
+        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'schedule'", (league,))
+        self.store.cache.pop((league, "schedule"), None)
+        games = []
+        for n, g in enumerate(self.template().get("schedule", [])):
+            games.append(dict(g, year=year if g["month"] >= SEASON_FIRST_MONTH else year + 1, status=0,
+                              competitionId=league, gameId=n))
+        self.put_games(db, league, games)
+        log.info("gmc: league %d schedule for %d: %d games", league, year, len(games))
+
+    def put_games(self, db, league, games):
+        self.store.cache.pop((league, "schedule"), None)
+        db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'schedule', ?, ?)",
+                       [(league, str(g["gameId"]), json.dumps(g)) for g in games])
+
+    def games(self, db, league):
+        return sorted(self.docs(db, league, "schedule"), key=lambda g: (g["year"], g["month"], g["day"], g["gameId"]))
+
+    def schedule_route(self, db, league, rest, q, b):
+        if rest == "list":
+            games = self.games(db, league)
+            if not games and "startYear" in q:
+                self.make_schedule(db, league, int(q["startYear"]))
+                games = self.games(db, league)
+            if "startYear" in q:
+                lo = (int(q["startYear"]), int(q.get("startMonth", 0)), int(q.get("startDay", 0)))
+                hi = (int(q.get("endYear", 9999)), int(q.get("endMonth", 11)), int(q.get("endDay", 31)))
+                games = [g for g in games if lo <= (g["year"], g["month"], g["day"]) <= hi]
+            return 200, {"schedule": games}
+        m = re.match(r"gen/year/(\d+)$", rest)
+        if m:
+            self.make_schedule(db, league, int(m.group(1)))
+            return 200, {}
+        if rest == "delete":
+            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'schedule'", (league,))
+            self.store.cache.pop((league, "schedule"), None)
+            return 200, {}
+        m = re.match(r"update/game/(\d+)/status/(\d+)$", rest)
+        if m:
+            row = db.execute("SELECT doc FROM gmc_docs WHERE league = ? AND coll = 'schedule' AND key = ?",
+                             (league, m.group(1))).fetchone()
+            if row:
+                g = json.loads(row[0])
+                g["status"] = int(m.group(2))
+                self.put_games(db, league, [g])
+            return 200, {}
+        if rest.startswith("add/game") or rest == "update/game":
+            items = b.get("schedule") if isinstance(b, dict) else None
+            items = items if isinstance(items, list) else [b] if isinstance(b, dict) and b else []
+            known = {g["gameId"] for g in self.docs(db, league, "schedule")}
+            nxt = max(known, default=-1) + 1
+            out = []
+            for g in items:
+                g = dict(g, competitionId=league)
+                if rest.startswith("add/game") and (g.get("gameId") is None or g.get("gameId", -1) < 0 or g["gameId"] in known):
+                    g["gameId"], nxt = nxt, nxt + 1
+                out.append(g)
+            self.put_games(db, league, out)
+            return 200, {"schedule": out} if rest.startswith("add/game") else {}
+        log.info("gmc: unhandled schedule/%s %s", rest, q)
+        return 200, {}
+
     def docs(self, db, league, coll):
-        return [json.loads(r[0]) for r in db.execute(
-            "SELECT doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))]
+        """The collection's records (shared, parsed once: callers copy before changing one)."""
+        key = (league, coll)
+        if key not in self.store.cache:
+            self.store.cache[key] = [json.loads(r[0]) for r in db.execute(
+                "SELECT doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))]
+        return self.store.cache[key]
 
     def put(self, db, league, coll, items):
+        self.store.cache.pop((league, coll), None)
         n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
         db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)",
                        [(league, coll, doc_key(coll, d, n + i), json.dumps(d, ensure_ascii=False))
@@ -203,6 +391,7 @@ class GmConnected:
         if rest == "update":
             info.update({k: v for k, v in b.items() if k != "competitionId"})
             db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+            self.set_today(db, league, info)
             return 200, {}
         if rest == "settings/info":
             return 200, settings
@@ -212,6 +401,28 @@ class GmConnected:
             return 200, {}
         if rest == "creationcomplete":
             return 200, {}
+        if rest.startswith("tickprocessing/"):
+            return self.tick_route(db, league, rest.split("/")[1], info, settings)
+        if rest == "team/roster":  # every asked team's roster
+            ids = b.get("listTeamId") or []
+            teams = {t["teamId"]: t for t in self.docs(db, league, "teams")}
+            return 200, {"rosters": [teams[i]["roster"] for i in ids if i in teams and "roster" in teams[i]]}
+        m = re.match(r"team/(\d+)/roster$", rest)
+        if m:
+            team = next((t for t in self.docs(db, league, "teams") if t["teamId"] == int(m.group(1))), None)
+            return 200, (team or {}).get("roster", {})
+        if rest == "teamstrategy/list":
+            ids = set(b.get("listTeamId") or [])
+            return 200, {"teamstrategy": [dict(st, competitionId=league) for st in self.docs(db, league, "strategies")
+                                          if not ids or st["teamId"] in ids]}
+        if rest == "arena/info":
+            ids = b.get("arenaIds")
+            if ids is None and "arenaId" in q:
+                ids = [int(q["arenaId"])]
+            arenas = {a["arenaid"]: a for a in self.docs(db, league, "arenas")}
+            return 200, {"arenas": [arenas[i] for i in ids or arenas if i in arenas]}
+        if rest.startswith("schedule/"):
+            return self.schedule_route(db, league, rest[len("schedule/"):], q, b)
         if rest == "states/list":
             want = b.get("states") or []
             if want:
@@ -249,21 +460,165 @@ class GmConnected:
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
             return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
-        # A collection the game keeps here: adds and updates store records, lists read them back.
-        if re.search(r"(^|/)(add|update|addupdate|addOrUpdate)$", rest) and isinstance(b, dict):
-            for k, v in b.items():
-                if isinstance(v, list) and all(isinstance(x, dict) for x in v):
-                    self.put(db, league, k, v)
-                elif isinstance(v, dict):
-                    self.put(db, league, k, [v])
+        if rest.startswith("player/"):
+            return self.player_route(db, league, rest, q, b)
+        return self.collection_route(db, league, rest, q, b)
+
+    def set_today(self, db, league, info):
+        """The league's date (state 0: a day number) is the start of its current period: a GM
+        Connected game leaves it to the server (it writes -1). An advance plays the period from it
+        and must end on the next period's start, or it fails."""
+        if "tickStartYear" not in info:
+            return
+        today = day_number(game_date(info["tickStartYear"], info["tickStartMonth"], info["tickStartDay"]))
+        db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, today))
+
+    # --- an advance (the commissioner's game simulates the next schedule period) -----------------
+    def tick_route(self, db, league, step, info, settings):
+        """start: keep the league as it is and move its period on (the game reads the new period's
+        end from competition/info and plays the league up to it; it reports the advance as failed
+        unless its date then is that end); end: done; restore: the league as it was."""
+        if step == "start":
+            for t in ("docs", "states"):
+                db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+                db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
+            db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
+            self.set_today(db, league, info)
+            if "tickEndYear" in info:
+                end = game_date(info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"])
+                start = end + datetime.timedelta(days=1)
+                last = start + datetime.timedelta(days=period_days(settings) - 1)
+                info.update(tick_fields("tickStart", start), **tick_fields("tickEnd", last))
+                db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+                log.info("gmc: league %d advance to %s .. %s", league, start, last)
             return 200, {}
-        if re.search(r"(^|/)list$", rest):
-            name = rest.split("/")[0]
-            for coll in db.execute("SELECT DISTINCT coll FROM gmc_docs WHERE league = ?", (league,)):
-                if coll[0].lower() == name.lower():
-                    return 200, {coll[0]: self.docs(db, league, coll[0])}
+        if step == "end":
+            for t in ("docs", "states", "info"):
+                db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+            log.info("gmc: league %d advance done", league)
+            return 200, {}
+        if step == "restore":
+            row = db.execute("SELECT info FROM gmc_tick_info WHERE league = ?", (league,)).fetchone()
+            if row:
+                for t in ("docs", "states"):
+                    db.execute(f"DELETE FROM gmc_{t} WHERE league = ?", (league,))
+                    db.execute(f"INSERT INTO gmc_{t} SELECT * FROM gmc_tick_{t} WHERE league = ?", (league,))
+                    db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+                db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (row[0], league))
+                db.execute("DELETE FROM gmc_tick_info WHERE league = ?", (league,))
+                self.store.cache.clear()
+            log.warning("gmc: league %d advance failed: restored", league)
             return 200, {}
         return 200, {}
+
+    # --- players ---------------------------------------------------------------------------------
+    def put_players(self, db, league, records):
+        """Add or update players (a record's sections replace the stored ones)."""
+        known = {str(x["bio"]["playerId"]): x for x in self.docs(db, league, "players")}
+        out = []
+        for rec in records:
+            if not isinstance(rec, dict) or "playerId" not in rec.get("bio", {}):
+                continue
+            merged = dict(known.get(str(rec["bio"]["playerId"]), {}))
+            for section, value in rec.items():
+                merged[section] = dict(merged.get(section, {}), **value) if isinstance(value, dict) else value
+            out.append(merged)
+        self.put(db, league, "players", out)
+        return out
+
+    def player_route(self, db, league, rest, q, b):
+        m = re.match(r"player/(\d+)/info$", rest)
+        if m:
+            rec = next((x for x in self.docs(db, league, "players") if x["bio"]["playerId"] == int(m.group(1))), None)
+            return 200, rec or {}
+        if re.match(r"player/(\d+)/update$", rest) or re.match(r"player/[^/]+/add$", rest):
+            self.put_players(db, league, b.get("players") if isinstance(b.get("players"), list) else [b])
+            return 200, {}
+        if rest.startswith("player/update/"):
+            self.put_players(db, league, b.get("players") or [])
+            return 200, {}
+        if rest == "player/delete":
+            gone = {str(x) for x in b.get("listPlayerId") or []}
+            if gone:
+                self.store.cache.pop((league, "players"), None)
+                db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'players' AND key = ?",
+                               [(league, x) for x in gone])
+            return 200, {}
+        if rest == "player/injured/list":
+            return 200, {"players": [x for x in self.docs(db, league, "players")
+                                     if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
+        log.info("gmc: unhandled %s %s", rest, q)
+        return 200, {}
+
+    # --- every other collection ------------------------------------------------------------------
+    def collection_route(self, db, league, rest, q, b):
+        parts = rest.split("/")
+        name = parts[0].lower()
+        if name not in COLLECTIONS:
+            log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+            return 200, {}
+        root, ids = COLLECTIONS[name]
+        verb = parts[-1]
+        if verb == "list":
+            records = [d for d in self.docs(db, league, root) if matches(d, q)]
+            if q.get("count") == "true":  # a count: the game reads its "number" alone
+                return 200, {"number": len(records)}
+            first = int(q.get("firstResult", q.get("firstresult", 0)))
+            count = q.get("maxResults") or q.get("maxRecords") or q.get("numrecords")
+            records = records[first:first + int(count)] if count else records[first:]
+            records = [own(d, league) for d in records]
+            if root in COMPACT:  # big lists: zero fields left out (the game's records start at 0)
+                records = [{k: v for k, v in d.items() if v != 0} for d in records]
+            return 200, {root: records}
+        if verb in ("add", "update", "addupdate", "addOrUpdate", "Update"):
+            items = b.get(root) if isinstance(b, dict) else None
+            if items is None and isinstance(b, dict):
+                items = next((v for v in b.values() if isinstance(v, list)), [b] if b else [])
+            items = [dict(x, competitionId=league) if "competitionId" in x else x for x in items if isinstance(x, dict)]
+            if ids:  # an update changes the stored record's fields
+                known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
+                items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
+            self.put(db, league, root, items)
+            return 200, {}
+        if verb in ("delete", "deleteall", "drop"):
+            if verb == "deleteall" or not b:
+                db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, root))
+            else:
+                keep = []
+                gone_players = {x for k, v in b.items() if k.lower().startswith("listplayer") for x in v}
+                gone = [x for v in b.values() if isinstance(v, list) for x in v if isinstance(x, dict)]
+                gone_keys = {doc_key(root, x, 0) for x in gone}
+                for d in self.docs(db, league, root):
+                    if d.get("playerId") in gone_players or doc_key(root, d, 0) in gone_keys:
+                        continue
+                    keep.append(d)
+                db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, root))
+                self.store.cache.pop((league, root), None)
+                self.put(db, league, root, keep)
+            self.store.cache.pop((league, root), None)
+            return 200, {}
+        log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+        return 200, {}
+
+
+def game_date(year, month, day):
+    """A date in the game's terms (month and day count from 0)."""
+    return datetime.date(year, month + 1, day + 1)
+
+
+def day_number(d):
+    """The game's day number of a date (days since 1900-01-01: 2015-09-11 is 42256)."""
+    return (d - datetime.date(1900, 1, 1)).days
+
+
+def tick_fields(prefix, d):
+    return {f"{prefix}Day": d.day - 1, f"{prefix}Month": d.month - 1, f"{prefix}Year": d.year}
+
+
+def period_days(settings):
+    """The league's schedule period (settings gametimeticklength: 1-4 weeks; 0 a few days)."""
+    weeks = int(settings.get("gametimeticklength", 2) or 0)
+    return 7 * weeks if weeks > 0 else 3
 
 
 def org_page(players, org, q):
@@ -278,6 +633,7 @@ def org_page(players, org, q):
     return mine[first:first + int(q.get("maxResults", 100))]
 
 
+SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
 SALARY_CAP = 71_400_000     # the game's own cap

@@ -13,6 +13,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/dev_watch.h"
 
 REX_EXTERN(__imp__sub_8312D960);
 
@@ -40,4 +41,187 @@ extern "C" REX_FUNC(sub_8312D960) {
   __imp__sub_8312D960(ctx, base);
   REXLOG_INFO("[gmc] read {} bytes with descriptor {:08X} (vtable {:08X}) -> {}: {}", length, descriptor,
               descriptor ? REX_LOAD_U32(descriptor) : 0, int32_t(ctx.r3.u32), head);
+}
+
+// sub_82AFFF70(r3 = list loader, r4 = organisation, r5 = first, r6 = count): one page of
+// team/<org>/players.
+REX_EXTERN(__imp__sub_82AFFF70);
+extern "C" REX_FUNC(sub_82AFFF70) {
+  if (Tracing())
+    REXLOG_INFO("[gmc] players page: loader {:08X} org {} first {} count {} (lr {:08X}, offset field {})",
+                ctx.r3.u32, int32_t(ctx.r4.u32), int32_t(ctx.r5.u32), int32_t(ctx.r6.u32), uint32_t(ctx.lr),
+                ctx.r3.u32 ? int32_t(REX_LOAD_U32(ctx.r3.u32 + 48)) : 0);
+  __imp__sub_82AFFF70(ctx, base);
+}
+
+// sub_82B2E6E8: the player list loader's reply handler (r3 = loader + 4).
+REX_EXTERN(__imp__sub_82B2E6E8);
+extern "C" REX_FUNC(sub_82B2E6E8) {
+  const uint32_t self = ctx.r3.u32;
+  if (Tracing()) REXLOG_INFO("[gmc] players reply in: loader+4 {:08X} offset {}", self, int32_t(REX_LOAD_U32(self + 44)));
+  __imp__sub_82B2E6E8(ctx, base);
+  if (Tracing()) REXLOG_INFO("[gmc] players reply out: offset {}", int32_t(REX_LOAD_U32(self + 44)));
+}
+
+// sub_82A22028(r3 = league, r4 = state type, r5 = value, r6, r7 = tier): set a league state (a GM
+// Connected league sends it to the server, an offline one keeps it).
+REX_EXTERN(__imp__sub_82A22028);
+extern "C" REX_FUNC(sub_82A22028) {
+  if (Tracing())
+    REXLOG_INFO("[gmc] state set: type {} value {} r6 {} r7 {} (lr {:08X})", int32_t(ctx.r4.u32), int32_t(ctx.r5.u32),
+                int32_t(ctx.r6.u32), int32_t(ctx.r7.u32), uint32_t(ctx.lr));
+  __imp__sub_82A22028(ctx, base);
+}
+
+// sub_82A243E8(r3 = path, ..., r5 = reply handler, ...): one blocking league request. Logs the
+// path and the outcome (false = failed; inside an advance, a failure restores the league).
+REX_EXTERN(__imp__sub_82A243E8);
+extern "C" REX_FUNC(sub_82A243E8) {
+  if (!Tracing()) {
+    __imp__sub_82A243E8(ctx, base);
+    return;
+  }
+  std::string path;
+  for (uint32_t i = 0, at = ctx.r3.u32; at && i < 200; ++i) {
+    const char c = char(REX_LOAD_U8(at + i));
+    if (!c) break;
+    path += c;
+  }
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_82A243E8(ctx, base);
+  REXLOG_INFO("[gmc] request {} -> {} (lr {:08X})", path, int32_t(ctx.r3.u32), lr);
+}
+
+// sub_83111F18: tick processing start / end / restore.
+REX_EXTERN(__imp__sub_83111F18);
+extern "C" REX_FUNC(sub_83111F18) {
+  if (Tracing())
+    REXLOG_INFO("[gmc] tickprocessing r3 {:08X} r4 {} r5 {} r6 {} (lr {:08X})", ctx.r3.u32, int32_t(ctx.r4.u32),
+                int32_t(ctx.r5.u32), int32_t(ctx.r6.u32), uint32_t(ctx.lr));
+  __imp__sub_83111F18(ctx, base);
+}
+
+// The advance's "all went well" flag (byte 0x83C18DF0): set by sub_831599A8, cleared by
+// sub_831596C8 / sub_8316EA08 (any failure); and its last steps, the GM data (sub_83134520) and
+// the states (sub_83114688).
+#define GMC_TRACE_CALL(fn, what)                                                                  \
+  REX_EXTERN(__imp__##fn);                                                                        \
+  extern "C" REX_FUNC(fn) {                                                                       \
+    const uint32_t lr = uint32_t(ctx.lr);                                                         \
+    const std::string chain = Tracing() ? nhl::dev::GuestCallers(8) : std::string();              \
+    __imp__##fn(ctx, base);                                                                       \
+    if (Tracing())                                                                                \
+      REXLOG_INFO("[gmc] " what " -> {} (lr {:08X}) {}", int32_t(ctx.r3.u32), lr, chain);         \
+  }
+GMC_TRACE_CALL(sub_831599A8, "advance flag set")
+GMC_TRACE_CALL(sub_831596C8, "advance flag cleared (1)")
+GMC_TRACE_CALL(sub_8316EA08, "advance flag cleared (2)")
+GMC_TRACE_CALL(sub_83134520, "advance GM data")
+GMC_TRACE_CALL(sub_83114688, "advance states")
+
+// sub_831746E0(r3, r4 = the league's info): one advance. Its end compares the league's date with
+// a date made by sub_82E27EC0(out, a, b, c) from r4 +84/+80/+76.
+// sub_82AF8BF0: the league calendar (u32 +16 = today, a day number).
+static uint32_t g_calendar = 0;
+REX_EXTERN(__imp__sub_82AF8BF0);
+extern "C" REX_FUNC(sub_82AF8BF0) {
+  __imp__sub_82AF8BF0(ctx, base);
+  g_calendar = ctx.r3.u32;
+}
+REX_EXTERN(__imp__sub_831746E0);
+extern "C" REX_FUNC(sub_831746E0) {
+  if (Tracing() && g_calendar) REXLOG_INFO("[gmc] advance: today {} (before)", int32_t(REX_LOAD_U32(g_calendar + 16)));
+  if (Tracing() && ctx.r4.u32) {
+    std::string f;
+    for (uint32_t off = 0; off < 112; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r4.u32 + off)));
+    REXLOG_INFO("[gmc] advance info:{}", f);
+  }
+  __imp__sub_831746E0(ctx, base);
+  if (Tracing() && g_calendar) REXLOG_INFO("[gmc] advance: today {} (after)", int32_t(REX_LOAD_U32(g_calendar + 16)));
+}
+REX_EXTERN(__imp__sub_82E27EC0);
+extern "C" REX_FUNC(sub_82E27EC0) {
+  const uint32_t out = ctx.r3.u32, a = ctx.r4.u32, b = ctx.r5.u32, c = ctx.r6.u32, lr = uint32_t(ctx.lr);
+  __imp__sub_82E27EC0(ctx, base);
+  if (Tracing() && lr >= 0x83175800 && lr < 0x83175900)
+    REXLOG_INFO("[gmc] date({}, {}, {}) -> {} (lr {:08X})", int32_t(a), int32_t(b), int32_t(c),
+                int32_t(REX_LOAD_U32(out)), lr);
+}
+GMC_TRACE_CALL(sub_8316F098, "advance step A (settings, schedule)")
+GMC_TRACE_CALL(sub_831739E0, "advance step B")
+GMC_TRACE_CALL(sub_83113590, "settings/info read")
+// Every step of an advance (sub_831746E0 runs each only when the ones before succeeded).
+GMC_TRACE_CALL(sub_83135B28, "advance step: team strategies")
+GMC_TRACE_CALL(sub_83179868, "advance step 83179868")
+GMC_TRACE_CALL(sub_8316EA50, "advance step 8316EA50")
+GMC_TRACE_CALL(sub_8316F048, "advance step 8316F048")
+GMC_TRACE_CALL(sub_83174458, "advance step 83174458")
+GMC_TRACE_CALL(sub_83171070, "advance step 83171070")
+GMC_TRACE_CALL(sub_83174250, "advance step 83174250")
+GMC_TRACE_CALL(sub_83171778, "advance step 83171778 (RFA offers)")
+GMC_TRACE_CALL(sub_831726F8, "advance step 831726F8")
+GMC_TRACE_CALL(sub_82A17038, "advance step 82A17038")
+GMC_TRACE_CALL(sub_83159710, "advance step 83159710")
+GMC_TRACE_CALL(sub_8316F7B0, "advance step 8316F7B0")
+// The roster clean-up step's parts.
+GMC_TRACE_CALL(sub_8316CBB8, "cleanup 8316CBB8")
+GMC_TRACE_CALL(sub_8315BB98, "cleanup 8315BB98")
+GMC_TRACE_CALL(sub_8316CF68, "cleanup 8316CF68")
+GMC_TRACE_CALL(sub_8315BC78, "cleanup 8315BC78")
+GMC_TRACE_CALL(sub_8315BE28, "cleanup 8315BE28")
+GMC_TRACE_CALL(sub_82AFD518, "cleanup 82AFD518")
+GMC_TRACE_CALL(sub_83159B20, "cleanup 83159B20")
+GMC_TRACE_CALL(sub_83172068, "cleanup 83172068")
+GMC_TRACE_CALL(sub_8316F958, "cleanup team check A")
+GMC_TRACE_CALL(sub_82975100, "cleanup gate 82975100")
+
+// Check B's numbers: the team's cap (sub_82B639C8(salary logic, team)) and a player's cap hit
+// (sub_82B580B0(salary logic, player)), logged while check B runs.
+static thread_local int g_in_check_b = 0;
+REX_EXTERN(__imp__sub_82B639C8);
+extern "C" REX_FUNC(sub_82B639C8) {
+  const uint32_t team = ctx.r4.u32;
+  __imp__sub_82B639C8(ctx, base);
+  if (Tracing() && g_in_check_b) REXLOG_INFO("[gmc] cap(team {}) -> {}", int32_t(team), int32_t(ctx.r3.u32));
+}
+REX_EXTERN(__imp__sub_82B580B0);
+extern "C" REX_FUNC(sub_82B580B0) {
+  const uint32_t who = ctx.r4.u32;
+  __imp__sub_82B580B0(ctx, base);
+  if (Tracing() && g_in_check_b && g_in_check_b < 400) {
+    ++g_in_check_b;
+    REXLOG_INFO("[gmc] salary({:08X}) -> {}", who, int32_t(ctx.r3.u32));
+  }
+}
+REX_EXTERN(__imp__sub_83170368);
+extern "C" REX_FUNC(sub_83170368) {
+  const uint32_t team = ctx.r4.u32, lr = uint32_t(ctx.lr);
+  g_in_check_b = 1;
+  __imp__sub_83170368(ctx, base);
+  g_in_check_b = 0;
+  if (Tracing()) REXLOG_INFO("[gmc] cleanup team check B (team arg {:08X}) -> {} (lr {:08X})", team, int32_t(ctx.r3.u32), lr);
+}
+
+// The cap space's parts (sub_82B639C8): the team's salary record (sub_82B5F478 -> +8, +28), two
+// salary sums (sub_82B5FDF8, sub_82B5FEB0), the days left (sub_82B58148), the cap (u32 0x83A15328
+// + 4, used when byte 0x83A14D82 is set; else 1,000,000,000).
+#define GMC_TRACE_B(fn, what)                                                                     \
+  REX_EXTERN(__imp__##fn);                                                                        \
+  extern "C" REX_FUNC(fn) {                                                                       \
+    const uint32_t a4 = ctx.r4.u32;                                                               \
+    __imp__##fn(ctx, base);                                                                       \
+    if (Tracing() && g_in_check_b) REXLOG_INFO("[gmc] " what "({}) -> {}", int32_t(a4), int32_t(ctx.r3.u32)); \
+  }
+GMC_TRACE_B(sub_82B5FDF8, "salary sum A")
+GMC_TRACE_B(sub_82B5FEB0, "salary sum B")
+GMC_TRACE_B(sub_82B58148, "days left")
+REX_EXTERN(__imp__sub_82B5F478);
+extern "C" REX_FUNC(sub_82B5F478) {
+  __imp__sub_82B5F478(ctx, base);
+  if (Tracing() && g_in_check_b && ctx.r3.u32) {
+    std::string f;
+    for (uint32_t off = 0; off < 48; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r3.u32 + off)));
+    REXLOG_INFO("[gmc] team salary record:{} | cap {} flag {} use-flag {}", f, int32_t(REX_LOAD_U32(0x83A15328 + 4)),
+                int(REX_LOAD_U8(0x83A14D82)), int(REX_LOAD_U8(0x83BDC29D)));
+  }
 }
