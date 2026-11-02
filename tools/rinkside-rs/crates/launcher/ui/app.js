@@ -378,7 +378,7 @@
     setText($("#playLede"), !supported ? "NHL Legacy can't run on a Mac yet. Mac support is coming soon. Until then you can sign in, check your profile and keep up with friends here."
       : !S.installed ? "Install the game from your own disc to start playing."
       : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
-      : !S.signed_in ? "Sign in to play ranked and friendly games online."
+      : !S.signed_in ? "Sign in to play ranked and friendly games online, or play offline without an account."
       : "Ranked quick matches and games with friends on the RinkSide server.");
 
     // The buttons for where things stand: [label, icon, action, enabled, kind].
@@ -389,11 +389,17 @@
     } else if (!S.installed) {
       b.push(["Install the game", "down", "go:Install", true]);
     } else if (S.classic_rosters) {
-      b.push([S.game_running ? "Running" : "Play offline", "play", "play_online", !S.game_running && !S.launch_busy]);
-    } else if (!S.signed_in) {
-      b.push(["Sign in to play online", "arrow", "go:Account", true]);
+      b.push([S.game_running ? "Running" : "Play offline", "play", "play_offline", !S.game_running && !S.launch_busy]);
     } else {
-      b.push([S.game_running ? "Running" : S.launch_busy ? "Starting..." : "Play online", "play", "play_online", !S.game_running && !S.launch_busy, S.launch_busy ? "busy" : ""]);
+      // Offline needs no account: the game on its own (exhibition, seasons, local play).
+      const startingOff = S.launch_busy && S.launch_offline;
+      const startingOn = S.launch_busy && !S.launch_offline;
+      if (!S.signed_in) {
+        b.push(["Sign in to play online", "arrow", "go:Account", true]);
+      } else {
+        b.push([S.game_running ? "Running" : startingOn ? "Starting..." : "Play online", "play", "play_online", !S.game_running && !S.launch_busy, startingOn ? "busy" : ""]);
+      }
+      b.push([startingOff ? "Starting..." : "Play offline", "", "play_offline", !S.game_running && !S.launch_busy, "line"]);
     }
     const meta = onlineReady ? [S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
     const cta = $("#playCta");

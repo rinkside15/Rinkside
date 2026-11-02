@@ -64,6 +64,8 @@ pub struct App {
     report: Job<HttpResult>,
     launch: Job<LaunchPrep>,
     launch_env: BTreeMap<String, String>,
+    /// Whether the game being started goes online (Play online) or not (Play offline).
+    launch_online: bool,
     stats: Job<HttpResult>,
     stats_for: Option<String>,
     friends: Job<HttpResult>,
@@ -151,6 +153,7 @@ impl App {
             report: Job::default(),
             launch: Job::default(),
             launch_env: BTreeMap::new(),
+            launch_online: false,
             stats: Job::default(),
             stats_for: None,
             friends: Job::default(),
@@ -397,7 +400,11 @@ impl App {
 
     // --------------------------------------------------------------- play --
 
-    fn start_game_online(&mut self) {
+    /// Play online (the RinkSide server, an account) or Play offline (the
+    /// game on its own: no account, no server needed). Both bring the rosters
+    /// and pictures up to date first when the server can be reached; offline,
+    /// the game starts either way.
+    fn start_game(&mut self, online: bool) {
         if !game_runs_here() {
             self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
             return;
@@ -407,19 +414,27 @@ impl App {
             return;
         }
         if self.cfg.classic_rosters {
-            self.start_game_offline();
+            self.start_game_classic();
             return;
         }
-        let host = self.cfg.server_host();
+        if online && self.cfg.token.is_empty() {
+            self.view.page = "Account".into();
+            return;
+        }
         let mut env = launch::game_env(&self.cfg);
-        env.insert("NHL_ONLINE".into(), "1".into());
-        env.insert("NHL_ONLINE_SERVER".into(), host.clone());
-        env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
-        // The game shows when a newer release is out (online is only for the newest).
-        env.insert("NHL_RINKSIDE_VERSION".into(), updater::release_version(&self.exe_dir));
-        env.insert("NHL_RINKSIDE_PLATFORM".into(), (if cfg!(windows) { "windows" } else { "linux" }).into());
+        if online {
+            let host = self.cfg.server_host();
+            env.insert("NHL_ONLINE".into(), "1".into());
+            env.insert("NHL_ONLINE_SERVER".into(), host.clone());
+            env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
+            // The game shows when a newer release is out (online is only for the newest).
+            env.insert("NHL_RINKSIDE_VERSION".into(), updater::release_version(&self.exe_dir));
+            env.insert("NHL_RINKSIDE_PLATFORM".into(), (if cfg!(windows) { "windows" } else { "linux" }).into());
+        }
         self.launch_env = env;
-        let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
+        self.launch_online = online;
+        let (server, install) = (self.cfg.server.clone(), self.install_path());
+        let token = if online { self.cfg.token.clone() } else { String::new() };
         let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
         // Online is only for the newest release (everyone in a game runs the same build).
         let version = updater::release_version(&self.exe_dir);
@@ -470,7 +485,7 @@ impl App {
     }
 
     /// The game's own rosters: no syncs, no server (online needs the server's rosters).
-    fn start_game_offline(&mut self) {
+    fn start_game_classic(&mut self) {
         match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
             Ok(child) => {
                 self.game = Some(child);
@@ -482,7 +497,7 @@ impl App {
 
     fn finish_game_start(&mut self) {
         let Some(prep) = self.launch.take() else { return };
-        if self.signed_out(&prep.result) {
+        if self.launch_online && self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
             return;
         }
@@ -501,7 +516,12 @@ impl App {
             self.launch_env.insert("NHL_ONLINE_TICKET".into(), prep.ticket);
         }
         let note = if !prep.result.error.is_empty() {
-            format!(" (rosters not updated: {})", prep.result.error)
+            // Offline with no connection: the rosters already installed are used.
+            if self.launch_online {
+                format!(" (rosters not updated: {})", prep.result.error)
+            } else {
+                " with the rosters you have (couldn't reach the server to update them)".into()
+            }
         } else if !prep.art_error.is_empty() {
             format!(" (photos and logos not updated: {})", prep.art_error)
         } else if prep.updated {
@@ -509,10 +529,15 @@ impl App {
         } else {
             String::new()
         };
+        let online = self.launch_online;
         match launch::start_game(&self.cfg, &self.launch_env) {
             Ok(child) => {
                 self.game = Some(child);
-                self.toast(format!("Game started{note} - go to Online Versus"));
+                if online {
+                    self.toast(format!("Game started{note} - go to Online Versus"));
+                } else {
+                    self.toast(format!("Game started offline{note}"));
+                }
             }
             Err(e) => self.toast(e),
         }
@@ -802,7 +827,8 @@ impl App {
                 }
             }
 
-            "play_online" => self.start_game_online(),
+            "play_online" => self.start_game(true),
+            "play_offline" => self.start_game(false),
             "report_problem" => self.report_problem(),
 
             "refresh_profile" => self.stats_for = None,
@@ -974,6 +1000,7 @@ impl App {
         self.finish_game_start();
         self.view.game_running = self.game_running();
         self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
+        self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = self.cfg.server_host();
         if let Some(r) = self.report.take() {
             if !self.signed_out(&r) {

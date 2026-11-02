@@ -94,6 +94,8 @@ pub struct View {
 
     // --- Play ---
     pub launch_busy: bool,
+    /// The game being started goes offline (Play offline).
+    pub launch_offline: bool,
     pub server_host: String,
     pub report_busy: bool,
 
