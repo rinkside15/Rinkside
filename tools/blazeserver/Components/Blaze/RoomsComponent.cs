@@ -162,6 +162,25 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         return room;
     }
 
+    // The rooms and who is in them, sent to the match server with the players' statuses
+    // (Presence) for the website's Lobbies. A player room with a password says so; its
+    // password stays here.
+    public static List<object> Snapshot()
+    {
+        lock (Lock)
+            return Rooms.Values.OrderBy(r => r.Data.mCategoryId).ThenBy(r => r.Data.mRoomId).Select(r => (object)new
+            {
+                name = r.Data.mName,
+                kind = r.Data.mCategoryId == VersusCategory ? "versus"
+                     : r.Data.mCategoryId == OtpCategory ? "team_play" : "player",
+                locked = !string.IsNullOrEmpty(r.Data.mPassword),
+                capacity = r.Data.mCapacity,
+                host = r.Data.mHostPersonaName,
+                members = r.Members.Select(m => m.Player.UserIdentification.mName)
+                                   .Where(n => !string.IsNullOrEmpty(n)).ToList()
+            }).ToList();
+    }
+
     // ---- helpers ----
 
     private static BlazeRpcException Error(Blaze3RpcError error) => new(error);

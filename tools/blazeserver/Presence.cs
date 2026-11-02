@@ -7,7 +7,8 @@ namespace Zamboni3;
 
 // What each signed-in player is doing ("In menus", "Queue: Ranked", "Playing Team Play"),
 // for the in-game leaderboard's Status column (StatsComponent) and, sent to the match
-// server every few seconds, for the F1 menu, RinkSide and the website (/api/online).
+// server every few seconds, for the F1 menu, RinkSide and the website (/api/online); the
+// lobby rooms and who is in them go with it (the website's Lobbies, /api/lobbies).
 public static class Presence
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -124,7 +125,9 @@ public static class Presence
             foreach (var player in ServerManager.GetServerPlayers().Values)
                 if (!string.IsNullOrEmpty(player.UserIdentification.mName))
                     players[player.UserIdentification.mName] = StatusOf(player);
-            var body = System.Text.Json.JsonSerializer.Serialize(new { players });
+            // With the lobby rooms and their members, for the website.
+            var rooms = Components.Blaze.RoomsComponent.Snapshot();
+            var body = System.Text.Json.JsonSerializer.Serialize(new { players, rooms });
             if (body == _lastSent && DateTime.UtcNow - _lastSentAt < Resend) return;
             using var message = new HttpRequestMessage(HttpMethod.Post,
                 config.MatchServerUrl.TrimEnd('/') + "/api/server/presence")
