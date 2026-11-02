@@ -744,6 +744,7 @@
     // Opened now, while the click still counts, so pop-up blockers let it through.
     const win = window.open("about:blank", "rs-discord", "popup,width=520,height=780");
     call("POST", "/api/discord/start", { mode }).then((d) => {
+      if (!String(d.url).startsWith("https://discord.com/")) throw new Error("The server sent an unexpected sign-in address.");
       flow = { poll: d.poll, win, mode, until: Date.now() + 10 * 60 * 1000, onDone, onFail };
       if (win && !win.closed) win.location.href = d.url; else window.open(d.url, "_blank");
       onCode(d.code);
