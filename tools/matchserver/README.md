@@ -1,7 +1,10 @@
 # Match server
 
 Accounts, mode queues and a UDP relay for NHL Legacy Recomp online play, in one
-Python file with no dependencies (Python 3.10+).
+Python file with no dependencies (Python 3.10+). With Pillow installed (`python3-pil`,
+which `tools/deploy/setup.sh` adds), a shared profile link (`/player/<name>`) previews
+with a picture of the profile, drawn in the bundled Archivo font (`web/fonts`, SIL Open
+Font License); without it the preview uses the site's own picture.
 
 ```
 python tools/matchserver/matchserver.py --db matchserver.db --http-port 8470 --relay-port 47800
