@@ -446,7 +446,8 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .status { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--ink-2); letter-spacing: .01em; }
 .hero .lede { max-width: min(34ch, 50cqw); }
 .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 34px; }
-.cta .meta { display: grid; font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+/* Its own line under the buttons, so Play offline beside Play online leaves room. */
+.cta .meta { flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; margin-top: -4px; font-size: 12px; color: var(--ink-3); line-height: 1.35; }
 .cta .meta b { color: var(--ink); font-size: 14px; font-weight: 700; }
 .cta .meta.busy b { color: var(--blue); }
 
