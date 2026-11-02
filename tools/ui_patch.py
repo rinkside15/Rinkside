@@ -12,12 +12,11 @@ and the party tile is the last of the four (quick match, custom, friend, party),
 so 3 everywhere drops it, as the PS3 game does. In Apt bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
-Play > Online: Online Versus Play, Online Team Play, Online Shootout and the EA SPORTS
-Hockey League.
+Play > Online: GM Connected (its league service is tools/matchserver/gmconnected.py),
+Online Versus Play, Online Team Play, Online Shootout and the EA SPORTS Hockey League.
 mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
-calls; GM Connected's ({name: TXT_UNICORN_MODE, subMenu: arrMudMenu}) and
-EA SPORTS Arena's
-({cbDynamic: gDynamicArenaMenuCB, ...}) become "push 0, pop" (59 17) of the
+calls; EA SPORTS Arena's
+({cbDynamic: gDynamicArenaMenuCB, ...}) becomes "push 0, pop" (59 17) of the
 same length. Community stays as a root menu, with Lobby (OSDK_LOBBY) and
 Leaderboards. Its Player Hub (OSDK_AP_VIEW_HUB) and My Highlights (TXT_LOCAL_MEDIA)
 are dropped. Hockey Ultimate Team: no Team of the Week, Trading, Stats or Tournaments
@@ -54,10 +53,9 @@ PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
 
 MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
-# The menu items to drop: Play > Online's GM Connected and EA SPORTS Arena;
+# The menu items to drop: Play > Online's EA SPORTS Arena;
 # Community's Player Hub and My Highlights.
 DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
-    "a200a231a201ae2caf32b502435aae2ca302c04ea3018c5d",
     "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
     "a200a302cfa20ea20fb502435aae2ca302444ea3018c5d",
     "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
@@ -697,7 +695,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without GM Connected and Arena; Community with Lobby and Leaderboards"),
+    (MAIN_MENU, patch_main_menu, "Play > Online without Arena; Community with Lobby and Leaderboards"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
