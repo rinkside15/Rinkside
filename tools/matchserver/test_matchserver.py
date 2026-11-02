@@ -688,6 +688,22 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(cm.exception.code, 401)
         cm.exception.close()
 
+    def test_desync_trace(self):
+        token = self.register("Tracer1")
+        req = urllib.request.Request(self.base + "/api/desync", method="POST", data=b"NHLDSY1\0data")
+        req.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            name = json.loads(r.read())["trace"]
+        self.assertTrue(name.endswith("-Tracer1.bin"))
+        with open(os.path.join(self.tmp.name, "reports", "desync", name), "rb") as f:
+            self.assertEqual(f.read(), b"NHLDSY1\0data")
+        req = urllib.request.Request(self.base + "/api/desync", method="POST", data=b"junk")
+        req.add_header("Authorization", f"Bearer {token}")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(cm.exception.code, 400)
+        cm.exception.close()
+
     def test_website_served(self):
         req = urllib.request.Request(self.base + "/")
         with urllib.request.urlopen(req, timeout=5) as r:

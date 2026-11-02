@@ -1,0 +1,227 @@
+// Team Play sync snapshots: what makes one copy of a match drift from the others.
+//
+// Every copy of an Online Team Play / EASHL match simulates the game itself from the shared
+// inputs; every 10 frames of play it records a sync value (sub_83210970 -> sub_83557E38 ->
+// sub_835443F8: the puck's x+y+z float bits plus floor(x) + floor(z) of the 40 objects in the
+// table at 0x83C1D318, plus the short at 0x83C376B4) and the relay votes on them
+// (tools/zamboni/ZamboniDedicated/SyncVote.cs). Players with clean connections still fall out
+// of step 2-15 s into play, often two or three with the same wrong value, so some calculation
+// gives different results on different PCs. To find it, each copy keeps the bytes behind that
+// value at every sync record of the match: the first 256 bytes of the puck's and the 40
+// objects' bodies (u32[object + 32]), keyed by game time, and uploads them to the match server
+// (POST /api/desync) when the match ends or the trace is full. tools/desync_compare.py then
+// lines the players of one match up and shows the first record and bytes where they part.
+//
+// Upload format (little-endian; guest bytes as in guest memory, big-endian):
+//   "NHLDSY1\0", u32 version (1), u32 objects (41), u32 bytes per object (256),
+//   u64 unix ms of the first record, u32 records, then per record:
+//   u32 game time, u32 state, u8 tag, u8 0, i16 short, u32 body address x 41,
+//   u32 encoded size, encoded bodies: the 41 x 256 bytes XOR the previous record's
+//   (zeros for the first), as runs of {u16 zero bytes, u16 literal bytes, literal bytes}.
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "src/account.h"
+#include "src/online/online.h"
+
+REX_EXTERN(__imp__sub_835443F8);
+REX_EXTERN(__imp__sub_8320EDB0);
+
+namespace {
+
+constexpr uint32_t kPuck = 0x83C1D274;     // u32: the puck object
+constexpr uint32_t kObjects = 0x83C1D318;  // u32[40]: the other objects
+constexpr uint32_t kShort = 0x83C376B4;    // i16 added into the state
+constexpr uint32_t kBodyOffset = 32;       // object: u32 body (position at +48/+52/+56)
+constexpr int kCount = 41;
+constexpr uint32_t kBodyBytes = 256;
+constexpr size_t kSnapshotBytes = size_t(kCount) * kBodyBytes;
+constexpr size_t kMaxTrace = 3500 * 1024;   // under the match server's 4 MB
+constexpr uint32_t kMaxRecords = 1500;
+constexpr int64_t kIdleUploadMs = 15000;     // no record for this long = the match is over
+constexpr uint32_t kMinRecords = 20;
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+void Put(std::string& out, const void* data, size_t size) { out.append(static_cast<const char*>(data), size); }
+template <typename T>
+void Put(std::string& out, T value) {
+  Put(out, &value, sizeof(value));
+}
+
+struct Snapshot {
+  bool valid = false;
+  uint32_t state = 0;
+  int16_t short_value = 0;
+  uint32_t bodies[kCount] = {};
+  std::vector<uint8_t> bytes = std::vector<uint8_t>(kSnapshotBytes);
+};
+
+struct Trace {
+  std::mutex mutex;
+  Snapshot pending;                  // taken by sub_835443F8, kept by sub_8320EDB0
+  std::vector<uint8_t> previous;     // the last kept record's bytes (for the XOR)
+  std::string body;                  // records so far
+  uint32_t records = 0;
+  uint32_t last_time = 0;
+  int64_t first_ms = 0, last_ms = 0;
+  bool full = false;
+  std::atomic<bool> started{false};
+};
+
+Trace g_trace;
+
+bool GuestAddress(uint32_t va) { return va >= 0x40000000u && va < 0xFFFF0000u - kBodyBytes; }
+
+// Encodes `cur` XOR `prev` as {u16 zeros, u16 literals, literals} runs.
+void Encode(std::string& out, const std::vector<uint8_t>& cur, const std::vector<uint8_t>& prev) {
+  std::string runs;
+  size_t i = 0;
+  const size_t n = cur.size();
+  auto x = [&](size_t k) { return uint8_t(cur[k] ^ (prev.empty() ? 0 : prev[k])); };
+  while (i < n) {
+    uint16_t zeros = 0;
+    while (i < n && zeros < 0xFFFF && x(i) == 0) ++i, ++zeros;
+    size_t start = i;
+    uint16_t literals = 0;
+    // A literal run ends at 4+ zero bytes in a row (or the end).
+    while (i < n && literals < 0xFFFF) {
+      if (x(i) == 0) {
+        size_t z = i;
+        while (z < n && z - i < 4 && x(z) == 0) ++z;
+        if (z - i >= 4 || z == n) break;
+      }
+      ++i, ++literals;
+    }
+    Put(runs, zeros);
+    Put(runs, literals);
+    for (size_t k = start; k < start + literals; ++k) runs.push_back(char(x(k)));
+  }
+  Put(out, uint32_t(runs.size()));
+  out += runs;
+}
+
+std::string Header(uint32_t records, int64_t first_ms) {
+  std::string h("NHLDSY1\0", 8);
+  Put(h, uint32_t(1));
+  Put(h, uint32_t(kCount));
+  Put(h, uint32_t(kBodyBytes));
+  Put(h, int64_t(first_ms));
+  Put(h, records);
+  return h;
+}
+
+// Takes the trace so far (when there is one worth sending) and starts a new one.
+std::string TakeTrace() {
+  std::string out;
+  if (g_trace.records >= kMinRecords) out = Header(g_trace.records, g_trace.first_ms) + g_trace.body;
+  g_trace.body.clear();
+  g_trace.previous.clear();
+  g_trace.records = 0;
+  g_trace.full = false;
+  return out;
+}
+
+void Upload(std::string data) {
+  if (data.empty()) return;
+  std::thread([data = std::move(data)] {
+    const bool ok = nhl::account::UploadDesyncTrace(data);
+    REXLOG_INFO("[desync-trace] sent {} bytes: {}", data.size(), ok ? "ok" : "failed");
+  }).detach();
+}
+
+void Watch() {
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    std::string data;
+    {
+      std::lock_guard lock(g_trace.mutex);
+      if (g_trace.records && NowMs() - g_trace.last_ms >= kIdleUploadMs) data = TakeTrace();
+    }
+    Upload(std::move(data));
+  }
+}
+
+}  // namespace
+
+// The sync state (only computed for a sync record): keeps the bytes behind it.
+extern "C" REX_FUNC(sub_835443F8) {
+  __imp__sub_835443F8(ctx, base);
+  if (!nhl::online::TeamPlayGame()) return;
+  std::lock_guard lock(g_trace.mutex);
+  Snapshot& s = g_trace.pending;
+  s.valid = false;
+  s.state = ctx.r3.u32;
+  s.short_value = int16_t(REX_LOAD_U16(kShort));
+  for (int i = 0; i < kCount; ++i) {
+    const uint32_t object = i == 0 ? REX_LOAD_U32(kPuck) : REX_LOAD_U32(kObjects + 4 * uint32_t(i - 1));
+    const uint32_t body = GuestAddress(object) ? REX_LOAD_U32(object + kBodyOffset) : 0;
+    s.bodies[i] = body;
+    uint8_t* dst = s.bytes.data() + size_t(i) * kBodyBytes;
+    if (GuestAddress(body))
+      std::memcpy(dst, REX_RAW_ADDR(body), kBodyBytes);
+    else
+      std::memset(dst, 0, kBodyBytes);
+  }
+  s.valid = true;
+}
+
+// sub_8320EDB0(queue, record): a new sync record {u8 tag, u8 flag, 2 unused, u32 state, u32
+// game time} (big-endian, sub_83210970's stack). Keeps the snapshot of that state with it.
+extern "C" REX_FUNC(sub_8320EDB0) {
+  const uint32_t record = ctx.r4.u32;
+  if (GuestAddress(record) && nhl::online::TeamPlayGame()) {
+    const uint8_t tag = REX_LOAD_U8(record);
+    const uint32_t state = REX_LOAD_U32(record + 4);
+    const uint32_t time = REX_LOAD_U32(record + 8);
+    std::string upload;
+    {
+      std::lock_guard lock(g_trace.mutex);
+      Snapshot& s = g_trace.pending;
+      if (s.valid && s.state == state) {
+        s.valid = false;
+        const int64_t now = NowMs();
+        // A new match: the game time went back, or nothing was recorded for a while.
+        if (g_trace.records && (time < g_trace.last_time || now - g_trace.last_ms >= kIdleUploadMs))
+          upload = TakeTrace();
+        if (!g_trace.records) g_trace.first_ms = now;
+        g_trace.last_ms = now;
+        g_trace.last_time = time;
+        if (!g_trace.full) {
+          Put(g_trace.body, time);
+          Put(g_trace.body, state);
+          Put(g_trace.body, tag);
+          Put(g_trace.body, uint8_t(0));
+          Put(g_trace.body, s.short_value);
+          Put(g_trace.body, s.bodies, sizeof(s.bodies));
+          Encode(g_trace.body, s.bytes, g_trace.previous);
+          g_trace.previous = s.bytes;
+          ++g_trace.records;
+          if (g_trace.records >= kMaxRecords || g_trace.body.size() >= kMaxTrace) {
+            g_trace.full = true;
+            REXLOG_INFO("[desync-trace] full at {} records (game time {})", g_trace.records, time);
+          }
+        }
+      }
+    }
+    Upload(std::move(upload));
+    if (!g_trace.started.exchange(true)) std::thread(Watch).detach();
+  }
+  __imp__sub_8320EDB0(ctx, base);
+}

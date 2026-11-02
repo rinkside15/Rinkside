@@ -40,6 +40,7 @@ constexpr uint32_t kEntrySize = 24, kMaxEntries = 64;
 constexpr int32_t kModeTeamPlay = 3, kModeClub = 5;
 
 std::atomic<bool> g_eashl{false};
+std::atomic<bool> g_relay_game{false};
 
 std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
   std::string s;
@@ -85,9 +86,11 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
     logged = now;
   }
   g_eashl.store(eashl, std::memory_order_relaxed);
+  g_relay_game.store(m == kModeClub || m == kModeTeamPlay, std::memory_order_relaxed);
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
+bool TeamPlayGame() { return g_relay_game.load(std::memory_order_relaxed); }
 
 }  // namespace nhl::online
 

@@ -236,13 +236,14 @@ public sealed class Dedicated
         }
     }
 
-    // A player whose game fell out of step with everyone else's (SyncVote) is dropped: the
+    // A player whose game stays out of step with everyone else's (SyncVote) is dropped: the
     // game no longer rewinds the whole lobby for it (src/online/sync_vote.cpp).
     private void CheckSyncVote()
     {
         if (!LagKickEnabled || _matchStartedMs < 0) return;
         var connected = _players.Where(p => p is not null).Select(p => p!.Slot).ToList();
-        foreach (var (slot, why) in _syncVote.Judge(connected, _clock.ElapsedMilliseconds))
+        foreach (var (slot, why) in _syncVote.Judge(connected, _clock.ElapsedMilliseconds,
+                     slot => _players.FirstOrDefault(p => p is not null && p.Slot == slot)?.ToString() ?? $"slot {slot}"))
         {
             var player = _players.FirstOrDefault(p => p is not null && p.Slot == slot);
             if (player is not null) Kick(player, why);

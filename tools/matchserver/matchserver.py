@@ -46,6 +46,9 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
     POST   /api/reports  (auth, text body <= 4 MB)       -> {"report"}: a player's game log, kept in
            reports/ next to the database (the newest MAX_REPORTS)
+    POST   /api/desync  (auth, binary body <= 4 MB)      -> {"trace"}: a Team Play game's sync snapshots
+           (src/online/desync_trace.cpp), kept in reports/desync/ (the newest MAX_DESYNC_TRACES);
+           tools/desync_compare.py finds where copies of a game parted
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
@@ -180,6 +183,7 @@ LOGIN_WINDOW = 15 * 60
 REGISTERS_PER_IP = 5
 REGISTER_WINDOW = 60 * 60
 MAX_REPORTS = 200
+MAX_DESYNC_TRACES = 1000
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -1613,6 +1617,26 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             log.info("report %s (%d bytes)", name, len(data))
             return name
 
+        def _desync_trace(self) -> str:
+            """Saves a Team Play game's sync snapshots (src/online/desync_trace.cpp)."""
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_REPORT:
+                raise ApiError(413, "trace too large")
+            data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
+            _, username = self._user()
+            if reports_dir is None:
+                raise ApiError(404, "reports are off")
+            if not data.startswith(b"NHLDSY"):
+                raise ApiError(400, "not a sync trace")
+            folder = reports_dir / "desync"
+            folder.mkdir(parents=True, exist_ok=True)
+            name = f"{time.strftime('%Y%m%d-%H%M%S')}-{username}.bin"
+            (folder / name).write_bytes(data)
+            for old in sorted(folder.glob("*.bin"))[:-MAX_DESYNC_TRACES]:
+                old.unlink(missing_ok=True)
+            log.info("desync trace %s (%d bytes)", name, len(data))
+            return name
+
         def _rosters_info(self) -> bool:
             """The pack's identity, so launchers update only when it changed."""
             if not rosters or not pathlib.Path(rosters).is_file():
@@ -1818,6 +1842,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"id": chat.post(name, b.get("text"))})
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
+                elif method == "POST" and path == "/api/desync":
+                    self._send(200, {"trace": self._desync_trace()})
                 elif method == "POST" and path == "/api/server/results":
                     b = self._body()  # read first: a reply before the body resets the connection
                     given = self.headers.get("X-Server-Key", "")
