@@ -1,7 +1,8 @@
 //! Starting the game and other programs.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use crate::config::Config;
@@ -51,35 +52,64 @@ pub fn start_game(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child,
     cmd.spawn().map_err(|e| format!("couldn't start {}: {e}", paths::GAME_EXE))
 }
 
-/// The variables an AppImage's startup script sets (the AppImage runtime and
-/// linuxdeploy's GTK hook) to point GTK and GLib at the copies inside it.
+/// What an AppImage's startup sets just for itself: the AppImage runtime
+/// (APPIMAGE, APPDIR, ARGV0, OWD) and linuxdeploy's GTK hook, which point GTK
+/// and GLib at the copies inside it. Removed for the programs it starts.
 const APPIMAGE_VARS: &[&str] = &[
     "APPIMAGE", "APPDIR", "ARGV0", "OWD",
     "GTK_DATA_PREFIX", "GTK_THEME", "GSETTINGS_SCHEMA_DIR", "GI_TYPELIB_PATH", "GIO_MODULE_DIR",
     "GTK_EXE_PREFIX", "GTK_PATH", "GTK_IM_MODULE_FILE", "GDK_PIXBUF_MODULE_FILE",
 ];
 
+/// Search paths the AppImage's AppRun puts its own folders in front of (the
+/// player's own value follows them): PATH, LD_LIBRARY_PATH, Python's and Perl's
+/// module paths, Qt's and GStreamer's plugin paths, XDG_DATA_DIRS. Programs it
+/// starts get them back without the AppImage's folders. Left in, Proton's
+/// Python looked for its standard library inside the AppImage
+/// ("No module named 'encodings'"), and Wine would load the AppImage's libraries.
+const APPIMAGE_PATH_VARS: &[&str] = &[
+    "PATH", "LD_LIBRARY_PATH", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0", "XDG_DATA_DIRS",
+];
+
+/// Set by AppRun to a value of its own (PYTHONHOME is the AppImage's usr/):
+/// removed when it points into the AppImage.
+const APPIMAGE_SET_VARS: &[&str] = &["PYTHONHOME", "PYTHONDONTWRITEBYTECODE"];
+
+/// The environment changes that take a program out of the AppImage the
+/// launcher runs from: (variable, None to remove it or its new value).
+fn appimage_cleanup(appdir: &OsStr, get: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, Option<OsString>)> {
+    let ours = Path::new(appdir);
+    let inside = |v: &OsStr| Path::new(v).starts_with(ours);
+    let mut out: Vec<(&'static str, Option<OsString>)> = APPIMAGE_VARS.iter().map(|v| (*v, None)).collect();
+    for var in APPIMAGE_PATH_VARS {
+        let Some(value) = get(var) else { continue };
+        let kept: Vec<PathBuf> = std::env::split_paths(&value)
+            .filter(|d| !d.as_os_str().is_empty() && !inside(d.as_os_str()))
+            .collect();
+        let joined = std::env::join_paths(kept).ok().filter(|j| !j.is_empty());
+        if joined.as_deref() != Some(value.as_os_str()) {
+            out.push((var, joined));
+        }
+    }
+    if get("PYTHONHOME").is_some_and(|v| inside(&v)) {
+        out.extend(APPIMAGE_SET_VARS.iter().map(|v| (*v, None)));
+    }
+    out
+}
+
 /// Run from an AppImage, a program the launcher starts (the game under Proton
 /// or Wine, the installer, the browser, the launcher after an update) gets the
-/// system's own GTK and GLib, not the AppImage's.
+/// system's own environment, not the one the AppImage set up for itself.
 pub fn outside_appimage(cmd: &mut Command) {
     let Some(appdir) = std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some()) else {
         return;
     };
-    for var in APPIMAGE_VARS {
-        cmd.env_remove(var);
-    }
-    if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
-        let ours = Path::new(&appdir);
-        let kept: Vec<_> = std::env::split_paths(&dirs).filter(|d| !d.starts_with(ours)).collect();
-        match std::env::join_paths(kept) {
-            Ok(joined) if !joined.is_empty() => {
-                cmd.env("XDG_DATA_DIRS", joined);
-            }
-            _ => {
-                cmd.env_remove("XDG_DATA_DIRS");
-            }
-        }
+    for (var, value) in appimage_cleanup(&appdir, |v| std::env::var_os(v)) {
+        match value {
+            Some(v) => cmd.env(var, v),
+            None => cmd.env_remove(var),
+        };
     }
 }
 
@@ -98,5 +128,34 @@ pub fn running(child: &mut Option<Child>) -> bool {
     match child {
         Some(c) => matches!(c.try_wait(), Ok(None)),
         None => false,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appimage_folders_leave_the_child_environment() {
+        let app = "/tmp/.mount_rinkABC";
+        let env = |v: &str| -> Option<OsString> {
+            match v {
+                "PATH" => Some(format!("{app}/usr/bin/:{app}/usr/sbin/:/usr/local/bin:/usr/bin").into()),
+                "LD_LIBRARY_PATH" => Some(format!("{app}/usr/lib/:{app}/lib/:").into()),
+                "PYTHONPATH" => Some(format!("{app}/usr/share/pyshared/:").into()),
+                "PYTHONHOME" => Some(format!("{app}/usr/").into()),
+                "XDG_DATA_DIRS" => Some(format!("{app}/usr/share/:/usr/local/share:/usr/share").into()),
+                "QT_PLUGIN_PATH" => Some("/opt/qt/plugins".into()), // the player's own: kept
+                _ => None,
+            }
+        };
+        let changes: std::collections::HashMap<_, _> = appimage_cleanup(OsStr::new(app), env).into_iter().collect();
+        assert_eq!(changes["PATH"], Some(OsString::from("/usr/local/bin:/usr/bin")));
+        assert_eq!(changes["LD_LIBRARY_PATH"], None);
+        assert_eq!(changes["PYTHONPATH"], None);
+        assert_eq!(changes["PYTHONHOME"], None);
+        assert_eq!(changes["XDG_DATA_DIRS"], Some(OsString::from("/usr/local/share:/usr/share")));
+        assert_eq!(changes["APPDIR"], None);
+        assert!(!changes.contains_key("QT_PLUGIN_PATH"));
     }
 }
