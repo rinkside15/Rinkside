@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,7 @@ using Microsoft::WRL::ComPtr;
 constexpr auto kPollEvery = std::chrono::seconds(10);
 constexpr auto kShownFor = std::chrono::milliseconds(120);  // a label not drawn for this long is gone
 constexpr size_t kMaxLayouts = 4096, kMaxPictures = 128;
+constexpr auto kSeenFor = std::chrono::minutes(30);  // a name from the Blaze server counts this long
 constexpr float kSizeOfFont = 0.8f;   // picture diameter per font size (inside a list row's bar)
 constexpr float kGapOfSize = 0.3f;    // space between picture and name, per diameter
 constexpr float kMiddleOfFont = 0.5f;  // the letters' middle below the line's top, per font size
@@ -79,6 +81,12 @@ std::unordered_map<std::string, std::string> g_players;                  // user
 std::unordered_map<std::string, std::shared_ptr<const Picture>> g_pictures;  // url -> decoded
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
 std::atomic<bool> g_have_players{false};
+// Names received from the Blaze server, and when last; the online names to look for.
+std::mutex g_net_mutex;
+std::unordered_map<std::string, Clock::time_point> g_heard;
+std::vector<std::string> g_listen;  // under g_net_mutex
+std::string g_carry;                // the end of the last receive (a name split across two)
+bool g_test = false;                // NHL_LOBBY_PICTURES_TEST: no Blaze server needed
 std::atomic<uint64_t> g_frame{0};
 uint64_t g_seq = 0;
 std::array<Drawn, 2048> g_drawn;  // the latest draws, a ring
@@ -105,12 +113,23 @@ std::string FieldText(uint8_t* base, uint32_t field) {
   return {};  // longer than any name
 }
 
+// Whether this game received the name from the Blaze server lately.
+bool Heard(const std::string& name) {
+  if (g_test) return true;
+  std::lock_guard lock(g_net_mutex);
+  const auto it = g_heard.find(name);
+  return it != g_heard.end() && Clock::now() - it->second < kSeenFor;
+}
+
 // The player a label shows: exactly their name, or "name [...]" (team select's rating).
 const std::string* PlayerOf(const std::string& text) {
-  if (auto it = g_players.find(text); it != g_players.end()) return &it->first;
-  if (const size_t cut = text.find(" ["); cut != std::string::npos && cut >= 3)
-    if (auto it = g_players.find(text.substr(0, cut)); it != g_players.end()) return &it->first;
-  return nullptr;
+  const std::string* name = nullptr;
+  if (auto it = g_players.find(text); it != g_players.end()) {
+    name = &it->first;
+  } else if (const size_t cut = text.find(" ["); cut != std::string::npos && cut >= 3) {
+    if (auto it = g_players.find(text.substr(0, cut)); it != g_players.end()) name = &it->first;
+  }
+  return name && Heard(*name) ? name : nullptr;
 }
 
 // --- pictures --------------------------------------------------------------------------
@@ -201,6 +220,7 @@ std::vector<std::pair<std::string, std::string>> TestPlayers() {
 void Worker() {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   const auto test = TestPlayers();
+  g_test = !test.empty();
   std::unordered_map<std::string, int> failed;  // url -> tries
   for (;;) {
     std::optional<std::vector<std::pair<std::string, std::string>>> players;
@@ -225,6 +245,11 @@ void Worker() {
         if (g_pictures.size() >= kMaxPictures) g_pictures.clear();
         g_pictures[url] = std::move(picture);
       }
+      {
+        std::lock_guard net(g_net_mutex);
+        g_listen.clear();
+        for (const auto& [name, url] : next) g_listen.push_back(name);
+      }
       std::lock_guard lock(g_mutex);
       g_players = std::move(next);
       g_have_players = !g_players.empty();
@@ -243,6 +268,27 @@ void StartWorker() {
 }
 
 }  // namespace
+
+void SawNetworkData(const uint8_t* data, size_t size) {
+  if (!Enabled() || !data || !size) return;
+  std::lock_guard lock(g_net_mutex);
+  if (g_listen.empty()) return;
+  std::string bytes = g_carry;
+  bytes.append(reinterpret_cast<const char*>(data), size);
+  const auto now = Clock::now();
+  for (const std::string& name : g_listen) {
+    const std::string wanted = name + std::string(1, '\0');
+    for (size_t at = bytes.find(wanted); at != std::string::npos; at = bytes.find(wanted, at + 1)) {
+      // A whole string, not the end of a longer name.
+      const unsigned char before = at ? static_cast<unsigned char>(bytes[at - 1]) : 0;
+      if (std::isalnum(before) || before == '_') continue;
+      g_heard[name] = now;
+      break;
+    }
+  }
+  constexpr size_t kKeep = 20;  // longer than any name and its zero
+  g_carry = bytes.size() > kKeep ? bytes.substr(bytes.size() - kKeep) : bytes;
+}
 
 std::vector<Label> Current() {
   std::vector<Label> out;

@@ -11,8 +11,11 @@
 // 1280x720 space.
 //
 // Who is a player: the match server's /api/online (src/account.h), polled every
-// 10 s while signed in; pictures are downloaded from Discord's image server only,
-// on this file's own thread, and kept in memory.
+// 10 s while signed in, narrowed to the names this game has received from the Blaze
+// server in the last half hour (sign-in, lobby rooms, sessions, friends; its
+// connection isn't encrypted): a menu label or a roster's player that happens to
+// share an online player's name gets no picture. Pictures are downloaded from
+// Discord's image server only, on this file's own thread, and kept in memory.
 //
 // A name that's see-through (its colour transform), off the screen, or under a
 // label drawn after it in the same frame (a panel's own text over it) gets no
@@ -50,5 +53,10 @@ struct Label {
 
 // The labels drawn within the last few frames (the overlay's copy).
 std::vector<Label> Current();
+
+// Bytes the game received on a socket (src/online/online.cpp): online players'
+// names in them (as Blaze writes a string: the name, then a zero byte) mark them as
+// seen by this game.
+void SawNetworkData(const uint8_t* data, size_t size);
 
 }  // namespace nhl::lobby_pictures
