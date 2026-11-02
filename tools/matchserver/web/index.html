@@ -320,6 +320,23 @@
   .acct-row .txt b { display: block; }
   .acct-row .txt span { font-size: 14px; color: var(--ink-2); }
   .acct-row .av { width: 40px; height: 40px; }
+  .p-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 18px; min-height: 40px; }
+  .p-actions .chip { height: 34px; padding: 0 14px; font-size: 14px; color: var(--good); }
+  .pill:disabled { opacity: .55; cursor: default; transform: none; }
+  .pill .ic { width: 16px; height: 16px; }
+  .fr-list { display: grid; margin-top: 6px; }
+  .fr-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
+  .fr-row:first-child { border-top: 0; }
+  .fr-row .av { width: 36px; height: 36px; position: relative; overflow: visible; }
+  .fr-row .av img { border-radius: 50%; }
+  .fr-row .av.on::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--ground-2); }
+  .fr-row .txt { flex: 1; min-width: 0; line-height: 1.3; }
+  .fr-row .txt a { font-weight: 700; text-decoration: none; }
+  .fr-row .txt a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .fr-row .txt span { display: block; font-size: 13px; color: var(--ink-3); }
+  .fr-row .txt span.good { color: var(--good); }
+  .fr-row .pill { min-height: 34px; padding: 0 14px; font-size: 14px; }
+  .fr-head { margin-top: 18px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
   .pw { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; flex-basis: 100%; }
   .pw .field { min-height: 46px; }
 
@@ -638,8 +655,66 @@
       me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password };
       saveSession();
       renderNav();
+      if (!friends) loadFriends();
     }).catch(() => renderNav());
   }
+  // Friends: the same list as the launcher's (GET /api/friends).
+  let friends = null;
+  function loadFriends() {
+    if (!me) { friends = null; return Promise.resolve(); }
+    return call("GET", "/api/friends").then((d) => { friends = d; }).catch(() => {}).then(redrawFriends);
+  }
+  const lower = (n) => String(n || "").toLowerCase();
+  function relation(name) {
+    if (!friends) return null;
+    const n = lower(name);
+    if (friends.friends.some((f) => lower(f.username) === n)) return "friend";
+    if (friends.incoming.some((x) => lower(x) === n)) return "incoming";
+    if (friends.outgoing.some((x) => lower(x) === n)) return "outgoing";
+    return "";
+  }
+  function friendBox(name) {
+    if (isMe(name)) return "";
+    if (!me) return `<a class="pill line" href="#signin">Sign in to add ${esc(name)} as a friend</a>`;
+    const n = esc(name);
+    switch (relation(name)) {
+      case "friend": return `<span class="chip">Friends</span><button type="button" class="link" data-fr="remove" data-n="${n}">Remove friend</button>`;
+      case "incoming": return `<button type="button" class="pill" data-fr="add" data-n="${n}">Accept friend request</button><button type="button" class="link" data-fr="remove" data-n="${n}">Decline</button>`;
+      case "outgoing": return `<button type="button" class="pill line" disabled>Request sent</button><button type="button" class="link" data-fr="remove" data-n="${n}">Cancel request</button>`;
+      case "": return `<button type="button" class="pill" data-fr="add" data-n="${n}">Add friend</button>`;
+      default: return "";
+    }
+  }
+  function friendsCard() {
+    if (!friends) return `<div class="card acct" id="friendsCard"><h3>Friends</h3><p class="muted">Loading your friends.</p></div>`;
+    const row = (name, pic, sub, tone, acts, online) => `<div class="fr-row">${av(name, pic, online ? "on" : "")}
+      <div class="txt">${plink(name)}${sub ? `<span class="${tone || ""}">${esc(sub)}</span>` : ""}</div>${acts}</div>`;
+    const btn = (what, name, label, line) => `<button type="button" class="pill${line ? " line" : ""}" data-fr="${what}" data-n="${esc(name)}">${label}</button>`;
+    const pics = friends.avatars || {};
+    const h = [];
+    if (friends.incoming.length) {
+      h.push(`<p class="fr-head">Requests</p><div class="fr-list">`);
+      for (const n of friends.incoming) h.push(row(n, pics[n], "Wants to be friends", "", btn("add", n, "Accept") + btn("remove", n, "Decline", true)));
+      h.push(`</div>`);
+    }
+    if (friends.outgoing.length) {
+      h.push(`<p class="fr-head">Sent</p><div class="fr-list">`);
+      for (const n of friends.outgoing) h.push(row(n, pics[n], "Request sent", "", btn("remove", n, "Cancel", true)));
+      h.push(`</div>`);
+    }
+    const list = [...friends.friends].sort((a, b) => (b.status ? 1 : 0) - (a.status ? 1 : 0));
+    h.push(`<p class="fr-head">Friends</p>`);
+    h.push(list.length ? `<div class="fr-list">${list.map((f) => row(f.username, f.avatar, f.status || "Offline", f.status ? "good" : "", "", !!f.status)).join("")}</div>`
+      : `<p class="muted" style="margin-top:6px">No friends yet. Open a player's profile and press Add friend.</p>`);
+    return `<div class="card acct" id="friendsCard"><h3>Friends</h3>${h.join("")}</div>`;
+  }
+  function redrawFriends() {
+    const box = $("#friendBox");
+    if (box) box.innerHTML = friendBox(box.dataset.name);
+    const card = $("#friendsCard");
+    if (card) card.outerHTML = friendsCard();
+  }
+
   function signedIn(token, username) {
     me = { token, username };
     saveSession();
@@ -649,6 +724,7 @@
     const was = me;
     if (was) call("POST", "/api/logout", {}).catch(() => {});
     me = null;
+    friends = null;
     saveSession();
     renderNav();
     location.hash = "top";
@@ -862,6 +938,7 @@
     $("#signinwall").hidden = true;
     $("#profilewall").hidden = false;
     const el = $("#profile");
+    loadFriends(); // fresh requests and statuses whenever a profile opens
     el.innerHTML = head(name) + `<p class="lede" style="margin-top:40px">Loading ${esc(name)}.</p></div>`;
     scrollTo(0, 0);
     api("/api/players/" + encodeURIComponent(name)).then((p) => Promise.all([
@@ -894,7 +971,8 @@
         <header class="p-head" style="--rank-c:${c}">
           <div class="p-badge">${k >= 0 ? `<img class="rank-img" src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">${p.avatar ? av(p.username, p.avatar, "corner") : ""}` : av(p.username, p.avatar)}</div>
           <div><h2 tabindex="-1" class="${tag ? "tagged" : ""}" style="${tagStyle}">${esc(p.username)}</h2>
-            <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p></div>
+            <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p>
+            ${isMe(p.username) ? "" : `<div class="p-actions" id="friendBox" data-name="${esc(p.username)}">${friendBox(p.username)}</div>`}</div>
           <div class="p-elo">${placed ? `<b>${p.rating}</b><small>Rating</small>` : `<b>${p.placement ? `${p.placement.played}/${p.placement.required}` : "0/5"}</b><small>Placement games</small>`}</div>
         </header>
         <dl class="p-stats">
@@ -909,7 +987,7 @@
         </div>
         <div class="table-box p-games">${games ? `<table><caption class="sr">Recent games</caption><thead><tr><th scope="col">Result</th><th scope="col">Score</th><th scope="col">Opponent</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
           <tbody>${games}</tbody></table>` : `<p class="muted" style="padding:20px 0">No games yet.</p>`}</div>
-        ${isMe(p.username) ? accountCard() : ""}</div>`;
+        ${isMe(p.username) ? friendsCard() + accountCard() : ""}</div>`;
       const h2 = el.querySelector("h2");
       if (h2) h2.focus({ preventScroll: true });
     }).catch((e) => {
@@ -1034,6 +1112,20 @@
         (msg) => { b.disabled = false; $("#linkWait").hidden = true; acctMsg(msg); });
     }
     if (what === "cancel") { discordCancel(); redrawAccount(); }
+  });
+  $("#profile").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fr]");
+    if (!b || !me) return;
+    const name = b.dataset.n, remove = b.dataset.fr === "remove";
+    b.closest(".p-actions, .fr-row, .card")?.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    const done = remove ? call("DELETE", "/api/friends/" + encodeURIComponent(name))
+      : call("POST", "/api/friends", { username: name });
+    const where = b.closest(".p-actions, .fr-row, .card");
+    done.then(loadFriends, (err) => loadFriends().then(() => {
+      const msg = `<p class="form-err" style="flex-basis:100%;margin:0">${esc(err.message)}</p>`;
+      if (where && where.id === "friendBox") $("#friendBox")?.insertAdjacentHTML("beforeend", msg);
+      else $("#friendsCard")?.insertAdjacentHTML("beforeend", msg);
+    }));
   });
   $("#profile").addEventListener("submit", (e) => {
     if (e.target.id !== "pwForm" || !me) return;
