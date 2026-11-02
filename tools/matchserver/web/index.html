@@ -285,6 +285,44 @@
   .res.l, .res.d { box-shadow: inset 0 0 0 1.5px var(--ink); }
   .p-games { margin-top: 16px; }
 
+  /* --- Account: the top bar's chip, the sign-in page, your account on your profile --- */
+  .me-chip { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 14px 0 6px; border-radius: 999px; text-decoration: none; font-size: 15px; font-weight: 700; transition: background-color .2s; }
+  .me-chip:hover { background: var(--hover); }
+  .me-chip .av { position: relative; overflow: visible; }
+  .me-chip .av img { border-radius: 50%; }
+  .me-chip .av::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--ground); }
+  .auth { padding-block: 40px 96px; min-height: calc(100svh - 68px); display: grid; align-items: center; }
+  .auth-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: clamp(40px, 7vw, 112px); align-items: center; width: 100%; }
+  .auth-logo { width: 56px; height: 56px; margin-bottom: 22px; }
+  .auth h2 { font-size: clamp(52px, 7vw, 96px); }
+  .slab.wide { width: 100%; min-width: 0; min-height: 56px; font-size: 18px; }
+  .slab.wide.center { justify-content: center; gap: 12px; padding: 0 24px; }
+  .slab.wide.center .ic { width: 22px; height: 22px; }
+  .slab.discord.center:hover .ic { transform: none; }
+  .slab:disabled { opacity: .55; cursor: default; transform: none; box-shadow: none; }
+  .or { display: flex; align-items: center; gap: 14px; margin: 22px 0 4px; color: var(--ink-3); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+  .lbl { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 0 8px; font-size: 14px; font-weight: 700; }
+  .lbl small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+  .form-err { min-height: 22px; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--bad); }
+  .form-ok { color: var(--good); }
+  .switch-line { margin-top: 14px; color: var(--ink-2); font-size: 15px; }
+  .link { color: var(--red); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em; }
+  .link:hover { text-decoration-thickness: 3px; }
+  .wait { margin-top: 14px; }
+  .wait .code { margin: 4px 0 6px; font: 800 30px/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .08em; }
+  .acct { margin-top: 16px; }
+  .acct h3 { margin-bottom: 4px; }
+  .acct-rows { display: grid; gap: 0; margin-top: 10px; }
+  .acct-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 0; border-top: 1px solid var(--rule); }
+  .acct-row:first-child { border-top: 0; }
+  .acct-row .txt { flex: 1; min-width: 200px; }
+  .acct-row .txt b { display: block; }
+  .acct-row .txt span { font-size: 14px; color: var(--ink-2); }
+  .acct-row .av { width: 40px; height: 40px; }
+  .pw { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; flex-basis: 100%; }
+  .pw .field { min-height: 46px; }
+
   /* --- Smaller screens --- */
   @media (max-width: 980px) {
     .links { display: none; }
@@ -297,6 +335,7 @@
     .band { grid-template-columns: 1fr; }
     footer .wrap { grid-template-columns: 1fr; }
     .scroll-cue { display: none; }
+    .auth-grid { grid-template-columns: 1fr; gap: 32px; }
   }
   @media (max-width: 620px) {
     section { padding-block: 72px; }
@@ -308,6 +347,15 @@
     .hide-sm { display: none; }
     .table-box { padding: 4px 14px; }
     .nav .pill.dl span { display: none; }
+    .me-chip span { display: none; }
+    .nav .wrap { gap: 6px; }
+    .brand { margin-right: auto; }
+    #navSignIn { padding: 0 14px; }
+    .me-chip { padding: 0 6px; }
+  }
+  /* Phones: the top bar keeps the theme switch and your account; the page has its own Download. */
+  @media (max-width: 480px) {
+    .nav .pill.dl { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
@@ -334,6 +382,8 @@
       <button type="button" role="radio" data-v="dark" aria-label="Dark" title="Dark"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
       <button type="button" role="radio" data-v="system" aria-label="Match your system" title="Match your system"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
     </div>
+    <a class="pill line" id="navSignIn" href="#signin">Sign in</a>
+    <a class="me-chip" id="navMe" href="#" hidden></a>
     <a class="pill dl" href="/download/windows"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download</span></a>
   </div>
 </nav>
@@ -475,6 +525,40 @@
 </main>
 </div>
 
+<div id="signinwall" hidden>
+  <section class="auth" aria-labelledby="authTitle">
+    <div class="wrap auth-grid">
+      <div>
+        <img class="auth-logo" src="logo.svg" alt="" width="56" height="56">
+        <h2 id="authTitle" tabindex="-1">Sign in</h2>
+        <p class="lede" id="authLede"></p>
+      </div>
+      <div>
+        <button type="button" class="slab discord wide center" id="authDiscord"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg><span id="authDiscordText">Continue with Discord</span></button>
+        <div class="wait" id="authWait" hidden>
+          <p class="fine">Finish in the Discord window. Only confirm there if it shows this code:</p>
+          <p class="code" id="authCode"></p>
+          <button type="button" class="link" id="authCancel">Cancel</button>
+        </div>
+        <div class="or" aria-hidden="true"><span>or</span></div>
+        <form id="authForm" autocomplete="on" novalidate>
+          <label class="lbl" for="authUser">Username</label>
+          <div class="field"><input id="authUser" name="username" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
+          <label class="lbl" for="authPass">Password <small id="authPassNote"></small></label>
+          <div class="field"><input id="authPass" name="password" type="password" autocomplete="current-password"></div>
+          <div id="authAgainBox" hidden>
+            <label class="lbl" for="authAgain">Confirm password</label>
+            <div class="field"><input id="authAgain" type="password" autocomplete="new-password"></div>
+          </div>
+          <p class="form-err" id="authErr" role="alert"></p>
+          <button type="submit" class="slab wide" id="authSubmit"><span id="authSubmitText">Sign in</span><svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M3 16h24M18 7l9 9-9 9"/></svg></button>
+        </form>
+        <p class="switch-line"><span id="authSwitchText"></span> <button type="button" class="link" id="authSwitch"></button></p>
+      </div>
+    </div>
+  </section>
+</div>
+
 <div id="profilewall" hidden>
   <section class="profile" id="profile" aria-live="polite"></section>
 </div>
@@ -510,6 +594,103 @@
     if (img.parentElement && img.parentElement.classList.contains("corner")) img.parentElement.remove();
     else img.replaceWith(document.createTextNode(img.dataset.i || "?"));
   }, true);
+  // --- Your account: the same one as the launcher. The session lives in this browser. ---
+  const SESSION = "rs-session";
+  let me = null; // {token, username, discord, has_password}
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION) || "null");
+    if (saved && saved.token) me = { token: saved.token, username: saved.username };
+  } catch (e) {}
+  function saveSession() {
+    try {
+      if (me) localStorage.setItem(SESSION, JSON.stringify({ token: me.token, username: me.username }));
+      else localStorage.removeItem(SESSION);
+    } catch (e) {}
+  }
+  const isMe = (name) => !!me && !!name && name.toLowerCase() === me.username.toLowerCase();
+  // A signed-in call: the server's error message on failure. A refused session signs out here.
+  function call(method, path, body) {
+    const headers = {};
+    if (body) headers["Content-Type"] = "application/json";
+    if (me) headers.Authorization = "Bearer " + me.token;
+    return fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined }).then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) return d;
+      if (r.status === 401 && me && headers.Authorization) { me = null; saveSession(); renderNav(); }
+      const err = new Error(d.error ? d.error.charAt(0).toUpperCase() + d.error.slice(1) + "." : "Couldn't reach the server. Try again.");
+      err.status = r.status;
+      throw err;
+    }, () => { throw new Error("Couldn't reach the server. Check your connection, then try again."); });
+  }
+  function renderNav() {
+    $("#navSignIn").hidden = !!me;
+    const chip = $("#navMe");
+    chip.hidden = !me;
+    if (me) {
+      chip.href = "#player/" + encodeURIComponent(me.username);
+      chip.title = "Your profile";
+      chip.innerHTML = av(me.username, me.discord && me.discord.avatar) + `<span>${esc(me.username)}</span>`;
+    }
+  }
+  function refreshMe() {
+    if (!me) { renderNav(); return Promise.resolve(); }
+    return call("GET", "/api/me").then((d) => {
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password };
+      saveSession();
+      renderNav();
+    }).catch(() => renderNav());
+  }
+  function signedIn(token, username) {
+    me = { token, username };
+    saveSession();
+    refreshMe().then(() => { location.hash = "player/" + encodeURIComponent(me ? me.username : username); });
+  }
+  function signOut() {
+    const was = me;
+    if (was) call("POST", "/api/logout", {}).catch(() => {});
+    me = null;
+    saveSession();
+    renderNav();
+    location.hash = "top";
+  }
+
+  // Discord: a window opens on Discord, this page waits for the outcome (like the launcher).
+  const DISCORD = '<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/></svg>';
+  let flow = null; // {poll, win, mode, until, timer}
+  function discordStart(mode, onCode, onDone, onFail) {
+    if (flow) return;
+    // Opened now, while the click still counts, so pop-up blockers let it through.
+    const win = window.open("about:blank", "rs-discord", "popup,width=520,height=780");
+    call("POST", "/api/discord/start", { mode }).then((d) => {
+      flow = { poll: d.poll, win, mode, until: Date.now() + 10 * 60 * 1000, onDone, onFail };
+      if (win && !win.closed) win.location.href = d.url; else window.open(d.url, "_blank");
+      onCode(d.code);
+      flow.timer = setTimeout(discordTick, 1500);
+    }).catch((e) => { if (win) win.close(); onFail(e.message); });
+  }
+  function discordEnd() {
+    if (!flow) return null;
+    clearTimeout(flow.timer);
+    const f = flow;
+    flow = null;
+    return f;
+  }
+  function discordCancel() {
+    const f = discordEnd();
+    if (f && f.win && !f.win.closed) f.win.close();
+  }
+  function discordTick() {
+    if (!flow) return;
+    if (Date.now() > flow.until) { const f = discordEnd(); f.onFail("The Discord sign-in timed out. Try again."); return; }
+    call("POST", "/api/discord/poll", { poll: flow.poll }).then((d) => {
+      if (!flow) return;
+      if (d.status === "pending") { flow.timer = setTimeout(discordTick, 1500); return; }
+      const f = discordEnd();
+      if (f.win && !f.win.closed) setTimeout(() => { try { f.win.close(); } catch (e) {} }, 1200);
+      f.onDone(d);
+    }).catch((e) => { const f = discordEnd(); if (f) f.onFail(e.message); });
+  }
+
   const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   function ago(t) {
@@ -678,6 +859,7 @@
     const mine = ++token;
     if (!$("#home").hidden) { homeY = scrollY; fromHome = true; }
     $("#home").hidden = true;
+    $("#signinwall").hidden = true;
     $("#profilewall").hidden = false;
     const el = $("#profile");
     el.innerHTML = head(name) + `<p class="lede" style="margin-top:40px">Loading ${esc(name)}.</p></div>`;
@@ -687,6 +869,8 @@
       Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
     ])).then(([p, hist, h2h]) => {
       if (mine !== token) return;
+      if (isMe(p.username) && me.discord) p.avatar = me.discord.avatar;
+      if (isMe(p.username) && me.discord === null) p.avatar = "";
       const placed = p.rank !== "Unranked";
       const k = placed ? RANK_INDEX[p.rank] : -1;
       const c = k >= 0 ? `var(--rank-${k})` : "var(--ink-2)";
@@ -724,7 +908,8 @@
           <div class="card"><h3>Rivals</h3>${rivals ? `<ol class="feed" style="margin-top:0">${rivals.replaceAll("<li>", '<li style="background:var(--paper)">')}</ol>` : `<p class="muted">No rivals yet.</p>`}</div>
         </div>
         <div class="table-box p-games">${games ? `<table><caption class="sr">Recent games</caption><thead><tr><th scope="col">Result</th><th scope="col">Score</th><th scope="col">Opponent</th><th scope="col">Mode</th><th scope="col" class="hide-sm">When</th></tr></thead>
-          <tbody>${games}</tbody></table>` : `<p class="muted" style="padding:20px 0">No games yet.</p>`}</div></div>`;
+          <tbody>${games}</tbody></table>` : `<p class="muted" style="padding:20px 0">No games yet.</p>`}</div>
+        ${isMe(p.username) ? accountCard() : ""}</div>`;
       const h2 = el.querySelector("h2");
       if (h2) h2.focus({ preventScroll: true });
     }).catch((e) => {
@@ -737,10 +922,133 @@
     token++;
     fromHome = false;
     $("#profilewall").hidden = true;
+    $("#signinwall").hidden = true;
     $("#home").hidden = false;
     scrollTo(0, homeY);
   }
+
+  // --- Sign in at #signin -----------------------------------------------------------------
+  let creating = false;
+  const authErr = (t) => { $("#authErr").textContent = t || ""; };
+  function renderAuth() {
+    $("#authTitle").textContent = creating ? "Create your account" : "Sign in";
+    $("#authLede").textContent = creating
+      ? "Pick a username other players will see. It's your RinkSide account in the launcher too."
+      : "See your rating, games and rivals. It's the same account as in the RinkSide launcher.";
+    $("#authPassNote").textContent = creating ? "8 or more characters" : "";
+    $("#authPass").autocomplete = creating ? "new-password" : "current-password";
+    $("#authAgainBox").hidden = !creating;
+    $("#authSubmitText").textContent = creating ? "Create account" : "Sign in";
+    $("#authSwitchText").textContent = creating ? "Already have an account?" : "Don't have an account?";
+    $("#authSwitch").textContent = creating ? "Sign in" : "Create one";
+  }
+  function openSignIn() {
+    if (me) { location.replace("#player/" + encodeURIComponent(me.username)); return; }
+    token++;
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = true; }
+    $("#home").hidden = true;
+    $("#profilewall").hidden = true;
+    $("#signinwall").hidden = false;
+    creating = false;
+    authErr("");
+    renderAuth();
+    scrollTo(0, 0);
+    $("#authTitle").focus({ preventScroll: true });
+  }
+  $("#authSwitch").addEventListener("click", () => { creating = !creating; authErr(""); renderAuth(); });
+  $("#authForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const user = $("#authUser").value.trim(), pass = $("#authPass").value;
+    if (!user || !pass) return authErr("Enter your username and password.");
+    if (creating && pass.length < 8) return authErr("Use 8 or more characters for your password.");
+    if (creating && pass !== $("#authAgain").value) return authErr("The passwords don't match.");
+    const btn = $("#authSubmit");
+    btn.disabled = true;
+    authErr("");
+    $("#authSubmitText").textContent = creating ? "Creating your account..." : "Signing in...";
+    call("POST", creating ? "/api/register" : "/api/login", { username: user, password: pass })
+      .then((d) => { $("#authPass").value = $("#authAgain").value = ""; signedIn(d.token, d.username || user); })
+      .catch((err) => authErr(err.message))
+      .finally(() => { btn.disabled = false; renderAuth(); });
+  });
+  function authWait(code) {
+    $("#authWait").hidden = !code;
+    $("#authCode").textContent = code || "";
+    $("#authDiscord").disabled = !!code;
+    $("#authDiscordText").textContent = code ? "Waiting for Discord..." : "Continue with Discord";
+  }
+  $("#authDiscord").addEventListener("click", () => {
+    authErr("");
+    discordStart("login", authWait, (d) => { authWait(""); signedIn(d.token, d.username); },
+      (msg) => { authWait(""); authErr(msg); });
+  });
+  $("#authCancel").addEventListener("click", () => { discordCancel(); authWait(""); });
+
+  // --- Your account, on your own profile ----------------------------------------------------
+  function accountCard() {
+    const d = me && me.discord;
+    const discordRow = d
+      ? `<div class="acct-row">${av(d.name, d.avatar)}<div class="txt"><b>${esc(d.name)}</b><span>${me.has_password === false
+          ? "This account signs in with Discord. Set a password below to unlink it." : "Discord is linked: sign in with it or your password."}</span></div>
+          <button type="button" class="pill line" data-acct="unlink"${me.has_password === false ? " disabled" : ""}>Unlink</button></div>`
+      : `<div class="acct-row"><div class="txt"><b>Discord</b><span>Link your Discord account to sign in with it and show your Discord picture.</span></div>
+          <button type="button" class="pill" data-acct="link" style="background:var(--discord);color:#fff">${DISCORD}Link Discord</button>
+          <div class="wait" id="linkWait" hidden style="flex-basis:100%"><p class="fine">Finish in the Discord window. Only confirm there if it shows this code:</p>
+            <p class="code" id="linkCode"></p><button type="button" class="link" data-acct="cancel">Cancel</button></div></div>`;
+    const setting = me.has_password === false;
+    return `<div class="card acct" id="acct"><h3>Your account</h3><p class="muted">Signed in on this browser as ${esc(me.username)}.</p>
+      <div class="acct-rows">${discordRow}
+        <div class="acct-row"><div class="txt"><b>${setting ? "Set a password" : "Password"}</b><span>${setting
+          ? "Then you can also sign in with your username." : "Changing it signs you out everywhere else."}</span></div>
+          <form class="pw" id="pwForm" novalidate>
+            ${setting ? "" : `<div class="field"><input type="password" id="pwOld" placeholder="Current password" autocomplete="current-password" aria-label="Current password"></div>`}
+            <div class="field"><input type="password" id="pwNew" placeholder="New password (8 or more)" autocomplete="new-password" aria-label="New password"></div>
+            <button type="submit" class="pill">${setting ? "Set password" : "Change password"}</button>
+          </form>
+          <p class="form-err" id="acctMsg" role="status" style="flex-basis:100%;margin-top:0"></p></div>
+        <div class="acct-row"><div class="txt"><b>Sign out</b><span>Only on this browser. The launcher stays signed in.</span></div>
+          <button type="button" class="pill line" data-acct="signout">Sign out</button></div>
+      </div></div>`;
+  }
+  const acctMsg = (t, ok) => { const m = $("#acctMsg"); if (m) { m.textContent = t || ""; m.classList.toggle("form-ok", !!ok); } };
+  function redrawAccount(msg, ok) {
+    const box = $("#acct");
+    if (!box || !me) return;
+    box.outerHTML = accountCard();
+    acctMsg(msg, ok);
+  }
+  $("#profile").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-acct]");
+    if (!b || !me) return;
+    const what = b.dataset.acct;
+    if (what === "signout") signOut();
+    if (what === "unlink") {
+      b.disabled = true;
+      call("POST", "/api/discord/unlink", {}).then(() => refreshMe()).then(() => { redrawAccount("Discord unlinked.", true); route(); })
+        .catch((err) => { b.disabled = false; acctMsg(err.message); });
+    }
+    if (what === "link") {
+      acctMsg("");
+      discordStart("link", (code) => { b.disabled = true; $("#linkWait").hidden = false; $("#linkCode").textContent = code; },
+        () => refreshMe().then(() => route()),
+        (msg) => { b.disabled = false; $("#linkWait").hidden = true; acctMsg(msg); });
+    }
+    if (what === "cancel") { discordCancel(); redrawAccount(); }
+  });
+  $("#profile").addEventListener("submit", (e) => {
+    if (e.target.id !== "pwForm" || !me) return;
+    e.preventDefault();
+    const old = $("#pwOld"), now = $("#pwNew").value;
+    if (now.length < 8) return acctMsg("Use 8 or more characters for your new password.");
+    if (old && !old.value) return acctMsg("Enter your current password.");
+    call("POST", "/api/password", { password: old ? old.value : "", new_password: now }).then((d) => {
+      if (d.token) { me.token = d.token; saveSession(); }
+      return refreshMe();
+    }).then(() => redrawAccount(old ? "Password changed." : "Password set.", true)).catch((err) => acctMsg(err.message));
+  });
+
   function route() {
+    if (location.hash === "#signin") { openSignIn(); return; }
     const m = location.hash.match(/^#player\/(.+)$/);
     let name = null;
     try { name = m && decodeURIComponent(m[1]); } catch (e) { name = m && m[1]; }
@@ -754,8 +1062,10 @@
   }
   // Section links in the top bar lead back from a profile too.
   document.querySelectorAll("[data-home]").forEach((a) => a.addEventListener("click", () => { if ($("#home").hidden) closeProfile(); }));
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#home").hidden) leave(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#home").hidden && !e.target.closest("input")) leave(); });
   addEventListener("hashchange", route);
+  renderNav();
+  refreshMe();
   route();
 })();
 </script>
