@@ -1,7 +1,9 @@
 # RinkSide in Rust
 
 The RinkSide launcher, its setup program and the game installer, written in
-Rust with a [Slint](https://slint.dev) interface, for **Windows and Linux**.
+Rust, for **Windows and Linux**. The launcher players get is the Tauri one
+(`crates/launcher-tauri`, see below); the setup has a [Slint](https://slint.dev)
+interface.
 They replace the C++ versions (`tools/launcher`, `tools/setup`,
 `tools/packager`), which still build alongside for now.
 
@@ -17,8 +19,9 @@ They replace the C++ versions (`tools/launcher`, `tools/setup`,
 crates/core      shared: settings (launcher.json), server API, roster and picture
                  packs, updates, the game's settings file, starting the game
 crates/builder   nhl-legacy-builder, with its own XDVDFS (.iso) reader
-crates/launcher  the launcher; ui/*.slint is the interface, ui/assets its images
-crates/setup     the setup; its window reuses the launcher's ui files
+crates/launcher-tauri  the launcher players get (Tauri 2, its own workspace)
+crates/launcher  the old Slint launcher; ui/*.slint is the interface
+crates/setup     the setup; ui/setup.slint, in the Tauri launcher's look
 ```
 
 ## Building
@@ -83,9 +86,9 @@ payload carries native `extract_big_cli` and `quickbms` builds.
 - `NHLLAUNCHER_DEMO=1` fills every page with sample data (no server or install needed).
 - `RINKSIDE_SETUP_SHOT=<file.png>` does the same for the setup.
 
-## Tauri launcher (concept)
+## Tauri launcher
 
-`crates/launcher-tauri` is the same launcher on Tauri 2, with an HTML/CSS/JS
+`crates/launcher-tauri` is the launcher both releases ship, on Tauri 2, with an HTML/CSS/JS
 interface in its `ui/` folder drawn like the website's poster wall, a Light /
 Dark / System theme (Settings > Appearance, saved as `theme` in launcher.json),
 and animated controls. All the behavior is the Slint launcher's, on the same

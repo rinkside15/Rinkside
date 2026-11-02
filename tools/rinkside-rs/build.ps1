@@ -2,9 +2,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\rinkside-rs\build.ps1 [-Linux] [-Wsl [-Distro kali-linux]]
 #
-# Windows programs land in tools\rinkside-rs\target\release (rinkside.exe,
-# nhl-legacy-builder.exe, rinkside-setup.exe). -Linux also builds the Linux
-# programs and copies them to tools\rinkside-rs\target\linux.
+# Windows programs land in tools\rinkside-rs\target\release (nhl-legacy-builder.exe,
+# rinkside-setup.exe, and the old Slint rinkside.exe), and the launcher players
+# get, the Tauri one, in crates\launcher-tauri\target\release\rinkside.exe.
+# -Linux also builds the Linux programs and copies them to
+# tools\rinkside-rs\target\linux.
 #
 # The Linux programs are cross-built from Windows with cargo-zigbuild against
 # an old glibc ($LinuxGlibc), so they run on distros that aren't fully up to
@@ -41,6 +43,17 @@ try {
     Pop-Location
 }
 Write-Host "Windows: $here\target\release" -ForegroundColor Green
+
+# The launcher players get is the Tauri one (its own workspace): on Windows it
+# draws with the system's WebView2.
+Push-Location (Join-Path $here "crates\launcher-tauri")
+try {
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo build (Tauri launcher, Windows) failed" }
+} finally {
+    Pop-Location
+}
+Write-Host "Windows launcher: $here\crates\launcher-tauri\target\release\rinkside.exe" -ForegroundColor Green
 
 if ($Linux -and -not $Wsl) {
     $out = Join-Path $here "target\linux"
