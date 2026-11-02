@@ -191,7 +191,7 @@ fn add_shortcuts(launcher: &Path, desktop: bool, menu: bool) {
     use std::os::unix::fs::PermissionsExt;
     // The icon beside the launcher, for the menu entry.
     let icon = launcher.with_file_name("rinkside.png");
-    let _ = std::fs::write(&icon, include_bytes!("../../../../../res/rinkside.png"));
+    let _ = std::fs::write(&icon, include_bytes!("../icons/icon.png"));
     let quote = |p: &Path| format!("\"{}\"", p.to_string_lossy().replace('"', "\\\""));
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=RinkSide\nComment=NHL Legacy online\nExec={}\nPath={}\nIcon={}\nTerminal=false\nCategories=Game;\n",

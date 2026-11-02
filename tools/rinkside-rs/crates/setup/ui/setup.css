@@ -1,0 +1,232 @@
+/* RinkSide Setup: the launcher's look (crates/launcher/ui/styles.css), cut
+   down to what this window uses. Flush-left Archivo on a plain ground, the red
+   goal line, ink pills, the red signal button, blue switches. */
+
+@font-face {
+  font-family: Archivo;
+  src: url(assets/fonts/Archivo.ttf) format("truetype");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: block;
+}
+
+:root {
+  color-scheme: light;
+  --ground: #f5f5f2;
+  --ground-2: #ececE7;
+  --ground-3: #e1e1db;
+  --paper: #fbfbf9;
+  --ink: #111111;
+  --ink-2: #4a4a47;
+  --ink-3: #77776f;
+  --rule: rgba(17, 17, 17, .14);
+  --rule-2: rgba(17, 17, 17, .3);
+  --red: #c8102e;
+  --blue: #0033a0;
+  --good: #137a4b;
+  --bad: #c8102e;
+  --hover: rgba(17, 17, 17, .055);
+  --switch-off: #d6d6d0;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --spring: cubic-bezier(.34, 1.45, .64, 1);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e0e0d;
+  --ground-2: #151514;
+  --ground-3: #222220;
+  --paper: #191918;
+  --ink: #f2f2ee;
+  --ink-2: #b4b4ad;
+  --ink-3: #828279;
+  --rule: rgba(242, 242, 238, .12);
+  --rule-2: rgba(242, 242, 238, .28);
+  --red: #e3203d;
+  --blue: #5482ff;
+  --good: #3ddc97;
+  --bad: #ff5a6e;
+  --hover: rgba(242, 242, 238, .06);
+  --switch-off: #3a3a37;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 14px/1.5 Archivo, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+h1, p { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:disabled { cursor: default; }
+input { user-select: text; }
+img, svg { display: block; }
+[hidden] { display: none !important; }
+::selection { background: var(--red); color: #fff; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.ic { width: 18px; height: 18px; flex: none; }
+.grow { flex: 1; }
+
+/* --- Frame ---------------------------------------------------------------- */
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  transition: opacity .45s var(--ease);
+}
+body.booting .app { opacity: 0; }
+/* A hairline around the window, since it has no system frame. */
+.app::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 90;
+  box-shadow: inset 0 0 0 1px var(--rule-2);
+}
+/* Linux: the window is transparent and the frame is rounded here. */
+:root.linux, :root.linux body { background: transparent; }
+:root.linux .app { border-radius: 10px; overflow: hidden; background: var(--ground); }
+:root.linux .app::after { border-radius: 10px; }
+
+.bar {
+  flex: none; height: 52px;
+  display: flex; align-items: center;
+  padding-left: 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand span { font-size: 18px; font-weight: 800; letter-spacing: -.03em; }
+.brand .sub { color: var(--ink-3); font-weight: 700; margin-left: -4px; }
+/* The silver logo needs a little shadow to hold its shape on the light ground. */
+:root:not([data-theme="dark"]) .brand img { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .45)) drop-shadow(0 0 .5px rgba(0, 0, 0, .5)); }
+.bar .grow { align-self: stretch; }
+.caption { display: flex; align-self: stretch; border-left: 1px solid var(--rule); }
+.caption button { width: 46px; display: grid; place-items: center; color: var(--ink-2); transition: background-color .15s, color .15s; }
+.caption button:hover { background: var(--hover); color: var(--ink); }
+.caption button.close:hover { background: #c42b1c; color: #fff; }
+.caption .ic { width: 16px; height: 16px; }
+
+.goalline { flex: none; height: 8px; background: var(--red); transform-origin: left; animation: draw-across .7s var(--ease-io) both; }
+@keyframes draw-across { from { transform: scaleX(0); } }
+
+.page {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+  padding: 30px 36px 32px;
+}
+.page > * { animation: rise .5s var(--ease) both; }
+.page > :nth-child(2) { animation-delay: .04s; }
+.page > :nth-child(3) { animation-delay: .08s; }
+.page > :nth-child(4) { animation-delay: .12s; }
+.page > :nth-child(5) { animation-delay: .16s; }
+.page > :nth-child(n+6) { animation-delay: .2s; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+
+h1 { font-size: 42px; font-weight: 800; line-height: 1; letter-spacing: -.045em; margin: 0 0 14px -.03em; }
+.body-text { color: var(--ink-2); max-width: 52ch; }
+.lbl { margin: 22px 0 8px; font-weight: 700; }
+
+/* --- Controls -------------------------------------------------------------- */
+
+.field-row { display: flex; align-items: center; gap: 10px; }
+.field {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; flex: 1; min-width: 0;
+  padding: 0 16px; border-radius: 12px;
+  background: var(--ground-2);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  transition: box-shadow .25s var(--ease), background-color .2s, opacity .2s;
+  color: var(--ink-3);
+}
+.field:hover { box-shadow: inset 0 0 0 1px var(--rule-2); }
+.field:focus-within { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 4px var(--hover); color: var(--ink); }
+.field input {
+  flex: 1; min-width: 0; height: 44px; border: 0; padding: 0; background: transparent; outline: none;
+  font-size: 15px; font-weight: 500; color: var(--ink); caret-color: var(--red);
+}
+.field.off { opacity: .45; pointer-events: none; }
+.field.ro { flex: none; margin-top: 22px; color: var(--ink); font-size: 15px; font-weight: 500; user-select: text; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; line-height: 48px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 42px; padding: 0 20px; border-radius: 999px;
+  background: var(--ink); color: var(--ground);
+  font-size: 14px; font-weight: 700; white-space: nowrap;
+  transition: box-shadow .25s var(--ease), transform .12s var(--ease), background-color .2s, color .2s, opacity .2s;
+}
+.btn:hover:not(:disabled) { opacity: .86; }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn:disabled { opacity: .35; }
+.btn.line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+.btn.line:hover:not(:disabled) { opacity: 1; background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.field-row .btn { min-height: 48px; }
+
+/* The signal block: a whole bar in red; it lifts on hover and the arrow leans in. */
+.block {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 28px;
+  min-width: 250px; min-height: 58px; padding: 0 22px 0 26px; border-radius: 18px;
+  background: var(--red); color: #fff;
+  font-size: 19px; font-weight: 700; letter-spacing: -.015em; text-align: left;
+  transition: box-shadow .35s var(--ease), transform .25s var(--spring), background-color .25s var(--ease), color .25s;
+}
+.block .ic { width: 22px; height: 22px; transition: transform .35s var(--spring); }
+.block:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 14px 28px -12px color-mix(in srgb, var(--red) 70%, transparent); }
+.block:hover:not(:disabled) .ic { transform: translateX(4px); }
+#install:hover:not(:disabled) .ic { transform: translateY(3px); }
+.block:active:not(:disabled) { transform: translateY(0) scale(.98); box-shadow: none; transition-duration: .1s; }
+.block:disabled { background: var(--ground-3); color: var(--ink-3); }
+
+.actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+
+/* Apple's switch, in rink blue. The knob springs across and stretches while pressed. */
+.rows { margin-top: 10px; }
+.row { display: flex; align-items: center; justify-content: space-between; min-height: 54px; border-bottom: 1px solid var(--rule); font-weight: 700; }
+.row:last-child { border-bottom: 0; }
+.switch {
+  position: relative; flex: none; width: 50px; height: 30px; border-radius: 999px;
+  background: var(--switch-off);
+  transition: background-color .3s var(--ease), opacity .2s;
+}
+.switch .knob {
+  position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .18), 0 1px 1px rgba(0, 0, 0, .12);
+  transition: transform .42s var(--spring), width .22s var(--ease);
+}
+.switch[aria-checked="true"] { background: var(--blue); }
+.switch[aria-checked="true"] .knob { transform: translateX(20px); }
+.switch:active:not(:disabled) .knob { width: 32px; }
+.switch[aria-checked="true"]:active:not(:disabled) .knob { transform: translateX(14px); }
+.switch:disabled { opacity: .4; }
+
+.banner {
+  margin-top: 14px; padding: 14px 18px; border-radius: 12px;
+  background: color-mix(in srgb, var(--bad) 9%, transparent);
+  animation: rise .45s var(--ease);
+}
+.banner b { color: var(--bad); }
+.banner p { margin-top: 2px; font-size: 13px; color: var(--ink-2); }
+
+.working { display: grid; gap: 10px; animation: rise .45s var(--ease); }
+.working-head { display: flex; justify-content: space-between; gap: 16px; font-weight: 700; }
+.working-head b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.working-head span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.working .actions { margin-top: 8px; }
+.meter { position: relative; height: 10px; border-radius: 999px; background: var(--ground-3); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; min-width: 10px; border-radius: 999px; background: var(--blue); transition: width .5s var(--ease); position: relative; overflow: hidden; }
+.meter i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .35), transparent); transform: translateX(-100%); animation: sheen 1.8s var(--ease-io) infinite; }
+@keyframes sheen { to { transform: translateX(100%); } }
+
+.tag {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 999px;
+  margin-bottom: 16px;
+  background: color-mix(in srgb, currentColor 12%, transparent); font-size: 12px; font-weight: 800; letter-spacing: .02em;
+}
+.tag.good { color: var(--good); }
+.tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

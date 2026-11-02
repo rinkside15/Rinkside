@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::{Profile, RecentGame};
+use crate::view::{Profile, RecentGame};
 
 /// Ranks by rating (the match server's thresholds).
 pub fn rank_index(rating: i32) -> i32 {

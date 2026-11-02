@@ -122,6 +122,7 @@ pub fn start(state: &Arc<Mutex<InstallState>>, builder: PathBuf, iso: String, di
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         rinkside_core::launch::hide_console(&mut cmd);
+        rinkside_core::launch::outside_appimage(&mut cmd);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(_) => {

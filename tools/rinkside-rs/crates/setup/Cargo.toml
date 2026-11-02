@@ -1,3 +1,9 @@
+# RinkSide Setup on Tauri 2: the one file players download. It downloads RinkSide
+# into a folder they choose, adds shortcuts and opens the launcher. Its window
+# (ui/) wears the launcher's look.
+#
+# Linux needs webkit2gtk-4.1 and libsoup-3.0 (build: their -dev packages); the
+# release ships it as an AppImage with them inside (build-linux.sh).
 [package]
 name = "rinkside-setup"
 description = "RinkSide Setup: downloads RinkSide into a folder you choose and adds shortcuts"
@@ -5,7 +11,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-build = "build.rs"
 
 [[bin]]
 name = "rinkside-setup"
@@ -13,26 +18,18 @@ path = "src/main.rs"
 
 [dependencies]
 rinkside-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-slint.workspace = true
-rfd.workspace = true
 dirs.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = "0.4"
 flate2 = "1"
 tempfile = "3"
-png = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 mslnk = "0.1"
 
-# Linux: load fontconfig at run time instead of linking it, so building needs
-# no pkg-config or -dev packages and the program runs on any distribution.
-[target.'cfg(target_os = "linux")'.dependencies]
-i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }
-
 [build-dependencies]
-slint-build.workspace = true
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1"
+tauri-build.workspace = true

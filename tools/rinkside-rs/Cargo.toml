@@ -1,6 +1,7 @@
 # RinkSide in Rust: the launcher, its setup program and the game installer, for
-# Windows and Linux. The C++ versions (tools/launcher, tools/setup,
-# tools/packager) still build alongside; see README.md here.
+# Windows and Linux. The launcher and setup are Tauri 2 apps with HTML/CSS
+# windows; the installer has no window. The C++ versions (tools/launcher,
+# tools/setup, tools/packager) still build alongside; see README.md here.
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup"]
@@ -18,19 +19,13 @@ serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "2", features = ["gzip", "json"] }
 dirs = "5"
-slint = { version = "1.18", features = ["unstable-winit-030"] }
-slint-build = "1.18"
-rfd = "0.15"
 open = "5"
+tauri = { version = "2.12", features = ["custom-protocol"] }
+tauri-build = { version = "2.7", features = [] }
+tauri-plugin-dialog = "2.8"
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-
-# Slint's winit backend with one fix: a monitor that reports 0 Hz (Wine and
-# Proton do) no longer panics with a divide by zero when anything animates,
-# e.g. the caret after clicking a text box. Drop this when upstream fixes it.
-[patch.crates-io]
-i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
