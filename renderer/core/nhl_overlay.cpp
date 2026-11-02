@@ -440,6 +440,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
+  // The theme for everything drawn in RinkSide's look (the chat box too), open or not.
+  ApplyTheme();
   if (show_fps_ || show_ping_) DrawFpsCounter(io);
   // Poll the pad and toggle on the Guide/PS button's rising edge — this works
   // while hidden, so the button both opens AND closes the overlay.
