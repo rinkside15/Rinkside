@@ -138,14 +138,7 @@ void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after) {
     REXLOG_INFO("[gmc] advance info:{}", f);
   }
 }
-REX_EXTERN(__imp__sub_82E27EC0);
-extern "C" REX_FUNC(sub_82E27EC0) {
-  const uint32_t out = ctx.r3.u32, a = ctx.r4.u32, b = ctx.r5.u32, c = ctx.r6.u32, lr = uint32_t(ctx.lr);
-  __imp__sub_82E27EC0(ctx, base);
-  if (Tracing() && lr >= 0x83175800 && lr < 0x83175900)
-    REXLOG_INFO("[gmc] date({}, {}, {}) -> {} (lr {:08X})", int32_t(a), int32_t(b), int32_t(c),
-                int32_t(REX_LOAD_U32(out)), lr);
-}
+// (sub_82E27EC0 is hooked by gmc_fixes.cpp.)
 GMC_TRACE_CALL(sub_8316F098, "advance step A (settings, schedule)")
 GMC_TRACE_CALL(sub_831739E0, "advance step B")
 GMC_TRACE_CALL(sub_83113590, "settings/info read")

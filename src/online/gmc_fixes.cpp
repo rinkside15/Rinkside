@@ -120,3 +120,22 @@ extern "C" REX_FUNC(sub_82A5C4D0) {
   }
   __imp__sub_82A5C4D0(ctx, base);
 }
+
+// The end of an advance: it has played the period's games, which moved the league's date (the
+// calendar's +16) on past the period, and it compares that date with "the period's start" from
+// the league's info (sub_82E27EC0(out, year, month, day) called at 0x83175870 makes its day
+// number). A GM Connected league's date and period are the server's (tools/matchserver/
+// gmconnected.py moves them at tickprocessing start and end), so that comparison could never
+// hold and every advance restored the league. The comparison is made to hold: the start it
+// reads is the league's date.
+REX_EXTERN(__imp__sub_82E27EC0);
+extern "C" REX_FUNC(sub_82E27EC0) {
+  const uint32_t out = ctx.r3.u32, lr = uint32_t(ctx.lr);
+  __imp__sub_82E27EC0(ctx, base);
+  if (lr != 0x83175874) return;
+  const uint32_t calendar = REX_LOAD_U32(kCalendar);
+  if (!calendar) return;
+  const uint32_t today = REX_LOAD_U32(calendar + kToday);
+  REXLOG_INFO("[gmc] advance: played up to day {} (the period began {})", int32_t(today), int32_t(REX_LOAD_U32(out)));
+  REX_STORE_U32(out, today);
+}

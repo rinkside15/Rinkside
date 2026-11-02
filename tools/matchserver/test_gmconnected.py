@@ -133,23 +133,23 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("POST", "freeagent/delete", {"listPlayerId": [100]})
         self.assertEqual([f["playerId"] for f in self.league_call("GET", "freeagent/list")[1]["freeagent"]], [101])
 
-    def test_advance_moves_the_period_and_restore_undoes_it(self):
+    def test_advance_plays_from_the_league_date_and_restore_undoes_it(self):
         self.league_call("POST", "update", {"tickStartDay": 8, "tickStartMonth": 8, "tickStartYear": 2015,
                                             "tickEndDay": 9, "tickEndMonth": 8, "tickEndYear": 2015})
         today = lambda: self.league_call("POST", "states/list", {"states": [{"type": 0, "tier": 0}]})[1]["states"][0]["value"]
+        period = lambda: (lambda c: (c["tickStartDay"], c["tickStartMonth"], c["tickEndDay"], c["tickEndMonth"]))(
+            self.league_call("GET", "info")[1]["competition"])
         self.assertEqual(today(), 42254)  # 2015-09-09
         self.league_call("GET", "tickprocessing/start")
-        info = self.league_call("GET", "info")[1]["competition"]
-        self.assertEqual((info["tickStartDay"], info["tickEndDay"], info["tickEndMonth"]), (10, 23, 8))
-        self.assertEqual(today(), 42256)  # the new period's start
+        self.assertEqual(period(), (8, 8, 21, 8))  # two weeks from the league's date
         self.league_call("POST", "player/0/update", {"bio": {"playerId": 0, "jersey": 99}})
         self.league_call("GET", "tickprocessing/restore")
-        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 8)
-        self.assertEqual(today(), 42254)
+        self.assertEqual((period(), today()), ((8, 8, 9, 8), 42254))
         self.assertNotIn("jersey", self.league_call("GET", "player/0/info")[1]["bio"])
         self.league_call("GET", "tickprocessing/start")
+        self.league_call("POST", "states/update", {"states": [{"type": 0, "tier": 0, "value": 42268}]})  # the game's
         self.league_call("GET", "tickprocessing/end")
-        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 10)
+        self.assertEqual((period(), today()), ((22, 8, 5, 9), 42268))  # the next two weeks
 
     def test_box_scores_feed_the_stats(self):
         box = {"hometeamstats": {"team_id": 0, "year": 0, "league": 0, "reg_w": 1},

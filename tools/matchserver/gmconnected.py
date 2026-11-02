@@ -553,28 +553,27 @@ class GmConnected:
 
     # --- an advance (the commissioner's game simulates the next schedule period) -----------------
     def tick_route(self, db, league, step, info, settings):
-        """start: keep the league as it is and move its period on (the game reads the new period's
-        end from competition/info and plays the league up to it; it reports the advance as failed
-        unless its date then is that end); end: done; restore: the league as it was."""
+        """An advance. start: keep the league as it is (restore puts it back) and make the period
+        the one that begins on the league's date (state 0); the game plays it, which moves its
+        date past it. end: the next period begins on the date the game reached (it writes state 0;
+        else the day after the period)."""
         if step == "start":
             for t in ("docs", "states"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
             db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
-            if "tickEndYear" in info:
-                end = game_date(info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"])
-                start = end + datetime.timedelta(days=1)
-                last = start + datetime.timedelta(days=period_days(settings) - 1)
-                info.update(tick_fields("tickStart", start), **tick_fields("tickEnd", last))
-                db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
-                # The advance reads the league's date back and plays the period from it; it does
-                # not move it, and it succeeds only when the date is the period's start.
-                self.set_today(db, league, info)
-                log.info("gmc: league %d advance to %s .. %s", league, start, last)
+            today = self.today(db, league, info)
+            if today is not None:
+                self.set_period(db, league, info, settings, today)
+                log.info("gmc: league %d advance from day %d", league, today)
             return 200, {}
         if step == "end":
             for t in ("docs", "states", "info"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+            if "tickEndYear" in info:
+                end = day_number(game_date(info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"]))
+                today = self.today(db, league, info)
+                self.set_period(db, league, info, settings, today if today is not None and today > end else end + 1)
             log.info("gmc: league %d advance done", league)
             return 200, {}
         if step == "restore":
@@ -590,6 +589,23 @@ class GmConnected:
             log.warning("gmc: league %d advance failed: restored", league)
             return 200, {}
         return 200, {}
+
+    def today(self, db, league, info):
+        """The league's date (state 0), else its period's start; None when it has neither."""
+        row = db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0", (league,)).fetchone()
+        if row and row[0] > 0:
+            return row[0]
+        if "tickStartYear" in info:
+            return day_number(game_date(info["tickStartYear"], info["tickStartMonth"], info["tickStartDay"]))
+        return None
+
+    def set_period(self, db, league, info, settings, start_day):
+        """The period that begins on `start_day` (settings gametimeticklength long); the league's date."""
+        start = DAY_ZERO + datetime.timedelta(days=start_day)
+        last = start + datetime.timedelta(days=period_days(settings) - 1)
+        info.update(tick_fields("tickStart", start), **tick_fields("tickEnd", last))
+        db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+        db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, start_day))
 
     # --- stats -----------------------------------------------------------------------------------
     # A played or simulated game's box score (periodType/<season|playoffs>/game/<id>/boxscore/update)
@@ -739,6 +755,9 @@ class GmConnected:
 def game_date(year, month, day):
     """A date in the game's terms (month and day count from 0)."""
     return datetime.date(year, month + 1, day + 1)
+
+
+DAY_ZERO = datetime.date(1900, 1, 1)  # the game's day numbers count from it
 
 
 def day_number(d):
