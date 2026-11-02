@@ -226,7 +226,6 @@ body.booting .app { opacity: 0; }
   margin: 0 auto;
   padding: 40px clamp(28px, 5cqw, 56px) 72px;
 }
-.inner.narrow { max-width: 520px; margin: 0 auto; }
 
 /* A page coming in: its blocks rise into place one after another. */
 .page.enter .inner > *, .page.enter > .goalline, .page.enter > .blueline, .page.enter > .crease, .page.enter > .dot-art {
@@ -520,22 +519,34 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 
 /* --- Account --------------------------------------------------------------- */
 
-.dot-art { position: absolute; right: -90px; bottom: -90px; width: 300px; height: 300px; border-radius: 50%; background: var(--red); }
-.page.enter > .dot-art { animation-name: grow-in; animation-duration: .9s; }
+/* The circle sits in a clipped corner box: hanging past the page's edge, it
+   made the page scroll. */
+.dot-art { position: absolute; right: 0; bottom: 0; width: 140px; height: 140px; overflow: hidden; pointer-events: none; }
+.dot-art::before { content: ""; position: absolute; left: 0; top: 0; width: 230px; height: 230px; border-radius: 50%; background: var(--red); }
+.page.enter > .dot-art { animation: none; }
+.page.enter > .dot-art::before { animation: grow-in .9s var(--ease) both; }
 @keyframes grow-in { from { transform: scale(0); } }
-.inner.narrow { padding-top: 56px; }
-.acct-logo { margin-bottom: 24px; }
+/* Two columns so the whole page fits the window without scrolling: the
+   title on the left, Discord and the form on the right. */
+.inner.acct {
+  box-sizing: border-box; min-height: 100%; max-width: 980px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); gap: clamp(40px, 6cqw, 80px);
+  align-items: center; padding-top: 28px; padding-bottom: 28px;
+}
+.acct .title { font-size: clamp(52px, 7cqw, 84px); }
+.acct .lbl { margin-top: 16px; }
+.acct-logo { margin-bottom: 20px; }
 #acctForm { margin-top: 0; }
-#acctForm .block { margin-top: 32px; }
+#acctForm .block { margin-top: 24px; }
 .collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .45s var(--ease), opacity .3s var(--ease); }
 .collapse > div { min-height: 0; overflow: hidden; }
 .collapse.open { grid-template-rows: 1fr; opacity: 1; }
 /* Sign in with Discord: Discord's own blurple, under a rule marked "or". */
-.or { display: flex; align-items: center; gap: 14px; margin: 26px 0 0; color: var(--ink-3); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.or { display: flex; align-items: center; gap: 14px; margin: 22px 0 0; color: var(--ink-3); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
 .btn.discord { background: #5865f2; color: #fff; }
 .btn.discord:disabled { opacity: .7; }
-#discordBtn { margin-top: 28px; }
+#discordBtn { margin-top: 0; }
 .btn.discord .ic { width: 20px; height: 20px; }
 .btn.discord.small .ic { width: 16px; height: 16px; }
 .btn.wide { width: 100%; min-height: 52px; font-size: 15px; }
@@ -544,8 +555,8 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .discord-code { margin: 4px 0 6px; font: 800 30px/1.1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .08em; color: var(--ink); }
 .discord-pic { width: 40px; height: 40px; border-radius: 50%; flex: none; object-fit: cover; }
 .avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
-.switch-line { margin-top: 22px; color: var(--ink-2); }
-.server-line { display: flex; align-items: center; gap: 6px; margin-top: 44px; }
+.switch-line { margin-top: 18px; color: var(--ink-2); }
+.server-line { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .server-line .ic { width: 14px; height: 14px; }
 .swap { animation: swap .4s var(--ease); }
 @keyframes swap { from { opacity: 0; transform: translateX(10px); } }

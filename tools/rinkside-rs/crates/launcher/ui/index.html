@@ -207,10 +207,13 @@
       <!-- Account: a faceoff dot -->
       <section class="page" data-page="Account" hidden>
         <div class="dot-art" aria-hidden="true"></div>
-        <div class="inner narrow">
+        <div class="inner acct">
+          <div class="acct-intro">
           <img class="acct-logo" src="assets/logo.svg" alt="" width="56" height="56">
           <h1 class="title" id="acctTitle">Sign in</h1>
           <p class="lede" id="acctLede"></p>
+          </div>
+          <div class="acct-forms">
           <button type="button" class="btn discord wide" id="discordBtn"><i data-i="discord"></i><span id="discordBtnText">Continue with Discord</span></button>
           <div class="discord-wait" id="discordWait" hidden>
             <p class="fine">Finish in your browser. Only confirm there if it shows this code:</p>
@@ -231,6 +234,7 @@
           </form>
           <p class="switch-line"><span id="acctSwitchText"></span> <button type="button" class="link" id="acctSwitch"></button></p>
           <p class="fine server-line"><i data-i="server"></i><span id="acctServer"></span></p>
+          </div>
         </div>
       </section>
 
