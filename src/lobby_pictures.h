@@ -1,0 +1,48 @@
+// Players' pictures beside their gamertags on every menu screen (lobbies, team
+// select, friends, results): wherever the game's menus draw a label that is
+// exactly an online RinkSide player's name (or "name [ELO: ...]"), the label is
+// moved right by about its height and the overlay (renderer/core/
+// nhl_lobby_pictures.cpp) draws their Discord picture, or their first letter, in
+// the gap.
+//
+// The menus lay a text field out once (sub_825AF500, which this file hooks to learn
+// each layout's text and size) and draw the layout every frame (sub_825AF628, with
+// the field's screen transform in the draw state). Labels are in the menus'
+// 1280x720 space.
+//
+// Who is a player: the match server's /api/online (src/account.h), polled every
+// 10 s while signed in; pictures are downloaded from Discord's image server only,
+// on this file's own thread, and kept in memory.
+//
+//   NHL_LOBBY_PICTURES=0        off
+//   NHL_LOBBY_PICTURES_TEST=<label>[=<picture url>][,...]
+//                               offline test: treat these menu labels as players
+//                               (e.g. COMMUNITY=https://cdn.discordapp.com/embed/avatars/1.png)
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace nhl::lobby_pictures {
+
+// A picture decoded to straight RGBA, kPicturePixels square.
+constexpr int kPicturePixels = 64;
+struct Picture {
+  std::string url;
+  std::vector<uint8_t> rgba;
+};
+
+// A player's label drawn in the last moment, in the menus' 1280x720 space.
+struct Label {
+  std::string name;
+  float x = 0, y = 0;  // where the picture goes: its left edge and vertical centre
+  float size = 0;      // its diameter
+  std::shared_ptr<const Picture> picture;  // null: no picture (or not loaded yet), draw the letter
+};
+
+// The labels drawn within the last few frames (the overlay's copy).
+std::vector<Label> Current();
+
+}  // namespace nhl::lobby_pictures

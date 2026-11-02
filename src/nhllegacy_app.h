@@ -61,6 +61,7 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_overlay.h"
 #include "renderer/core/nhl_chat_overlay.h"
+#include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_rating_card.h"
 #include "renderer/core/nhl_settings.h"
 #endif
@@ -665,6 +666,7 @@ class NhllegacyApp : public rex::ReXApp {
     }
     chat_overlay_ = std::make_unique<nhl::ui::NhlChatDialog>(drawer);
     rating_card_ = std::make_unique<nhl::ui::NhlRatingCard>(drawer);
+    lobby_pictures_ = std::make_unique<nhl::ui::NhlLobbyPictures>(drawer);
     auto poll_pad = [this]() -> nhl::ui::PadState {
       nhl::ui::PadState pad;
       auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system());
@@ -1202,5 +1204,6 @@ class NhllegacyApp : public rex::ReXApp {
   }
   std::unique_ptr<nhl::ui::NhlChatDialog> chat_overlay_;  // text chat box
   std::unique_ptr<nhl::ui::NhlRatingCard> rating_card_;   // post-game rating summary
+  std::unique_ptr<nhl::ui::NhlLobbyPictures> lobby_pictures_;  // pictures beside gamertags
 #endif
 };
