@@ -437,6 +437,13 @@
       setText($("#playRankName"), pr.placed ? pr.rank : /\//.test(pr.placement) ? pr.placement + " games played" : pr.placement);
     }
 
+    // What's going on online: an open drop-in first (the one to jump into).
+    const live = $("#playLive");
+    const items = supported && S.installed && !S.classic_rosters ? S.live || [] : [];
+    show(live, items.length > 0);
+    rebuild(live, JSON.stringify(items), () => items.map((it) =>
+      `<li class="${it.tone === "open" ? "open" : ""}"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></li>`).join(""));
+
     show($("#playHelp"), supported && S.installed);
     const report = $("#reportBtn");
     report.disabled = !S.signed_in || S.report_busy;
