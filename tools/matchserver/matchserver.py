@@ -368,9 +368,9 @@ class Accounts:
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (self._hash_token(token),))
 
-    def change_password(self, user_id: int, password: str, new_password: str) -> str:
-        """A new password (the current one must be right); every sign-in ends but a new one,
-        returned."""
+    def change_password(self, user_id: int, password: str, new_password: str, reset: bool = False) -> str:
+        """A new password (the current one must be right, unless `reset`: a forgotten password,
+        after signing in with Discord); every sign-in ends but a new one, returned."""
         if len(new_password or "") < MIN_PASSWORD:
             raise ApiError(400, f"password must be at least {MIN_PASSWORD} characters")
         key = f"id:{user_id}"
@@ -380,7 +380,7 @@ class Accounts:
             salt, pw_hash, pw_set = self._db.execute("SELECT pw_salt, pw_hash, pw_set FROM users WHERE id = ?",
                                                      (user_id,)).fetchone()
         # An account made with Discord has no password yet: its first one needs no current one.
-        if pw_set and not hmac.compare_digest(self._hash_password(password or "", salt), pw_hash):
+        if pw_set and not reset and not hmac.compare_digest(self._hash_password(password or "", salt), pw_hash):
             self.login_by_user.add(key)
             raise ApiError(403, "the current password is wrong")
         salt = secrets.token_bytes(16)
@@ -444,6 +444,18 @@ class Accounts:
                 raise ApiError(409, "set a password first: this account signs in only with Discord")
             self._db.execute("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL, "
                              "discord_checked = NULL WHERE id = ?", (user_id,))
+
+    def admin_reset_password(self, username: str) -> tuple[str, str]:
+        """A temporary password for an account (for a player who can't sign in another way):
+        (the account's name, the password). Every sign-in ends."""
+        with self._lock:
+            row = self._db.execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE",
+                                   (username,)).fetchone()
+        if not row:
+            raise ApiError(404, f"no account named {username}")
+        temp = "-".join(secrets.token_hex(2) for _ in range(3))
+        self.change_password(row[0], "", temp, reset=True)
+        return row[1], temp
 
     def discord_due(self, before: float, limit: int) -> list[tuple[int, str]]:
         """Linked accounts whose picture was last looked up before `before`, oldest first:
@@ -1768,6 +1780,7 @@ class DiscordPictures(threading.Thread):
                 self._wake.clear()
 
 
+DISCORD_RESET_TTL = 15 * 60  # after a "forgot password" Discord sign-in, a new password within this
 DISCORD_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to mix up
 DISCORD_COOKIE = "rs_discord"
 
@@ -1799,6 +1812,7 @@ class DiscordAuth:
         self.redirect_uri = (public_url or "").rstrip("/") + "/auth/discord"
         self.starts_by_ip = RateLimit(DISCORD_STARTS_PER_IP, DISCORD_START_WINDOW)
         self._flows: dict[bytes, dict] = {}  # state hash -> flow
+        self._resets: dict[bytes, tuple[int, float]] = {}  # reset key hash -> (user id, until)
         self._by_poll: dict[bytes, bytes] = {}  # poll key hash -> state hash
         self._lock = threading.Lock()
 
@@ -1819,8 +1833,8 @@ class DiscordAuth:
         "code": what the launcher shows, for the player to match in the browser}."""
         if not self.enabled:
             raise ApiError(503, "Discord sign-in isn't set up on this server")
-        if mode not in ("login", "link"):
-            raise ApiError(400, "mode must be login or link")
+        if mode not in ("login", "link", "reset"):
+            raise ApiError(400, "mode must be login, link or reset")
         if wait := self.starts_by_ip.wait(ip):
             raise _too_many(wait)
         self.starts_by_ip.add(ip)
@@ -1905,6 +1919,15 @@ class DiscordAuth:
                 self.accounts.link_discord(flow["user_id"], profile)
                 uid = flow["user_id"]
                 message = f"Linked Discord account {profile['name']}. You can close this tab and go back to RinkSide."
+            elif flow["mode"] == "reset":
+                # A forgotten password: only an account this Discord account is linked to.
+                found = self.accounts.user_for_discord(profile["id"])
+                if not found:
+                    raise ApiError(400, f"Discord account {profile['name']} isn't linked to a RinkSide account. "
+                                        "Sign in with your password, then link Discord in Settings")
+                uid = found[0]
+                self.accounts.link_discord(uid, profile)
+                message = "Signed in with Discord. Go back to RinkSide to set a new password."
             else:
                 found = self.accounts.user_for_discord(profile["id"])
                 if found:
@@ -1946,7 +1969,27 @@ class DiscordAuth:
             return {"status": "linked", **info}
         with self.accounts._lock:
             name = self.accounts._db.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()[0]
-        return {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
+        out = {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
+        if flow["mode"] == "reset":
+            # One new password without the current one, within RESET_TTL.
+            key = secrets.token_urlsafe(24)
+            with self._lock:
+                self._resets[self._h(key)] = (uid, time.time() + DISCORD_RESET_TTL)
+            out["reset"] = key
+        return out
+
+    def take_reset(self, key: str, user_id: int) -> bool:
+        """Uses up a password-reset key from a reset sign-in: True if it's this account's
+        and still good."""
+        with self._lock:
+            now = time.time()
+            for k in [k for k, (_, until) in self._resets.items() if until < now]:
+                del self._resets[k]
+            hit = self._resets.get(self._h(key or ""))
+            if not hit or hit[0] != user_id:
+                return False
+            del self._resets[self._h(key)]
+            return True
 
 
 DISCORD_PAGE_STYLE = """
@@ -1981,8 +2024,9 @@ def discord_page(ok: bool, message: str) -> bytes:
 
 def discord_confirm_page(state: str, mode: str, profile: dict, code: str) -> bytes:
     """Asks the player to confirm, with the code their launcher shows."""
-    title = "Link this Discord account?" if mode == "link" else "Sign in to RinkSide?"
-    action = "link it to your RinkSide account" if mode == "link" else "sign in to RinkSide"
+    title = {"link": "Link this Discord account?", "reset": "Reset your RinkSide password?"}.get(mode, "Sign in to RinkSide?")
+    action = {"link": "link it to your RinkSide account",
+              "reset": "sign in and set a new password"}.get(mode, "sign in to RinkSide")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RinkSide - Discord</title><style>{DISCORD_PAGE_STYLE}</style></head>
@@ -2211,8 +2255,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "POST" and path == "/api/password":
                     b = self._body()
                     uid, _ = self._user()
+                    reset = False
+                    if b.get("reset"):
+                        if not discord.take_reset(str(b["reset"]), uid):
+                            raise ApiError(403, "this password reset expired; sign in with Discord again")
+                        reset = True
                     self._send(200, {"token": accounts.change_password(uid, b.get("password"),
-                                                                        b.get("new_password"))})
+                                                                        b.get("new_password"), reset=reset)})
                 elif method == "GET" and path == "/api/me":
                     uid, name = self._user()
                     if pictures:
@@ -2454,6 +2503,8 @@ def main() -> None:
     ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
                     help="give a player a gamertag role (" + ", ".join(ROLES) +
                     ", or none to clear) in --db, then exit")
+    ap.add_argument("--reset-password", metavar="USERNAME",
+                    help="give an account a temporary password in --db (printed), then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
     ap.add_argument("--public-url", help="the address players reach this server at "
@@ -2473,6 +2524,13 @@ def main() -> None:
         except ApiError as e:
             ap.error(e.message)
         print(f"{name}: {role}")
+        return
+    if args.reset_password:
+        try:
+            name, temp = Accounts(args.db).admin_reset_password(args.reset_password)
+        except ApiError as e:
+            ap.error(e.message)
+        print(f"{name}: temporary password {temp} (they can change it in Settings)")
         return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()

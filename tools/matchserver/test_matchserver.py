@@ -833,6 +833,42 @@ class MatchServerTest(unittest.TestCase):
                          "https://cdn.discordapp.com/avatars/9/new.png?size=256")
         self.assertFalse(pics.step())
 
+    def test_discord_forgot_password(self):
+        token = self.register("Lena")
+        other = self.register("Milo")
+        pic = "https://cdn.discordapp.com/embed/avatars/1.png"
+        self.discord_on({"c1": {"id": "11", "username": "lena", "name": "lena", "avatar": pic},
+                         "c2": {"id": "11", "username": "lena", "name": "lena", "avatar": pic},
+                         "c3": {"id": "12", "username": "stranger", "name": "stranger", "avatar": pic}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        # A Discord account linked to nobody can't reset anything, and no account is made.
+        page, (status, body) = self.discord_flow("c3", "reset")
+        self.assertEqual((page, status), (400, 400))
+        self.assertIn("isn't linked", body["error"])
+        self.assertIsNone(self.server.accounts.user_for_discord("12"))
+        # Lena forgot her password: Discord signs her in with a one-time reset key.
+        page, (status, body) = self.discord_flow("c2", "reset")
+        self.assertEqual((page, status, body["status"], body["username"]), (200, 200, "signed_in", "Lena"))
+        fresh, key = body["token"], body["reset"]
+        # Only her own session can use it, and only once.
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "brand new pw"},
+                                   token=other)[0], 403)
+        status, body = self.call("POST", "/api/password", {"reset": key, "new_password": "brand new pw"}, token=fresh)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "another pw 2"},
+                                   token=body["token"])[0], 403)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "Lena", "password": "brand new pw"})[0], 200)
+        # Without a key the current password is still needed.
+        self.assertEqual(self.call("POST", "/api/password", {"new_password": "another pw 2"}, token=body["token"])[0], 403)
+
+    def test_admin_reset_password(self):
+        self.register("Nico")
+        name, temp = self.server.accounts.admin_reset_password("nico")
+        self.assertEqual(name, "Nico")
+        self.assertEqual(self.call("POST", "/api/login", {"username": "Nico", "password": temp})[0], 200)
+        with self.assertRaises(matchserver.ApiError):
+            self.server.accounts.admin_reset_password("nobody")
+
     def test_discord_cancel_and_reuse(self):
         self.discord_on({})
         status, start = self.call("POST", "/api/discord/start", {"mode": "login"})
