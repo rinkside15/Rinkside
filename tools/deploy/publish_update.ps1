@@ -35,6 +35,10 @@ $remote = if ($linux) { "/opt/nhl/updates/linux" } else { "/opt/nhl/updates" }
 $zipName = if ($linux) { "RinkSide-linux.tar.gz" } else { "RinkSide.zip" }
 $setupName = if ($linux) { "rinkside-setup-linux" } else { "RinkSide-Setup.exe" }
 if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
+# Absolute, without a trailing slash: each file's path in the manifest is cut
+# from its full path at this length (a relative -Stage once published
+# "cy-recomp/out/release/..." paths).
+$Stage = (Resolve-Path $Stage).Path.TrimEnd('\', '/')
 
 $out = Join-Path $repo "out\updates"
 $dir = Join-Path $out $Version
@@ -54,6 +58,9 @@ foreach ($f in Get-ChildItem -Recurse -File $Stage) {
     $in.CopyTo($gz); $gz.Dispose(); $in.Dispose()
     $files += [ordered]@{ path = $rel; sha256 = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower(); size = $f.Length }
 }
+# The launcher sits at the top of every release: anything else means the paths are wrong.
+$launcherName = if ($linux) { "rinkside" } else { "RinkSide.exe" }
+if (-not ($files | Where-Object { $_.path -eq $launcherName })) { throw "$launcherName is not at the top of $Stage" }
 # What the launcher copies from its payload into the game's install folder.
 $install = [ordered]@{
     "payload/nhllegacy.exe" = "nhllegacy.exe"; "payload/rexruntime.dll" = "rexruntime.dll"
