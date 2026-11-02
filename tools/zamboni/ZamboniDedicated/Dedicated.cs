@@ -99,7 +99,12 @@ public sealed class Dedicated
     {
         _maxClients = maxClients;
 
-        _serverUdpClient = new UdpClient(port);
+        // NHL_DEDICATED_BIND=<ipv4>: answer from that address only (a second local test stack on
+        // another loopback address: the games drop packets from any address but the server's).
+        var bind = Environment.GetEnvironmentVariable("NHL_DEDICATED_BIND");
+        _serverUdpClient = string.IsNullOrEmpty(bind)
+            ? new UdpClient(port)
+            : new UdpClient(new IPEndPoint(IPAddress.Parse(bind), port));
         _players = new Player[_maxClients];
         _roster = new Roster();
 
@@ -236,13 +241,14 @@ public sealed class Dedicated
         }
     }
 
-    // A player whose game fell out of step with everyone else's (SyncVote) is dropped: the
+    // A player whose game stays out of step with everyone else's (SyncVote) is dropped: the
     // game no longer rewinds the whole lobby for it (src/online/sync_vote.cpp).
     private void CheckSyncVote()
     {
         if (!LagKickEnabled || _matchStartedMs < 0) return;
         var connected = _players.Where(p => p is not null).Select(p => p!.Slot).ToList();
-        foreach (var (slot, why) in _syncVote.Judge(connected, _clock.ElapsedMilliseconds))
+        foreach (var (slot, why) in _syncVote.Judge(connected, _clock.ElapsedMilliseconds,
+                     slot => _players.FirstOrDefault(p => p is not null && p.Slot == slot)?.ToString() ?? $"slot {slot}"))
         {
             var player = _players.FirstOrDefault(p => p is not null && p.Slot == slot);
             if (player is not null) Kick(player, why);

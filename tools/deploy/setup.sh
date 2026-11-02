@@ -118,6 +118,25 @@ EOF
 # the package brings (tools/gmc_template.py): off without one.
 gmc=""
 if [ -f /opt/nhl/match/gmc-template.json.gz ]; then gmc=" --gmc-template /opt/nhl/match/gmc-template.json.gz"; fi
+# Sign in with Discord: on with a domain once the Discord application's client
+# secret is in /opt/nhl/discord.secret (owner nhl, mode 600). Without that file
+# the match server runs with it off. Discord sends players back to
+# https://<domain>/auth/discord (set as a redirect in the Discord developer portal).
+discord_client_id=1566497769882124340
+discord_args=""
+if [ -n "$domain" ]; then
+  discord_args="--public-url https://$domain --discord-client-id $discord_client_id --discord-secret-file /opt/nhl/discord.secret"
+fi
+# The same application's bot token in /opt/nhl/discord-bot.token (owner nhl, mode
+# 600) keeps linked players' Discord pictures current. Without it they refresh
+# only when the player signs in with Discord.
+discord_args="$discord_args --discord-bot-token-file /opt/nhl/discord-bot.token"
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token; do
+  if [ -f "$f" ]; then
+    chown nhl:nhl "$f"
+    chmod 600 "$f"
+  fi
+done
 
 cat > /etc/systemd/system/nhl-match.service <<EOF
 [Unit]
@@ -128,7 +147,7 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates$gmc
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc
 Restart=always
 RestartSec=3
 

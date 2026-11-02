@@ -74,6 +74,8 @@ void SetInGame(bool in_game);
 // Blaze game (0 for none); in an EASHL game a major brings no game misconduct.
 void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
 bool EashlRules();
+// Online Team Play or EASHL (the dedicated relay's games, 3+ players).
+bool TeamPlayGame();
 
 // Round trip to the RinkSide server in milliseconds, measured every couple of
 // seconds on the game tunnel. -1: not online through the tunnel; -2: the server

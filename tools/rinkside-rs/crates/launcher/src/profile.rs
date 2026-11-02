@@ -62,6 +62,7 @@ pub fn profile(stats: &Value, me: &str) -> Profile {
         games: int(stats, "games", 0) as i32,
         goals_for: int(stats, "goals_for", 0) as i32,
         goals_against: int(stats, "goals_against", 0) as i32,
+        avatar: text(stats, "avatar").into(),
     }
 }
 
