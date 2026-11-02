@@ -259,4 +259,30 @@ bool Connected() { return Echo() || g_connected.load(std::memory_order_relaxed);
 
 bool CanSend() { return Connected() || CurrentRoom() == Room::kGlobal; }
 
+namespace {
+std::mutex g_notice_mutex;
+std::string g_notice;
+}  // namespace
+
+std::string UpdateNotice() {
+  static std::once_flag started;
+  std::call_once(started, [] {
+    const char* version = std::getenv("NHL_RINKSIDE_VERSION");
+    if (!version || !*version) return;  // not started by a release's launcher
+    const char* platform = std::getenv("NHL_RINKSIDE_PLATFORM");
+    std::thread([v = std::string(version), p = std::string(platform && *platform ? platform : "windows")] {
+      for (;;) {
+        if (auto notice = nhl::account::FetchUpdateNotice(v, p)) {
+          std::lock_guard lock(g_notice_mutex);
+          if (*notice != g_notice && !notice->empty()) REXLOG_INFO("[update] {}", *notice);
+          g_notice = Clean(*notice);
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(60));
+      }
+    }).detach();
+  });
+  std::lock_guard lock(g_notice_mutex);
+  return g_notice;
+}
+
 }  // namespace nhl::chat

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -99,7 +100,34 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
   }
 }
 
+// Top-right corner, always (menus and play): a newer RinkSide is out, and online
+// services only take the newest.
+void DrawUpdateNotice(ImGuiIO& io) {
+  const std::string notice = nhl::chat::UpdateNotice();
+  if (notice.empty()) return;
+  ImFont* font = ChatFont();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float size = 24.0f * scale, pad = 14.0f * scale, margin = 24.0f * scale;
+  const float wrap = std::min(560.0f * scale, io.DisplaySize.x * 0.45f);
+  ImFont* f = font ? font : ImGui::GetFont();
+  const char* title = "NEW GAME UPDATE AVAILABLE";
+  const ImVec2 title_size = f->CalcTextSizeA(size, FLT_MAX, 0.0f, title);
+  const ImVec2 body_size = f->CalcTextSizeA(size * 0.85f, FLT_MAX, wrap, notice.c_str());
+  const float w = std::max(title_size.x, body_size.x) + pad * 2 + 6.0f * scale;
+  const float h = title_size.y + body_size.y + pad * 2 + 6.0f * scale;
+  const ImVec2 min(io.DisplaySize.x - margin - w, margin), max(io.DisplaySize.x - margin, margin + h);
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  draw->AddRectFilled(min, max, IM_COL32(10, 22, 48, 235), 8.0f * scale);
+  draw->AddRectFilled(min, ImVec2(min.x + 6.0f * scale, max.y), IM_COL32(242, 120, 30, 255), 8.0f * scale,
+                      ImDrawFlags_RoundCornersLeft);
+  const float tx = min.x + pad + 6.0f * scale;
+  draw->AddText(f, size, ImVec2(tx, min.y + pad), IM_COL32(242, 120, 30, 255), title);
+  draw->AddText(f, size * 0.85f, ImVec2(tx, min.y + pad + title_size.y + 6.0f * scale), IM_COL32(255, 255, 255, 255),
+                notice.c_str(), nullptr, wrap);
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
+  DrawUpdateNotice(io);
   const nhl::chat::Room room = nhl::chat::CurrentRoom();
   if (room == nhl::chat::Room::kNone) {
     if (open_) {  // the room went away (an offline match started): close the box

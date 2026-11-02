@@ -39,6 +39,8 @@ struct LaunchPrep {
     /// Why the pictures couldn't be brought up to date (empty: they are).
     art_error: String,
     ticket: String,
+    /// The server turned the game ticket down: a newer release is out (why, to show).
+    outdated: String,
 }
 
 pub struct App {
@@ -354,9 +356,15 @@ impl App {
         env.insert("NHL_ONLINE".into(), "1".into());
         env.insert("NHL_ONLINE_SERVER".into(), host.clone());
         env.insert("NHL_ONLINE_TUNNEL".into(), format!("{host}:47801"));
+        // The game shows when a newer release is out (online is only for the newest).
+        env.insert("NHL_RINKSIDE_VERSION".into(), updater::release_version(&self.exe_dir));
+        env.insert("NHL_RINKSIDE_PLATFORM".into(), (if cfg!(windows) { "windows" } else { "linux" }).into());
         self.launch_env = env;
         let (server, install, token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
         let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
+        // Online is only for the newest release (everyone in a game runs the same build).
+        let version = updater::release_version(&self.exe_dir);
+        let platform = if cfg!(windows) { "windows" } else { "linux" };
         let (done, total) = (Arc::clone(&self.art_done), Arc::clone(&self.art_total));
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
@@ -366,6 +374,7 @@ impl App {
                 updated: false,
                 art_error: String::new(),
                 ticket: String::new(),
+                outdated: String::new(),
             };
             // Every game starts with the server's rosters, and its pictures
             // unless turned off (only what changed is downloaded).
@@ -380,9 +389,17 @@ impl App {
             }
             // Online, the game proves the account with a game ticket (tunnel, Blaze sign-in).
             if !token.is_empty() {
-                let t = http::request("POST", &server, "/api/game-ticket", Body::Json(&json!({})), &token);
+                let body = json!({"version": version, "platform": platform});
+                let t = http::request("POST", &server, "/api/game-ticket", Body::Json(&body), &token);
                 if t.status == 401 {
                     prep.result = t;
+                    return prep;
+                }
+                if t.status == 426 {
+                    prep.outdated = t.str("error");
+                    if prep.outdated.is_empty() {
+                        prep.outdated = "A new RinkSide is out: update to play online".into();
+                    }
                     return prep;
                 }
                 if t.ok() {
@@ -408,6 +425,17 @@ impl App {
         let Some(prep) = self.launch.take() else { return };
         if self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
+            return;
+        }
+        if !prep.outdated.is_empty() {
+            // Not started: the game couldn't sign in online. Bring the release up to date.
+            let note = if updater::packaged_release(&self.exe_dir) {
+                format!("{} - updating now", prep.outdated)
+            } else {
+                prep.outdated
+            };
+            self.toast(note);
+            self.start_update();
             return;
         }
         if !prep.ticket.is_empty() {

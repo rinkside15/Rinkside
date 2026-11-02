@@ -10,13 +10,16 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/register      {"username", "password"}  -> {"token", "username"}
     POST   /api/login         {"username", "password"}  -> {"token", "username"}
     POST   /api/logout        (auth)                     -> this sign-in ends
-    POST   /api/game-ticket   (auth)                     -> {"ticket"}: the game's proof of the
-                                                            account (game tunnel, Blaze sign-in)
+    POST   /api/game-ticket   (auth) {"version", "platform"} -> {"ticket"}: the game's proof of
+                                                            the account (game tunnel, Blaze sign-in);
+                                                            426 when a newer release is out (--updates)
     GET    /api/server/verify?xuid=&ip= (X-Server-Key)   -> {"verified", "username"}: is a
                                                             verified game of that account online
                                                             from that address (Blaze sign-in)
     POST   /api/password      {"password", "new_password"} (auth) -> {"token"}: every other
                                                             sign-in ends
+    GET    /api/release?version=&platform=               -> {"latest", "notice"}: what a running game
+                                                            on that release shows ("" when current)
     GET    /api/me                                       -> {"username", "user_id"}
     GET    /api/modes                                    -> {"modes": [...]}
     POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
@@ -265,6 +268,11 @@ class Accounts:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
             if "role" not in cols:
                 self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+            # The release the launcher that asked for a ticket runs (ReleaseGate).
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(game_tickets)")}
+            if "version" not in cols:
+                self._db.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT")
+                self._db.execute("ALTER TABLE game_tickets ADD COLUMN platform TEXT")
 
     def set_role(self, username: str, role: str) -> str:
         """Grant a role from ROLES, or clear it with "". Returns the stored username."""
@@ -291,6 +299,8 @@ class Accounts:
             raise _too_many(wait)
         if not USERNAME_RE.match(username or ""):
             raise ApiError(400, "username must be 3-15 letters, digits or _")
+        if username.lower() == "rinkside":  # the server's own lines in the chat (GlobalChat.announce)
+            raise ApiError(409, "username taken")
         if len(password or "") < MIN_PASSWORD:
             raise ApiError(400, f"password must be at least {MIN_PASSWORD} characters")
         salt = secrets.token_bytes(16)
@@ -361,23 +371,31 @@ class Accounts:
             )
         return token
 
-    def new_game_ticket(self, user_id: int) -> str:
+    def new_game_ticket(self, user_id: int, version: str | None = None, platform: str | None = None) -> str:
         """A ticket the launcher gives the game: proof of the account for the game tunnel and the
         Blaze sign-in, good for nothing else (it travels in the tunnel's datagrams)."""
         ticket = secrets.token_urlsafe(24)
         now = time.time()
         with self._lock, self._db:
             self._db.execute("DELETE FROM game_tickets WHERE expires < ?", (now,))
-            self._db.execute("INSERT INTO game_tickets VALUES (?, ?, ?)",
-                             (self._hash_token(ticket), user_id, now + TICKET_TTL_GAME))
+            self._db.execute("INSERT INTO game_tickets (ticket_hash, user_id, expires, version, platform) "
+                             "VALUES (?, ?, ?, ?, ?)",
+                             (self._hash_token(ticket), user_id, now + TICKET_TTL_GAME,
+                              version if isinstance(version, str) else None,
+                              platform if isinstance(platform, str) else None))
         return ticket
 
     def user_for_ticket(self, ticket: str) -> tuple[int, str] | None:
+        info = self.ticket_info(ticket)
+        return (info[0], info[1]) if info else None
+
+    def ticket_info(self, ticket: str) -> tuple[int, str, str | None, str | None] | None:
+        """(user id, username, launcher version, platform) of a live game ticket."""
         with self._lock:
             row = self._db.execute(
-                "SELECT u.id, u.username, t.expires FROM game_tickets t JOIN users u ON u.id = t.user_id "
-                "WHERE t.ticket_hash = ?", (self._hash_token(ticket),)).fetchone()
-        return (row[0], row[1]) if row and row[2] >= time.time() else None
+                "SELECT u.id, u.username, t.expires, t.version, t.platform FROM game_tickets t "
+                "JOIN users u ON u.id = t.user_id WHERE t.ticket_hash = ?", (self._hash_token(ticket),)).fetchone()
+        return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
 
     def authenticate(self, token: str) -> tuple[int, str]:
         with self._lock:
@@ -1138,14 +1156,18 @@ class Tunnel(threading.Thread):
         self._xuid_of = {}      # endpoint -> xuid
         self._endpoint_of = {}  # xuid -> endpoint
         self._verified = {}     # endpoint -> (user id, username), from its game ticket
+        self._release = {}      # endpoint -> (launcher version, platform), from its game ticket
+        self.gate: ReleaseGate | None = None  # online only on the newest release
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
         if endpoint in self._verified or len(data) <= 20 or not self.friends:
             return
-        user = self.friends.accounts.user_for_ticket(data[20:84].decode("ascii", "ignore").strip("\0"))
+        info = self.friends.accounts.ticket_info(data[20:84].decode("ascii", "ignore").strip("\0"))
+        user = (info[0], info[1]) if info else None
         if user and xuid_for(user[1]) == xuid:
             self._verified[endpoint] = user
+            self._release[endpoint] = (info[2], info[3])
             log.info("tunnel: %s is %s (verified)", endpoint, user[1])
 
     def verified_user(self, endpoint) -> tuple[int, str] | None:
@@ -1157,7 +1179,20 @@ class Tunnel(threading.Thread):
         if endpoint is None or endpoint[0] != ip or not self.online(xuid):
             return None
         user = self._verified.get(endpoint)
+        if user and not self.current(endpoint):
+            log.info("tunnel: %s may not sign in, a newer release is out", user[1])
+            return None
         return user[1] if user else None
+
+    def current(self, endpoint) -> bool:
+        """The game's launcher is on the newest release (always, with no gate)."""
+        return not self.gate or self.gate.current(*self._release.get(endpoint, (None, None)))
+
+    def outdated_users(self) -> list[str]:
+        """Verified games online on an older release than the newest: the Blaze server signs
+        them out once they aren't in a game."""
+        return sorted({user[1] for endpoint, user in list(self._verified.items())
+                       if self.online(xuid_for(user[1])) and not self.current(endpoint)}, key=str.lower)
 
     def online_users(self) -> list[str]:
         """Usernames of the verified games in the tunnel right now."""
@@ -1249,7 +1284,9 @@ class Tunnel(threading.Thread):
             if old is not None and old != endpoint:
                 self._xuid_of.pop(old, None)
                 self._verified.pop(old, None)
+                self._release.pop(old, None)
             self._verified.pop(endpoint, None)
+            self._release.pop(endpoint, None)
             self._xuid_of[endpoint] = xuid
             self._endpoint_of[xuid] = endpoint
             self._check_ticket(data, xuid, endpoint)
@@ -1367,11 +1404,102 @@ class GlobalChat:
             self._lines.append(line)
             return line["id"]
 
+    def announce(self, text: str) -> None:
+        """A line from the server itself (a new release), shown like any other."""
+        with self._lock:
+            self._lines.append({"id": self._next, "from": "RinkSide", "text": text, "at": int(time.time())})
+            self._next += 1
+
     def after(self, last: int, limit: int = 50) -> dict:
         """Lines newer than id `last` (the newest `limit` of them) and the newest id."""
         with self._lock:
             lines = [l for l in self._lines if l["id"] > last][-limit:]
             return {"messages": lines, "last": self._next - 1}
+
+
+def parse_version(v) -> tuple[int, ...] | None:
+    """"0.17.1" -> (0, 17, 1); None for anything else ("dev", missing)."""
+    if not isinstance(v, str) or not re.fullmatch(r"\d+(\.\d+){0,3}", v.strip()):
+        return None
+    return tuple(int(x) for x in v.strip().split("."))
+
+
+class ReleaseGate:
+    """Online play only on the newest release: everyone in a game must run the same
+    build, so a game ticket (the way online) goes only to launchers on the release
+    their platform's update channel holds (tools/deploy/publish_update.ps1:
+    <updates>/manifest.json for Windows, <updates>/linux/manifest.json for Linux).
+    No --updates folder (development, tests): no check."""
+
+    # Launchers from before the check send no version; they are this release or older.
+    UNVERSIONED = (0, 17, 0)
+
+    def __init__(self, folder: str | None):
+        self.folder = pathlib.Path(folder) if folder else None
+        self._cache: dict[pathlib.Path, tuple[float, tuple[int, ...] | None, str]] = {}
+        self._announced: str | None = None
+        self._lock = threading.Lock()
+
+    def latest(self, platform: str) -> tuple[tuple[int, ...] | None, str]:
+        """The channel's release, as (parsed, text); (None, "") when it can't be read."""
+        if not self.folder:
+            return None, ""
+        path = self.folder / ("linux" if platform == "linux" else "") / "manifest.json"
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return None, ""
+        with self._lock:
+            hit = self._cache.get(path)
+            if hit and hit[0] == mtime:
+                return hit[1], hit[2]
+        try:
+            text = str(json.loads(path.read_text(encoding="utf-8-sig")).get("version", ""))
+        except (OSError, ValueError, AttributeError):
+            return None, ""
+        with self._lock:
+            self._cache[path] = (mtime, parse_version(text), text)
+        return parse_version(text), text
+
+    def _required(self, version, platform) -> str | None:
+        """The release the launcher must update to, or None when it is current."""
+        if not self.folder:
+            return None
+        if version is None and platform is None:
+            # An old launcher: its platform is unknown, so it may play until both
+            # channels have moved past it.
+            newest = [v for v in (self.latest("windows"), self.latest("linux")) if v[0]]
+            return min(newest)[1] if newest and min(newest)[0] > self.UNVERSIONED else None
+        want, text = self.latest("linux" if platform == "linux" else "windows")
+        if want is None:
+            return None  # no release published on that channel: nothing to hold the launcher to
+        have = parse_version(version)
+        return text if have is None or have < want else None
+
+    def current(self, version, platform) -> bool:
+        return self._required(version, platform) is None
+
+    def required(self, version, platform) -> str | None:
+        """The release a game on `version` must update to, or None."""
+        return self._required(version, platform)
+
+    def check(self, version, platform) -> None:
+        """Raises ApiError 426 when the launcher isn't on its channel's newest release."""
+        required = self._required(version, platform)
+        if required:
+            raise ApiError(426, f"RinkSide {required} is out: update RinkSide to play online")
+
+    def announcement(self) -> str | None:
+        """Once per new Windows release (not the one there when the server started): the
+        line the menus' chat tells everyone with."""
+        _, text = self.latest("windows")
+        if not text:
+            return None
+        with self._lock:
+            seen, self._announced = self._announced, text
+        if seen is not None and text != seen:
+            return f"RinkSide {text} is out. Close the game and restart RinkSide to update and play online."
+        return None
 
 
 class ApiError(Exception):
@@ -1390,8 +1518,10 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
-                 chat: GlobalChat | None = None, presence: Presence | None = None):
+                 chat: GlobalChat | None = None, presence: Presence | None = None,
+                 releases: ReleaseGate | None = None):
     chat = chat or GlobalChat()
+    releases = releases or ReleaseGate(None)
     presence = presence or Presence()
 
     def online_listing() -> dict:
@@ -1541,10 +1671,23 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     b = self._body()
                     token, name = accounts.login(b.get("username"), b.get("password"), self._ip())
                     self._send(200, {"token": token, "username": name})
+                elif method == "GET" and path == "/api/release":
+                    q = self._query()
+                    platform = "linux" if q.get("platform") == "linux" else "windows"
+                    required = releases.required(q.get("version", ""), platform)
+                    notice = (f"RinkSide {required} is out. Close the game and restart RinkSide to update "
+                              "and keep playing online.") if required else ""
+                    self._send(200, {"latest": releases.latest(platform)[1], "notice": notice})
                 elif method == "POST" and path == "/api/game-ticket":
-                    self._body()
-                    uid, _ = self._user()
-                    self._send(200, {"ticket": accounts.new_game_ticket(uid)})
+                    b = self._body()
+                    uid, name = self._user()
+                    try:
+                        releases.check(b.get("version"), b.get("platform"))
+                    except ApiError:
+                        log.info("%s: no game ticket for RinkSide %s (%s), a newer release is out",
+                                 name, b.get("version", "(no version)"), b.get("platform", "?"))
+                        raise
+                    self._send(200, {"ticket": accounts.new_game_ticket(uid, b.get("version"), b.get("platform"))})
                 elif method == "GET" and path == "/api/server/verify":
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
@@ -1688,7 +1831,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"players": presence.update(b.get("players"))})
+                    count = presence.update(b.get("players"))
+                    notice = releases.announcement()
+                    if notice:
+                        chat.announce(notice)
+                    self._send(200, {"players": count,
+                                     "outdated": tunnel.outdated_users() if tunnel else []})
                 elif method == "POST" and path == "/api/server/forfeit":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -1728,17 +1876,20 @@ class MatchServer:
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
-                 tunnel_port: int = 47801):
+                 tunnel_port: int = 47801, updates: str | None = None):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
         self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
+        self.releases = ReleaseGate(updates)
+        self.tunnel.gate = self.releases if updates else None
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
-            pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel))
+            pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
+            releases=self.releases))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -1767,6 +1918,8 @@ def main() -> None:
     ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
                     help="give a player a gamertag role (" + ", ".join(ROLES) +
                     ", or none to clear) in --db, then exit")
+    ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
+                    "only for launchers on the newest release published there")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -1782,7 +1935,7 @@ def main() -> None:
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
-                         args.server_key, args.tunnel_port)
+                         args.server_key, args.tunnel_port, args.updates)
     server.start()
     log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
              server.relay.port, server.tunnel.port, ", ".join(MODES))

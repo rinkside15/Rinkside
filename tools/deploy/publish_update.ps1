@@ -35,6 +35,9 @@ $remote = if ($linux) { "/opt/nhl/updates/linux" } else { "/opt/nhl/updates" }
 $zipName = if ($linux) { "RinkSide-linux.tar.gz" } else { "RinkSide.zip" }
 $setupName = if ($linux) { "rinkside-setup-linux" } else { "RinkSide-Setup.exe" }
 if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
+# A full path: the file paths in the manifest are cut from it (a relative -Stage
+# published 0.17.0 for Linux with paths that kept part of the folder).
+$Stage = (Resolve-Path $Stage).Path.TrimEnd('\')
 
 $out = Join-Path $repo "out\updates"
 $dir = Join-Path $out $Version
