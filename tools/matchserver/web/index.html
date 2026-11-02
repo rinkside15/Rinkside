@@ -186,7 +186,10 @@
   .people a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--paper); text-decoration: none; font-weight: 600; font-size: 14px; box-shadow: inset 0 0 0 1px var(--rule); transition: box-shadow .2s, transform .2s var(--spring); }
   .people a:hover { box-shadow: inset 0 0 0 1.5px var(--ink); transform: translateY(-1px); }
   .people .tag { font-size: 11px; font-weight: 800; color: var(--good); }
-  .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; flex: none; }
+  .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; flex: none; overflow: hidden; }
+  .av img { width: 100%; height: 100%; object-fit: cover; }
+  .who-cell { display: inline-flex; align-items: center; gap: 10px; }
+  .who-cell .av { width: 24px; height: 24px; font-size: 11px; }
 
   /* Tables. */
   .table-box { margin-top: 36px; overflow-x: auto; border-radius: var(--r-xl); background: var(--ground-2); padding: 8px 24px; }
@@ -250,8 +253,10 @@
   .back:hover { background: var(--ground-3); }
   .back:active { transform: scale(.97); }
   .p-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 28px; margin-top: 36px; }
-  .p-head img { width: 120px; height: 120px; object-fit: contain; }
+  .p-badge { position: relative; }
+  .p-badge .rank-img { display: block; width: 120px; height: 120px; object-fit: contain; }
   .p-head .av { width: 104px; height: 104px; font-size: 46px; }
+  .p-head .av.corner { position: absolute; right: -6px; bottom: -2px; width: 44px; height: 44px; box-shadow: 0 0 0 3px var(--ground); }
   .p-head h2 { font-size: clamp(44px, 7vw, 96px); overflow-wrap: anywhere; }
   .p-head .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
   .chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 800; color: var(--rank-c, var(--ink-2)); background: color-mix(in srgb, currentColor 12%, transparent); }
@@ -494,6 +499,9 @@
   const signed = (d) => (d > 0 ? "+" : "") + d;
   const fail = (what) => `Couldn't load ${what}. Refresh to try again.`;
   const plink = (n) => `<a class="name" href="#player/${encodeURIComponent(n)}">${esc(n)}</a>`;
+  // A player's circle: their Discord picture, or the first letter of their name.
+  const av = (name, pic, cls = "") => `<span class="av ${cls}">${pic && pic.startsWith("https://")
+    ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc((name || "?")[0].toUpperCase())}</span>`;
   const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   function ago(t) {
@@ -575,7 +583,7 @@
       $("#live").innerHTML = `<b>${num(n)}</b> ${n === 1 ? "player" : "players"} online now, <b>${num(d.in_game)}</b> in a game`;
       $("#counts").textContent = n ? `${num(n)} online, ${num(d.in_game)} in a game.` : "Nobody online right now.";
       $("#people").innerHTML = d.players.map((p) =>
-        `<li><a href="#player/${encodeURIComponent(p.username)}"><span class="av">${esc(p.username[0].toUpperCase())}</span>${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
+        `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
     }).catch(() => {
       $("#live").textContent = "Online play on the RinkSide server";
       $("#counts").textContent = fail("who's online");
@@ -598,7 +606,7 @@
   api("/api/leaderboard?mode=ranked_versus&limit=50").then((d) => {
     $("#board").innerHTML = d.players.length ? d.players.map((p, i) => {
       const k = RANK_INDEX[p.rank];
-      return `<tr data-name="${esc(p.username)}"><td class="pos">${i + 1}</td><td>${plink(p.username)}</td>
+      return `<tr data-name="${esc(p.username)}"><td class="pos">${i + 1}</td><td><span class="who-cell">${av(p.username, p.avatar)}${plink(p.username)}</span></td>
         <td class="n strong">${p.rating}</td><td class="rk" style="color:${k >= 0 ? `var(--rank-${k})` : "var(--ink-3)"}">${esc(p.rank)}</td>
         <td class="n">${p.games}</td><td class="n">${p.wins}</td><td class="n">${p.losses}</td>
         <td class="n hide-sm">${p.goals_for}</td><td class="n hide-sm">${p.goals_against}</td><td class="n hide-sm">${signed(p.goals_for - p.goals_against)}</td></tr>`;
@@ -692,7 +700,7 @@
         <p class="meta">${r.wins > r.losses ? "Leads" : r.wins < r.losses ? "Trails" : "Even"} after ${r.games} ${r.games === 1 ? "game" : "games"}</p></li>`).join("");
       el.innerHTML = head(p.username) + `
         <header class="p-head" style="--rank-c:${c}">
-          ${k >= 0 ? `<img src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">` : `<span class="av">${esc(p.username[0].toUpperCase())}</span>`}
+          <div class="p-badge">${k >= 0 ? `<img class="rank-img" src="ranks/${RANK_IMG[k]}.png" alt="${esc(p.rank)}">${p.avatar ? av(p.username, p.avatar, "corner") : ""}` : av(p.username, p.avatar)}</div>
           <div><h2 tabindex="-1" class="${tag ? "tagged" : ""}" style="${tagStyle}">${esc(p.username)}</h2>
             <p class="sub">${role}<span class="chip">${placed ? esc(p.rank) : `Placement ${p.placement ? `${p.placement.played}/${p.placement.required}` : ""}`}</span>On RinkSide since ${since}</p></div>
           <div class="p-elo">${placed ? `<b>${p.rating}</b><small>Rating</small>` : `<b>${p.placement ? `${p.placement.played}/${p.placement.required}` : "0/5"}</b><small>Placement games</small>`}</div>
