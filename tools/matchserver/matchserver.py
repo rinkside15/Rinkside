@@ -54,8 +54,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "recent": [last games]} (website)
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
-                                                            "status"}]}], "players"}: Community > Lobby
-                                                            (the Blaze server's, with its presence report)
+                                                            "status"}]}], "games": [{"mode", "playing",
+                                                            "minutes", "players", "clubs"}], "players"}:
+                                                            Community > Lobby and the games going on (the
+                                                            Blaze server's, with its presence report)
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
@@ -1530,9 +1532,14 @@ class Presence:
         self._lock = threading.Lock()
         self._statuses: dict[str, str] = {}  # lower-case username -> status
         self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
+        self._games: list[dict] = []         # the games going on, likewise
         self._at = 0.0
 
-    def update(self, players, rooms=None) -> int:
+    @staticmethod
+    def _names(value, limit=24) -> list[str]:
+        return [str(n)[:40] for n in value or [] if isinstance(n, str) and n][:limit] if isinstance(value, list) else []
+
+    def update(self, players, rooms=None, games=None) -> int:
         if not isinstance(players, dict):
             raise ApiError(400, "players must be an object of username -> status")
         statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
@@ -1547,11 +1554,37 @@ class Presence:
                          "capacity": r["capacity"] if isinstance(r.get("capacity"), int) else 0,
                          "host": str(r.get("host") or "")[:40],
                          "members": members})
+        live = []
+        for g in games if isinstance(games, list) else []:
+            if not isinstance(g, dict):
+                continue
+            names = self._names(g.get("players"))
+            if not names:
+                continue
+            clubs = None
+            if isinstance(g.get("clubs"), list):
+                clubs = [{"name": str(c.get("name") or "")[:40], "players": self._names(c.get("players"))}
+                         for c in g["clubs"][:2] if isinstance(c, dict)]
+            live.append({"id": str(g.get("id") or "")[:24], "mode": str(g.get("mode") or "Online")[:24],
+                         "playing": g.get("playing") is True,
+                         "minutes": g["minutes"] if isinstance(g.get("minutes"), int) and g["minutes"] >= 0 else 0,
+                         "players": names, "clubs": clubs})
         with self._lock:
             self._statuses, self._at = statuses, time.time()
             if rooms is not None:
                 self._rooms = kept[:100]
+            if games is not None:
+                self._games = live[:100]
         return len(statuses)
+
+    def games(self) -> list[dict]:
+        """The games going on; none once the Blaze server goes quiet."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return []
+            return [dict(g, players=list(g["players"]),
+                         clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
+                    for g in self._games]
 
     def rooms(self) -> list[dict]:
         """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
@@ -2377,12 +2410,19 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     def lobby_listing() -> dict:
         """The lobby rooms (Community > Lobby) and who is in each, with their pictures and
         what they're doing (in the room, or in one of its games)."""
-        rooms = presence.rooms()
-        pics = accounts.avatars([m for r in rooms for m in r["members"]])
+        rooms, games = presence.rooms(), presence.games()
+        pics = accounts.avatars([m for r in rooms for m in r["members"]] + [p for g in games for p in g["players"]])
+        person = lambda n: {"username": n, "avatar": pics.get(n.lower(), "")}  # noqa: E731
         for r in rooms:
-            r["members"] = [{"username": m, "avatar": pics.get(m.lower(), ""), "status": presence.get(m) or "In menus"}
+            r["members"] = [dict(person(m), status=presence.get(m) or "In menus")
                             for m in sorted(r["members"], key=str.lower)]
-        return {"rooms": rooms, "players": sum(len(r["members"]) for r in rooms)}
+        for g in games:
+            g["players"] = [person(p) for p in g["players"]]
+            for c in g["clubs"] or []:
+                c["players"] = [person(p) for p in c["players"]]
+        # Being played first, longest first; then the ones being set up.
+        games.sort(key=lambda g: (not g["playing"], -g["minutes"]))
+        return {"rooms": rooms, "games": games, "players": sum(len(r["members"]) for r in rooms)}
 
     def status_of(name: str, game_open: bool, seen: bool) -> str | None:
         """A player's status: the Blaze server's when signed in there, else "In menus" for a
@@ -2759,7 +2799,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    count = presence.update(b.get("players"), b.get("rooms"))
+                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"))
                     notice = releases.announcement()
                     if notice:
                         chat.announce(notice)

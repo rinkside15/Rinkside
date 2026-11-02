@@ -540,7 +540,7 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
     def test_lobbies(self):
-        self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "players": 0})
+        self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "games": [], "players": 0})
         self.register("Alice")
         db = self.server.accounts._db
         db.execute("UPDATE users SET discord_avatar = 'https://cdn.discordapp.com/embed/avatars/1.png' "
@@ -563,6 +563,19 @@ class MatchServerTest(unittest.TestCase):
             {"username": "bob", "avatar": "", "status": "In menus"}])
         self.assertEqual((mine["locked"], mine["host"]), (True, "bob"))
         self.assertNotIn("password", mine)
+        # The games going on: being played first, an EASHL club game's players by club.
+        report["games"] = [
+            {"id": "7", "mode": "Versus", "playing": False, "minutes": 0, "players": ["Alice", "bob"], "clubs": None},
+            {"id": "9", "mode": "EASHL Club", "playing": True, "minutes": 12, "players": ["Alice", "bob", "cy"],
+             "clubs": [{"name": "Night Owls", "players": ["Alice", "cy"]}, {"name": "Ice Dogs", "players": ["bob"]}]},
+            {"id": "x", "players": []}, "junk"]
+        self.assertEqual(self.call("POST", "/api/server/presence", report, headers=key)[0], 200)
+        games = self.call("GET", "/api/lobbies")[1]["games"]
+        self.assertEqual([g["id"] for g in games], ["9", "7"])
+        self.assertEqual(games[0]["clubs"][0]["name"], "Night Owls")
+        self.assertEqual(games[0]["clubs"][0]["players"][0],
+                         {"username": "Alice", "avatar": "https://cdn.discordapp.com/embed/avatars/1.png"})
+        self.assertIsNone(games[1]["clubs"])
         # An older Blaze server's report (no rooms) keeps the last rooms; a quiet one empties them.
         self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}}, headers=key)
         self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["rooms"]), 2)
