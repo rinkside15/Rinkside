@@ -34,6 +34,23 @@ fn apply_roster_pack(pack: &str, install: &str) -> i32 {
     }
 }
 
+/// Windows 11 rounds a frameless window's corners only when asked (Windows 10
+/// has no rounded windows and ignores this).
+#[cfg(windows)]
+fn round_corners(window: &tauri::WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: *mut std::ffi::c_void, attribute: u32, value: *const std::ffi::c_void, size: u32) -> i32;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            DwmSetWindowAttribute(hwnd.0, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const u32 as *const _, 4);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 4 && args[1] == "--apply-roster-pack" {
@@ -86,6 +103,10 @@ fn main() {
         .manage(shared)
         .invoke_handler(tauri::generate_handler![app::snapshot, app::call])
         .setup(move |t| {
+            #[cfg(windows)]
+            if let Some(w) = tauri::Manager::get_webview_window(t, "main") {
+                round_corners(&w);
+            }
             app::start(t.handle().clone(), for_setup);
             Ok(())
         })
