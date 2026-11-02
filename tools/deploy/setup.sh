@@ -123,10 +123,16 @@ discord_args=""
 if [ -n "$domain" ]; then
   discord_args="--public-url https://$domain --discord-client-id $discord_client_id --discord-secret-file /opt/nhl/discord.secret"
 fi
-if [ -f /opt/nhl/discord.secret ]; then
-  chown nhl:nhl /opt/nhl/discord.secret
-  chmod 600 /opt/nhl/discord.secret
-fi
+# The same application's bot token in /opt/nhl/discord-bot.token (owner nhl, mode
+# 600) keeps linked players' Discord pictures current. Without it they refresh
+# only when the player signs in with Discord.
+discord_args="$discord_args --discord-bot-token-file /opt/nhl/discord-bot.token"
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token; do
+  if [ -f "$f" ]; then
+    chown nhl:nhl "$f"
+    chmod 600 "$f"
+  fi
+done
 
 cat > /etc/systemd/system/nhl-match.service <<EOF
 [Unit]
