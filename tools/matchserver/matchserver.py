@@ -22,13 +22,16 @@ production - passwords and tokens travel in request bodies/headers):
                                                             on that release shows ("" when current)
     GET    /api/me                                       -> {"username", "user_id", "discord", "has_password"}
                                                             (discord: {"id", "name", "avatar"} or null)
-    POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll"}: open url in the browser
+    POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll", "code"}: open url in the browser
                                                             (link: auth), then poll
     POST   /api/discord/poll  {"poll"}                   -> {"status": "pending"} | {"status": "signed_in",
                                                             "token", "username", ...} | {"status": "linked", ...}
     POST   /api/discord/unlink (auth)                    -> {"status": "unlinked"}; 409 for an account
                                                             with no password (Discord is its only way in)
-    GET    /auth/discord?code=&state=                    -> Discord's redirect back (an HTML page)
+    GET    /auth/discord?code=&state=                    -> Discord's redirect back: a page asking the
+                                                            player to confirm (with the launcher's code)
+    POST   /auth/discord      state=&answer=yes|no       -> the confirm page's answer: only now is the
+                                                            account signed in to, made or linked
     GET    /api/modes                                    -> {"modes": [...]}
     POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
     GET    /api/queue/<ticket>                           -> {"status": "waiting"}
@@ -102,6 +105,7 @@ import argparse
 import collections
 import hashlib
 import html
+import http.cookies
 import hmac
 import json
 import logging
@@ -1620,11 +1624,21 @@ def discord_avatar_url(discord_id: str, avatar: str | None) -> str:
     return f"https://cdn.discordapp.com/embed/avatars/{(int(discord_id) >> 22) % 6}.png"
 
 
+DISCORD_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to mix up
+DISCORD_COOKIE = "rs_discord"
+
+
 class DiscordAuth:
     """Sign in, sign up and linking with Discord (OAuth2, the identify scope: id, username,
     picture). The launcher starts a flow (start), opens the returned Discord page in the
     browser and asks for the outcome (poll); Discord sends the browser back to
     <public url>/auth/discord, where the code becomes the Discord account (callback).
+
+    Nothing happens to an account on Discord's redirect alone: the browser then asks the
+    player to confirm (confirm), showing the short code their own launcher shows. So a
+    Discord link someone else started and sent them can't sign the sender in to their
+    account without them seeing a code they don't have and confirming anyway. The confirm
+    button works only in the browser Discord sent back (a SameSite=Strict cookie).
 
     The browser carries only `state`; the launcher polls with a separate key, so the
     address bar alone can't pick up the sign-in. Flows live in memory for DISCORD_FLOW_TTL.
@@ -1657,7 +1671,8 @@ class DiscordAuth:
             self._by_poll.pop(self._flows.pop(key)["poll_hash"], None)
 
     def start(self, mode: str, user_id: int | None, ip: str = "") -> dict:
-        """A new flow: {"url": the Discord page to open, "poll": the key to ask with}."""
+        """A new flow: {"url": the Discord page to open, "poll": the key to ask with,
+        "code": what the launcher shows, for the player to match in the browser}."""
         if not self.enabled:
             raise ApiError(503, "Discord sign-in isn't set up on this server")
         if mode not in ("login", "link"):
@@ -1666,16 +1681,20 @@ class DiscordAuth:
             raise _too_many(wait)
         self.starts_by_ip.add(ip)
         state, poll = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        code = "".join(secrets.choice(DISCORD_CODE_ALPHABET) for _ in range(6))
+        code = f"{code[:3]}-{code[3:]}"
         now = time.time()
         with self._lock:
             self._sweep(now)
             self._flows[self._h(state)] = {"poll_hash": self._h(poll), "mode": mode, "user_id": user_id,
-                                           "ip": ip, "expires": now + DISCORD_FLOW_TTL, "status": "pending"}
+                                           "ip": ip, "expires": now + DISCORD_FLOW_TTL, "status": "pending",
+                                           "code": code}
             self._by_poll[self._h(poll)] = self._h(state)
+        # Discord always shows its own approval screen (no prompt=none).
         query = urllib.parse.urlencode({"client_id": self.client_id, "response_type": "code",
                                         "redirect_uri": self.redirect_uri, "scope": "identify",
-                                        "state": state, "prompt": "none"})
-        return {"url": f"{self.AUTHORIZE}?{query}", "poll": poll}
+                                        "state": state})
+        return {"url": f"{self.AUTHORIZE}?{query}", "poll": poll, "code": code}
 
     def fetch_profile(self, code: str) -> dict:
         """The Discord account a code stands for: {"id", "name", "avatar"} (name is the
@@ -1694,14 +1713,16 @@ class DiscordAuth:
         return {"id": str(me["id"]), "username": me.get("username") or "", "name": me.get("username") or "",
                 "avatar": discord_avatar_url(str(me["id"]), me.get("avatar"))}
 
-    def callback(self, query: dict) -> tuple[bool, str]:
-        """Discord's redirect back: finishes the flow. (ok, what the browser tab says)."""
+    def callback(self, query: dict) -> tuple[int, bytes, str | None]:
+        """Discord's redirect back: learns the Discord account, then asks the player to
+        confirm. (HTTP status, the page, the confirm cookie to set)."""
         state = query.get("state", "")
         with self._lock:
             self._sweep(time.time())
             flow = self._flows.get(self._h(state)) if state else None
             if not flow or flow["status"] != "pending":
-                return False, "This sign-in link has expired or was already used. Start again from RinkSide."
+                return 400, discord_page(False, "This sign-in link has expired or was already used. "
+                                                "Start again from RinkSide."), None
             flow["status"] = "working"
         try:
             if query.get("error") or not query.get("code"):
@@ -1711,6 +1732,31 @@ class DiscordAuth:
             except (OSError, ValueError, KeyError) as e:
                 log.warning("discord: code exchange failed: %s", e)
                 raise ApiError(502, "couldn't reach Discord; try again")
+        except ApiError as e:
+            return 400, self._fail(flow, e), None
+        cookie = secrets.token_urlsafe(18)
+        with self._lock:
+            flow.update(status="confirm", profile=profile, confirm_hash=self._h(cookie))
+        return 200, discord_confirm_page(state, flow["mode"], profile, flow["code"]), cookie
+
+    def confirm(self, form: dict, cookie: str) -> tuple[int, bytes]:
+        """The player's answer on the confirm page: only now is the account signed in to,
+        made or linked."""
+        state = form.get("state", "")
+        with self._lock:
+            self._sweep(time.time())
+            flow = self._flows.get(self._h(state)) if state else None
+            if not flow or flow["status"] != "confirm":
+                return 400, discord_page(False, "This sign-in link has expired or was already used. "
+                                                "Start again from RinkSide.")
+            if not cookie or not hmac.compare_digest(self._h(cookie), flow["confirm_hash"]):
+                # Not the browser Discord sent back: refused, the flow stays open.
+                return 403, discord_page(False, "Confirm in the browser tab Discord opened.")
+            flow["status"] = "working"
+        profile = flow["profile"]
+        try:
+            if form.get("answer") != "yes":
+                raise ApiError(400, "Discord sign-in was cancelled")
             if flow["mode"] == "link":
                 self.accounts.link_discord(flow["user_id"], profile)
                 uid = flow["user_id"]
@@ -1725,12 +1771,15 @@ class DiscordAuth:
                     log.info("discord: new account %s for Discord %s", name, profile["name"])
                 message = "Signed in with Discord. You can close this tab and go back to RinkSide."
         except ApiError as e:
-            with self._lock:
-                flow.update(status="error", error=e.message)
-            return False, e.message[:1].upper() + e.message[1:] + "."
+            return 400, self._fail(flow, e)
         with self._lock:
             flow.update(status="done", result_user=uid)
-        return True, message
+        return 200, discord_page(True, message)
+
+    def _fail(self, flow: dict, e: ApiError) -> bytes:
+        with self._lock:
+            flow.update(status="error", error=e.message)
+        return discord_page(False, e.message[:1].upper() + e.message[1:] + ".")
 
     def poll(self, poll: str) -> dict:
         """Where a flow stands: pending, or (once) its outcome: a new session for a sign-in,
@@ -1741,7 +1790,7 @@ class DiscordAuth:
             flow = self._flows.get(key) if key else None
             if not flow:
                 raise ApiError(404, "this Discord sign-in expired; start again")
-            if flow["status"] in ("pending", "working"):
+            if flow["status"] in ("pending", "working", "confirm"):
                 return {"status": "pending"}
             self._flows.pop(key, None)
             self._by_poll.pop(flow["poll_hash"], None)
@@ -1756,22 +1805,53 @@ class DiscordAuth:
         return {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
 
 
+DISCORD_PAGE_STYLE = """
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f5f2; color: #111;
+         font: 400 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 520px; padding: 40px 24px; }
+  .line { height: 8px; width: 120px; margin-bottom: 28px; }
+  h1 { font-size: 44px; line-height: 1; letter-spacing: -.04em; margin: 0 0 16px; font-weight: 800; }
+  p { margin: 0 0 12px; color: #4a4a47; }
+  .who { display: flex; align-items: center; gap: 12px; margin: 22px 0; font-weight: 700; font-size: 18px; }
+  .who img { width: 48px; height: 48px; border-radius: 50%; }
+  .code { font: 800 34px/1 ui-monospace, Consolas, monospace; letter-spacing: .08em; margin: 6px 0 18px; }
+  .warn { color: #c8102e; font-weight: 600; }
+  .row { display: flex; gap: 10px; margin-top: 26px; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 999px; padding: 12px 22px; cursor: pointer; }
+  .yes { background: #c8102e; color: #fff; }
+  .no { background: transparent; color: #111; box-shadow: inset 0 0 0 1.5px rgba(17,17,17,.3); }
+"""
+
+
 def discord_page(ok: bool, message: str) -> bytes:
-    """The browser tab Discord returns to: what happened, in the site's look."""
+    """The browser tab after Discord: what happened, in the site's look."""
     color = "#137a4b" if ok else "#c8102e"
     title = "You're in" if ok else "Discord sign-in failed"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RinkSide - Discord</title>
-<style>
-  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f5f2; color: #111;
-         font: 400 16px/1.5 "Segoe UI", system-ui, sans-serif; }}
-  main {{ max-width: 520px; padding: 40px 24px; }}
-  .line {{ height: 8px; width: 120px; background: {color}; margin-bottom: 28px; }}
-  h1 {{ font-size: 44px; line-height: 1; letter-spacing: -.04em; margin: 0 0 16px; font-weight: 800; }}
-  p {{ margin: 0; color: #4a4a47; }}
-</style></head>
-<body><main><div class="line"></div><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body></html>
+<title>RinkSide - Discord</title><style>{DISCORD_PAGE_STYLE}</style></head>
+<body><main><div class="line" style="background:{color}"></div><h1>{html.escape(title)}</h1>
+<p>{html.escape(message)}</p></main></body></html>
+""".encode()
+
+
+def discord_confirm_page(state: str, mode: str, profile: dict, code: str) -> bytes:
+    """Asks the player to confirm, with the code their launcher shows."""
+    title = "Link this Discord account?" if mode == "link" else "Sign in to RinkSide?"
+    action = "link it to your RinkSide account" if mode == "link" else "sign in to RinkSide"
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RinkSide - Discord</title><style>{DISCORD_PAGE_STYLE}</style></head>
+<body><main><div class="line" style="background:#0033a0"></div><h1>{html.escape(title)}</h1>
+<div class="who"><img src="{html.escape(profile["avatar"])}" alt="">{html.escape(profile["name"])}</div>
+<p>RinkSide on your PC is showing a code. Continue only if it's the same code you started there just now:</p>
+<p class="code">{html.escape(code)}</p>
+<p class="warn">If someone sent you this link, don't continue: they would get into your account.</p>
+<form method="post" action="/auth/discord">
+<input type="hidden" name="state" value="{html.escape(state)}">
+<div class="row"><button class="yes" name="answer" value="yes">Yes, {html.escape(action)}</button>
+<button class="no" name="answer" value="no">Cancel</button></div>
+</form></main></body></html>
 """.encode()
 
 
@@ -1856,6 +1936,24 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
             return True
+
+        def _discord_page(self, status: int, page: bytes, cookie: str | None) -> None:
+            """A Discord sign-in page; `cookie` sets the confirm cookie ("" clears it)."""
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            # Not framed by other sites (the confirm button can't be clicked through a frame).
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            if cookie is not None:
+                secure = "; Secure" if discord.redirect_uri.startswith("https:") else ""
+                age = DISCORD_FLOW_TTL if cookie else 0
+                self.send_header("Set-Cookie", f"{DISCORD_COOKIE}={cookie}; Path=/auth/discord; Max-Age={age}; "
+                                               f"HttpOnly; SameSite=Strict{secure}")
+            self.end_headers()
+            self.wfile.write(page)
 
         def _report(self) -> str:
             """Saves a player's game log ("Report a problem" in the launcher)."""
@@ -1984,15 +2082,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     accounts.unlink_discord(uid)
                     self._send(200, {"status": "unlinked", **accounts.discord_info(uid)})
                 elif method == "GET" and path == "/auth/discord":
-                    ok, message = discord.callback(self._query())
-                    raw = discord_page(ok, message)
-                    self.send_response(200 if ok else 400)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Referrer-Policy", "no-referrer")
-                    self.end_headers()
-                    self.wfile.write(raw)
+                    status, page, cookie = discord.callback(self._query())
+                    self._discord_page(status, page, cookie)
+                elif method == "POST" and path == "/auth/discord":
+                    form = dict(urllib.parse.parse_qsl(self._raw_body(2048).decode("utf-8", "replace")))
+                    jar = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+                    given = jar[DISCORD_COOKIE].value if DISCORD_COOKIE in jar else ""
+                    status, page = discord.confirm(form, given)
+                    self._discord_page(status, page, "" if status != 403 else None)
                 elif method == "GET" and path == "/api/modes":
                     self._send(200, {"modes": list(MODES), "queued": mm.queue_sizes()})
                 elif method == "POST" and path == "/api/queue":

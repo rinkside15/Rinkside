@@ -662,21 +662,64 @@ class MatchServerTest(unittest.TestCase):
         d.redirect_uri = "https://example.org/auth/discord"
         d.fetch_profile = lambda code: dict(profiles[code])
 
-    def discord_flow(self, code, mode="login", token=None):
-        """start, the browser's return to /auth/discord, then poll: (callback status, poll reply)."""
+    def page(self, method, path, form=None, cookie=None):
+        """A Discord sign-in page: (status, html, Set-Cookie value or None)."""
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read().decode(), r.headers.get("Set-Cookie")
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode(), e.headers.get("Set-Cookie")
+
+    def discord_start(self, mode="login", token=None):
         status, start = self.call("POST", "/api/discord/start", {"mode": mode}, token=token)
         self.assertEqual(status, 200, start)
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["url"]).query))
         self.assertEqual((query["scope"], query["redirect_uri"]), ("identify", "https://example.org/auth/discord"))
+        self.assertNotIn("prompt", query)  # Discord always shows its approval screen
+        return start, query["state"]
+
+    def discord_flow(self, code, mode="login", token=None, answer="yes"):
+        """start, the browser's return to /auth/discord, the confirm, then poll:
+        (confirm status, poll reply)."""
+        start, state = self.discord_start(mode, token)
         self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
-        args = urllib.parse.urlencode({"code": code, "state": query["state"]})
-        try:
-            with urllib.request.urlopen(f"{self.base}/auth/discord?{args}", timeout=5) as r:
-                page = r.status
-        except urllib.error.HTTPError as e:
-            page = e.code
-            e.close()
-        return page, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+        status, html, cookie = self.page("GET", "/auth/discord?" + urllib.parse.urlencode({"code": code, "state": state}))
+        if status != 200:
+            return status, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+        # The confirm page shows the launcher's code; nothing has happened yet.
+        self.assertIn(start["code"], html)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        status, html, _ = self.page("POST", "/auth/discord", {"state": state, "answer": answer},
+                                    cookie=cookie.split(";")[0])
+        return status, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+
+    def test_discord_confirm_needs_the_browser_discord_sent_back(self):
+        self.discord_on({"c1": {"id": "42", "username": "puck", "name": "puck", "avatar": "pic"}})
+        start, state = self.discord_start()
+        status, html, cookie = self.page("GET", "/auth/discord?" + urllib.parse.urlencode({"code": "c1", "state": state}))
+        self.assertEqual(status, 200)
+        # Without the cookie (another browser, or a site posting the form): refused, still open.
+        self.assertEqual(self.page("POST", "/auth/discord", {"state": state, "answer": "yes"})[0], 403)
+        self.assertEqual(self.page("POST", "/auth/discord", {"state": state, "answer": "yes"},
+                                   cookie="rs_discord=guess")[0], 403)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        status, _, _ = self.page("POST", "/auth/discord", {"state": state, "answer": "yes"},
+                                 cookie=cookie.split(";")[0])
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1]["status"], "signed_in")
+
+    def test_discord_confirm_cancel(self):
+        self.discord_on({"c1": {"id": "42", "username": "puck", "name": "puck", "avatar": "pic"}})
+        status, (poll_status, body) = self.discord_flow("c1", answer="no")
+        self.assertEqual((status, poll_status), (400, 400))
+        self.assertIn("cancelled", body["error"])
+        self.assertIsNone(self.server.accounts.user_for_discord("42"))  # no account was made
 
     def test_discord_off_without_settings(self):
         status, body = self.call("POST", "/api/discord/start", {"mode": "login"})
