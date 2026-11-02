@@ -1,12 +1,46 @@
-// RinkSide Setup's window: where to install, then progress. Frameless, with
-// the launcher's own title bar and controls.
+// RinkSide Setup's window: where to install, then progress. It wears the
+// launcher's look (launcher-tauri/ui/styles.css): flush-left Archivo on a plain
+// ground, a red goal line, ink pills, a red signal button, blue switches.
+// Frameless, with its own title bar and controls.
 
-import { Theme } from "../../launcher/ui/theme.slint";
-import { WindowChrome } from "../../launcher/ui/state.slint";
-import { Button, TextField, Checkbox, ProgressBar, Banner, Body, Label, Pill } from "../../launcher/ui/widgets.slint";
-import { DragArea, CaptionButtons } from "../../launcher/ui/chrome.slint";
+import { Palette } from "std-widgets.slint";
+import "assets/fonts/Archivo-Regular.ttf";
+import "assets/fonts/Archivo-Bold.ttf";
+import "assets/fonts/Archivo-ExtraBold.ttf";
 
-export { WindowChrome }
+// The launcher's colour tokens, light and dark.
+export global Theme {
+    // "light", "dark" or "system": the launcher's own setting, when it has one.
+    in-out property <string> mode: "light";
+    out property <bool> dark: mode == "dark" || (mode == "system" && Palette.color-scheme == ColorScheme.dark);
+
+    out property <color> ground: dark ? #0e0e0d : #f5f5f2;
+    out property <color> ground-2: dark ? #151514 : #ececE7;
+    out property <color> ground-3: dark ? #222220 : #e1e1db;
+    out property <color> paper: dark ? #191918 : #fbfbf9;
+    out property <color> ink: dark ? #f2f2ee : #111111;
+    out property <color> ink-2: dark ? #b4b4ad : #4a4a47;
+    out property <color> ink-3: dark ? #828279 : #77776f;
+    out property <color> rule: dark ? #f2f2ee1f : #11111124;
+    out property <color> rule-2: dark ? #f2f2ee47 : #1111114d;
+    out property <color> red: dark ? #e3203d : #c8102e;
+    out property <color> blue: dark ? #5482ff : #0033a0;
+    out property <color> good: dark ? #3ddc97 : #137a4b;
+    out property <color> bad: dark ? #ff5a6e : #c8102e;
+    out property <color> hover: dark ? #f2f2ee0f : #1111110e;
+    out property <color> press: dark ? #f2f2ee1c : #1111111a;
+    out property <color> switch-off: dark ? #3a3a37 : #d6d6d0;
+}
+
+export global WindowChrome {
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    callback start-drag();
+    // 0..7: N, NE, E, SE, S, SW, W, NW (unused: the window doesn't resize)
+    callback start-resize(int);
+}
 
 export global SetupState {
     // "form", "working" or "installed" (already installed: open it or install again)
@@ -25,132 +59,342 @@ export global SetupState {
     callback open-installed();
 }
 
-export component SetupWindow inherits Window {
-    title: "RinkSide Setup";
-    icon: @image-url("../../../../../res/rinkside.png");
-    no-frame: true;
-    width: 620px;
-    height: 440px;
-    background: Theme.window;
-    default-font-size: 14px;
-    default-font-family: "Segoe UI";
-
-    VerticalLayout {
-        // Title bar.
-        Rectangle {
-            height: 40px;
-            DragArea { }
-            HorizontalLayout {
-                padding-left: 16px;
-                spacing: 10px;
-                Text { text: "RinkSide Setup"; color: Theme.text-2; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
-                CaptionButtons { can-maximize: false; }
-            }
+component DragArea inherits TouchArea {
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            WindowChrome.start-drag();
         }
+    }
+}
 
+component CaptionButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> close;
+    callback clicked();
+    width: 46px;
+    background: touch.pressed ? (root.close ? #a52618 : Theme.press)
+        : touch.has-hover ? (root.close ? #c42b1c : Theme.hover) : transparent;
+    animate background { duration: 150ms; }
+    Image {
+        source: root.icon;
+        colorize: touch.has-hover && root.close ? #ffffff : touch.has-hover ? Theme.ink : Theme.ink-2;
+        width: 16px;
+        height: 16px;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// .btn and .btn.line: a pill of ink, or an outlined pill.
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> line;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 42px;
+    min-width: label.preferred-width + 40px;
+    border-radius: self.height / 2;
+    background: root.line ? (touch.has-hover && root.enabled ? Theme.hover : transparent) : Theme.ink;
+    border-width: root.line ? 1.5px : 0px;
+    border-color: touch.has-hover && root.enabled ? Theme.ink : Theme.rule-2;
+    opacity: !root.enabled ? 0.35 : (!root.line && touch.has-hover) ? 0.86 : 1;
+    animate background, border-color, opacity { duration: 200ms; }
+    label := Text {
+        text: root.text;
+        color: root.line ? Theme.ink : Theme.ground;
+        font-size: 14px;
+        font-weight: 700;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// .block: the signal button, a whole bar in red; it lifts on hover and the
+// arrow leans in.
+component Block inherits Rectangle {
+    in property <string> text;
+    in property <image> icon: @image-url("assets/icons/arrow.svg");
+    in property <bool> enabled: true;
+    callback clicked();
+    property <bool> lit: touch.has-hover && root.enabled;
+    height: 58px;
+    min-width: 240px;
+    Rectangle {
+        y: root.lit && !touch.pressed ? -2px : 0px;
+        height: root.height;
+        border-radius: 18px;
+        background: root.enabled ? Theme.red : Theme.ground-3;
+        drop-shadow-color: root.lit && !touch.pressed ? Theme.red.with-alpha(0.45) : transparent;
+        drop-shadow-blur: 22px;
+        drop-shadow-offset-y: 12px;
+        animate y { duration: 250ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+        animate drop-shadow-color { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         HorizontalLayout {
-            vertical-stretch: 1;
-            // The brand panel.
-            Rectangle {
-                width: 200px;
-                background: @linear-gradient(160deg, #10344a 0%, #0b1622 70%);
-                DragArea { }
-                VerticalLayout {
-                    padding: 24px;
-                    spacing: 14px;
-                    alignment: center;
-                    Image { source: @image-url("../../launcher/ui/assets/logo.png"); height: 96px; }
-                    Image { source: @image-url("../../launcher/ui/assets/wordmark.png"); height: 22px; }
-                    Text {
-                        text: "NHL Legacy online";
-                        color: Theme.text-2;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                    }
-                }
-            }
-
-            // The content.
-            VerticalLayout {
+            padding-left: 26px;
+            padding-right: 22px;
+            spacing: 24px;
+            Text {
+                text: root.text;
+                color: root.enabled ? #ffffff : Theme.ink-3;
+                font-size: 19px;
+                font-weight: 700;
+                letter-spacing: -0.3px;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
-                padding: 28px;
-                padding-top: 20px;
-                spacing: 14px;
-
-                if SetupState.screen == "installed": VerticalLayout {
-                    spacing: 14px;
-                    vertical-stretch: 1;
-                    HorizontalLayout { alignment: start; Pill { text: "Installed"; tone: Theme.good; dot: true; } }
-                    Text { text: "RinkSide is ready"; color: Theme.text; font-size: 22px; font-weight: 700; }
-                    Body { text: "It's installed in:"; }
-                    Rectangle {
-                        height: 40px;
-                        border-radius: Theme.radius-m;
-                        background: Theme.field;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        Text {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: SetupState.installed-at;
-                            color: Theme.text;
-                            font-size: 13px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Body { text: "It keeps itself up to date each time it starts."; color: Theme.text-3; font-size: 12px; }
-                    Rectangle { vertical-stretch: 1; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: end;
-                        Button { text: "Install somewhere else"; clicked => { SetupState.screen = "form"; } }
-                        Button { kind: "primary"; text: "Open RinkSide"; clicked => { SetupState.open-installed(); } }
-                    }
-                }
-
-                if SetupState.screen != "installed": VerticalLayout {
-                    spacing: 14px;
-                    vertical-stretch: 1;
-                    Text { text: "Install RinkSide"; color: Theme.text; font-size: 22px; font-weight: 700; }
-                    Body { text: "RinkSide is downloaded and installed here. You'll need your own NHL Legacy disc image; RinkSide asks for it next."; }
-                    Label { text: "Install location"; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        TextField { horizontal-stretch: 1; text <=> SetupState.folder; enabled: SetupState.screen == "form"; }
-                        Button { text: "Browse"; enabled: SetupState.screen == "form"; clicked => { SetupState.browse(); } }
-                    }
-                    VerticalLayout {
-                        spacing: 10px;
-                        padding-top: 2px;
-                        Checkbox { text: "Desktop shortcut"; checked <=> SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; }
-                        Checkbox { text: SetupState.menu-label; checked <=> SetupState.menu-shortcut; enabled: SetupState.screen == "form"; }
-                    }
-                    if SetupState.screen == "form" && SetupState.error != "": Banner { title: SetupState.error; }
-                    Rectangle { vertical-stretch: 1; }
-                    if SetupState.screen == "working": VerticalLayout {
-                        spacing: 8px;
-                        HorizontalLayout {
-                            Body { text: SetupState.status; horizontal-stretch: 1; color: Theme.text; }
-                            Text { text: Math.round(SetupState.progress * 100) + "%"; color: Theme.accent-text; font-size: 13px; font-weight: 700; }
-                        }
-                        ProgressBar { progress: SetupState.progress; height: 6px; }
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        spacing: 10px;
-                        if SetupState.screen == "working": Button { text: "Cancel"; clicked => { SetupState.cancel(); } }
-                        if SetupState.screen == "form": Button {
-                            kind: "primary";
-                            text: SetupState.error != "" ? "Try again" : "Install";
-                            width: 140px;
-                            enabled: SetupState.folder != "";
-                            clicked => { SetupState.install(); }
-                        }
-                    }
+            }
+            Rectangle {
+                width: 22px;
+                Image {
+                    x: root.lit ? 4px : 0px;
+                    source: root.icon;
+                    colorize: root.enabled ? #ffffff : Theme.ink-3;
+                    width: 22px;
+                    height: 22px;
+                    animate x { duration: 350ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
                 }
             }
         }
     }
-    Rectangle { border-width: 1px; border-color: Theme.border-strong; }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// .field: a soft filled box; a ring of ink comes in while typing.
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> read-only;
+    property <bool> focused: input.has-focus;
+    height: 48px;
+    border-radius: 12px;
+    background: root.focused ? Theme.paper : Theme.ground-2;
+    border-width: root.focused ? 1.5px : 1px;
+    border-color: root.focused ? Theme.ink : hover.has-hover && root.enabled ? Theme.rule-2 : Theme.rule;
+    opacity: root.enabled ? 1 : 0.45;
+    animate background, border-color { duration: 250ms; }
+    hover := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    input := TextInput {
+        x: 16px;
+        width: parent.width - 32px;
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        single-line: true;
+        color: Theme.ink;
+        font-size: 15px;
+        vertical-alignment: center;
+        selection-background-color: Theme.red;
+        selection-foreground-color: #ffffff;
+    }
+}
+
+// .switch: Apple's, in rink blue; the knob springs across.
+component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    width: 50px;
+    height: 30px;
+    border-radius: 15px;
+    background: root.checked ? Theme.blue : Theme.switch-off;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: 300ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    knob := Rectangle {
+        x: root.checked ? 22px : 2px;
+        y: 2px;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: #ffffff;
+        drop-shadow-color: #0000002e;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 3px;
+        animate x { duration: 420ms; easing: cubic-bezier(0.34, 1.45, 0.64, 1); }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.checked = !root.checked; }
+    }
+}
+
+// A settings row: what it is on the left, the switch on the right.
+component SwitchRow inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> last;
+    height: 52px;
+    HorizontalLayout {
+        alignment: space-between;
+        Text { text: root.text; color: Theme.ink; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+        VerticalLayout { alignment: center; Switch { checked <=> root.checked; enabled: root.enabled; } }
+    }
+    if !root.last: Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
+}
+
+component Body inherits Text {
+    color: Theme.ink-2;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.ink;
+    font-size: 40px;
+    font-weight: 800;
+    letter-spacing: -1.6px;
+}
+
+export component SetupWindow inherits Window {
+    title: "RinkSide Setup";
+    icon: @image-url("../../../../../res/rinkside.png");
+    no-frame: true;
+    width: 640px;
+    height: 560px;
+    background: Theme.ground;
+    default-font-size: 14px;
+    default-font-family: "Archivo";
+
+    VerticalLayout {
+        // Title bar.
+        Rectangle {
+            height: 52px;
+            DragArea { }
+            HorizontalLayout {
+                padding-left: 18px;
+                spacing: 10px;
+                Image { source: @image-url("assets/logo.svg"); width: 26px; height: 26px; y: (parent.height - self.height) / 2; }
+                Text { text: "RinkSide"; color: Theme.ink; font-size: 18px; font-weight: 800; letter-spacing: -0.5px; vertical-alignment: center; }
+                Text { text: "Setup"; color: Theme.ink-3; font-size: 18px; font-weight: 700; letter-spacing: -0.5px; vertical-alignment: center; horizontal-stretch: 1; }
+                HorizontalLayout {
+                    Rectangle { width: 1px; background: Theme.rule; }
+                    CaptionButton { icon: @image-url("assets/icons/win-min.svg"); clicked => { WindowChrome.minimize(); } }
+                    CaptionButton { icon: @image-url("assets/icons/win-close.svg"); close: true; clicked => { WindowChrome.close(); } }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.rule; }
+        }
+
+        // The goal line.
+        Rectangle { height: 8px; background: Theme.red; }
+
+        if SetupState.screen == "installed": VerticalLayout {
+            vertical-stretch: 1;
+            padding: 36px;
+            padding-top: 30px;
+            spacing: 0px;
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 26px;
+                    width: tag.preferred-width + 30px;
+                    border-radius: 13px;
+                    background: Theme.good.with-alpha(0.12);
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 6px;
+                        Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.good; y: (parent.height - 7px) / 2; }
+                        tag := Text { text: "INSTALLED"; color: Theme.good; font-size: 12px; font-weight: 800; letter-spacing: 0.3px; vertical-alignment: center; }
+                    }
+                }
+            }
+            Rectangle { height: 16px; }
+            Heading { text: "RinkSide is ready"; }
+            Rectangle { height: 12px; }
+            Body { text: "It's installed in this folder, and keeps itself up to date each time it starts."; }
+            Rectangle { height: 20px; }
+            Field { text: SetupState.installed-at; read-only: true; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: end;
+                VerticalLayout { alignment: center; Pill { line: true; text: "Install somewhere else"; clicked => { SetupState.screen = "form"; } } }
+                Block { text: "Open RinkSide"; clicked => { SetupState.open-installed(); } }
+            }
+        }
+
+        if SetupState.screen != "installed": VerticalLayout {
+            vertical-stretch: 1;
+            padding: 36px;
+            padding-top: 30px;
+            spacing: 0px;
+            Heading { text: "Install RinkSide"; }
+            Rectangle { height: 12px; }
+            Body { text: "RinkSide downloads into this folder. You'll need your own NHL Legacy disc image; RinkSide asks for it next."; }
+            Rectangle { height: 22px; }
+            Text { text: "Install location"; color: Theme.ink; font-size: 14px; font-weight: 700; }
+            Rectangle { height: 8px; }
+            HorizontalLayout {
+                spacing: 10px;
+                Field { horizontal-stretch: 1; text <=> SetupState.folder; enabled: SetupState.screen == "form"; }
+                VerticalLayout { alignment: center; Pill { line: true; text: "Browse"; enabled: SetupState.screen == "form"; clicked => { SetupState.browse(); } } }
+            }
+            Rectangle { height: 10px; }
+            SwitchRow { text: "Desktop shortcut"; checked <=> SetupState.desktop-shortcut; enabled: SetupState.screen == "form"; }
+            SwitchRow { text: SetupState.menu-label; checked <=> SetupState.menu-shortcut; enabled: SetupState.screen == "form"; last: true; }
+
+            if SetupState.screen == "form" && SetupState.error != "": VerticalLayout {
+                padding-top: 14px;
+                Rectangle {
+                    border-radius: 12px;
+                    background: Theme.bad.with-alpha(0.09);
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 4px;
+                        Text { text: "Install failed"; color: Theme.bad; font-size: 14px; font-weight: 700; }
+                        Text { text: SetupState.error; color: Theme.ink-2; font-size: 13px; wrap: word-wrap; }
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; min-height: 16px; }
+
+            if SetupState.screen == "working": VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    Text { text: SetupState.status; color: Theme.ink; font-size: 14px; font-weight: 700; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: Math.round(SetupState.progress * 100) + "%"; color: Theme.ink-2; font-size: 14px; font-weight: 700; }
+                }
+                Rectangle {
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.ground-3;
+                    clip: true;
+                    Rectangle {
+                        x: 0;
+                        width: max(parent.height, parent.width * SetupState.progress);
+                        border-radius: 5px;
+                        background: Theme.blue;
+                        animate width { duration: 500ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: 8px;
+                    Pill { line: true; text: "Cancel"; clicked => { SetupState.cancel(); } }
+                }
+            }
+            if SetupState.screen == "form": HorizontalLayout {
+                alignment: end;
+                Block {
+                    text: SetupState.error != "" ? "Try again" : "Install";
+                    icon: @image-url("assets/icons/down.svg");
+                    enabled: SetupState.folder != "";
+                    clicked => { SetupState.install(); }
+                }
+            }
+        }
+    }
+    // A hairline around the window, since it has no system frame.
+    Rectangle { border-width: 1px; border-color: Theme.rule-2; }
 }

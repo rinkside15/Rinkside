@@ -35,6 +35,8 @@ fn main() {
         }
     };
     let _chrome = chrome::wire_chrome!(ui, WindowChrome);
+    // The launcher's light or dark choice, if it was installed before.
+    ui.global::<Theme>().set_mode(rinkside_core::config::Config::load().theme.into());
     let state = ui.global::<SetupState>();
     state.set_folder(install::default_folder().to_string_lossy().into_owned().into());
     state.set_menu_label(if cfg!(windows) { "Start menu shortcut" } else { "Applications menu entry" }.into());
@@ -132,7 +134,27 @@ fn main() {
     let shot_timer = slint::Timer::default();
     if let Ok(shot) = std::env::var("RINKSIDE_SETUP_SHOT") {
         // A neutral path in screenshots meant for sharing.
-        ui.global::<SetupState>().set_folder(r"C:\Users\Player\AppData\Local\Programs\RinkSide".into());
+        let s = ui.global::<SetupState>();
+        s.set_folder(r"C:\Users\Player\AppData\Local\Programs\RinkSide".into());
+        // RINKSIDE_SETUP_SCREEN picks the screen to show: form, working,
+        // installed or error.
+        match std::env::var("RINKSIDE_SETUP_SCREEN").as_deref() {
+            Ok("working") => {
+                s.set_screen("working".into());
+                s.set_status("Downloading RinkSide...".into());
+                s.set_progress(0.42);
+            }
+            Ok("installed") => {
+                s.set_installed_at(r"C:\Users\Player\AppData\Local\Programs\RinkSide".into());
+                s.set_screen("installed".into());
+            }
+            Ok("error") => {
+                s.set_screen("form".into());
+                s.set_error("couldn't reach the update server: connection timed out.".into());
+            }
+            Ok("form") => s.set_screen("form".into()),
+            _ => {}
+        }
         let weak = ui.as_weak();
         shot_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
             if let Some(ui) = weak.upgrade() {
