@@ -506,6 +506,19 @@ class Accounts:
         self._seen[row[0]] = (row[1], time.time())
         return row[0], row[1]
 
+    def avatars(self, names) -> dict[str, str]:
+        """Discord pictures by lower-cased username, for the accounts that have one."""
+        names = sorted({n.lower() for n in names if n})
+        out: dict[str, str] = {}
+        with self._lock:
+            for i in range(0, len(names), 500):
+                chunk = names[i:i + 500]
+                rows = self._db.execute(
+                    "SELECT username, discord_avatar FROM users WHERE discord_avatar IS NOT NULL "
+                    "AND lower(username) IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()
+                out.update((r[0].lower(), r[1]) for r in rows)
+        return out
+
     def seen_recently(self, ttl: float = ONLINE_TTL) -> list[str]:
         """Usernames that made a signed-in request in the last `ttl` seconds (RinkSide
         open, or the game's menus): kept in memory only."""
@@ -899,10 +912,10 @@ class Records:
             self._settle_stale_locked()
             rows = self._db.execute(
                 "SELECT u.username, s.rating, s.games, s.wins, s.losses, s.draws, s.goals_for, "
-                f"s.goals_against FROM stats s JOIN users u ON u.id = s.user_id WHERE {where} "
-                f"ORDER BY {order} LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+                f"s.goals_against, COALESCE(u.discord_avatar, '') FROM stats s JOIN users u ON u.id = s.user_id "
+                f"WHERE {where} ORDER BY {order} LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
         keys = ("username", "rating", "games", "wins", "losses", "draws", "goals_for",
-                "goals_against")
+                "goals_against", "avatar")
         return [dict(zip(keys, r), rating=round(r[1]), rank=rank_for_rating(r[1])) for r in rows]
 
     def players(self) -> list[dict]:
@@ -1064,8 +1077,8 @@ class Records:
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
-            u = self._db.execute("SELECT id, username, created, role FROM users WHERE username = ?",
-                                 (username,)).fetchone()
+            u = self._db.execute("SELECT id, username, created, role, discord_avatar FROM users "
+                                 "WHERE username = ?", (username,)).fetchone()
             if not u:
                 raise ApiError(404, "no such player")
             s = self._db.execute(
@@ -1081,7 +1094,7 @@ class Records:
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
             "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
-            "role": u[3], "tag": name_tag(rank, u[3]),
+            "role": u[3], "tag": name_tag(rank, u[3]), "avatar": u[4] or "",
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
@@ -1870,7 +1883,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
         playing = set(tunnel.online_users()) if tunnel else set()
         names = sorted(set(accounts.seen_recently()) | playing, key=str.lower)
-        return {"players": [{"username": n, "in_game": n in playing,
+        pics = accounts.avatars(names)
+        return {"players": [{"username": n, "in_game": n in playing, "avatar": pics.get(n.lower(), ""),
                              "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
 
@@ -2177,8 +2191,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     else:
                         listing = friends.listing(uid)
                         online = (lambda n: tunnel.online(xuid_for(n))) if tunnel else (lambda n: False)
-                        listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n)}
-                                              for n in listing["friends"]]
+                        pics = accounts.avatars(listing["friends"] + listing["incoming"] + listing["outgoing"])
+                        listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n),
+                                               "avatar": pics.get(n.lower(), "")} for n in listing["friends"]]
+                        listing["avatars"] = {n: pics[n.lower()] for n in listing["incoming"] + listing["outgoing"]
+                                              if n.lower() in pics}
                         self._send(200, listing)
                 elif path.startswith("/api/friends/") and method == "DELETE" and friends:
                     uid, _ = self._user()

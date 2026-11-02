@@ -500,7 +500,7 @@ class MatchServerTest(unittest.TestCase):
         self.register("Bob")
         self.call("GET", "/api/online", token=ta)  # RinkSide's poll
         self.assertEqual(self.call("GET", "/api/online")[1],
-                         {"players": [{"username": "Alice", "in_game": False, "status": "In launcher"}],
+                         {"players": [{"username": "Alice", "in_game": False, "avatar": "", "status": "In launcher"}],
                           "in_game": 0})
         self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
         # The Blaze server's statuses: only with its key, and they win over "In launcher".
@@ -551,8 +551,9 @@ class MatchServerTest(unittest.TestCase):
         # Asking back accepts.
         self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
         listing = self.call("GET", "/api/friends", token=ta)[1]
-        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher"}],
-                                   "incoming": [], "outgoing": []})
+        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher",
+                                                "avatar": ""}],
+                                   "incoming": [], "outgoing": [], "avatars": {}})
         self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
         self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
@@ -603,7 +604,7 @@ class MatchServerTest(unittest.TestCase):
         xuid, flags = struct.unpack_from("<QB", data, 13)
         self.assertEqual((xuid, flags, data[22:38].rstrip(b"\0")), (xb, 1, b"Bob"))
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"],
-                         [{"username": "Bob", "online": True, "status": "In menus"}])
+                         [{"username": "Bob", "online": True, "status": "In menus", "avatar": ""}])
 
         info = bytes(range(60))
         a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 5, xb, len(info)) + info, ("127.0.0.1", port))
@@ -774,6 +775,29 @@ class MatchServerTest(unittest.TestCase):
         # Erin has a password, so she can unlink.
         status, body = self.call("POST", "/api/discord/unlink", {}, token=token)
         self.assertEqual((status, body["discord"]), (200, None))
+
+    def test_discord_pictures_show_wherever_players_are_listed(self):
+        token, other, third = self.register("Gwen"), self.register("Hal"), self.register("Ivy")
+        pic = "https://cdn.discordapp.com/avatars/8/abc.png?size=256"
+        self.discord_on({"c1": {"id": "8", "username": "gwen", "name": "gwen", "avatar": pic}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        self.call("GET", "/api/online", token=token)
+        self.call("GET", "/api/online", token=other)
+        online = {p["username"]: p["avatar"] for p in self.call("GET", "/api/online")[1]["players"]}
+        self.assertEqual(online, {"Gwen": pic, "Hal": ""})
+        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], pic)
+        self.assertEqual(self.call("GET", "/api/players/Hal")[1]["avatar"], "")
+        # Friends and friend requests.
+        self.call("POST", "/api/friends", {"username": "Gwen"}, token=other)
+        self.call("POST", "/api/friends", {"username": "Hal"}, token=token)
+        self.call("POST", "/api/friends", {"username": "Gwen"}, token=third)
+        listing = self.call("GET", "/api/friends", token=other)[1]
+        self.assertEqual(listing["friends"][0]["avatar"], pic)
+        self.assertEqual(self.call("GET", "/api/friends", token=third)[1]["avatars"], {"Gwen": pic})
+        self.assertEqual(self.call("GET", "/api/friends", token=token)[1]["avatars"], {})
+        # Unlinking takes the picture away.
+        self.call("POST", "/api/discord/unlink", {}, token=token)
+        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], "")
 
     def test_discord_cancel_and_reuse(self):
         self.discord_on({})
