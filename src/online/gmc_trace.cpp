@@ -128,16 +128,15 @@ extern "C" REX_FUNC(sub_82AF8BF0) {
   __imp__sub_82AF8BF0(ctx, base);
   g_calendar = ctx.r3.u32;
 }
-REX_EXTERN(__imp__sub_831746E0);
-extern "C" REX_FUNC(sub_831746E0) {
-  if (Tracing() && g_calendar) REXLOG_INFO("[gmc] advance: today {} (before)", int32_t(REX_LOAD_U32(g_calendar + 16)));
-  if (Tracing() && ctx.r4.u32) {
+// (sub_831746E0, the advance itself, is hooked by gmc_fixes.cpp, which calls GmcTraceAdvance.)
+void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after) {
+  if (!Tracing()) return;
+  if (g_calendar) REXLOG_INFO("[gmc] advance: today {} ({})", int32_t(REX_LOAD_U32(g_calendar + 16)), after ? "after" : "before");
+  if (!after && info) {
     std::string f;
-    for (uint32_t off = 0; off < 112; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r4.u32 + off)));
+    for (uint32_t off = 0; off < 112; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(info + off)));
     REXLOG_INFO("[gmc] advance info:{}", f);
   }
-  __imp__sub_831746E0(ctx, base);
-  if (Tracing() && g_calendar) REXLOG_INFO("[gmc] advance: today {} (after)", int32_t(REX_LOAD_U32(g_calendar + 16)));
 }
 REX_EXTERN(__imp__sub_82E27EC0);
 extern "C" REX_FUNC(sub_82E27EC0) {
@@ -223,5 +222,23 @@ extern "C" REX_FUNC(sub_82B5F478) {
     for (uint32_t off = 0; off < 48; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r3.u32 + off)));
     REXLOG_INFO("[gmc] team salary record:{} | cap {} flag {} use-flag {}", f, int32_t(REX_LOAD_U32(0x83A15328 + 4)),
                 int(REX_LOAD_U8(0x83A14D82)), int(REX_LOAD_U8(0x83BDC29D)));
+  }
+}
+
+// The game simulation's weighted pick (sub_82A57778(r3 = weights, r4 = count, r5 = total)): a
+// total of 0 divides by zero (a trap, or a random draw that never ends). Logged with the
+// weights; the weight of a player is sub_82983458(r3 = the player's sim record, r4 = stat).
+REX_EXTERN(__imp__sub_82983458);
+static thread_local int g_weight_logs = 0;
+extern "C" REX_FUNC(sub_82983458) {
+  const uint32_t rec = ctx.r3.u32, stat = ctx.r4.u32, now = ctx.r5.u32;
+  __imp__sub_82983458(ctx, base);
+  if (Tracing() && int32_t(ctx.r3.u32) <= 0 && g_weight_logs < 60) {
+    ++g_weight_logs;
+    std::string f;
+    for (uint32_t off = 0; off < 64; off += 4) f += fmt::format(" {}", int32_t(REX_LOAD_U32(rec + off)));
+    REXLOG_INFO("[gmc] sim weight 0: rec {:08X} stat {} now {} pos {} +36 {} raw {} | {}", rec, stat, int32_t(now),
+                int32_t(REX_LOAD_U32(rec + 16)), int32_t(REX_LOAD_U32(rec + 36)),
+                int32_t(REX_LOAD_U32(rec + (stat + 31) * 8)), f);
   }
 }
