@@ -115,10 +115,8 @@ class GmConnected:
         if p == "protected/global/yeartunable":
             return 200, {}
         if p == "protected/global/TemplateTeamMetaInfo":
-            meta = self.team_meta(b)
-            team = b.get("teamid", 0)
-            # TODO: the game still rejects this record (format unknown; {} passes)
-            return 200, next((t for t in meta if t["teamId"] == team), meta[0])
+            # Every reply's records sit under the descriptor's root container (here an array).
+            return 200, {"templateteammetadata": self.team_meta(b)}
         if p == "global/competition/list":
             return 200, {"competition": self.leagues(me, q.get("memberOnly") == "true")}
         if p == "protected/global/competition/add":
@@ -139,10 +137,7 @@ class GmConnected:
             return 200, {"teams": [{k: v for k, v in t.items() if k != "roster"} for t in tpl["teams"] if not ids or t["teamId"] in ids]}
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
-            team = int(m.group(1))
-            players = [x for x in tpl["players"] if x["bio"].get("teamID") == team]
-            first, count = int(q.get("firstResult", 0)), int(q.get("maxResults", 100))
-            return 200, {"players": players[first:first + count]}
+            return 200, {"players": org_page(tpl["players"], int(m.group(1)), q)}
         return 200, {}
 
     def leagues(self, me, member_only):
@@ -177,13 +172,15 @@ class GmConnected:
 
     def team_meta(self, b):
         """Team Select's summary of each NHL team (the template's)."""
-        out = []
         tpl = self.template()
         by_team = {}
         for pl in tpl["players"]:
             by_team.setdefault(pl["bio"]["teamID"], []).append(pl)
+        teams = {t["teamId"]: t for t in tpl["teams"]}
+        out = []
         for t in tpl["teams"][:tpl.get("nhlTeams", 30)]:
-            out.append(team_summary(t, by_team.get(t["teamId"], [])))
+            aff = teams.get(t.get("ahlAffiliate", -1))
+            out.append(team_summary(t, by_team.get(t["teamId"], []), aff, by_team.get(aff["teamId"], []) if aff else []))
         return out
 
     def docs(self, db, league, coll):
@@ -245,15 +242,13 @@ class GmConnected:
             return 200, {"member": [json.loads(r[0])] if r else []}
         if rest == "team/info":
             ids = set(b.get("listTeamId") or [])
-            teams = [t for t in self.docs(db, league, "teams") if not ids or t.get("teamId") in ids]
+            # Without the rosters (team/<id>/roster has them): the game reads a reply into a 50 KB buffer.
+            teams = [{k: v for k, v in t.items() if k != "roster"} for t in self.docs(db, league, "teams")
+                     if not ids or t.get("teamId") in ids]
             return 200, {"teams": sorted(teams, key=lambda t: t["teamId"])}
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
-            team = int(m.group(1))
-            players = [x for x in self.docs(db, league, "players") if x["bio"].get("teamID") == team]
-            players.sort(key=lambda x: x["bio"]["playerId"])
-            first, count = int(q.get("firstResult", 0)), int(q.get("maxResults", 100))
-            return 200, {"players": players[first:first + count]}
+            return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
         # A collection the game keeps here: adds and updates store records, lists read them back.
         if re.search(r"(^|/)(add|update|addupdate|addOrUpdate)$", rest) and isinstance(b, dict):
             for k, v in b.items():
@@ -271,27 +266,61 @@ class GmConnected:
         return 200, {}
 
 
-def team_summary(t, players):
+def org_page(players, org, q):
+    """One page of team/<org>/players: the players of an organisation (bio proTeamID: an NHL team's
+    players, its AHL affiliate's and its unsigned prospects; -1 = nobody's), by player id.
+
+    The game loads a list page by page and takes the organisation of the next page (and the one it
+    marks loaded) from the last player of the page it got, so every player of a page must be of
+    the organisation asked for."""
+    mine = sorted((x for x in players if x["bio"].get("proTeamID", -1) == org), key=lambda x: x["bio"]["playerId"])
+    first = int(q.get("firstResult", 0))
+    return mine[first:first + int(q.get("maxResults", 100))]
+
+
+RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
+MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
+SALARY_CAP = 71_400_000     # the game's own cap
+GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
+SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
+
+
+def overall(p):
+    a = p.get("attributesSkater") or p.get("attributesGoalie") or {}
+    return a.get("p_overall", a.get("g_overall", 0)) + RATING_BASE
+
+
+def average(ps, best=None):
+    """The rounded mean overall of the best `best` players (all when None)."""
+    vals = sorted((overall(p) for p in ps), reverse=True)[:best]
+    return round(sum(vals) / len(vals)) if vals else 0
+
+
+def team_summary(t, players, affiliate=None, affiliate_players=()):
     """TemplateTeamMetaInfo's record of a team (Team Select's panel)."""
-    def ovr(p):
-        a = p.get("attributesSkater") or p.get("attributesGoalie") or {}
-        return a.get("p_overall", a.get("g_overall", 0))
     signed = [p for p in players if p["bio"].get("contCurrVal", 0) > 0]
-    forwards = [p for p in players if p["bio"]["position"] in (0, 1, 2)]
-    defense = [p for p in players if p["bio"]["position"] in (3, 4)]
-    goalies = [p for p in players if p["bio"]["position"] == 5]
-    avg = lambda ps: round(sum(ovr(p) for p in ps) / len(ps)) if ps else 0
-    top = sorted(players, key=ovr, reverse=True)[:3]
+    forwards = [p for p in players if p["bio"]["position"] < DEFENSE]
+    defense = [p for p in players if p["bio"]["position"] == DEFENSE]
+    goalies = [p for p in players if p["bio"]["position"] == GOALIE]
+    top = sorted(players, key=overall, reverse=True)[:3]
     names = [f"{p['bio']['firstname'][:1]}. {p['bio']['lastname']}" for p in top] + ["", "", ""]
-    salary = sum(p["bio"].get("contCurrVal", 0) for p in signed)
-    ages = [2015 - p["bio"]["birthYear"] for p in players]
+    payroll = sum(p["bio"].get("contCurrVal", 0) for p in signed) * MONEY_UNIT
+    ages = [SEASON_YEAR - p["bio"]["birthYear"] for p in players]
+    # The dressed lineup decides the ratings: 12 forwards, 6 defensemen, the starting goalie.
     return {
         "teamfullname": t["fullname"], "teamshortname": t["cityname"], "teamabbreviatedname": t["artabbr"],
         "teamname1": t["cityname"], "teamname2": t["fullname"], "teamfirstcolour": "", "teamsecondcolour": "",
-        "topnameone": names[0], "topnametwo": names[1], "topnamethree": names[2], "affiliatename": "",
-        "leagueId": t["league"], "teamId": t["teamId"], "assetId": t["artID"], "ratingOverall": avg(players),
-        "ratingOffense": avg(forwards), "ratingDefense": avg(defense), "ratingGoalTending": avg(goalies),
-        "playersUnderContract": len(signed), "salarySpace": 0, "capValue": salary, "numForwards": len(forwards),
-        "numDefense": len(defense), "numGoalies": len(goalies), "affiliateAssetId": t["ahlAffiliate"],
-        "affiliateRating": 0, "averageAge": round(sum(ages) / len(ages), 1) if ages else 0.0,
+        "topnameone": names[0], "topnametwo": names[1], "topnamethree": names[2],
+        "affiliatename": affiliate["fullname"] if affiliate else "",
+        "leagueId": t["league"], "teamId": t["teamId"], "assetId": t["artID"],
+        "ratingOverall": average(sorted(forwards, key=overall, reverse=True)[:12]
+                                 + sorted(defense, key=overall, reverse=True)[:6]
+                                 + sorted(goalies, key=overall, reverse=True)[:1]),
+        "ratingOffense": average(forwards, 12), "ratingDefense": average(defense, 6),
+        "ratingGoalTending": average(goalies, 1),
+        "playersUnderContract": len(signed), "salarySpace": max(0, SALARY_CAP - payroll), "capValue": payroll,
+        "numForwards": len(forwards), "numDefense": len(defense), "numGoalies": len(goalies),
+        "affiliateAssetId": affiliate["artID"] if affiliate else -1,
+        "affiliateRating": average(affiliate_players, 19) if affiliate else 0,
+        "averageAge": round(sum(ages) / len(ages), 1) if ages else 0.0,
     }

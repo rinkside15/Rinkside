@@ -76,6 +76,9 @@ def load(db_path, meta_path):
 # --- the game's GM Connected records -----------------------------------------------------------------
 NHL_TEAMS = 30           # an unpatched game's league: teams 0-29 (Utah in Arizona's slot)
 SKATER, GOALIE = 0, 1    # exhibitionplayers.table
+GOALIE_POSITION = 4      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
+RATING_BASE = 36         # the tables keep a rating as value - 36 (6 bits)
+MONEY_UNIT = 5000        # contract fields count $5,000 units (on the game's $71.4M cap scale)
 
 SKATER_RATINGS = ("acceleration aggression agility balance bodychecking defawareness deking discipline durability "
                   "endurance faceoffs fightingskill handeye offawareness passing poise puckcontrol shotblocking "
@@ -232,7 +235,9 @@ def build(tables):
         if key is None:  # a free agent has no deal
             for k in ("contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way"):
                 rec["bio"][k] = 0
-        if p["table"] == GOALIE and p["playerid"] in goalies:
+        # A goalie is position 4 (C, LW, RW, D, G); the roster pack keeps most of them in the skater
+        # half of exhibitionplayers, so the player's own ratings table decides.
+        if (b["position"] == GOALIE_POSITION or p["table"] == GOALIE) and p["playerid"] in goalies:
             rec["attributesGoalie"] = goalie_of(goalies[p["playerid"]])
             rec["equipmentGoalie"] = {k: ggear.get(p["playerid"], {}).get(k, 0) for k in GOALIE_GEAR}
         elif p["playerid"] in skaters:
