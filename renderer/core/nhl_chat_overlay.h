@@ -31,6 +31,10 @@ ImFont* ChatFont();
 void SetChatLook(int theme, int scale_percent);
 // How solid the box's and the pop-ups' glass is, percent.
 void SetChatOpacity(int percent);
+// New messages popping up at the bottom left while the box is closed (F6 toggles them
+// too; saved). The open box shows the messages either way.
+bool ChatPopupsShown();
+void ShowChatPopups(bool shown);
 
 class NhlChatDialog : public rex::ui::ImGuiDialog {
  public:

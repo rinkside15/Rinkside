@@ -130,6 +130,12 @@ ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
 
 ImFont* ChatFont() { return g_font; }
 
+bool ChatPopupsShown() { return !g_hidden.load(std::memory_order_relaxed); }
+void ShowChatPopups(bool shown) {
+  if (shown == ChatPopupsShown()) return;
+  SetHidden(!shown);
+}
+
 void SetChatOpacity(int percent) { g_opacity.store(std::clamp(percent, 10, 100), std::memory_order_relaxed); }
 
 void SetChatLook(int theme, int scale_percent) {
@@ -294,7 +300,7 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
       l.height = std::max(face, name.y + 2.0f * scale + text.y);
     } else {
       l.chip_width = both && it->room == nhl::chat::Room::kGlobal
-                         ? Semibold()->CalcTextSizeA(chip_size, FLT_MAX, 0, kChip).x + 16.0f * scale
+                         ? Semibold()->CalcTextSizeA(chip_size, FLT_MAX, 0, kChip).x
                          : 0.0f;
       l.lead = (l.chip_width > 0 ? l.chip_width + 8.0f * scale : 0.0f) + name.x + 8.0f * scale;
       const ImVec2 text = regular->CalcTextSizeA(text_size, FLT_MAX, wrap - l.lead, it->text.c_str());
@@ -349,11 +355,8 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
     const float line_y = l.height > face + 2 * pop_pad + 1.0f ? top + pop_pad : cy - text_size * 0.62f;
     float at = tx;
     if (l.chip_width > 0) {
-      const float ch = chip_size + 8.0f * scale;
-      draw->AddRectFilled(ImVec2(at, line_y + (text_size * 1.2f - ch) / 2), ImVec2(at + l.chip_width, line_y + (text_size * 1.2f + ch) / 2),
-                          Lift(l.alpha * 1.6f), ch / 2);
-      Text(draw, Semibold(), chip_size, ImVec2(at + 8.0f * scale, line_y + (text_size * 1.2f - chip_size) / 2 - 1.0f * scale),
-                    Col(p.ink2, l.alpha), kChip);
+      Text(draw, Semibold(), chip_size, ImVec2(at, line_y + (text_size * 1.2f - chip_size) / 2 - 1.0f * scale),
+           Col(p.ink3, l.alpha), kChip);
       at += l.chip_width + 8.0f * scale;
     }
     Text(draw, bold, name_size, ImVec2(at, line_y), NameColor(m, l.alpha), m.from.c_str());

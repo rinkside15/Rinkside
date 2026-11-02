@@ -867,6 +867,11 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       SetChatLook(chat_theme_, chat_scale_);
     }
     RowEnd();
+    RowBegin("Pop-up messages", "New messages show for a few seconds at the bottom left. F6 turns them on or off too.",
+             ToggleWidth());
+    bool popups = ChatPopupsShown();
+    if (rinkside::Toggle("##chat_popups", &popups)) ShowChatPopups(popups);
+    RowEnd();
     static const int kOpacities[] = {20, 30, 50, 70, 90};
     static const char* const kOpacityNames[] = {"20%", "30%", "50%", "70%", "90%"};
     int solid = 1;
