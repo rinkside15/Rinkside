@@ -15,6 +15,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  // Inside an avatar circle: the Discord picture, or the first letter.
+  const face = (pic, initial) => pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : esc(initial || "?");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   // --- Icons ---------------------------------------------------------------
@@ -347,7 +349,7 @@
 
     const chip = $("#accountChip");
     rebuild(chip, `${S.signed_in}|${S.username}|${S.initial}|${S.discord_avatar}`, () => S.signed_in
-      ? `<span class="avatar">${S.discord_avatar ? `<img src="${esc(S.discord_avatar)}" alt="">` : esc(S.initial || "?")}<span class="on"></span></span><span class="who">${esc(S.username)}</span>`
+      ? `<span class="avatar">${face(S.discord_avatar, S.initial)}<span class="on"></span></span><span class="who">${esc(S.username)}</span>`
       : `<span class="avatar ghost">${icon("user")}</span><span class="chip-cta">Sign in</span>`);
     const badge = $("#railBadge");
     show(badge, S.incoming_requests > 0);
@@ -616,9 +618,11 @@
     const rank = pr.placed ? pr.rank_index : -1;
     const c = rank >= 0 ? rankColor(rank) : "var(--ink-2)";
     $("#profReady").style.setProperty("--rank-c", c);
-    rebuild($("#profBadge"), `${rank}|${S.initial}`, () => rank >= 0
-      ? `<img src="${RANK_IMG[rank]}" alt="${esc(RANK_NAMES[rank])}">`
-      : `<span class="avatar">${esc(S.initial || "?")}</span>`);
+    // Placed: the rank badge, with the Discord picture on its corner. Else the picture or initial.
+    const pic = pr.avatar || S.discord_avatar;
+    rebuild($("#profBadge"), `${rank}|${S.initial}|${pic}`, () => rank >= 0
+      ? `<img class="rank-img" src="${RANK_IMG[rank]}" alt="${esc(RANK_NAMES[rank])}">${pic ? `<span class="avatar corner">${face(pic, "")}</span>` : ""}`
+      : `<span class="avatar">${face(pic, S.initial)}</span>`);
     setText($("#profName"), pr.username);
     setText($("#profRank"), pr.placed ? pr.rank : "Placement " + pr.placement);
     setText($("#profSince"), pr.joined ? "Member since " + pr.joined : "");
@@ -764,13 +768,13 @@
 
   // --- Friends ------------------------------------------------------------------
 
-  function person({ name, initial, online, dim, status, tone, accept, add, remove, hoverOnly }) {
+  function person({ name, initial, avatar, online, dim, status, tone, accept, add, remove, hoverOnly }) {
     const acts = [];
     if (accept) acts.push(`<button type="button" class="iconbtn solid" data-f="accept" data-n="${esc(name)}" aria-label="Accept ${esc(name)}">${icon("check")}</button>`);
     if (add) acts.push(`<button type="button" class="iconbtn" data-f="add" data-n="${esc(name)}" aria-label="Add ${esc(name)}">${icon("plus")}</button>`);
     if (remove) acts.push(`<button type="button" class="iconbtn danger ${hoverOnly ? "hover-only" : ""}" data-f="remove" data-n="${esc(name)}" aria-label="Remove ${esc(name)}">${icon("x")}</button>`);
     return `<div class="person ${dim ? "dim" : ""}">
-      <span class="avatar ${dim ? "dim" : ""}">${esc(initial || "?")}${online ? '<span class="on"></span>' : ""}</span>
+      <span class="avatar ${dim ? "dim" : ""}">${face(avatar, initial)}${online ? '<span class="on"></span>' : ""}</span>
       <span class="who"><b>${esc(name)}</b>${status ? `<span class="${tone || ""}">${esc(status)}</span>` : ""}</span>${acts.join("")}</div>`;
   }
   const group = (t, n) => `<p class="group"><span>${esc(t)}</span><span>${n ?? ""}</span></p>`;
@@ -787,7 +791,7 @@
 
     const list = $("#railList");
     if (!S.signed_in) { rebuild(list, "out", () => ""); return; }
-    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.online_players, S.friends_loaded, S.friends_busy, S.friend_action_busy]);
+    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.request_avatars, S.online_players, S.friends_loaded, S.friends_busy, S.friend_action_busy]);
     rebuild(list, key, () => {
       const h = [];
       if (!S.friends_loaded) {
@@ -795,16 +799,16 @@
       }
       const requests = S.incoming.length + S.outgoing.length;
       if (requests > 0) h.push(group("Requests", requests));
-      for (const who of S.incoming) h.push(person({ name: who, initial: "+", status: "Wants to be friends", tone: "warn", accept: true, remove: true }));
-      for (const who of S.outgoing) h.push(person({ name: who, initial: "?", dim: true, status: "Request sent", remove: true, hoverOnly: true }));
+      for (const who of S.incoming) h.push(person({ name: who, initial: "+", avatar: S.request_avatars[who], status: "Wants to be friends", tone: "warn", accept: true, remove: true }));
+      for (const who of S.outgoing) h.push(person({ name: who, initial: "?", avatar: S.request_avatars[who], dim: true, status: "Request sent", remove: true, hoverOnly: true }));
       if (S.friends_loaded && S.friends_online > 0) h.push(group("In the game", S.friends_online));
       for (const f of S.friends.filter((f) => f.online)) {
-        h.push(person({ name: f.name, initial: f.initial, online: true, status: f.status || "Playing NHL Legacy", tone: "good", remove: true, hoverOnly: true }));
+        h.push(person({ name: f.name, initial: f.initial, avatar: f.avatar, online: true, status: f.status || "Playing NHL Legacy", tone: "good", remove: true, hoverOnly: true }));
       }
       const offline = S.friends.length - S.friends_online;
       if (S.friends_loaded && offline > 0) h.push(group("Offline", offline));
       for (const f of S.friends.filter((f) => !f.online)) {
-        h.push(person({ name: f.name, initial: f.initial, dim: true, remove: true, hoverOnly: true }));
+        h.push(person({ name: f.name, initial: f.initial, avatar: f.avatar, dim: true, remove: true, hoverOnly: true }));
       }
       if (S.friends_loaded && S.friends.length === 0 && requests === 0) {
         h.push(`<p class="rail-msg">No friends yet. Add someone by their RinkSide username, or from the players online below.</p>`);
@@ -815,7 +819,7 @@
         const status = p.status !== "" ? (p.relation !== "" ? `${p.relation}, ${p.status}` : p.status)
           : p.relation !== "" ? (p.in_game ? `${p.relation}, in a game` : p.relation)
           : (p.in_game ? "In a game" : "In RinkSide");
-        h.push(person({ name: p.name, initial: p.initial, online: true, status, tone: p.in_game ? "good" : "", add: p.relation === "" }));
+        h.push(person({ name: p.name, initial: p.initial, avatar: p.avatar, online: true, status, tone: p.in_game ? "good" : "", add: p.relation === "" }));
       }
       h.push(`<div class="rail-note"><b>Playing a friend</b><p>Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join.</p></div>`);
       return h.join("");

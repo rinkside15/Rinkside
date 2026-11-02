@@ -569,8 +569,10 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .needs .block, #profLoading .btn { margin-top: 10px; }
 #profLoading .btn { margin-top: 26px; }
 .prof-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 28px; }
-.prof-badge img { width: 128px; height: 128px; object-fit: contain; }
+.prof-badge { position: relative; }
+.prof-badge .rank-img { display: block; width: 128px; height: 128px; object-fit: contain; }
 .prof-badge .avatar { width: 104px; height: 104px; font-size: 48px; }
+.prof-badge .avatar.corner { position: absolute; right: -6px; bottom: -2px; width: 46px; height: 46px; box-shadow: 0 0 0 3px var(--ground); }
 .prof-name .title { font-size: clamp(44px, 7cqw, 80px); }
 .prof-name p { display: flex; align-items: center; gap: 14px; margin-top: 14px; font-size: 13px; }
 .prof-name .tag { color: var(--rank-c, var(--ink-2)); }

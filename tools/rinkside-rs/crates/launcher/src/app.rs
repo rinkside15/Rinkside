@@ -1222,6 +1222,7 @@ impl App {
                         Friend {
                             name: name.into(),
                             initial: initial(name),
+                            avatar: f.get("avatar").and_then(Value::as_str).unwrap_or("").into(),
                             online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
                             status: f.get("status").and_then(Value::as_str).unwrap_or("").into(),
                         }
@@ -1235,6 +1236,11 @@ impl App {
         self.view.incoming_requests = incoming.len() as i32;
         self.view.incoming = incoming;
         self.view.outgoing = string_list(body, "outgoing");
+        self.view.request_avatars = body
+            .get("avatars")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
         self.view.friends_loaded = body.is_object();
 
         let me = self.cfg.username.to_lowercase();
@@ -1267,6 +1273,7 @@ impl App {
                         Some(OnlinePlayer {
                             name: name.into(),
                             initial: initial(name),
+                            avatar: p.get("avatar").and_then(Value::as_str).unwrap_or("").into(),
                             in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
                             status: p.get("status").and_then(Value::as_str).unwrap_or("").into(),
                             relation: relation.into(),
@@ -1493,6 +1500,7 @@ fn demo(v: &mut View) {
         games: 40,
         goals_for: 131,
         goals_against: 102,
+        avatar: v.discord_avatar.clone(),
     };
     let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
         opponent: o.into(),
@@ -1508,7 +1516,19 @@ fn demo(v: &mut View) {
         game("habs4life", 990, "2  -  2", 3, "Unranked", 0),
         game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
     ];
-    let friend = |n: &str, online: bool, status: &str| Friend { name: n.into(), initial: initial(n), online, status: status.into() };
+    let pic = |n: &str| match n {
+        "bigbadbruins" => "https://cdn.discordapp.com/embed/avatars/0.png".to_string(),
+        "oilerz" => "https://cdn.discordapp.com/embed/avatars/4.png".to_string(),
+        "sniper99" => "https://cdn.discordapp.com/embed/avatars/1.png".to_string(),
+        _ => String::new(),
+    };
+    let friend = |n: &str, online: bool, status: &str| Friend {
+        name: n.into(),
+        initial: initial(n),
+        avatar: pic(n),
+        online,
+        status: status.into(),
+    };
     v.friends = vec![
         friend("bigbadbruins", true, "Queue: Ranked"),
         friend("habs4life", false, ""),
@@ -1518,6 +1538,7 @@ fn demo(v: &mut View) {
     let player = |n: &str, in_game: bool, status: &str, relation: &str| OnlinePlayer {
         name: n.into(),
         initial: initial(n),
+        avatar: if n == "RinkRat" { v.discord_avatar.clone() } else { pic(n) },
         in_game,
         status: status.into(),
         relation: relation.into(),

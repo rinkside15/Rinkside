@@ -1,12 +1,16 @@
 //! Everything the window shows, sent to it as one JSON object (the "state"
 //! event) whenever any of it changes.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct Friend {
     pub name: String,
     pub initial: String,
+    /// Their Discord picture; "" shows the initial.
+    pub avatar: String,
     pub online: bool,
     /// What they're doing ("In menus", "Queue: Ranked", "Playing Versus"); "" offline.
     pub status: String,
@@ -17,6 +21,7 @@ pub struct Friend {
 pub struct OnlinePlayer {
     pub name: String,
     pub initial: String,
+    pub avatar: String,
     pub in_game: bool,
     pub status: String,
     /// "": can be added; else why not ("You", "Friend", "Request sent").
@@ -51,6 +56,8 @@ pub struct Profile {
     pub games: i32,
     pub goals_for: i32,
     pub goals_against: i32,
+    /// The Discord picture; "" when none.
+    pub avatar: String,
 }
 
 #[derive(Serialize, Clone, Default, PartialEq)]
@@ -120,6 +127,8 @@ pub struct View {
     pub friends: Vec<Friend>,
     pub incoming: Vec<String>,
     pub outgoing: Vec<String>,
+    /// Discord pictures of the people in friend requests, by name.
+    pub request_avatars: BTreeMap<String, String>,
     pub friends_online: i32,
     pub friends_loaded: bool,
     pub friends_busy: bool,
