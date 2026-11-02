@@ -99,7 +99,12 @@ public sealed class Dedicated
     {
         _maxClients = maxClients;
 
-        _serverUdpClient = new UdpClient(port);
+        // NHL_DEDICATED_BIND=<ipv4>: answer from that address only (a second local test stack on
+        // another loopback address: the games drop packets from any address but the server's).
+        var bind = Environment.GetEnvironmentVariable("NHL_DEDICATED_BIND");
+        _serverUdpClient = string.IsNullOrEmpty(bind)
+            ? new UdpClient(port)
+            : new UdpClient(new IPEndPoint(IPAddress.Parse(bind), port));
         _players = new Player[_maxClients];
         _roster = new Roster();
 

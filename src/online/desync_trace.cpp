@@ -3,7 +3,7 @@
 // Every copy of an Online Team Play / EASHL match simulates the game itself from the shared
 // inputs; every 10 frames of play it records a sync value (sub_83210970 -> sub_83557E38 ->
 // sub_835443F8: the puck's x+y+z float bits plus floor(x) + floor(z) of the 40 objects in the
-// table at 0x83C1D318, plus the short at 0x83C376B4) and the relay votes on them
+// table at 0x83C1D318, plus the short at 0x83C876B4) and the relay votes on them
 // (tools/zamboni/ZamboniDedicated/SyncVote.cs). Players with clean connections still fall out
 // of step 2-15 s into play, often two or three with the same wrong value, so some calculation
 // gives different results on different PCs. To find it, each copy keeps the bytes behind that
@@ -43,7 +43,7 @@ namespace {
 
 constexpr uint32_t kPuck = 0x83C1D274;     // u32: the puck object
 constexpr uint32_t kObjects = 0x83C1D318;  // u32[40]: the other objects
-constexpr uint32_t kShort = 0x83C376B4;    // i16 added into the state
+constexpr uint32_t kShort = 0x83C876B4;    // i16 added into the state
 constexpr uint32_t kBodyOffset = 32;       // object: u32 body (position at +48/+52/+56)
 constexpr int kCount = 41;
 constexpr uint32_t kBodyBytes = 256;
