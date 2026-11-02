@@ -393,7 +393,9 @@ def build_league(L, E=None):
         pad = lambda vals, fill=0: vals + [fill] * (ROSTER_SIZE - len(vals))
         roster = {"numPlayers": len(rows), "teamId": t["index"],
                   "playerID": pad([r["playerindex"] for r in rows], -1),
-                  "rosterStatus": pad([r["rosterstatus"] for r in rows]),
+                  # the table's 1 (dressed) is the record's 0 (with 1 the game dressed the
+                  # scratches only, and its simulation never ended)
+                  "rosterStatus": pad([0 if r["rosterstatus"] else 1 for r in rows], 1),
                   "jerseys": pad([r["jersey"] for r in rows]),
                   "playerStyles": pad([r["playerstyle"] for r in rows]),
                   "isCaptain": pad([1 if r["captain"] == 1 else 0 for r in rows]),

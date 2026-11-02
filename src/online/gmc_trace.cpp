@@ -242,3 +242,56 @@ extern "C" REX_FUNC(sub_82983458) {
                 int32_t(REX_LOAD_U32(rec + (stat + 31) * 8)), f);
   }
 }
+
+// sub_82989A78(r3 = the simulated game): picks the next puck carrier among the attacking team's
+// players on the ice (u32 +18092 the team, +(4509 + team) * 4 how many, +(4491 + team * 6 + i) * 4
+// their sim records; a record's +16 is its player). It picks again until it gets someone else:
+// with one skater on the ice it never ends.
+REX_EXTERN(__imp__sub_82989A78);
+static int g_pick_logs = 0;
+extern "C" REX_FUNC(sub_82989A78) {
+  const uint32_t sim = ctx.r3.u32;
+  if (Tracing() && g_pick_logs < 40) {
+    for (uint32_t team = 0; team < 2; ++team) {
+      const int32_t n = int32_t(REX_LOAD_U32(sim + (4509 + team) * 4));
+      if (n >= 3) continue;
+      ++g_pick_logs;
+      std::string ids;
+      for (int32_t i = 0; i < 6; ++i) {
+        const uint32_t rec = REX_LOAD_U32(sim + (4491 + team * 6 + i) * 4);
+        ids += fmt::format(" {}", rec ? int32_t(REX_LOAD_U32(rec + 16)) : -9);
+      }
+      REXLOG_INFO("[gmc] sim: team side {} has {} on the ice (attacking side {}):{}", team, n,
+                  int32_t(REX_LOAD_U32(sim + 18092)), ids);
+    }
+  }
+  __imp__sub_82989A78(ctx, base);
+}
+
+// sub_8298A438(r3 = the simulated game): draws a position and looks for it among a side's
+// players on the ice (record +16 = position), again and again until it finds one.
+// (sub_8298A438 is hooked by gmc_fixes.cpp, which calls GmcTracePositions.)
+static int g_pos_logs = 0;
+void GmcTracePositions(uint8_t* base, uint32_t sim) {
+  if (Tracing() && g_pos_logs < 300) {
+    std::string s;
+    bool odd = false;
+    for (uint32_t team = 0; team < 2; ++team) {
+      const int32_t n = int32_t(REX_LOAD_U32(sim + (4509 + team) * 4));
+      s += fmt::format(" | side {} n={}:", team, n);
+      uint32_t seen = 0;
+      for (int32_t i = 0; i < 6; ++i) {
+        const uint32_t rec = REX_LOAD_U32(sim + (4491 + team * 6 + i) * 4);
+        const int32_t pos = rec ? int32_t(REX_LOAD_U32(rec + 16)) : -9;
+        if (i < n && pos >= 0 && pos < 32) seen |= 1u << pos;
+        s += fmt::format(" {}", pos);
+      }
+      odd |= n < 5 || (seen & 0x1F) != 0x1F;
+    }
+    if (odd) {
+      ++g_pos_logs;
+      REXLOG_INFO("[gmc] sim positions (odd){} | +18036 {} {} +18260 {} {}", s, int32_t(REX_LOAD_U32(sim + 18036)),
+                  int32_t(REX_LOAD_U32(sim + 18040)), int32_t(REX_LOAD_U32(sim + 18260)), int32_t(REX_LOAD_U32(sim + 18264)));
+    }
+  }
+}

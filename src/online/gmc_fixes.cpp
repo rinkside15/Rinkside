@@ -49,3 +49,64 @@ extern "C" REX_FUNC(sub_831746E0) {
   __imp__sub_831746E0(ctx, base);
   GmcTraceAdvance(base, info, true);
 }
+
+// The game simulation's weighted pick, sub_82A57778(r3 = weights, r4 = count, r5 = their total)
+// -> an index: a random draw below the total, then the weights in turn. Its callers trust it, and
+// an advance (the commissioner's game simulating the league's games) died on what it does with
+// odd candidates: a total of 0 divides by zero (sub_82A57670 traps), an index of `count` (the
+// draw past the weights) reads a player past the ones on the ice, and the puck carrier pick
+// (sub_82989A78) draws again for as long as it gets the carrier back, which never ends when he
+// is the only one with a weight. So: no draw on a total of 0, the index kept below `count`, and
+// after 32 identical draws in a row the next candidate instead.
+REX_EXTERN(__imp__sub_82A57778);
+extern "C" REX_FUNC(sub_82A57778) {
+  static thread_local uint32_t last_weights = 0, last_result = 0, repeats = 0;
+  const uint32_t weights = ctx.r3.u32;
+  const int32_t count = int32_t(ctx.r4.u32), total = int32_t(ctx.r5.u32);
+  if (count <= 0) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  if (total <= 0) {
+    ctx.r3.u64 = 0;
+  } else {
+    __imp__sub_82A57778(ctx, base);
+    if (int32_t(ctx.r3.u32) >= count || int32_t(ctx.r3.u32) < 0) ctx.r3.u64 = uint64_t(count - 1);
+  }
+  if (weights == last_weights && ctx.r3.u32 == last_result) {
+    if (++repeats >= 32) {
+      repeats = 0;
+      ctx.r3.u64 = uint64_t((last_result + 1) % uint32_t(count));
+    }
+  } else {
+    repeats = 0;
+  }
+  last_weights = weights;
+  last_result = ctx.r3.u32;
+}
+
+// The simulation's position draw, sub_82A5C4D0(r3 = the draw table, r4, r5) -> a position (0 C,
+// 1 LW, 2 RW, 3 LD, 4 RD), which sub_8298A438 then looks for among a side's players on the
+// ice, drawing again until it finds one. A side killing a penalty with four (C, LW, LD, RD)
+// has no right wing, and in a league advance the draw kept asking for one: the advance never
+// ended. After 32 draws in a row from the same caller, the next ones walk the positions in turn,
+// which reaches one that is on the ice. (The count starts again with every sub_8298A438.)
+void GmcTracePositions(uint8_t* base, uint32_t sim);  // gmc_trace.cpp
+static thread_local uint32_t g_position_draws = 0;
+static thread_local int g_in_position_search = 0;
+REX_EXTERN(__imp__sub_8298A438);
+extern "C" REX_FUNC(sub_8298A438) {
+  GmcTracePositions(base, ctx.r3.u32);
+  g_position_draws = 0;
+  ++g_in_position_search;
+  __imp__sub_8298A438(ctx, base);
+  --g_in_position_search;
+}
+REX_EXTERN(__imp__sub_82A5C4D0);
+extern "C" REX_FUNC(sub_82A5C4D0) {
+  if (g_in_position_search && ++g_position_draws > 32) {
+    ctx.r3.u64 = uint64_t(g_position_draws % 5);
+    return;
+  }
+  __imp__sub_82A5C4D0(ctx, base);
+}
