@@ -539,6 +539,36 @@ class MatchServerTest(unittest.TestCase):
                                       for k, (n, t) in self.server.accounts._seen.items()}
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
+    def test_lobbies(self):
+        self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "players": 0})
+        self.register("Alice")
+        db = self.server.accounts._db
+        db.execute("UPDATE users SET discord_avatar = 'https://cdn.discordapp.com/embed/avatars/1.png' "
+                   "WHERE username = 'Alice'")
+        db.commit()
+        key = {"X-Server-Key": "blaze-key"}
+        report = {"players": {"Alice": "Lobby: Versus", "bob": "In menus"},
+                  "rooms": [{"name": "Versus Lobby", "kind": "versus", "locked": False, "capacity": 100, "host": "",
+                             "members": ["bob", "Alice"]},
+                            {"name": "Late night", "kind": "player", "locked": True, "capacity": 24, "host": "bob",
+                             "members": ["bob"], "password": "secret"},
+                            {"name": 5}, "junk"]}
+        self.assertEqual(self.call("POST", "/api/server/presence", report, headers=key)[0], 200)
+        lobbies = self.call("GET", "/api/lobbies")[1]
+        self.assertEqual(lobbies["players"], 3)
+        versus, mine = lobbies["rooms"]
+        self.assertEqual((versus["name"], versus["kind"], versus["capacity"]), ("Versus Lobby", "versus", 100))
+        self.assertEqual(versus["members"], [
+            {"username": "Alice", "avatar": "https://cdn.discordapp.com/embed/avatars/1.png", "status": "Lobby: Versus"},
+            {"username": "bob", "avatar": "", "status": "In menus"}])
+        self.assertEqual((mine["locked"], mine["host"]), (True, "bob"))
+        self.assertNotIn("password", mine)
+        # An older Blaze server's report (no rooms) keeps the last rooms; a quiet one empties them.
+        self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}}, headers=key)
+        self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["rooms"]), 2)
+        self.server.presence._at -= matchserver.PRESENCE_TTL + 1
+        self.assertEqual(self.call("GET", "/api/lobbies")[1]["rooms"], [])
+
     def test_global_chat(self):
         ta, tb = self.register("Alice"), self.register("Bob")
         self.assertEqual(self.call("GET", "/api/chat")[0], 401)

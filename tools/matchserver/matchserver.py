@@ -52,6 +52,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
+    GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
+                                                            "host", "members": [{"username", "avatar",
+                                                            "status"}]}], "players"}: Community > Lobby
+                                                            (the Blaze server's, with its presence report)
     GET    /                                             -> leaderboard website (web/)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
@@ -66,7 +70,8 @@ production - passwords and tokens travel in request bodies/headers):
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
            game had finished) | "forfeit" (quitter loses 0-1)}
-    POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing
+    POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
+           "rooms": the lobby rooms and their members' names)
            {"players": {username: status}} -> {"players": count}; shown as "status" in
            /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
@@ -1519,18 +1524,41 @@ class Presence:
     """What each player is doing, as the Blaze server last said ("In menus", "Queue: Ranked",
     "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only."""
 
+    ROOM_KINDS = ("versus", "team_play", "player")
+
     def __init__(self):
         self._lock = threading.Lock()
         self._statuses: dict[str, str] = {}  # lower-case username -> status
+        self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
         self._at = 0.0
 
-    def update(self, players) -> int:
+    def update(self, players, rooms=None) -> int:
         if not isinstance(players, dict):
             raise ApiError(400, "players must be an object of username -> status")
         statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
+        kept = []
+        for r in rooms if isinstance(rooms, list) else []:
+            if not isinstance(r, dict) or not isinstance(r.get("name"), str):
+                continue
+            members = [str(m)[:40] for m in r.get("members") or [] if isinstance(m, str) and m][:200]
+            kept.append({"name": r["name"][:40],
+                         "kind": r.get("kind") if r.get("kind") in self.ROOM_KINDS else "player",
+                         "locked": r.get("locked") is True,
+                         "capacity": r["capacity"] if isinstance(r.get("capacity"), int) else 0,
+                         "host": str(r.get("host") or "")[:40],
+                         "members": members})
         with self._lock:
             self._statuses, self._at = statuses, time.time()
+            if rooms is not None:
+                self._rooms = kept[:100]
         return len(statuses)
+
+    def rooms(self) -> list[dict]:
+        """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return []
+            return [dict(r, members=list(r["members"])) for r in self._rooms]
 
     def get(self, username: str) -> str | None:
         with self._lock:
@@ -2346,6 +2374,16 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                              "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
 
+    def lobby_listing() -> dict:
+        """The lobby rooms (Community > Lobby) and who is in each, with their pictures and
+        what they're doing (in the room, or in one of its games)."""
+        rooms = presence.rooms()
+        pics = accounts.avatars([m for r in rooms for m in r["members"]])
+        for r in rooms:
+            r["members"] = [{"username": m, "avatar": pics.get(m.lower(), ""), "status": presence.get(m) or "In menus"}
+                            for m in sorted(r["members"], key=str.lower)]
+        return {"rooms": rooms, "players": sum(len(r["members"]) for r in rooms)}
+
     def status_of(name: str, game_open: bool, seen: bool) -> str | None:
         """A player's status: the Blaze server's when signed in there, else "In menus" for a
         game open through the tunnel, "In launcher" for RinkSide alone, None when offline."""
@@ -2652,6 +2690,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     out["players_online"] = len(online_listing()["players"])
                     self._send(200, out)
+                elif method == "GET" and path == "/api/lobbies":
+                    self._send(200, lobby_listing())
                 elif method == "GET" and path == "/api/online":
                     if self._token():  # RinkSide's poll keeps its player online
                         try:
@@ -2719,7 +2759,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    count = presence.update(b.get("players"))
+                    count = presence.update(b.get("players"), b.get("rooms"))
                     notice = releases.announcement()
                     if notice:
                         chat.announce(notice)
@@ -2775,6 +2815,7 @@ class MatchServer:
         self.bot = DiscordBot(self.records, self.accounts, discord_client_id, discord_bot_token, public_url,
                               discord_public_key)
         self.friends = Friends(self.accounts)
+        self.presence = Presence()  # what players are doing and the lobby rooms (the Blaze server's)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
@@ -2784,7 +2825,8 @@ class MatchServer:
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases, discord=self.discord, pictures=self.pictures, bot=self.bot))
+            presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
+            bot=self.bot))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
