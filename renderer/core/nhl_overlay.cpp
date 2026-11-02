@@ -21,6 +21,7 @@
 
 #include <objbase.h>  // CoInitializeEx, for the menu's logo (AddImages)
 
+#include "renderer/core/nhl_chat_overlay.h"
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
@@ -286,6 +287,8 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
   menu_scale_ = nhl::LoadMenuScale();
+  chat_theme_ = nhl::LoadChatTheme();
+  chat_scale_ = nhl::LoadChatScale();
   nhl::LoadMenuPlace(menu_place_);
   show_ping_ = nhl::LoadShowPing();
   hud_corner_ = nhl::LoadHudCorner();
@@ -838,6 +841,32 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     RowEnd();
   }
 
+  // The chat box (bottom left): its look and size, as the menu's own.
+  rinkside::Section("Chat");
+  {
+    static const char* const kChatThemes[] = {"Dark", "Light", "Like the menu"};
+    RowBegin("Theme", "The chat box at the bottom left. Dark reads best over the ice.",
+             rinkside::SegmentedWidth(kChatThemes, 3));
+    if (rinkside::Segmented("##chat_theme", &chat_theme_, kChatThemes, 3)) {
+      nhl::SaveChatTheme(chat_theme_);
+      SetChatLook(chat_theme_, chat_scale_);
+    }
+    RowEnd();
+    static const int kScales[] = {80, 90, 100, 110, 125};
+    static const char* const kScaleNames[] = {"80%", "90%", "100%", "110%", "125%"};
+    int pick = 2;
+    for (int i = 0; i < int(std::size(kScales)); ++i) {
+      if (kScales[i] == chat_scale_) pick = i;
+    }
+    RowBegin("Chat size", "Makes the chat box and its messages smaller or larger.",
+             rinkside::SegmentedWidth(kScaleNames, int(std::size(kScaleNames))));
+    if (rinkside::Segmented("##chat_scale", &pick, kScaleNames, int(std::size(kScaleNames)))) {
+      chat_scale_ = kScales[pick];
+      nhl::SaveChatScale(chat_scale_);
+      SetChatLook(chat_theme_, chat_scale_);
+    }
+    RowEnd();
+  }
   rinkside::Section("Frame rate");
   {
     static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};

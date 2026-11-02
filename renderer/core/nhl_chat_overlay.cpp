@@ -16,6 +16,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "renderer/core/nhl_input_gate.h"
+#include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/chat.h"
@@ -28,17 +29,37 @@ namespace {
 ImFont* g_font = nullptr;
 constexpr float kFontPixels = 26.0f;  // at 1080p; scaled with the screen height
 
-constexpr float kCardPad = 14.0f, kInputHeight = 46.0f, kHeaderHeight = 46.0f;  // at 1080p
+constexpr float kCardPad = 18.0f, kInputHeight = 50.0f, kHeaderHeight = 52.0f;  // at 1080p
+constexpr float kFace = 38.0f, kPopFace = 34.0f;  // picture sizes: in the box, in a pop-up
 constexpr int kShownClosed = 5;   // lines shown while the box is closed
 constexpr int kShownOpen = 8;     // and while typing
 // Rocket League-style: lines hide themselves soon after arriving, and an
 // empty box closes itself when the player stops typing.
 constexpr float kHoldSeconds = 5.0f, kFadeSeconds = 1.5f, kIdleCloseSeconds = 8.0f;
 
-// RinkSide's look (the launcher, the website, the F1 menu): its palette in the
-// player's theme, Archivo, soft rounded cards and pills.
+// RinkSide's look over the game: see-through glass in the website's palette (dark by
+// default, it reads on ice and menus alike; light, or the F1 menu's theme, in its
+// Chat settings), Archivo, round pictures, pill controls.
+std::atomic<int> g_theme{nhl::kChatDark};
+std::atomic<int> g_size{100};  // percent
+bool Dark() {
+  const int t = g_theme.load(std::memory_order_relaxed);
+  return t == nhl::kChatLikeMenu ? rinkside::P().dark : t != nhl::kChatLight;
+}
+const rinkside::Palette& Pal() { return Dark() ? rinkside::DarkPalette() : rinkside::LightPalette(); }
 ImU32 Col(const ImVec4& c, float alpha = 1.0f) {
   return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * alpha));
+}
+// The glass (#0e0e0d dark, #fbfbf9 light), its hairline edge and the raised fills in
+// it (the ink at a few percent).
+ImU32 Glass(float alpha) {
+  return Dark() ? IM_COL32(14, 14, 13, int(255 * alpha)) : IM_COL32(251, 251, 249, int(255 * std::min(1.0f, alpha * 1.1f)));
+}
+ImU32 Hair(float alpha = 1.0f) {
+  return Dark() ? IM_COL32(242, 242, 238, int(20 * alpha)) : IM_COL32(17, 17, 17, int(30 * alpha));
+}
+ImU32 Lift(float alpha = 1.0f) {
+  return Dark() ? IM_COL32(242, 242, 238, int(18 * alpha)) : IM_COL32(17, 17, 17, int(15 * alpha));
 }
 ImFont* Regular() {
   const auto& f = rinkside::GetFonts();
@@ -52,18 +73,15 @@ ImFont* Bold() {
   const auto& f = rinkside::GetFonts();
   return f.bold ? f.bold : Semibold();
 }
-// A card's backing: the theme's raised surface, nearly opaque, over a soft shadow.
-ImVec4 CardColor() {
-  const rinkside::Palette& p = rinkside::P();
-  return p.dark ? p.ground2 : p.paper;
-}
-void Card(ImDrawList* draw, ImVec2 min, ImVec2 max, float radius, float alpha, float scale) {
-  for (int i = 3; i >= 1; --i) {  // the shadow: a few wider, fainter copies
-    const float g = float(i) * 2.0f * scale;
-    draw->AddRectFilled(ImVec2(min.x - g * 0.5f, min.y - g * 0.2f), ImVec2(max.x + g * 0.5f, max.y + g),
-                        IM_COL32(0, 0, 0, int(alpha * (rinkside::P().dark ? 40 : 18) / i)), radius + g);
+// A glass card: see-through near-black, a hairline edge and a soft shadow under it.
+void Card(ImDrawList* draw, ImVec2 min, ImVec2 max, float radius, float alpha, float scale, float fill = 0.88f) {
+  for (int i = 1; i <= 4; ++i) {
+    const float g = float(i) * 3.0f * scale;
+    draw->AddRectFilled(ImVec2(min.x - g * 0.3f, min.y + g * 0.4f), ImVec2(max.x + g * 0.3f, max.y + g * 1.2f),
+                        IM_COL32(0, 0, 0, int(alpha * (Dark() ? 26 : 14) / i)), radius + g);
   }
-  draw->AddRectFilled(min, max, Col(CardColor(), (rinkside::P().dark ? 0.94f : 0.96f) * alpha), radius);
+  draw->AddRectFilled(min, max, Glass(fill * alpha), radius);
+  draw->AddRect(min, max, Hair(alpha), radius, 0, std::max(1.0f, scale));
 }
 
 // Pop-ups hidden (F6 / the box's HIDE button), remembered across restarts.
@@ -77,23 +95,28 @@ void SetHidden(bool hidden) {
 
 ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
   // The sender's gamertag colour (rank / role, src/name_tags.h) when known: made for
-  // dark grounds, so pulled towards the ink on the light theme to stay readable.
-  const rinkside::Palette& p = rinkside::P();
+  // dark grounds, so pulled towards the ink on light glass to stay readable.
   if (auto style = nhl::name_tags::ForGamertag(m.from); style && style->color != 0xFFFFFF) {
     const ImVec4 tag = rinkside::Rgb(style->color);
-    return Col(p.dark ? tag : rinkside::Mix(tag, p.ink, 0.45f), alpha);
+    return Col(Dark() ? tag : rinkside::Mix(tag, Pal().ink, 0.45f), alpha);
   }
-  return Col(m.mine ? p.blue : p.ink, alpha);
+  return Col(Pal().ink, alpha);
 }
 
 }  // namespace
 
 ImFont* ChatFont() { return g_font; }
 
+void SetChatLook(int theme, int scale_percent) {
+  g_theme.store(theme, std::memory_order_relaxed);
+  g_size.store(std::clamp(scale_percent, 60, 160), std::memory_order_relaxed);
+}
+
 NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {
   static std::once_flag bound;
   std::call_once(bound, [] {
     g_hidden.store(nhl::LoadBool("chat_hidden", false), std::memory_order_relaxed);
+    SetChatLook(nhl::LoadChatTheme(), nhl::LoadChatScale());
     rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
                           [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
   });
@@ -123,7 +146,7 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
 void DrawUpdateNotice(ImGuiIO& io) {
   const std::string notice = nhl::chat::UpdateNotice();
   if (notice.empty()) return;
-  const rinkside::Palette& p = rinkside::P();
+  const rinkside::Palette& p = Pal();
   const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
   const float title_size = 21.0f * scale, body_size = 18.0f * scale;
   const float pad = 18.0f * scale, margin = 24.0f * scale, dot = 10.0f * scale;
@@ -182,19 +205,20 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   }
   nhl::g_chat_typing.store(open_, std::memory_order_relaxed);
 
-  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f) *
+                      float(g_size.load(std::memory_order_relaxed)) / 100.0f;
   const float x = 28.0f * scale;
-  const float width = std::max(460.0f * scale, io.DisplaySize.x * 0.27f);
+  const float width = std::max(560.0f * scale, io.DisplaySize.x * 0.29f);
   const float bottom = io.DisplaySize.y - 110.0f * scale;
   // Open: the card's padding, the input row and the gap above it under the messages.
   const float pad = kCardPad * scale, input_height = kInputHeight * scale;
-  DrawMessages(io, scale, x, open_ ? bottom - pad - input_height - 10.0f * scale : bottom, width);
+  DrawMessages(io, scale, x, open_ ? bottom - pad - input_height - 12.0f * scale : bottom, width);
   if (open_) DrawInput(io, scale, x + pad, bottom - pad, width - 2 * pad);
 }
 
 void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width) {
   if (!open_ && g_hidden.load(std::memory_order_relaxed)) return;
-  const rinkside::Palette& p = rinkside::P();
+  const rinkside::Palette& p = Pal();
   const size_t limit = open_ ? kShownOpen : kShownClosed;
   // Open: the selected room. Closed: what just arrived in either room.
   const nhl::chat::Room room = open_ ? nhl::chat::CurrentRoom() : nhl::chat::Room::kNone;
@@ -210,23 +234,24 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
   const auto& messages = messages_;
   const auto now = std::chrono::steady_clock::now();
   ImDrawList* draw = ImGui::GetBackgroundDrawList();
-  ImFont* name_font = Semibold();
-  ImFont* text_font = Regular();
-  const float size = 20.0f * scale, chip_size = 14.0f * scale;
+  ImFont* bold = Bold();
+  ImFont* regular = Regular();
   const float pad = kCardPad * scale;
-  // Closed, each line is its own little card; open, lines sit in the box's card.
-  const float line_pad_x = open_ ? pad : 14.0f * scale, line_pad_y = open_ ? 5.0f * scale : 8.0f * scale;
-  const float gap = open_ ? 0.0f : 6.0f * scale;
-  const float wrap = width - 2 * line_pad_x;
-
-  // Line layout bottom-up: each message is "Name  text", wrapped. Pop-ups from
-  // both rooms mark the global ones with a chip.
+  // Open: picture, then the name over the text (Discord-style). Closed: a pill per
+  // message, picture, name and text on one line.
+  const float face = (open_ ? kFace : kPopFace) * scale;
+  const float name_size = (open_ ? 16.0f : 20.0f) * scale, text_size = 20.0f * scale, chip_size = 12.0f * scale;
+  const float face_gap = (open_ ? 12.0f : 10.0f) * scale;
+  const float gap = (open_ ? 14.0f : 8.0f) * scale;
+  const float pop_pad = 6.0f * scale, pop_right = 18.0f * scale;
+  const float inner = open_ ? width - 2 * pad : width;
+  const float text_x = open_ ? face + face_gap : pop_pad + face + face_gap;
+  const float wrap = open_ ? inner - text_x : inner - text_x - pop_right;
   const char* kChip = "Global";
+
   struct Line {
     const nhl::chat::Message* m;
-    float alpha, height;
-    float text_width;
-    float chip_width;
+    float alpha, height, width, chip_width, lead;
   };
   std::vector<Line> lines;
   for (auto it = messages.rbegin(); it != messages.rend(); ++it) {
@@ -236,66 +261,96 @@ void NhlChatDialog::DrawMessages(ImGuiIO& io, float scale, float x, float bottom
       if (age >= kHoldSeconds + kFadeSeconds) break;  // older ones are gone too
       if (age > kHoldSeconds) alpha = 1.0f - (age - kHoldSeconds) / kFadeSeconds;
     }
-    const float chip_width = !open_ && both && it->room == nhl::chat::Room::kGlobal
-                                 ? name_font->CalcTextSizeA(chip_size, FLT_MAX, 0, kChip).x + 16.0f * scale
-                                 : 0.0f;
-    const float lead = chip_width + (chip_width > 0 ? 8.0f * scale : 0.0f) +
-                       name_font->CalcTextSizeA(size, FLT_MAX, 0, it->from.c_str()).x + 8.0f * scale;
-    const ImVec2 text = text_font->CalcTextSizeA(size, FLT_MAX, wrap - lead, it->text.c_str());
-    lines.push_back({&*it, alpha, text.y + 2 * line_pad_y, lead + text.x, chip_width});
+    Line l{&*it, alpha, 0, 0, 0, 0};
+    const ImVec2 name = bold->CalcTextSizeA(name_size, FLT_MAX, 0, it->from.c_str());
+    if (open_) {
+      const ImVec2 text = regular->CalcTextSizeA(text_size, FLT_MAX, wrap, it->text.c_str());
+      l.height = std::max(face, name.y + 2.0f * scale + text.y);
+    } else {
+      l.chip_width = both && it->room == nhl::chat::Room::kGlobal
+                         ? Semibold()->CalcTextSizeA(chip_size, FLT_MAX, 0, kChip).x + 16.0f * scale
+                         : 0.0f;
+      l.lead = (l.chip_width > 0 ? l.chip_width + 8.0f * scale : 0.0f) + name.x + 8.0f * scale;
+      const ImVec2 text = regular->CalcTextSizeA(text_size, FLT_MAX, wrap - l.lead, it->text.c_str());
+      l.height = std::max(face, text.y) + 2 * pop_pad;
+      l.width = text_x + l.lead + text.x + pop_right;
+    }
+    lines.push_back(l);
   }
   if (lines.empty() && !open_) return;
 
   float y = bottom;
   if (open_) {
-    // One card for the whole box: the header, the lines, the input under them.
+    // One glass card for the box: the header, the messages, the input under them.
     float total = 0;
-    for (const Line& l : lines) total += l.height;
+    for (const Line& l : lines) total += l.height + gap;
+    if (lines.empty()) total = text_size * 2.2f;
     const float header = kHeaderHeight * scale;
-    const float card_bottom = bottom + 10.0f * scale + kInputHeight * scale + pad;
-    const float top = bottom - total - 8.0f * scale - header;
+    const float card_bottom = bottom + 12.0f * scale + kInputHeight * scale + pad;
+    const float top = bottom - total - 4.0f * scale - header - pad * 0.4f;
     Card(draw, ImVec2(x, top), ImVec2(x + width, card_bottom), 20.0f * scale, 1.0f, scale);
-    draw->AddRectFilled(ImVec2(x + pad, top + header), ImVec2(x + width - pad, top + header + 1.0f), Col(p.rule));
-    DrawHeader(scale, x, top, width, header, size);
+    draw->AddRectFilled(ImVec2(x + pad, top + header), ImVec2(x + width - pad, top + header + std::max(1.0f, scale)),
+                        Hair());
+    DrawHeader(scale, x, top, width, header, text_size);
     if (lines.empty()) {
       const char* none = "No messages yet. Say hi.";
-      draw->AddText(text_font, size * 0.9f, ImVec2(x + pad, bottom - size * 1.4f), Col(p.ink3), none);
+      const ImVec2 ns = regular->CalcTextSizeA(text_size * 0.9f, FLT_MAX, 0, none);
+      draw->AddText(regular, text_size * 0.9f, ImVec2(x + pad, bottom - total / 2 - ns.y / 2), Col(p.ink3), none);
     }
+    y = bottom - gap * 0.5f;
   }
   for (const Line& l : lines) {
     const float top = y - l.height;
-    if (!open_) {
-      const float w = l.text_width + 2 * line_pad_x;
-      Card(draw, ImVec2(x, top), ImVec2(x + std::min(w, width), y), 14.0f * scale, l.alpha, scale);
+    const nhl::chat::Message& m = *l.m;
+    if (open_) {
+      const float left = x + pad;
+      DrawPerson(draw, imgui_drawer(), m.from, ImVec2(left + face / 2, top + face / 2), face, 1.0f,
+                 Col(p.ink), Col(p.ground), bold);
+      draw->AddText(bold, name_size, ImVec2(left + text_x, top), NameColor(m, 1.0f), m.from.c_str());
+      const float name_h = bold->CalcTextSizeA(name_size, FLT_MAX, 0, m.from.c_str()).y;
+      draw->AddText(regular, text_size, ImVec2(left + text_x, top + name_h + 2.0f * scale), Col(p.ink),
+                    m.text.c_str(), nullptr, wrap);
+      y = top - gap;
+      continue;
     }
-    ImVec2 at(x + line_pad_x, top + line_pad_y);
+    // A pop-up: a pill with the picture at its left end.
+    const float w = std::min(l.width, width);
+    Card(draw, ImVec2(x, top), ImVec2(x + w, y), std::min(l.height / 2, 26.0f * scale), l.alpha, scale, 0.82f);
+    const float cy = top + l.height / 2;
+    DrawPerson(draw, imgui_drawer(), m.from, ImVec2(x + pop_pad + face / 2, top + pop_pad + face / 2), face, l.alpha,
+               Col(p.ink), Col(p.ground), bold);
+    const float tx = x + text_x;
+    const float line_y = l.height > face + 2 * pop_pad + 1.0f ? top + pop_pad : cy - text_size * 0.62f;
+    float at = tx;
     if (l.chip_width > 0) {
-      const float ch = chip_size + 8.0f * scale, cy = at.y + (size - ch) / 2 + 1.0f * scale;
-      draw->AddRectFilled(ImVec2(at.x, cy), ImVec2(at.x + l.chip_width, cy + ch), Col(p.ground3, l.alpha), ch / 2);
-      draw->AddText(name_font, chip_size, ImVec2(at.x + 8.0f * scale, cy + 4.0f * scale), Col(p.ink2, l.alpha), kChip);
-      at.x += l.chip_width + 8.0f * scale;
+      const float ch = chip_size + 8.0f * scale;
+      draw->AddRectFilled(ImVec2(at, line_y + (text_size * 1.2f - ch) / 2), ImVec2(at + l.chip_width, line_y + (text_size * 1.2f + ch) / 2),
+                          Lift(l.alpha * 1.6f), ch / 2);
+      draw->AddText(Semibold(), chip_size, ImVec2(at + 8.0f * scale, line_y + (text_size * 1.2f - chip_size) / 2 - 1.0f * scale),
+                    Col(p.ink2, l.alpha), kChip);
+      at += l.chip_width + 8.0f * scale;
     }
-    // Name in the sender's tag colour, then the text after it (wrapping in the space left).
-    draw->AddText(name_font, size, at, NameColor(*l.m, l.alpha), l.m->from.c_str());
-    const float name_w = name_font->CalcTextSizeA(size, FLT_MAX, 0, l.m->from.c_str()).x + 8.0f * scale;
-    draw->AddText(text_font, size, ImVec2(at.x + name_w, at.y), Col(p.ink, l.alpha), l.m->text.c_str(), nullptr,
-                  wrap - (at.x - x - line_pad_x) - name_w);
+    draw->AddText(bold, name_size, ImVec2(at, line_y), NameColor(m, l.alpha), m.from.c_str());
+    const float name_w = bold->CalcTextSizeA(name_size, FLT_MAX, 0, m.from.c_str()).x + 8.0f * scale;
+    draw->AddText(regular, text_size, ImVec2(at + name_w, line_y), Col(p.ink, l.alpha), m.text.c_str(), nullptr,
+                  wrap - l.lead);
     y = top - gap;
   }
   (void)io;
 }
 
-// The open box's header: the room (a Game / Global pill switch in a session), the
-// key hints and Hide / Show chat for the pop-ups. Clicks go through an invisible
+// The open box's header: the room (a Game / Global pill switch in a session, the
+// chosen room raised in white) and Hide / Show chat. Clicks go through an invisible
 // window over the strip.
 void NhlChatDialog::DrawHeader(float scale, float x, float top, float width, float height, float size) {
   using nhl::chat::Room;
-  const rinkside::Palette& p = rinkside::P();
+  const rinkside::Palette& p = Pal();
   ImFont* semi = Semibold();
-  const float pad = kCardPad * scale, label = size * 0.8f, hint_size_px = size * 0.68f;
+  const float pad = kCardPad * scale, label = 15.0f * scale;
   const Room room = nhl::chat::CurrentRoom();
   const bool tabs = nhl::chat::GameOpen() && nhl::chat::GlobalOpen();
   const bool hidden = g_hidden.load(std::memory_order_relaxed);
+  (void)size;
 
   ImGui::SetNextWindowPos(ImVec2(x, top));
   ImGui::SetNextWindowSize(ImVec2(width, height));
@@ -306,24 +361,24 @@ void NhlChatDialog::DrawHeader(float scale, float x, float top, float width, flo
                    ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
   ImDrawList* draw = ImGui::GetWindowDrawList();
   bool clicked = false;
-  const float mid = top + height / 2;
+  const float mid = top + height / 2 + 2.0f * scale;
 
-  float left = x + pad;
+  const float left = x + pad;
   if (tabs) {
-    // The F1 menu's segmented control: a pill track, the chosen room raised in it.
     const char* names[] = {"Game", "Global"};
     const Room rooms[] = {Room::kGame, Room::kGlobal};
-    char labels[2][24];
     float widths[2];
+    uint64_t unread[2];
     for (int i = 0; i < 2; ++i) {
-      const uint64_t unread = rooms[i] == room ? 0 : nhl::chat::Count(rooms[i]) - seen_[int(rooms[i])];
-      std::snprintf(labels[i], sizeof(labels[i]), unread ? "%s  %llu" : "%s", names[i],
-                    static_cast<unsigned long long>(std::min<uint64_t>(unread, 99)));
-      widths[i] = semi->CalcTextSizeA(label, FLT_MAX, 0, labels[i]).x + 28.0f * scale;
+      unread[i] = rooms[i] == room ? 0 : std::min<uint64_t>(nhl::chat::Count(rooms[i]) - seen_[int(rooms[i])], 99);
+      char n[8];
+      std::snprintf(n, sizeof(n), "%llu", static_cast<unsigned long long>(unread[i]));
+      widths[i] = semi->CalcTextSizeA(label, FLT_MAX, 0, names[i]).x + 32.0f * scale +
+                  (unread[i] ? semi->CalcTextSizeA(label, FLT_MAX, 0, n).x + 6.0f * scale : 0.0f);
     }
-    const float track_h = 32.0f * scale, inset = 3.0f * scale, track_top = mid - track_h / 2;
+    const float track_h = 36.0f * scale, inset = 4.0f * scale, track_top = mid - track_h / 2;
     draw->AddRectFilled(ImVec2(left, track_top), ImVec2(left + widths[0] + widths[1] + 2 * inset, track_top + track_h),
-                        Col(p.ground3), track_h / 2);
+                        Lift(), track_h / 2);
     float at = left + inset;
     for (int i = 0; i < 2; ++i) {
       const bool selected = rooms[i] == room;
@@ -333,40 +388,36 @@ void NhlChatDialog::DrawHeader(float scale, float x, float top, float width, flo
         nhl::chat::Select(rooms[i]);
         clicked = true;
       }
-      if (selected) draw->AddRectFilled(a, b, Col(p.dark ? p.ground : p.paper), (b.y - a.y) / 2);
-      const ImVec2 ts = semi->CalcTextSizeA(label, FLT_MAX, 0, labels[i]);
-      draw->AddText(semi, label, ImVec2(a.x + (widths[i] - ts.x) / 2, mid - ts.y / 2),
-                    Col(selected ? p.ink : p.ink2), labels[i]);
+      if (selected) draw->AddRectFilled(a, b, Col(p.ink), (b.y - a.y) / 2);
+      const ImVec2 ts = semi->CalcTextSizeA(label, FLT_MAX, 0, names[i]);
+      float tx = a.x + 16.0f * scale;
+      draw->AddText(semi, label, ImVec2(tx, mid - ts.y / 2), selected ? Col(p.ground) : Col(p.ink3), names[i]);
+      if (unread[i]) {
+        char n[8];
+        std::snprintf(n, sizeof(n), "%llu", static_cast<unsigned long long>(unread[i]));
+        draw->AddText(semi, label, ImVec2(tx + ts.x + 6.0f * scale, mid - ts.y / 2), Col(p.red), n);
+      }
       at += widths[i];
     }
-    left = at + inset + 12.0f * scale;
   } else {
     const char* title = room == Room::kGlobal ? "Global chat" : "Game chat";
-    const ImVec2 ts = Bold()->CalcTextSizeA(size * 0.95f, FLT_MAX, 0, title);
-    draw->AddText(Bold(), size * 0.95f, ImVec2(left, mid - ts.y / 2), Col(p.ink), title);
-    left += ts.x + 12.0f * scale;
+    const ImVec2 ts = Bold()->CalcTextSizeA(18.0f * scale, FLT_MAX, 0, title);
+    draw->AddText(Bold(), 18.0f * scale, ImVec2(left, mid - ts.y / 2), Col(p.ink), title);
   }
 
-  // Hide / Show chat: a ghost pill at the right.
+  // Hide / Show chat at the right, quiet until hovered.
   const char* toggle = hidden ? "Show chat" : "Hide chat";
-  const ImVec2 tsz = semi->CalcTextSizeA(hint_size_px, FLT_MAX, 0, toggle);
+  const float ts = 14.0f * scale;
+  const ImVec2 tsz = semi->CalcTextSizeA(ts, FLT_MAX, 0, toggle);
   const float tw = tsz.x + 24.0f * scale, th = 30.0f * scale;
-  const ImVec2 ta(x + width - pad - tw, mid - th / 2);
+  const ImVec2 ta(x + width - pad - tw + 12.0f * scale, mid - th / 2);
   ImGui::SetCursorScreenPos(ta);
   if (ImGui::InvisibleButton("##chat_hide", ImVec2(tw, th))) {
     SetHidden(!hidden);
     clicked = true;
   }
-  draw->AddRectFilled(ta, ImVec2(ta.x + tw, ta.y + th), Col(ImGui::IsItemHovered() ? p.ground3 : p.ground2, 1.0f),
-                      th / 2);
-  draw->AddText(semi, hint_size_px, ImVec2(ta.x + 12.0f * scale, mid - tsz.y / 2), Col(p.ink2), toggle);
-  // Key hints in the space left between.
-  const char* hint = !nhl::chat::CanSend() ? "Not connected"
-                     : tabs                ? "Tab  room  \xC2\xB7  Esc  close  \xC2\xB7  F6  hide"
-                                           : "Enter  send  \xC2\xB7  Esc  close  \xC2\xB7  F6  hide";
-  const ImVec2 hs = Regular()->CalcTextSizeA(hint_size_px, FLT_MAX, 0, hint);
-  const float hint_at = ta.x - 14.0f * scale - hs.x;
-  if (hint_at > left) draw->AddText(Regular(), hint_size_px, ImVec2(hint_at, mid - hs.y / 2), Col(p.ink3), hint);
+  if (ImGui::IsItemHovered()) draw->AddRectFilled(ta, ImVec2(ta.x + tw, ta.y + th), Lift(), th / 2);
+  draw->AddText(semi, ts, ImVec2(ta.x + 12.0f * scale, mid - tsz.y / 2), Col(p.ink2), toggle);
   ImGui::End();
   ImGui::PopStyleVar(2);
   // A click took the keyboard from the text box: give it back.
@@ -376,11 +427,12 @@ void NhlChatDialog::DrawHeader(float scale, float x, float top, float width, flo
   }
 }
 
-// The text field: a rounded field inside the open card (x, width: the card's
-// inner edges; bottom: above its padding), the count at its right.
+// The text field: a pill inside the open card (x, width: the card's inner edges;
+// bottom: above its padding), the count and a red send button at its right.
 void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width) {
-  const rinkside::Palette& p = rinkside::P();
-  const float height = kInputHeight * scale, size = 20.0f * scale, pad_x = 16.0f * scale;
+  const rinkside::Palette& p = Pal();
+  const float height = kInputHeight * scale, size = 20.0f * scale, pad_x = 18.0f * scale;
+  const float send = 34.0f * scale, send_gap = 8.0f * scale;
   ImGui::SetNextWindowPos(ImVec2(x, bottom - height));
   ImGui::SetNextWindowSize(ImVec2(width, height));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, height / 2);
@@ -388,11 +440,11 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, Col(p.dark ? p.ground : p.ground2));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, Lift());
   ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_Text, Col(p.ink));
   ImGui::PushStyleColor(ImGuiCol_TextDisabled, Col(p.ink3));
-  ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, Col(p.blue, 0.35f));
+  ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, Col(p.red, 0.40f));
   ImGui::PushStyleColor(ImGuiCol_NavHighlight, IM_COL32(0, 0, 0, 0));
   ImGui::PushFont(Regular(), size);
   ImGui::Begin("##nhl_chat_input", nullptr,
@@ -400,21 +452,33 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
                    ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
   char count[16];
   std::snprintf(count, sizeof(count), "%zu/%zu", std::strlen(buffer_), nhl::chat::kMaxLength);
-  const ImVec2 count_size = Regular()->CalcTextSizeA(size * 0.8f, FLT_MAX, 0, count);
+  const float count_size_px = 15.0f * scale;
+  const ImVec2 count_size = Regular()->CalcTextSizeA(count_size_px, FLT_MAX, 0, count);
+  const float right = width - (height - send) / 2;  // the send button's right edge
   ImGui::SetCursorPos(ImVec2(pad_x, (height - ImGui::GetFrameHeight()) / 2));
-  ImGui::SetNextItemWidth(width - 2 * pad_x - count_size.x - 12.0f * scale);
+  ImGui::SetNextItemWidth(right - send - send_gap - count_size.x - 14.0f * scale - pad_x);
   if (focus_pending_) {
     ImGui::SetKeyboardFocusHere();
     focus_pending_ = false;
   }
-  const bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::CanSend() ? "Message" : "Chat connects in an online game",
-                                             buffer_, nhl::chat::kMaxLength + 1,
-                                             ImGuiInputTextFlags_EnterReturnsTrue);
+  bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::CanSend() ? "Message" : "Chat connects in an online game",
+                                       buffer_, nhl::chat::kMaxLength + 1, ImGuiInputTextFlags_EnterReturnsTrue);
   if (ImGui::IsItemEdited()) last_typed_ = ImGui::GetTime();
+  ImDrawList* draw = ImGui::GetWindowDrawList();
   const ImVec2 origin = ImGui::GetWindowPos();
-  ImGui::GetWindowDrawList()->AddText(Regular(), size * 0.8f,
-                                      ImVec2(origin.x + width - pad_x - count_size.x, origin.y + (height - count_size.y) / 2),
-                                      Col(p.ink3), count);
+  draw->AddText(Regular(), count_size_px,
+                ImVec2(origin.x + right - send - send_gap - count_size.x, origin.y + (height - count_size.y) / 2),
+                Col(p.ink3), count);
+  // Send: a red circle with the website's arrow.
+  const ImVec2 c(origin.x + right - send / 2, origin.y + height / 2);
+  ImGui::SetCursorScreenPos(ImVec2(c.x - send / 2, c.y - send / 2));
+  const bool typed = buffer_[0] != 0;
+  if (ImGui::InvisibleButton("##chat_send", ImVec2(send, send)) && typed) sent = true;
+  draw->AddCircleFilled(c, send / 2, Col(p.red, typed ? (ImGui::IsItemHovered() ? 0.85f : 1.0f) : 0.45f), 32);
+  const float s3 = send * 0.2f, lw = std::max(1.5f, 2.4f * scale);
+  draw->AddLine(ImVec2(c.x - s3, c.y), ImVec2(c.x + s3, c.y), IM_COL32_WHITE, lw);
+  draw->AddLine(ImVec2(c.x + s3 * 0.1f, c.y - s3 * 0.9f), ImVec2(c.x + s3, c.y), IM_COL32_WHITE, lw);
+  draw->AddLine(ImVec2(c.x + s3 * 0.1f, c.y + s3 * 0.9f), ImVec2(c.x + s3, c.y), IM_COL32_WHITE, lw);
   const bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
   ImGui::End();
   ImGui::PopFont();
@@ -422,7 +486,7 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
   ImGui::PopStyleVar(5);
 
   if (sent || cancel) {
-    if (sent && nhl::chat::CanSend()) nhl::chat::Post(buffer_);
+    if (sent && nhl::chat::CanSend() && buffer_[0]) nhl::chat::Post(buffer_);
     buffer_[0] = 0;
     open_ = false;
     closed_frame_ = ImGui::GetFrameCount();

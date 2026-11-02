@@ -26,6 +26,10 @@ namespace nhl::ui {
 // The chat font (Bahnschrift at 26 px), or null before AddFont / if missing.
 ImFont* ChatFont();
 
+// The chat box's theme (nhl::ChatTheme) and size in percent, from the F1 menu's
+// Chat settings (saved there; the chat reads them once at start).
+void SetChatLook(int theme, int scale_percent);
+
 class NhlChatDialog : public rex::ui::ImGuiDialog {
  public:
   explicit NhlChatDialog(rex::ui::ImGuiDrawer* drawer);
