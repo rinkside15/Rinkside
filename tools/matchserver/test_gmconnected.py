@@ -1,0 +1,192 @@
+"""Tests for gmconnected.py (GM Connected's league service) and its place in matchserver.py.
+
+    python -m unittest discover -s tools/matchserver -v
+"""
+
+import gzip
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gmconnected  # noqa: E402
+import matchserver  # noqa: E402
+
+API = "protected/competition/{}/"
+
+
+def player(pid, team, org, pos=0, contract=200):
+    bio = {"playerId": pid, "teamID": team, "proTeamID": org, "position": pos, "firstname": "P",
+           "lastname": f"N{pid}", "birthYear": 1990, "contCurrVal": contract, "contCurr2Way": 0}
+    rec = {"bio": bio}
+    if pos == 4:
+        rec["attributesGoalie"] = {"g_overall": 40}
+    else:
+        rec["attributesSkater"] = {"p_overall": 40}
+    return rec
+
+
+def template():
+    """Two NHL teams with an AHL affiliate each, five free agents."""
+    teams = []
+    for t in range(4):
+        roster = {"numPlayers": 2, "teamId": t, "playerID": [t * 10, t * 10 + 1] + [-1] * 38}
+        teams.append({"teamId": t, "fullname": f"Team {t}", "cityname": f"City {t}", "artabbr": f"T{t}",
+                      "artID": t, "league": 0 if t < 2 else 1, "ahlAffiliate": t + 2 if t < 2 else -1,
+                      "roster": roster})
+    players = [player(t * 10 + k, t, t % 2, 4 if k == 1 else 0) for t in range(4) for k in range(2)]
+    players += [player(100 + k, -1, -1) for k in range(5)]
+    return {"teams": teams, "players": players, "nhlTeams": 2,
+            "schedule": [{"league": 0, "homeTeamId": 0, "awayTeamId": 1, "month": 9, "day": 9, "round": 0},
+                         {"league": 0, "homeTeamId": 1, "awayTeamId": 0, "month": 1, "day": 4, "round": 0}],
+            "gmdata": [{"competitionId": 0, "teamId": 0, "salary": 5}, {"competitionId": 0, "teamId": 1, "salary": 6}],
+            "draftpicks": [{"competitionId": 0, "consoleKey": k, "owner": k % 2, "year": 2016, "round": 1}
+                           for k in range(4)],
+            "rookies": [{"playerId": 100, "posType": 0, "isFranchise": 0}],
+            "strategies": [{"teamId": 0, "defense": 1}, {"teamId": 1, "defense": 2}],
+            "arenas": [{"arenaid": 0, "arenaName": "A"}, {"arenaid": 1, "arenaName": "B"}]}
+
+
+class GmConnectedTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(self.tmp.name, "tpl.json.gz")
+        with gzip.open(path, "wt", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), path,
+                                           lambda h, ip: int(h.get("X-Who") or 0) or None)
+        self.league = self.call("POST", "protected/global/competition/add",
+                                {"name": "L", "teamid": 0, "settings": {"gametimeticklength": 2}})[1]["competitionId"]
+
+    def tearDown(self):
+        self.svc.store.db.close()
+        self.tmp.cleanup()
+
+    def call(self, method, path, body=None, who=7, raw=False):
+        data = json.dumps(body).encode() if body is not None else b""
+        headers = {"X-Who": str(who)}
+        if raw:  # as the game sends it
+            data, headers["Content-Encoding"] = zlib.compress(data), "deflate"
+        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, "127.0.0.1")
+
+    def league_call(self, method, rest, body=None, **kw):
+        return self.call(method, API.format(self.league) + rest, body, **kw)
+
+    def test_needs_a_player(self):
+        self.assertEqual(self.call("GET", "global/competition/list", who=0)[0], 401)
+
+    def test_team_select_and_league_list(self):
+        meta = self.call("POST", "protected/global/TemplateTeamMetaInfo", {"teamid": 0})[1]["templateteammetadata"]
+        self.assertEqual([m["teamId"] for m in meta], [0, 1])
+        self.assertEqual(meta[0]["affiliatename"], "Team 2")
+        self.assertEqual(meta[0]["numGoalies"], 1)
+        mine = self.call("GET", "global/competition/list?memberOnly=true")[1]["competition"]
+        self.assertEqual([c["competitionId"] for c in mine], [self.league])
+        self.assertEqual(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"], [])
+
+    def test_teams_without_rosters_and_rosters_apart(self):
+        teams = self.league_call("POST", "team/info", {"listTeamId": [0, 3]}, raw=True)[1]["teams"]
+        self.assertEqual([t["teamId"] for t in teams], [0, 3])
+        self.assertNotIn("roster", teams[0])
+        rosters = self.league_call("POST", "team/roster", {"listTeamId": [1]})[1]["rosters"]
+        self.assertEqual(rosters[0]["playerID"][:2], [10, 11])
+        self.assertEqual(self.league_call("GET", "team/2/roster")[1]["teamId"], 2)
+
+    def test_players_by_organisation_in_pages(self):
+        page = self.league_call("GET", "team/-1/players?firstResult=0&maxResults=3")[1]["players"]
+        self.assertEqual([p["bio"]["playerId"] for p in page], [100, 101, 102])
+        page = self.league_call("GET", "team/-1/players?firstResult=3&maxResults=3")[1]["players"]
+        self.assertEqual([p["bio"]["playerId"] for p in page], [103, 104])
+        org = self.league_call("GET", "team/0/players?firstResult=0&maxResults=100")[1]["players"]
+        self.assertEqual(sorted(p["bio"]["playerId"] for p in org), [0, 1, 20, 21])  # the AHL affiliate too
+
+    def test_player_updates_merge(self):
+        self.league_call("POST", "player/0/update", {"bio": {"playerId": 0, "teamID": -1}})
+        self.league_call("POST", "player/update/skaters", {"players": [{"bio": {"playerId": 20, "jersey": 9}}]})
+        rec = self.league_call("GET", "player/0/info")[1]
+        self.assertEqual((rec["bio"]["teamID"], rec["bio"]["lastname"]), (-1, "N0"))
+        self.assertEqual(self.league_call("GET", "player/20/info")[1]["bio"]["jersey"], 9)
+
+    def test_schedule(self):
+        games = self.league_call("GET", "schedule/list?startDay=0&startMonth=7&startYear=2015&endDay=30"
+                                        "&endMonth=6&endYear=2016")[1]["schedule"]
+        self.assertEqual([(g["year"], g["month"]) for g in games], [(2015, 9), (2016, 1)])
+        self.league_call("GET", f"schedule/update/game/{games[0]['gameId']}/status/2")
+        games = self.league_call("GET", "schedule/list")[1]["schedule"]
+        self.assertEqual(games[0]["status"], 2)
+
+    def test_records_are_the_leagues(self):
+        gm = self.league_call("GET", "gmdata/list")[1]["gmdata"]
+        self.assertEqual({g["competitionId"] for g in gm}, {self.league})
+        self.league_call("POST", "gmdata/update", {"gmdata": [{"teamId": 1, "salary": 9}]})
+        gm = {g["teamId"]: g for g in self.league_call("GET", "gmdata/list")[1]["gmdata"]}
+        self.assertEqual((gm[1]["salary"], gm[0]["salary"], len(gm)), (9, 5, 2))
+        picks = self.league_call("GET", "draftpick/list?owner=1")[1]["draftPick"]
+        self.assertEqual(sorted(p["consoleKey"] for p in picks), [1, 3])
+        self.assertEqual(self.league_call("GET", "mailboxitem/list?status=unread&count=true")[1], {"number": 0})
+        self.league_call("POST", "freeagent/update", {"freeagent": [{"playerId": 100, "salary": 1}, {"playerId": 101}]})
+        self.league_call("POST", "freeagent/delete", {"listPlayerId": [100]})
+        self.assertEqual([f["playerId"] for f in self.league_call("GET", "freeagent/list")[1]["freeagent"]], [101])
+
+    def test_advance_moves_the_period_and_restore_undoes_it(self):
+        self.league_call("POST", "update", {"tickStartDay": 8, "tickStartMonth": 8, "tickStartYear": 2015,
+                                            "tickEndDay": 9, "tickEndMonth": 8, "tickEndYear": 2015})
+        today = lambda: self.league_call("POST", "states/list", {"states": [{"type": 0, "tier": 0}]})[1]["states"][0]["value"]
+        self.assertEqual(today(), 42254)  # 2015-09-09
+        self.league_call("GET", "tickprocessing/start")
+        info = self.league_call("GET", "info")[1]["competition"]
+        self.assertEqual((info["tickStartDay"], info["tickEndDay"], info["tickEndMonth"]), (10, 23, 8))
+        self.league_call("POST", "player/0/update", {"bio": {"playerId": 0, "jersey": 99}})
+        self.league_call("GET", "tickprocessing/restore")
+        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 8)
+        self.assertNotIn("jersey", self.league_call("GET", "player/0/info")[1]["bio"])
+        self.league_call("GET", "tickprocessing/start")
+        self.league_call("GET", "tickprocessing/end")
+        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 10)
+
+    def test_new_league_has_the_game_states(self):
+        st = self.league_call("POST", "states/list", {"states": [{"type": 79, "tier": 0}, {"type": 19, "tier": 0}]})[1]
+        self.assertEqual([s["value"] for s in st["states"]], [1, 71400000])
+
+
+class MatchServerLeagueTest(unittest.TestCase):
+    def test_league_requests_need_a_game_ticket(self):
+        tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(tmp.name, "tpl.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                         gmc_template=path)
+        server.start()
+        try:
+            base = f"http://127.0.0.1:{server.http_port}"
+            server.accounts.register("Alice_1", "correct horse", "127.0.0.1")
+            uid = server.accounts._db.execute("SELECT id FROM users WHERE username = 'Alice_1'").fetchone()[0]
+            ticket = server.accounts.new_game_ticket(uid)
+
+            def call(headers):
+                req = urllib.request.Request(base + "/nhl16_hm/2016/global/competition/list?memberOnly=true",
+                                             headers=headers)
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+
+            self.assertEqual(call({})[0], 401)
+            self.assertEqual(call({"X-RinkSide-Ticket": "nope"})[0], 401)
+            self.assertEqual(call({"X-RinkSide-Ticket": ticket}), (200, {"competition": []}))
+        finally:
+            server.stop()
+            server.accounts._db.close()
+            server.gmc.store.db.close()
+            tmp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

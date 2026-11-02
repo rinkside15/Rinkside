@@ -114,6 +114,11 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+# GM Connected's league service (tools/matchserver/gmconnected.py), with the league template
+# the package brings (tools/gmc_template.py): off without one.
+gmc=""
+if [ -f /opt/nhl/match/gmc-template.json.gz ]; then gmc=" --gmc-template /opt/nhl/match/gmc-template.json.gz"; fi
+
 cat > /etc/systemd/system/nhl-match.service <<EOF
 [Unit]
 Description=NHL Legacy match server (accounts, stats, rosters, game tunnel)
@@ -123,7 +128,7 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates$gmc
 Restart=always
 RestartSec=3
 
@@ -189,6 +194,18 @@ $domain {
 	}
 	handle {
 		reverse_proxy 127.0.0.1:8470
+	}
+}
+
+# GM Connected: the game asks for its leagues over plain HTTP on port 80 of the server's
+# address, with an empty Host (Xbox Live's gateway took it there): any host on port 80 that
+# is not the site above.
+:80 {
+	handle /nhl16_hm/* {
+		reverse_proxy 127.0.0.1:8470
+	}
+	handle {
+		respond 404
 	}
 }
 EOF

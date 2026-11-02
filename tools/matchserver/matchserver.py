@@ -114,6 +114,7 @@ MODES = ("versus", "ranked_versus")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
+MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
 MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
@@ -1519,7 +1520,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
-                 releases: ReleaseGate | None = None):
+                 releases: ReleaseGate | None = None, gmc=None):
     chat = chat or GlobalChat()
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
@@ -1660,10 +1661,24 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 raise ApiError(401, "not logged in")
             return accounts.authenticate(auth[len("Bearer "):])
 
+        def _league(self, method: str) -> None:
+            """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
+            <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
+            raw = self._raw_body(MAX_LEAGUE_BODY)
+            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip())
+            out = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
         def _dispatch(self, method: str) -> None:
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
-                if method == "POST" and path == "/api/register":
+                if gmc is not None and path.startswith("/nhl16_hm/"):
+                    self._league(method)
+                elif method == "POST" and path == "/api/register":
                     b = self._body()
                     token = accounts.register(b.get("username"), b.get("password"), self._ip())
                     self._send(200, {"token": token, "username": b.get("username")})
@@ -1876,7 +1891,7 @@ class MatchServer:
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
-                 tunnel_port: int = 47801, updates: str | None = None):
+                 tunnel_port: int = 47801, updates: str | None = None, gmc_template: str | None = None):
         self.accounts = Accounts(db)
         self.records = Records(self.accounts)
         self.friends = Friends(self.accounts)
@@ -1886,10 +1901,22 @@ class MatchServer:
         self.releases = ReleaseGate(updates)
         self.tunnel.gate = self.releases if updates else None
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
+        self.gmc = None
+        if gmc_template:
+            from gmconnected import GmConnected
+            accounts = self.accounts
+
+            def identify(headers, ip):
+                """The league service's player: the launcher's game ticket (the game sends it
+                with each league request, src/online/online.cpp), as the game's XUID."""
+                user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
+                return xuid_for(user[1]) if user else None
+
+            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases))
+            releases=self.releases, gmc=self.gmc))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -1920,6 +1947,8 @@ def main() -> None:
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
+    ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
+                    ".json or .json.gz); the league service is off without it")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -1935,7 +1964,7 @@ def main() -> None:
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
-                         args.server_key, args.tunnel_port, args.updates)
+                         args.server_key, args.tunnel_port, args.updates, args.gmc_template)
     server.start()
     log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
              server.relay.port, server.tunnel.port, ", ".join(MODES))

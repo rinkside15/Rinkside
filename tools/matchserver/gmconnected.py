@@ -11,6 +11,7 @@ the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, League
 A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
 """
 import datetime
+import gzip
 import json
 import logging
 import re
@@ -193,7 +194,8 @@ class GmConnected:
 
     def template(self):
         if self._template is None:
-            with open(self.template_path, encoding="utf-8") as f:
+            opener = gzip.open if str(self.template_path).endswith(".gz") else open
+            with opener(self.template_path, "rt", encoding="utf-8") as f:
                 self._template = json.load(f)
         return self._template
 

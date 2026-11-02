@@ -351,18 +351,32 @@ def league_bio(b):
     return rec
 
 
-def build_league(L):
+def build_league(L, E=None):
+    """The template from a Be a GM league's tables (L), with the roster database's (E) overall
+    ratings: the league keeps a player's overall at 0 (the game works it out as it plays); a
+    league player without one there (a made-up prospect) gets the mean of his ratings."""
     by_id = lambda table: {r["index"]: r for r in L[table]}
     skaters, goalies = by_id("leagueskaterai"), by_id("leaguegoalieai")
+    ex_skaters = {r["game_id"]: r for r in (E or {}).get("exhibitionskaterai", [])}
+    ex_goalies = {r["game_id"]: r for r in (E or {}).get("exhibitiongoalieai", [])}
+
+    def with_overall(row, exhibition, names):
+        if row.get("c_overall"):
+            return row
+        ex = exhibition.get(row.get("game_id", -1)) if "game_id" in row else None
+        overall = ex["c_overall"] if ex else round(sum(row[f"c_{n}"] for n in names) / len(names))
+        return dict(row, c_overall=overall)
     sgear, ggear = by_id("leagueskaterequipment"), by_id("leaguegoalieequipment")
     players = []
     for b in sorted(L["leagueplayerbiotable"], key=lambda r: r["index"]):
         rec = {"bio": league_bio(b)}
         if b["position"] == GOALIE_POSITION and b["index"] in goalies:
-            rec["attributesGoalie"] = goalie_of(goalies[b["index"]])
+            rec["attributesGoalie"] = goalie_of(with_overall(dict(goalies[b["index"]], game_id=b["game_id"]),
+                                                             ex_goalies, GOALIE_RATINGS))
             rec["equipmentGoalie"] = {k: ggear.get(b["index"], {}).get(k, 0) for k in GOALIE_GEAR}
         elif b["index"] in skaters:
-            rec["attributesSkater"] = skater_of(skaters[b["index"]])
+            rec["attributesSkater"] = skater_of(with_overall(dict(skaters[b["index"]], game_id=b["game_id"]),
+                                                             ex_skaters, SKATER_RATINGS))
             rec["equipmentSkater"] = {k: sgear.get(b["index"], {}).get(k, 0) for k in SKATER_GEAR}
         else:
             continue
@@ -483,12 +497,15 @@ RECORD_KEYS = {
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--db", help="the roster database (<game>/_mods/db/nhlng.db)")
+    ap.add_argument("--db", help="the roster database (<game>/_mods/db/nhlng.db); with --save, for the overall ratings")
     ap.add_argument("--save", help="a Be a GM save made with the roster pack (the full league; preferred)")
     ap.add_argument("--meta", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
-    template = build_league(load_save(args.save, args.meta)) if args.save else build(load(args.db, args.meta))
+    if args.save:
+        template = build_league(load_save(args.save, args.meta), load(args.db, args.meta) if args.db else None)
+    else:
+        template = build(load(args.db, args.meta))
     pathlib.Path(args.out).write_text(json.dumps(template, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{len(template['teams'])} teams, {len(template['players'])} players -> {args.out}")
 
