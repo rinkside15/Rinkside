@@ -55,7 +55,8 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
                                                             "status"}]}], "games": [{"mode", "playing",
-                                                            "minutes", "players", "clubs"}], "players"}:
+                                                            "minutes", "players", "clubs"}], "queues":
+                                                            [{"mode", "players"}] searching, "players"}:
                                                             Community > Lobby and the games going on (the
                                                             Blaze server's, with its presence report)
     GET    /                                             -> leaderboard website (web/)
@@ -1586,6 +1587,17 @@ class Presence:
                          clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
                     for g in self._games]
 
+    def queues(self) -> dict[str, int]:
+        """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return {}
+            counts: dict[str, int] = {}
+            for status in self._statuses.values():
+                if status.startswith("Queue: "):
+                    counts[status[7:]] = counts.get(status[7:], 0) + 1
+            return counts
+
     def rooms(self) -> list[dict]:
         """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
         with self._lock:
@@ -2422,7 +2434,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 c["players"] = [person(p) for p in c["players"]]
         # Being played first, longest first; then the ones being set up.
         games.sort(key=lambda g: (not g["playing"], -g["minutes"]))
-        return {"rooms": rooms, "games": games, "players": sum(len(r["members"]) for r in rooms)}
+        queues = [{"mode": m, "players": n} for m, n in sorted(presence.queues().items(), key=lambda kv: -kv[1])]
+        return {"rooms": rooms, "games": games, "queues": queues,
+                "players": sum(len(r["members"]) for r in rooms)}
 
     def status_of(name: str, game_open: bool, seen: bool) -> str | None:
         """A player's status: the Blaze server's when signed in there, else "In menus" for a

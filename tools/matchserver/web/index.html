@@ -189,6 +189,13 @@
   /* --- Lobbies: Community > Lobby's rooms and who is in them --- */
   .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 16px; }
   .sub-h { margin-top: 44px; font-size: 22px; }
+  .queues { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+  .queues:empty { display: none; }
+  .queue { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px 0 14px; border-radius: 999px; background: var(--ground-2); font-weight: 700; font-size: 15px; }
+  .queue b { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .queue .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .queue .dot { animation: none; } }
   .game .room-count { font-size: 14px; font-weight: 700; }
   .game .live { color: var(--good); }
   .versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; margin-top: 18px; }
@@ -478,6 +485,7 @@
     <div class="mark blue reveal" aria-hidden="true"></div>
     <h2 id="h-lobbies" class="reveal">Lobbies</h2>
     <p class="lede reveal">Games going on right now, and who's hanging out in the game's Community &gt; Lobby rooms.</p>
+    <div class="queues reveal" id="queues" aria-live="polite"></div>
     <h3 class="sub-h reveal">Games</h3>
     <div class="rooms reveal" id="games" aria-live="polite"><p class="muted">Loading.</p></div>
     <h3 class="sub-h reveal">Rooms</h3>
@@ -927,6 +935,8 @@
   }
   function loadLobbies() {
     api("/api/lobbies").then((d) => {
+      $("#queues").innerHTML = (d.queues || []).map((q) =>
+        `<span class="queue"><span class="dot" aria-hidden="true"></span><b>${num(q.players)}</b> searching for ${esc(q.mode)}</span>`).join("");
       $("#games").innerHTML = (d.games || []).length ? d.games.map(gameCard).join("")
         : `<p class="muted">No games right now.</p>`;
       $("#rooms").innerHTML = d.rooms.length ? d.rooms.map((r) => {

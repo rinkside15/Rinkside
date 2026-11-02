@@ -540,7 +540,7 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
     def test_lobbies(self):
-        self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "games": [], "players": 0})
+        self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "games": [], "queues": [], "players": 0})
         self.register("Alice")
         db = self.server.accounts._db
         db.execute("UPDATE users SET discord_avatar = 'https://cdn.discordapp.com/embed/avatars/1.png' "
@@ -576,6 +576,11 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(games[0]["clubs"][0]["players"][0],
                          {"username": "Alice", "avatar": "https://cdn.discordapp.com/embed/avatars/1.png"})
         self.assertIsNone(games[1]["clubs"])
+        # Who is searching, by mode.
+        report["players"] = {"Alice": "Queue: EASHL Drop-In", "bob": "Queue: EASHL Drop-In", "cy": "Queue: Ranked"}
+        self.call("POST", "/api/server/presence", report, headers=key)
+        self.assertEqual(self.call("GET", "/api/lobbies")[1]["queues"],
+                         [{"mode": "EASHL Drop-In", "players": 2}, {"mode": "Ranked", "players": 1}])
         # An older Blaze server's report (no rooms) keeps the last rooms; a quiet one empties them.
         self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}}, headers=key)
         self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["rooms"]), 2)
