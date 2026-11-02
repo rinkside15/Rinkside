@@ -144,6 +144,13 @@ def doc_key(coll, doc, fallback):
     """A record's identity in its collection (an update replaces it)."""
     if coll == "arenas":
         return str(doc["arenaid"])
+    if coll == "teamstats":
+        return f"{doc.get('team_id')}|{doc.get('year')}|{doc.get('league')}|{doc.get('periodType')}"
+    if coll == "playerstats":
+        return (f"{doc.get('playerId')}|{doc.get('team')}|{doc.get('year')}|{doc.get('league')}|"
+                f"{doc.get('type')}|{doc.get('periodType')}")
+    if coll in ("gamestats", "boxscores"):
+        return str(doc.get("gameId"))
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
     if coll in ("teams", "strategies"):
@@ -464,6 +471,8 @@ class GmConnected:
             return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
         if rest.startswith("player/"):
             return self.player_route(db, league, rest, q, b)
+        if rest.startswith("stats/") or "/boxscore/" in rest:
+            return self.stats_route(db, league, rest, q, b)
         return self.collection_route(db, league, rest, q, b)
 
     def set_today(self, db, league, info):
@@ -511,6 +520,54 @@ class GmConnected:
                 self.store.cache.clear()
             log.warning("gmc: league %d advance failed: restored", league)
             return 200, {}
+        return 200, {}
+
+    # --- stats -----------------------------------------------------------------------------------
+    # A played or simulated game's box score (periodType/<season|playoffs>/game/<id>/boxscore/update)
+    # carries both teams' updated season lines and the players' lines: they replace the stored
+    # ones, and the stats lists read them back ({"stats": [...]}).
+    def stats_route(self, db, league, rest, q, b):
+        m = re.match(r"periodType/(\w+)/game/(\d+)/boxscore/update$", rest)
+        if m:
+            period, game = m.group(1), int(m.group(2))
+            teams, players = [], []
+            for key, value in (b.items() if isinstance(b, dict) else []):
+                if key.endswith("teamstats") and isinstance(value, dict):
+                    teams.append(dict(value, periodType=period))
+                elif key.endswith("playerstats") or key.endswith("goaliestats"):
+                    players += [dict(p, periodType=period) for p in value if isinstance(p, dict)]
+                elif key in ("gamestats", "gamestat") and isinstance(value, (dict, list)):
+                    for g in value if isinstance(value, list) else [value]:
+                        self.put(db, league, "gamestats", [dict(g, gameId=g.get("gameId", game), competitionid=league)])
+            self.put(db, league, "teamstats", teams)
+            self.put(db, league, "playerstats", players)
+            self.put(db, league, "boxscores", [{"gameId": game, "periodType": period, "box": b}])
+            return 200, {}
+        m = re.match(r"stats/team/key(?:/(\d+))?/periodType/(\w+)$", rest)
+        if m:
+            keys = [int(m.group(1))] if m.group(1) else (b.get("consoleKeys") or [])
+            teams = {k // TEAM_STATS_KEY for k in keys}
+            out = [d for d in self.docs(db, league, "teamstats")
+                   if d.get("periodType") == m.group(2) and (not teams or d.get("team_id") in teams)]
+            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]}
+        m = re.match(r"stats/player(?:/(\d+))?/periodType/(\w+)(?:/year/(-?\d+))?(?:/type/(\w+))?$", rest)
+        if m:
+            player, period, year = m.group(1), m.group(2), m.group(3)
+            league_q = q.get("league")
+            out = [d for d in self.docs(db, league, "playerstats") if d.get("periodType") == period
+                   and (player is None or d.get("playerId") == int(player))
+                   and (year is None or d.get("year") == int(year))
+                   and (league_q is None or d.get("league") == int(league_q))]
+            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]}
+        if rest == "stats/game/list":
+            want = {g.get("gameId") for g in b.get("gamestats") or [] if isinstance(g, dict)}
+            return 200, {"gamestats": [g for g in self.docs(db, league, "gamestats") if not want or g.get("gameId") in want]}
+        if rest in ("stats/game/delete", "stats/player/periodType/latest/delete"):
+            coll = "gamestats" if "game" in rest else "playerstats"
+            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))
+            self.store.cache.pop((league, coll), None)
+            return 200, {}
+        log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
 
     # --- players ---------------------------------------------------------------------------------
@@ -635,6 +692,7 @@ def org_page(players, org, q):
     return mine[first:first + int(q.get("maxResults", 100))]
 
 
+TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id times this
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)

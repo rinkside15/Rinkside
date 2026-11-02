@@ -310,6 +310,9 @@ def build(tables):
 # source: its file is "Dynasty" + a header, then the zlib-packed league database.
 SAVE_HEADER = 0x30
 GAME_SALARY_CAP = 71_400_000  # the game's cap (league state 19)
+# Preseason games (schedule round 6) stay out of a GM Connected season: simulating them in an
+# advance left teams without defensemen on the ice and the simulation never ended.
+PRESEASON_ROUND = 6
 
 
 def load_save(save_path, meta_path):
@@ -406,7 +409,8 @@ def build_league(L, E=None):
 
     year = lambda v: 1900 + v if 0 <= v < 1000 else v
     schedule = [{"league": 0, "homeTeamId": g["home"], "awayTeamId": g["away"], "month": g["month"],
-                 "day": g["day"], "round": g["round"]} for g in L["leaguescheduletable"] if g["league"] == 0]
+                 "day": g["day"], "round": g["round"]} for g in L["leaguescheduletable"]
+                if g["league"] == 0 and g["round"] != PRESEASON_ROUND]
     strategies = [dict({k: v for k, v in st.items() if k != "index"}, teamId=st["index"])
                   for st in L["leagueteamstrategies"] if 0 <= st["index"] < NHL_SLOTS]
     arenas = [{"arenaid": a["index"], "arenaName": a["arenaname"], "cityName": a["cityname"],

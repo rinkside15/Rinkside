@@ -149,6 +149,20 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", "tickprocessing/end")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 10)
 
+    def test_box_scores_feed_the_stats(self):
+        box = {"hometeamstats": {"team_id": 0, "year": 0, "league": 0, "reg_w": 1},
+               "awayteamstats": {"team_id": 1, "year": 0, "league": 0, "reg_l": 1},
+               "homeplayerstats": [{"playerId": 0, "team": 0, "year": 0, "league": 0, "type": 1, "goals": 2}],
+               "awayplayerstats": [{"playerId": 10, "team": 1, "year": 0, "league": 0, "type": 1, "goals": 0}]}
+        self.league_call("POST", "periodType/season/game/0/boxscore/update", box)
+        box["hometeamstats"]["reg_w"] = 2
+        self.league_call("POST", "periodType/season/game/1/boxscore/update", box)
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [0, 150]})[1]["stats"]
+        self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0)) for t in teams), [(0, 2), (1, 0)])
+        self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1]["stats"], [])
+        players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
+        self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
+
     def test_new_league_has_the_game_states(self):
         st = self.league_call("POST", "states/list", {"states": [{"type": 79, "tier": 0}, {"type": 19, "tier": 0}]})[1]
         self.assertEqual([s["value"] for s in st["states"]], [1, 71400000])
