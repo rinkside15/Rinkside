@@ -207,15 +207,26 @@
       <!-- Account: a faceoff dot -->
       <section class="page" data-page="Account" hidden>
         <div class="dot-art" aria-hidden="true"></div>
-        <div class="inner narrow">
+        <div class="inner acct">
+          <div class="acct-intro">
           <img class="acct-logo" src="assets/logo.svg" alt="" width="56" height="56">
           <h1 class="title" id="acctTitle">Sign in</h1>
           <p class="lede" id="acctLede"></p>
+          </div>
+          <div class="acct-forms">
+          <button type="button" class="btn discord wide" id="discordBtn"><i data-i="discord"></i><span id="discordBtnText">Continue with Discord</span></button>
+          <div class="discord-wait" id="discordWait" hidden>
+            <p class="fine">Finish in your browser. Only confirm there if it shows this code:</p>
+            <p class="discord-code" id="discordCode"></p>
+            <button type="button" class="link" id="discordCancel">Cancel</button>
+          </div>
+          <div class="or" aria-hidden="true"><span>or</span></div>
           <form id="acctForm" autocomplete="off">
             <label class="lbl" for="acctUser">Username</label>
             <div class="field"><i data-i="user"></i><input id="acctUser" spellcheck="false"></div>
             <label class="lbl" for="acctPass">Password <small id="passNote"></small></label>
             <div class="field"><input id="acctPass" type="password"></div>
+            <p class="forgot" id="forgotLine"><button type="button" class="link" id="forgotBtn">Forgot password?</button> <small>Uses your linked Discord account.</small></p>
             <div id="againBox" class="collapse"><div>
               <label class="lbl" for="acctAgain">Confirm password <small id="againNote" class="bad"></small></label>
               <div class="field"><input id="acctAgain" type="password" placeholder="Type it again" tabindex="-1"></div>
@@ -224,6 +235,7 @@
           </form>
           <p class="switch-line"><span id="acctSwitchText"></span> <button type="button" class="link" id="acctSwitch"></button></p>
           <p class="fine server-line"><i data-i="server"></i><span id="acctServer"></span></p>
+          </div>
         </div>
       </section>
 
@@ -283,10 +295,21 @@
               <button type="button" class="btn line small danger" id="signOutBtn" hidden>Sign out</button>
               <button type="button" class="btn small" id="signInBtn" hidden>Sign in</button>
             </div>
+            <div class="row" id="discordRow" hidden>
+              <img class="discord-pic" id="discordPic" alt="" width="40" height="40" hidden>
+              <div class="txt"><b id="discordTitle"></b><small id="discordNote"></small></div>
+              <button type="button" class="btn small discord" id="discordLinkBtn"><i data-i="discord"></i><span id="discordLinkText">Link Discord</span></button>
+              <button type="button" class="btn line small danger" id="discordUnlinkBtn" hidden>Unlink</button>
+            </div>
+            <div class="discord-wait inline" id="discordLinkWait" hidden>
+              <p class="fine">Finish in your browser. Only confirm there if it shows this code:</p>
+              <p class="discord-code" id="discordLinkCode"></p>
+              <button type="button" class="link" id="discordLinkCancel">Cancel</button>
+            </div>
             <form class="pw" id="pwForm" hidden autocomplete="off">
-              <div class="txt"><b>Change password</b><small>A new password signs out every other PC.</small></div>
+              <div class="txt"><b id="pwTitle">Change password</b><small id="pwNote">A new password signs out every other PC.</small></div>
               <div class="pw-fields">
-                <label class="field slim"><input type="password" id="pwCur" placeholder="Current password"></label>
+                <label class="field slim" id="pwCurBox"><input type="password" id="pwCur" placeholder="Current password"></label>
                 <label class="field slim"><input type="password" id="pwNew" placeholder="New password (8+)"></label>
                 <label class="field slim"><input type="password" id="pwAgain" placeholder="New password again"></label>
                 <button type="submit" class="btn small" id="pwBtn">Change</button>

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -80,6 +80,18 @@ pub struct App {
     friends_first: bool,
     password: Job<HttpResult>,
     password_changes: i32,
+    /// Sign in or link with Discord: the browser flow, waited on here (discord_flow).
+    discord: Job<HttpResult>,
+    discord_cancel: Arc<AtomicBool>,
+    /// The code the browser's confirm page shows too, once the server gave it.
+    discord_code: Arc<Mutex<String>>,
+    discord_unlink: Job<HttpResult>,
+    /// After a "forgot password" Discord sign-in: the one-time key that sets a new
+    /// password without the old one.
+    reset_key: String,
+    /// The account's Discord link and whether it has a password (/api/me), for this token.
+    me: Job<HttpResult>,
+    me_for: Option<String>,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -132,6 +144,7 @@ impl App {
             latest_art: true,
             window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
             upscale_names: App::upscale_names("bilinear"),
+            has_password: true,
             ..View::default()
         };
         Self {
@@ -166,6 +179,13 @@ impl App {
             known_incoming: BTreeSet::new(),
             friends_first: true,
             password: Job::default(),
+            discord: Job::default(),
+            discord_cancel: Arc::default(),
+            discord_code: Arc::default(),
+            discord_unlink: Job::default(),
+            reset_key: String::new(),
+            me: Job::default(),
+            me_for: None,
             password_changes: 0,
             picked: Arc::default(),
             moving: Job::default(),
@@ -240,6 +260,77 @@ impl App {
         } else {
             dialog.pick_file(done);
         }
+    }
+
+    // ------------------------------------------------------------ discord --
+
+    /// Sign in (or sign up) with Discord, link it to this account, or sign in to set
+    /// a forgotten password ("login", "link", "reset"): the server gives a Discord page
+    /// to open in the browser, then the outcome to ask for.
+    fn start_discord(&mut self, mode: &'static str) {
+        let link = mode == "link";
+        if self.discord.busy() || (link && self.cfg.token.is_empty()) {
+            return;
+        }
+        let (server, token) = (self.cfg.server.clone(), if link { self.cfg.token.clone() } else { String::new() });
+        let cancel = Arc::clone(&self.discord_cancel);
+        cancel.store(false, Ordering::Relaxed);
+        let code = Arc::clone(&self.discord_code);
+        code.lock().unwrap().clear();
+        self.view.discord_link_busy = link;
+        self.discord.run(move || discord_flow(&server, &token, mode, &cancel, &code));
+    }
+
+    fn finish_discord(&mut self) {
+        if let Some(r) = self.discord.take() {
+            if !r.ok() {
+                let linking = self.view.discord_link_busy;
+                if r.status != 499 && !(linking && self.signed_out(&r)) {
+                    self.toast(r.error);
+                }
+            } else if r.str("status") == "signed_in" {
+                self.cfg.token = r.str("token");
+                self.cfg.username = r.str("username");
+                self.cfg.offline = false;
+                self.cfg.save();
+                self.me_for = Some(self.cfg.token.clone());
+                self.apply_discord(&r.body);
+                self.stats_for = None;
+                let user = self.cfg.username.clone();
+                self.reset_key = r.str("reset");
+                if self.reset_key.is_empty() {
+                    self.view.page = "Play".into();
+                    self.toast(format!("Signed in with Discord as {user}"));
+                } else {
+                    // A forgotten password: straight to setting a new one.
+                    self.view.page = "Settings".into();
+                    self.toast(format!("Signed in as {user}. Set a new password below"));
+                }
+            } else {
+                self.apply_discord(&r.body);
+                let name = self.view.discord_name.clone();
+                self.toast(format!("Discord account {name} linked"));
+            }
+        }
+        if let Some(r) = self.discord_unlink.take() {
+            if r.ok() {
+                self.apply_discord(&r.body);
+                self.toast("Discord unlinked");
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+        self.view.discord_busy = self.discord.busy();
+        self.view.discord_code = if self.view.discord_busy { self.discord_code.lock().unwrap().clone() } else { String::new() };
+        self.view.discord_unlink_busy = self.discord_unlink.busy();
+    }
+
+    /// The Discord link and password state from /api/me (or a Discord answer).
+    fn apply_discord(&mut self, body: &Value) {
+        let d = &body["discord"];
+        self.view.discord_name = d["name"].as_str().unwrap_or("").to_string();
+        self.view.discord_avatar = d["avatar"].as_str().unwrap_or("").to_string();
+        self.view.has_password = body["has_password"].as_bool().unwrap_or(true);
     }
 
     // ------------------------------------------------------------ updates --
@@ -639,6 +730,8 @@ impl App {
             self.api("POST", "/api/friends".into(), Some(json!({"username": name})))
         };
         self.friend_action.run(work);
+        // Shown at once; the refresh after the server's answer confirms it (or puts it back).
+        guess_friend_change(&mut self.friends_body, method, &name);
     }
 
     // ----------------------------------------------------------- settings --
@@ -858,6 +951,14 @@ impl App {
                 self.view.auto_update = self.cfg.auto_update;
                 self.cfg.save();
             }
+            "discord_login" => self.start_discord("login"),
+            "discord_link" => self.start_discord("link"),
+            "discord_reset" => self.start_discord("reset"),
+            "discord_cancel" => self.discord_cancel.store(true, Ordering::Relaxed),
+            "discord_unlink" => {
+                let work = self.api("POST", "/api/discord/unlink".into(), Some(json!({})));
+                self.discord_unlink.run(work);
+            }
             "sign_out" => {
                 // Ends the sign-in on the server too (fire and forget: signed out here either way).
                 let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
@@ -865,13 +966,22 @@ impl App {
                 self.cfg.token.clear();
                 self.cfg.save();
                 self.stats_for = None;
+                self.me_for = None;
             }
             "change_password" => {
                 if text("fresh") != text("again") {
                     self.toast("The new passwords don't match");
                     return;
                 }
-                let body = json!({"password": text("current"), "new_password": text("fresh")});
+                if text("fresh").chars().count() < 8 {
+                    self.toast("Use 8 or more characters for your new password");
+                    return;
+                }
+                let body = if self.reset_key.is_empty() {
+                    json!({"password": text("current"), "new_password": text("fresh")})
+                } else {
+                    json!({"reset": self.reset_key, "new_password": text("fresh")})
+                };
                 let work = self.api("POST", "/api/password".into(), Some(body));
                 self.password.run(work);
             }
@@ -941,13 +1051,19 @@ impl App {
             }
         }
         self.view.auth_busy = self.auth.busy();
+        self.finish_discord();
         if let Some(r) = self.password.take() {
             if r.ok() {
                 self.cfg.token = r.str("token");
                 self.cfg.save();
+                self.me_for = None; // has a password now
                 self.password_changes += 1;
+                self.reset_key.clear();
                 self.toast("Password changed - every other PC is signed out");
             } else if !self.signed_out(&r) {
+                if r.status == 403 {
+                    self.reset_key.clear(); // an expired reset: the current password again
+                }
                 self.toast(r.error);
             }
         }
@@ -1016,6 +1132,25 @@ impl App {
         self.view.username = self.cfg.username.clone();
         self.view.initial = initial(&self.cfg.username);
 
+        // The Discord link (and whether there's a password), once per sign-in.
+        if signed_in && self.me_for.as_deref() != Some(self.cfg.token.as_str()) && !self.me.busy() {
+            let work = self.api("GET", "/api/me".into(), None);
+            self.me.run(work);
+            self.me_for = Some(self.cfg.token.clone());
+        }
+        if let Some(r) = self.me.take() {
+            if r.ok() {
+                self.apply_discord(&r.body);
+            } else {
+                self.signed_out(&r);
+            }
+        }
+        if !signed_in {
+            self.view.discord_name.clear();
+            self.view.discord_avatar.clear();
+            self.view.has_password = true;
+        }
+
         // Profile: loaded on the Profile page (and Play, which shows the
         // rating), again after Refresh.
         if signed_in
@@ -1076,6 +1211,10 @@ impl App {
         self.view.update_busy = self.update.busy();
         self.view.update_note = self.update_note.clone();
         self.view.password_busy = self.password.busy();
+        if self.cfg.token.is_empty() {
+            self.reset_key.clear();
+        }
+        self.view.password_reset = !self.reset_key.is_empty();
         self.view.password_changes = self.password_changes;
 
         // The status line.
@@ -1116,6 +1255,7 @@ impl App {
                         Friend {
                             name: name.into(),
                             initial: initial(name),
+                            avatar: f.get("avatar").and_then(Value::as_str).unwrap_or("").into(),
                             online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
                             status: f.get("status").and_then(Value::as_str).unwrap_or("").into(),
                         }
@@ -1129,6 +1269,11 @@ impl App {
         self.view.incoming_requests = incoming.len() as i32;
         self.view.incoming = incoming;
         self.view.outgoing = string_list(body, "outgoing");
+        self.view.request_avatars = body
+            .get("avatars")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
         self.view.friends_loaded = body.is_object();
 
         let me = self.cfg.username.to_lowercase();
@@ -1161,6 +1306,7 @@ impl App {
                         Some(OnlinePlayer {
                             name: name.into(),
                             initial: initial(name),
+                            avatar: p.get("avatar").and_then(Value::as_str).unwrap_or("").into(),
                             in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
                             status: p.get("status").and_then(Value::as_str).unwrap_or("").into(),
                             relation: relation.into(),
@@ -1220,6 +1366,33 @@ fn string_list(body: &Value, key: &str) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
         .unwrap_or_default()
+}
+
+/// The friends list as it will be once the server takes `method` for `name`:
+/// accepting moves a request into the friends, removing drops the name everywhere.
+fn guess_friend_change(body: &mut Value, method: &str, name: &str) {
+    let Some(map) = body.as_object_mut() else { return };
+    let same = |v: &Value| {
+        v.as_str().or_else(|| v.get("username").and_then(Value::as_str)).is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    let incoming = map.get("incoming").and_then(Value::as_array).is_some_and(|l| l.iter().any(same));
+    if method == "DELETE" || incoming {
+        for key in ["incoming", "outgoing", "friends"] {
+            if let Some(list) = map.get_mut(key).and_then(Value::as_array_mut) {
+                list.retain(|v| !same(v));
+            }
+        }
+    }
+    if method != "DELETE" && incoming {
+        let avatar = map.get("avatars").and_then(|a| a.get(name)).cloned().unwrap_or(json!(""));
+        if let Some(friends) = map.get_mut("friends").and_then(Value::as_array_mut) {
+            let at = friends
+                .iter()
+                .position(|f| f.get("username").and_then(Value::as_str).is_some_and(|n| n.to_lowercase() > name.to_lowercase()))
+                .unwrap_or(friends.len());
+            friends.insert(at, json!({"username": name, "online": false, "status": null, "avatar": avatar}));
+        }
+    }
 }
 
 /// A person's first letter, for their avatar.
@@ -1286,6 +1459,47 @@ pub fn start(handle: AppHandle, app: Shared) {
     });
 }
 
+/// The Discord browser flow, on a job thread: start it, open the Discord page,
+/// then ask for the outcome until there is one (or it's cancelled: status 499).
+fn discord_flow(server: &str, token: &str, mode: &str, cancel: &AtomicBool, code: &Mutex<String>) -> HttpResult {
+    let start = http::request("POST", server, "/api/discord/start", Body::Json(&json!({"mode": mode})), token);
+    if !start.ok() {
+        return start;
+    }
+    let url = start.str("url");
+    if !url.starts_with("https://discord.com/") {
+        let mut r = HttpResult::done(String::new());
+        r.status = 502;
+        r.error = "The server sent an unexpected sign-in address".into();
+        return r;
+    }
+    *code.lock().unwrap() = start.str("code");
+    open_url(&url);
+    let poll = json!({"poll": start.str("poll")});
+    let until = Instant::now() + Duration::from_secs(10 * 60);
+    loop {
+        for _ in 0..15 {
+            if cancel.load(Ordering::Relaxed) {
+                let mut r = HttpResult::done(String::new());
+                r.status = 499;
+                return r;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let r = http::request("POST", server, "/api/discord/poll", Body::Json(&poll), "");
+        // A dropped connection is retried; anything else is the outcome.
+        if (r.ok() && r.str("status") != "pending") || (!r.ok() && r.status != 0) {
+            return r;
+        }
+        if Instant::now() > until {
+            let mut r = HttpResult::done(String::new());
+            r.status = 408;
+            r.error = "Discord sign-in timed out; try again".into();
+            return r;
+        }
+    }
+}
+
 /// Opens a web address in the browser. On Linux through xdg-open, so the
 /// browser starts outside the AppImage's GTK (launch::outside_appimage).
 fn open_url(url: &str) {
@@ -1304,19 +1518,28 @@ fn open_url(url: &str) {
 fn demo(v: &mut View) {
     use crate::view::RecentGame;
     let mode = std::env::var("NHLLAUNCHER_DEMO").unwrap_or_default();
-    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in.
-    if mode == "signedout" {
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in (discordwait: waiting
+    // on a Discord sign-in in the browser).
+    if mode == "signedout" || mode == "discordwait" {
         v.signed_in = false;
         v.username.clear();
         v.incoming_requests = 0;
         v.installed = true;
         v.current_install = r"D:\Games\NHL Legacy".into();
         v.server = "https://nhllegacy.duckdns.org".into();
+        v.discord_busy = mode == "discordwait";
+        v.discord_code = if mode == "discordwait" { "K7P-4QX".into() } else { String::new() };
         return;
     }
     v.signed_in = true;
     v.username = "RinkRat".into();
     v.initial = "R".into();
+    // NHLLAUNCHER_DEMO=unlinked: signed in without Discord.
+    if mode != "unlinked" {
+        v.discord_name = "rinkrat".into();
+        v.discord_avatar = "https://cdn.discordapp.com/embed/avatars/2.png".into();
+    }
+    v.has_password = true;
     v.installed = true;
     v.current_install = r"D:\Games\NHL Legacy".into();
     v.rosters_in_use = "RinkSide 2026-27 (Oct 20)".into();
@@ -1343,6 +1566,7 @@ fn demo(v: &mut View) {
         games: 40,
         goals_for: 131,
         goals_against: 102,
+        avatar: v.discord_avatar.clone(),
     };
     let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
         opponent: o.into(),
@@ -1358,7 +1582,19 @@ fn demo(v: &mut View) {
         game("habs4life", 990, "2  -  2", 3, "Unranked", 0),
         game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
     ];
-    let friend = |n: &str, online: bool, status: &str| Friend { name: n.into(), initial: initial(n), online, status: status.into() };
+    let pic = |n: &str| match n {
+        "bigbadbruins" => "https://cdn.discordapp.com/embed/avatars/0.png".to_string(),
+        "oilerz" => "https://cdn.discordapp.com/embed/avatars/4.png".to_string(),
+        "sniper99" => "https://cdn.discordapp.com/embed/avatars/1.png".to_string(),
+        _ => String::new(),
+    };
+    let friend = |n: &str, online: bool, status: &str| Friend {
+        name: n.into(),
+        initial: initial(n),
+        avatar: pic(n),
+        online,
+        status: status.into(),
+    };
     v.friends = vec![
         friend("bigbadbruins", true, "Queue: Ranked"),
         friend("habs4life", false, ""),
@@ -1368,6 +1604,7 @@ fn demo(v: &mut View) {
     let player = |n: &str, in_game: bool, status: &str, relation: &str| OnlinePlayer {
         name: n.into(),
         initial: initial(n),
+        avatar: if n == "RinkRat" { v.discord_avatar.clone() } else { pic(n) },
         in_game,
         status: status.into(),
         relation: relation.into(),
@@ -1382,4 +1619,29 @@ fn demo(v: &mut View) {
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;
     v.outgoing = vec!["canucks99".into()];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepting_and_removing_show_at_once() {
+        let mut body = json!({
+            "friends": [{"username": "amy"}, {"username": "zed"}],
+            "incoming": ["Mo"], "outgoing": ["kai"], "avatars": {"Mo": "https://cdn.discordapp.com/x.png"}
+        });
+        guess_friend_change(&mut body, "POST", "Mo");
+        let names: Vec<&str> = body["friends"].as_array().unwrap().iter().map(|f| f["username"].as_str().unwrap()).collect();
+        assert_eq!(names, ["amy", "Mo", "zed"]);
+        assert_eq!(body["friends"][1]["avatar"], "https://cdn.discordapp.com/x.png");
+        assert!(body["incoming"].as_array().unwrap().is_empty());
+        // Adding someone new only sends a request: nothing moves.
+        guess_friend_change(&mut body, "POST", "newbie");
+        assert_eq!(body["friends"].as_array().unwrap().len(), 3);
+        guess_friend_change(&mut body, "DELETE", "KAI");
+        assert!(body["outgoing"].as_array().unwrap().is_empty());
+        guess_friend_change(&mut body, "DELETE", "zed");
+        assert_eq!(body["friends"].as_array().unwrap().len(), 2);
+    }
 }

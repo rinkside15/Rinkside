@@ -8,12 +8,26 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
+
+
+def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
+    """(public key, signature): Discord's side of the signature, for the bot tests."""
+    import hashlib
+    h = hashlib.sha512(secret).digest()
+    a = int.from_bytes(h[:32], "little") & ((1 << 254) - 8) | (1 << 254)
+    public = matchserver._ed_bytes(matchserver._ed_mul(a, matchserver._ED_G))
+    r = int.from_bytes(hashlib.sha512(h[32:] + message).digest(), "little") % matchserver._ED_L
+    big_r = matchserver._ed_bytes(matchserver._ed_mul(r, matchserver._ED_G))
+    k = int.from_bytes(hashlib.sha512(big_r + public + message).digest(), "little") % matchserver._ED_L
+    return public, big_r + ((r + k * a) % matchserver._ED_L).to_bytes(32, "little")
 
 
 class MatchServerTest(unittest.TestCase):
@@ -499,7 +513,7 @@ class MatchServerTest(unittest.TestCase):
         self.register("Bob")
         self.call("GET", "/api/online", token=ta)  # RinkSide's poll
         self.assertEqual(self.call("GET", "/api/online")[1],
-                         {"players": [{"username": "Alice", "in_game": False, "status": "In launcher"}],
+                         {"players": [{"username": "Alice", "in_game": False, "avatar": "", "status": "In launcher"}],
                           "in_game": 0})
         self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
         # The Blaze server's statuses: only with its key, and they win over "In launcher".
@@ -550,8 +564,9 @@ class MatchServerTest(unittest.TestCase):
         # Asking back accepts.
         self.assertEqual(self.call("POST", "/api/friends", {"username": "Alice"}, token=tb)[1]["status"], "friends")
         listing = self.call("GET", "/api/friends", token=ta)[1]
-        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher"}],
-                                   "incoming": [], "outgoing": []})
+        self.assertEqual(listing, {"friends": [{"username": "Bob", "online": False, "status": "In launcher",
+                                                "avatar": ""}],
+                                   "incoming": [], "outgoing": [], "avatars": {}})
         self.call("POST", "/api/friends", {"username": "Cara"}, token=ta)
         self.assertEqual(self.call("DELETE", "/api/friends/Alice", token=tc)[0], 200)
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["outgoing"], [])
@@ -602,7 +617,7 @@ class MatchServerTest(unittest.TestCase):
         xuid, flags = struct.unpack_from("<QB", data, 13)
         self.assertEqual((xuid, flags, data[22:38].rstrip(b"\0")), (xb, 1, b"Bob"))
         self.assertEqual(self.call("GET", "/api/friends", token=ta)[1]["friends"],
-                         [{"username": "Bob", "online": True, "status": "In menus"}])
+                         [{"username": "Bob", "online": True, "status": "In menus", "avatar": ""}])
 
         info = bytes(range(60))
         a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 5, xb, len(info)) + info, ("127.0.0.1", port))
@@ -651,6 +666,337 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/login", {"username": "carol", "password": "first password"})[0], 401)
         self.assertEqual(self.call("POST", "/api/logout", {}, token=new)[0], 200)
         self.assertEqual(self.call("GET", "/api/me", token=new)[0], 401)
+
+    # --- Sign in with Discord (DiscordAuth; Discord itself is stood in for) ---
+
+    def discord_on(self, profiles):
+        """Turns Discord sign-in on, with codes standing for the given Discord accounts."""
+        d = self.server.discord
+        d.client_id, d.client_secret = "123", "secret"
+        d.redirect_uri = "https://example.org/auth/discord"
+        d.fetch_profile = lambda code: dict(profiles[code])
+
+    def page(self, method, path, form=None, cookie=None):
+        """A Discord sign-in page: (status, html, Set-Cookie value or None)."""
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        if cookie:
+            req.add_header("Cookie", cookie)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.read().decode(), r.headers.get("Set-Cookie")
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode(), e.headers.get("Set-Cookie")
+
+    def discord_start(self, mode="login", token=None):
+        status, start = self.call("POST", "/api/discord/start", {"mode": mode}, token=token)
+        self.assertEqual(status, 200, start)
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["url"]).query))
+        self.assertEqual((query["scope"], query["redirect_uri"]), ("identify", "https://example.org/auth/discord"))
+        self.assertNotIn("prompt", query)  # Discord always shows its approval screen
+        return start, query["state"]
+
+    def discord_flow(self, code, mode="login", token=None, answer="yes"):
+        """start, the browser's return to /auth/discord, the confirm, then poll:
+        (confirm status, poll reply)."""
+        start, state = self.discord_start(mode, token)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        status, html, cookie = self.page("GET", "/auth/discord?" + urllib.parse.urlencode({"code": code, "state": state}))
+        if status != 200:
+            return status, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+        # The confirm page shows the launcher's code; nothing has happened yet.
+        self.assertIn(start["code"], html)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        status, html, _ = self.page("POST", "/auth/discord", {"state": state, "answer": answer},
+                                    cookie=cookie.split(";")[0])
+        return status, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+
+    def test_discord_confirm_needs_the_browser_discord_sent_back(self):
+        self.discord_on({"c1": {"id": "42", "username": "puck", "name": "puck", "avatar": "pic"}})
+        start, state = self.discord_start()
+        status, html, cookie = self.page("GET", "/auth/discord?" + urllib.parse.urlencode({"code": "c1", "state": state}))
+        self.assertEqual(status, 200)
+        # Without the cookie (another browser, or a site posting the form): refused, still open.
+        self.assertEqual(self.page("POST", "/auth/discord", {"state": state, "answer": "yes"})[0], 403)
+        self.assertEqual(self.page("POST", "/auth/discord", {"state": state, "answer": "yes"},
+                                   cookie="rs_discord=guess")[0], 403)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        status, _, _ = self.page("POST", "/auth/discord", {"state": state, "answer": "yes"},
+                                 cookie=cookie.split(";")[0])
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1]["status"], "signed_in")
+
+    def test_discord_confirm_cancel(self):
+        self.discord_on({"c1": {"id": "42", "username": "puck", "name": "puck", "avatar": "pic"}})
+        status, (poll_status, body) = self.discord_flow("c1", answer="no")
+        self.assertEqual((status, poll_status), (400, 400))
+        self.assertIn("cancelled", body["error"])
+        self.assertIsNone(self.server.accounts.user_for_discord("42"))  # no account was made
+
+    def test_discord_off_without_settings(self):
+        status, body = self.call("POST", "/api/discord/start", {"mode": "login"})
+        self.assertEqual(status, 503, body)
+
+    def test_discord_sign_up_then_sign_in(self):
+        pic = "https://cdn.discordapp.com/avatars/42/abc.png?size=256"
+        self.discord_on({"c1": {"id": "42", "username": "puck.head", "name": "puck.head", "avatar": pic}})
+        page, (status, body) = self.discord_flow("c1")
+        self.assertEqual((page, status, body["status"]), (200, 200, "signed_in"), body)
+        # The username comes from Discord's, made to fit; no password until one is set.
+        self.assertEqual(body["username"], "puck_head")
+        self.assertEqual(body["discord"], {"id": "42", "name": "puck.head", "avatar": pic})
+        self.assertFalse(body["has_password"])
+        me = self.call("GET", "/api/me", token=body["token"])[1]
+        self.assertEqual((me["username"], me["discord"]["id"]), ("puck_head", "42"))
+        # The same Discord account signs in to that account again.
+        page, (status, again) = self.discord_flow("c1")
+        self.assertEqual((again["status"], again["username"]), ("signed_in", "puck_head"))
+        # It can't be unlinked before it has a password; its first one needs no current one.
+        self.assertEqual(self.call("POST", "/api/discord/unlink", {}, token=again["token"])[0], 409)
+        status, pw = self.call("POST", "/api/password", {"new_password": "a new password"}, token=again["token"])
+        self.assertEqual(status, 200, pw)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "puck_head",
+                                                          "password": "a new password"})[0], 200)
+
+    def test_discord_sign_up_takes_a_free_username(self):
+        self.register("puck_head")
+        self.discord_on({"c1": {"id": "42", "username": "puck_head", "name": "puck_head", "avatar": "x"}})
+        body = self.discord_flow("c1")[1][1]
+        self.assertNotEqual(body["username"].lower(), "puck_head")
+        self.assertTrue(body["username"].startswith("puck_head"))
+        self.assertTrue(matchserver.USERNAME_RE.match(body["username"]))
+
+    def test_discord_link_existing_account(self):
+        token = self.register("Erin")
+        other = self.register("Frank")
+        self.discord_on({"c1": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"},
+                         "c2": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"}})
+        # Linking needs a sign-in.
+        self.assertEqual(self.call("POST", "/api/discord/start", {"mode": "link"})[0], 401)
+        page, (status, body) = self.discord_flow("c1", "link", token)
+        self.assertEqual((page, status, body["status"]), (200, 200, "linked"), body)
+        self.assertEqual(body["discord"]["id"], "7")
+        # Signing in with that Discord account now opens Erin's account.
+        self.assertEqual(self.discord_flow("c2")[1][1]["username"], "Erin")
+        # One RinkSide account per Discord account.
+        self.discord_on({"c3": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"}})
+        page, (status, body) = self.discord_flow("c3", "link", other)
+        self.assertEqual((page, status), (400, 400))
+        self.assertIn("already linked to Erin", body["error"])
+        # Erin has a password, so she can unlink.
+        status, body = self.call("POST", "/api/discord/unlink", {}, token=token)
+        self.assertEqual((status, body["discord"]), (200, None))
+
+    def test_discord_pictures_show_wherever_players_are_listed(self):
+        token, other, third = self.register("Gwen"), self.register("Hal"), self.register("Ivy")
+        pic = "https://cdn.discordapp.com/avatars/8/abc.png?size=256"
+        self.discord_on({"c1": {"id": "8", "username": "gwen", "name": "gwen", "avatar": pic}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        self.call("GET", "/api/online", token=token)
+        self.call("GET", "/api/online", token=other)
+        online = {p["username"]: p["avatar"] for p in self.call("GET", "/api/online")[1]["players"]}
+        self.assertEqual(online, {"Gwen": pic, "Hal": ""})
+        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], pic)
+        self.assertEqual(self.call("GET", "/api/players/Hal")[1]["avatar"], "")
+        # Friends and friend requests.
+        self.call("POST", "/api/friends", {"username": "Gwen"}, token=other)
+        self.call("POST", "/api/friends", {"username": "Hal"}, token=token)
+        self.call("POST", "/api/friends", {"username": "Gwen"}, token=third)
+        listing = self.call("GET", "/api/friends", token=other)[1]
+        self.assertEqual(listing["friends"][0]["avatar"], pic)
+        self.assertEqual(self.call("GET", "/api/friends", token=third)[1]["avatars"], {"Gwen": pic})
+        self.assertEqual(self.call("GET", "/api/friends", token=token)[1]["avatars"], {})
+        # Unlinking takes the picture away.
+        self.call("POST", "/api/discord/unlink", {}, token=token)
+        self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], "")
+
+    def test_discord_pictures_stay_current_with_the_bot_token(self):
+        token, plain = self.register("Joe"), self.register("Kim")
+        old = "https://cdn.discordapp.com/avatars/9/old.png?size=256"
+        self.discord_on({"c1": {"id": "9", "username": "jo", "name": "jo", "avatar": old}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        pics = self.server.pictures
+        self.assertFalse(pics.enabled)  # no token: nothing to do
+        pics.token = "bot-token"
+        looked_up = []
+        current = {"9": {"name": "jo_new", "avatar": "https://cdn.discordapp.com/avatars/9/new.png?size=256"}}
+        pics.fetch_user = lambda did: looked_up.append(did) or current.get(did)
+        # Just linked: not due, and opening RinkSide doesn't ask yet.
+        self.call("GET", "/api/me", token=token)
+        self.assertFalse(pics.step())
+        # Six hours on, opening RinkSide looks it up; the unlinked account never is.
+        db = self.server.accounts._db
+        db.execute("UPDATE users SET discord_checked = ? WHERE username = 'Joe'",
+                   (time.time() - pics.POKE_AFTER - 5,))
+        self.call("GET", "/api/me", token=token)
+        self.call("GET", "/api/me", token=plain)
+        self.assertTrue(pics.step())
+        self.assertFalse(pics.step())
+        self.assertEqual(looked_up, ["9"])
+        self.assertEqual(self.call("GET", "/api/players/Joe")[1]["avatar"], current["9"]["avatar"])
+        self.assertEqual(self.call("GET", "/api/me", token=token)[1]["discord"]["name"], "jo_new")
+        # Once a day, everyone linked; a Discord account that's gone keeps its last picture.
+        db.execute("UPDATE users SET discord_checked = ? WHERE username = 'Joe'", (time.time() - pics.DAY - 5,))
+        current.clear()
+        self.assertTrue(pics.step())
+        self.assertEqual(self.call("GET", "/api/players/Joe")[1]["avatar"],
+                         "https://cdn.discordapp.com/avatars/9/new.png?size=256")
+        self.assertFalse(pics.step())
+
+    def test_discord_forgot_password(self):
+        token = self.register("Lena")
+        other = self.register("Milo")
+        pic = "https://cdn.discordapp.com/embed/avatars/1.png"
+        self.discord_on({"c1": {"id": "11", "username": "lena", "name": "lena", "avatar": pic},
+                         "c2": {"id": "11", "username": "lena", "name": "lena", "avatar": pic},
+                         "c3": {"id": "12", "username": "stranger", "name": "stranger", "avatar": pic}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        # A Discord account linked to nobody can't reset anything, and no account is made.
+        page, (status, body) = self.discord_flow("c3", "reset")
+        self.assertEqual((page, status), (400, 400))
+        self.assertIn("isn't linked", body["error"])
+        self.assertIsNone(self.server.accounts.user_for_discord("12"))
+        # Lena forgot her password: Discord signs her in with a one-time reset key.
+        page, (status, body) = self.discord_flow("c2", "reset")
+        self.assertEqual((page, status, body["status"], body["username"]), (200, 200, "signed_in", "Lena"))
+        fresh, key = body["token"], body["reset"]
+        # A new password that's too short doesn't use the key up.
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "short"}, token=fresh)[0], 400)
+        # Only her own session can use it, and only once.
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "brand new pw"},
+                                   token=other)[0], 403)
+        status, body = self.call("POST", "/api/password", {"reset": key, "new_password": "brand new pw"}, token=fresh)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "another pw 2"},
+                                   token=body["token"])[0], 403)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "Lena", "password": "brand new pw"})[0], 200)
+        # Without a key the current password is still needed.
+        self.assertEqual(self.call("POST", "/api/password", {"new_password": "another pw 2"}, token=body["token"])[0], 403)
+
+    def test_admin_reset_password(self):
+        self.register("Nico")
+        name, temp = self.server.accounts.admin_reset_password("nico")
+        self.assertEqual(name, "Nico")
+        self.assertEqual(self.call("POST", "/api/login", {"username": "Nico", "password": temp})[0], 200)
+        with self.assertRaises(matchserver.ApiError):
+            self.server.accounts.admin_reset_password("nobody")
+
+    # --- The Discord bot (DiscordBot): signed slash commands, embed replies ---
+
+    def interact(self, body, key=b"k" * 32, timestamp=None, tamper=False):
+        """Sends a slash command the way Discord does, signed with `key`'s secret."""
+        raw = json.dumps(body).encode()
+        ts = str(int(time.time()) if timestamp is None else timestamp)
+        _, sig = ed25519_sign(key, ts.encode() + raw)
+        if tamper:
+            raw = raw.replace(b"}", b" }", 1)
+        req = urllib.request.Request(self.base + "/api/discord/interactions", data=raw, method="POST",
+                                     headers={"Content-Type": "application/json", "X-Signature-Ed25519": sig.hex(),
+                                              "X-Signature-Timestamp": ts})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_ed25519_matches_rfc8032(self):
+        # RFC 8032 section 7.1, tests 1 and 2.
+        secret = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        public = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        sig = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bac"
+                            "c61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        self.assertEqual(ed25519_sign(secret, b""), (public, sig))
+        self.assertTrue(matchserver.ed25519_verify(public, b"", sig))
+        self.assertFalse(matchserver.ed25519_verify(public, b"x", sig))
+        self.assertFalse(matchserver.ed25519_verify(public, b"", sig[:63] + bytes([sig[63] ^ 1])))
+        public2 = bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+        sig2 = bytes.fromhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e"
+                             "458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+        self.assertTrue(matchserver.ed25519_verify(public2, b"\x72", sig2))
+        self.assertFalse(matchserver.ed25519_verify(public2, b"\x72", sig))
+        self.assertFalse(matchserver.ed25519_verify(b"\xff" * 32, b"", sig))
+
+    def test_discord_bot_commands(self):
+        bot = self.server.bot
+        bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
+        bot.site = "https://example.org"
+        ping = {"type": 1}
+        self.assertEqual(self.interact(ping), (200, {"type": 1}))
+        # Anything not signed by Discord's key, or too old, is refused.
+        self.assertEqual(self.interact(ping, key=b"x" * 32)[0], 401)
+        self.assertEqual(self.interact(ping, tamper=True)[0], 401)
+        self.assertEqual(self.interact(ping, timestamp=int(time.time()) - 3600)[0], 401)
+
+        def command(name, user_id="500", **options):
+            body = {"type": 2, "data": {"name": name, "options": [{"name": k, "value": v} for k, v in options.items()]},
+                    "member": {"user": {"id": user_id}}}
+            status, answer = self.interact(body)
+            self.assertEqual((status, answer["type"]), (200, 4), answer)
+            return answer["data"]["embeds"][0], answer["data"]["flags"] == 64
+
+        embed, private = command("leaderboard")
+        self.assertIn("No one has placed yet", embed["description"])
+        self.assertFalse(private)
+        # Players with ranked records.
+        db = self.server.accounts._db
+        pic = "https://cdn.discordapp.com/avatars/500/a.png"
+        for i, (name, rating) in enumerate([("Ace_1", 1520), ("Bob", 1310), ("Cyd", 1105), ("Dia", 950), ("Eddy", 880), ("Finn", 870)]):
+            self.server.accounts.register(name, "correct horse", f"10.0.0.{i}")  # past the per-address limit
+            uid = db.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()[0]
+            db.execute("INSERT INTO stats (user_id, rating, games, wins, losses, draws, goals_for, goals_against, "
+                       "ranked_games) VALUES (?, ?, 10, ?, ?, 1, 30, 20, 10)", (uid, rating, 9 - i, i))
+        db.execute("UPDATE users SET discord_id = '500', discord_name = 'ace', discord_avatar = ? WHERE username = 'Ace_1'", (pic,))
+        db.commit()
+        embed, _ = command("leaderboard")
+        lines = embed["description"].split("\n")
+        self.assertEqual(len(lines), 5)
+        self.assertIn("**1.** [Ace\\_1](https://example.org/#player/Ace_1)  **1520**  Hall of Fame  (9-0-1)", lines[0])
+        self.assertNotIn("Finn", embed["description"])
+        self.assertEqual(embed["thumbnail"]["url"], pic)
+        self.assertEqual(embed["url"], "https://example.org/#standings")
+        # /stats with a name, without one (linked), unlinked, and someone who doesn't exist.
+        embed, private = command("stats", player="bob")
+        self.assertEqual((embed["title"], private), ("Bob", False))
+        fields = {f["name"]: f["value"] for f in embed["fields"]}
+        self.assertEqual((fields["Rating"], fields["Rank"], fields["Record"]), ("1310", "All-Star", "8-1-1"))
+        self.assertEqual(embed["thumbnail"]["url"], "https://example.org/ranks/all-star.png")
+        self.assertEqual(embed["color"], matchserver.RANK_COLORS["All-Star"])
+        embed, _ = command("stats")
+        self.assertEqual((embed["title"], embed["thumbnail"]["url"]), ("Ace_1", pic))
+        embed, private = command("stats", user_id="999")
+        self.assertTrue(private)
+        self.assertIn("isn't linked", embed["title"])
+        self.assertIn("Link Discord", embed["description"])
+        self.assertIn("https://example.org/#signin", embed["description"])
+        embed, private = command("stats", player="nobody")
+        self.assertTrue(private)
+        self.assertIn("nobody", embed["description"])
+        # Placement players show their progress.
+        self.server.accounts.register("Newbie", "correct horse", "10.0.1.1")
+        fields = {f["name"]: f["value"] for f in command("stats", player="Newbie")[0]["fields"]}
+        self.assertEqual(fields["Placement"], "0/5 games")
+        embed, private = command("whatever")
+        self.assertTrue(private and "embeds" not in embed and embed["title"] == "Unknown command")
+
+    def test_discord_cancel_and_reuse(self):
+        self.discord_on({})
+        status, start = self.call("POST", "/api/discord/start", {"mode": "login"})
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["url"]).query))["state"]
+        for _ in range(2):  # the second visit finds the flow used up
+            try:
+                urllib.request.urlopen(f"{self.base}/auth/discord?error=access_denied&state={state}", timeout=5)
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 400)
+                e.close()
+        status, body = self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+        self.assertEqual(status, 400)
+        self.assertIn("cancelled", body["error"])
+        # The outcome is given once; a made-up key is unknown.
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[0], 404)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": "made-up"})[0], 404)
 
     def test_login_rate_limit(self):
         self.register("Dave", "the right one")

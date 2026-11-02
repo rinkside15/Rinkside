@@ -78,7 +78,9 @@ impl Config {
         let Ok(text) = std::fs::read_to_string(Self::file()) else {
             return cfg;
         };
-        let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&text) else {
+        // Notepad and Windows PowerShell save UTF-8 with a byte-order mark.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(text) else {
             return cfg;
         };
         let mut take_str = |key: &str, into: &mut String| {

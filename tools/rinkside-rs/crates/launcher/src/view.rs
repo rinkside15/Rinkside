@@ -1,12 +1,16 @@
 //! Everything the window shows, sent to it as one JSON object (the "state"
 //! event) whenever any of it changes.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct Friend {
     pub name: String,
     pub initial: String,
+    /// Their Discord picture; "" shows the initial.
+    pub avatar: String,
     pub online: bool,
     /// What they're doing ("In menus", "Queue: Ranked", "Playing Versus"); "" offline.
     pub status: String,
@@ -17,6 +21,7 @@ pub struct Friend {
 pub struct OnlinePlayer {
     pub name: String,
     pub initial: String,
+    pub avatar: String,
     pub in_game: bool,
     pub status: String,
     /// "": can be added; else why not ("You", "Friend", "Request sent").
@@ -51,6 +56,8 @@ pub struct Profile {
     pub games: i32,
     pub goals_for: i32,
     pub goals_against: i32,
+    /// The Discord picture; "" when none.
+    pub avatar: String,
 }
 
 #[derive(Serialize, Clone, Default, PartialEq)]
@@ -70,6 +77,18 @@ pub struct View {
 
     // --- Account ---
     pub auth_busy: bool,
+    /// Signing in or linking with Discord: waiting on the browser.
+    pub discord_busy: bool,
+    /// That wait is for linking (Settings), not signing in (Account page).
+    pub discord_link_busy: bool,
+    pub discord_unlink_busy: bool,
+    /// While waiting: the code the browser's confirm page must show too.
+    pub discord_code: String,
+    /// The linked Discord account ("" when none) and its picture URL.
+    pub discord_name: String,
+    pub discord_avatar: String,
+    /// False for an account made with Discord until it sets a password.
+    pub has_password: bool,
     pub server: String,
 
     // --- Install ---
@@ -108,6 +127,8 @@ pub struct View {
     pub friends: Vec<Friend>,
     pub incoming: Vec<String>,
     pub outgoing: Vec<String>,
+    /// Discord pictures of the people in friend requests, by name.
+    pub request_avatars: BTreeMap<String, String>,
     pub friends_online: i32,
     pub friends_loaded: bool,
     pub friends_busy: bool,
@@ -139,6 +160,8 @@ pub struct View {
     pub update_note: String,
     pub auto_update: bool,
     pub password_busy: bool,
+    /// Signed in with Discord after a forgotten password: a new one needs no current one.
+    pub password_reset: bool,
     /// Counts finished password changes (the page clears its fields).
     pub password_changes: i32,
 }
