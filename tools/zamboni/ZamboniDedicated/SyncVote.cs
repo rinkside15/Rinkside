@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using NLog;
 using ZamboniDedicated.Protocol.Packets.SubPackets;
 
 namespace ZamboniDedicated;
@@ -15,19 +16,28 @@ namespace ZamboniDedicated;
 // player's and the puck's position (sub_835443F8): copies that differ there have drifted. The
 // game's own check (only on the host copy) rewinds the whole lobby when any copy differs; the
 // game (src/online/sync_vote.cpp) leaves that to this vote with three players or more: the
-// player whose records disagree with everyone else's is the one to drop.
+// player whose records disagree with everyone else's is the one out of step.
+// Out of step is no longer a kick on sight (2026-11-02): players with clean connections were
+// dropped 2-15 s into play, often two or three at once with the same wrong state, and the
+// rest of the lobby then often quit. A drifted copy no longer rewinds anyone (the host plays
+// on), so the vote now logs when a player goes out of step ("DESYNC ... out of step") and when
+// they are back in step ("DESYNC ... back in step"), and drops them only after OutOfStepKickMs
+// out of step without a single record back in step. NHL_DEDICATED_DESYNC_KICK_MS sets it
+// (0 = never drop, only log).
 public sealed class SyncVote
 {
+    private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private const int RecordSize = 12;
     // A record is judged once every player's is in, or after this long with three of them.
     private const int WaitMs = 2000;
     private const int ForgetMs = 10000;
-    // Out of step this many records in a row = drop them (a copy that drifted stays drifted:
-    // every later record of it differs).
-    private const int StrikesToKick = 2;
+    public static readonly long OutOfStepKickMs =
+        long.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_DESYNC_KICK_MS"), out var ms) ? ms : 60000;
 
     private readonly Dictionary<uint, (long FirstMs, Dictionary<byte, (byte Tag, uint State)> Records)> _byTime = new();
-    private readonly Dictionary<byte, int> _strikes = new();
+    // Slot -> when its run of out-of-step records began (game time, our clock) and how many.
+    private readonly Dictionary<byte, (uint Time, long Ms, int Records)> _outOfStep = new();
+    private long _noMajorityLoggedMs = -5000;
 
     public static bool HasRecord(PlayerInputSubPacket input) =>
         input.Payload.Length >= 3 + RecordSize && (input.Payload[2] & 0x80) != 0;
@@ -45,7 +55,7 @@ public sealed class SyncVote
     }
 
     // Judges the records that are complete; returns the players to drop.
-    public List<(byte Slot, string Why)> Judge(IReadOnlyCollection<byte> players, long nowMs)
+    public List<(byte Slot, string Why)> Judge(IReadOnlyCollection<byte> players, long nowMs, Func<byte, string> name)
     {
         var drop = new List<(byte, string)>();
         foreach (var (time, (firstMs, records)) in _byTime.OrderBy(e => e.Key).ToList())
@@ -57,20 +67,37 @@ public sealed class SyncVote
 
             var groups = records.Where(r => players.Contains(r.Key)).GroupBy(r => r.Value.State).OrderByDescending(g => g.Count()).ToList();
             int voters = groups.Sum(g => g.Count());
-            if (groups.Count == 1 || groups[0].Count() * 2 <= voters)
+            string Slots() => string.Join(" ", records.OrderBy(r => r.Key).Select(r => $"{r.Key}:{r.Value.Tag}/{r.Value.State:X8}"));
+            if (groups.Count > 1 && groups[0].Count() * 2 <= voters)
             {
-                if (groups.Count == 1) foreach (var slot in records.Keys) _strikes.Remove(slot);
+                if (nowMs - _noMajorityLoggedMs < 5000) continue;
+                _noMajorityLoggedMs = nowMs;
+                Logger.Warn($"DESYNC no majority at game time {time} ({voters} players; slot tag/state: {Slots()})");
                 continue;
             }
 
-            foreach (var slot in groups[0].Select(r => r.Key)) _strikes.Remove(slot);
+            foreach (var slot in groups[0].Select(r => r.Key))
+            {
+                if (!_outOfStep.Remove(slot, out var run)) continue;
+                Logger.Warn($"DESYNC {name(slot)} back in step at game time {time} after {run.Records} record(s) " +
+                            $"out of step (from game time {run.Time}, {nowMs - run.Ms} ms)");
+            }
             foreach (var (slot, _) in groups.Skip(1).SelectMany(g => g))
             {
-                int strikes = _strikes[slot] = _strikes.GetValueOrDefault(slot) + 1;
-                if (strikes == StrikesToKick)
+                if (!_outOfStep.TryGetValue(slot, out var run))
+                {
+                    run = (time, nowMs, 0);
+                    Logger.Warn($"DESYNC {name(slot)} out of step with {groups[0].Count()} of {voters} at game time {time} " +
+                                $"(slot tag/state: {Slots()})");
+                }
+                _outOfStep[slot] = run = (run.Time, run.Ms, run.Records + 1);
+                if (OutOfStepKickMs > 0 && nowMs - run.Ms >= OutOfStepKickMs)
+                {
+                    _outOfStep.Remove(slot);
                     drop.Add((slot, $"its game is out of step with the other {groups[0].Count()} of {voters} " +
-                                    $"(sync record at game time {time}, {strikes} in a row; slot tag/state: " +
-                                    string.Join(" ", records.OrderBy(r => r.Key).Select(r => $"{r.Key}:{r.Value.Tag}/{r.Value.State:X8}")) + ")"));
+                                    $"since game time {run.Time} ({run.Records} records, {nowMs - run.Ms} ms; at game time {time} " +
+                                    $"slot tag/state: {Slots()})"));
+                }
             }
         }
 
@@ -79,5 +106,9 @@ public sealed class SyncVote
         return drop;
     }
 
-    public void Forget(byte slot) => _strikes.Remove(slot);
+    public void Forget(byte slot)
+    {
+        if (_outOfStep.Remove(slot, out var run))
+            Logger.Warn($"DESYNC slot {slot} left while out of step (since game time {run.Time}, {run.Records} record(s))");
+    }
 }

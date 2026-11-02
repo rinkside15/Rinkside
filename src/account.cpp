@@ -80,12 +80,12 @@ struct Reply {
 
 // One authenticated JSON request to the match server.
 Reply Request(const Server& server, const std::string& token, const wchar_t* method,
-              const std::wstring& path, const std::string& body = "") {
+              const std::wstring& path, const std::string& body = "", DWORD timeout_ms = kTimeoutMs) {
   Reply reply;
   Internet session(WinHttpOpen(L"Rinkside-Menu/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
   if (!session) return reply;
-  WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
+  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
   Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
   if (!connection) return reply;
   Internet request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr,
@@ -419,6 +419,12 @@ std::optional<std::string> FetchUpdateNotice(const std::string& version, const s
                     L"/api/release?version=" + Escaped(version) + L"&platform=" + Escaped(platform));
   if (r.status != 200 || !r.body.is_object()) return {};
   return StringOr(r.body, "notice");
+}
+
+bool UploadDesyncTrace(const std::string& data) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/desync", data, 60000).status == 200;
 }
 
 bool SendGlobalChat(const std::string& text) {

@@ -85,4 +85,8 @@ bool SendGlobalChat(const std::string& text);
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.
 std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform);
 
+// Sends a Team Play game's sync snapshots (src/online/desync_trace.cpp) to the match server.
+// Blocks: call it from the trace's own thread.
+bool UploadDesyncTrace(const std::string& data);
+
 }  // namespace nhl::account
