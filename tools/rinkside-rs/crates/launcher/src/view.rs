@@ -70,6 +70,18 @@ pub struct View {
 
     // --- Account ---
     pub auth_busy: bool,
+    /// Signing in or linking with Discord: waiting on the browser.
+    pub discord_busy: bool,
+    /// That wait is for linking (Settings), not signing in (Account page).
+    pub discord_link_busy: bool,
+    pub discord_unlink_busy: bool,
+    /// While waiting: the code the browser's confirm page must show too.
+    pub discord_code: String,
+    /// The linked Discord account ("" when none) and its picture URL.
+    pub discord_name: String,
+    pub discord_avatar: String,
+    /// False for an account made with Discord until it sets a password.
+    pub has_password: bool,
     pub server: String,
 
     // --- Install ---
