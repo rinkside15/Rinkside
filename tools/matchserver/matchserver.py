@@ -117,6 +117,7 @@ import sqlite3
 import struct
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -295,6 +296,9 @@ class Accounts:
                 self._db.execute("ALTER TABLE users ADD COLUMN discord_name TEXT")
                 self._db.execute("ALTER TABLE users ADD COLUMN discord_avatar TEXT")
                 self._db.execute("ALTER TABLE users ADD COLUMN pw_set INTEGER NOT NULL DEFAULT 1")
+            # When the Discord picture was last looked up (DiscordPictures).
+            if "discord_checked" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN discord_checked REAL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) "
                              "WHERE discord_id IS NOT NULL")
 
@@ -426,8 +430,9 @@ class Accounts:
                 raise ApiError(401, "not logged in")
             if row[0] and row[0] != profile["id"]:
                 raise ApiError(409, "this account is linked to another Discord account; unlink it first")
-            self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ? WHERE id = ?",
-                             (profile["id"], profile["name"], profile["avatar"], user_id))
+            self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ?, "
+                             "discord_checked = ? WHERE id = ?",
+                             (profile["id"], profile["name"], profile["avatar"], time.time(), user_id))
 
     def unlink_discord(self, user_id: int) -> None:
         with self._lock, self._db:
@@ -437,8 +442,35 @@ class Accounts:
             if not row[0]:
                 # Its only way in: unlinking would lock the player out.
                 raise ApiError(409, "set a password first: this account signs in only with Discord")
-            self._db.execute("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL "
-                             "WHERE id = ?", (user_id,))
+            self._db.execute("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL, "
+                             "discord_checked = NULL WHERE id = ?", (user_id,))
+
+    def discord_due(self, before: float, limit: int) -> list[tuple[int, str]]:
+        """Linked accounts whose picture was last looked up before `before`, oldest first:
+        (user id, Discord id)."""
+        with self._lock:
+            return [(r[0], r[1]) for r in self._db.execute(
+                "SELECT id, discord_id FROM users WHERE discord_id IS NOT NULL "
+                "AND COALESCE(discord_checked, 0) < ? ORDER BY COALESCE(discord_checked, 0) LIMIT ?",
+                (before, limit))]
+
+    def discord_link_of(self, user_id: int) -> tuple[str, float] | None:
+        """(Discord id, when its picture was last looked up) for a linked account."""
+        with self._lock:
+            row = self._db.execute("SELECT discord_id, COALESCE(discord_checked, 0) FROM users "
+                                   "WHERE id = ? AND discord_id IS NOT NULL", (user_id,)).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def refresh_discord(self, user_id: int, discord_id: str, name: str | None, avatar: str | None) -> None:
+        """The Discord account's current name and picture (None: only note the lookup). Skipped
+        when the account was unlinked or linked to another Discord account meanwhile."""
+        with self._lock, self._db:
+            if name is None:
+                self._db.execute("UPDATE users SET discord_checked = ? WHERE id = ? AND discord_id = ?",
+                                 (time.time(), user_id, discord_id))
+            else:
+                self._db.execute("UPDATE users SET discord_name = ?, discord_avatar = ?, discord_checked = ? "
+                                 "WHERE id = ? AND discord_id = ?", (name, avatar, time.time(), user_id, discord_id))
 
     def register_discord(self, profile: dict, ip: str = "") -> tuple[int, str]:
         """A new account for a Discord account: its username from the Discord one (made to fit
@@ -1637,6 +1669,105 @@ def discord_avatar_url(discord_id: str, avatar: str | None) -> str:
     return f"https://cdn.discordapp.com/embed/avatars/{(int(discord_id) >> 22) % 6}.png"
 
 
+class DiscordPictures(threading.Thread):
+    """Keeps linked players' Discord names and pictures current. Discord drops an old
+    picture's address when a player changes it, so a stored one goes stale. With the Discord
+    application's bot token it looks each linked account up (GET /users/{id}): a player
+    opening RinkSide whose picture is older than POKE_AFTER, and everyone once a DAY, one
+    lookup every PACE seconds. Off without a token: pictures then refresh on Discord sign-in."""
+
+    API = "https://discord.com/api/v10/users/"
+    POKE_AFTER = 6 * 3600
+    DAY = 24 * 3600
+    PACE = 1.0
+
+    def __init__(self, accounts: Accounts, token: str | None):
+        super().__init__(daemon=True, name="discord-pictures")
+        self.accounts, self.token = accounts, token
+        self._poked: collections.OrderedDict[int, None] = collections.OrderedDict()
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.token)
+
+    def poke(self, user_id: int) -> None:
+        """A player opened RinkSide: look their picture up soon if it's old."""
+        if not self.enabled:
+            return
+        link = self.accounts.discord_link_of(user_id)
+        if link and time.time() - link[1] > self.POKE_AFTER:
+            with self._lock:
+                self._poked[user_id] = None
+            self._wake.set()
+
+    def fetch_user(self, discord_id: str) -> dict | None:
+        """{"name", "avatar"} for a Discord account, None when it no longer exists. Tests
+        replace this."""
+        req = urllib.request.Request(self.API + urllib.parse.quote(discord_id), headers={
+            "Authorization": f"Bot {self.token}", "User-Agent": "DiscordBot (https://nhllegacy.duckdns.org, 1)"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                user = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+        return {"name": user.get("username") or "", "avatar": discord_avatar_url(discord_id, user.get("avatar"))}
+
+    def next_up(self) -> tuple[int, str] | None:
+        """The next account to look up: a poked one, else the longest unchecked one due."""
+        with self._lock:
+            while self._poked:
+                uid, _ = self._poked.popitem(last=False)
+                link = self.accounts.discord_link_of(uid)
+                if link:
+                    return uid, link[0]
+        due = self.accounts.discord_due(time.time() - self.DAY, 1)
+        return due[0] if due else None
+
+    def step(self) -> bool:
+        """Looks one account up. False when nothing is due."""
+        job = self.next_up()
+        if not job:
+            return False
+        uid, discord_id = job
+        user = self.fetch_user(discord_id)
+        if user is None:  # the Discord account is gone: keep what we have
+            self.accounts.refresh_discord(uid, discord_id, None, None)
+        else:
+            self.accounts.refresh_discord(uid, discord_id, user["name"], user["avatar"])
+        return True
+
+    def run(self) -> None:
+        while self.enabled:
+            try:
+                busy = self.step()
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    log.error("Discord pictures: the bot token was refused; picture refresh is off")
+                    self.token = None
+                    return
+                wait = 60.0
+                if e.code == 429:
+                    try:
+                        wait = float(json.loads(e.read() or b"{}").get("retry_after", 60))
+                    except (ValueError, AttributeError):
+                        pass
+                log.warning("Discord pictures: HTTP %s, waiting %.0fs", e.code, wait)
+                time.sleep(min(max(wait, 1.0), 600.0))
+                continue
+            except Exception as e:  # network trouble: try again later
+                log.warning("Discord pictures: %s", e)
+                busy = False
+            if busy:
+                time.sleep(self.PACE)
+            else:
+                self._wake.wait(600)
+                self._wake.clear()
+
+
 DISCORD_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to mix up
 DISCORD_COOKIE = "rs_discord"
 
@@ -1872,7 +2003,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
-                 releases: ReleaseGate | None = None, discord: DiscordAuth | None = None):
+                 releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
+                 pictures: DiscordPictures | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -2083,6 +2215,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                                                                         b.get("new_password"))})
                 elif method == "GET" and path == "/api/me":
                     uid, name = self._user()
+                    if pictures:
+                        pictures.poke(uid)  # RinkSide opened: keep the Discord picture current
                     self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid)})
                 elif method == "POST" and path == "/api/discord/start":
                     b = self._body()
@@ -2274,9 +2408,10 @@ class MatchServer:
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
-                 public_url: str | None = None):
+                 public_url: str | None = None, discord_bot_token: str | None = None):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
+        self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
         self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
@@ -2288,12 +2423,14 @@ class MatchServer:
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases, discord=self.discord))
+            releases=self.releases, discord=self.discord, pictures=self.pictures))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
         self.relay.start()
         self.tunnel.start()
+        if self.pictures.enabled:
+            self.pictures.start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
 
     def stop(self) -> None:
@@ -2323,6 +2460,8 @@ def main() -> None:
                     "(https://nhllegacy.duckdns.org): Discord sends sign-ins back to <it>/auth/discord")
     ap.add_argument("--discord-client-id", help="the Discord application's client id (sign in with Discord)")
     ap.add_argument("--discord-secret-file", help="file holding the Discord application's client secret")
+    ap.add_argument("--discord-bot-token-file", help="file holding the Discord application's bot token: "
+                    "keeps linked players' Discord pictures current")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -2340,11 +2479,16 @@ def main() -> None:
     discord_secret = None
     if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
         discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
+    bot_token = None
+    if args.discord_bot_token_file and pathlib.Path(args.discord_bot_token_file).is_file():
+        bot_token = pathlib.Path(args.discord_bot_token_file).read_text().strip() or None
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
-                         args.discord_client_id, discord_secret, args.public_url)
+                         args.discord_client_id, discord_secret, args.public_url, bot_token)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
+    if not server.pictures.enabled:
+        log.info("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)")
     server.start()
     log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
              server.relay.port, server.tunnel.port, ", ".join(MODES))

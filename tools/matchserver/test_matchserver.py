@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -798,6 +799,39 @@ class MatchServerTest(unittest.TestCase):
         # Unlinking takes the picture away.
         self.call("POST", "/api/discord/unlink", {}, token=token)
         self.assertEqual(self.call("GET", "/api/players/Gwen")[1]["avatar"], "")
+
+    def test_discord_pictures_stay_current_with_the_bot_token(self):
+        token, plain = self.register("Joe"), self.register("Kim")
+        old = "https://cdn.discordapp.com/avatars/9/old.png?size=256"
+        self.discord_on({"c1": {"id": "9", "username": "jo", "name": "jo", "avatar": old}})
+        self.assertEqual(self.discord_flow("c1", "link", token)[1][1]["status"], "linked")
+        pics = self.server.pictures
+        self.assertFalse(pics.enabled)  # no token: nothing to do
+        pics.token = "bot-token"
+        looked_up = []
+        current = {"9": {"name": "jo_new", "avatar": "https://cdn.discordapp.com/avatars/9/new.png?size=256"}}
+        pics.fetch_user = lambda did: looked_up.append(did) or current.get(did)
+        # Just linked: not due, and opening RinkSide doesn't ask yet.
+        self.call("GET", "/api/me", token=token)
+        self.assertFalse(pics.step())
+        # Six hours on, opening RinkSide looks it up; the unlinked account never is.
+        db = self.server.accounts._db
+        db.execute("UPDATE users SET discord_checked = ? WHERE username = 'Joe'",
+                   (time.time() - pics.POKE_AFTER - 5,))
+        self.call("GET", "/api/me", token=token)
+        self.call("GET", "/api/me", token=plain)
+        self.assertTrue(pics.step())
+        self.assertFalse(pics.step())
+        self.assertEqual(looked_up, ["9"])
+        self.assertEqual(self.call("GET", "/api/players/Joe")[1]["avatar"], current["9"]["avatar"])
+        self.assertEqual(self.call("GET", "/api/me", token=token)[1]["discord"]["name"], "jo_new")
+        # Once a day, everyone linked; a Discord account that's gone keeps its last picture.
+        db.execute("UPDATE users SET discord_checked = ? WHERE username = 'Joe'", (time.time() - pics.DAY - 5,))
+        current.clear()
+        self.assertTrue(pics.step())
+        self.assertEqual(self.call("GET", "/api/players/Joe")[1]["avatar"],
+                         "https://cdn.discordapp.com/avatars/9/new.png?size=256")
+        self.assertFalse(pics.step())
 
     def test_discord_cancel_and_reuse(self):
         self.discord_on({})
