@@ -501,7 +501,15 @@
   const plink = (n) => `<a class="name" href="#player/${encodeURIComponent(n)}">${esc(n)}</a>`;
   // A player's circle: their Discord picture, or the first letter of their name.
   const av = (name, pic, cls = "") => `<span class="av ${cls}">${pic && pic.startsWith("https://")
-    ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc((name || "?")[0].toUpperCase())}</span>`;
+    ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-i="${esc((name || "?")[0].toUpperCase())}">`
+    : esc((name || "?")[0].toUpperCase())}</span>`;
+  // A picture that won't load (Discord drops old ones): the letter instead, or no corner circle.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.i === undefined) return;
+    if (img.parentElement && img.parentElement.classList.contains("corner")) img.parentElement.remove();
+    else img.replaceWith(document.createTextNode(img.dataset.i || "?"));
+  }, true);
   const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   function ago(t) {
