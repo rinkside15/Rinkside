@@ -289,6 +289,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   menu_scale_ = nhl::LoadMenuScale();
   chat_theme_ = nhl::LoadChatTheme();
   chat_scale_ = nhl::LoadChatScale();
+  chat_opacity_ = nhl::LoadChatOpacity();
   nhl::LoadMenuPlace(menu_place_);
   show_ping_ = nhl::LoadShowPing();
   hud_corner_ = nhl::LoadHudCorner();
@@ -864,6 +865,20 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       chat_scale_ = kScales[pick];
       nhl::SaveChatScale(chat_scale_);
       SetChatLook(chat_theme_, chat_scale_);
+    }
+    RowEnd();
+    static const int kOpacities[] = {20, 30, 50, 70, 90};
+    static const char* const kOpacityNames[] = {"20%", "30%", "50%", "70%", "90%"};
+    int solid = 1;
+    for (int i = 0; i < int(std::size(kOpacities)); ++i) {
+      if (kOpacities[i] == chat_opacity_) solid = i;
+    }
+    RowBegin("Background", "How see-through the chat box and its messages are.",
+             rinkside::SegmentedWidth(kOpacityNames, int(std::size(kOpacityNames))));
+    if (rinkside::Segmented("##chat_opacity", &solid, kOpacityNames, int(std::size(kOpacityNames)))) {
+      chat_opacity_ = kOpacities[solid];
+      nhl::SaveChatOpacity(chat_opacity_);
+      SetChatOpacity(chat_opacity_);
     }
     RowEnd();
   }

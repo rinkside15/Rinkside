@@ -201,6 +201,9 @@ inline void SaveChatTheme(int theme) {
   SaveSetting("chat_theme", theme == kChatLight ? "light" : theme == kChatLikeMenu ? "menu" : "dark");
 }
 inline int LoadChatScale() { return LoadInt("chat_scale", 100, 60, 160); }
+// How solid the chat's glass is, percent (faint by default: the text has a shadow).
+inline int LoadChatOpacity() { return LoadInt("chat_opacity", 30, 10, 100); }
+inline void SaveChatOpacity(int percent) { SaveSetting("chat_opacity", std::to_string(percent)); }
 inline void SaveChatScale(int percent) { SaveSetting("chat_scale", std::to_string(percent)); }
 
 // The F1 menu's size, in percent of its normal size for the window (text,

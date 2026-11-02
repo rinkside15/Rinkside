@@ -128,6 +128,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
   int chat_theme_ = 0;    // nhl::ChatTheme, the Chat section's choice
   int chat_scale_ = 100;  // the chat box's size, percent
+  int chat_opacity_ = 30;  // its glass, percent
   void DrawThemePicker();                     // Light / Dark / System
   // Your picture or initial (Discord picture address; header and Profile).
   void DrawFace(const std::string& name, const std::string& picture, float size);
