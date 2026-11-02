@@ -580,6 +580,8 @@
     setText(sw, creating ? "Sign in" : "Create one");
     sw.disabled = busy;
     setText($("#acctServer"), S.server);
+    show($("#forgotLine"), !creating);
+    $("#forgotBtn").disabled = busy || S.discord_busy;
 
     // Sign in (or sign up) with Discord: finished in the browser.
     const waiting = S.discord_busy && !S.discord_link_busy;
@@ -590,6 +592,7 @@
     setText($("#discordCode"), S.discord_code);
   }
   $("#discordBtn").addEventListener("click", () => call("discord_login"));
+  $("#forgotBtn").addEventListener("click", () => call("discord_reset"));
   $("#discordCancel").addEventListener("click", () => call("discord_cancel"));
   for (const el of Object.values(acct)) el.addEventListener("input", renderAccount);
   acct.user.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); acct.pass.focus(); } });
@@ -686,6 +689,7 @@
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   let passwordChanges = null;
+  let wasReset = false;
 
   function renderSettings() {
     show($("#gfxSec"), S.installed);
@@ -740,12 +744,20 @@
     show($("#discordLinkWait"), linking && S.discord_code !== "");
     setText($("#discordLinkCode"), S.discord_code);
 
-    // An account made with Discord sets its first password without a current one.
-    show($("#pwCurBox"), S.has_password);
-    setText($("#pwTitle"), S.has_password ? "Change password" : "Set a password");
-    setText($("#pwNote"), S.has_password ? "A new password signs out every other PC."
+    // An account made with Discord sets its first password without a current one, and so
+    // does a forgotten one after signing in with Discord.
+    const reset = S.password_reset;
+    show($("#pwCurBox"), S.has_password && !reset);
+    setText($("#pwTitle"), reset ? "Set a new password" : S.has_password ? "Change password" : "Set a password");
+    setText($("#pwNote"), reset ? "You signed in with Discord, so your old password isn't needed."
+      : S.has_password ? "A new password signs out every other PC."
       : "Lets you sign in with your username and password too.");
-    setText($("#pwBtn"), S.has_password ? "Change" : "Set");
+    setText($("#pwBtn"), S.has_password && !reset ? "Change" : "Set");
+    if (reset && !wasReset) {
+      $("#pwForm").scrollIntoView({ block: "center" });
+      setTimeout(() => $("#pwNew").focus(), 300);
+    }
+    wasReset = reset;
     // The password fields clear once a change goes through.
     if (passwordChanges !== null && S.password_changes !== passwordChanges) {
       for (const id of ["#pwCur", "#pwNew", "#pwAgain"]) $(id).value = "";
@@ -755,7 +767,7 @@
   }
   function paintPasswordButton() {
     if (!S) return;
-    $("#pwBtn").disabled = S.password_busy || (S.has_password && $("#pwCur").value === "") || $("#pwNew").value === "";
+    $("#pwBtn").disabled = S.password_busy || (S.has_password && !S.password_reset && $("#pwCur").value === "") || $("#pwNew").value === "";
   }
   $("#discordLinkBtn").addEventListener("click", () => call("discord_link"));
   $("#discordUnlinkBtn").addEventListener("click", () => call("discord_unlink"));

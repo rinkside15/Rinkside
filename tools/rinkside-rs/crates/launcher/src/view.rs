@@ -160,6 +160,8 @@ pub struct View {
     pub update_note: String,
     pub auto_update: bool,
     pub password_busy: bool,
+    /// Signed in with Discord after a forgotten password: a new one needs no current one.
+    pub password_reset: bool,
     /// Counts finished password changes (the page clears its fields).
     pub password_changes: i32,
 }

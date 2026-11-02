@@ -86,6 +86,9 @@ pub struct App {
     /// The code the browser's confirm page shows too, once the server gave it.
     discord_code: Arc<Mutex<String>>,
     discord_unlink: Job<HttpResult>,
+    /// After a "forgot password" Discord sign-in: the one-time key that sets a new
+    /// password without the old one.
+    reset_key: String,
     /// The account's Discord link and whether it has a password (/api/me), for this token.
     me: Job<HttpResult>,
     me_for: Option<String>,
@@ -180,6 +183,7 @@ impl App {
             discord_cancel: Arc::default(),
             discord_code: Arc::default(),
             discord_unlink: Job::default(),
+            reset_key: String::new(),
             me: Job::default(),
             me_for: None,
             password_changes: 0,
@@ -260,9 +264,11 @@ impl App {
 
     // ------------------------------------------------------------ discord --
 
-    /// Sign in (or sign up) with Discord, or link it to this account: the server
-    /// gives a Discord page to open in the browser, then the outcome to ask for.
-    fn start_discord(&mut self, link: bool) {
+    /// Sign in (or sign up) with Discord, link it to this account, or sign in to set
+    /// a forgotten password ("login", "link", "reset"): the server gives a Discord page
+    /// to open in the browser, then the outcome to ask for.
+    fn start_discord(&mut self, mode: &'static str) {
+        let link = mode == "link";
         if self.discord.busy() || (link && self.cfg.token.is_empty()) {
             return;
         }
@@ -272,7 +278,7 @@ impl App {
         let code = Arc::clone(&self.discord_code);
         code.lock().unwrap().clear();
         self.view.discord_link_busy = link;
-        self.discord.run(move || discord_flow(&server, &token, link, &cancel, &code));
+        self.discord.run(move || discord_flow(&server, &token, mode, &cancel, &code));
     }
 
     fn finish_discord(&mut self) {
@@ -290,9 +296,16 @@ impl App {
                 self.me_for = Some(self.cfg.token.clone());
                 self.apply_discord(&r.body);
                 self.stats_for = None;
-                self.view.page = "Play".into();
                 let user = self.cfg.username.clone();
-                self.toast(format!("Signed in with Discord as {user}"));
+                self.reset_key = r.str("reset");
+                if self.reset_key.is_empty() {
+                    self.view.page = "Play".into();
+                    self.toast(format!("Signed in with Discord as {user}"));
+                } else {
+                    // A forgotten password: straight to setting a new one.
+                    self.view.page = "Settings".into();
+                    self.toast(format!("Signed in as {user}. Set a new password below"));
+                }
             } else {
                 self.apply_discord(&r.body);
                 let name = self.view.discord_name.clone();
@@ -938,7 +951,9 @@ impl App {
                 self.view.auto_update = self.cfg.auto_update;
                 self.cfg.save();
             }
-            "discord_login" | "discord_link" => self.start_discord(action == "discord_link"),
+            "discord_login" => self.start_discord("login"),
+            "discord_link" => self.start_discord("link"),
+            "discord_reset" => self.start_discord("reset"),
             "discord_cancel" => self.discord_cancel.store(true, Ordering::Relaxed),
             "discord_unlink" => {
                 let work = self.api("POST", "/api/discord/unlink".into(), Some(json!({})));
@@ -958,7 +973,11 @@ impl App {
                     self.toast("The new passwords don't match");
                     return;
                 }
-                let body = json!({"password": text("current"), "new_password": text("fresh")});
+                let body = if self.reset_key.is_empty() {
+                    json!({"password": text("current"), "new_password": text("fresh")})
+                } else {
+                    json!({"reset": self.reset_key, "new_password": text("fresh")})
+                };
                 let work = self.api("POST", "/api/password".into(), Some(body));
                 self.password.run(work);
             }
@@ -1035,8 +1054,12 @@ impl App {
                 self.cfg.save();
                 self.me_for = None; // has a password now
                 self.password_changes += 1;
+                self.reset_key.clear();
                 self.toast("Password changed - every other PC is signed out");
             } else if !self.signed_out(&r) {
+                if r.status == 403 {
+                    self.reset_key.clear(); // an expired reset: the current password again
+                }
                 self.toast(r.error);
             }
         }
@@ -1184,6 +1207,10 @@ impl App {
         self.view.update_busy = self.update.busy();
         self.view.update_note = self.update_note.clone();
         self.view.password_busy = self.password.busy();
+        if self.cfg.token.is_empty() {
+            self.reset_key.clear();
+        }
+        self.view.password_reset = !self.reset_key.is_empty();
         self.view.password_changes = self.password_changes;
 
         // The status line.
@@ -1430,8 +1457,7 @@ pub fn start(handle: AppHandle, app: Shared) {
 
 /// The Discord browser flow, on a job thread: start it, open the Discord page,
 /// then ask for the outcome until there is one (or it's cancelled: status 499).
-fn discord_flow(server: &str, token: &str, link: bool, cancel: &AtomicBool, code: &Mutex<String>) -> HttpResult {
-    let mode = if link { "link" } else { "login" };
+fn discord_flow(server: &str, token: &str, mode: &str, cancel: &AtomicBool, code: &Mutex<String>) -> HttpResult {
     let start = http::request("POST", server, "/api/discord/start", Body::Json(&json!({"mode": mode})), token);
     if !start.ok() {
         return start;

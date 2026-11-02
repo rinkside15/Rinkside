@@ -322,6 +322,8 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .lbl { display: flex; justify-content: space-between; margin: 20px 0 8px; font-weight: 700; }
 .lbl small { font-weight: 500; font-size: 12px; color: var(--ink-3); }
 .lbl small.warn { color: var(--warn); }
+.forgot { margin-top: 10px; font-size: 13px; }
+.forgot small { color: var(--ink-3); }
 
 /* The switch: Apple's, in rink blue. The knob springs across and stretches
    while pressed. */
