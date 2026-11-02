@@ -38,6 +38,7 @@ fn main() {
     // The launcher's light or dark choice, if it was installed before.
     ui.global::<Theme>().set_mode(rinkside_core::config::Config::load().theme.into());
     let state = ui.global::<SetupState>();
+    state.set_round_corners(cfg!(target_os = "linux"));
     state.set_folder(install::default_folder().to_string_lossy().into_owned().into());
     state.set_menu_label(if cfg!(windows) { "Start menu shortcut" } else { "Applications menu entry" }.into());
     if let Some(launcher) = install::installed_launcher() {

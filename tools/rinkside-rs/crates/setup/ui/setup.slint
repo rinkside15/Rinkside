@@ -53,6 +53,8 @@ export global SetupState {
     in property <string> status;
     in property <float> progress;
     in property <string> error;
+    // Linux: draw the rounded corners (the window is transparent around them).
+    in property <bool> round-corners;
     callback browse();
     callback install();
     callback cancel();
@@ -259,10 +261,18 @@ export component SetupWindow inherits Window {
     no-frame: true;
     width: 640px;
     height: 560px;
-    background: Theme.ground;
+    background: SetupState.round-corners ? transparent : Theme.ground;
+    property <length> corner: SetupState.round-corners && !WindowChrome.maximized ? 10px : 0px;
     default-font-size: 14px;
     default-font-family: "Archivo";
 
+    // Linux has no system call for rounded windows: there the window is
+    // transparent and this frame draws its rounded edge. Windows 11 rounds
+    // the window itself (chrome.rs).
+    Rectangle {
+    border-radius: root.corner;
+    clip: true;
+    background: Theme.ground;
     VerticalLayout {
         // Title bar.
         Rectangle {
@@ -395,6 +405,7 @@ export component SetupWindow inherits Window {
             }
         }
     }
+    }
     // A hairline around the window, since it has no system frame.
-    Rectangle { border-width: 1px; border-color: Theme.rule-2; }
+    Rectangle { border-width: 1px; border-color: Theme.rule-2; border-radius: root.corner; }
 }
