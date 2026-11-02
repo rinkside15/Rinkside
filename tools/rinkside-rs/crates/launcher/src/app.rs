@@ -717,6 +717,8 @@ impl App {
             self.api("POST", "/api/friends".into(), Some(json!({"username": name})))
         };
         self.friend_action.run(work);
+        // Shown at once; the refresh after the server's answer confirms it (or puts it back).
+        guess_friend_change(&mut self.friends_body, method, &name);
     }
 
     // ----------------------------------------------------------- settings --
@@ -1335,6 +1337,33 @@ fn string_list(body: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The friends list as it will be once the server takes `method` for `name`:
+/// accepting moves a request into the friends, removing drops the name everywhere.
+fn guess_friend_change(body: &mut Value, method: &str, name: &str) {
+    let Some(map) = body.as_object_mut() else { return };
+    let same = |v: &Value| {
+        v.as_str().or_else(|| v.get("username").and_then(Value::as_str)).is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    let incoming = map.get("incoming").and_then(Value::as_array).is_some_and(|l| l.iter().any(same));
+    if method == "DELETE" || incoming {
+        for key in ["incoming", "outgoing", "friends"] {
+            if let Some(list) = map.get_mut(key).and_then(Value::as_array_mut) {
+                list.retain(|v| !same(v));
+            }
+        }
+    }
+    if method != "DELETE" && incoming {
+        let avatar = map.get("avatars").and_then(|a| a.get(name)).cloned().unwrap_or(json!(""));
+        if let Some(friends) = map.get_mut("friends").and_then(Value::as_array_mut) {
+            let at = friends
+                .iter()
+                .position(|f| f.get("username").and_then(Value::as_str).is_some_and(|n| n.to_lowercase() > name.to_lowercase()))
+                .unwrap_or(friends.len());
+            friends.insert(at, json!({"username": name, "online": false, "status": null, "avatar": avatar}));
+        }
+    }
+}
+
 /// A person's first letter, for their avatar.
 fn initial(name: &str) -> String {
     name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
@@ -1553,4 +1582,29 @@ fn demo(v: &mut View) {
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;
     v.outgoing = vec!["canucks99".into()];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepting_and_removing_show_at_once() {
+        let mut body = json!({
+            "friends": [{"username": "amy"}, {"username": "zed"}],
+            "incoming": ["Mo"], "outgoing": ["kai"], "avatars": {"Mo": "https://cdn.discordapp.com/x.png"}
+        });
+        guess_friend_change(&mut body, "POST", "Mo");
+        let names: Vec<&str> = body["friends"].as_array().unwrap().iter().map(|f| f["username"].as_str().unwrap()).collect();
+        assert_eq!(names, ["amy", "Mo", "zed"]);
+        assert_eq!(body["friends"][1]["avatar"], "https://cdn.discordapp.com/x.png");
+        assert!(body["incoming"].as_array().unwrap().is_empty());
+        // Adding someone new only sends a request: nothing moves.
+        guess_friend_change(&mut body, "POST", "newbie");
+        assert_eq!(body["friends"].as_array().unwrap().len(), 3);
+        guess_friend_change(&mut body, "DELETE", "KAI");
+        assert!(body["outgoing"].as_array().unwrap().is_empty());
+        guess_friend_change(&mut body, "DELETE", "zed");
+        assert_eq!(body["friends"].as_array().unwrap().len(), 2);
+    }
 }

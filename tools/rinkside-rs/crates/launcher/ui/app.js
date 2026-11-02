@@ -780,12 +780,13 @@
     if (accept) acts.push(`<button type="button" class="iconbtn solid" data-f="accept" data-n="${esc(name)}" aria-label="Accept ${esc(name)}">${icon("check")}</button>`);
     if (add) acts.push(`<button type="button" class="iconbtn" data-f="add" data-n="${esc(name)}" aria-label="Add ${esc(name)}">${icon("plus")}</button>`);
     if (remove) acts.push(`<button type="button" class="iconbtn danger ${hoverOnly ? "hover-only" : ""}" data-f="remove" data-n="${esc(name)}" aria-label="Remove ${esc(name)}">${icon("x")}</button>`);
-    return `<div class="person ${dim ? "dim" : ""}">
+    return `<div class="person ${dim ? "dim" : ""}" data-k="${esc(name)}">
       <span class="avatar ${dim ? "dim" : ""}">${face(avatar, initial)}${online ? '<span class="on"></span>' : ""}</span>
       <span class="who"><b>${esc(name)}</b>${status ? `<span class="${tone || ""}">${esc(status)}</span>` : ""}</span>${acts.join("")}</div>`;
   }
   const group = (t, n) => `<p class="group"><span>${esc(t)}</span><span>${n ?? ""}</span></p>`;
 
+  let railShown = new Set();
   function renderRail() {
     show($("#railOut"), !S.signed_in);
     show($("#railAdd"), S.signed_in);
@@ -798,7 +799,9 @@
 
     const list = $("#railList");
     if (!S.signed_in) { rebuild(list, "out", () => ""); return; }
-    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.request_avatars, S.online_players, S.friends_loaded, S.friends_busy, S.friend_action_busy]);
+    // Rebuilt only when the people change (busy flags alone would replay every row's fade).
+    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.request_avatars, S.online_players, S.friends_loaded,
+      !S.friends_loaded && S.friends_busy]);
     rebuild(list, key, () => {
       const h = [];
       if (!S.friends_loaded) {
@@ -831,6 +834,14 @@
       h.push(`<div class="rail-note"><b>Playing a friend</b><p>Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join.</p></div>`);
       return h.join("");
     });
+    // Only rows that weren't there before fade in.
+    const shown = new Set();
+    $$("#railList .person").forEach((el) => {
+      const id = el.dataset.k;
+      if (!railShown.has(id)) el.classList.add("new");
+      shown.add(id);
+    });
+    railShown = shown;
     $$("#railList button[data-f]").forEach((b) => { b.disabled = S.friend_action_busy; });
   }
   $("#railList").addEventListener("click", (e) => {

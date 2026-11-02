@@ -650,7 +650,8 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .rail-list::-webkit-scrollbar { width: 8px; }
 .rail-list::-webkit-scrollbar-thumb { background: var(--rule-2); border: 2px solid transparent; background-clip: padding-box; }
 .group { display: flex; justify-content: space-between; padding: 16px 20px 6px; font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); }
-.person { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0 8px; padding: 0 6px 0 10px; border-radius: var(--r-m); transition: background-color .15s; animation: fade-in .35s var(--ease) both; }
+.person { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0 8px; padding: 0 6px 0 10px; border-radius: var(--r-m); transition: background-color .15s; }
+.person.new { animation: fade-in .35s var(--ease) both; }
 .person:hover { background: var(--hover); }
 .person .avatar { width: 32px; height: 32px; font-size: 14px; }
 .person .who { flex: 1; min-width: 0; line-height: 1.3; }
