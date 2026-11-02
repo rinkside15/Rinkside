@@ -449,17 +449,8 @@ class GmConnected:
             db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
                            [(league, s.get("type"), s.get("tier"), s.get("value", 0)) for s in b.get("states") or []])
             return 200, {}
-        if rest.startswith("member/list"):
-            members = [json.loads(r[0]) for r in db.execute("SELECT doc FROM gmc_members WHERE league = ?", (league,))]
-            role = q.get("role")
-            if role == "gm":
-                members = [m for m in members if m.get("teamid", -1) >= 0]
-            elif role:
-                members = [m for m in members if m.get("role") == role]
-            return 200, {"member": members}
-        if rest == "member/info":
-            r = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", (league, me)).fetchone()
-            return 200, {"member": [json.loads(r[0])] if r else []}
+        if rest.startswith("member/"):
+            return self.member_route(db, league, rest, q, b, me, info)
         if rest == "team/info":
             ids = set(b.get("listTeamId") or [])
             # Without the rosters (team/<id>/roster has them): the game reads a reply into a 50 KB buffer.
@@ -477,12 +468,88 @@ class GmConnected:
 
     def set_today(self, db, league, info):
         """The league's date (state 0: a day number) is the start of its current period: a GM
-        Connected game leaves it to the server (it writes -1). An advance plays the period from it
-        and must end on the next period's start, or it fails."""
+        Connected game leaves it to the server (it writes -1). An advance moves the period on, and
+        the game then plays the new period from that date."""
         if "tickStartYear" not in info:
             return
         today = day_number(game_date(info["tickStartYear"], info["tickStartMonth"], info["tickStartDay"]))
         db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, today))
+
+    # --- members -----------------------------------------------------------------------------------
+    # A member: {competitionid, id, teamid (-1 none), personaid (the player's XUID), the game
+    # counts, role ("commish", "gm", "member", "pending" while a join request waits)}.
+    def members(self, db, league):
+        return [json.loads(r[0]) for r in db.execute("SELECT doc FROM gmc_members WHERE league = ?", (league,))]
+
+    def save_member(self, db, league, member):
+        db.execute("INSERT OR REPLACE INTO gmc_members VALUES (?, ?, ?)",
+                   (league, member["personaid"], json.dumps(member)))
+
+    def recount(self, db, league, info):
+        info["mbrs"] = sum(1 for m in self.members(db, league) if m.get("role") != "pending")
+        db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+
+    def member_route(self, db, league, rest, q, b, me, info):
+        members = self.members(db, league)
+        by_id = {m["id"]: m for m in members}
+        if rest == "member/list":
+            role = q.get("role")
+            if role == "gm":
+                members = [m for m in members if m.get("teamid", -1) >= 0 and m.get("role") != "pending"]
+            elif role:
+                members = [m for m in members if m.get("role") == role]
+            if "teamId" in q:
+                members = [m for m in members if m.get("teamid") == int(q["teamId"])]
+            return 200, {"member": members}
+        if rest == "member/info":
+            return 200, {"member": [m for m in members if m.get("personaid") == me]}
+        m = re.match(r"member/(-?\d+)/info$", rest)
+        if m:
+            who = int(m.group(1))
+            return 200, {"member": [x for x in members if who in (x["id"], x.get("personaid"))]}
+        m = re.match(r"member/(-?\d+)/join$", rest)
+        if m:
+            mine = next((x for x in members if x.get("personaid") == me), None)
+            if mine is None:
+                settings = self.settings_of(db, league)
+                team = b.get("teamid", b.get("teamId", -1)) if isinstance(b, dict) else -1
+                mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
+                        "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
+                        "counthumangameended": 0, "role": "gm" if settings.get("ispublic", True) else "pending"}
+                self.save_member(db, league, mine)
+                self.recount(db, league, info)
+                log.info("gmc: %d joined league %d (%s)", me, league, mine["role"])
+            return 200, {"member": [mine]}
+        m = re.match(r"member/(-?\d+)/approve$", rest)
+        if m and int(m.group(1)) in by_id:
+            target = dict(by_id[int(m.group(1))], role="gm")
+            self.save_member(db, league, target)
+            self.recount(db, league, info)
+            return 200, {}
+        m = re.match(r"member/(-?\d+)/delete$", rest)
+        if m and int(m.group(1)) in by_id:
+            db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?",
+                       (league, by_id[int(m.group(1))]["personaid"]))
+            self.recount(db, league, info)
+            return 200, {}
+        m = re.match(r"member/(-?\d+)/team/(-?\d+)/update/role/(\w+)$", rest)
+        if m and int(m.group(1)) in by_id:
+            target = dict(by_id[int(m.group(1))], teamid=int(m.group(2)), role=m.group(3))
+            self.save_member(db, league, target)
+            return 200, {}
+        m = re.match(r"member/(-?\d+)/team/(-?\d+)/isCpugame/(\w+)/gameStarted/update$", rest)
+        if m and int(m.group(1)) in by_id:
+            target = dict(by_id[int(m.group(1))])
+            key = "countcpugamestarted" if m.group(3).lower() == "true" else "counthumangamestarted"
+            target[key] = target.get(key, 0) + 1
+            self.save_member(db, league, target)
+            return 200, {}
+        log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+        return 200, {}
+
+    def settings_of(self, db, league):
+        row = db.execute("SELECT settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
+        return json.loads(row[0]) if row else {}
 
     # --- an advance (the commissioner's game simulates the next schedule period) -----------------
     def tick_route(self, db, league, step, info, settings):
@@ -494,13 +561,15 @@ class GmConnected:
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
             db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
-            self.set_today(db, league, info)
             if "tickEndYear" in info:
                 end = game_date(info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"])
                 start = end + datetime.timedelta(days=1)
                 last = start + datetime.timedelta(days=period_days(settings) - 1)
                 info.update(tick_fields("tickStart", start), **tick_fields("tickEnd", last))
                 db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+                # The advance reads the league's date back and plays the period from it; it does
+                # not move it, and it succeeds only when the date is the period's start.
+                self.set_today(db, league, info)
                 log.info("gmc: league %d advance to %s .. %s", league, start, last)
             return 200, {}
         if step == "end":
@@ -554,11 +623,13 @@ class GmConnected:
         if m:
             player, period, year = m.group(1), m.group(2), m.group(3)
             league_q = q.get("league")
+            wanted = set(b.get("listPlayerId") or []) if isinstance(b, dict) else set()
             out = [d for d in self.docs(db, league, "playerstats") if d.get("periodType") == period
                    and (player is None or d.get("playerId") == int(player))
+                   and (not wanted or d.get("playerId") in wanted)
                    and (year is None or d.get("year") == int(year))
                    and (league_q is None or d.get("league") == int(league_q))]
-            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]}
+            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]} if out else {}
         if rest == "stats/game/list":
             want = {g.get("gameId") for g in b.get("gamestats") or [] if isinstance(g, dict)}
             return 200, {"gamestats": [g for g in self.docs(db, league, "gamestats") if not want or g.get("gameId") in want]}
@@ -618,6 +689,10 @@ class GmConnected:
             return 200, {}
         root, ids = COLLECTIONS[name]
         verb = parts[-1]
+        # <name>/<team>/<verb> (tradeblock/29/list): that team's records
+        team = int(parts[1]) if len(parts) == 3 and re.fullmatch(r"-?\d+", parts[1]) else None
+        if team is not None:
+            q = dict(q, teamid=str(team))
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
             if q.get("count") == "true":  # a count: the game reads its "number" alone
@@ -628,7 +703,8 @@ class GmConnected:
             records = [own(d, league) for d in records]
             if root in COMPACT:  # big lists: zero fields left out (the game's records start at 0)
                 records = [{k: v for k, v in d.items() if v != 0} for d in records]
-            return 200, {root: records}
+            # An empty list is no list ({"newsItems": []} crashed the hub; {} is what EA's said).
+            return 200, {root: records} if records else {}
         if verb in ("add", "update", "addupdate", "addOrUpdate", "Update"):
             items = b.get(root) if isinstance(b, dict) else None
             if items is None and isinstance(b, dict):

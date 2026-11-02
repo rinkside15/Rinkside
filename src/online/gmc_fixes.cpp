@@ -96,7 +96,17 @@ static thread_local uint32_t g_position_draws = 0;
 static thread_local int g_in_position_search = 0;
 REX_EXTERN(__imp__sub_8298A438);
 extern "C" REX_FUNC(sub_8298A438) {
-  GmcTracePositions(base, ctx.r3.u32);
+  const uint32_t sim = ctx.r3.u32;
+  GmcTracePositions(base, sim);
+  // A side with nobody counted on the ice (it happened in simulated overtime) has no one to
+  // find: the event is left out.
+  for (uint32_t side = 0; side < 2; ++side) {
+    if (int32_t(REX_LOAD_U32(sim + (4509 + side) * 4)) <= 0 || int32_t(REX_LOAD_U32(sim + 18036 + side * 4)) <= 0) {
+      static int logged = 0;
+      if (logged++ < 20) REXLOG_WARN("[gmc] simulation: side {} has nobody on the ice; event skipped", side);
+      return;
+    }
+  }
   g_position_draws = 0;
   ++g_in_position_search;
   __imp__sub_8298A438(ctx, base);

@@ -141,9 +141,11 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", "tickprocessing/start")
         info = self.league_call("GET", "info")[1]["competition"]
         self.assertEqual((info["tickStartDay"], info["tickEndDay"], info["tickEndMonth"]), (10, 23, 8))
+        self.assertEqual(today(), 42256)  # the new period's start
         self.league_call("POST", "player/0/update", {"bio": {"playerId": 0, "jersey": 99}})
         self.league_call("GET", "tickprocessing/restore")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["tickStartDay"], 8)
+        self.assertEqual(today(), 42254)
         self.assertNotIn("jersey", self.league_call("GET", "player/0/info")[1]["bio"])
         self.league_call("GET", "tickprocessing/start")
         self.league_call("GET", "tickprocessing/end")
@@ -162,6 +164,21 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1]["stats"], [])
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
+
+    def test_join_and_roles(self):
+        joined = self.league_call("GET", f"member/8/join", who=8)[1]["member"][0]
+        self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", -1))
+        self.league_call("GET", f"member/{joined['id']}/team/1/update/role/gm")
+        gms = self.league_call("GET", "member/list?role=gm")[1]["member"]
+        self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])
+        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 2)
+        self.assertEqual(len(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"]), 1)
+        self.league_call("GET", f"member/{joined['id']}/delete")
+        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 1)
+
+    def test_team_scoped_lists(self):
+        self.league_call("POST", "tradeblock/1/add", {"tradeblock": [{"consoleKey": 1, "teamId": 1}, {"consoleKey": 2, "teamId": 0}]})
+        self.assertEqual([d["consoleKey"] for d in self.league_call("GET", "tradeblock/1/list")[1]["tradeblock"]], [1])
 
     def test_new_league_has_the_game_states(self):
         st = self.league_call("POST", "states/list", {"states": [{"type": 79, "tier": 0}, {"type": 19, "tier": 0}]})[1]
