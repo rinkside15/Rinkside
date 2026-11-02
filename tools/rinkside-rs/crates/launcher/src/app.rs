@@ -1,18 +1,17 @@
-//! The launcher's behavior: what each page's buttons do, and a tick (10 a
-//! second) that collects finished background work and refreshes the window.
-//! Same behavior as the C++ launcher (tools/launcher/main.cpp).
+//! The launcher's behavior: what each page's buttons do (`call`), and a tick
+//! (10 a second) that collects finished background work and refreshes the
+//! view the window shows.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use rinkside_core::config::Config;
 use rinkside_core::game_settings::GameSettings;
@@ -22,7 +21,8 @@ use rinkside_core::{launch, mover, packs, paths, updater};
 
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
-use crate::{profile, AppWindow, Friend, LauncherState, OnlinePlayer, Profile};
+use crate::profile;
+use crate::view::{Friend, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
 
@@ -46,6 +46,8 @@ struct LaunchPrep {
 pub struct App {
     cfg: Config,
     exe_dir: PathBuf,
+    handle: Option<AppHandle>,
+    pub view: View,
     toast: String,
     toast_at: Instant,
 
@@ -76,7 +78,8 @@ pub struct App {
     friends_first: bool,
     password: Job<HttpResult>,
     password_changes: i32,
-    dialog: Job<Option<(String, PathBuf)>>,
+    /// A file or folder the player picked: (what it was for, the path).
+    picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
     moving: Job<Result<(PathBuf, String), String>>,
     move_done: Arc<AtomicU64>,
@@ -84,25 +87,56 @@ pub struct App {
 
     install: Arc<Mutex<InstallState>>,
     install_failure: String,
-    /// A finished install switches to the Play page.
-    page_after_install: bool,
     game: Option<Child>,
 
     settings: Option<GameSettings>,
     settings_for: String,
     settings_at: Instant,
+    settings_key: String,
     runners: Vec<Runner>,
-    quit: bool,
+    runner_key: String,
+    pub quit: bool,
 }
 
-pub type Shared = Rc<RefCell<App>>;
+pub type Shared = Arc<Mutex<App>>;
 
 impl App {
     pub fn new(cfg: Config, exe_dir: PathBuf) -> Self {
         let runners = runner::detect_all(&cfg.proton_dir);
+        let install_to = if cfg.install_dir.is_empty() {
+            exe_dir.join("NHL Legacy").to_string_lossy().into_owned()
+        } else {
+            cfg.install_dir.clone()
+        };
+        let start_on_play = cfg.installed() || !game_runs_here();
+        let mut page = if start_on_play { "Play" } else { "Install" }.to_string();
+        // NHLLAUNCHER_TAB=<page>: open on that page (design review).
+        if let Ok(tab) = std::env::var("NHLLAUNCHER_TAB") {
+            page = tab;
+        }
+        let view = View {
+            page,
+            friends_open: true,
+            theme: cfg.theme.clone(),
+            server: cfg.server.clone(),
+            version: updater::release_version(&exe_dir),
+            packaged: updater::packaged_release(&exe_dir),
+            auto_update: cfg.auto_update,
+            game_supported: game_runs_here(),
+            show_runner: !cfg!(windows) && game_runs_here(),
+            proton_dir: cfg.proton_dir.clone(),
+            iso_path: cfg.last_iso.clone(),
+            install_to,
+            latest_art: true,
+            window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
+            upscale_names: App::upscale_names("bilinear"),
+            ..View::default()
+        };
         Self {
             cfg,
             exe_dir,
+            handle: None,
+            view,
             toast: String::new(),
             toast_at: Instant::now(),
             auth: Job::default(),
@@ -130,18 +164,19 @@ impl App {
             friends_first: true,
             password: Job::default(),
             password_changes: 0,
-            dialog: Job::default(),
+            picked: Arc::default(),
             moving: Job::default(),
             move_done: Arc::default(),
             move_total: Arc::default(),
             install: Arc::default(),
             install_failure: String::new(),
-            page_after_install: false,
             game: None,
             settings: None,
             settings_for: String::new(),
             settings_at: Instant::now(),
+            settings_key: String::new(),
             runners,
+            runner_key: String::new(),
             quit: false,
         }
     }
@@ -178,6 +213,29 @@ impl App {
         move || match body {
             Some(b) => http::request(method, &server, &path, Body::Json(&b), &token),
             None => http::request(method, &server, &path, Body::None, &token),
+        }
+    }
+
+    /// Opens the system's file or folder picker; the choice lands in `picked`.
+    fn pick(&self, kind: &'static str, title: &str, folder: bool, iso: bool) {
+        let Some(h) = &self.handle else { return };
+        let mut dialog = h.dialog().file().set_title(title);
+        if iso {
+            dialog = dialog.add_filter("Disc image", &["iso", "ISO"]);
+        }
+        if let Some(w) = h.get_webview_window("main") {
+            dialog = dialog.set_parent(&w);
+        }
+        let slot = Arc::clone(&self.picked);
+        let done = move |p: Option<FilePath>| {
+            if let Some(path) = p.and_then(|p| p.into_path().ok()) {
+                *slot.lock().unwrap() = Some((kind.to_string(), path));
+            }
+        };
+        if folder {
+            dialog.pick_folder(done);
+        } else {
+            dialog.pick_file(done);
         }
     }
 
@@ -307,7 +365,7 @@ impl App {
         installer::start(&self.install, builder, iso, dir, self.cfg.runner.clone());
     }
 
-    fn finish_install(&mut self, install_to: &str, iso: &str) {
+    fn finish_install(&mut self) {
         let (finished, code, error) = {
             let mut s = self.install.lock().unwrap();
             let f = std::mem::take(&mut s.finished);
@@ -316,13 +374,14 @@ impl App {
         if !finished {
             return;
         }
-        let game = Path::new(install_to).join(paths::GAME_EXE);
+        let install_to = self.view.install_to.clone();
+        let game = Path::new(&install_to).join(paths::GAME_EXE);
         if code == 0 && game.is_file() {
-            self.cfg.install_dir = install_to.to_string();
-            self.cfg.last_iso = iso.to_string();
+            self.cfg.install_dir = install_to;
+            self.cfg.last_iso = self.view.iso_path.clone();
             self.cfg.save();
             self.toast("Installed - getting the latest rosters, logos and jerseys");
-            self.page_after_install = true;
+            self.view.page = "Play".into();
             self.sync_rosters_now();
             self.start_art_sync();
         } else {
@@ -648,452 +707,378 @@ impl App {
             Some(r) => format!("Uses {}", r.label()),
         }
     }
-}
 
-fn string_list(body: &Value, key: &str) -> Vec<String> {
-    body.get(key)
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-        .unwrap_or_default()
-}
+    // ------------------------------------------------------- the window's --
 
-/// A person's first letter, for their avatar.
-fn initial(name: &str) -> String {
-    name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
-}
+    /// What a button, field or switch in the window asked for.
+    pub fn call(&mut self, action: &str, args: &Value) {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(0) as i32;
+        match action {
+            "navigate" => self.view.page = text("page"),
+            "set_friends_open" => self.view.friends_open = flag("open"),
+            "set_theme" => {
+                let theme = text("theme");
+                if matches!(theme.as_str(), "light" | "dark" | "system") {
+                    self.cfg.theme = theme.clone();
+                    self.cfg.save();
+                    self.view.theme = theme;
+                }
+            }
 
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
+            "log_in" | "create_account" => {
+                let body = json!({"username": text("user"), "password": text("pass")});
+                let server = self.cfg.server.clone();
+                let path = if action == "log_in" { "/api/login" } else { "/api/register" };
+                self.auth.run(move || http::request("POST", &server, path, Body::Json(&body), ""));
+            }
 
-fn strings(items: Vec<String>) -> ModelRc<SharedString> {
-    model(items.into_iter().map(SharedString::from).collect())
-}
+            "choose_iso" => self.pick("iso", "Choose your NHL Legacy disc image", false, true),
+            "choose_install_folder" => self.pick("dir", "Choose where to install the game", true, false),
+            "browse_runner" => self.pick("runner", "Choose a Proton 'proton' script or a 'wine' program", false, false),
+            "browse_proton_dir" => self.pick("proton_dir", "Choose a Proton folder, or a folder of Protons", true, false),
+            "proton_dir_edited" => {
+                self.view.proton_dir = text("text");
+                self.set_proton_dir(text("text"));
+            }
+            "iso_edited" => {
+                self.view.iso_path = text("text");
+                self.cfg.last_iso = text("text");
+                self.cfg.save();
+            }
+            "install_to_edited" => self.view.install_to = text("text"),
+            "install" => {
+                let (iso, dir) = (self.view.iso_path.clone(), self.view.install_to.clone());
+                if !iso.is_empty() && !dir.is_empty() && !self.install.lock().unwrap().running {
+                    self.cfg.last_iso = iso.clone();
+                    self.cfg.save();
+                    self.start_install(iso, dir);
+                }
+            }
+            "move_install" => {
+                if self.game_running() || self.busy_with_game_files() {
+                    self.toast("Close the game and wait for the downloads before moving it");
+                    return;
+                }
+                self.pick("move", "Choose the folder to move the game to", true, false);
+            }
+            "use_folder" => {
+                let dir = self.view.install_to.clone();
+                if Path::new(&dir).join(paths::GAME_EXE).is_file() {
+                    self.cfg.install_dir = dir.clone();
+                    self.cfg.save();
+                    self.view.page = "Play".into();
+                    self.toast(format!("Using {dir}"));
+                } else {
+                    self.toast(format!("No {} in that folder", paths::GAME_EXE));
+                }
+            }
+            "get_rosters" => {
+                if !self.game_running() {
+                    self.sync_rosters_now();
+                    self.start_art_sync();
+                }
+            }
+            "set_classic_rosters" => {
+                let on = flag("on");
+                self.cfg.classic_rosters = on;
+                self.cfg.save();
+                self.apply_pack_choices();
+                let waiting = self.packs_changed;
+                self.toast(match (on, waiting) {
+                    (true, false) => "Using the original 2014-15 rosters - offline only",
+                    (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
+                    (false, _) => "Using the 2026-27 rosters",
+                });
+            }
+            "set_latest_art" => {
+                let on = flag("on");
+                self.cfg.latest_art = on;
+                self.cfg.save();
+                self.apply_pack_choices();
+                if !on {
+                    self.toast("Back to the game's own photos, logos and jerseys - online still works");
+                }
+            }
 
-/// What was last pushed to the window, so lists are only rebuilt on change.
-#[derive(Default)]
-struct Pushed {
-    friends: Value,
-    online: (Value, Value),
-    runner: String,
-    settings: String,
-}
+            "play_online" => self.start_game_online(),
+            "report_problem" => self.report_problem(),
 
-/// Whether the game can be installed and played here. NHLLAUNCHER_PREVIEW_MAC=1
-/// shows the Mac version of the pages on any system.
-fn game_runs_here() -> bool {
-    rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
-}
+            "refresh_profile" => self.stats_for = None,
+            "open_leaderboard" => {
+                open_url(&self.cfg.server);
+            }
 
-/// Wires the window to the app and starts the tick.
-pub fn attach(ui: &AppWindow, app: Shared) -> slint::Timer {
-    let state = ui.global::<LauncherState>();
-    {
-        let a = app.borrow();
-        state.set_server(a.cfg.server.clone().into());
-        state.set_version(updater::release_version(&a.exe_dir).into());
-        state.set_packaged(updater::packaged_release(&a.exe_dir));
-        state.set_auto_update(a.cfg.auto_update);
-        state.set_game_supported(game_runs_here());
-        state.set_show_runner(!cfg!(windows) && game_runs_here());
-        state.set_proton_dir(a.cfg.proton_dir.clone().into());
-        state.set_iso_path(a.cfg.last_iso.clone().into());
-        let install_to = if a.cfg.install_dir.is_empty() {
-            a.exe_dir.join("NHL Legacy").to_string_lossy().into_owned()
-        } else {
-            a.cfg.install_dir.clone()
-        };
-        state.set_install_to(install_to.into());
-        let start_on_play = a.cfg.installed() || !game_runs_here();
-        state.set_page(if start_on_play { "Play" } else { "Install" }.into());
-        state.set_window_sizes(strings(WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect()));
-        state.set_upscale_names(strings(App::upscale_names("bilinear")));
+            "accept_friend" => self.friend_action("POST", text("name")),
+            "remove_friend" => self.friend_action("DELETE", text("name")),
+            "add_friend" => self.friend_action("POST", text("name").trim().to_string()),
+            "refresh_friends" => self.friends_at = None,
+
+            "set_graphic" => self.set_graphic(&text("key"), int("index")),
+            "set_runner" => {
+                let index = int("index");
+                let setting = match index {
+                    i if i >= 1 && (i as usize) <= self.runners.len() => self.runners[i as usize - 1].setting(),
+                    i if i >= 1 => return, // the custom entry: unchanged
+                    _ => "auto".into(),
+                };
+                self.cfg.runner = setting;
+                self.cfg.save();
+            }
+            "check_updates" => self.start_update(),
+            "set_auto_update" => {
+                self.cfg.auto_update = flag("on");
+                self.view.auto_update = self.cfg.auto_update;
+                self.cfg.save();
+            }
+            "sign_out" => {
+                // Ends the sign-in on the server too (fire and forget: signed out here either way).
+                let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+                std::thread::spawn(move || http::request("POST", &server, "/api/logout", Body::Json(&json!({})), &token));
+                self.cfg.token.clear();
+                self.cfg.save();
+                self.stats_for = None;
+            }
+            "change_password" => {
+                if text("fresh") != text("again") {
+                    self.toast("The new passwords don't match");
+                    return;
+                }
+                let body = json!({"password": text("current"), "new_password": text("fresh")});
+                let work = self.api("POST", "/api/password".into(), Some(body));
+                self.password.run(work);
+            }
+            _ => eprintln!("launcher: unknown action {action}"),
+        }
+        self.tick();
     }
 
-    macro_rules! on {
-        ($setter:ident, |$a:ident, $ui:ident $(, $arg:ident : $ty:ty)*| $body:block) => {{
-            let app = Rc::clone(&app);
-            let weak = ui.as_weak();
-            state.$setter(move |$($arg: $ty),*| {
-                #[allow(unused_variables)]
-                let Some($ui) = weak.upgrade() else { return };
-                #[allow(unused_mut, unused_variables)]
-                let mut $a = app.borrow_mut();
-                $body
-            });
-        }};
-    }
+    /// Collects finished work and brings the view up to date.
+    pub fn tick(&mut self) {
+        self.finish_update();
+        self.finish_art_sync();
+        let page = self.view.page.clone();
 
-    on!(on_navigate, |a, ui, page: SharedString| {
-        ui.global::<LauncherState>().set_page(page);
-    });
-
-    on!(on_log_in, |a, ui, user: SharedString, pass: SharedString| {
-        let body = json!({"username": user.as_str(), "password": pass.as_str()});
-        let server = a.cfg.server.clone();
-        a.auth.run(move || http::request("POST", &server, "/api/login", Body::Json(&body), ""));
-    });
-    on!(on_create_account, |a, ui, user: SharedString, pass: SharedString| {
-        let body = json!({"username": user.as_str(), "password": pass.as_str()});
-        let server = a.cfg.server.clone();
-        a.auth.run(move || http::request("POST", &server, "/api/register", Body::Json(&body), ""));
-    });
-
-    on!(on_choose_iso, |a, ui| {
-        a.dialog.run(|| {
-            rfd::FileDialog::new()
-                .set_title("Choose your NHL Legacy disc image")
-                .add_filter("Disc image", &["iso", "ISO"])
-                .pick_file()
-                .map(|p| ("iso".to_string(), p))
-        });
-    });
-    on!(on_choose_install_folder, |a, ui| {
-        a.dialog.run(|| {
-            rfd::FileDialog::new().set_title("Choose where to install the game").pick_folder().map(|p| ("dir".to_string(), p))
-        });
-    });
-    on!(on_browse_runner, |a, ui| {
-        a.dialog.run(|| {
-            rfd::FileDialog::new()
-                .set_title("Choose a Proton 'proton' script or a 'wine' program")
-                .pick_file()
-                .map(|p| ("runner".to_string(), p))
-        });
-    });
-    on!(on_browse_proton_dir, |a, ui| {
-        a.dialog.run(|| {
-            rfd::FileDialog::new()
-                .set_title("Choose a Proton folder, or a folder of Protons")
-                .pick_folder()
-                .map(|p| ("proton_dir".to_string(), p))
-        });
-    });
-    on!(on_proton_dir_edited, |a, ui, text: SharedString| {
-        a.set_proton_dir(text.to_string());
-    });
-    on!(on_iso_edited, |a, ui, text: SharedString| {
-        a.cfg.last_iso = text.to_string();
-        a.cfg.save();
-    });
-    on!(on_install, |a, ui| {
-        let s = ui.global::<LauncherState>();
-        let (iso, dir) = (s.get_iso_path().to_string(), s.get_install_to().to_string());
-        if !iso.is_empty() && !dir.is_empty() {
-            a.cfg.last_iso = iso.clone();
-            a.cfg.save();
-            a.start_install(iso, dir);
-        }
-    });
-    on!(on_move_install, |a, ui| {
-        if a.game_running() || a.busy_with_game_files() {
-            a.toast("Close the game and wait for the downloads before moving it");
-            return;
-        }
-        a.dialog.run(|| {
-            rfd::FileDialog::new()
-                .set_title("Choose the folder to move the game to")
-                .pick_folder()
-                .map(|p| ("move".to_string(), p))
-        });
-    });
-    on!(on_use_folder, |a, ui| {
-        let s = ui.global::<LauncherState>();
-        let dir = s.get_install_to().to_string();
-        if Path::new(&dir).join(paths::GAME_EXE).is_file() {
-            a.cfg.install_dir = dir.clone();
-            a.cfg.save();
-            s.set_page("Play".into());
-            a.toast(format!("Using {dir}"));
-        } else {
-            a.toast(format!("No {} in that folder", paths::GAME_EXE));
-        }
-    });
-    on!(on_get_rosters, |a, ui| {
-        if a.game_running() {
-            return;
-        }
-        a.sync_rosters_now();
-        a.start_art_sync();
-    });
-    on!(on_set_classic_rosters, |a, ui, on: bool| {
-        a.cfg.classic_rosters = on;
-        a.cfg.save();
-        ui.global::<LauncherState>().set_classic_rosters(on);
-        a.apply_pack_choices();
-        let waiting = a.packs_changed;
-        a.toast(match (on, waiting) {
-            (true, false) => "Using the original 2014-15 rosters - offline only",
-            (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
-            (false, _) => "Using the 2026-27 rosters",
-        });
-    });
-    on!(on_set_latest_art, |a, ui, on: bool| {
-        a.cfg.latest_art = on;
-        a.cfg.save();
-        ui.global::<LauncherState>().set_latest_art(on);
-        a.apply_pack_choices();
-        if !on {
-            a.toast("Back to the game's own photos, logos and jerseys - online still works");
-        }
-    });
-
-    on!(on_play_online, |a, ui| {
-        a.start_game_online();
-    });
-    on!(on_report_problem, |a, ui| {
-        a.report_problem();
-    });
-
-    on!(on_refresh_profile, |a, ui| {
-        a.stats_for = None;
-    });
-    on!(on_open_leaderboard, |a, ui| {
-        let _ = open::that_detached(&a.cfg.server);
-    });
-
-    on!(on_accept_friend, |a, ui, name: SharedString| {
-        a.friend_action("POST", name.to_string());
-    });
-    on!(on_remove_friend, |a, ui, name: SharedString| {
-        a.friend_action("DELETE", name.to_string());
-    });
-    on!(on_add_friend, |a, ui, name: SharedString| {
-        a.friend_action("POST", name.trim().to_string());
-    });
-    on!(on_refresh_friends, |a, ui| {
-        a.friends_at = None;
-    });
-
-    on!(on_set_graphic, |a, ui, key: SharedString, index: i32| {
-        a.set_graphic(&key, index);
-    });
-    on!(on_set_runner, |a, ui, index: i32| {
-        let setting = match index {
-            i if i >= 1 && (i as usize) <= a.runners.len() => a.runners[i as usize - 1].setting(),
-            i if i >= 1 => return, // the custom entry: unchanged
-            _ => "auto".into(),
-        };
-        a.cfg.runner = setting;
-        a.cfg.save();
-    });
-    on!(on_check_updates, |a, ui| {
-        a.start_update();
-    });
-    on!(on_set_auto_update, |a, ui, on: bool| {
-        a.cfg.auto_update = on;
-        a.cfg.save();
-    });
-    on!(on_sign_out, |a, ui| {
-        // Ends the sign-in on the server too (fire and forget: signed out here either way).
-        let (server, token) = (a.cfg.server.clone(), a.cfg.token.clone());
-        std::thread::spawn(move || http::request("POST", &server, "/api/logout", Body::Json(&json!({})), &token));
-        a.cfg.token.clear();
-        a.cfg.save();
-        a.stats_for = None;
-    });
-    on!(on_change_password, |a, ui, current: SharedString, fresh: SharedString, again: SharedString| {
-        if fresh != again {
-            a.toast("The new passwords don't match");
-            return;
-        }
-        let body = json!({"password": current.as_str(), "new_password": fresh.as_str()});
-        let work = a.api("POST", "/api/password".into(), Some(body));
-        a.password.run(work);
-    });
-
-    // The tick.
-    let timer = slint::Timer::default();
-    let weak = ui.as_weak();
-    let mut pushed = Pushed::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut a = app.borrow_mut();
-        tick(&mut a, &ui, &mut pushed);
-        if a.quit {
-            let _ = slint::quit_event_loop();
-        }
-    });
-    timer
-}
-
-fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
-    let s = ui.global::<LauncherState>();
-    let page = s.get_page().to_string();
-
-    a.finish_update();
-    a.finish_art_sync();
-
-    // File dialogs.
-    if let Some(Some((kind, path))) = a.dialog.take() {
-        let text = path.to_string_lossy().into_owned();
-        match kind.as_str() {
-            "iso" => {
-                s.set_iso_path(text.clone().into());
-                a.cfg.last_iso = text;
-                a.cfg.save();
-            }
-            "dir" => s.set_install_to(text.into()),
-            "move" => a.start_move(&path),
-            "proton_dir" => {
-                s.set_proton_dir(text.clone().into());
-                a.set_proton_dir(text);
-            }
-            _ => {
-                a.cfg.runner = text;
-                a.cfg.save();
+        // File and folder pickers.
+        let picked = self.picked.lock().unwrap().take();
+        if let Some((kind, path)) = picked {
+            let text = path.to_string_lossy().into_owned();
+            match kind.as_str() {
+                "iso" => {
+                    self.view.iso_path = text.clone();
+                    self.cfg.last_iso = text;
+                    self.cfg.save();
+                }
+                "dir" => self.view.install_to = text,
+                "move" => self.start_move(&path),
+                "proton_dir" => {
+                    self.view.proton_dir = text.clone();
+                    self.set_proton_dir(text);
+                }
+                _ => {
+                    self.cfg.runner = text;
+                    self.cfg.save();
+                }
             }
         }
-    }
 
-    // Moving the game.
-    match a.moving.take() {
-        Some(Ok((dir, note))) => {
-            let text = dir.to_string_lossy().into_owned();
-            a.cfg.install_dir = text.clone();
-            a.cfg.save();
-            s.set_install_to(text.clone().into());
-            a.toast(if note.is_empty() { format!("Moved to {text}") } else { format!("Moved to {text}; {note}") });
-        }
-        Some(Err(e)) => a.toast(format!("Not moved: {e}")),
-        None => {}
-    }
-    s.set_moving(a.moving.busy());
-
-    // Account.
-    if let Some(r) = a.auth.take() {
-        if r.ok() {
-            a.cfg.token = r.str("token");
-            let name = r.str("username");
-            if !name.is_empty() {
-                a.cfg.username = name;
+        // Moving the game.
+        match self.moving.take() {
+            Some(Ok((dir, note))) => {
+                let text = dir.to_string_lossy().into_owned();
+                self.cfg.install_dir = text.clone();
+                self.cfg.save();
+                self.view.install_to = text.clone();
+                self.toast(if note.is_empty() { format!("Moved to {text}") } else { format!("Moved to {text}; {note}") });
             }
-            a.cfg.offline = false;
-            a.cfg.save();
-            s.set_page("Play".into());
-            let user = a.cfg.username.clone();
-            a.toast(format!("Signed in as {user}"));
-        } else {
-            a.toast(r.error);
+            Some(Err(e)) => self.toast(format!("Not moved: {e}")),
+            None => {}
         }
-    }
-    if let Some(r) = a.password.take() {
-        if r.ok() {
-            a.cfg.token = r.str("token");
-            a.cfg.save();
-            a.password_changes += 1;
-            a.toast("Password changed - every other PC is signed out");
-        } else if !a.signed_out(&r) {
-            a.toast(r.error);
-        }
-    }
+        self.view.moving = self.moving.busy();
 
-    // Install.
-    let (iso, install_to) = (s.get_iso_path().to_string(), s.get_install_to().to_string());
-    a.finish_install(&install_to, &iso);
-    if std::mem::take(&mut a.page_after_install) {
-        s.set_page("Play".into());
-    }
-    {
-        let st = a.install.lock().unwrap();
-        s.set_installing(st.running);
-        if st.running {
-            let step = if st.stage > 0 {
-                format!("Step {} of {}: {}", st.stage, st.stage_count, st.stage_text)
+        // Account.
+        if let Some(r) = self.auth.take() {
+            if r.ok() {
+                self.cfg.token = r.str("token");
+                let name = r.str("username");
+                if !name.is_empty() {
+                    self.cfg.username = name;
+                }
+                self.cfg.offline = false;
+                self.cfg.save();
+                self.view.page = "Play".into();
+                let user = self.cfg.username.clone();
+                self.toast(format!("Signed in as {user}"));
             } else {
-                st.stage_text.clone()
-            };
-            s.set_install_step(step.into());
-            s.set_install_progress(st.overall());
-            let secs = st.started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-            let item = if st.item.is_empty() { String::new() } else { format!("{}   ", st.item) };
-            s.set_install_detail(
-                format!("{item}{}:{:02} elapsed - keep RinkSide open until it says you're ready", secs / 60, secs % 60).into(),
-            );
-        }
-        if s.get_install_log().len() != st.log.len() {
-            s.set_install_log(st.log.clone().into());
-        }
-    }
-    s.set_install_failure(a.install_failure.clone().into());
-    let installed = a.cfg.installed();
-    s.set_installed(installed);
-    s.set_current_install(a.cfg.install_dir.clone().into());
-    if installed {
-        let pack = packs::installed_pack(&a.install_path());
-        let in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
-        if s.get_rosters_in_use() != in_use.as_str() {
-            s.set_rosters_in_use(in_use.into());
-        }
-    }
-    match a.roster.take() {
-        Some(Ok(true)) => a.toast(format!("Rosters installed: {}", packs::installed_pack(&a.install_path()))),
-        Some(Err(e)) => a.toast(format!("Rosters not updated: {e}")),
-        _ => {}
-    }
-    if a.packs_changed {
-        a.apply_pack_choices();
-    }
-    s.set_latest_art(a.cfg.latest_art);
-    s.set_classic_rosters(a.cfg.classic_rosters);
-    s.set_rosters_busy(a.roster.busy() || a.art.busy());
-
-    // Play.
-    a.finish_game_start();
-    let running = a.game_running();
-    s.set_game_running(running);
-    s.set_launch_busy(a.launch.busy() || a.art.busy() || a.roster.busy() || a.moving.busy());
-    s.set_server_host(a.cfg.server_host().into());
-    if let Some(r) = a.report.take() {
-        if !a.signed_out(&r) {
-            let msg = if r.ok() { format!("Report sent ({}) - thanks!", r.str("report")) } else { r.error };
-            a.toast(msg);
-        }
-    }
-    s.set_report_busy(a.report.busy());
-
-    // Account state.
-    let signed_in = !a.cfg.token.is_empty();
-    s.set_signed_in(signed_in);
-    s.set_username(a.cfg.username.clone().into());
-    s.set_initial(initial(&a.cfg.username).into());
-
-    // Profile: loaded on the Profile page (and Play, which shows the rating),
-    // again after Refresh.
-    if signed_in && (page == "Profile" || page == "Play") && a.stats_for.as_deref() != Some(a.cfg.username.as_str()) && !a.stats.busy() {
-        let path = format!("/api/players/{}", http::url_path(&a.cfg.username));
-        let work = a.api("GET", path, None);
-        a.stats.run(work);
-        a.stats_for = Some(a.cfg.username.clone());
-    }
-    if let Some(r) = a.stats.take() {
-        if r.ok() {
-            s.set_profile(profile::profile(&r.body, &a.cfg.username));
-            s.set_recent(model(profile::recent_games(&r.body, &a.cfg.username)));
-        } else if !a.signed_out(&r) {
-            a.toast(r.error);
-        }
-    }
-    if !signed_in && s.get_profile().loaded {
-        s.set_profile(Profile::default());
-        s.set_recent(model(Vec::new()));
-    }
-    s.set_profile_busy(a.stats.busy());
-
-    // Friends.
-    a.poll_friends(s.get_friends_open() && page != "Account");
-    if let Some(r) = a.friend_action.take() {
-        if !r.ok() {
-            if !a.signed_out(&r) {
-                a.toast(r.error);
+                self.toast(r.error);
             }
-        } else if r.str("status") == "requested" {
-            a.toast("Friend request sent");
         }
-        a.friends_at = None; // refresh now
+        self.view.auth_busy = self.auth.busy();
+        if let Some(r) = self.password.take() {
+            if r.ok() {
+                self.cfg.token = r.str("token");
+                self.cfg.save();
+                self.password_changes += 1;
+                self.toast("Password changed - every other PC is signed out");
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+
+        // Install.
+        self.finish_install();
+        {
+            let st = self.install.lock().unwrap();
+            self.view.installing = st.running;
+            if st.running {
+                self.view.install_step = if st.stage > 0 {
+                    format!("Step {} of {}: {}", st.stage, st.stage_count, st.stage_text)
+                } else {
+                    st.stage_text.clone()
+                };
+                self.view.install_progress = st.overall();
+                let secs = st.started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+                let item = if st.item.is_empty() { String::new() } else { format!("{}   ", st.item) };
+                self.view.install_detail =
+                    format!("{item}{}:{:02} elapsed - keep RinkSide open until it says you're ready", secs / 60, secs % 60);
+            }
+            if self.view.install_log.len() != st.log.len() {
+                self.view.install_log = st.log.clone();
+            }
+        }
+        self.view.install_failure = self.install_failure.clone();
+        let installed = self.cfg.installed();
+        self.view.installed = installed;
+        self.view.current_install = self.cfg.install_dir.clone();
+        if installed {
+            let pack = packs::installed_pack(&self.install_path());
+            self.view.rosters_in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
+        }
+        match self.roster.take() {
+            Some(Ok(true)) => {
+                let pack = packs::installed_pack(&self.install_path());
+                self.toast(format!("Rosters installed: {pack}"));
+            }
+            Some(Err(e)) => self.toast(format!("Rosters not updated: {e}")),
+            _ => {}
+        }
+        if self.packs_changed {
+            self.apply_pack_choices();
+        }
+        self.view.latest_art = self.cfg.latest_art;
+        self.view.classic_rosters = self.cfg.classic_rosters;
+        self.view.rosters_busy = self.roster.busy() || self.art.busy();
+
+        // Play.
+        self.finish_game_start();
+        self.view.game_running = self.game_running();
+        self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
+        self.view.server_host = self.cfg.server_host();
+        if let Some(r) = self.report.take() {
+            if !self.signed_out(&r) {
+                let msg = if r.ok() { format!("Report sent ({}) - thanks!", r.str("report")) } else { r.error };
+                self.toast(msg);
+            }
+        }
+        self.view.report_busy = self.report.busy();
+
+        // Account state.
+        let signed_in = !self.cfg.token.is_empty();
+        self.view.signed_in = signed_in;
+        self.view.username = self.cfg.username.clone();
+        self.view.initial = initial(&self.cfg.username);
+
+        // Profile: loaded on the Profile page (and Play, which shows the
+        // rating), again after Refresh.
+        if signed_in
+            && (page == "Profile" || page == "Play")
+            && self.stats_for.as_deref() != Some(self.cfg.username.as_str())
+            && !self.stats.busy()
+        {
+            let path = format!("/api/players/{}", http::url_path(&self.cfg.username));
+            let work = self.api("GET", path, None);
+            self.stats.run(work);
+            self.stats_for = Some(self.cfg.username.clone());
+        }
+        if let Some(r) = self.stats.take() {
+            if r.ok() {
+                self.view.profile = profile::profile(&r.body, &self.cfg.username);
+                self.view.recent = profile::recent_games(&r.body, &self.cfg.username);
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+        if !signed_in && self.view.profile.loaded {
+            self.view.profile = Profile::default();
+            self.view.recent.clear();
+        }
+        self.view.profile_busy = self.stats.busy();
+
+        // Friends.
+        self.poll_friends(self.view.friends_open && page != "Account");
+        if let Some(r) = self.friend_action.take() {
+            if !r.ok() {
+                if !self.signed_out(&r) {
+                    self.toast(r.error);
+                }
+            } else if r.str("status") == "requested" {
+                self.toast("Friend request sent");
+            }
+            self.friends_at = None; // refresh now
+        }
+        if !signed_in {
+            self.friends_body = Value::Null;
+        }
+        self.refresh_people();
+        self.view.friends_busy = self.friends.busy();
+        self.view.friend_action_busy = self.friend_action.busy();
+
+        // Settings.
+        if installed && page == "Settings" {
+            self.refresh_graphics();
+        }
+        let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
+        if !cfg!(windows) && self.runner_key != runner_key {
+            let (names, index) = self.runner_choices();
+            self.view.runner_names = names;
+            self.view.runner_index = index;
+            self.view.runner_note = self.runner_note();
+            self.runner_key = runner_key;
+        }
+        self.view.update_busy = self.update.busy();
+        self.view.update_note = self.update_note.clone();
+        self.view.password_busy = self.password.busy();
+        self.view.password_changes = self.password_changes;
+
+        // The status line.
+        self.view.activity = if self.update.busy() {
+            format!("Updating... {}%", self.update_progress.load(Ordering::Relaxed) / 10)
+        } else if self.moving.busy() {
+            let (done, total) = (self.move_done.load(Ordering::Relaxed), self.move_total.load(Ordering::Relaxed));
+            if total > 0 {
+                format!("Moving the game... {}%", done * 100 / total)
+            } else {
+                "Moving the game...".into()
+            }
+        } else if (self.art.busy() || self.launch.busy()) && self.art_total.load(Ordering::Relaxed) > 0 {
+            format!(
+                "Downloading player photos and team logos... {} of {}",
+                self.art_done.load(Ordering::Relaxed),
+                self.art_total.load(Ordering::Relaxed)
+            )
+        } else {
+            String::new()
+        };
+        self.view.toast = if self.toast_at.elapsed() < TOAST_FOR { self.toast.clone() } else { String::new() };
+        if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
+            demo(&mut self.view);
+        }
     }
-    if pushed.friends != a.friends_body {
-        let body = &a.friends_body;
+
+    /// The friends list and who's online, from the server's last answers.
+    fn refresh_people(&mut self) {
+        let body = &self.friends_body;
         let friends: Vec<Friend> = body
             .get("friends")
             .and_then(Value::as_array)
@@ -1101,32 +1086,33 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                 list.iter()
                     .map(|f| {
                         let name = f.get("username").and_then(Value::as_str).unwrap_or("");
-                        Friend { name: name.into(), initial: initial(name).into(),
-                        online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
-                        status: f.get("status").and_then(Value::as_str).unwrap_or("").into() }
+                        Friend {
+                            name: name.into(),
+                            initial: initial(name),
+                            online: f.get("online").and_then(Value::as_bool).unwrap_or(false),
+                            status: f.get("status").and_then(Value::as_str).unwrap_or("").into(),
+                        }
                     })
                     .collect()
             })
             .unwrap_or_default();
-        s.set_friends_online(friends.iter().filter(|f| f.online).count() as i32);
-        s.set_friends(model(friends));
+        self.view.friends_online = friends.iter().filter(|f| f.online).count() as i32;
+        self.view.friends = friends;
         let incoming = string_list(body, "incoming");
-        s.set_incoming_requests(incoming.len() as i32);
-        s.set_incoming(strings(incoming));
-        s.set_outgoing(strings(string_list(body, "outgoing")));
-        s.set_friends_loaded(body.is_object());
-        pushed.friends = a.friends_body.clone();
-    }
-    if pushed.online != (a.online_body.clone(), a.friends_body.clone()) {
-        let me = a.cfg.username.to_lowercase();
+        self.view.incoming_requests = incoming.len() as i32;
+        self.view.incoming = incoming;
+        self.view.outgoing = string_list(body, "outgoing");
+        self.view.friends_loaded = body.is_object();
+
+        let me = self.cfg.username.to_lowercase();
         let among = |key: &str, name: &str| {
             let n = name.to_lowercase();
-            a.friends_body.get(key).and_then(Value::as_array).is_some_and(|list| {
-                list.iter().any(|v| v.as_str().or_else(|| v.get("username").and_then(Value::as_str))
-                    .is_some_and(|f| f.to_lowercase() == n))
+            body.get(key).and_then(Value::as_array).is_some_and(|list| {
+                list.iter()
+                    .any(|v| v.as_str().or_else(|| v.get("username").and_then(Value::as_str)).is_some_and(|f| f.to_lowercase() == n))
             })
         };
-        let players: Vec<OnlinePlayer> = a
+        self.view.online_players = self
             .online_body
             .get("players")
             .and_then(Value::as_array)
@@ -1147,7 +1133,7 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                         };
                         Some(OnlinePlayer {
                             name: name.into(),
-                            initial: initial(name).into(),
+                            initial: initial(name),
                             in_game: p.get("in_game").and_then(Value::as_bool).unwrap_or(false),
                             status: p.get("status").and_then(Value::as_str).unwrap_or("").into(),
                             relation: relation.into(),
@@ -1156,18 +1142,11 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
                     .collect()
             })
             .unwrap_or_default();
-        s.set_online_players(model(players));
-        pushed.online = (a.online_body.clone(), a.friends_body.clone());
     }
-    if !signed_in && s.get_friends_loaded() {
-        a.friends_body = Value::Null;
-    }
-    s.set_friends_busy(a.friends.busy());
-    s.set_friend_action_busy(a.friend_action.busy());
 
-    // Settings.
-    if installed && page == "Settings" {
-        let gs = a.game_settings().clone();
+    /// The graphics choices, as the game's settings file has them now.
+    fn refresh_graphics(&mut self) {
+        let gs = self.game_settings().clone();
         let fps = gs.int("fps_cap", -1); // uncapped unless chosen (nhl_settings.h)
         let effect = gs.str("ffx_effect", "bilinear");
         let (w, h) = (gs.int("window_width", 1920), gs.int("window_height", 1080));
@@ -1176,141 +1155,204 @@ fn tick(a: &mut App, ui: &AppWindow, pushed: &mut Pushed) {
             m @ 0..=2 => m,
             _ => gs.bool("fullscreen", false) as i32,
         };
-        let key = format!("{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}", gs.int("supersampling", 1),
-                          gs.int("anisotropic", 5), gs.bool("fxaa", false));
-        if pushed.settings != key {
-            s.set_fps_index(FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32);
-            s.set_display_index(display);
-            let mut sizes: Vec<String> = WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect();
-            let size_index = match WINDOW_SIZES.iter().position(|&s| s == (w, h)) {
-                Some(i) => i,
-                None => {
-                    sizes.push(format!("{w} x {h}"));
-                    sizes.len() - 1
-                }
-            };
-            s.set_window_sizes(strings(sizes));
-            s.set_window_size_index(size_index as i32);
-            s.set_render_index((gs.int("supersampling", 1) >= 2) as i32);
-            let names = App::upscale_names(&effect);
-            let effect_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1);
-            s.set_upscale_names(strings(names));
-            s.set_upscale_index(effect_index as i32);
-            let aniso = gs.int("anisotropic", 5);
-            s.set_aniso_index(if (0..=5).contains(&aniso) { aniso } else { 5 });
-            s.set_aa_index(gs.bool("fxaa", false) as i32);
-            pushed.settings = key;
+        let key = format!(
+            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}",
+            gs.int("supersampling", 1),
+            gs.int("anisotropic", 5),
+            gs.bool("fxaa", false)
+        );
+        if self.settings_key == key {
+            return;
         }
+        let v = &mut self.view;
+        v.fps_index = FPS_CAPS.iter().position(|&c| c == fps).unwrap_or(0) as i32;
+        v.display_index = display;
+        let mut sizes: Vec<String> = WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect();
+        let size_index = match WINDOW_SIZES.iter().position(|&s| s == (w, h)) {
+            Some(i) => i,
+            None => {
+                sizes.push(format!("{w} x {h}"));
+                sizes.len() - 1
+            }
+        };
+        v.window_sizes = sizes;
+        v.window_size_index = size_index as i32;
+        v.render_index = (gs.int("supersampling", 1) >= 2) as i32;
+        let names = App::upscale_names(&effect);
+        v.upscale_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1) as i32;
+        v.upscale_names = names;
+        let aniso = gs.int("anisotropic", 5);
+        v.aniso_index = if (0..=5).contains(&aniso) { aniso } else { 5 };
+        v.aa_index = gs.bool("fxaa", false) as i32;
+        self.settings_key = key;
     }
-    let runner_key = format!("{}
-{}", a.cfg.runner, a.cfg.proton_dir);
-    if !cfg!(windows) && pushed.runner != runner_key {
-        let (names, index) = a.runner_choices();
-        s.set_runner_names(strings(names));
-        s.set_runner_index(index);
-        s.set_runner_note(a.runner_note().into());
-        pushed.runner = runner_key;
-    }
-    s.set_update_busy(a.update.busy());
-    s.set_update_note(a.update_note.clone().into());
-    s.set_password_busy(a.password.busy());
-    s.set_password_changes(a.password_changes);
+}
 
-    // The status line.
-    let activity = if a.update.busy() {
-        format!("Updating... {}%", a.update_progress.load(Ordering::Relaxed) / 10)
-    } else if a.moving.busy() {
-        let (done, total) = (a.move_done.load(Ordering::Relaxed), a.move_total.load(Ordering::Relaxed));
-        if total > 0 {
-            format!("Moving the game... {}%", done * 100 / total)
-        } else {
-            "Moving the game...".into()
+fn string_list(body: &Value, key: &str) -> Vec<String> {
+    body.get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// A person's first letter, for their avatar.
+fn initial(name: &str) -> String {
+    name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default()
+}
+
+/// Whether the game can be installed and played here. NHLLAUNCHER_PREVIEW_MAC=1
+/// shows the Mac version of the pages on any system.
+fn game_runs_here() -> bool {
+    rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
+}
+
+// ---------------------------------------------------------------- window --
+
+/// The view as the window first draws it.
+#[tauri::command]
+pub fn snapshot(app: tauri::State<'_, Shared>) -> View {
+    let mut a = app.lock().unwrap();
+    a.tick();
+    a.view.clone()
+}
+
+/// A button, field or switch; answers with the view after it.
+#[tauri::command]
+pub fn call(app: tauri::State<'_, Shared>, action: String, args: Option<Value>) -> View {
+    let mut a = app.lock().unwrap();
+    a.call(&action, &args.unwrap_or(Value::Null));
+    a.view.clone()
+}
+
+/// Starts the tick: every 100 ms, the view goes to the window when it changed.
+pub fn start(handle: AppHandle, app: Shared) {
+    app.lock().unwrap().handle = Some(handle.clone());
+    let h = handle.clone();
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let (view, quit) = {
+                let mut a = app.lock().unwrap();
+                a.tick();
+                (a.view.clone(), a.quit)
+            };
+            let text = serde_json::to_string(&view).unwrap_or_default();
+            if text != last {
+                let _ = handle.emit("state", &view);
+                last = text;
+            }
+            if quit {
+                handle.exit(0);
+                break;
+            }
         }
-    } else if (a.art.busy() || a.launch.busy()) && a.art_total.load(Ordering::Relaxed) > 0 {
-        format!(
-            "Downloading player photos and team logos... {} of {}",
-            a.art_done.load(Ordering::Relaxed),
-            a.art_total.load(Ordering::Relaxed)
-        )
+    });
+    // The window shows itself once it has drawn; this is in case it can't.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2500));
+        if let Some(w) = h.get_webview_window("main") {
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.show();
+            }
+        }
+    });
+}
+
+/// Opens a web address in the browser. On Linux through xdg-open, so the
+/// browser starts outside the AppImage's GTK (launch::outside_appimage).
+fn open_url(url: &str) {
+    if cfg!(target_os = "linux") {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        rinkside_core::launch::outside_appimage(&mut cmd);
+        let _ = cmd.spawn();
     } else {
-        String::new()
-    };
-    s.set_activity(activity.into());
-    let toast = if a.toast_at.elapsed() < TOAST_FOR { a.toast.clone() } else { String::new() };
-    if s.get_toast() != toast.as_str() {
-        s.set_toast(toast.into());
-    }
-    if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
-        demo(&s);
+        let _ = open::that_detached(url);
     }
 }
 
 /// NHLLAUNCHER_DEMO=1: sample data on every page, for reviewing the design
 /// without a server or an install.
-fn demo(s: &LauncherState) {
-    use crate::RecentGame;
-    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in (whatever
-    // launcher.json says).
-    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("signedout") {
-        s.set_signed_in(false);
-        s.set_username("".into());
-        s.set_incoming_requests(0);
-        s.set_installed(true);
-        s.set_current_install(r"D:\Games\NHL Legacy".into());
-        s.set_server("https://nhllegacy.duckdns.org".into());
+fn demo(v: &mut View) {
+    use crate::view::RecentGame;
+    let mode = std::env::var("NHLLAUNCHER_DEMO").unwrap_or_default();
+    // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in.
+    if mode == "signedout" {
+        v.signed_in = false;
+        v.username.clear();
+        v.incoming_requests = 0;
+        v.installed = true;
+        v.current_install = r"D:\Games\NHL Legacy".into();
+        v.server = "https://nhllegacy.duckdns.org".into();
         return;
     }
-    s.set_signed_in(true);
-    s.set_username("RinkRat".into());
-    s.set_initial("R".into());
-    s.set_installed(true);
-    s.set_current_install(r"D:\Games\NHL Legacy".into());
-    s.set_install_to(r"D:\Games\NHL Legacy".into());
-    s.set_iso_path(r"D:\Dumps\NHL Legacy.iso".into());
-    s.set_rosters_in_use("RinkSide 2025-26 (Oct 20)".into());
-    // NHLLAUNCHER_DEMO=fresh: just installed, before the rosters arrive.
-    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("fresh") {
-        s.set_rosters_in_use("the game's own (2014-15)".into());
+    v.signed_in = true;
+    v.username = "RinkRat".into();
+    v.initial = "R".into();
+    v.installed = true;
+    v.current_install = r"D:\Games\NHL Legacy".into();
+    v.rosters_in_use = "RinkSide 2026-27 (Oct 20)".into();
+    if mode == "fresh" {
+        v.rosters_in_use = "the game's own (2014-15)".into();
     }
-    // NHLLAUNCHER_DEMO=classic: the game's own rosters, offline only.
-    if std::env::var("NHLLAUNCHER_DEMO").as_deref() == Ok("classic") {
-        s.set_classic_rosters(true);
-        s.set_rosters_in_use("the game's own (2014-15)".into());
+    if mode == "classic" {
+        v.classic_rosters = true;
+        v.rosters_in_use = "the game's own (2014-15)".into();
     }
-    s.set_server_host("nhllegacy.duckdns.org".into());
-    s.set_profile(Profile {
-        loaded: true, username: "RinkRat".into(), joined: "2025-09-14".into(), elo: 1184,
-        rank: "Starter".into(), rank_index: 2, placed: true, placement: "".into(),
-        wins: 23, losses: 14, draws: 3, games: 40, goals_for: 131, goals_against: 102,
-    });
-    let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
-        opponent: o.into(), opponent_elo: elo, score: score.into(), result, elo_text: e.into(), elo_tone: tone,
+    v.server_host = "nhllegacy.duckdns.org".into();
+    v.profile = Profile {
+        loaded: true,
+        username: "RinkRat".into(),
+        joined: "2025-09-14".into(),
+        elo: 1184,
+        rank: "Starter".into(),
+        rank_index: 2,
+        placed: true,
+        placement: String::new(),
+        wins: 23,
+        losses: 14,
+        draws: 3,
+        games: 40,
+        goals_for: 131,
+        goals_against: 102,
     };
-    s.set_recent(model(vec![
+    let game = |o: &str, elo: i32, score: &str, result: i32, e: &str, tone: i32| RecentGame {
+        opponent: o.into(),
+        opponent_elo: elo,
+        score: score.into(),
+        result,
+        elo_text: e.into(),
+        elo_tone: tone,
+    };
+    v.recent = vec![
         game("mapleleafs_fan", 1210, "4  -  2", 1, "1184  +14", 1),
         game("bigbadbruins", 1120, "1  -  3", 2, "1170  -11", 2),
         game("habs4life", 990, "2  -  2", 3, "Unranked", 0),
         game("oilerz", 1302, "5  -  4", 1, "1181  +19", 1),
-    ]));
-    s.set_friends(model(vec![
-        Friend { name: "bigbadbruins".into(), initial: "B".into(), online: true,
-                 status: "Queue: Ranked".into() },
-        Friend { name: "habs4life".into(), initial: "H".into(), online: false, status: "".into() },
-        Friend { name: "oilerz".into(), initial: "O".into(), online: true, status: "Playing Versus".into() },
-    ]));
-    s.set_friends_online(2);
-    s.set_online_players(model(vec![
-        OnlinePlayer { name: "bigbadbruins".into(), initial: "B".into(), in_game: true,
-                       status: "Queue: Ranked".into(), relation: "Friend".into() },
-        OnlinePlayer { name: "RinkRat".into(), initial: "R".into(), in_game: false,
-                       status: "In launcher".into(), relation: "You".into() },
-        OnlinePlayer { name: "sniper99".into(), initial: "S".into(), in_game: true,
-                       status: "Playing Team Play".into(), relation: "".into() },
-        OnlinePlayer { name: "twigs".into(), initial: "T".into(), in_game: false,
-                       status: "In launcher".into(), relation: "".into() },
-    ]));
-    s.set_friends_loaded(true);
-    s.set_incoming(strings(vec!["sens_army".into()]));
-    s.set_incoming_requests(1);
-    s.set_outgoing(strings(vec!["canucks99".into()]));
+    ];
+    let friend = |n: &str, online: bool, status: &str| Friend { name: n.into(), initial: initial(n), online, status: status.into() };
+    v.friends = vec![
+        friend("bigbadbruins", true, "Queue: Ranked"),
+        friend("habs4life", false, ""),
+        friend("oilerz", true, "Playing Versus"),
+    ];
+    v.friends_online = 2;
+    let player = |n: &str, in_game: bool, status: &str, relation: &str| OnlinePlayer {
+        name: n.into(),
+        initial: initial(n),
+        in_game,
+        status: status.into(),
+        relation: relation.into(),
+    };
+    v.online_players = vec![
+        player("bigbadbruins", true, "Queue: Ranked", "Friend"),
+        player("RinkRat", false, "In launcher", "You"),
+        player("sniper99", true, "Playing Team Play", ""),
+        player("twigs", false, "In launcher", ""),
+    ];
+    v.friends_loaded = true;
+    v.incoming = vec!["sens_army".into()];
+    v.incoming_requests = 1;
+    v.outgoing = vec!["canucks99".into()];
 }

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="12 12 336 336" width="360" height="360">
+  <defs>
+    <!-- Background disc -->
+    <radialGradient id="bg" cx="50%" cy="45%" r="55%">
+      <stop offset="0" stop-color="#0f2a4a"/>
+      <stop offset="0.7" stop-color="#081a33"/>
+      <stop offset="1" stop-color="#040d1c"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7fd4ff"/>
+      <stop offset="0.5" stop-color="#1b5d9c"/>
+      <stop offset="1" stop-color="#5bb8f0"/>
+    </linearGradient>
+
+    <!-- Brushed silver -->
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.22" stop-color="#d3d9e0"/>
+      <stop offset="0.45" stop-color="#9aa4b1"/>
+      <stop offset="0.62" stop-color="#eef1f4"/>
+      <stop offset="0.82" stop-color="#a7b0bb"/>
+      <stop offset="1" stop-color="#dfe4ea"/>
+    </linearGradient>
+    <radialGradient id="silverBall" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#d6dce3"/>
+      <stop offset="1" stop-color="#8e98a5"/>
+    </radialGradient>
+
+    <!-- Glowing blue -->
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="64" y1="0" x2="130" y2="0">
+      <stop offset="0" stop-color="#9eeaff"/>
+      <stop offset="0.4" stop-color="#2bbcf4"/>
+      <stop offset="1" stop-color="#0b6fc0"/>
+    </linearGradient>
+    <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#4fc3ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#4fc3ff" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#000" flood-opacity="0.6"/>
+    </filter>
+
+    <clipPath id="leftOuter"><rect x="0" y="0" width="160" height="360"/></clipPath>
+    <clipPath id="rightOuter"><rect x="200" y="0" width="160" height="360"/></clipPath>
+    <clipPath id="leftInner"><rect x="0" y="0" width="156" height="360"/></clipPath>
+    <clipPath id="rightInner"><rect x="204" y="0" width="156" height="360"/></clipPath>
+  </defs>
+
+
+  <!-- Center glow -->
+
+  <g filter="url(#shadow)">
+    <!-- Outer silver rings (left C / right D) -->
+    <circle cx="180" cy="180" r="138" fill="none" stroke="url(#silver)" stroke-width="28" clip-path="url(#leftOuter)"/>
+    <circle cx="180" cy="180" r="138" fill="none" stroke="url(#silver)" stroke-width="28" clip-path="url(#rightOuter)"/>
+
+    <!-- Inner right silver arc -->
+    <circle cx="180" cy="180" r="103" fill="none" stroke="url(#silver)" stroke-width="26" clip-path="url(#rightInner)"/>
+
+    <!-- Center vertical bar -->
+    <rect x="169" y="14" width="22" height="332" rx="2" fill="url(#silver)"/>
+  </g>
+
+  <!-- Inner left glowing blue arc -->
+  <g>
+    <circle cx="180" cy="180" r="103" fill="none" stroke="url(#blue)" stroke-width="26" clip-path="url(#leftInner)"/>
+  </g>
+
+  <!-- Center hub -->
+  <circle cx="180" cy="180" r="26" fill="url(#silverBall)"/>
+</svg>

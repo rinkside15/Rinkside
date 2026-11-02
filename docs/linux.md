@@ -21,7 +21,9 @@ and keeps itself up to date:
 1. Download `rinkside-setup-linux` from the server, make it executable
    (`chmod +x rinkside-setup-linux`) and run it. Pick where RinkSide goes; it
    adds an applications menu entry. (Or unpack `RinkSide-linux.tar.gz` and run
-   `./rinkside`.)
+   `./rinkside`.) Both are AppImages and need glibc 2.35 or newer (Ubuntu
+   22.04, current SteamOS and Bazzite). If one says FUSE is missing, install
+   `libfuse2` or start it with `--appimage-extract-and-run`.
 2. In RinkSide: **Install**, pick your `.iso` and an install folder.
 3. **Play**. RinkSide uses the newest Proton it finds, or `wine`;
    **Settings > Linux** shows which and lets you pick another.

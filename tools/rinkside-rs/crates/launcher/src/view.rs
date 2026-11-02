@@ -1,0 +1,142 @@
+//! Everything the window shows, sent to it as one JSON object (the "state"
+//! event) whenever any of it changes.
+
+use serde::Serialize;
+
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct Friend {
+    pub name: String,
+    pub initial: String,
+    pub online: bool,
+    /// What they're doing ("In menus", "Queue: Ranked", "Playing Versus"); "" offline.
+    pub status: String,
+}
+
+/// Someone online now (/api/online).
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct OnlinePlayer {
+    pub name: String,
+    pub initial: String,
+    pub in_game: bool,
+    pub status: String,
+    /// "": can be added; else why not ("You", "Friend", "Request sent").
+    pub relation: String,
+}
+
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct RecentGame {
+    pub opponent: String,
+    pub opponent_elo: i32,
+    pub score: String,
+    /// 0 = not final, 1 = win, 2 = loss, 3 = draw
+    pub result: i32,
+    pub elo_text: String,
+    /// 0 = muted, 1 = gained, 2 = lost
+    pub elo_tone: i32,
+}
+
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct Profile {
+    pub loaded: bool,
+    pub username: String,
+    pub joined: String,
+    pub elo: i32,
+    pub rank: String,
+    pub rank_index: i32,
+    pub placed: bool,
+    pub placement: String,
+    pub wins: i32,
+    pub losses: i32,
+    pub draws: i32,
+    pub games: i32,
+    pub goals_for: i32,
+    pub goals_against: i32,
+}
+
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct View {
+    // --- Frame ---
+    pub page: String,
+    pub toast: String,
+    /// "Updating... 40%" or the picture download.
+    pub activity: String,
+    pub signed_in: bool,
+    pub username: String,
+    pub initial: String,
+    pub incoming_requests: i32,
+    pub friends_open: bool,
+    /// "light", "dark" or "system".
+    pub theme: String,
+
+    // --- Account ---
+    pub auth_busy: bool,
+    pub server: String,
+
+    // --- Install ---
+    pub iso_path: String,
+    pub install_to: String,
+    pub installing: bool,
+    pub install_step: String,
+    pub install_progress: f32,
+    pub install_detail: String,
+    pub install_failure: String,
+    pub install_log: String,
+    pub installed: bool,
+    /// False on a Mac: the launcher runs there, the game doesn't yet.
+    pub game_supported: bool,
+    pub current_install: String,
+    pub rosters_in_use: String,
+    pub latest_art: bool,
+    pub classic_rosters: bool,
+    pub rosters_busy: bool,
+    pub moving: bool,
+    pub game_running: bool,
+
+    // --- Play ---
+    pub launch_busy: bool,
+    pub server_host: String,
+    pub report_busy: bool,
+
+    // --- Profile ---
+    pub profile: Profile,
+    pub recent: Vec<RecentGame>,
+    pub profile_busy: bool,
+
+    // --- Friends ---
+    pub friends: Vec<Friend>,
+    pub incoming: Vec<String>,
+    pub outgoing: Vec<String>,
+    pub friends_online: i32,
+    pub friends_loaded: bool,
+    pub friends_busy: bool,
+    pub friend_action_busy: bool,
+    pub online_players: Vec<OnlinePlayer>,
+
+    // --- Settings: graphics (the game's nhl_enhancements.ini) ---
+    pub fps_index: i32,
+    pub display_index: i32,
+    pub window_sizes: Vec<String>,
+    pub window_size_index: i32,
+    pub render_index: i32,
+    pub upscale_names: Vec<String>,
+    pub upscale_index: i32,
+    pub aniso_index: i32,
+    pub aa_index: i32,
+
+    // --- Settings: Linux, how the game starts ---
+    pub show_runner: bool,
+    pub runner_names: Vec<String>,
+    pub runner_index: i32,
+    pub runner_note: String,
+    pub proton_dir: String,
+
+    // --- Settings: version and account ---
+    pub version: String,
+    pub packaged: bool,
+    pub update_busy: bool,
+    pub update_note: String,
+    pub auto_update: bool,
+    pub password_busy: bool,
+    /// Counts finished password changes (the page clears its fields).
+    pub password_changes: i32,
+}

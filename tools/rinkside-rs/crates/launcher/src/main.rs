@@ -1,6 +1,6 @@
-//! RinkSide, the NHL Legacy launcher: install the game from your own disc,
-//! play online against the community server, profile and friends. Runs on
-//! Windows and Linux (the game itself through Proton or wine there).
+//! RinkSide, the NHL Legacy launcher, on Tauri: install the game from your own
+//! disc, play online against the community server, profile and friends. The
+//! window is ui/ (HTML, CSS, JS); everything it does is app.rs.
 //!
 //! Layout it expects (a release): the launcher beside nhl-legacy-builder and
 //! payload/; the game lives in the install folder the player picks.
@@ -8,21 +8,17 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
-mod chrome;
 mod installer;
 mod jobs;
 mod profile;
+mod view;
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rinkside_core::config::Config;
 use rinkside_core::{launch, packs, paths, updater};
-use slint::ComponentHandle;
-
-slint::include_modules!();
 
 /// Headless: --apply-roster-pack <pack> <install folder> (scripts, tests).
 fn apply_roster_pack(pack: &str, install: &str) -> i32 {
@@ -32,51 +28,27 @@ fn apply_roster_pack(pack: &str, install: &str) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            rfd::MessageDialog::new().set_title("Roster pack").set_description(&e).set_level(rfd::MessageLevel::Error).show();
+            eprintln!("roster pack: {e}");
             1
         }
     }
 }
 
-/// NHLLAUNCHER_SHOT=<file.png>: saves the window after it has drawn (UI review
-/// without screen capture); NHLLAUNCHER_TAB=<page> opens on that page.
-fn screenshot_hook(ui: &AppWindow) -> Option<slint::Timer> {
-    let shot = std::env::var("NHLLAUNCHER_SHOT").ok()?;
-    if let Ok(page) = std::env::var("NHLLAUNCHER_TAB") {
-        let page = match page.as_str() {
-            "Home" | "Online" => "Play".to_string(),
-            "Stats" => "Profile".to_string(),
-            "Friends" => {
-                ui.global::<LauncherState>().set_friends_open(true);
-                "Play".to_string()
-            }
-            other => other.to_string(),
-        };
-        ui.global::<LauncherState>().set_page(page.into());
+/// Windows 11 rounds a frameless window's corners only when asked (Windows 10
+/// has no rounded windows and ignores this).
+#[cfg(windows)]
+fn round_corners(window: &tauri::WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: *mut std::ffi::c_void, attribute: u32, value: *const std::ffi::c_void, size: u32) -> i32;
     }
-    let weak = ui.as_weak();
-    let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
-        let Some(ui) = weak.upgrade() else { return };
-        if let Ok(buffer) = ui.window().take_snapshot() {
-            if let Err(e) = save_png(&shot, buffer.width(), buffer.height(), buffer.as_bytes()) {
-                eprintln!("screenshot: {e}");
-            }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            DwmSetWindowAttribute(hwnd.0, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const u32 as *const _, 4);
         }
-        if std::env::var_os("NHLLAUNCHER_QUIT_AFTER_SHOT").is_some() {
-            let _ = slint::quit_event_loop();
-        }
-    });
-    Some(timer)
-}
-
-fn save_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())
+    }
 }
 
 fn main() {
@@ -117,37 +89,30 @@ fn main() {
     }
 
     let auto_update = cfg.auto_update;
-    let app = Rc::new(RefCell::new(app::App::new(cfg, exe_dir)));
+    let mut launcher = app::App::new(cfg, exe_dir);
     if auto_update {
-        app.borrow_mut().start_update();
+        launcher.start_update();
     }
-    app.borrow_mut().start_art_sync();
-    app.borrow_mut().sync_rosters_now();
+    launcher.start_art_sync();
+    launcher.sync_rosters_now();
+    let shared: app::Shared = Arc::new(Mutex::new(launcher));
 
-    let ui = match AppWindow::new() {
-        Ok(ui) => ui,
-        Err(e) => {
-            rfd::MessageDialog::new()
-                .set_title("RinkSide")
-                .set_description(format!("RinkSide couldn't open its window: {e}"))
-                .set_level(rfd::MessageLevel::Error)
-                .show();
-            std::process::exit(1);
-        }
-    };
-    let _chrome = chrome::wire_chrome!(ui, WindowChrome);
-    // Some Linux window managers ignore the preferred size of a frameless
-    // window: ask for it once the window is up.
-    let sizer = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        sizer.start(slint::TimerMode::SingleShot, Duration::from_millis(50), move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.window().set_size(slint::LogicalSize::new(1200.0, 740.0));
+    let for_setup = Arc::clone(&shared);
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![app::snapshot, app::call])
+        .setup(move |t| {
+            #[cfg(windows)]
+            if let Some(w) = tauri::Manager::get_webview_window(t, "main") {
+                round_corners(&w);
             }
-        });
+            app::start(t.handle().clone(), for_setup);
+            Ok(())
+        })
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        eprintln!("RinkSide couldn't open its window: {e}");
+        std::process::exit(1);
     }
-    let _tick = app::attach(&ui, Rc::clone(&app));
-    let _shot = screenshot_hook(&ui);
-    let _ = ui.run();
 }

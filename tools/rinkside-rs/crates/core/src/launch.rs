@@ -51,9 +51,42 @@ pub fn start_game(cfg: &Config, env: &BTreeMap<String, String>) -> Result<Child,
     cmd.spawn().map_err(|e| format!("couldn't start {}: {e}", paths::GAME_EXE))
 }
 
+/// The variables an AppImage's startup script sets (the AppImage runtime and
+/// linuxdeploy's GTK hook) to point GTK and GLib at the copies inside it.
+const APPIMAGE_VARS: &[&str] = &[
+    "APPIMAGE", "APPDIR", "ARGV0", "OWD",
+    "GTK_DATA_PREFIX", "GTK_THEME", "GSETTINGS_SCHEMA_DIR", "GI_TYPELIB_PATH", "GIO_MODULE_DIR",
+    "GTK_EXE_PREFIX", "GTK_PATH", "GTK_IM_MODULE_FILE", "GDK_PIXBUF_MODULE_FILE",
+];
+
+/// Run from an AppImage, a program the launcher starts (the game under Proton
+/// or Wine, the installer, the browser, the launcher after an update) gets the
+/// system's own GTK and GLib, not the AppImage's.
+pub fn outside_appimage(cmd: &mut Command) {
+    let Some(appdir) = std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some()) else {
+        return;
+    };
+    for var in APPIMAGE_VARS {
+        cmd.env_remove(var);
+    }
+    if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
+        let ours = Path::new(&appdir);
+        let kept: Vec<_> = std::env::split_paths(&dirs).filter(|d| !d.starts_with(ours)).collect();
+        match std::env::join_paths(kept) {
+            Ok(joined) if !joined.is_empty() => {
+                cmd.env("XDG_DATA_DIRS", joined);
+            }
+            _ => {
+                cmd.env_remove("XDG_DATA_DIRS");
+            }
+        }
+    }
+}
+
 /// Starts `exe` (a native program) with no extra setup, detached.
 pub fn start_detached(exe: &Path) -> Result<Child, String> {
     let mut cmd = Command::new(exe);
+    outside_appimage(&mut cmd);
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }

@@ -10,7 +10,8 @@
 #                tunables schema (these come from outside this repo)
 #
 #   -Rust        ship the Rust launcher, installer and setup (tools/rinkside-rs,
-#                built with tools\rinkside-rs\build.ps1) instead of the C++ ones
+#                built with tools\rinkside-rs\build.ps1) instead of the C++ ones.
+#                The launcher and setup are Tauri apps.
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.7.0
 param(
@@ -22,9 +23,7 @@ param(
     [string]$Server = "",  # match server URL players connect to (server.txt)
     [string]$OutDir = "out\release",
     [switch]$Rust,
-    [string]$RustBuild = "tools\rinkside-rs\target\release",
-    # With -Rust: the launcher players run (RinkSide.exe), the Tauri one by default.
-    [string]$Launcher = "tools\rinkside-rs\crates\launcher-tauri\target\release\rinkside.exe"
+    [string]$RustBuild = "tools\rinkside-rs\target\release"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -46,7 +45,8 @@ function Need($path) {
 # --- Top level: what the player runs -------------------------------------------
 if ($Rust) {
     # Single programs: no SDL3.dll, and the installer needs no runtime DLLs.
-    Copy-Item (Need (Resolve-RepoPath $Launcher)) (Join-Path $stage "RinkSide.exe")
+    # The launcher draws with Windows' own WebView2 (part of Windows 10 and 11).
+    Copy-Item (Need "$rs\rinkside.exe") (Join-Path $stage "RinkSide.exe")
     Copy-Item (Need "$rs\nhl-legacy-builder.exe") $stage
 } else {
     Copy-Item (Need "$dev\RinkSide.exe") $stage
@@ -101,15 +101,11 @@ if ($Rust) {
     $notices += @"
 
 ------------------------------------------------------------------------------
-Slint (Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0)
-  https://slint.dev - the launcher and setup interface ("Made with Slint" is
-  shown on the launcher's Settings page)
-Rust crates: ureq, rustls, serde_json, sha2, memmap2, zip, tar, flate2, rfd,
-  winit and others (MIT / Apache-2.0); see tools/rinkside-rs/Cargo.lock
-Tauri 2 (MIT / Apache-2.0), https://tauri.app - the launcher, with its crates
-  in tools/rinkside-rs/crates/launcher-tauri/Cargo.lock; it draws its pages with
-  Microsoft Edge WebView2, part of Windows 10 and 11
-Archivo font (SIL Open Font License 1.1), in the launcher
+Tauri, wry and tao (MIT / Apache-2.0) - https://tauri.app - the launcher
+  and setup windows
+Archivo (SIL Open Font License 1.1) - the launcher and setup typeface
+Rust crates: ureq, rustls, serde_json, sha2, memmap2, zip, tar, flate2 and
+  others (MIT / Apache-2.0); see tools/rinkside-rs/Cargo.lock
 "@
     $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
 } else {

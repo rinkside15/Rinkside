@@ -1,3 +1,8 @@
+# RinkSide's launcher on Tauri 2, with an HTML/CSS interface in ui/ that matches
+# the website.
+#
+# Linux needs webkit2gtk-4.1 and libsoup-3.0 (build: their -dev packages); the
+# release ships it as an AppImage with them inside (build-linux.sh).
 [package]
 name = "rinkside"
 description = "RinkSide: install NHL Legacy from your own disc, play online, profile and friends"
@@ -5,7 +10,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-build = "build.rs"
 
 [[bin]]
 name = "rinkside"
@@ -13,19 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 rinkside-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-slint.workspace = true
-rfd.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
 open.workspace = true
-png = "0.17"
-
-# Linux: load fontconfig at run time instead of linking it, so building needs
-# no pkg-config or -dev packages and the program runs on any distribution.
-[target.'cfg(target_os = "linux")'.dependencies]
-i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }
 
 [build-dependencies]
-slint-build.workspace = true
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1"
+tauri-build.workspace = true

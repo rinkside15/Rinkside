@@ -1,0 +1,30 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RinkSide Setup",
+        "width": 640,
+        "height": 560,
+        "resizable": false,
+        "maximizable": false,
+        "center": true,
+        "decorations": false,
+        "visible": false,
+        "transparent": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage"],
+    "icon": ["icons/icon.png"],
+    "category": "Game",
+    "shortDescription": "Installs RinkSide, NHL Legacy on your PC with online play",
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}
