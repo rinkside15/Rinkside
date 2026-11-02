@@ -16,7 +16,14 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   // Inside an avatar circle: the Discord picture, or the first letter.
-  const face = (pic, initial) => pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : esc(initial || "?");
+  const face = (pic, initial) => pic ? `<img src="${esc(pic)}" alt="" loading="lazy" data-i="${esc(initial || "?")}">` : esc(initial || "?");
+  // A picture that won't load (Discord drops old ones): the letter instead, or no corner circle.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.i === undefined) return;
+    if (img.parentElement && img.parentElement.classList.contains("corner")) img.parentElement.remove();
+    else img.replaceWith(document.createTextNode(img.dataset.i || "?"));
+  }, true);
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   // --- Icons ---------------------------------------------------------------
