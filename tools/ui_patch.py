@@ -181,6 +181,115 @@ DROPPED_CLUB_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a202a26da226ae27b502435ab901b22a",
 ))
 
+SIDE_SELECT = "fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big"
+# Team Play / EASHL Drop-In side select: a team's captain readies it by pressing A again
+# (_SetReady -> NHLOTPGroup.RequestReadyTeam_Async). When the countdown runs out with a team
+# not readied, the arbitrator advances anyway and the match that starts falls apart: everyone
+# is disconnected as it loads. So with 5 seconds or less to go, a captain whose team is not
+# ready readies it, as pressing A would.
+#
+# The arbitrator sends the countdown to every copy once a second (MSG_TIMER, -1 when it is
+# off), which calls the screen's OnTimerUpdate(secondsRemaining). Its first statement,
+# `this._Trace("OnTimerUpdate secondsRemaining = " + ...)` (20 bytes; _Trace only traces),
+# becomes `this._MudLocalEventHandlerNormalPlayer(secondsRemaining)`. That method is GM
+# Connected's input handler (only called when mIsMudGame; RinkSide has no GM Connected) and
+# its body (684 bytes, 8 registers: r1 this, r4 and r6 the arguments) becomes the auto-ready:
+#
+#   if (this.mIsMudGame) return;               // the method's own caller (GM Connected input)
+#   if (s < 0 || s > 5 || !this.mIsOTPRankedGames || this.mIsClubPractice) return;
+#   var group = this.mSession.GetLocalUser().GetGroup();      // r5
+#   if (!group || !this._IsLocalUserCaptain()) return;
+#   var pos = NHLOTPUser(this.mSession.GetLocalUser()).GetPosition();   // r7
+#   if (pos == undefined || pos == NHLOTPUser.POSITION_NONE) return;
+#   group = NHLOTPGroup(group);
+#   if (!group.IsTeamReady()) group.RequestReadyTeam_Async();
+#
+# (_SetReady also waits for the players still in the middle column to pick a side; with
+# 5 seconds left they are about to be dropped from the session, so the captain doesn't wait.)
+# Constants are this script's (its first code block's constant pool is the identity).
+SIDE_SELECT_TRACE = bytes.fromhex("a3026ab90347a3026b47b901af29475ab901b233")
+SIDE_SELECT_MUD_HEADER = bytes.fromhex("a301948e")  # push "_MudLocalEventHandlerNormalPlayer", DefineFunction2
+SIDE_SELECT_MUD_SIZE = 684
+SIDE_SELECT_MUD_REGS = 8
+SIDE_SELECT_MUD_NAME = 0x194
+
+
+def side_select_auto_ready():
+    """The auto-ready body as an assembly list (see SIDE_SELECT)."""
+    otp = bytes.fromhex("ae01af03af04af05af06")       # game.screens.online.gamesetup.otp
+    local_user = bytes.fromhex("59b901af5fa2 7d52".replace(" ", ""))  # this.mSession.GetLocalUser()
+    return [
+        bytes.fromhex("b901 af2c"), ("if", "end"),                         # this.mIsMudGame
+        bytes.fromhex("b904 59 48".replace(" ", "")), ("if", "end"),       # s < 0
+        bytes.fromhex("b904 b505 67".replace(" ", "")), ("if", "end"),     # s > 5
+        bytes.fromhex("b901 af2d 12"), ("if", "end"),                      # !this.mIsOTPRankedGames (as _SetReady)
+        bytes.fromhex("b901 af52"), ("if", "end"),                         # this.mIsClubPractice
+        bytes.fromhex("59") + local_user + bytes.fromhex("a27e52"), ("store", 5),  # GetGroup()
+        bytes.fromhex("b905 12"), ("if", "end"),
+        bytes.fromhex("59b901a3010a52 12"), ("if", "end"),                 # this._IsLocalUserCaptain()
+        otp + bytes.fromhex("a301404e") + local_user + bytes.fromhex("2b"), ("store", 7),
+        bytes.fromhex("59b907a3014352"), ("store", 7),                     # .GetPosition()
+        bytes.fromhex("b907 76 49"), ("if", "end"),                        # == undefined
+        bytes.fromhex("b907") + otp + bytes.fromhex("a301404e a301444e 49"), ("if", "end"),  # == POSITION_NONE
+        otp + bytes.fromhex("a3011d4e b905 2b"), ("store", 5),            # NHLOTPGroup(group)
+        bytes.fromhex("59b905a3011e52"), ("if", "end"),                    # .IsTeamReady()
+        bytes.fromhex("59b905a301b95d"),                                   # .RequestReadyTeam_Async()
+        ("label", "end"),
+        bytes.fromhex("763e"),                                             # return undefined
+    ]
+
+
+def assemble(items, base):
+    """Apt bytecode at script offset `base`: bytes, ("if"|"jump", label), ("store", register)
+    (store, then pop) and ("label", name). Branch and register operands are 4-byte aligned in
+    the script, as the game's own."""
+    def layout(labels):
+        out = bytearray()
+        for item in items:
+            if isinstance(item, bytes):
+                out += item
+            elif item[0] == "label":
+                labels[item[1]] = base + len(out)
+            else:
+                out.append({"if": 0x9D, "jump": 0x99, "store": 0x87}[item[0]])
+                out += bytes(-(base + len(out)) % 4)
+                if item[0] == "store":
+                    out += struct.pack(">I", item[1]) + POP
+                else:
+                    out += struct.pack(">i", labels.get(item[1], 0) - (base + len(out) + 4))
+        return bytes(out)
+    labels = {}
+    layout(labels)
+    return layout(labels)
+
+
+def auto_ready_team(script):
+    """The side select script with the auto-ready (count of changes)."""
+    if script.count(SIDE_SELECT_TRACE) != 1 or script.count(SIDE_SELECT_MUD_HEADER) != 1:
+        raise ValueError("the side select's timer code was not found (unexpected game version?)")
+    # DefineFunction2: aligned name, parameter count, (0, registers, flags16), parameters, size,
+    # (the byte at +9 is the register count: OnTimerUpdate's is 4 with r3 its last register,
+    # _SetReady's 12 with r11)
+    # a marker word, then 12 34 56 78 and the body.
+    at = script.index(SIDE_SELECT_MUD_HEADER) + len(SIDE_SELECT_MUD_HEADER)
+    header = at + (-at % 4)
+    regs = script[header + 9]
+    size = struct.unpack_from(">I", script, header + 16)[0]
+    body = header + 28
+    if (regs, size, script[body - 4:body]) != (SIDE_SELECT_MUD_REGS, SIDE_SELECT_MUD_SIZE, bytes.fromhex("12345678")):
+        raise ValueError("GM Connected's input handler is not the expected one (unexpected game version?)")
+    code = assemble(side_select_auto_ready(), body)
+    if len(code) > size:
+        raise ValueError("the auto-ready does not fit")
+    out = bytearray(script)
+    out[body:body + size] = code + no_op(size - len(code))
+    # this._MudLocalEventHandlerNormalPlayer(secondsRemaining), returned value dropped.
+    call = (push_reg(3) + bytes((0x5A,)) + push_reg(1) + push_const(SIDE_SELECT_MUD_NAME) + bytes((0x52,)) + POP)
+    trace = script.index(SIDE_SELECT_TRACE)
+    out[trace:trace + len(SIDE_SELECT_TRACE)] = call + no_op(len(SIDE_SELECT_TRACE) - len(call))
+    return bytes(out), 2
+
+
 ONLINE_HELPERS = "fe/ion/game/pods/helpers/onlinehelpers.big"
 HELPERS_CONST_SHIFT = 6  # constant index in the script + 6 = item in the constant file
 
@@ -526,6 +635,12 @@ def patch_hut_hub(raw):
     return out, 1, how
 
 
+def patch_side_select(raw):
+    script, count = auto_ready_team(entry_data(raw, "0"))
+    out, how = replace_entry(raw, "0", script)
+    return out, count, how
+
+
 def patch_club_campus_menu(raw):
     script = entry_data(raw, "0")
     for item in DROPPED_CLUB_ITEMS:
@@ -587,6 +702,7 @@ PATCHES = (
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
+    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
