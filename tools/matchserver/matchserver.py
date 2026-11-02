@@ -1780,6 +1780,277 @@ class DiscordPictures(threading.Thread):
                 self._wake.clear()
 
 
+# --------------------------------------------------------------------------
+# Ed25519 signature checks (RFC 8032), for Discord's slash-command requests.
+# Python's standard library has no Ed25519; only verifying is needed here.
+# --------------------------------------------------------------------------
+
+_ED_P = 2 ** 255 - 19
+_ED_L = 2 ** 252 + 27742317777372353535851937790883648493
+_ED_D = -121665 * pow(121666, _ED_P - 2, _ED_P) % _ED_P
+_ED_SQRT_M1 = pow(2, (_ED_P - 1) // 4, _ED_P)
+
+
+def _ed_add(a: tuple, b: tuple) -> tuple:
+    """Adds two points in extended coordinates (X, Y, Z, T)."""
+    p = _ED_P
+    x = (a[1] - a[0]) * (b[1] - b[0]) % p
+    y = (a[1] + a[0]) * (b[1] + b[0]) % p
+    c = 2 * a[3] * b[3] * _ED_D % p
+    d = 2 * a[2] * b[2] % p
+    e, f, g, h = y - x, d - c, d + c, y + x
+    return (e * f % p, g * h % p, f * g % p, e * h % p)
+
+
+def _ed_mul(k: int, point: tuple) -> tuple:
+    out = (0, 1, 1, 0)
+    while k:
+        if k & 1:
+            out = _ed_add(out, point)
+        point = _ed_add(point, point)
+        k >>= 1
+    return out
+
+
+def _ed_same(a: tuple, b: tuple) -> bool:
+    p = _ED_P
+    return (a[0] * b[2] - b[0] * a[2]) % p == 0 and (a[1] * b[2] - b[1] * a[2]) % p == 0
+
+
+def _ed_x(y: int, sign: int) -> int | None:
+    p = _ED_P
+    if y >= p:
+        return None
+    x2 = (y * y - 1) * pow(_ED_D * y * y + 1, p - 2, p) % p
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (p + 3) // 8, p)
+    if (x * x - x2) % p:
+        x = x * _ED_SQRT_M1 % p
+    if (x * x - x2) % p:
+        return None
+    return p - x if (x & 1) != sign else x
+
+
+def _ed_point(raw: bytes) -> tuple | None:
+    """A compressed point (32 bytes), or None when it isn't one."""
+    if len(raw) != 32:
+        return None
+    y = int.from_bytes(raw, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    x = _ed_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _ED_P)
+
+
+def _ed_bytes(point: tuple) -> bytes:
+    zi = pow(point[2], _ED_P - 2, _ED_P)
+    x, y = point[0] * zi % _ED_P, point[1] * zi % _ED_P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+_ED_GY = 4 * pow(5, _ED_P - 2, _ED_P) % _ED_P
+_ED_G = (_ed_x(_ED_GY, 0), _ED_GY, 1, _ed_x(_ED_GY, 0) * _ED_GY % _ED_P)
+
+
+def ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """Whether `signature` is `public_key`'s signature of `message`."""
+    if len(public_key) != 32 or len(signature) != 64:
+        return False
+    a, r = _ed_point(public_key), _ed_point(signature[:32])
+    s = int.from_bytes(signature[32:], "little")
+    if a is None or r is None or s >= _ED_L:
+        return False
+    h = int.from_bytes(hashlib.sha512(signature[:32] + public_key + message).digest(), "little") % _ED_L
+    return _ed_same(_ed_mul(s, _ED_G), _ed_add(r, _ed_mul(h, a)))
+
+
+# --------------------------------------------------------------------------
+# The Discord bot: /leaderboard and /stats, answered with embeds
+# --------------------------------------------------------------------------
+
+RANK_COLORS = {"Rookie": 0x5B6B7C, "Prospect": 0x127A55, "Starter": 0x0B5FC4, "All-Star": 0x7A3FC0,
+               "Hall of Fame": 0xA07000}
+BOT_RED, BOT_BLURPLE, BOT_GREY = 0xC8102E, 0x5865F2, 0x77776F
+BOT_COMMANDS = [
+    {"name": "leaderboard", "type": 1, "description": "The top 5 RinkSide players by rating"},
+    {"name": "stats", "type": 1, "description": "A RinkSide player's rating and record (yours, without a name)",
+     "options": [{"type": 3, "name": "player", "description": "Their RinkSide username", "required": False,
+                  "max_length": 40}]},
+]
+
+
+class DiscordBot:
+    """RinkSide's Discord bot, with no connection of its own to keep open: Discord sends each
+    slash command to /api/discord/interactions, signed with the application's key, and the
+    answer goes back as the reply. Every reply is an embed. Needs the application's bot
+    token (to register the commands and learn the key)."""
+
+    API = "https://discord.com/api/v10"
+    MAX_AGE = 5 * 60  # a signed request older than this is refused (a replay)
+
+    def __init__(self, records: "Records", accounts: Accounts, app_id: str | None, token: str | None,
+                 public_url: str | None, public_key: str | None = None):
+        self.records, self.accounts = records, accounts
+        self.app_id, self.token = app_id, token
+        self.site = (public_url or "").rstrip("/")
+        self.public_key = bytes.fromhex(public_key) if public_key else None
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.app_id and self.token)
+
+    def _discord(self, method: str, path: str, body=None):
+        req = urllib.request.Request(self.API + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None, headers={
+            "Authorization": f"Bot {self.token}", "Content-Type": "application/json",
+            "User-Agent": "DiscordBot (https://nhllegacy.duckdns.org, 1)"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read() or b"null")
+
+    def setup(self) -> None:
+        """Learns the application's public key and registers the slash commands."""
+        try:
+            if not self.public_key:
+                self.public_key = bytes.fromhex(self._discord("GET", "/applications/@me")["verify_key"])
+            self._discord("PUT", f"/applications/{self.app_id}/commands", BOT_COMMANDS)
+            log.info("discord bot: /leaderboard and /stats registered")
+        except Exception as e:
+            log.error("discord bot: setup failed: %s", e)
+
+    # --- requests ------------------------------------------------------------------------
+
+    def handle(self, signature: str, timestamp: str, raw: bytes) -> tuple[int, dict]:
+        """A request from Discord: (HTTP status, the answer)."""
+        try:
+            sig = bytes.fromhex(signature)
+            age = abs(time.time() - int(timestamp))
+        except ValueError:
+            return 401, {"error": "invalid request signature"}
+        if not self.public_key or age > self.MAX_AGE or not ed25519_verify(self.public_key, timestamp.encode() + raw, sig):
+            return 401, {"error": "invalid request signature"}
+        try:
+            body = json.loads(raw)
+        except json.JSONDecodeError:
+            return 400, {"error": "invalid JSON"}
+        if body.get("type") == 1:  # Discord checking the address
+            return 200, {"type": 1}
+        if body.get("type") != 2:
+            return 400, {"error": "unsupported interaction"}
+        data = body.get("data") or {}
+        options = {o.get("name"): o.get("value") for o in data.get("options") or []}
+        user = (body.get("member") or {}).get("user") or body.get("user") or {}
+        try:
+            if data.get("name") == "leaderboard":
+                embed, private = self.leaderboard(), False
+            elif data.get("name") == "stats":
+                embed, private = self.stats(str(options.get("player") or "").strip(), str(user.get("id", "")))
+            else:
+                embed, private = self.note("Unknown command", "Try /leaderboard or /stats.", BOT_GREY), True
+        except Exception as e:  # an answer even when something broke
+            log.exception("discord bot: %s", e)
+            embed, private = self.note("Something went wrong", "RinkSide couldn't answer that. Try again soon.", BOT_RED), True
+        return 200, {"type": 4, "data": {"embeds": [embed], "flags": 64 if private else 0,
+                                         "allowed_mentions": {"parse": []}}}
+
+    # --- embeds --------------------------------------------------------------------------
+
+    def _profile_url(self, name: str) -> str:
+        return f"{self.site}/#player/{urllib.parse.quote(name)}" if self.site else ""
+
+    def _rank_image(self, rank: str) -> str:
+        return f"{self.site}/ranks/{rank.lower().replace(' ', '-')}.png" if self.site and rank in RANK_COLORS else ""
+
+    @staticmethod
+    def _record(p: dict) -> str:
+        return f"{p['wins']}-{p['losses']}" + (f"-{p['draws']}" if p.get("draws") else "")
+
+    @staticmethod
+    def _md(text: str) -> str:
+        """Usernames shown as written, not as Discord formatting."""
+        return re.sub(r"([\\*_`~|>\[\]()])", r"\\\1", text)
+
+    def note(self, title: str, text: str, color: int, url: str = "") -> dict:
+        embed = {"title": title, "description": text, "color": color}
+        if url:
+            embed["url"] = url
+        return embed
+
+    def leaderboard(self) -> dict:
+        top = self.records.leaderboard("ranked_versus", 5)
+        embed = {"title": "RinkSide leaderboard", "color": BOT_RED,
+                 "footer": {"text": f"Ranked games only. Players place after {PLACEMENT_GAMES} ranked games."}}
+        if self.site:
+            embed["url"] = f"{self.site}/#standings"
+        if not top:
+            embed["description"] = f"No one has placed yet. Play {PLACEMENT_GAMES} ranked games to get on the board."
+            return embed
+        avatars = self.accounts.avatars([p["username"] for p in top])
+        lines = []
+        for i, p in enumerate(top, 1):
+            name = self._md(p["username"])
+            shown = f"[{name}]({self._profile_url(p['username'])})" if self.site else name
+            lines.append(f"**{i}.** {shown}  **{p['rating']}**  {p['rank']}  ({self._record(p)})")
+        embed["description"] = "\n".join(lines)
+        leader = top[0]
+        thumb = avatars.get(leader["username"].lower()) or self._rank_image(leader["rank"])
+        if thumb:
+            embed["thumbnail"] = {"url": thumb}
+        return embed
+
+    def stats(self, name: str, discord_id: str) -> tuple[dict, bool]:
+        """(the embed, whether only the asker sees it)."""
+        if not name:
+            found = self.accounts.user_for_discord(discord_id) if discord_id else None
+            if not found:
+                where = (f"\n**On the website:** [sign in]({self.site}/#signin), open your profile, then **Link Discord**."
+                         if self.site else "")
+                return self.note(
+                    "Your Discord isn't linked to RinkSide",
+                    "Link it once and `/stats` shows your rating and record.\n\n"
+                    "**In the RinkSide launcher:** Settings, then **Link Discord**." + where +
+                    "\n\nOr look anyone up with `/stats player:<name>`.",
+                    BOT_BLURPLE, f"{self.site}/#signin" if self.site else ""), True
+            name = found[1]
+        try:
+            p = self.records.player(name)
+        except ApiError:
+            return self.note("No player by that name", f"There's no RinkSide player named **{self._md(name)}**.",
+                             BOT_GREY), True
+        placed = p["rank"] != UNRANKED
+        played = p["placement"]["played"] if p.get("placement") else 0
+        rate = round(100 * p["wins"] / p["games"]) if p["games"] else 0
+        me = p["username"].lower()
+        form = []
+        for m in p["recent"][:5]:
+            home = m["host"].lower() == me
+            a, b = (m["host_score"], m["guest_score"]) if home else (m["guest_score"], m["host_score"])
+            if a is not None and b is not None:
+                form.append("W" if a > b else "L" if a < b else "D")
+        since = time.strftime("%B %Y", time.gmtime(p["joined"])) if p.get("joined") else ""
+        embed = {
+            "title": p["username"], "color": RANK_COLORS.get(p["rank"], BOT_GREY),
+            "fields": [
+                {"name": "Rating" if placed else "Placement", "inline": True,
+                 "value": str(p["rating"]) if placed else f"{played}/{PLACEMENT_GAMES} games"},
+                {"name": "Rank", "value": p["rank"] if placed else "Not placed yet", "inline": True},
+                {"name": "Record", "value": self._record(p), "inline": True},
+                {"name": "Games", "value": str(p["games"]), "inline": True},
+                {"name": "Win rate", "value": f"{rate}%", "inline": True},
+                {"name": "Goals", "value": f"{p['goals_for']} for, {p['goals_against']} against", "inline": True},
+            ],
+        }
+        if form:
+            embed["fields"].append({"name": "Last ranked games", "value": " ".join(form), "inline": False})
+        if since:
+            embed["footer"] = {"text": f"On RinkSide since {since}"}
+        if self.site:
+            embed["url"] = self._profile_url(p["username"])
+        thumb = p.get("avatar") or self._rank_image(p["rank"])
+        if thumb:
+            embed["thumbnail"] = {"url": thumb}
+        return embed, False
+
+
 DISCORD_RESET_TTL = 15 * 60  # after a "forgot password" Discord sign-in, a new password within this
 DISCORD_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to mix up
 DISCORD_COOKIE = "rs_discord"
@@ -2048,7 +2319,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
-                 pictures: DiscordPictures | None = None):
+                 pictures: DiscordPictures | None = None, bot: DiscordBot | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -2267,6 +2538,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     if pictures:
                         pictures.poke(uid)  # RinkSide opened: keep the Discord picture current
                     self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid)})
+                elif method == "POST" and path == "/api/discord/interactions" and bot:
+                    status, answer = bot.handle(self.headers.get("X-Signature-Ed25519", ""),
+                                                self.headers.get("X-Signature-Timestamp", ""),
+                                                self._raw_body(65536))
+                    self._send(status, answer)
                 elif method == "POST" and path == "/api/discord/start":
                     b = self._body()
                     uid = self._user()[0] if b.get("mode") == "link" else None
@@ -2457,11 +2733,14 @@ class MatchServer:
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
-                 public_url: str | None = None, discord_bot_token: str | None = None):
+                 public_url: str | None = None, discord_bot_token: str | None = None,
+                 discord_public_key: str | None = None):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
+        self.bot = DiscordBot(self.records, self.accounts, discord_client_id, discord_bot_token, public_url,
+                              discord_public_key)
         self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
@@ -2472,7 +2751,7 @@ class MatchServer:
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases, discord=self.discord, pictures=self.pictures))
+            releases=self.releases, discord=self.discord, pictures=self.pictures, bot=self.bot))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -2480,6 +2759,8 @@ class MatchServer:
         self.tunnel.start()
         if self.pictures.enabled:
             self.pictures.start()
+        if self.bot.enabled:
+            threading.Thread(target=self.bot.setup, daemon=True, name="discord-bot").start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
 
     def stop(self) -> None:
@@ -2512,7 +2793,9 @@ def main() -> None:
     ap.add_argument("--discord-client-id", help="the Discord application's client id (sign in with Discord)")
     ap.add_argument("--discord-secret-file", help="file holding the Discord application's client secret")
     ap.add_argument("--discord-bot-token-file", help="file holding the Discord application's bot token: "
-                    "keeps linked players' Discord pictures current")
+                    "keeps linked players' Discord pictures current, and runs the /leaderboard and /stats bot")
+    ap.add_argument("--discord-public-key", help="the Discord application's public key (hex); learned with "
+                    "the bot token when not given")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -2542,7 +2825,8 @@ def main() -> None:
         bot_token = pathlib.Path(args.discord_bot_token_file).read_text().strip() or None
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
-                         args.discord_client_id, discord_secret, args.public_url, bot_token)
+                         args.discord_client_id, discord_secret, args.public_url, bot_token,
+                         args.discord_public_key)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

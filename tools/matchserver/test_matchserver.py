@@ -18,6 +18,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
 
 
+def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
+    """(public key, signature): Discord's side of the signature, for the bot tests."""
+    import hashlib
+    h = hashlib.sha512(secret).digest()
+    a = int.from_bytes(h[:32], "little") & ((1 << 254) - 8) | (1 << 254)
+    public = matchserver._ed_bytes(matchserver._ed_mul(a, matchserver._ED_G))
+    r = int.from_bytes(hashlib.sha512(h[32:] + message).digest(), "little") % matchserver._ED_L
+    big_r = matchserver._ed_bytes(matchserver._ed_mul(r, matchserver._ED_G))
+    k = int.from_bytes(hashlib.sha512(big_r + public + message).digest(), "little") % matchserver._ED_L
+    return public, big_r + ((r + k * a) % matchserver._ED_L).to_bytes(32, "little")
+
+
 class MatchServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -868,6 +880,104 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/login", {"username": "Nico", "password": temp})[0], 200)
         with self.assertRaises(matchserver.ApiError):
             self.server.accounts.admin_reset_password("nobody")
+
+    # --- The Discord bot (DiscordBot): signed slash commands, embed replies ---
+
+    def interact(self, body, key=b"k" * 32, timestamp=None, tamper=False):
+        """Sends a slash command the way Discord does, signed with `key`'s secret."""
+        raw = json.dumps(body).encode()
+        ts = str(int(time.time()) if timestamp is None else timestamp)
+        _, sig = ed25519_sign(key, ts.encode() + raw)
+        if tamper:
+            raw = raw.replace(b"}", b" }", 1)
+        req = urllib.request.Request(self.base + "/api/discord/interactions", data=raw, method="POST",
+                                     headers={"Content-Type": "application/json", "X-Signature-Ed25519": sig.hex(),
+                                              "X-Signature-Timestamp": ts})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_ed25519_matches_rfc8032(self):
+        # RFC 8032 section 7.1, tests 1 and 2.
+        secret = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        public = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        sig = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bac"
+                            "c61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        self.assertEqual(ed25519_sign(secret, b""), (public, sig))
+        self.assertTrue(matchserver.ed25519_verify(public, b"", sig))
+        self.assertFalse(matchserver.ed25519_verify(public, b"x", sig))
+        self.assertFalse(matchserver.ed25519_verify(public, b"", sig[:63] + bytes([sig[63] ^ 1])))
+        public2 = bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+        sig2 = bytes.fromhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e"
+                             "458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+        self.assertTrue(matchserver.ed25519_verify(public2, b"\x72", sig2))
+        self.assertFalse(matchserver.ed25519_verify(public2, b"\x72", sig))
+        self.assertFalse(matchserver.ed25519_verify(b"\xff" * 32, b"", sig))
+
+    def test_discord_bot_commands(self):
+        bot = self.server.bot
+        bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
+        bot.site = "https://example.org"
+        ping = {"type": 1}
+        self.assertEqual(self.interact(ping), (200, {"type": 1}))
+        # Anything not signed by Discord's key, or too old, is refused.
+        self.assertEqual(self.interact(ping, key=b"x" * 32)[0], 401)
+        self.assertEqual(self.interact(ping, tamper=True)[0], 401)
+        self.assertEqual(self.interact(ping, timestamp=int(time.time()) - 3600)[0], 401)
+
+        def command(name, user_id="500", **options):
+            body = {"type": 2, "data": {"name": name, "options": [{"name": k, "value": v} for k, v in options.items()]},
+                    "member": {"user": {"id": user_id}}}
+            status, answer = self.interact(body)
+            self.assertEqual((status, answer["type"]), (200, 4), answer)
+            return answer["data"]["embeds"][0], answer["data"]["flags"] == 64
+
+        embed, private = command("leaderboard")
+        self.assertIn("No one has placed yet", embed["description"])
+        self.assertFalse(private)
+        # Players with ranked records.
+        db = self.server.accounts._db
+        pic = "https://cdn.discordapp.com/avatars/500/a.png"
+        for i, (name, rating) in enumerate([("Ace_1", 1520), ("Bob", 1310), ("Cyd", 1105), ("Dia", 950), ("Eddy", 880), ("Finn", 870)]):
+            self.server.accounts.register(name, "correct horse", f"10.0.0.{i}")  # past the per-address limit
+            uid = db.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()[0]
+            db.execute("INSERT INTO stats (user_id, rating, games, wins, losses, draws, goals_for, goals_against, "
+                       "ranked_games) VALUES (?, ?, 10, ?, ?, 1, 30, 20, 10)", (uid, rating, 9 - i, i))
+        db.execute("UPDATE users SET discord_id = '500', discord_name = 'ace', discord_avatar = ? WHERE username = 'Ace_1'", (pic,))
+        db.commit()
+        embed, _ = command("leaderboard")
+        lines = embed["description"].split("\n")
+        self.assertEqual(len(lines), 5)
+        self.assertIn("**1.** [Ace\\_1](https://example.org/#player/Ace_1)  **1520**  Hall of Fame  (9-0-1)", lines[0])
+        self.assertNotIn("Finn", embed["description"])
+        self.assertEqual(embed["thumbnail"]["url"], pic)
+        self.assertEqual(embed["url"], "https://example.org/#standings")
+        # /stats with a name, without one (linked), unlinked, and someone who doesn't exist.
+        embed, private = command("stats", player="bob")
+        self.assertEqual((embed["title"], private), ("Bob", False))
+        fields = {f["name"]: f["value"] for f in embed["fields"]}
+        self.assertEqual((fields["Rating"], fields["Rank"], fields["Record"]), ("1310", "All-Star", "8-1-1"))
+        self.assertEqual(embed["thumbnail"]["url"], "https://example.org/ranks/all-star.png")
+        self.assertEqual(embed["color"], matchserver.RANK_COLORS["All-Star"])
+        embed, _ = command("stats")
+        self.assertEqual((embed["title"], embed["thumbnail"]["url"]), ("Ace_1", pic))
+        embed, private = command("stats", user_id="999")
+        self.assertTrue(private)
+        self.assertIn("isn't linked", embed["title"])
+        self.assertIn("Link Discord", embed["description"])
+        self.assertIn("https://example.org/#signin", embed["description"])
+        embed, private = command("stats", player="nobody")
+        self.assertTrue(private)
+        self.assertIn("nobody", embed["description"])
+        # Placement players show their progress.
+        self.server.accounts.register("Newbie", "correct horse", "10.0.1.1")
+        fields = {f["name"]: f["value"] for f in command("stats", player="Newbie")[0]["fields"]}
+        self.assertEqual(fields["Placement"], "0/5 games")
+        embed, private = command("whatever")
+        self.assertTrue(private and "embeds" not in embed and embed["title"] == "Unknown command")
 
     def test_discord_cancel_and_reuse(self):
         self.discord_on({})
