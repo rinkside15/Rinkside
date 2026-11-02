@@ -38,6 +38,14 @@ and runs the tests there, but then needs that distro's glibc. X11, Wayland
 and fontconfig are loaded when the program starts, so no `-dev` packages are
 needed to build.
 
+The Linux launcher is the Tauri one, as an AppImage (see below). `-Linux`
+builds it in the Ubuntu 22.04 WSL distro `rinkside-jammy` (`-AppImageDistro`
+picks another) and puts it in `target\linux` as `rinkside`, in place of the
+Slint launcher. Set that distro up once with
+`crates/launcher-tauri/wsl-setup.sh`. `release\package_linux.ps1` refuses a
+`rinkside` that isn't an AppImage. The `rinkside-linux-appimage` CI artifact
+can stand in for the WSL build.
+
 Programs: `target\release` (Windows) and `target\linux` (Linux).
 
 ## Packaging and publishing

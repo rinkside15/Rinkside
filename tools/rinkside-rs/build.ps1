@@ -16,11 +16,17 @@
 #
 # -Wsl builds in WSL instead (needs Rust 1.92+ and gcc there) and also runs the
 # tests on Linux, but the programs then need the WSL distro's glibc or newer.
+#
+# The Linux launcher is the Tauri one (crates/launcher-tauri) as an AppImage:
+# -Linux builds it in the Ubuntu 22.04 WSL distro $AppImageDistro (set up once
+# with crates/launcher-tauri/wsl-setup.sh) and puts it in target\linux as
+# rinkside, in place of the Slint launcher.
 param(
     [switch]$Linux,
     [switch]$Wsl,
     [string]$Distro = "",
-    [string]$LinuxGlibc = "2.31"
+    [string]$LinuxGlibc = "2.31",
+    [string]$AppImageDistro = "rinkside-jammy"
 )
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
@@ -79,4 +85,20 @@ if ($Linux -and $Wsl) {
     wsl @wslArgs --exec bash -lc $script
     if ($LASTEXITCODE -ne 0) { throw "the Linux build in WSL failed" }
     Write-Host "Linux: $out" -ForegroundColor Green
+}
+
+if ($Linux) {
+    # The launcher AppImage, built on Ubuntu 22.04 (glibc 2.35, the oldest it runs on).
+    $out = Join-Path $here "target\linux"
+    $full = (Resolve-Path $here).Path
+    $wslPath = "/mnt/" + $full.Substring(0, 1).ToLower() + $full.Substring(2).Replace('\', '/')
+    # A copy in the Linux home: building on /mnt/c is slow, and the Windows and
+    # Linux build caches must not mix.
+    $script = "set -e; . `$HOME/.cargo/env; mkdir -p `$HOME/rinkside-appimage; " +
+              "rsync -a --delete --exclude target --exclude gen '$wslPath/' `$HOME/rinkside-appimage/rinkside-rs/; " +
+              "bash `$HOME/rinkside-appimage/rinkside-rs/crates/launcher-tauri/build-appimage.sh; " +
+              "cp `$HOME/rinkside-appimage/rinkside-rs/crates/launcher-tauri/target/appimage/rinkside '$wslPath/target/linux/rinkside'"
+    wsl -d $AppImageDistro --exec bash -c $script
+    if ($LASTEXITCODE -ne 0) { throw "the launcher AppImage build in WSL ($AppImageDistro) failed: set it up with crates/launcher-tauri/wsl-setup.sh" }
+    Write-Host "Linux launcher (AppImage): $out\rinkside" -ForegroundColor Green
 }

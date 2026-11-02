@@ -1,11 +1,15 @@
 # Package RinkSide for Linux: the Windows release's payload (the game is a
 # Windows program; on Linux it runs through Proton or wine) with the Linux
-# launcher and installer from tools/rinkside-rs, as a .tar.gz.
+# launcher and installer from tools/rinkside-rs, as a .tar.gz. The launcher is
+# the Tauri one as an AppImage, named rinkside.
 #
 # Inputs:
 #   -Stage     the unpacked Windows release (release\package_online.ps1 -Rust)
 #              default out\release\RinkSide-<Version>
-#   -LinuxBin  the Linux programs (tools\rinkside-rs\build.ps1 -Linux)
+#   -LinuxBin  the Linux programs (tools\rinkside-rs\build.ps1 -Linux: the
+#              launcher AppImage, the installer and setup). The launcher
+#              AppImage from CI (the rinkside-linux-appimage artifact) can be
+#              copied over its rinkside instead.
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_linux.ps1 -Version 0.9.0
 #
@@ -28,6 +32,14 @@ function Need($path) {
 }
 Need (Join-Path $Stage "payload\manifest.toml") | Out-Null
 foreach ($f in "rinkside", "nhl-legacy-builder", "rinkside-setup") { Need (Join-Path $bin $f) | Out-Null }
+# The launcher must be the AppImage (an ELF file with "AI", 2 at byte 8), not
+# the old Slint launcher.
+$head = New-Object byte[] 11
+$fs = [IO.File]::OpenRead((Join-Path $bin "rinkside"))
+try { [void]$fs.Read($head, 0, 11) } finally { $fs.Close() }
+if ($head[1] -ne 0x45 -or $head[8] -ne 0x41 -or $head[9] -ne 0x49 -or $head[10] -ne 2) {
+    throw "$bin\rinkside is not the launcher AppImage: build it with tools\rinkside-rs\build.ps1 -Linux"
+}
 
 $name = "RinkSide-$Version-linux"
 $linuxStage = Join-Path $out $name
