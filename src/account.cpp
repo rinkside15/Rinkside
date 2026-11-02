@@ -421,6 +421,22 @@ std::optional<std::string> FetchUpdateNotice(const std::string& version, const s
   return StringOr(r.body, "notice");
 }
 
+std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures() {
+  Client& c = TheClient();
+  if (!c.Available()) return {};
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/online");
+  if (r.status != 200 || !r.body.is_object()) return {};
+  std::vector<std::pair<std::string, std::string>> out;
+  if (auto it = r.body.find("players"); it != r.body.end() && it->is_array()) {
+    for (const Json& e : *it) {
+      if (!e.is_object()) continue;
+      std::string name = StringOr(e, "username");
+      if (!name.empty()) out.emplace_back(std::move(name), StringOr(e, "avatar"));
+    }
+  }
+  return out;
+}
+
 bool UploadDesyncTrace(const std::string& data) {
   Client& c = TheClient();
   if (!c.Available()) return false;
