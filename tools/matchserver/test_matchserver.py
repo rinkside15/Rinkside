@@ -49,6 +49,96 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
+    def test_game_ticket_needs_newest_release(self):
+        token = self.register("Alice_1")
+        # No --updates folder: any launcher gets a ticket.
+        self.assertEqual(self.call("POST", "/api/game-ticket", {}, token=token)[0], 200)
+        updates = os.path.join(self.tmp.name, "updates")
+        os.makedirs(os.path.join(updates, "linux"))
+
+        stamp = [1_000_000]
+
+        def publish(folder, version):
+            # As publish_update.ps1 writes it (BOM included); a new time each publish.
+            with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8-sig") as f:
+                json.dump({"version": version, "files": []}, f)
+            stamp[0] += 10
+            os.utime(os.path.join(folder, "manifest.json"), (stamp[0], stamp[0]))
+
+        gated = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0, 0,
+                                        server_key="k", tunnel_port=0, updates=updates)
+        gated.start()
+        try:
+            base, self.base = self.base, f"http://127.0.0.1:{gated.http_port}"
+            token = self.register("Bob_1")
+
+            def ticket(body):
+                return self.call("POST", "/api/game-ticket", body, token=token)
+
+            # Nothing published yet: no check.
+            self.assertEqual(ticket({"version": "0.1.0", "platform": "windows"})[0], 200)
+            publish(updates, "0.17.1")
+            publish(os.path.join(updates, "linux"), "0.17.0")
+            self.assertEqual(ticket({"version": "0.17.1", "platform": "windows"})[0], 200)
+            self.assertEqual(ticket({"version": "0.17.2", "platform": "windows"})[0], 200)
+            status, body = ticket({"version": "0.17.0", "platform": "windows"})
+            self.assertEqual(status, 426)
+            self.assertIn("0.17.1", body["error"])
+            self.assertEqual(ticket({"version": "dev", "platform": "windows"})[0], 426)
+            self.assertEqual(ticket({"version": "0.17.0", "platform": "linux"})[0], 200)
+            # 0.9 < 0.17: numbers, not text.
+            self.assertEqual(ticket({"version": "0.9.9", "platform": "linux"})[0], 426)
+            # A launcher from before the check: fine until both channels moved past 0.17.0.
+            self.assertEqual(ticket({})[0], 200)
+            publish(os.path.join(updates, "linux"), "0.17.1")
+            self.assertEqual(ticket({})[0], 426)
+            self.assertEqual(ticket({"version": "0.17.1", "platform": "linux"})[0], 200)
+
+            # Games already running when a release comes out: signed out (the presence
+            # answer names them), refused at the Blaze sign-in, and told in the chat.
+            import struct
+            port, key = gated.tunnel.port, {"X-Server-Key": "k"}
+            carl = self.register("Carl_1")
+            xb, xc = matchserver.xuid_for("Bob_1"), matchserver.xuid_for("Carl_1")
+            games = []
+            for xuid, proof in ((xb, ticket({"version": "0.17.1", "platform": "windows"})[1]["ticket"]),
+                                (xc, self.call("POST", "/api/game-ticket", {"version": "0.17.1", "platform": "windows"},
+                                               token=carl)[1]["ticket"])):
+                g = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                g.settimeout(3)
+                g.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid) + proof.encode(),
+                         ("127.0.0.1", port))
+                g.recvfrom(64)
+                games.append(g)
+
+            def verify(xuid):
+                return self.call("GET", f"/api/server/verify?xuid={xuid}&ip=127.0.0.1", headers=key)[1]["verified"]
+
+            def presence():
+                status, body = self.call("POST", "/api/server/presence", {"players": {}}, headers=key)
+                self.assertEqual(status, 200, body)
+                return body["outdated"]
+
+            self.assertTrue(verify(xb))
+            self.assertEqual(presence(), [])
+            publish(updates, "0.17.2")
+            self.assertEqual(presence(), ["Bob_1", "Carl_1"])
+            self.assertFalse(verify(xb))
+            # What the running games show in their corner.
+            self.assertIn("0.17.2", self.call("GET", "/api/release?version=0.17.1&platform=windows")[1]["notice"])
+            self.assertEqual(self.call("GET", "/api/release?version=0.17.2&platform=windows")[1]["notice"], "")
+            lines = self.call("GET", "/api/chat?after=0", token=token)[1]["messages"]
+            self.assertEqual([(l["from"], "0.17.2" in l["text"]) for l in lines], [("RinkSide", True)])
+            presence()  # said once
+            self.assertEqual(len(self.call("GET", "/api/chat?after=0", token=token)[1]["messages"]), 1)
+            for g in games:
+                g.close()
+            self.assertEqual(self.call("POST", "/api/register", {"username": "rinkSIDE", "password": "whatever123"})[0], 409)
+        finally:
+            self.base = base
+            gated.stop()
+            gated.accounts._db.close()
+
     def test_accounts(self):
         token = self.register("Alice_1")
         self.assertEqual(self.call("GET", "/api/me", token=token)[1]["username"], "Alice_1")
@@ -417,7 +507,7 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/server/presence", presence,
                                    headers={"X-Server-Key": "no"})[0], 403)
         self.assertEqual(self.call("POST", "/api/server/presence", presence,
-                                   headers={"X-Server-Key": "blaze-key"})[1], {"players": 2})
+                                   headers={"X-Server-Key": "blaze-key"})[1], {"players": 2, "outdated": []})
         self.assertEqual(self.call("GET", "/api/online")[1]["players"][0]["status"], "Queue: Ranked")
         statuses = {p["username"]: p["status"] for p in self.call("GET", "/api/players")[1]["players"]}
         self.assertEqual(statuses, {"Alice": "Queue: Ranked", "Bob": "Playing Versus"})

@@ -81,4 +81,8 @@ struct ChatPage {
 std::optional<ChatPage> FetchGlobalChat(uint64_t after);
 bool SendGlobalChat(const std::string& text);
 
+// Online is only for the newest release: what the server says to a game on `version`
+// ("" when it is the newest; nothing when the server can't be reached). Blocks.
+std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform);
+
 }  // namespace nhl::account

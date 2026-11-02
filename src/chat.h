@@ -70,4 +70,9 @@ bool Connected();
 // A line typed now goes somewhere (connected to a game, or in the global room).
 bool CanSend();
 
+// "New game update available ..." once a newer RinkSide is out than the one that
+// started the game (NHL_RINKSIDE_VERSION, from the launcher), else "". The server is
+// asked every minute on a thread of its own, started by the first call.
+std::string UpdateNotice();
+
 }  // namespace nhl::chat
