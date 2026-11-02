@@ -53,6 +53,9 @@ namespace ZamboniUltimateTeam.Config
             mPackId = (short)PackStoreId,
             mPackTypeId = (short)PackId,
             mPremium = (byte)Premium,
+            // No jumbo version of any pack: the purchase popup then offers the coin price
+            // alone (with 0 it added a "1,500 Coins ( )" jumbo row to every pack).
+            mJumboPackId = -1,
         };
     }
 }

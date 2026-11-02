@@ -68,6 +68,52 @@ public static class Presence
     public static string? StatusOf(string name) =>
         ServerManager.GetServerPlayerByName(name) is { } player ? StatusOf(player) : null;
 
+    // Online is only for the newest release: the match server names the games signed in
+    // from an older one ("outdated", once a new release is published). They are signed out
+    // here, not in the middle of a game: one in a game goes once it ends. Signing in again
+    // is refused (/api/server/verify), so they restart RinkSide, which updates.
+    private static void SignOutOutdated(string reply)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(reply);
+            if (!doc.RootElement.TryGetProperty("outdated", out var names) ||
+                names.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+            foreach (var item in names.EnumerateArray())
+            {
+                if (item.GetString() is not { Length: > 0 } name ||
+                    ServerManager.GetServerPlayerByName(name) is not { } player) continue;
+                if (ServerManager.GetServerGame(player) is { } game &&
+                    game.ReplicatedGameData.mGameState == GameState.IN_GAME) continue;
+                Logger.Info($"{name}: signed out, a newer release of RinkSide is out");
+                var connection = player.BlazeServerConnection;
+                _ = Task.Run(async () =>
+                {
+                    // The game's own "signed out" (it takes the player out of online), then
+                    // the connection: closing it alone, the game dials again unnoticed.
+                    try
+                    {
+                        await Blaze3SDK.Components.UserSessionsBase.Server.NotifyUserSessionDisconnectedAsync(connection,
+                            new Blaze3SDK.Blaze.UserSessionDisconnectReason
+                            {
+                                mDisconnectReason = Blaze3SDK.Blaze.UserSessionDisconnectReason.DisconnectReason.DUPLICATE_LOGIN
+                            });
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Warn($"{name}: sign-out notice not sent: {e.Message}");
+                    }
+                    await Task.Delay(2000);
+                    connection.ProtoFireConnection.Disconnect();
+                });
+            }
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"presence: outdated games not signed out: {e.Message}");
+        }
+    }
+
     private static async Task Push()
     {
         var config = Program.ZamboniConfig;
@@ -94,6 +140,7 @@ public static class Presence
             }
             _lastSent = body;
             _lastSentAt = DateTime.UtcNow;
+            SignOutOutdated(await response.Content.ReadAsStringAsync());
         }
         catch (Exception e)
         {

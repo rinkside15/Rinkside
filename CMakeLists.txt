@@ -133,6 +133,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
+    # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
+    target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.

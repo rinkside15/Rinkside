@@ -106,8 +106,47 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
         {
             mPlaygroupId = info.mId, mPlaygroupMemberInfo = member
         }));
+        if (others.Count > 0)
+        {
+            ResendState(group, me, 500);
+            ResendState(group, me, 2000);
+        }
         return info;
     }
+
+    // A joiner's dressing room (EASHL practice and seasons) went on loading until some other
+    // member or the room changed an attribute: prod 2026-11-01, a third member waited 26-59 s,
+    // until another one left and the room changed hands. The joiner is told the room's
+    // attributes and every other member's again, as the updates it waits for. They repeat
+    // what everyone already has.
+    private static void ResendState(Playgroup group, ServerPlayer joiner, int delayMs) => _ = Task.Run(async () =>
+    {
+        await Task.Delay(delayMs);
+        NotifyPlaygroupAttributesSet room;
+        List<NotifyMemberAttributesSet> members;
+        lock (Lock)
+        {
+            if (!Groups.ContainsValue(group) || group.Members.All(m => Id(m.Player) != Id(joiner))) return;
+            room = new NotifyPlaygroupAttributesSet
+            {
+                mPlaygroupId = group.Info.mId,
+                mPlaygroupAttributes = new SortedDictionary<string, string>(group.Info.mPlaygroupAttributes ?? new())
+            };
+            members = group.Members.Where(m => Id(m.Player) != Id(joiner)).Select(m => new NotifyMemberAttributesSet
+            {
+                mBlazeId = Id(m.Player), mPlaygroupId = group.Info.mId,
+                mMemberAttributes = new SortedDictionary<string, string>(m.Info.mMemberAttributes ?? new())
+            }).ToList();
+        }
+        try
+        {
+            await PlaygroupsComponentBase.Server.NotifyPlaygroupAttributesSetAsync(joiner.BlazeServerConnection, room);
+            foreach (var m in members)
+                await PlaygroupsComponentBase.Server.NotifyMemberAttributesSetAsync(joiner.BlazeServerConnection, m);
+            Logger.Info($"playgroup {room.mPlaygroupId}: room state sent again to {joiner.UserIdentification.mName} ({members.Count} members)");
+        }
+        catch (Exception e) { Logger.Warn($"playgroups: {e.Message}"); }
+    });
 
     // Takes the player out; a leader who goes hands the playgroup to the longest member, and
     // the last one out closes it.

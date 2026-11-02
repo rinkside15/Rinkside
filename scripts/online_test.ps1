@@ -16,6 +16,9 @@
 #                                   EASHL drop-in: tools/zamboni) on this PC
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
 #   -Exe <path>                     the game program, relative to the repo (default: the dev build)
+#   -Updates <dir> -Release <ver>   online only on the newest release: the match server reads
+#                                   <dir>\manifest.json (and linux\manifest.json) as on the
+#                                   server, and the tickets (-Tunnel) say they are <ver>
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
 #
@@ -33,6 +36,8 @@ param(
     [string]$Database = "",
     [string]$Server = "",
     [string]$Exe = "",
+    [string]$Updates = "",
+    [string]$Release = "",
     [switch]$Keep,
     [switch]$Stop
 )
@@ -59,9 +64,11 @@ $key = "online-test-key"
 $started = @()
 
 # 1. Match server (accounts, ranks, tags, results).
-$match = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList @(
-    "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--db", "`"$db`"",
-    "--host", "127.0.0.1", "--server-key", $key) -RedirectStandardError (Join-Path $run "matchserver.log")
+$matchArgs = @("`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--db", "`"$db`"",
+    "--host", "127.0.0.1", "--server-key", $key)
+if ($Updates) { $matchArgs += @("--updates", "`"$Updates`"") }
+$match = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList $matchArgs `
+    -RedirectStandardError (Join-Path $run "matchserver.log")
 $started += $match.Id
 $api = "http://127.0.0.1:8470"
 for ($i = 0; $i -lt 50; $i++) {
@@ -130,7 +137,9 @@ $exeArgs = if ($Exe) { @{ Exe = $Exe } } else { @{} }
 if ($Server) { $exeArgs.Server = $Server }
 $tunnelArgs = if ($Tunnel) {
     $tickets = foreach ($token in $tokens) {
-        (Invoke-RestMethod "$api/api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" }).ticket
+        $body = if ($Release) { @{ version = $Release; platform = "windows" } | ConvertTo-Json } else { "{}" }
+        (Invoke-RestMethod "$api/api/game-ticket" -Method Post -Headers @{ Authorization = "Bearer $token" } `
+            -ContentType "application/json" -Body $body).ticket
     }
     @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
 } else { @{} }
