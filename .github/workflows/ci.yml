@@ -1,7 +1,7 @@
 # Checks on every push / pull request (GitHub-hosted runners): the match server's
-# tests, the Blaze server build, the deploy scripts, the launcher AppImage. The game is built by
-# release.yml on the self-hosted release machine (its recompiled code and SDK
-# build are not in git).
+# tests, the Blaze server build, the deploy scripts, the Linux launcher, setup
+# and installer. The game is built by release.yml on the self-hosted release
+# machine (its recompiled code and SDK build are not in git).
 name: CI
 
 on:
@@ -54,8 +54,9 @@ jobs:
           dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/x64
           dotnet publish BlazeServer.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/arm64
 
-  # The Tauri launcher's Linux AppImage, on the oldest system it should run on.
-  launcher-appimage:
+  # The Linux programs (launcher and setup as AppImages, and the installer), on
+  # the oldest system they should run on.
+  rinkside-linux:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -69,9 +70,9 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           cargo install tauri-cli --version "^2" --locked
-      - name: Build the AppImage
-        run: bash tools/rinkside-rs/crates/launcher-tauri/build-appimage.sh
+      - name: Build and test
+        run: bash tools/rinkside-rs/build-linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: rinkside-linux-appimage
-          path: tools/rinkside-rs/crates/launcher-tauri/target/appimage/rinkside
+          name: rinkside-linux
+          path: tools/rinkside-rs/target/linux/

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One time, as root: makes an Ubuntu 22.04 system (a WSL distro on the release
-# PC) ready to build the launcher AppImage with build-appimage.sh.
+# PC) ready to build the Linux programs with build-linux.sh.
 #   wsl --install -d Ubuntu-22.04 --name rinkside-jammy   (or import a 22.04 rootfs)
-#   wsl -d rinkside-jammy -u root --exec bash crates/launcher-tauri/wsl-setup.sh
+#   wsl -d rinkside-jammy -u root --exec bash wsl-setup.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

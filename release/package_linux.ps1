@@ -32,13 +32,15 @@ function Need($path) {
 }
 Need (Join-Path $Stage "payload\manifest.toml") | Out-Null
 foreach ($f in "rinkside", "nhl-legacy-builder", "rinkside-setup") { Need (Join-Path $bin $f) | Out-Null }
-# The launcher must be the AppImage (an ELF file with "AI", 2 at byte 8), not
-# the old Slint launcher.
-$head = New-Object byte[] 11
-$fs = [IO.File]::OpenRead((Join-Path $bin "rinkside"))
-try { [void]$fs.Read($head, 0, 11) } finally { $fs.Close() }
-if ($head[1] -ne 0x45 -or $head[8] -ne 0x41 -or $head[9] -ne 0x49 -or $head[10] -ne 2) {
-    throw "$bin\rinkside is not the launcher AppImage: build it with tools\rinkside-rs\build.ps1 -Linux"
+# The launcher and setup must be AppImages (ELF files with "AI", 2 at byte 8),
+# not programs from an older build.
+foreach ($f in "rinkside", "rinkside-setup") {
+    $head = New-Object byte[] 11
+    $fs = [IO.File]::OpenRead((Join-Path $bin $f))
+    try { [void]$fs.Read($head, 0, 11) } finally { $fs.Close() }
+    if ($head[1] -ne 0x45 -or $head[8] -ne 0x41 -or $head[9] -ne 0x49 -or $head[10] -ne 2) {
+        throw "$bin\$f is not an AppImage: build it with tools\rinkside-rs\build.ps1 -Linux"
+    }
 }
 
 $name = "RinkSide-$Version-linux"
