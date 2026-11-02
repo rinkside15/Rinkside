@@ -14,7 +14,12 @@
 // 10 s while signed in; pictures are downloaded from Discord's image server only,
 // on this file's own thread, and kept in memory.
 //
+// A name that's see-through (its colour transform), off the screen, or under a
+// label drawn after it in the same frame (a panel's own text over it) gets no
+// picture. Right-aligned names get theirs after the name.
+//
 //   NHL_LOBBY_PICTURES=0        off
+//   NHL_LOBBY_PICTURES_LOG=1    log each name's box, draw state and the covered check
 //   NHL_LOBBY_PICTURES_TEST=<label>[=<picture url>][,...]
 //                               offline test: treat these menu labels as players
 //                               (e.g. COMMUNITY=https://cdn.discordapp.com/embed/avatars/1.png)
@@ -39,6 +44,7 @@ struct Label {
   std::string name;
   float x = 0, y = 0;  // where the picture goes: its left edge and vertical centre
   float size = 0;      // its diameter
+  float alpha = 1;     // the label's own opacity (menus fade in and out)
   std::shared_ptr<const Picture> picture;  // null: no picture (or not loaded yet), draw the letter
 };
 

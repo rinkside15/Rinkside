@@ -12,9 +12,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -26,6 +28,7 @@
 
 REX_EXTERN(__imp__sub_825AF500);
 REX_EXTERN(__imp__sub_825AF628);
+REX_EXTERN(__imp__sub_825AC9D0);
 
 namespace nhl::lobby_pictures {
 namespace {
@@ -35,8 +38,9 @@ using Microsoft::WRL::ComPtr;
 constexpr auto kPollEvery = std::chrono::seconds(10);
 constexpr auto kShownFor = std::chrono::milliseconds(120);  // a label not drawn for this long is gone
 constexpr size_t kMaxLayouts = 4096, kMaxPictures = 128;
-constexpr float kSizeOfFont = 1.05f;  // picture diameter per font size
+constexpr float kSizeOfFont = 0.8f;   // picture diameter per font size (inside a list row's bar)
 constexpr float kGapOfSize = 0.3f;    // space between picture and name, per diameter
+constexpr float kMiddleOfFont = 0.5f;  // the letters' middle below the line's top, per font size
 
 bool Enabled() {
   static const bool on = [] {
@@ -49,13 +53,24 @@ bool Enabled() {
 // What the menus' text field layouts say (sub_825AF500's field description).
 struct LayoutInfo {
   std::string text;
-  float left = 0, top = 0, bottom = 0, font = 0;
+  float left = 0, top = 0, right = 0, bottom = 0, font = 0;
+  uint32_t field_flags = 0;  // +20
+  uint32_t field = 0;        // for the dev log
 };
 
 // A player label seen being drawn.
 struct Seen {
   Label label;
   Clock::time_point at;
+  uint64_t frame = 0, seq = 0;
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // picture and name together
+};
+
+// A label drawn (any text), for what covers a name: its frame, order and text area.
+struct Drawn {
+  uint64_t frame = 0, seq = 0;
+  std::string name;  // the player it shows, if any
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
 std::mutex g_mutex;
@@ -64,6 +79,10 @@ std::unordered_map<std::string, std::string> g_players;                  // user
 std::unordered_map<std::string, std::shared_ptr<const Picture>> g_pictures;  // url -> decoded
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
 std::atomic<bool> g_have_players{false};
+std::atomic<uint64_t> g_frame{0};
+uint64_t g_seq = 0;
+std::array<Drawn, 2048> g_drawn;  // the latest draws, a ring
+size_t g_drawn_next = 0;
 
 float Float(uint8_t* base, uint32_t at) {
   const uint32_t bits = REX_LOAD_U32(at);
@@ -234,8 +253,32 @@ std::vector<Label> Current() {
       it = g_seen.erase(it);
       continue;
     }
+    // Covered: a later label of the same frame (a panel's own text) over an eighth of it.
+    const Seen& seen = it->second;
+    const float area = std::max(1.0f, (seen.x1 - seen.x0) * (seen.y1 - seen.y0));
+    float most = 0;
+    int same_frame = 0;
+    for (const Drawn& d : g_drawn) {
+      if (d.frame != seen.frame || d.seq <= seen.seq || d.name == seen.label.name) continue;
+      ++same_frame;
+      const float w = std::min(d.x1, seen.x1) - std::max(d.x0, seen.x0);
+      const float h = std::min(d.y1, seen.y1) - std::max(d.y0, seen.y0);
+      if (w > 0 && h > 0) most = std::max(most, w * h / area);
+    }
+    const bool covered = most > 0.125f;
+    static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
+    static auto next_log = Clock::now();
+    if (log && now >= next_log) {
+      next_log = now + std::chrono::seconds(2);
+      REXLOG_INFO("[lobby-pictures] {} at {},{}: frame {} later-in-frame {} most {:.2f} covered {}", seen.label.name,
+                  seen.x0, seen.y0, seen.frame, same_frame, most, covered);
+    }
+    if (covered) {
+      ++it;
+      continue;
+    }
     // A label and its drop shadow, a pixel apart: one picture.
-    const Label& l = it->second.label;
+    const Label& l = seen.label;
     const bool twin = std::any_of(out.begin(), out.end(), [&](const Label& o) {
       return o.name == l.name && std::fabs(o.x - l.x) < 3 && std::fabs(o.y - l.y) < 3;
     });
@@ -262,16 +305,26 @@ extern "C" REX_FUNC(sub_825AF500) {
   info.text = FieldText(base, field);
   info.left = Float(base, field + 4);
   info.top = Float(base, field + 8);
+  info.right = Float(base, field + 12);
   info.bottom = Float(base, field + 16);
+  info.field_flags = REX_LOAD_U32(field + 20);
   info.font = Float(base, field + 56);
   std::lock_guard lock(g_mutex);
   if (g_layouts.size() >= kMaxLayouts) g_layouts.clear();
   g_layouts[layout] = std::move(info);
 }
 
+// The menus drawing a frame: draws are grouped by frame to tell what covers a name.
+extern "C" REX_FUNC(sub_825AC9D0) {
+  g_frame.fetch_add(1, std::memory_order_relaxed);
+  __imp__sub_825AC9D0(ctx, base);
+}
+
 // Drawing a layout: r3 = layout, r4 = draw state (a 4x4 screen transform first:
-// x scale at +0, y scale at +20, translation at +48/+52). A player's label is drawn
-// moved right to make room for their picture.
+// x scale at +0, y scale at +20, translation at +48/+52; then the colour
+// transform's multipliers in percent, alpha at +68). A player's label is drawn
+// moved to make room for their picture: right of a left-aligned picture, left of
+// a right-aligned one.
 extern "C" REX_FUNC(sub_825AF628) {
   if (!Enabled() || !g_have_players.load(std::memory_order_relaxed) || !ctx.r3.u32 || !ctx.r4.u32) {
     __imp__sub_825AF628(ctx, base);
@@ -282,24 +335,68 @@ extern "C" REX_FUNC(sub_825AF628) {
   {
     std::lock_guard lock(g_mutex);
     const auto layout = g_layouts.find(ctx.r3.u32);
-    const std::string* name = layout != g_layouts.end() ? PlayerOf(layout->second.text) : nullptr;
-    const LayoutInfo* info = name ? &layout->second : nullptr;
+    if (layout == g_layouts.end()) {
+      __imp__sub_825AF628(ctx, base);
+      return;
+    }
+    const LayoutInfo& info = layout->second;
     const float sx = Float(base, state + 0), sy = Float(base, state + 20);
     const float tx = Float(base, state + 48), ty = Float(base, state + 52);
-    if (info && info->font > 1 && info->font < 200 && sx > 0.05f && sy > 0.05f && std::isfinite(tx) &&
-        std::isfinite(ty)) {
+    const float alpha = std::clamp(Float(base, state + 68) / 100.0f, 0.0f, 1.0f);
+    const bool sane = info.font > 1 && info.font < 200 && sx > 0.05f && sy > 0.05f && std::isfinite(tx) &&
+                      std::isfinite(ty) && std::isfinite(alpha);
+    const std::string* name = sane ? PlayerOf(info.text) : nullptr;
+    // Where the text itself is (the box can be much wider): its width is estimated
+    // from the font, as the layout doesn't keep it.
+    const int align = int(info.field_flags & 3);  // 0 left, 1 right, 2 centre
+    const float box_l = tx + info.left * sx, box_r = tx + info.right * sx;
+    const float est = std::min(box_r - box_l, float(info.text.size()) * info.font * 0.55f * sx);
+    float text_l = align == 1 ? box_r - est : align == 2 ? (box_l + box_r - est) / 2 : box_l;
+    // The letters: from the line's top (the box's top plus its 2-unit gutter) down
+    // about a font size; their middle is where a picture centres.
+    const float y0 = ty + (info.top + 2) * sy, y1 = y0 + info.font * sy;
+    Drawn drawn;
+    drawn.frame = g_frame.load(std::memory_order_relaxed);
+    drawn.seq = ++g_seq;
+    drawn.name = name ? *name : std::string();
+    if (name && alpha > 0.05f && box_r > 0 && box_l < 1280 && y1 > 0 && y0 < 720) {
       Label label;
       label.name = *name;
-      label.size = info->font * kSizeOfFont * sy;
-      label.x = tx + info->left * sx;
-      const float box = info->bottom - info->top;
-      label.y = ty + (box > 0 && box < info->font * 2 ? (info->top + info->bottom) / 2
-                                                       : info->top + info->font * 0.6f) * sy;
+      label.alpha = alpha;
+      label.size = info.font * kSizeOfFont * sy;
+      shift = label.size * (1 + kGapOfSize);
+      if (align == 1) {  // picture after the name, which moves left
+        shift = -shift;
+        label.x = box_r - label.size;
+      } else if (align == 2) {  // the name moves right by half, picture before it
+        shift /= 2;
+        label.x = text_l - std::fabs(shift);
+      } else {
+        label.x = text_l;
+      }
+      text_l += shift;
+      label.y = y0 + info.font * kMiddleOfFont * sy;
       const std::string& url = g_players[*name];
       if (auto pic = g_pictures.find(url); !url.empty() && pic != g_pictures.end()) label.picture = pic->second;
-      shift = label.size * (1 + kGapOfSize);
       const std::string key = *name + "@" + std::to_string(int(label.x)) + "," + std::to_string(int(label.y));
-      g_seen[key] = Seen{std::move(label), Clock::now()};
+      Seen& seen = g_seen[key];
+      seen.label = std::move(label);
+      seen.at = Clock::now();
+      seen.frame = drawn.frame;
+      seen.seq = drawn.seq;
+      seen.x0 = std::min(seen.label.x, text_l);
+      seen.x1 = std::max(seen.label.x + seen.label.size, text_l + est);
+      seen.y0 = y0;
+      seen.y1 = y1;
+    }
+    // Every visible label, for telling which names something drawn later covers.
+    if (alpha > 0.05f && sane) {
+      drawn.x0 = text_l;
+      drawn.x1 = text_l + est;
+      drawn.y0 = y0;
+      drawn.y1 = y1;
+      g_drawn[g_drawn_next] = std::move(drawn);
+      g_drawn_next = (g_drawn_next + 1) % g_drawn.size();
     }
   }
   if (shift == 0) {
