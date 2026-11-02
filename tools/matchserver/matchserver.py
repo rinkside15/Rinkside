@@ -1988,7 +1988,7 @@ def discord_confirm_page(state: str, mode: str, profile: dict, code: str) -> byt
 <title>RinkSide - Discord</title><style>{DISCORD_PAGE_STYLE}</style></head>
 <body><main><div class="line" style="background:#0033a0"></div><h1>{html.escape(title)}</h1>
 <div class="who"><img src="{html.escape(profile["avatar"])}" alt="">{html.escape(profile["name"])}</div>
-<p>RinkSide on your PC is showing a code. Continue only if it's the same code you started there just now:</p>
+<p>RinkSide (the launcher, or the RinkSide website) is showing a code where you started. Continue only if it's this same code:</p>
 <p class="code">{html.escape(code)}</p>
 <p class="warn">If someone sent you this link, don't continue: they would get into your account.</p>
 <form method="post" action="/auth/discord">
