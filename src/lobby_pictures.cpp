@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +43,7 @@ constexpr size_t kMaxLayouts = 4096, kMaxPictures = 128;
 constexpr auto kSeenFor = std::chrono::minutes(30);  // a name from the Blaze server counts this long
 constexpr float kSizeOfFont = 0.8f;   // picture diameter per font size (inside a list row's bar)
 constexpr float kGapOfSize = 0.3f;    // space between picture and name, per diameter
-constexpr float kMiddleOfFont = 0.5f;  // the letters' middle below the line's top, per font size
+constexpr float kMiddleOfFont = 0.57f;  // the letters' middle below the line's top, per font size
 
 bool Enabled() {
   static const bool on = [] {
@@ -81,6 +82,8 @@ std::unordered_map<std::string, std::string> g_players;                  // user
 std::unordered_map<std::string, std::shared_ptr<const Picture>> g_pictures;  // url -> decoded
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
 std::atomic<bool> g_have_players{false};
+std::condition_variable g_wake;    // PictureFor asked for one
+std::vector<std::string> g_asked;  // under g_mutex
 // Names received from the Blaze server, and when last; the online names to look for.
 std::mutex g_net_mutex;
 std::unordered_map<std::string, Clock::time_point> g_heard;
@@ -216,45 +219,59 @@ std::vector<std::pair<std::string, std::string>> TestPlayers() {
   return out;
 }
 
-// The worker: who is online (and their picture addresses), and their pictures.
+// Downloads and decodes a picture into the cache; false if it won't load.
+bool Fetch(const std::string& url) {
+  auto picture = std::make_shared<Picture>();
+  picture->url = url;
+  picture->rgba = Decode(Download(url));
+  if (picture->rgba.empty()) return false;
+  std::lock_guard lock(g_mutex);
+  if (g_pictures.size() >= kMaxPictures) g_pictures.clear();
+  g_pictures[url] = std::move(picture);
+  return true;
+}
+
+// The worker: who is online (and their picture addresses), their pictures, and
+// pictures asked for by address (PictureFor).
 void Worker() {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   const auto test = TestPlayers();
   g_test = !test.empty();
   std::unordered_map<std::string, int> failed;  // url -> tries
+  auto wanted = [&](const std::string& url) {
+    if (url.empty() || failed[url] >= 3) return false;
+    std::lock_guard lock(g_mutex);
+    return !g_pictures.count(url);
+  };
+  auto next_poll = Clock::now();
   for (;;) {
-    std::optional<std::vector<std::pair<std::string, std::string>>> players;
-    if (!test.empty()) players = test;
-    else if (account::Available()) players = account::FetchOnlinePictures();
-    if (players) {
-      std::unordered_map<std::string, std::string> next(players->begin(), players->end());
-      for (const auto& [name, url] : next) {
-        if (url.empty() || failed[url] >= 3) continue;
+    if (Clock::now() >= next_poll) {
+      next_poll = Clock::now() + kPollEvery;
+      std::optional<std::vector<std::pair<std::string, std::string>>> players;
+      if (!test.empty()) players = test;
+      else if (account::Available()) players = account::FetchOnlinePictures();
+      if (players) {
+        std::unordered_map<std::string, std::string> next(players->begin(), players->end());
+        for (const auto& [name, url] : next)
+          if (wanted(url) && !Fetch(url)) ++failed[url];
         {
-          std::lock_guard lock(g_mutex);
-          if (g_pictures.count(url)) continue;
-        }
-        auto picture = std::make_shared<Picture>();
-        picture->url = url;
-        picture->rgba = Decode(Download(url));
-        if (picture->rgba.empty()) {
-          ++failed[url];
-          continue;
+          std::lock_guard net(g_net_mutex);
+          g_listen.clear();
+          for (const auto& [name, url] : next) g_listen.push_back(name);
         }
         std::lock_guard lock(g_mutex);
-        if (g_pictures.size() >= kMaxPictures) g_pictures.clear();
-        g_pictures[url] = std::move(picture);
+        g_players = std::move(next);
+        g_have_players = !g_players.empty();
       }
-      {
-        std::lock_guard net(g_net_mutex);
-        g_listen.clear();
-        for (const auto& [name, url] : next) g_listen.push_back(name);
-      }
-      std::lock_guard lock(g_mutex);
-      g_players = std::move(next);
-      g_have_players = !g_players.empty();
     }
-    std::this_thread::sleep_for(kPollEvery);
+    std::vector<std::string> asked;
+    {
+      std::unique_lock lock(g_mutex);
+      g_wake.wait_until(lock, next_poll, [] { return !g_asked.empty(); });
+      asked.swap(g_asked);
+    }
+    for (const std::string& url : asked)
+      if (wanted(url) && !Fetch(url)) ++failed[url];
   }
   if (SUCCEEDED(com)) CoUninitialize();
 }
@@ -288,6 +305,18 @@ void SawNetworkData(const uint8_t* data, size_t size) {
   }
   constexpr size_t kKeep = 20;  // longer than any name and its zero
   g_carry = bytes.size() > kKeep ? bytes.substr(bytes.size() - kKeep) : bytes;
+}
+
+std::shared_ptr<const Picture> PictureFor(const std::string& url) {
+  if (url.empty()) return nullptr;
+  StartWorker();
+  std::lock_guard lock(g_mutex);
+  if (auto it = g_pictures.find(url); it != g_pictures.end()) return it->second;
+  if (std::find(g_asked.begin(), g_asked.end(), url) == g_asked.end()) {
+    g_asked.push_back(url);
+    g_wake.notify_one();
+  }
+  return nullptr;
 }
 
 std::vector<Label> Current() {
