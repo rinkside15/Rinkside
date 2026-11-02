@@ -20,7 +20,15 @@ production - passwords and tokens travel in request bodies/headers):
                                                             sign-in ends
     GET    /api/release?version=&platform=               -> {"latest", "notice"}: what a running game
                                                             on that release shows ("" when current)
-    GET    /api/me                                       -> {"username", "user_id"}
+    GET    /api/me                                       -> {"username", "user_id", "discord", "has_password"}
+                                                            (discord: {"id", "name", "avatar"} or null)
+    POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll"}: open url in the browser
+                                                            (link: auth), then poll
+    POST   /api/discord/poll  {"poll"}                   -> {"status": "pending"} | {"status": "signed_in",
+                                                            "token", "username", ...} | {"status": "linked", ...}
+    POST   /api/discord/unlink (auth)                    -> {"status": "unlinked"}; 409 for an account
+                                                            with no password (Discord is its only way in)
+    GET    /auth/discord?code=&state=                    -> Discord's redirect back (an HTML page)
     GET    /api/modes                                    -> {"modes": [...]}
     POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
     GET    /api/queue/<ticket>                           -> {"status": "waiting"}
@@ -93,6 +101,7 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import html
 import hmac
 import json
 import logging
@@ -105,6 +114,7 @@ import struct
 import threading
 import time
 import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -273,6 +283,16 @@ class Accounts:
             if "version" not in cols:
                 self._db.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT")
                 self._db.execute("ALTER TABLE game_tickets ADD COLUMN platform TEXT")
+            # Discord (DiscordAuth): the linked account's id, name and picture. pw_set is 0 for
+            # an account made with Discord, which has no password until one is set.
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
+            if "discord_id" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN discord_id TEXT")
+                self._db.execute("ALTER TABLE users ADD COLUMN discord_name TEXT")
+                self._db.execute("ALTER TABLE users ADD COLUMN discord_avatar TEXT")
+                self._db.execute("ALTER TABLE users ADD COLUMN pw_set INTEGER NOT NULL DEFAULT 1")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) "
+                             "WHERE discord_id IS NOT NULL")
 
     def set_role(self, username: str, role: str) -> str:
         """Grant a role from ROLES, or clear it with "". Returns the stored username."""
@@ -349,14 +369,15 @@ class Accounts:
         if wait := self.login_by_user.wait(key):
             raise _too_many(wait)
         with self._lock:
-            salt, pw_hash = self._db.execute("SELECT pw_salt, pw_hash FROM users WHERE id = ?",
-                                             (user_id,)).fetchone()
-        if not hmac.compare_digest(self._hash_password(password or "", salt), pw_hash):
+            salt, pw_hash, pw_set = self._db.execute("SELECT pw_salt, pw_hash, pw_set FROM users WHERE id = ?",
+                                                     (user_id,)).fetchone()
+        # An account made with Discord has no password yet: its first one needs no current one.
+        if pw_set and not hmac.compare_digest(self._hash_password(password or "", salt), pw_hash):
             self.login_by_user.add(key)
             raise ApiError(403, "the current password is wrong")
         salt = secrets.token_bytes(16)
         with self._lock, self._db:
-            self._db.execute("UPDATE users SET pw_salt = ?, pw_hash = ? WHERE id = ?",
+            self._db.execute("UPDATE users SET pw_salt = ?, pw_hash = ?, pw_set = 1 WHERE id = ?",
                              (salt, self._hash_password(new_password, salt), user_id))
             self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
@@ -370,6 +391,78 @@ class Accounts:
                 (self._hash_token(token), user_id, time.time() + TOKEN_TTL),
             )
         return token
+
+    # --- Discord (DiscordAuth) ---
+
+    def discord_info(self, user_id: int) -> dict:
+        """{"discord": {"id", "name", "avatar"} or None, "has_password"}: for /api/me."""
+        with self._lock:
+            row = self._db.execute("SELECT discord_id, discord_name, discord_avatar, pw_set FROM users "
+                                   "WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise ApiError(401, "not logged in")
+        discord = {"id": row[0], "name": row[1], "avatar": row[2]} if row[0] else None
+        return {"discord": discord, "has_password": bool(row[3])}
+
+    def user_for_discord(self, discord_id: str) -> tuple[int, str] | None:
+        with self._lock:
+            row = self._db.execute("SELECT id, username FROM users WHERE discord_id = ?",
+                                   (discord_id,)).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def link_discord(self, user_id: int, profile: dict) -> None:
+        """Ties a Discord account to this one (or refreshes its name and picture). A Discord
+        account belongs to one RinkSide account at most."""
+        owner = self.user_for_discord(profile["id"])
+        if owner and owner[0] != user_id:
+            raise ApiError(409, f"that Discord account is already linked to {owner[1]}")
+        with self._lock, self._db:
+            row = self._db.execute("SELECT discord_id FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                raise ApiError(401, "not logged in")
+            if row[0] and row[0] != profile["id"]:
+                raise ApiError(409, "this account is linked to another Discord account; unlink it first")
+            self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ? WHERE id = ?",
+                             (profile["id"], profile["name"], profile["avatar"], user_id))
+
+    def unlink_discord(self, user_id: int) -> None:
+        with self._lock, self._db:
+            row = self._db.execute("SELECT pw_set FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                raise ApiError(401, "not logged in")
+            if not row[0]:
+                # Its only way in: unlinking would lock the player out.
+                raise ApiError(409, "set a password first: this account signs in only with Discord")
+            self._db.execute("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL "
+                             "WHERE id = ?", (user_id,))
+
+    def register_discord(self, profile: dict, ip: str = "") -> tuple[int, str]:
+        """A new account for a Discord account: its username from the Discord one (made to fit
+        USERNAME_RE, with digits added when taken) and no password until one is set."""
+        if wait := self.register_by_ip.wait(ip):
+            raise _too_many(wait)
+        base = re.sub(r"[^A-Za-z0-9_]", "", (profile.get("username") or "").replace(".", "_"))[:15]
+        if len(base) < 3 or base.lower() == "rinkside":
+            base = ("player_" + base)[:15]
+        salt = secrets.token_bytes(16)
+        unusable = self._hash_password(secrets.token_urlsafe(32), salt)  # no password works
+        for attempt in range(20):
+            name = base if attempt == 0 else f"{base[:11]}{secrets.randbelow(10000):04d}"
+            try:
+                with self._lock, self._db:
+                    cur = self._db.execute(
+                        "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, discord_id, "
+                        "discord_name, discord_avatar) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+                        (name, salt, unusable, time.time(), profile["id"], profile["name"], profile["avatar"]))
+                self.register_by_ip.add(ip)
+                return cur.lastrowid, name
+            except sqlite3.IntegrityError:
+                if self.user_for_discord(profile["id"]):  # signed up meanwhile: that account
+                    return self.user_for_discord(profile["id"])
+        raise ApiError(409, "couldn't find a free username; sign up with a username instead")
+
+    def new_session(self, user_id: int) -> str:
+        return self._new_session(user_id)
 
     def new_game_ticket(self, user_id: int, version: str | None = None, platform: str | None = None) -> str:
         """A ticket the launcher gives the game: proof of the account for the game tunnel and the
@@ -1515,12 +1608,180 @@ WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf
              ".png": "image/png", ".ico": "image/x-icon"}
 
 
+DISCORD_FLOW_TTL = 10 * 60      # a sign-in started in the launcher must finish in the browser by then
+DISCORD_STARTS_PER_IP = 30
+DISCORD_START_WINDOW = 15 * 60
+
+
+def discord_avatar_url(discord_id: str, avatar: str | None) -> str:
+    """The Discord profile picture, or Discord's default one when none is set."""
+    if avatar:
+        return f"https://cdn.discordapp.com/avatars/{discord_id}/{avatar}.png?size=256"
+    return f"https://cdn.discordapp.com/embed/avatars/{(int(discord_id) >> 22) % 6}.png"
+
+
+class DiscordAuth:
+    """Sign in, sign up and linking with Discord (OAuth2, the identify scope: id, username,
+    picture). The launcher starts a flow (start), opens the returned Discord page in the
+    browser and asks for the outcome (poll); Discord sends the browser back to
+    <public url>/auth/discord, where the code becomes the Discord account (callback).
+
+    The browser carries only `state`; the launcher polls with a separate key, so the
+    address bar alone can't pick up the sign-in. Flows live in memory for DISCORD_FLOW_TTL.
+    """
+
+    AUTHORIZE = "https://discord.com/oauth2/authorize"
+    TOKEN_URL = "https://discord.com/api/oauth2/token"
+    ME_URL = "https://discord.com/api/users/@me"
+
+    def __init__(self, accounts: Accounts, client_id: str | None, client_secret: str | None,
+                 public_url: str | None):
+        self.accounts = accounts
+        self.client_id, self.client_secret = client_id or "", client_secret or ""
+        self.redirect_uri = (public_url or "").rstrip("/") + "/auth/discord"
+        self.starts_by_ip = RateLimit(DISCORD_STARTS_PER_IP, DISCORD_START_WINDOW)
+        self._flows: dict[bytes, dict] = {}  # state hash -> flow
+        self._by_poll: dict[bytes, bytes] = {}  # poll key hash -> state hash
+        self._lock = threading.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.client_id and self.client_secret and self.redirect_uri.startswith("http"))
+
+    @staticmethod
+    def _h(secret: str) -> bytes:
+        return hashlib.sha256(secret.encode()).digest()
+
+    def _sweep(self, now: float) -> None:
+        for key in [k for k, f in self._flows.items() if f["expires"] < now]:
+            self._by_poll.pop(self._flows.pop(key)["poll_hash"], None)
+
+    def start(self, mode: str, user_id: int | None, ip: str = "") -> dict:
+        """A new flow: {"url": the Discord page to open, "poll": the key to ask with}."""
+        if not self.enabled:
+            raise ApiError(503, "Discord sign-in isn't set up on this server")
+        if mode not in ("login", "link"):
+            raise ApiError(400, "mode must be login or link")
+        if wait := self.starts_by_ip.wait(ip):
+            raise _too_many(wait)
+        self.starts_by_ip.add(ip)
+        state, poll = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        now = time.time()
+        with self._lock:
+            self._sweep(now)
+            self._flows[self._h(state)] = {"poll_hash": self._h(poll), "mode": mode, "user_id": user_id,
+                                           "ip": ip, "expires": now + DISCORD_FLOW_TTL, "status": "pending"}
+            self._by_poll[self._h(poll)] = self._h(state)
+        query = urllib.parse.urlencode({"client_id": self.client_id, "response_type": "code",
+                                        "redirect_uri": self.redirect_uri, "scope": "identify",
+                                        "state": state, "prompt": "none"})
+        return {"url": f"{self.AUTHORIZE}?{query}", "poll": poll}
+
+    def fetch_profile(self, code: str) -> dict:
+        """The Discord account a code stands for: {"id", "name", "avatar"} (name is the
+        Discord username, avatar a picture URL). Tests replace this."""
+        form = urllib.parse.urlencode({"client_id": self.client_id, "client_secret": self.client_secret,
+                                       "grant_type": "authorization_code", "code": code,
+                                       "redirect_uri": self.redirect_uri}).encode()
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "RinkSide (matchserver, 1)"}
+        req = urllib.request.Request(self.TOKEN_URL, data=form, headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            access = json.loads(r.read())["access_token"]
+        req = urllib.request.Request(self.ME_URL, headers={"Authorization": f"Bearer {access}",
+                                                            "User-Agent": headers["User-Agent"]})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            me = json.loads(r.read())
+        return {"id": str(me["id"]), "username": me.get("username") or "", "name": me.get("username") or "",
+                "avatar": discord_avatar_url(str(me["id"]), me.get("avatar"))}
+
+    def callback(self, query: dict) -> tuple[bool, str]:
+        """Discord's redirect back: finishes the flow. (ok, what the browser tab says)."""
+        state = query.get("state", "")
+        with self._lock:
+            self._sweep(time.time())
+            flow = self._flows.get(self._h(state)) if state else None
+            if not flow or flow["status"] != "pending":
+                return False, "This sign-in link has expired or was already used. Start again from RinkSide."
+            flow["status"] = "working"
+        try:
+            if query.get("error") or not query.get("code"):
+                raise ApiError(400, "Discord sign-in was cancelled")
+            try:
+                profile = self.fetch_profile(query["code"])
+            except (OSError, ValueError, KeyError) as e:
+                log.warning("discord: code exchange failed: %s", e)
+                raise ApiError(502, "couldn't reach Discord; try again")
+            if flow["mode"] == "link":
+                self.accounts.link_discord(flow["user_id"], profile)
+                uid = flow["user_id"]
+                message = f"Linked Discord account {profile['name']}. You can close this tab and go back to RinkSide."
+            else:
+                found = self.accounts.user_for_discord(profile["id"])
+                if found:
+                    uid = found[0]
+                    self.accounts.link_discord(uid, profile)  # the newest name and picture
+                else:
+                    uid, name = self.accounts.register_discord(profile, flow["ip"])
+                    log.info("discord: new account %s for Discord %s", name, profile["name"])
+                message = "Signed in with Discord. You can close this tab and go back to RinkSide."
+        except ApiError as e:
+            with self._lock:
+                flow.update(status="error", error=e.message)
+            return False, e.message[:1].upper() + e.message[1:] + "."
+        with self._lock:
+            flow.update(status="done", result_user=uid)
+        return True, message
+
+    def poll(self, poll: str) -> dict:
+        """Where a flow stands: pending, or (once) its outcome: a new session for a sign-in,
+        the linked account for a link."""
+        with self._lock:
+            self._sweep(time.time())
+            key = self._by_poll.get(self._h(poll or ""))
+            flow = self._flows.get(key) if key else None
+            if not flow:
+                raise ApiError(404, "this Discord sign-in expired; start again")
+            if flow["status"] in ("pending", "working"):
+                return {"status": "pending"}
+            self._flows.pop(key, None)
+            self._by_poll.pop(flow["poll_hash"], None)
+        if flow["status"] == "error":
+            raise ApiError(400, flow["error"])
+        uid = flow["result_user"]
+        info = self.accounts.discord_info(uid)
+        if flow["mode"] == "link":
+            return {"status": "linked", **info}
+        with self.accounts._lock:
+            name = self.accounts._db.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()[0]
+        return {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
+
+
+def discord_page(ok: bool, message: str) -> bytes:
+    """The browser tab Discord returns to: what happened, in the site's look."""
+    color = "#137a4b" if ok else "#c8102e"
+    title = "You're in" if ok else "Discord sign-in failed"
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RinkSide - Discord</title>
+<style>
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f5f2; color: #111;
+         font: 400 16px/1.5 "Segoe UI", system-ui, sans-serif; }}
+  main {{ max-width: 520px; padding: 40px 24px; }}
+  .line {{ height: 8px; width: 120px; background: {color}; margin-bottom: 28px; }}
+  h1 {{ font-size: 44px; line-height: 1; letter-spacing: -.04em; margin: 0 0 16px; font-weight: 800; }}
+  p {{ margin: 0; color: #4a4a47; }}
+</style></head>
+<body><main><div class="line"></div><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p></main></body></html>
+""".encode()
+
+
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
-                 releases: ReleaseGate | None = None):
+                 releases: ReleaseGate | None = None, discord: DiscordAuth | None = None):
     chat = chat or GlobalChat()
+    discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
 
@@ -1710,7 +1971,28 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                                                                         b.get("new_password"))})
                 elif method == "GET" and path == "/api/me":
                     uid, name = self._user()
-                    self._send(200, {"user_id": uid, "username": name})
+                    self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid)})
+                elif method == "POST" and path == "/api/discord/start":
+                    b = self._body()
+                    uid = self._user()[0] if b.get("mode") == "link" else None
+                    self._send(200, discord.start(b.get("mode", "login"), uid, self._ip()))
+                elif method == "POST" and path == "/api/discord/poll":
+                    self._send(200, discord.poll(str(self._body().get("poll", ""))))
+                elif method == "POST" and path == "/api/discord/unlink":
+                    self._body()
+                    uid, _ = self._user()
+                    accounts.unlink_discord(uid)
+                    self._send(200, {"status": "unlinked", **accounts.discord_info(uid)})
+                elif method == "GET" and path == "/auth/discord":
+                    ok, message = discord.callback(self._query())
+                    raw = discord_page(ok, message)
+                    self.send_response(200 if ok else 400)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.end_headers()
+                    self.wfile.write(raw)
                 elif method == "GET" and path == "/api/modes":
                     self._send(200, {"modes": list(MODES), "queued": mm.queue_sizes()})
                 elif method == "POST" and path == "/api/queue":
@@ -1876,8 +2158,11 @@ class MatchServer:
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
-                 tunnel_port: int = 47801, updates: str | None = None):
+                 tunnel_port: int = 47801, updates: str | None = None,
+                 discord_client_id: str | None = None, discord_secret: str | None = None,
+                 public_url: str | None = None):
         self.accounts = Accounts(db)
+        self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.records = Records(self.accounts)
         self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
@@ -1889,7 +2174,7 @@ class MatchServer:
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases))
+            releases=self.releases, discord=self.discord))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -1920,6 +2205,10 @@ def main() -> None:
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
+    ap.add_argument("--public-url", help="the address players reach this server at "
+                    "(https://nhllegacy.duckdns.org): Discord sends sign-ins back to <it>/auth/discord")
+    ap.add_argument("--discord-client-id", help="the Discord application's client id (sign in with Discord)")
+    ap.add_argument("--discord-secret-file", help="file holding the Discord application's client secret")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -1934,8 +2223,14 @@ def main() -> None:
         return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
+    discord_secret = None
+    if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
+        discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
-                         args.server_key, args.tunnel_port, args.updates)
+                         args.server_key, args.tunnel_port, args.updates,
+                         args.discord_client_id, discord_secret, args.public_url)
+    if not server.discord.enabled:
+        log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     server.start()
     log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
              server.relay.port, server.tunnel.port, ", ".join(MODES))

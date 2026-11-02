@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -651,6 +652,102 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/login", {"username": "carol", "password": "first password"})[0], 401)
         self.assertEqual(self.call("POST", "/api/logout", {}, token=new)[0], 200)
         self.assertEqual(self.call("GET", "/api/me", token=new)[0], 401)
+
+    # --- Sign in with Discord (DiscordAuth; Discord itself is stood in for) ---
+
+    def discord_on(self, profiles):
+        """Turns Discord sign-in on, with codes standing for the given Discord accounts."""
+        d = self.server.discord
+        d.client_id, d.client_secret = "123", "secret"
+        d.redirect_uri = "https://example.org/auth/discord"
+        d.fetch_profile = lambda code: dict(profiles[code])
+
+    def discord_flow(self, code, mode="login", token=None):
+        """start, the browser's return to /auth/discord, then poll: (callback status, poll reply)."""
+        status, start = self.call("POST", "/api/discord/start", {"mode": mode}, token=token)
+        self.assertEqual(status, 200, start)
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["url"]).query))
+        self.assertEqual((query["scope"], query["redirect_uri"]), ("identify", "https://example.org/auth/discord"))
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[1], {"status": "pending"})
+        args = urllib.parse.urlencode({"code": code, "state": query["state"]})
+        try:
+            with urllib.request.urlopen(f"{self.base}/auth/discord?{args}", timeout=5) as r:
+                page = r.status
+        except urllib.error.HTTPError as e:
+            page = e.code
+            e.close()
+        return page, self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+
+    def test_discord_off_without_settings(self):
+        status, body = self.call("POST", "/api/discord/start", {"mode": "login"})
+        self.assertEqual(status, 503, body)
+
+    def test_discord_sign_up_then_sign_in(self):
+        pic = "https://cdn.discordapp.com/avatars/42/abc.png?size=256"
+        self.discord_on({"c1": {"id": "42", "username": "puck.head", "name": "puck.head", "avatar": pic}})
+        page, (status, body) = self.discord_flow("c1")
+        self.assertEqual((page, status, body["status"]), (200, 200, "signed_in"), body)
+        # The username comes from Discord's, made to fit; no password until one is set.
+        self.assertEqual(body["username"], "puck_head")
+        self.assertEqual(body["discord"], {"id": "42", "name": "puck.head", "avatar": pic})
+        self.assertFalse(body["has_password"])
+        me = self.call("GET", "/api/me", token=body["token"])[1]
+        self.assertEqual((me["username"], me["discord"]["id"]), ("puck_head", "42"))
+        # The same Discord account signs in to that account again.
+        page, (status, again) = self.discord_flow("c1")
+        self.assertEqual((again["status"], again["username"]), ("signed_in", "puck_head"))
+        # It can't be unlinked before it has a password; its first one needs no current one.
+        self.assertEqual(self.call("POST", "/api/discord/unlink", {}, token=again["token"])[0], 409)
+        status, pw = self.call("POST", "/api/password", {"new_password": "a new password"}, token=again["token"])
+        self.assertEqual(status, 200, pw)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "puck_head",
+                                                          "password": "a new password"})[0], 200)
+
+    def test_discord_sign_up_takes_a_free_username(self):
+        self.register("puck_head")
+        self.discord_on({"c1": {"id": "42", "username": "puck_head", "name": "puck_head", "avatar": "x"}})
+        body = self.discord_flow("c1")[1][1]
+        self.assertNotEqual(body["username"].lower(), "puck_head")
+        self.assertTrue(body["username"].startswith("puck_head"))
+        self.assertTrue(matchserver.USERNAME_RE.match(body["username"]))
+
+    def test_discord_link_existing_account(self):
+        token = self.register("Erin")
+        other = self.register("Frank")
+        self.discord_on({"c1": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"},
+                         "c2": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"}})
+        # Linking needs a sign-in.
+        self.assertEqual(self.call("POST", "/api/discord/start", {"mode": "link"})[0], 401)
+        page, (status, body) = self.discord_flow("c1", "link", token)
+        self.assertEqual((page, status, body["status"]), (200, 200, "linked"), body)
+        self.assertEqual(body["discord"]["id"], "7")
+        # Signing in with that Discord account now opens Erin's account.
+        self.assertEqual(self.discord_flow("c2")[1][1]["username"], "Erin")
+        # One RinkSide account per Discord account.
+        self.discord_on({"c3": {"id": "7", "username": "erin", "name": "erin", "avatar": "pic"}})
+        page, (status, body) = self.discord_flow("c3", "link", other)
+        self.assertEqual((page, status), (400, 400))
+        self.assertIn("already linked to Erin", body["error"])
+        # Erin has a password, so she can unlink.
+        status, body = self.call("POST", "/api/discord/unlink", {}, token=token)
+        self.assertEqual((status, body["discord"]), (200, None))
+
+    def test_discord_cancel_and_reuse(self):
+        self.discord_on({})
+        status, start = self.call("POST", "/api/discord/start", {"mode": "login"})
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start["url"]).query))["state"]
+        for _ in range(2):  # the second visit finds the flow used up
+            try:
+                urllib.request.urlopen(f"{self.base}/auth/discord?error=access_denied&state={state}", timeout=5)
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 400)
+                e.close()
+        status, body = self.call("POST", "/api/discord/poll", {"poll": start["poll"]})
+        self.assertEqual(status, 400)
+        self.assertIn("cancelled", body["error"])
+        # The outcome is given once; a made-up key is unknown.
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": start["poll"]})[0], 404)
+        self.assertEqual(self.call("POST", "/api/discord/poll", {"poll": "made-up"})[0], 404)
 
     def test_login_rate_limit(self):
         self.register("Dave", "the right one")
