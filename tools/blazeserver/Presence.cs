@@ -108,6 +108,8 @@ public static class Presence
                 mode,
                 playing = data.mGameState == GameState.IN_GAME,
                 minutes = game.InGameSince is { } since ? (int)(DateTime.UtcNow - since).TotalMinutes : 0,
+                // Its spots (public and private slots): open ones are a drop-in still filling.
+                capacity = data.mSlotCapacities is { Count: > 0 } caps ? caps.Sum(c => (int)c) : (int)data.mMaxPlayerCapacity,
                 players = players.Select(p => p.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
                 clubs
             });

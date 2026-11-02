@@ -916,11 +916,13 @@
   const chips = (list) => `<ul class="people">${list.map((p) =>
     `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></li>`).join("")}</ul>`;
   function gameCard(g) {
-    const state = g.playing ? `<span class="live">Playing${g.minutes ? `, ${g.minutes} min` : ""}</span>` : "Setting up";
+    const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
+    const state = g.playing ? `<span class="live">Playing${g.minutes ? `, ${g.minutes} min` : ""}</span>`
+      : open && g.mode.startsWith("EASHL Drop") ? `<span class="live">${num(open)} ${open === 1 ? "spot" : "spots"} open</span>` : "Setting up";
     // Who plays whom: two players face each other; an EASHL club game is club against club.
     let body;
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
-      : g.players.length === 2 ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
+      : g.players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
     if (sides) {
       body = `<div class="versus">${sides.map(([name, list], i) =>
         `<div class="side ${i ? "right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${chips(list)}</div>`).join('<span class="vs">VS</span>')}</div>`;

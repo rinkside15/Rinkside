@@ -1569,6 +1569,7 @@ class Presence:
             live.append({"id": str(g.get("id") or "")[:24], "mode": str(g.get("mode") or "Online")[:24],
                          "playing": g.get("playing") is True,
                          "minutes": g["minutes"] if isinstance(g.get("minutes"), int) and g["minutes"] >= 0 else 0,
+                         "capacity": g["capacity"] if isinstance(g.get("capacity"), int) and 0 < g["capacity"] <= 64 else 0,
                          "players": names, "clubs": clubs})
         with self._lock:
             self._statuses, self._at = statuses, time.time()
