@@ -430,9 +430,12 @@ class Accounts:
                 raise ApiError(401, "not logged in")
             if row[0] and row[0] != profile["id"]:
                 raise ApiError(409, "this account is linked to another Discord account; unlink it first")
-            self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ?, "
-                             "discord_checked = ? WHERE id = ?",
-                             (profile["id"], profile["name"], profile["avatar"], time.time(), user_id))
+            try:
+                self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ?, "
+                                 "discord_checked = ? WHERE id = ?",
+                                 (profile["id"], profile["name"], profile["avatar"], time.time(), user_id))
+            except sqlite3.IntegrityError:  # linked elsewhere a moment ago
+                raise ApiError(409, "that Discord account is already linked to another RinkSide account")
 
     def unlink_discord(self, user_id: int) -> None:
         with self._lock, self._db:
@@ -2210,6 +2213,9 @@ class DiscordAuth:
                 message = "Signed in with Discord. You can close this tab and go back to RinkSide."
         except ApiError as e:
             return 400, self._fail(flow, e)
+        except Exception:  # never leave the launcher waiting on a broken flow
+            log.exception("discord: confirm failed")
+            return 500, self._fail(flow, ApiError(500, "something went wrong on the server; try again"))
         with self._lock:
             flow.update(status="done", result_user=uid)
         return 200, discord_page(True, message)
@@ -2249,9 +2255,9 @@ class DiscordAuth:
             out["reset"] = key
         return out
 
-    def take_reset(self, key: str, user_id: int) -> bool:
-        """Uses up a password-reset key from a reset sign-in: True if it's this account's
-        and still good."""
+    def take_reset(self, key: str, user_id: int, use: bool = True) -> bool:
+        """Whether a password-reset key from a reset sign-in is this account's and still good;
+        `use` spends it."""
         with self._lock:
             now = time.time()
             for k in [k for k, (_, until) in self._resets.items() if until < now]:
@@ -2259,7 +2265,8 @@ class DiscordAuth:
             hit = self._resets.get(self._h(key or ""))
             if not hit or hit[0] != user_id:
                 return False
-            del self._resets[self._h(key)]
+            if use:
+                del self._resets[self._h(key)]
             return True
 
 
@@ -2526,13 +2533,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "POST" and path == "/api/password":
                     b = self._body()
                     uid, _ = self._user()
-                    reset = False
-                    if b.get("reset"):
-                        if not discord.take_reset(str(b["reset"]), uid):
-                            raise ApiError(403, "this password reset expired; sign in with Discord again")
-                        reset = True
-                    self._send(200, {"token": accounts.change_password(uid, b.get("password"),
-                                                                        b.get("new_password"), reset=reset)})
+                    reset = bool(b.get("reset"))
+                    if reset and not discord.take_reset(str(b["reset"]), uid, use=False):
+                        raise ApiError(403, "this password reset expired; sign in with Discord again")
+                    token = accounts.change_password(uid, b.get("password"), b.get("new_password"), reset=reset)
+                    if reset:  # spent only once the new password is in (a too-short one can be retried)
+                        discord.take_reset(str(b["reset"]), uid)
+                    self._send(200, {"token": token})
                 elif method == "GET" and path == "/api/me":
                     uid, name = self._user()
                     if pictures:

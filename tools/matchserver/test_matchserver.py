@@ -862,6 +862,8 @@ class MatchServerTest(unittest.TestCase):
         page, (status, body) = self.discord_flow("c2", "reset")
         self.assertEqual((page, status, body["status"], body["username"]), (200, 200, "signed_in", "Lena"))
         fresh, key = body["token"], body["reset"]
+        # A new password that's too short doesn't use the key up.
+        self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "short"}, token=fresh)[0], 400)
         # Only her own session can use it, and only once.
         self.assertEqual(self.call("POST", "/api/password", {"reset": key, "new_password": "brand new pw"},
                                    token=other)[0], 403)
