@@ -973,6 +973,10 @@ impl App {
                     self.toast("The new passwords don't match");
                     return;
                 }
+                if text("fresh").chars().count() < 8 {
+                    self.toast("Use 8 or more characters for your new password");
+                    return;
+                }
                 let body = if self.reset_key.is_empty() {
                     json!({"password": text("current"), "new_password": text("fresh")})
                 } else {
@@ -1462,8 +1466,15 @@ fn discord_flow(server: &str, token: &str, mode: &str, cancel: &AtomicBool, code
     if !start.ok() {
         return start;
     }
+    let url = start.str("url");
+    if !url.starts_with("https://discord.com/") {
+        let mut r = HttpResult::done(String::new());
+        r.status = 502;
+        r.error = "The server sent an unexpected sign-in address".into();
+        return r;
+    }
     *code.lock().unwrap() = start.str("code");
-    open_url(&start.str("url"));
+    open_url(&url);
     let poll = json!({"poll": start.str("poll")});
     let until = Instant::now() + Duration::from_secs(10 * 60);
     loop {
