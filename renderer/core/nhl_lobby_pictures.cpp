@@ -22,6 +22,43 @@ constexpr ImU32 kLetterInk = IM_COL32(14, 14, 13, 255);
 constexpr size_t kMaxTextures = 256;
 }  // namespace
 
+namespace {
+// Picture address -> its texture, made on first use and kept for the session (a
+// frame in flight may still draw one). Drawing happens on the UI thread only.
+std::unordered_map<std::string, std::unique_ptr<rex::ui::ImmediateTexture>>& Textures() {
+  static std::unordered_map<std::string, std::unique_ptr<rex::ui::ImmediateTexture>> textures;
+  return textures;
+}
+
+rex::ui::ImmediateTexture* TextureOf(rex::ui::ImGuiDrawer* drawer, const nhl::lobby_pictures::Picture& picture) {
+  rex::ui::ImmediateDrawer* immediate = drawer ? drawer->immediate_drawer() : nullptr;
+  if (!immediate) return nullptr;
+  auto& textures = Textures();
+  auto it = textures.find(picture.url);
+  if (it == textures.end()) {
+    if (textures.size() >= kMaxTextures) return nullptr;
+    it = textures.emplace(picture.url, nullptr).first;
+  }
+  if (!it->second) {
+    it->second = immediate->CreateTexture(nhl::lobby_pictures::kPicturePixels, nhl::lobby_pictures::kPicturePixels,
+                                          rex::ui::ImmediateTextureFilter::kLinear, false, picture.rgba.data());
+  }
+  return it->second.get();
+}
+}  // namespace
+
+bool DrawPicture(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& url, ImVec2 center,
+                 float diameter, float alpha) {
+  const auto picture = nhl::lobby_pictures::PictureFor(url);
+  rex::ui::ImmediateTexture* texture = picture ? TextureOf(drawer, *picture) : nullptr;
+  if (!texture) return false;
+  const float r = diameter / 2;
+  draw->AddImageRounded(reinterpret_cast<ImTextureID>(texture), ImVec2(center.x - r, center.y - r),
+                        ImVec2(center.x + r, center.y + r), ImVec2(0, 0), ImVec2(1, 1),
+                        IM_COL32(255, 255, 255, int(255 * alpha)), r);
+  return true;
+}
+
 NhlLobbyPictures::NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer)
     : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {}
 
@@ -32,24 +69,13 @@ void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
   const float scale = std::min(io.DisplaySize.x / kMenuWidth, io.DisplaySize.y / kMenuHeight);
   const ImVec2 origin((io.DisplaySize.x - kMenuWidth * scale) / 2, (io.DisplaySize.y - kMenuHeight * scale) / 2);
   ImDrawList* draw = ImGui::GetBackgroundDrawList();
-  rex::ui::ImmediateDrawer* immediate = drawer_ ? drawer_->immediate_drawer() : nullptr;
   for (const auto& label : labels) {
     const float d = label.size * scale, r = d / 2;
     const ImVec2 center(origin.x + label.x * scale + r, origin.y + label.y * scale);
-    const ImVec2 p0(center.x - r, center.y - r), p1(center.x + r, center.y + r);
-    rex::ui::ImmediateTexture* texture = nullptr;
-    if (label.picture && immediate) {
-      auto it = textures_.find(label.picture->url);
-      if (it == textures_.end() && textures_.size() < kMaxTextures)
-        it = textures_.emplace(label.picture->url, nullptr).first;
-      if (it != textures_.end() && !it->second) {
-        it->second = immediate->CreateTexture(nhl::lobby_pictures::kPicturePixels, nhl::lobby_pictures::kPicturePixels,
-                                        rex::ui::ImmediateTextureFilter::kLinear, false, label.picture->rgba.data());
-      }
-      if (it != textures_.end()) texture = it->second.get();
-    }
+    rex::ui::ImmediateTexture* texture = label.picture ? TextureOf(drawer_, *label.picture) : nullptr;
     if (texture) {
-      draw->AddImageRounded(reinterpret_cast<ImTextureID>(texture), p0, p1, ImVec2(0, 0), ImVec2(1, 1),
+      draw->AddImageRounded(reinterpret_cast<ImTextureID>(texture), ImVec2(center.x - r, center.y - r),
+                            ImVec2(center.x + r, center.y + r), ImVec2(0, 0), ImVec2(1, 1),
                             IM_COL32(255, 255, 255, int(255 * label.alpha)), r);
     } else {
       const ImU32 a = ImU32(255 * label.alpha) << IM_COL32_A_SHIFT;

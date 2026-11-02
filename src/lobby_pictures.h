@@ -54,6 +54,10 @@ struct Label {
 // The labels drawn within the last few frames (the overlay's copy).
 std::vector<Label> Current();
 
+// A picture by its address (a Discord picture from the match server) once it's
+// downloaded; null until then (asking starts the download) or if it won't load.
+std::shared_ptr<const Picture> PictureFor(const std::string& url);
+
 // Bytes the game received on a socket (src/online/online.cpp): online players'
 // names in them (as Blaze writes a string: the name, then a zero byte) mark them as
 // seen by this game.

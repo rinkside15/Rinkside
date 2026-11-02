@@ -140,6 +140,7 @@ Profile ParseProfile(const Json& j, const std::string& me) {
   p.username = StringOr(j, "username", me);
   p.rating = IntOr(j, "rating", 1000);
   p.rank = StringOr(j, "rank");
+  p.avatar = StringOr(j, "avatar");
   if (auto it = j.find("placement"); it != j.end() && it->is_object()) {
     p.placement_played = IntOr(*it, "played");
     p.placement_required = IntOr(*it, "required", 5);

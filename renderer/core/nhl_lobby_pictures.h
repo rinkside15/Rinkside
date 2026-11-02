@@ -11,7 +11,17 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/immediate_drawer.h>
 
+#include <imgui.h>
+
+struct ImDrawList;
+
 namespace nhl::ui {
+
+// A person's Discord picture (its address from the match server) as a circle of
+// `diameter` around `center`; false while it isn't downloaded, or with no address:
+// draw their initial instead. `drawer` makes its texture the first time.
+bool DrawPicture(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& url, ImVec2 center,
+                 float diameter, float alpha = 1.0f);
 
 class NhlLobbyPictures : public rex::ui::ImGuiDialog {
  public:
@@ -22,8 +32,6 @@ class NhlLobbyPictures : public rex::ui::ImGuiDialog {
 
  private:
   rex::ui::ImGuiDrawer* drawer_;
-  // Picture address -> its texture, made on first use.
-  std::unordered_map<std::string, std::unique_ptr<rex::ui::ImmediateTexture>> textures_;
 };
 
 }  // namespace nhl::ui

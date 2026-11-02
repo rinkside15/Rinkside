@@ -43,6 +43,7 @@ struct RecentGame {
 struct Profile {
   bool loaded = false;
   std::string username, rank;  // rank "Unranked" during placement
+  std::string avatar;          // Discord picture address ("" without one)
   int rating = 1000, placement_played = 0, placement_required = 5;
   int games = 0, wins = 0, losses = 0, draws = 0, goals_for = 0, goals_against = 0;
   std::vector<RecentGame> recent;
