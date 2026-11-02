@@ -166,6 +166,12 @@ def doc_key(coll, doc, fallback):
     return str(fallback)
 
 
+def game_slot(g):
+    """A scheduled game's identity apart from its id."""
+    return (g.get("year"), g.get("month"), g.get("day"), g.get("homeTeamId"), g.get("awayTeamId"),
+            g.get("league"), g.get("round"))
+
+
 def own(doc, league):
     """A record as this league's (the template's records say competition 0)."""
     for k in ("competitionId", "competitionid"):
@@ -362,13 +368,22 @@ class GmConnected:
         if rest.startswith("add/game") or rest == "update/game":
             items = b.get("schedule") if isinstance(b, dict) else None
             items = items if isinstance(items, list) else [b] if isinstance(b, dict) and b else []
-            known = {g["gameId"] for g in self.docs(db, league, "schedule")}
+            current = self.docs(db, league, "schedule")
+            known = {g["gameId"] for g in current}
+            # The game sends the season's schedule (each game with gameId 0) once a season starts:
+            # a game already here (the same day, teams, league and round) keeps its id.
+            same = {game_slot(g): g["gameId"] for g in current}
             nxt = max(known, default=-1) + 1
             out = []
             for g in items:
                 g = dict(g, competitionId=league)
-                if rest.startswith("add/game") and (g.get("gameId") is None or g.get("gameId", -1) < 0 or g["gameId"] in known):
-                    g["gameId"], nxt = nxt, nxt + 1
+                if rest.startswith("add/game"):
+                    if game_slot(g) in same:
+                        g["gameId"] = same[game_slot(g)]
+                    elif g.get("gameId") is None or g.get("gameId", -1) < 0 or g["gameId"] in known:
+                        g["gameId"], nxt = nxt, nxt + 1
+                    same[game_slot(g)] = g["gameId"]
+                    known.add(g["gameId"])
                 out.append(g)
             self.put_games(db, league, out)
             return 200, {"schedule": out} if rest.startswith("add/game") else {}
@@ -429,6 +444,8 @@ class GmConnected:
             if ids is None and "arenaId" in q:
                 ids = [int(q["arenaId"])]
             arenas = {a["arenaid"]: a for a in self.docs(db, league, "arenas")}
+            if "arenaId" in q:  # one arena: the record alone (the game rejected it in a list)
+                return 200, arenas.get(int(q["arenaId"]), {})
             return 200, {"arenas": [arenas[i] for i in ids or arenas if i in arenas]}
         if rest.startswith("schedule/"):
             return self.schedule_route(db, league, rest[len("schedule/"):], q, b)

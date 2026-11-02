@@ -119,6 +119,11 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", f"schedule/update/game/{games[0]['gameId']}/status/2")
         games = self.league_call("GET", "schedule/list")[1]["schedule"]
         self.assertEqual(games[0]["status"], 2)
+        # the game sends the season again (gameId 0): no game twice
+        for g in games:
+            self.league_call("POST", "schedule/add/game", dict(g, gameId=0))
+        again = self.league_call("GET", "schedule/list")[1]["schedule"]
+        self.assertEqual(sorted(g["gameId"] for g in again), sorted(g["gameId"] for g in games))
 
     def test_records_are_the_leagues(self):
         gm = self.league_call("GET", "gmdata/list")[1]["gmdata"]
