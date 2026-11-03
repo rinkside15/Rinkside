@@ -39,15 +39,19 @@ public class ServerGame
 
     // Real seconds of play so far (forfeits: leaving early voids a ranked match). On a
     // dedicated server run by this Blaze server they count from the puck drop (0 while the
-    // games load and play the intro); a peer-hosted game, which no server watches, counts
-    // from IN_GAME.
+    // games load and play the intro). A peer-hosted game, which no server watches, counts
+    // from IN_GAME less PeerLoadAndIntroSeconds.
     public double? PlayedSeconds()
     {
         if (InGameSince is not DateTime inGame) return null;
         if (ZamboniTopology == ZamboniTopology.Dedicated && Program.ZamboniConfig.StartLocalGameServerProvider)
             return MatchStartedAt is DateTime started ? (DateTime.UtcNow - started).TotalSeconds : 0;
-        return (DateTime.UtcNow - inGame).TotalSeconds;
+        return Math.Max(0, (DateTime.UtcNow - inGame).TotalSeconds - PeerLoadAndIntroSeconds);
     }
+
+    // From IN_GAME to the puck drop of a peer-hosted Versus game: loading and the intro
+    // (measured 47 s on the 2-copy rig: 10 s loading, 37 s intro; skipping the intro is quicker).
+    public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
 
