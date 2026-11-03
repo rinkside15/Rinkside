@@ -67,9 +67,14 @@ const Profile& Get() {
     if (!env || !*env) return p;
     p.active = true;
     p.name.assign(env, std::min<size_t>(std::strlen(env), 15));
-    // FNV-1a of the lowercased name: the same account is the same profile.
+    // FNV-1a of the lowercased name the account signed up with (NHL_PROFILE_ID;
+    // else the shown name): the same account is the same profile, after a
+    // username change too.
+    const char* id_env = std::getenv("NHL_PROFILE_ID");
+    std::string id_name = id_env && *id_env ? id_env : p.name;
+    id_name.resize(std::min<size_t>(id_name.size(), 15));
     uint32_t h = 2166136261u;
-    for (char c : p.name) h = (h ^ uint8_t(std::tolower(uint8_t(c)))) * 16777619u;
+    for (char c : id_name) h = (h ^ uint8_t(std::tolower(uint8_t(c)))) * 16777619u;
     // Offline-profile XUID form (0xE0...). Bits 54-55 must stay clear: some
     // titles refuse XUIDs with them set (see the SDK's UserProfile).
     p.xuid = 0xE000000000000000ull | h;
