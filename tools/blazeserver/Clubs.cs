@@ -361,6 +361,26 @@ public static class Clubs
             ("u", userId), ("n", name), ("c", (long)clubId), ("s", (int)status), ("t", (long)Util.TimeNow()));
     }
 
+    // A player signing in under a new username (the id stays the same): their club
+    // membership and messages show it.
+    public static void Renamed(long userId, string name)
+    {
+        if (!Enabled) return;
+        try
+        {
+            using var conn = Open();
+            Exec(conn, "UPDATE club_members SET name = @n WHERE user_id = @u AND name <> @n", ("n", name), ("u", userId));
+            Exec(conn, "UPDATE club_messages SET sender_name = @n WHERE sender_id = @u AND sender_name <> @n",
+                ("n", name), ("u", userId));
+            Exec(conn, "UPDATE club_messages SET receiver_name = @n WHERE receiver_id = @u AND receiver_name <> @n",
+                ("n", name), ("u", userId));
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"Clubs: couldn't update {name}'s name: {e.Message}");
+        }
+    }
+
     public static void AddMember(uint clubId, long userId, string name)
     {
         using var conn = Open();

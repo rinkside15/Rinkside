@@ -16,6 +16,9 @@ pub struct Config {
     /// The session; empty = signed out.
     pub token: String,
     pub username: String,
+    /// The name the account signed up with, which the game's XUID is built
+    /// from (saves, clubs): it stays when the username changes. "" = the username.
+    pub id_name: String,
     /// The folder holding nhllegacy.exe.
     pub install_dir: String,
     pub last_iso: String,
@@ -49,6 +52,7 @@ impl Default for Config {
             server: DEFAULT_SERVER.into(),
             token: String::new(),
             username: String::new(),
+            id_name: String::new(),
             install_dir: String::new(),
             last_iso: String::new(),
             offline: false,
@@ -91,6 +95,7 @@ impl Config {
         take_str("server", &mut cfg.server);
         take_str("token", &mut cfg.token);
         take_str("username", &mut cfg.username);
+        take_str("id_name", &mut cfg.id_name);
         take_str("install_dir", &mut cfg.install_dir);
         take_str("last_iso", &mut cfg.last_iso);
         take_str("runner", &mut cfg.runner);
@@ -131,6 +136,7 @@ impl Config {
             "server": self.server,
             "token": self.token,
             "username": self.username,
+            "id_name": self.id_name,
             "install_dir": self.install_dir,
             "last_iso": self.last_iso,
             "offline": self.offline,
@@ -159,10 +165,16 @@ impl Config {
         if self.wants_art() { vec!["jerseys2627"] } else { Vec::new() }
     }
 
+    /// The name the game's XUID is built from: the sign-up name, else the username.
+    pub fn id_name(&self) -> &str {
+        if self.id_name.is_empty() { &self.username } else { &self.id_name }
+    }
+
     /// The per-account save folder, so every account on this PC keeps its own
-    /// progress (created if missing).
+    /// progress (created if missing). Named after the sign-up name, so it stays
+    /// the same when the username changes.
     pub fn save_dir(&self) -> PathBuf {
-        let user = if self.username.is_empty() { "local" } else { &self.username };
+        let user = if self.id_name().is_empty() { "local" } else { self.id_name() };
         let dir = paths::config_dir().join("saves").join(user);
         let _ = std::fs::create_dir_all(&dir);
         dir

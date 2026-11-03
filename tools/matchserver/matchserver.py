@@ -21,7 +21,13 @@ production - passwords and tokens travel in request bodies/headers):
                                                             sign-in ends
     GET    /api/release?version=&platform=               -> {"latest", "notice"}: what a running game
                                                             on that release shows ("" when current)
-    GET    /api/me                                       -> {"username", "user_id", "discord", "has_password"}
+    GET    /api/me                                       -> {"username", "user_id", "discord", "has_password",
+                                                            "id_name", "next_rename"}
+    POST   /api/account/username {"username"}  (auth)    -> {"username", "id_name", "next_rename"}: a new
+           username, once every RENAME_COOLDOWN. The game's XUID stays built from id_name (the
+           name the account signed up with), so saves, clubs and friends stay the player's; the
+           old name is held for RENAME_COOLDOWN and /api/players/<old name> answers with the
+           player under the new one
                                                             (discord: {"id", "name", "avatar"} or null)
     POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll", "code"}: open url in the browser
                                                             (link: auth), then poll
@@ -144,6 +150,7 @@ log = logging.getLogger("matchserver")
 
 MODES = ("versus", "ranked_versus")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
+RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
 TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
@@ -276,6 +283,8 @@ class Accounts:
         self.login_by_user = RateLimit(LOGIN_FAILS_PER_USER, LOGIN_WINDOW)
         self.register_by_ip = RateLimit(REGISTERS_PER_IP, REGISTER_WINDOW)
         self._seen: dict[int, tuple[str, float]] = {}  # user id -> (username, last signed-in request)
+        # Renamed accounts: lower-cased username -> the name their XUID is built from.
+        self._id_names: dict[str, str] = {}
         with self._lock, self._db:
             self._db.executescript(
                 """
@@ -319,6 +328,18 @@ class Accounts:
                 self._db.execute("ALTER TABLE users ADD COLUMN discord_checked REAL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) "
                              "WHERE discord_id IS NOT NULL")
+            # Username changes: id_name is the name the account signed up with (NULL until the
+            # first change), which the XUID stays built from; name_history the names it had.
+            if "id_name" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN id_name TEXT COLLATE NOCASE")
+                self._db.execute("ALTER TABLE users ADD COLUMN renamed_at REAL")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_id_name ON users(id_name) "
+                             "WHERE id_name IS NOT NULL")
+            self._db.execute("CREATE TABLE IF NOT EXISTS name_history (user_id INTEGER NOT NULL "
+                             "REFERENCES users(id), name TEXT NOT NULL COLLATE NOCASE, changed REAL NOT NULL)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS name_history_name ON name_history(name, changed)")
+            self._id_names = {n.lower(): i for n, i in self._db.execute(
+                "SELECT username, id_name FROM users WHERE id_name IS NOT NULL")}
 
     def set_role(self, username: str, role: str) -> str:
         """Grant a role from ROLES, or clear it with "". Returns the stored username."""
@@ -353,6 +374,8 @@ class Accounts:
         pw_hash = self._hash_password(password, salt)
         try:
             with self._lock, self._db:
+                if self._name_held_locked(username):
+                    raise ApiError(409, "username is taken")
                 cur = self._db.execute(
                     "INSERT INTO users (username, pw_salt, pw_hash, created) VALUES (?, ?, ?, ?)",
                     (username, salt, pw_hash, time.time()),
@@ -381,6 +404,81 @@ class Accounts:
             raise ApiError(401, "wrong username or password")
         self.login_by_user.clear(user_key)
         return self._new_session(row[0]), row[1]
+
+    def _name_held_locked(self, name: str, user_id: int = 0) -> bool:
+        """A name another account can't take: some account's sign-up name (its XUID is built
+        from it), or a name an account gave up within RENAME_COOLDOWN."""
+        return self._db.execute(
+            "SELECT 1 FROM users WHERE id_name = ? AND id != ? UNION ALL "
+            "SELECT 1 FROM name_history WHERE name = ? AND user_id != ? AND changed > ?",
+            (name, user_id, name, user_id, time.time() - RENAME_COOLDOWN)).fetchone() is not None
+
+    def xuid(self, username: str) -> int:
+        """The XUID an account's game signs in with: built from the name it signed up with."""
+        return xuid_for(self._id_names.get(username.lower(), username))
+
+    def name_info(self, user_id: int) -> dict:
+        """{"id_name", "next_rename"}: the name the game's XUID is built from (the launcher
+        hands it to the game) and when the username may change again (0: now)."""
+        with self._lock:
+            row = self._db.execute("SELECT username, id_name, renamed_at FROM users WHERE id = ?",
+                                   (user_id,)).fetchone()
+        if not row:
+            raise ApiError(401, "not logged in")
+        next_at = (row[2] or 0) + RENAME_COOLDOWN
+        return {"id_name": row[1] or row[0], "next_rename": next_at if next_at > time.time() else 0}
+
+    def rename(self, user_id: int, new_name: str) -> dict:
+        """A new username. A change of capitals only is free; any other waits RENAME_COOLDOWN
+        after the last, and the old name is held that long (then free to take)."""
+        new_name = (new_name or "").strip()
+        if not USERNAME_RE.match(new_name):
+            raise ApiError(400, "username must be 3-15 letters, digits or _")
+        if new_name.lower() == "rinkside":
+            raise ApiError(409, "username is taken")
+        now = time.time()
+        with self._lock, self._db:
+            row = self._db.execute("SELECT username, id_name, renamed_at FROM users WHERE id = ?",
+                                   (user_id,)).fetchone()
+            if not row:
+                raise ApiError(401, "not logged in")
+            old, id_name, renamed_at = row
+            if new_name == old:
+                raise ApiError(400, "that is already your username")
+            capitals_only = new_name.lower() == old.lower()
+            if not capitals_only:
+                wait = (renamed_at or 0) + RENAME_COOLDOWN - now
+                if wait > 0:
+                    days = max(1, round(wait / 86400))
+                    plural = "s" if days != 1 else ""
+                    raise ApiError(429, f"you can change your username again in {days} day{plural}")
+                taken = self._db.execute("SELECT 1 FROM users WHERE username = ? AND id != ?",
+                                         (new_name, user_id)).fetchone()
+                if taken or self._name_held_locked(new_name, user_id):
+                    raise ApiError(409, "username is taken")
+            id_name = id_name or old
+            self._db.execute("UPDATE users SET username = ?, id_name = ?, renamed_at = ? WHERE id = ?",
+                             (new_name, id_name, renamed_at if capitals_only else now, user_id))
+            if not capitals_only:
+                self._db.execute("INSERT INTO name_history (user_id, name, changed) VALUES (?, ?, ?)",
+                                 (user_id, old, now))
+            self._id_names.pop(old.lower(), None)
+            self._id_names[new_name.lower()] = id_name
+        log.info("account %s is now %s", old, new_name)
+        return {"username": new_name, **self.name_info(user_id)}
+
+    def resolve(self, username: str) -> tuple[int, str] | None:
+        """(id, username) of the account named `username` now, else of the one that had the
+        name last (an old profile link)."""
+        with self._lock:
+            return self._resolve_locked(username)
+
+    def _resolve_locked(self, username: str) -> tuple[int, str] | None:
+        row = self._db.execute("SELECT id, username FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            row = self._db.execute("SELECT u.id, u.username FROM name_history h JOIN users u ON u.id = h.user_id "
+                                   "WHERE h.name = ? ORDER BY h.changed DESC LIMIT 1", (username,)).fetchone()
+        return (row[0], row[1]) if row else None
 
     def logout(self, token: str) -> None:
         with self._lock, self._db:
@@ -519,6 +617,8 @@ class Accounts:
             name = base if attempt == 0 else f"{base[:11]}{secrets.randbelow(10000):04d}"
             try:
                 with self._lock, self._db:
+                    if self._name_held_locked(name):
+                        continue
                     cur = self._db.execute(
                         "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, discord_id, "
                         "discord_name, discord_avatar) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
@@ -685,11 +785,15 @@ class Friends:
         hit = self._by_xuid.get(xuid)
         if hit is None and time.time() - self._by_xuid_at > 5:
             with self._lock:
-                rows = self._db.execute("SELECT id, username FROM users").fetchall()
-            self._by_xuid = {xuid_for(name): (uid, name) for uid, name in rows}
+                rows = self._db.execute("SELECT id, username, id_name FROM users").fetchall()
+            self._by_xuid = {xuid_for(id_name or name): (uid, name) for uid, name, id_name in rows}
             self._by_xuid_at = time.time()
             hit = self._by_xuid.get(xuid)
         return hit
+
+    def forget_names(self) -> None:
+        """After a username change: the XUID map holds names, so it's built again."""
+        self._by_xuid, self._by_xuid_at = {}, 0.0
 
     def are_friends(self, a: int, b: int) -> bool:
         with self._lock:
@@ -722,6 +826,7 @@ class Records:
     """Match history + per-player stats, in the accounts database."""
 
     def __init__(self, accounts: Accounts):
+        self.accounts = accounts
         self._db = accounts._db
         self._lock = accounts._lock
         with self._lock, self._db:
@@ -1067,8 +1172,7 @@ class Records:
         return {"players": players, "games": games, "recent": [dict(zip(MATCH_COLS, r)) for r in recent]}
 
     def _user_id_locked(self, username: str) -> tuple[int, str]:
-        row = self._db.execute("SELECT id, username FROM users WHERE username = ?",
-                               (username,)).fetchone()
+        row = self.accounts._resolve_locked(username)
         if not row:
             raise ApiError(404, "no such player")
         return row
@@ -1142,8 +1246,9 @@ class Records:
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             self._settle_stale_locked()
-            u = self._db.execute("SELECT id, username, created, role, discord_avatar FROM users "
-                                 "WHERE username = ?", (username,)).fetchone()
+            found = self.accounts._resolve_locked(username)
+            u = found and self._db.execute("SELECT id, username, created, role, discord_avatar FROM users "
+                                           "WHERE id = ?", (found[0],)).fetchone()
             if not u:
                 raise ApiError(404, "no such player")
             s = self._db.execute(
@@ -1340,10 +1445,19 @@ class Tunnel(threading.Thread):
             return
         info = self.friends.accounts.ticket_info(data[20:84].decode("ascii", "ignore").strip("\0"))
         user = (info[0], info[1]) if info else None
-        if user and xuid_for(user[1]) == xuid:
+        if user and self._xuid(user[1]) == xuid:
             self._verified[endpoint] = user
             self._release[endpoint] = (info[2], info[3])
             log.info("tunnel: %s is %s (verified)", endpoint, user[1])
+
+    def _xuid(self, username: str) -> int:
+        return self.friends.accounts.xuid(username) if self.friends else xuid_for(username)
+
+    def renamed(self, user_id: int, username: str) -> None:
+        """An account's games in the tunnel go by its new name."""
+        for endpoint, user in list(self._verified.items()):
+            if user[0] == user_id:
+                self._verified[endpoint] = (user_id, username)
 
     def verified_user(self, endpoint) -> tuple[int, str] | None:
         return self._verified.get(endpoint)
@@ -1367,11 +1481,11 @@ class Tunnel(threading.Thread):
         """Verified games online on an older release than the newest: the Blaze server signs
         them out once they aren't in a game."""
         return sorted({user[1] for endpoint, user in list(self._verified.items())
-                       if self.online(xuid_for(user[1])) and not self.current(endpoint)}, key=str.lower)
+                       if self.online(self._xuid(user[1])) and not self.current(endpoint)}, key=str.lower)
 
     def online_users(self) -> list[str]:
         """Usernames of the verified games in the tunnel right now."""
-        return sorted({user[1] for user in list(self._verified.values()) if self.online(xuid_for(user[1]))},
+        return sorted({user[1] for user in list(self._verified.values()) if self.online(self._xuid(user[1]))},
                       key=str.lower)
 
     def online_count(self) -> int:
@@ -1393,7 +1507,7 @@ class Tunnel(threading.Thread):
         me = self._verified.get(endpoint)
         if me:
             for name in self.friends.listing(me[0])["friends"][:MAX_FRIENDS]:
-                xuid = xuid_for(name)
+                xuid = self._xuid(name)
                 entries.append(struct.pack("<QB", xuid, 1 if self.online(xuid) else 0) + _name16(name))
         self._send(6, struct.pack("<IB", nonce, len(entries)) + b"".join(entries), endpoint)
 
@@ -2330,7 +2444,8 @@ class DiscordAuth:
             return {"status": "linked", **info}
         with self.accounts._lock:
             name = self.accounts._db.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()[0]
-        out = {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
+        out = {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info,
+               **self.accounts.name_info(uid)}
         if flow["mode"] == "reset":
             # One new password without the current one, within RESET_TTL.
             key = secrets.token_urlsafe(24)
@@ -2706,7 +2821,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         return presence.get(name) or ("In menus" if game_open else "In launcher" if seen else None)
 
     def status_now(name: str) -> str | None:
-        game_open = bool(tunnel and tunnel.online(xuid_for(name)))
+        game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
         return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
 
     class Handler(BaseHTTPRequestHandler):
@@ -2920,7 +3035,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "POST" and path == "/api/login":
                     b = self._body()
                     token, name = accounts.login(b.get("username"), b.get("password"), self._ip())
-                    self._send(200, {"token": token, "username": name})
+                    uid, _ = accounts.authenticate(token)
+                    self._send(200, {"token": token, "username": name, "id_name": accounts.name_info(uid)["id_name"]})
                 elif method == "GET" and path == "/api/release":
                     q = self._query()
                     platform = "linux" if q.get("platform") == "linux" else "windows"
@@ -2967,7 +3083,16 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     uid, name = self._user()
                     if pictures:
                         pictures.poke(uid)  # RinkSide opened: keep the Discord picture current
-                    self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid)})
+                    self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid),
+                                     **accounts.name_info(uid)})
+                elif method == "POST" and path == "/api/account/username":
+                    uid, _ = self._user()
+                    out = accounts.rename(uid, str(self._body().get("username", "")))
+                    if tunnel:
+                        tunnel.renamed(uid, out["username"])
+                    if friends:
+                        friends.forget_names()
+                    self._send(200, out)
                 elif method == "POST" and path == "/api/discord/interactions" and bot:
                     status, answer = bot.handle(self.headers.get("X-Signature-Ed25519", ""),
                                                 self.headers.get("X-Signature-Timestamp", ""),
@@ -3081,7 +3206,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         self._send(200, {"status": friends.request(uid, str(self._body().get("username", "")))})
                     else:
                         listing = friends.listing(uid)
-                        online = (lambda n: tunnel.online(xuid_for(n))) if tunnel else (lambda n: False)
+                        online = (lambda n: tunnel.online(accounts.xuid(n))) if tunnel else (lambda n: False)
                         pics = accounts.avatars(listing["friends"] + listing["incoming"] + listing["outgoing"])
                         listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n),
                                                "avatar": pics.get(n.lower(), "")} for n in listing["friends"]]

@@ -705,7 +705,7 @@
   function refreshMe() {
     if (!me) { renderNav(); return Promise.resolve(); }
     return call("GET", "/api/me").then((d) => {
-      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password };
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0 };
       saveSession();
       renderNav();
       if (!friends) loadFriends();
@@ -1055,6 +1055,7 @@
       Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
     ])).then(([p, hist, h2h]) => {
       if (mine !== token) return;
+      // A link to a name the player had before lands on the address of the name they have now.
       if (location.pathname !== purl(p.username)) history.replaceState(null, "", purl(p.username));
       if (isMe(p.username) && me.discord) p.avatar = me.discord.avatar;
       if (isMe(p.username) && me.discord === null) p.avatar = "";
@@ -1199,8 +1200,21 @@
             <p class="code" id="linkCode"></p><button type="button" class="link" data-acct="cancel">Cancel</button></div></div>`;
     const reset = !!resetKey;
     const setting = me.has_password === false || reset;
+    const waiting = (me.next_rename || 0) * 1000 > Date.now();
+    const when = new Date((me.next_rename || 0) * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const nameRow = `<div class="acct-row"><div class="txt"><b>Username</b><span>${waiting
+        ? `You can change it again on ${esc(when)}.`
+        : "Once a week. Your stats, friends, club and saves stay with you, and links to your old name still work."}</span></div>
+          <form class="pw" id="nameForm" novalidate>
+            <div class="field"><input id="nameNew" placeholder="New username" maxlength="15" autocomplete="off" spellcheck="false"
+              aria-label="New username"${waiting ? " disabled" : ""}></div>
+            <button type="submit" class="pill"${waiting ? " disabled" : ""}>Change username</button>
+          </form>
+          <p class="form-err${nameNote ? " form-ok" : ""}" id="nameMsg" role="status" style="flex-basis:100%;margin-top:0">${esc(nameNote)}</p></div>`;
+    nameNote = "";
     return `<div class="card acct" id="acct"><h3>Your account</h3><p class="muted">Signed in on this browser as ${esc(me.username)}.</p>
       <div class="acct-rows">${discordRow}
+        ${nameRow}
         <div class="acct-row"><div class="txt"><b>${reset ? "Set a new password" : setting ? "Set a password" : "Password"}</b><span>${reset
           ? "You signed in with Discord, so your old password isn't needed." : setting
           ? "Then you can also sign in with your username." : "Changing it signs you out everywhere else."}</span></div>
@@ -1214,6 +1228,8 @@
           <button type="button" class="pill line" data-acct="signout">Sign out</button></div>
       </div></div>`;
   }
+  // Shown once on the account card after a username change (the profile redraws under the new name).
+  let nameNote = "";
   const acctMsg = (t, ok) => { const m = $("#acctMsg"); if (m) { m.textContent = t || ""; m.classList.toggle("form-ok", !!ok); } };
   function redrawAccount(msg, ok) {
     const box = $("#acct");
@@ -1252,6 +1268,22 @@
       if (where && where.id === "friendBox") $("#friendBox")?.insertAdjacentHTML("beforeend", msg);
       else $("#friendsCard")?.insertAdjacentHTML("beforeend", msg);
     }));
+  });
+  $("#profile").addEventListener("submit", (e) => {
+    if (e.target.id !== "nameForm" || !me) return;
+    e.preventDefault();
+    const name = $("#nameNew").value.trim(), msg = $("#nameMsg"), btn = e.target.querySelector("button");
+    const say = (t) => { msg.textContent = t; msg.classList.remove("form-ok"); };
+    if (!/^[A-Za-z0-9_]{3,15}$/.test(name)) return say("Use 3 to 15 letters, digits or _.");
+    if (name === me.username) return say("That's already your username.");
+    btn.disabled = true;
+    call("POST", "/api/account/username", { username: name }).then((d) => {
+      me = { ...me, username: d.username, next_rename: d.next_rename || 0 };
+      saveSession();
+      renderNav();
+      nameNote = `You're now ${d.username}. The game uses it the next time it starts.`;
+      go(purl(d.username), true);
+    }).catch((err) => { btn.disabled = false; say(err.message); });
   });
   $("#profile").addEventListener("submit", (e) => {
     if (e.target.id !== "pwForm" || !me) return;

@@ -696,6 +696,7 @@
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   let passwordChanges = null;
+  let renames = null;
   let wasReset = false;
 
   function renderSettings() {
@@ -731,6 +732,17 @@
     show($("#signOutBtn"), S.signed_in);
     show($("#signInBtn"), !S.signed_in);
     show($("#pwForm"), S.signed_in);
+
+    // Username: once a week; the stats, friends, club and saves stay.
+    show($("#nameForm"), S.signed_in);
+    const waiting = S.next_rename * 1000 > Date.now();
+    const when = new Date(S.next_rename * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    setText($("#nameNote"), waiting ? `You can change it again on ${when}.`
+      : "Once a week. Your stats, friends, club and saves stay with you, and your old profile link still works.");
+    $("#nameNew").disabled = waiting;
+    if (renames !== null && S.renames !== renames) $("#nameNew").value = "";
+    renames = S.renames;
+    paintNameButton();
 
     // Discord: linked (its picture and name, Unlink) or not (Link Discord).
     const linked = S.discord_name !== "";
@@ -772,6 +784,18 @@
     passwordChanges = S.password_changes;
     paintPasswordButton();
   }
+  function paintNameButton() {
+    if (!S) return;
+    const name = $("#nameNew").value.trim();
+    $("#nameBtn").disabled = S.rename_busy || $("#nameNew").disabled || !/^[A-Za-z0-9_]{3,15}$/.test(name) || name === S.username;
+    setText($("#nameBtn"), S.rename_busy ? "Changing..." : "Change");
+  }
+  $("#nameNew").addEventListener("input", paintNameButton);
+  $("#nameForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#nameBtn").disabled) return;
+    call("change_username", { name: $("#nameNew").value.trim() });
+  });
   function paintPasswordButton() {
     if (!S) return;
     $("#pwBtn").disabled = S.password_busy || (S.has_password && !S.password_reset && $("#pwCur").value === "") || $("#pwNew").value === "";

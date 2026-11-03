@@ -307,6 +307,13 @@
               <p class="discord-code" id="discordLinkCode"></p>
               <button type="button" class="link" id="discordLinkCancel">Cancel</button>
             </div>
+            <form class="pw" id="nameForm" hidden autocomplete="off">
+              <div class="txt"><b>Change username</b><small id="nameNote"></small></div>
+              <div class="pw-fields">
+                <label class="field slim"><input id="nameNew" placeholder="New username" maxlength="15" spellcheck="false"></label>
+                <button type="submit" class="btn small" id="nameBtn">Change</button>
+              </div>
+            </form>
             <form class="pw" id="pwForm" hidden autocomplete="off">
               <div class="txt"><b id="pwTitle">Change password</b><small id="pwNote">A new password signs out every other PC.</small></div>
               <div class="pw-fields">
