@@ -64,6 +64,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
 
         new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
         Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
+        Clubs.Renamed(id, name);
 
         return new ConsoleLoginResponse
         {
