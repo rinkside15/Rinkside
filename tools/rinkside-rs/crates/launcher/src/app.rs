@@ -80,6 +80,9 @@ pub struct App {
     friends_first: bool,
     password: Job<HttpResult>,
     password_changes: i32,
+    /// A username change (/api/account/username).
+    rename: Job<HttpResult>,
+    renames: i32,
     /// Sign in or link with Discord: the browser flow, waited on here (discord_flow).
     discord: Job<HttpResult>,
     discord_cancel: Arc<AtomicBool>,
@@ -179,6 +182,8 @@ impl App {
             known_incoming: BTreeSet::new(),
             friends_first: true,
             password: Job::default(),
+            rename: Job::default(),
+            renames: 0,
             discord: Job::default(),
             discord_cancel: Arc::default(),
             discord_code: Arc::default(),
@@ -291,10 +296,12 @@ impl App {
             } else if r.str("status") == "signed_in" {
                 self.cfg.token = r.str("token");
                 self.cfg.username = r.str("username");
+                self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
                 self.me_for = Some(self.cfg.token.clone());
                 self.apply_discord(&r.body);
+                self.apply_names(&r.body);
                 self.stats_for = None;
                 let user = self.cfg.username.clone();
                 self.reset_key = r.str("reset");
@@ -323,6 +330,25 @@ impl App {
         self.view.discord_busy = self.discord.busy();
         self.view.discord_code = if self.view.discord_busy { self.discord_code.lock().unwrap().clone() } else { String::new() };
         self.view.discord_unlink_busy = self.discord_unlink.busy();
+    }
+
+    /// The username, the sign-up name and when the username may change again, from
+    /// /api/me (or a sign-in or rename answer). A change made on the website shows here.
+    fn apply_names(&mut self, body: &Value) {
+        let mut changed = false;
+        if let Some(name) = body["username"].as_str().filter(|n| !n.is_empty() && *n != self.cfg.username) {
+            self.cfg.username = name.to_string();
+            self.stats_for = None;
+            changed = true;
+        }
+        if let Some(id) = body["id_name"].as_str().filter(|n| *n != self.cfg.id_name) {
+            self.cfg.id_name = id.to_string();
+            changed = true;
+        }
+        if changed {
+            self.cfg.save();
+        }
+        self.view.next_rename = body["next_rename"].as_f64().unwrap_or(0.0);
     }
 
     /// The Discord link and password state from /api/me (or a Discord answer).
@@ -968,6 +994,14 @@ impl App {
                 self.stats_for = None;
                 self.me_for = None;
             }
+            "change_username" => {
+                let name = text("name").trim().to_string();
+                if name.is_empty() || name == self.cfg.username || self.rename.busy() {
+                    return;
+                }
+                let work = self.api("POST", "/api/account/username".into(), Some(json!({"username": name})));
+                self.rename.run(work);
+            }
             "change_password" => {
                 if text("fresh") != text("again") {
                     self.toast("The new passwords don't match");
@@ -1041,6 +1075,8 @@ impl App {
                 if !name.is_empty() {
                     self.cfg.username = name;
                 }
+                // A new account's sign-up name is its username ("").
+                self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
                 self.view.page = "Play".into();
@@ -1124,6 +1160,23 @@ impl App {
                 self.toast(msg);
             }
         }
+        if let Some(r) = self.rename.take() {
+            if r.ok() {
+                self.apply_names(&r.body);
+                self.renames += 1;
+                let user = self.cfg.username.clone();
+                let note = if self.game_running() {
+                    format!("You're now {user}. Restart the game to play under it")
+                } else {
+                    format!("You're now {user}")
+                };
+                self.toast(note);
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+        self.view.rename_busy = self.rename.busy();
+        self.view.renames = self.renames;
         self.view.report_busy = self.report.busy();
 
         // Account state.
@@ -1141,6 +1194,7 @@ impl App {
         if let Some(r) = self.me.take() {
             if r.ok() {
                 self.apply_discord(&r.body);
+                self.apply_names(&r.body);
             } else {
                 self.signed_out(&r);
             }

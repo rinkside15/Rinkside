@@ -164,4 +164,9 @@ pub struct View {
     pub password_reset: bool,
     /// Counts finished password changes (the page clears its fields).
     pub password_changes: i32,
+    /// When the username may change again (Unix seconds; 0: now).
+    pub next_rename: f64,
+    pub rename_busy: bool,
+    /// Counts finished username changes (the page clears its field).
+    pub renames: i32,
 }
