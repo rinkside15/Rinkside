@@ -273,6 +273,14 @@ class GmConnected:
                 self._template = json.load(f)
         return self._template
 
+    def league_mates(self, a, b):
+        """Whether two players (XUIDs) are members of one league: a GM's head-to-head game
+        invites the other team's GM (XInviteSend), friends or not (matchserver.Tunnel)."""
+        with self.store.lock:
+            return self.store.db.execute(
+                "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
+                "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
+
     # --- HTTP ------------------------------------------------------------------------------------
     def handle(self, method, path, headers, raw, ip):
         """(status, JSON-able or str) for one request."""
@@ -610,10 +618,11 @@ class GmConnected:
             return 200, {"member": [x for x in members if who in (x["id"], x.get("personaid"))]}
         m = re.match(r"member/(-?\d+)/join$", rest)
         if m:
+            # member/<team>/join: the team the player asks to be a GM of (-1: none)
             mine = next((x for x in members if x.get("personaid") == me), None)
             if mine is None:
                 settings = self.settings_of(db, league)
-                team = b.get("teamid", b.get("teamId", -1)) if isinstance(b, dict) else -1
+                team = int(m.group(1))
                 mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
                         "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                         "counthumangameended": 0, "role": "gm" if settings.get("ispublic", True) else "pending"}
@@ -724,6 +733,11 @@ class GmConnected:
                     teams.append(dict(value, periodType=period))
                 elif key.endswith("playerstats") or key.endswith("goaliestats"):
                     players += [dict(p, periodType=period) for p in value if isinstance(p, dict)]
+                elif key == "gameresult" and isinstance(value, dict):
+                    # The hub's stats/game/list says which games of the period were played.
+                    record = {GAME_RESULT.get(k, k): v for k, v in value.items() if k != "id"}
+                    self.put(db, league, "gamestats", [dict(record, gameId=value.get("gameid", game),
+                                                            competitionid=league)])
                 elif key in ("gamestats", "gamestat") and isinstance(value, (dict, list)):
                     for g in value if isinstance(value, list) else [value]:
                         self.put(db, league, "gamestats", [dict(g, gameId=g.get("gameId", game), competitionid=league)])
@@ -906,6 +920,12 @@ def org_page(players, org, q):
 
 
 OVERALLS = ("p_overall", "g_overall")
+# A box score's gameresult -> the game's gamestats record (stats/game/list).
+GAME_RESULT = {"gameid": "gameId", "engoalsaway": "engaway", "engoalshome": "enghome",
+               "penaltycountaway": "penaway", "penaltycounthome": "penhome",
+               "penaltyminuteaway": "penminaway", "penaltyminutehome": "penminhome",
+               "ppchancesaway": "ppcaway", "ppchanceshome": "pphome", "ppgoalsaway": "ppgaway",
+               "ppgoalshome": "ppghome", "shgoalsaway": "shgaway", "shgoalshome": "shghome"}
 TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id times this
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36

@@ -1320,6 +1320,7 @@ class Tunnel(threading.Thread):
         self._verified = {}     # endpoint -> (user id, username), from its game ticket
         self._release = {}      # endpoint -> (launcher version, platform), from its game ticket
         self.gate: ReleaseGate | None = None  # online only on the newest release
+        self.gmc = None  # GM Connected: its league mates may invite each other as friends do
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1391,7 +1392,8 @@ class Tunnel(threading.Thread):
         sender = self._verified.get(endpoint)
         target = self.friends.user_for_xuid(to_xuid) if self.friends else None
         status = 2
-        if sender and target and self.friends.are_friends(sender[0], target[0]):
+        mates = self.gmc is not None and from_xuid and self.gmc.league_mates(from_xuid, to_xuid)
+        if sender and target and (mates or self.friends.are_friends(sender[0], target[0])):
             status = 1
             if self.online(to_xuid):
                 self._send(8, struct.pack("<IQ", invite_id, from_xuid) + _name16(sender[1])
@@ -2808,6 +2810,7 @@ class MatchServer:
                 return xuid_for(user[1]) if user else None
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            self.tunnel.gmc = self.gmc
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,

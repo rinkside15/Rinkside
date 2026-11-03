@@ -167,7 +167,10 @@ class GmConnectedTest(unittest.TestCase):
                "awayplayerstats": [{"playerId": 10, "team": 1, "year": 0, "league": 0, "type": 1, "goals": 0}]}
         self.league_call("POST", "periodType/season/game/0/boxscore/update", box)
         box["hometeamstats"]["reg_w"] = 2
+        box["gameresult"] = {"gameid": 1, "id": 1, "scorehome": 3, "scoreaway": 1, "ppchanceshome": 2}
         self.league_call("POST", "periodType/season/game/1/boxscore/update", box)
+        played = self.league_call("POST", "stats/game/list", {"gamestats": [{"gameId": 1}, {"gameId": 2}]})[1]
+        self.assertEqual([(g["gameId"], g["scorehome"], g["pphome"]) for g in played["gamestats"]], [(1, 3, 2)])
         teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [0, 150]})[1]["stats"]
         self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0)) for t in teams), [(0, 2), (1, 0)])
         self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1], {})
@@ -176,11 +179,14 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 
     def test_join_and_roles(self):
-        joined = self.league_call("GET", f"member/8/join", who=8)[1]["member"][0]
-        self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", -1))
+        joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]  # team 2
+        self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", 2))
+        creator = self.league_call("GET", "member/list?role=commish")[1]["member"][0]["personaid"]
+        self.assertTrue(self.svc.league_mates(8, creator))
+        self.assertFalse(self.svc.league_mates(8, 9))
         self.league_call("GET", f"member/{joined['id']}/team/1/update/role/gm")
         gms = self.league_call("GET", "member/list?role=gm")[1]["member"]
-        self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])
+        self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])  # moved to team 1
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 2)
         self.assertEqual(len(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"]), 1)
         self.league_call("GET", "member/-1/team/1/isCpugame/true/gameStarted/update", who=8)
