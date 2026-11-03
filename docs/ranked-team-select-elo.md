@@ -35,10 +35,14 @@ placement, and only placed players appear on the ranked leaderboard. The player
 record carries `placement: {played, required}`, team select labels an unplaced
 player `[PLACEMENT 2/5]`, and the launcher shows the progress instead of a badge.
 
-The Blaze server notes when a game enters `IN_GAME`. A player who leaves or drops
-during play is sent to `POST /api/server/forfeit`: within
-`EARLY_DISCONNECT_GRACE` (60 s) the match is voided for both players; after it the
-quitter loses 0-1 (rating and record). Forfeits use the game's UUID as match id,
+The Blaze server notes when play starts: Online Versus plays on a dedicated game
+server, which tells it when the first sync record of the match comes in (the puck
+drop, after loading and the intro; a peer-hosted game counts from `IN_GAME`). A player who leaves or drops during play is sent to
+`POST /api/server/forfeit` with the real seconds played: within
+`EARLY_DISCONNECT_GRACE` (30 s) the match is voided for both players; after it the
+quitter loses 0-1 (rating and record) and the other player wins. The remaining
+player's own end-of-match report (it marks the leaver `DISC`/`QUIT`, with the score
+at the time) is not counted as a result: the forfeit decides. Forfeits use the game's UUID as match id,
 so whichever of the forfeit and the games' own end-of-match result arrives first
 is the one that counts.
 

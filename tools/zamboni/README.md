@@ -32,6 +32,17 @@ references the provider project):
   match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs, which can repeat the
   trouble every N s; never set in production; it also logs every input as
   INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync vote).
+- Online Versus (Dedicated.cs, the Blaze server's VersusOnGameServer): head-to-head
+  games play here too. Peer hosted, the host's game waited for the other game's input
+  every tick, so either player's lag froze both; here the match runs at the server's
+  pace and a lagging player falls behind on their own screen only. A Versus match that
+  loses one of its two players ends (no more ticks or roster updates; the Blaze server
+  ends the game for the other player): left alone in a match the game crashed. With no
+  other players the combined input is the header alone (it used to carry a made-up
+  Disconnected entry the game's roster did not name). PlayStarted (the first sync record
+  of the match = the puck drop) times ranked forfeits on the Blaze server.
+- The receive loop survives a reset (Windows reports a closed player's port as one; the
+  unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits
   (the server's HutMinimumCredits: unlimited coins); a player's own unfinished name
   reservation does not block their club name; empty text fields of a club are stored

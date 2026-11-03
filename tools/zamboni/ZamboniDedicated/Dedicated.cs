@@ -25,6 +25,12 @@ public sealed class Dedicated
     // router share an address, so each address holds a queue of slots.
     private readonly Dictionary<string, Queue<byte>> _joiningPlayers = new();
     public event Action<byte> PlayerLeavingAction;
+    // Play began: the first sync record of the match came in (the games record only while the
+    // clock runs, so not while loading or during the intro). The Blaze server times forfeits from it.
+    public event Action? PlayStarted;
+    private bool _playStarted;
+    // A Versus match one of its two players left (RemovePlayer): no more ticks or roster updates.
+    private bool _headToHeadOver;
 
     private readonly ConcurrentQueue<(IPEndPoint Sender, Packet Packet)> _incomingPacketQueue = new();
     public event Action<Dedicated>? Stopped;
@@ -328,6 +334,13 @@ public sealed class Dedicated
             {
                 return;
             }
+            // A player whose game closed: Windows reports the ICMP "port unreachable" our
+            // next packet to them gets as a reset on this socket. It killed this thread, and
+            // the unhandled exception took the whole Blaze server down with it.
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionRefused)
+            {
+                continue;
+            }
 
             try
             {
@@ -501,6 +514,12 @@ public sealed class Dedicated
                             if (LagSim.Instance is not null)
                                 Logger.Debug($"INPUTDUMP slot {player.Slot} t {_ticksRun} q {player.PendingInputCount} {playerInput.InputKind} {Convert.ToHexString(playerInput.Payload)}");
                             if (_matchStartedMs >= 0) _syncVote.Add(player.Slot, playerInput, now);
+                            if (_matchStartedMs >= 0 && !_playStarted && SyncVote.HasRecord(playerInput))
+                            {
+                                _playStarted = true;
+                                Logger.Info($"Play started ({now - _matchStartedMs} ms after the games loaded)");
+                                PlayStarted?.Invoke();
+                            }
                             player.EnqueueInput(playerInput);
                             break;
                     }
@@ -577,7 +596,17 @@ public sealed class Dedicated
         byte index = (byte)Array.IndexOf(_players, player);
         _syncVote.Forget(player.Slot);
         _players[Array.IndexOf(_players, player)] = null;
-        BroadcastRosterUpdate();
+        // A head-to-head (Versus) match that lost a player is over: the game crashes when the
+        // roster leaves it alone in a match (live on the rig: the remaining player's game died
+        // 2 s after the other dropped). It gets no more ticks; the Blaze server ends the game
+        // for it (ServerGame.RemoveParticipant) as when a peer host leaves, and the forfeit
+        // decides the result.
+        if (_maxClients == 2 && _matchStartedMs >= 0 && !_headToHeadOver)
+        {
+            _headToHeadOver = true;
+            Logger.Info($"Player {player} left the head-to-head match: it is over");
+        }
+        if (!_headToHeadOver) BroadcastRosterUpdate();
         if (!_players.Any(p => p is not null))
         {
             Stop();
@@ -648,6 +677,7 @@ public sealed class Dedicated
     
     private void BuildAndSendCombinedInputs()
     {
+        if (_headToHeadOver) return;
         var connected = _players.Where(p => p is not null).Cast<Player>().ToList();
         if (connected.Count == 0 || !connected.Any(p => p.HasEverSentInput)) return;
 
@@ -667,9 +697,11 @@ public sealed class Dedicated
 
         foreach (var recipient in connected)
         {
+            // One input per other player in the roster, in slot order. Alone (the other player
+            // left a Versus game), none: the game reads as many entries as its roster names
+            // other players, and the made-up Disconnected entry it was sent instead crashed the
+            // remaining player's game (a copy of garbage lengths) seconds after the other left.
             var others = connected.Where(p => p != recipient).Select(p => inputs[p]).ToList();
-
-            if (others.Count == 0) others.Add(new PlayerInputSubPacket(InputPayloadKind.Disconnected, Array.Empty<byte>()));
 
             var combined = new CombinedInputSubPacket
             {

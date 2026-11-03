@@ -429,7 +429,7 @@ class MatchServerTest(unittest.TestCase):
                          403)
         self.assertEqual(forfeit("f0", -1)[0], 400)
         # Early disconnect: voided, nobody's record changes.
-        self.assertEqual(forfeit("f1", 12.5)[1]["status"], "voided")
+        self.assertEqual(forfeit("f1", 29.5)[1]["status"], "voided")
         for name in ("Stayer", "Quitter"):
             p = self.call("GET", f"/api/players/{name}")[1]
             self.assertEqual((p["games"], p["rating"]), (0, 1000))

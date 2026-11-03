@@ -136,7 +136,7 @@ internal class GameManager : GameManagerBase.Server
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
 
-        await serverGame.AddGameParticipant(host, ServerGame.CreatedReason());
+        await serverGame.AddGameParticipant(host, ServerGame.ResetServerReason());
         UpdateGameLobbies();
 
         return new JoinGameResponse
@@ -170,11 +170,22 @@ internal class GameManager : GameManagerBase.Server
     private static ZamboniTopology TopologyFor(StartMatchmakingRequest request)
     {
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology configured);
-        return request.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED &&
-               request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2
+        Logger.Debug($"topology asked {request.mNetworkTopology}, size {request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity}, mode {Rule(request, "OSDK_gameMode")}");
+        if (request.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED &&
+            request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2)
+            return ZamboniTopology.Dedicated;
+        return IsVersus(Rule(request, "OSDK_gameMode"), request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity)
             ? ZamboniTopology.Dedicated
             : configured;
     }
+
+    // Online Versus (OSDK game mode 1: ranked and unranked quick and custom matches, a
+    // friend's game) plays on a dedicated game server like Online Team Play when
+    // VersusOnGameServer is on. Peer hosted, the host's game ran the match and waited for
+    // the other game's input every tick, so one player's lag froze both games; on the game
+    // server the match runs at its own pace and a lagging player falls behind alone.
+    private static bool IsVersus(string? mode, int players) =>
+        Program.ZamboniConfig.VersusOnGameServer && mode == "1" && players <= 2;
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)
@@ -484,7 +495,12 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
         if (request.mNewGameState == GameState.IN_GAME) serverGame.InGameSince ??= DateTime.UtcNow;
-        else serverGame.InGameSince = null;
+        else
+        {
+            serverGame.LastPlayedSeconds = serverGame.PlayedSeconds() ?? serverGame.LastPlayedSeconds;
+            serverGame.InGameSince = null;
+            serverGame.MatchStartedAt = null;
+        }
 
         foreach (var serverPlayer in serverGame.ServerPlayers.Values)
         {
@@ -661,6 +677,9 @@ internal class GameManager : GameManagerBase.Server
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
+        if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&
+            IsVersus(mode, (request.mSlotCapacities ?? new()).Sum(c => c)))
+            zamboniTopology = ZamboniTopology.Dedicated;
         var serverGame = await ServerGame.CreateAsync(host, request, zamboniTopology);
 
         await serverGame.AddGameParticipant(host, ServerGame.CreatedReason());

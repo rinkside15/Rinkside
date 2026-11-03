@@ -166,7 +166,7 @@ MAX_DATAGRAM = 1200
 
 PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
 UNRANKED = "Unranked"
-EARLY_DISCONNECT_GRACE = 60  # seconds in game: a player leaving before this voids the match
+EARLY_DISCONNECT_GRACE = 30  # real seconds of play: a player leaving before this voids the match
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
 

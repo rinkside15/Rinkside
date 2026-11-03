@@ -27,6 +27,10 @@ public static class ResultForwarder
         public string MatchId = "";
         public bool Ranked;
         public bool Sent;
+        // A report named a player who quit or dropped: no score from this game counts.
+        public bool Interrupted;
+        // A forfeit was started for this game (by a leave the Blaze server saw, or a report).
+        public bool Forfeiting;
         public DateTime Seen = DateTime.UtcNow;
     }
 
@@ -43,20 +47,42 @@ public static class ResultForwarder
         if (request.mGameReport.mGameTypeName == UltimateTeamReport) return;
         if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } played && IsEashl(played)) return;
 
+        // A game that ended because a player quit or dropped (the game marks them QUIT/DISC):
+        // its score is only the score when they left (a 0-0 draw 40 s in, counted as a real
+        // result). The forfeit the Blaze server started when they left decides it
+        // (ServerGame.RemoveParticipant: void in the first 30 s, else the leaver loses).
+        var leavers = report.mPlayerReports.Values.Where(line => line.mDISC != 0 || line.mQUIT != 0)
+            .Select(line => line.mGTAG).ToList();
+
         var gameId = request.mGameReport.mGameReportingId;
-        var pending = Games.GetOrAdd(gameId, id =>
-        {
-            var game = ServerManager.GetServerGame(id);
-            // Game ids restart with the server; the game's UUID keeps match ids unique.
-            return new Pending
-            {
-                MatchId = game != null ? game.ReplicatedGameData.mUUID : $"{id}-{DateTime.UtcNow:yyyyMMddHHmmss}",
-                Ranked = game != null && IsRanked(game),
-            };
-        });
+        var pending = Games.GetOrAdd(gameId, id => NewPending(id, ServerManager.GetServerGame(id)));
         object payload;
         lock (pending)
         {
+            if (leavers.Count > 0 && !pending.Interrupted)
+            {
+                pending.Interrupted = true;
+                Logger.Info($"game {gameId}: {string.Join(", ", leavers)} quit or dropped; the forfeit decides the result");
+            }
+            if (pending.Interrupted)
+            {
+                // A player who quits from the pause menu ends the match first (both games report
+                // them QUIT) and only then leaves the game, when it is no longer in play: the
+                // report starts their forfeit, or nothing would count.
+                var game = ServerManager.GetServerGame(gameId);
+                var quitter = leavers.Count == 1 ? leavers[0] : null;
+                var opponent = game?.ServerPlayers.Values.FirstOrDefault(p =>
+                    quitter != null && !string.Equals(p.UserIdentification.mName, quitter, StringComparison.OrdinalIgnoreCase) &&
+                    report.mPlayerReports.Values.Any(l => string.Equals(l.mGTAG, p.UserIdentification.mName, StringComparison.OrdinalIgnoreCase)));
+                if (game != null && quitter != null && opponent != null && !pending.Forfeiting)
+                {
+                    pending.Forfeiting = true;
+                    var playedSeconds = game.PlayedSeconds() ?? game.LastPlayedSeconds ?? 0;
+                    Logger.Info($"game {gameId}: {quitter} left {opponent.UserIdentification.mName} after {playedSeconds:0.0} s of play (report)");
+                    StartForfeit(game, quitter, opponent, playedSeconds);
+                }
+                return;
+            }
             foreach (var (id, line) in report.mPlayerReports)
                 if (!string.IsNullOrEmpty(line.mGTAG)) pending.Players[id] = (line.mGTAG, line.mSCOR, line.mHOME);
             if (pending.Sent || pending.Players.Count < 2) return;
@@ -102,7 +128,26 @@ public static class ResultForwarder
     // the reports name its score. Otherwise the match server voids it within its
     // early-disconnect grace period, else the quitter loses; a result the games already
     // reported for this match stands.
+    // Game ids restart with the server; the game's UUID keeps match ids unique.
+    private static Pending NewPending(ulong id, ServerGame? game) => new()
+    {
+        MatchId = game != null ? game.ReplicatedGameData.mUUID : $"{id}-{DateTime.UtcNow:yyyyMMddHHmmss}",
+        Ranked = game != null && IsRanked(game),
+    };
+
     public static void Forfeit(ServerGame game, string quitter, ServerPlayer opponent, double elapsedSeconds)
+    {
+        if (IsUltimateTeam(game) || IsEashl(game)) return;
+        var pending = Games.GetOrAdd(game.ReplicatedGameData.mGameId, id => NewPending(id, game));
+        lock (pending)
+        {
+            if (pending.Forfeiting) return;  // a report already started it
+            pending.Forfeiting = true;
+        }
+        StartForfeit(game, quitter, opponent, elapsedSeconds);
+    }
+
+    private static void StartForfeit(ServerGame game, string quitter, ServerPlayer opponent, double elapsedSeconds)
     {
         var config = Program.ZamboniConfig;
         if (string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
@@ -128,11 +173,13 @@ public static class ResultForwarder
             {
                 if (pending.Sent) return;  // both reports came in: that result counts
                 pending.Sent = true;       // a late second report must not count it again
+                // A report that only says the player left is no finished game.
+                if (!pending.Interrupted && pending.Players.Count > 0) noForfeit = "the game had finished";
             }
-            noForfeit = "the game had finished";
         }
-        else if (!ReferenceEquals(ServerManager.GetServerPlayerByUserId(opponent.UserIdentification.mAccountId), opponent) ||
-                 !ServerManager.IsConnected(opponent))
+        if (noForfeit == null &&
+            (!ReferenceEquals(ServerManager.GetServerPlayerByUserId(opponent.UserIdentification.mAccountId), opponent) ||
+             !ServerManager.IsConnected(opponent)))
         {
             noForfeit = "both players dropped";
         }

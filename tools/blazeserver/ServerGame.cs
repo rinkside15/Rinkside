@@ -30,6 +30,24 @@ public class ServerGame
     // When the game last entered IN_GAME (null outside play): a player leaving
     // during play is reported as a forfeit (ResultForwarder.Forfeit).
     public DateTime? InGameSince { get; set; }
+    // When play began on the game's dedicated server: the puck dropped after loading and the
+    // intro (GameServerProvider.PlayStarted). IN_GAME comes as the games start loading.
+    public DateTime? MatchStartedAt { get; set; }
+    // PlayedSeconds when the match last left IN_GAME: a player quitting from the pause menu
+    // ends it (post-game, both games report the quitter QUIT) before they leave the game.
+    public double? LastPlayedSeconds { get; set; }
+
+    // Real seconds of play so far (forfeits: leaving early voids a ranked match). On a
+    // dedicated server run by this Blaze server they count from the puck drop (0 while the
+    // games load and play the intro); a peer-hosted game, which no server watches, counts
+    // from IN_GAME.
+    public double? PlayedSeconds()
+    {
+        if (InGameSince is not DateTime inGame) return null;
+        if (ZamboniTopology == ZamboniTopology.Dedicated && Program.ZamboniConfig.StartLocalGameServerProvider)
+            return MatchStartedAt is DateTime started ? (DateTime.UtcNow - started).TotalSeconds : 0;
+        return (DateTime.UtcNow - inGame).TotalSeconds;
+    }
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
 
@@ -206,6 +224,9 @@ public class ServerGame
     // asked for: a matchmaking result only completes a matchmaking session, and
     // a game made with createGame/joinGame needs the matching dataless context.
     public static GameSetupReason CreatedReason() => new() { DatalessSetupContext = new DatalessSetupContext { mSetupContext = DatalessContext.CREATE_GAME_SETUP_CONTEXT } };
+    // The creator of a dedicated game it asked for with resetDedicatedServer (an EASHL club
+    // lobby, a Team Play host): told the server was reset.
+    public static GameSetupReason ResetServerReason() => new() { ResetDedicatedServerSetupContext = new ResetDedicatedServerSetupContext() };
     public static GameSetupReason JoinedReason() => new() { DatalessSetupContext = new DatalessSetupContext { mSetupContext = DatalessContext.JOIN_GAME_SETUP_CONTEXT } };
 
     public static GameSetupReason MatchmakingReason(uint sessionId, MatchmakingResult result) => new()
@@ -278,31 +299,17 @@ public class ServerGame
             if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
         }
 
-        // The creator of a dedicated game it asked for (resetDedicatedServer) is told the
-        // server was reset; a player matchmaking found the game for keeps its matchmaking
-        // reason, or it leaves the game it did not ask for.
-        if (ZamboniTopology == ZamboniTopology.Dedicated && ServerPlayers.Count == 1 &&
-            setupReason.MatchmakingSetupContext == null && setupReason.IndirectMatchmakingSetupContext == null)
+        // Each player hears why they are in the game as they asked for it: the creator of a
+        // dedicated game it asked for (resetDedicatedServer) that the server was reset, the
+        // creator of a friend's Versus game (createGame, also on a dedicated server) that it
+        // created it, a player matchmaking found the game for its matchmaking result (else it
+        // leaves the game it did not ask for).
+        GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
         {
-            GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
-            {
-                mGameData = ReplicatedGameData,
-                mGameRoster = ReplicatedGamePlayers.Values.ToList(),
-                mGameSetupReason = new GameSetupReason
-                {
-                    ResetDedicatedServerSetupContext = new ResetDedicatedServerSetupContext(),
-                }
-            }, true);
-        }
-        else
-        {
-            GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
-            {
-                mGameData = ReplicatedGameData,
-                mGameRoster = ReplicatedGamePlayers.Values.ToList(),
-                mGameSetupReason = setupReason
-            }, true);
-        }
+            mGameData = ReplicatedGameData,
+            mGameRoster = ReplicatedGamePlayers.Values.ToList(),
+            mGameSetupReason = setupReason
+        }, true);
 
         ServerPlayers.Values.ToList().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
@@ -343,13 +350,16 @@ public class ServerGame
 
     private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
-        if (InGameSince is DateTime since && ServerPlayers.Count == 2 &&
+        bool wasInMatch = InGameSince != null && ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId);
+        if (PlayedSeconds() is double played && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
         {
             var opponent = ServerPlayers.Values.First(p => p.UserIdentification.mAccountId != leaver.UserIdentification.mAccountId);
-            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent,
-                                    (DateTime.UtcNow - since).TotalSeconds);
+            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left " +
+                        $"{opponent.UserIdentification.mName} after {played:0.0} s of play");
+            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent, played);
             InGameSince = null;  // the remaining player leaving afterwards is not a second forfeit
+            MatchStartedAt = null;
         }
 
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
@@ -371,7 +381,15 @@ public class ServerGame
         // everyone.
         if (ZamboniTopology == ZamboniTopology.Dedicated)
         {
-            if (ServerPlayers.IsEmpty) RemoveGame();
+            // A Versus match (two players) that lost one during play is over: its game server
+            // stops it (Dedicated.RemovePlayer) and the remaining player is sent back as when
+            // a peer host leaves. Left on its own in the match, the game crashed.
+            if (ServerPlayers.IsEmpty || (wasInMatch && ReplicatedGameData.mMaxPlayerCapacity <= 2))
+            {
+                if (!ServerPlayers.IsEmpty)
+                    Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left the Versus match, ending it");
+                RemoveGame();
+            }
             else HandOverAdmin(leaver);
             return;
         }
