@@ -35,9 +35,11 @@ placement, and only placed players appear on the ranked leaderboard. The player
 record carries `placement: {played, required}`, team select labels an unplaced
 player `[PLACEMENT 2/5]`, and the launcher shows the progress instead of a badge.
 
-The Blaze server notes when play starts: Online Versus plays on a dedicated game
-server, which tells it when the first sync record of the match comes in (the puck
-drop, after loading and the intro; a peer-hosted game counts from `IN_GAME`). A player who leaves or drops during play is sent to
+The Blaze server notes when play starts. Online Versus is peer hosted (the Blaze
+server's `VersusOnGameServer` is off), so no server sees the puck drop: play counts
+from `IN_GAME` less 45 s of loading and intro (`ServerGame.PeerLoadAndIntroSeconds`;
+47 s measured on the rig). A game on a dedicated game server (Team Play, or Versus with
+`VersusOnGameServer` on) counts from the first sync record of the match, the puck drop. A player who leaves or drops during play is sent to
 `POST /api/server/forfeit` with the real seconds played: within
 `EARLY_DISCONNECT_GRACE` (30 s) the match is voided for both players; after it the
 quitter loses 0-1 (rating and record) and the other player wins. The remaining
