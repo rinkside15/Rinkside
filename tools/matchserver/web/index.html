@@ -2,6 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
+<base href="/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RinkSide</title>
 <meta name="description" content="NHL Legacy for the Xbox 360, on your PC, with today's rosters and online play. Free. You need your own disc image.">
@@ -247,7 +248,7 @@
   footer p + p { margin-top: 10px; }
   footer .links-row a { font-weight: 600; color: var(--ink); }
 
-  /* --- Player profile (#player/<name>) --- */
+  /* --- Player profile (/player/<name>) --- */
   .profile { padding-block: 40px 104px; min-height: calc(100svh - 68px); }
   .back { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--ground-2); font-weight: 700; font-size: 14px; transition: background-color .2s, transform .2s var(--spring); }
   .back:hover { background: var(--ground-3); }
@@ -602,7 +603,9 @@
   const num = (n) => Number(n).toLocaleString("en-US");
   const signed = (d) => (d > 0 ? "+" : "") + d;
   const fail = (what) => `Couldn't load ${what}. Refresh to try again.`;
-  const plink = (n) => `<a class="name" href="#player/${encodeURIComponent(n)}">${esc(n)}</a>`;
+  // A profile's address is /player/<name>: the server gives that link its preview picture.
+  const purl = (n) => "/player/" + encodeURIComponent(n);
+  const plink = (n) => `<a class="name" href="${purl(n)}">${esc(n)}</a>`;
   // A player's circle: their Discord picture, or the first letter of their name.
   const av = (name, pic, cls = "") => `<span class="av ${cls}">${pic && pic.startsWith("https://")
     ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-i="${esc((name || "?")[0].toUpperCase())}">`
@@ -647,7 +650,7 @@
     const chip = $("#navMe");
     chip.hidden = !me;
     if (me) {
-      chip.href = "#player/" + encodeURIComponent(me.username);
+      chip.href = purl(me.username);
       chip.title = "Your profile";
       chip.innerHTML = av(me.username, me.discord && me.discord.avatar) + `<span>${esc(me.username)}</span>`;
     }
@@ -723,7 +726,7 @@
   function signedIn(token, username) {
     me = { token, username };
     saveSession();
-    refreshMe().then(() => { location.hash = "player/" + encodeURIComponent(me ? me.username : username); });
+    refreshMe().then(() => go(purl(me ? me.username : username)));
   }
   function signOut() {
     const was = me;
@@ -733,7 +736,7 @@
     resetKey = "";
     saveSession();
     renderNav();
-    location.hash = "top";
+    go("/#top");
   }
 
   // Discord: a window opens on Discord, this page waits for the outcome (like the launcher).
@@ -855,7 +858,7 @@
       $("#live").innerHTML = `<b>${num(n)}</b> ${n === 1 ? "player" : "players"} online now, <b>${num(d.in_game)}</b> in a game`;
       $("#counts").textContent = n ? `${num(n)} online, ${num(d.in_game)} in a game.` : "Nobody online right now.";
       $("#people").innerHTML = d.players.map((p) =>
-        `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
+        `<li><a href="${purl(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}${p.in_game ? `<span class="tag">In game</span>` : ""}</a></li>`).join("");
     }).catch(() => {
       $("#live").textContent = "Online play on the RinkSide server";
       $("#counts").textContent = fail("who's online");
@@ -886,12 +889,12 @@
   }).catch(() => { $("#board").innerHTML = `<tr><td class="msg" colspan="10">${fail("the standings")}</td></tr>`; });
   $("#board").addEventListener("click", (e) => {
     const row = e.target.closest("tr[data-name]");
-    if (row && !e.target.closest("a")) location.hash = "player/" + encodeURIComponent(row.dataset.name);
+    if (row && !e.target.closest("a")) go(purl(row.dataset.name));
   });
   $("#find").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = $("#q").value.trim();
-    if (q) location.hash = "player/" + encodeURIComponent(q);
+    if (q) go(purl(q));
   });
 
   // --- EASHL ----------------------------------------------------------------------------
@@ -911,7 +914,7 @@
     $("#clubgames").innerHTML = `<li class="muted">${fail("club games")}</li>`;
   });
 
-  // --- Player profile at #player/<name> ----------------------------------------------------
+  // --- Player profile at /player/<name> ----------------------------------------------------
   const BACK = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>`;
   const head = () => `<div class="wrap"><button class="back" type="button" data-close>${BACK}Back</button>`;
   function graph(h) {
@@ -936,11 +939,12 @@
     }
     return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
   }
-  // fromHome: the profile was opened from this page, so Back can step back to it.
-  let homeY = 0, token = 0, fromHome = false;
+  // fromHome: the profile was opened from the home page here (not straight from a link), so Back
+  // can step back to it.
+  let homeY = 0, token = 0, fromHome = false, booted = false;
   function openProfile(name) {
     const mine = ++token;
-    if (!$("#home").hidden) { homeY = scrollY; fromHome = true; }
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = booted; }
     $("#home").hidden = true;
     $("#signinwall").hidden = true;
     $("#profilewall").hidden = false;
@@ -953,6 +957,7 @@
       Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
     ])).then(([p, hist, h2h]) => {
       if (mine !== token) return;
+      if (location.pathname !== purl(p.username)) history.replaceState(null, "", purl(p.username));
       if (isMe(p.username) && me.discord) p.avatar = me.discord.avatar;
       if (isMe(p.username) && me.discord === null) p.avatar = "";
       const placed = p.rank !== "Unranked";
@@ -1034,9 +1039,9 @@
     $("#authSwitch").textContent = creating ? "Sign in" : "Create one";
   }
   function openSignIn() {
-    if (me) { location.replace("#player/" + encodeURIComponent(me.username)); return; }
+    if (me) { go(purl(me.username), true); return; }
     token++;
-    if (!$("#home").hidden) { homeY = scrollY; fromHome = true; }
+    if (!$("#home").hidden) { homeY = scrollY; fromHome = booted; }
     $("#home").hidden = true;
     $("#profilewall").hidden = true;
     $("#signinwall").hidden = false;
@@ -1167,26 +1172,50 @@
     });
   });
 
+  // Pages: / (with #signin or a section), /player/<name>. Older #player/<name> links still open.
+  let routed = "";
   function route() {
-    if (location.hash === "#signin") { openSignIn(); return; }
-    const m = location.hash.match(/^#player\/(.+)$/);
+    routed = location.href;
+    const pm = location.pathname.match(/^\/player\/([^/]+)\/?$/);
+    const old = location.hash.match(/^#player\/(.+)$/);
+    if (!pm && old) { history.replaceState(null, "", "/player/" + old[1]); return route(); }
+    if (!pm && location.hash === "#signin") { openSignIn(); return; }
     let name = null;
-    try { name = m && decodeURIComponent(m[1]); } catch (e) { name = m && m[1]; }
+    try { name = pm && decodeURIComponent(pm[1]); } catch (e) { name = pm[1]; }
     if (name) openProfile(name); else closeProfile();
   }
+  function go(url, replace) {
+    history[replace ? "replaceState" : "pushState"](null, "", url);
+    route();
+    const id = url.split("#")[1];
+    if (id && id !== "signin" && $("#profilewall").hidden) document.getElementById(id)?.scrollIntoView();
+  }
+  // Links to a profile, and to the home page's sections from a profile, stay on this page.
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest("a[href]");
+    if (!a || a.target || a.origin !== location.origin) return;
+    const u = new URL(a.href);
+    if (!u.pathname.startsWith("/player/") && !(u.pathname === "/" && u.hash && location.pathname !== "/")) return;
+    e.preventDefault();
+    if (u.pathname + u.hash !== location.pathname + location.hash) go(u.pathname + u.hash);
+  });
   $("#profile").addEventListener("click", (e) => {
     if (e.target.closest("[data-close]")) leave();
   });
   function leave() {
-    if (fromHome) history.back(); else location.hash = "standings";
+    if (fromHome) history.back(); else go("/#standings");
   }
   // Section links in the top bar lead back from a profile too.
   document.querySelectorAll("[data-home]").forEach((a) => a.addEventListener("click", () => { if ($("#home").hidden) closeProfile(); }));
   addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#home").hidden && !e.target.closest("input")) leave(); });
-  addEventListener("hashchange", route);
+  const moved = () => { if (location.href !== routed) route(); };
+  addEventListener("popstate", moved);
+  addEventListener("hashchange", moved);
   renderNav();
   refreshMe();
   route();
+  booted = true;
 })();
 </script>
 </body>

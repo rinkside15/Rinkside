@@ -5,7 +5,9 @@
 
 import json
 import os
+import re
 import socket
+import struct
 import sys
 import tempfile
 import time
@@ -964,7 +966,7 @@ class MatchServerTest(unittest.TestCase):
         embed, _ = command("leaderboard")
         lines = embed["description"].split("\n")
         self.assertEqual(len(lines), 5)
-        self.assertIn("**1.** [Ace\\_1](https://example.org/#player/Ace_1)  **1520**  Hall of Fame  (9-0-1)", lines[0])
+        self.assertIn("**1.** [Ace\\_1](https://example.org/player/Ace_1)  **1520**  Hall of Fame  (9-0-1)", lines[0])
         self.assertNotIn("Finn", embed["description"])
         self.assertEqual(embed["thumbnail"]["url"], pic)
         self.assertEqual(embed["url"], "https://example.org/#standings")
@@ -1068,6 +1070,50 @@ class MatchServerTest(unittest.TestCase):
             self.assertIn(b"<html", r.read().lower())
         # No escaping the web root.
         self.assertEqual(self.call("GET", "/..%2fmatchserver.py")[0], 404)
+
+    def get(self, path):
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                return r.status, r.headers.get("Content-Type"), r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.headers.get("Content-Type"), e.read()
+
+    def test_player_link_previews(self):
+        self.register("Ace_1")
+        uid = self.server.accounts._db.execute("SELECT id FROM users WHERE username = 'Ace_1'").fetchone()[0]
+        self.server.accounts._db.execute(
+            "INSERT INTO stats (user_id, rating, games, wins, losses, draws, goals_for, goals_against, ranked_games) "
+            "VALUES (?, 1310, 18, 12, 5, 1, 48, 31, 18)", (uid,))
+        self.server.accounts._db.commit()
+        # The profile's address is the website, its preview that player's (any spelling).
+        status, kind, page = self.get("/player/ace_1")
+        page = page.decode()
+        self.assertEqual((status, kind), (200, "text/html; charset=utf-8"))
+        self.assertIn('<base href="/">', page)
+        self.assertIn("<title>Ace_1 on RinkSide</title>", page)
+        self.assertIn('<meta property="og:title" content="Ace_1 on RinkSide">', page)
+        self.assertIn("All-Star, 1310 rating. 12-5-1 over 18 games, 67% won.", page)
+        self.assertIn('/player/Ace_1">', page)
+        self.assertIn('<meta name="theme-color" content="#c294f5">', page)
+        # Someone who doesn't exist: the site's own preview.
+        status, _, page = self.get("/player/nobody")
+        self.assertEqual(status, 404)
+        self.assertIn('content="RinkSide: NHL Legacy, on your PC"', page.decode())
+        if not self.server.cards.enabled:
+            self.skipTest("no Pillow: no share cards")
+        image = re.search(r'<meta property="og:image" content="([^"]+)"', self.get("/player/Ace_1")[2].decode())[1]
+        self.assertRegex(image, r"^http://127\.0\.0\.1:\d+/og/player/Ace_1\.png\?v=[0-9a-f]{12}$")
+        status, kind, png = self.get(urllib.parse.urlsplit(image).path)
+        self.assertEqual((status, kind, png[:8]), (200, "image/png", b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 630))
+        self.assertIs(self.server.cards.png("Ace_1"), self.server.cards.png("ace_1"))  # drawn once
+        self.assertEqual(self.get("/og/player/nobody.png")[0], 404)
+        # A new game is a new card, at a new address.
+        self.server.accounts._db.execute("UPDATE stats SET games = 19, wins = 13 WHERE user_id = ?", (uid,))
+        self.server.accounts._db.commit()
+        self.assertNotIn(image, self.get("/player/Ace_1")[2].decode())
+        self.assertNotEqual(self.get("/og/player/Ace_1.png")[2], png)
 
     def test_cancel_and_requeue(self):
         ta = self.register("Carol")

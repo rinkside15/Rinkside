@@ -77,6 +77,8 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - host render targets without VK_EXT_shader_stencil_export (NVIDIA):
 #      depth -> stencil bit transfers test the source stencil instead of
 #      writing every bit (the scoreboard's masked panels showed through)
+#    - ImGuiDrawer::immediate_drawer(): textures for overlay images made while the
+#      game runs (players' pictures in lobbies, src/lobby_pictures.h)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -95,7 +97,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-shmem-stats.patch"),
              (Join-Path $repo "sdk\rexglue-vk-hoist-uploads.patch"),
              (Join-Path $repo "sdk\rexglue-protect-new-pages-only.patch"),
-             (Join-Path $repo "sdk\rexglue-vk-stencil-bit-transfer.patch"))
+             (Join-Path $repo "sdk\rexglue-vk-stencil-bit-transfer.patch"),
+             (Join-Path $repo "sdk\rexglue-imgui-texture-access.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

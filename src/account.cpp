@@ -140,6 +140,7 @@ Profile ParseProfile(const Json& j, const std::string& me) {
   p.username = StringOr(j, "username", me);
   p.rating = IntOr(j, "rating", 1000);
   p.rank = StringOr(j, "rank");
+  p.avatar = StringOr(j, "avatar");
   if (auto it = j.find("placement"); it != j.end() && it->is_object()) {
     p.placement_played = IntOr(*it, "played");
     p.placement_required = IntOr(*it, "required", 5);
@@ -419,6 +420,22 @@ std::optional<std::string> FetchUpdateNotice(const std::string& version, const s
                     L"/api/release?version=" + Escaped(version) + L"&platform=" + Escaped(platform));
   if (r.status != 200 || !r.body.is_object()) return {};
   return StringOr(r.body, "notice");
+}
+
+std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures() {
+  Client& c = TheClient();
+  if (!c.Available()) return {};
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/online");
+  if (r.status != 200 || !r.body.is_object()) return {};
+  std::vector<std::pair<std::string, std::string>> out;
+  if (auto it = r.body.find("players"); it != r.body.end() && it->is_array()) {
+    for (const Json& e : *it) {
+      if (!e.is_object()) continue;
+      std::string name = StringOr(e, "username");
+      if (!name.empty()) out.emplace_back(std::move(name), StringOr(e, "avatar"));
+    }
+  }
+  return out;
 }
 
 bool UploadDesyncTrace(const std::string& data) {
