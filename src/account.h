@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nhl::account {
@@ -42,6 +43,7 @@ struct RecentGame {
 struct Profile {
   bool loaded = false;
   std::string username, rank;  // rank "Unranked" during placement
+  std::string avatar;          // Discord picture address ("" without one)
   int rating = 1000, placement_played = 0, placement_required = 5;
   int games = 0, wins = 0, losses = 0, draws = 0, goals_for = 0, goals_against = 0;
   std::vector<RecentGame> recent;
@@ -84,6 +86,11 @@ bool SendGlobalChat(const std::string& text);
 // Online is only for the newest release: what the server says to a game on `version`
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.
 std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform);
+
+// Every active player's Discord picture address (/api/online), by username as
+// spelled ("" without one); nothing when the server can't be reached. Blocks: for
+// the lobby pictures' own thread (src/lobby_pictures.h).
+std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures();
 
 // Sends a Team Play game's sync snapshots (src/online/desync_trace.cpp) to the match server.
 // Blocks: call it from the trace's own thread.

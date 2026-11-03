@@ -6,7 +6,7 @@
 // keyboard on the PC would reach every test copy at once, focused or not
 // (NHL_DEV_PAD_REAL=1 merges the real controller back in; with NHL_INPUT_FOCUS=1
 // only into the copy whose window is in front). One command per line:
-//   A | B | X | Y | START | BACK | UP | DOWN | LEFT | RIGHT | LB | RB | LS | RS [ms]
+//   A | B | X | Y | START | BACK | GUIDE | UP | DOWN | LEFT | RIGHT | LB | RB | LS | RS [ms]
 //                       tap a button (held 120 ms by default)
 //   LT | RT [ms]        pull a trigger fully
 //   LX | LY | RX | RY <v> [ms]
@@ -110,6 +110,7 @@ uint16_t ButtonBit(const std::string& c) {
   if (c == "Y") return X_INPUT_GAMEPAD_Y;
   if (c == "START") return X_INPUT_GAMEPAD_START;
   if (c == "BACK") return X_INPUT_GAMEPAD_BACK;
+  if (c == "GUIDE") return 0x0400;  // the Xbox button: opens the F1 menu
   if (c == "UP") return X_INPUT_GAMEPAD_DPAD_UP;
   if (c == "DOWN") return X_INPUT_GAMEPAD_DPAD_DOWN;
   if (c == "LEFT") return X_INPUT_GAMEPAD_DPAD_LEFT;
