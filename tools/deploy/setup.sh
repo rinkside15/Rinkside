@@ -145,6 +145,21 @@ for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt;
   fi
 done
 
+# The Discord bot (/leaderboard, /stats, /lobbies) runs as a service of its own, nhl-bot
+# (discordbot.py), when there's a domain and a bot token: it can then be updated and
+# restarted without the match server (and the game tunnel in it). The match server leaves
+# the commands to it, and Caddy sends Discord's requests to it.
+bot=""
+bot_route=""
+if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
+  bot=1
+  discord_args="$discord_args --no-discord-bot"
+  bot_route="handle /api/discord/interactions {
+		reverse_proxy 127.0.0.1:8475
+	}
+	"
+fi
+
 cat > /etc/systemd/system/nhl-match.service <<EOF
 [Unit]
 Description=NHL Legacy match server (accounts, stats, rosters, game tunnel)
@@ -161,6 +176,25 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+
+if [ -n "$bot" ]; then
+cat > /etc/systemd/system/nhl-bot.service <<EOF
+[Unit]
+Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies)
+After=network-online.target nhl-match.service
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/match
+ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
 
 # The VM's own firewall (Oracle's Ubuntu images reject everything but SSH).
 open_port() {
@@ -218,7 +252,7 @@ $domain {
 			precompressed gzip
 		}
 	}
-	handle {
+	${bot_route}handle {
 		reverse_proxy 127.0.0.1:8470
 	}
 }
@@ -236,11 +270,16 @@ $domain {
 }
 EOF
   systemctl enable caddy >/dev/null 2>&1 || true
-  systemctl restart caddy
+  # A reload keeps open connections; a restart only when Caddy isn't running.
+  systemctl reload caddy 2>/dev/null || systemctl restart caddy
 fi
 
 systemctl daemon-reload
 systemctl enable --now nhl-match nhl-blaze
+if [ -n "$bot" ]; then
+  systemctl enable nhl-bot >/dev/null 2>&1
+  systemctl restart nhl-bot
+fi
 sleep 3
 systemctl --no-pager --lines=0 status nhl-match nhl-blaze || true
 ip="$(curl -s https://checkip.amazonaws.com || true)"
@@ -250,6 +289,6 @@ if [ -n "$domain" ]; then
 else
   echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 fi
-echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f"
+echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-bot -f"
 echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 8470 (or 80/443),"
 echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."
