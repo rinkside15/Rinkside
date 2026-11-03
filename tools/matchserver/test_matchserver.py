@@ -578,6 +578,19 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(games[0]["clubs"][0]["players"][0],
                          {"username": "Alice", "avatar": "https://cdn.discordapp.com/embed/avatars/1.png"})
         self.assertIsNone(games[1]["clubs"])
+        # The scoreboard a player's game sends shows on the game they're playing in.
+        self.assertIsNone(games[0]["score"])
+        alice = self.call("POST", "/api/login", {"username": "Alice", "password": "correct horse"})[1]["token"]
+        board = {"away": "NOWL", "home": "DOGS", "away_score": 2, "home_score": 1, "period": "2nd", "clock": "12:34"}
+        self.assertEqual(self.call("POST", "/api/live", board)[0], 401)
+        self.assertEqual(self.call("POST", "/api/live", dict(board, away="<b>"), token=alice)[0], 400)
+        self.assertEqual(self.call("POST", "/api/live", dict(board, home_score=-1), token=alice)[0], 400)
+        self.assertEqual(self.call("POST", "/api/live", board, token=alice)[0], 200)
+        games = self.call("GET", "/api/lobbies")[1]["games"]
+        self.assertEqual(games[0]["score"], board)
+        self.assertIsNone(games[1]["score"])  # being set up: no scoreboard
+        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1)
+        self.assertIsNone(self.call("GET", "/api/lobbies")[1]["games"][0]["score"])
         # Who is searching, by mode.
         report["players"] = {"Alice": "Queue: EASHL Drop-In", "bob": "Queue: EASHL Drop-In", "cy": "Queue: Ranked"}
         self.call("POST", "/api/server/presence", report, headers=key)

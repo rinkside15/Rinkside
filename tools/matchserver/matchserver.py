@@ -59,10 +59,13 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
+    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
+           -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
+           seconds; /api/lobbies shows the newest one on a game being played as its "score"
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
                                                             "status"}]}], "games": [{"mode", "playing",
-                                                            "minutes", "players", "clubs"}], "queues":
+                                                            "minutes", "players", "clubs", "score"}], "queues":
                                                             [{"mode", "players"}] searching, "players"}:
                                                             Community > Lobby and the games going on (the
                                                             Blaze server's, with its presence report)
@@ -169,6 +172,10 @@ UNRANKED = "Unranked"
 EARLY_DISCONNECT_GRACE = 30  # real seconds of play: a player leaving before this voids the match
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
+LIVE_SCORE_TTL = 60         # a game's scoreboard holds this long (games send it every 5-20 s)
+LIVE_TEAM_RE = re.compile(r"^[A-Za-z0-9]{1,5}$")
+LIVE_PERIOD_RE = re.compile(r"^[A-Za-z0-9]{1,6}$")
+LIVE_CLOCK_RE = re.compile(r"^(\d{1,2}:\d{2}|\d{1,2}\.\d)?$")
 
 
 RANK_THRESHOLDS = ((900, "Prospect"), (1100, "Starter"), (1300, "All-Star"), (1500, "Hall of Fame"))
@@ -1658,6 +1665,33 @@ class Presence:
         self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
         self._games: list[dict] = []         # the games going on, likewise
         self._at = 0.0
+        # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
+        self._scores: dict[str, tuple[dict, float]] = {}
+
+    def live(self, username: str, b: dict) -> None:
+        """A player's game's scoreboard (src/live_score.cpp): {away, home, away_score,
+        home_score, period, clock}. Shown on the game they're in while it's being played."""
+        try:
+            board = {"away": str(b["away"]), "home": str(b["home"]), "away_score": int(b["away_score"]),
+                     "home_score": int(b["home_score"]), "period": str(b["period"]), "clock": str(b.get("clock") or "")}
+        except (KeyError, TypeError, ValueError):
+            raise ApiError(400, "a scoreboard needs away, home, away_score, home_score and period")
+        if not (LIVE_TEAM_RE.match(board["away"]) and LIVE_TEAM_RE.match(board["home"])
+                and LIVE_PERIOD_RE.match(board["period"]) and LIVE_CLOCK_RE.match(board["clock"])
+                and 0 <= board["away_score"] <= 99 and 0 <= board["home_score"] <= 99):
+            raise ApiError(400, "that isn't a scoreboard")
+        now = time.time()
+        with self._lock:
+            self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= LIVE_SCORE_TTL}
+            self._scores[username.lower()] = (board, now)
+
+    def score_of(self, players) -> dict | None:
+        """The newest scoreboard any of these players' games sent lately."""
+        now = time.time()
+        with self._lock:
+            fresh = [self._scores[p.lower()] for p in players if p.lower() in self._scores]
+        fresh = [s for s in fresh if now - s[1] <= LIVE_SCORE_TTL]
+        return dict(max(fresh, key=lambda s: s[1])[0]) if fresh else None
 
     @staticmethod
     def _names(value, limit=24) -> list[str]:
@@ -2809,6 +2843,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             r["members"] = [dict(person(m), status=presence.get(m) or "In menus")
                             for m in sorted(r["members"], key=str.lower)]
         for g in games:
+            # Its scoreboard, while it's being played (from the players' own games).
+            g["score"] = presence.score_of(g["players"]) if g["playing"] else None
             g["players"] = [person(p) for p in g["players"]]
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
@@ -3193,6 +3229,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     out["players_online"] = len(online_listing()["players"])
                     self._send(200, out)
+                elif method == "POST" and path == "/api/live":
+                    _, name = self._user()
+                    presence.live(name, self._body())
+                    self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
                     self._send(200, lobby_listing())
                 elif method == "GET" and path == "/api/online":
