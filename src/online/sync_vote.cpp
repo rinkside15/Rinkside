@@ -58,6 +58,13 @@ extern "C" REX_FUNC(sub_8320E8C0) {
   __imp__sub_8320E8C0(ctx, base);
   const uint32_t result = ctx.r3.u32;
   const uint32_t manager = g_manager.load();
+  static uint32_t compared = 0, differed = 0;
+  if (result >= 1 && result <= 4) {
+    ++compared;
+    if (result >= 2) ++differed;
+    if (compared % 600 == 0)
+      REXLOG_INFO("[sync-check] {} records compared, {} differed", compared, differed);
+  }
   if (result < 2 || result > 4 || !manager || count <= 0 || count > int32_t(kMaxSlots)) return;
 
   const uint32_t local_slot = REX_LOAD_U32(manager + kLocalSlot);
@@ -86,9 +93,17 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     }
   }
 
-  if (players < 3) return;
   // Once a copy drifts every record of it differs: log the first of a run only.
   static uint32_t last_index = ~0u;
+  if (players < 3) {
+    // Two players: the game's check stands (it counts a desync and everyone rewinds).
+    if (index != (last_index + 1) % kRecords)
+      REXLOG_WARN("[sync-check] record {} (tag {}, game time {}): the other copy is out of step, "
+                  "the game rewinds", index, REX_LOAD_U8(record(local)),
+                  REX_LOAD_U32(record(local) + 8));
+    last_index = index;
+    return;
+  }
   if (index != (last_index + 1) % kRecords)
     REXLOG_WARN("[sync-vote] record {} (tag {}): this copy (slot {}) agrees with {}/{} players, "
                 "slot(s) {} differ: no rewind (the relay drops whoever is out of step)",
