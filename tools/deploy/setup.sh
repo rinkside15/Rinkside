@@ -133,7 +133,12 @@ fi
 # 600) keeps linked players' Discord pictures current. Without it they refresh
 # only when the player signs in with Discord.
 discord_args="$discord_args --discord-bot-token-file /opt/nhl/discord-bot.token"
-for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token; do
+# The admin dashboard (https://<domain>/admin): the Discord ids allowed in, one a line, in
+# /opt/nhl/admins.txt. The match server reads it again whenever it changes (no restart);
+# an empty file lets nobody in.
+[ -f /opt/nhl/admins.txt ] || echo '# Discord ids allowed into /admin, one a line' > /opt/nhl/admins.txt
+discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
     chmod 600 "$f"
