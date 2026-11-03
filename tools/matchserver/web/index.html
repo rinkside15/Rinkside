@@ -436,6 +436,7 @@
       <li><a href="#clubs" data-home>Clubs</a></li>
       <li><a href="#results" data-home>Results</a></li>
       <li><a href="#start" data-home>Get started</a></li>
+      <li id="navAdmin" hidden><a href="/admin">Admin</a></li>
     </ul>
     <span class="grow"></span>
     <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
@@ -702,6 +703,7 @@
   }
   function renderNav() {
     $("#navSignIn").hidden = !!me;
+    $("#navAdmin").hidden = !(me && me.admin);
     const chip = $("#navMe");
     chip.hidden = !me;
     if (me) {
@@ -713,7 +715,8 @@
   function refreshMe() {
     if (!me) { renderNav(); return Promise.resolve(); }
     return call("GET", "/api/me").then((d) => {
-      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0 };
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0,
+             admin: !!d.admin };
       saveSession();
       renderNav();
       if (!friends) loadFriends();

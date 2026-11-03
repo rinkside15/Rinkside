@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>RinkSide Admin</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+  // The site's theme before the first paint.
+  try {
+    var p = localStorage.getItem("rs-theme") || "light";
+    var d = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = d ? "dark" : "light";
+  } catch (e) {}
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --ground: #f5f5f2; --ground-2: #ecece7; --ground-3: #e1e1db; --paper: #fbfbf9;
+    --ink: #111; --ink-2: #4a4a47; --ink-3: #77776f;
+    --rule: rgba(17, 17, 17, .12); --rule-2: rgba(17, 17, 17, .28);
+    --red: #c8102e; --blue: #0033a0; --good: #137a4b; --warn: #9a6400; --bad: #c8102e;
+    --hover: rgba(17, 17, 17, .05);
+    --r-m: 12px; --r-l: 18px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0e0e0d; --ground-2: #171716; --ground-3: #232321; --paper: #1a1a19;
+    --ink: #f2f2ee; --ink-2: #b4b4ad; --ink-3: #828279;
+    --rule: rgba(242, 242, 238, .1); --rule-2: rgba(242, 242, 238, .26);
+    --red: #e3203d; --blue: #5482ff; --good: #3ddc97; --warn: #f0b429; --bad: #ff5a6e;
+    --hover: rgba(242, 242, 238, .06);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.45 Archivo, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+
+  /* Top bar */
+  .top { position: sticky; top: 0; z-index: 10; background: var(--ground); border-bottom: 1px solid var(--rule); }
+  .top .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  .brand span { color: var(--ink-3); font-weight: 700; }
+  .tabs { display: flex; gap: 2px; flex: 1; }
+  .tabs button { height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: none; font-weight: 600; color: var(--ink-2); }
+  .tabs button:hover { background: var(--hover); color: var(--ink); }
+  .tabs button.on { background: var(--ground-3); color: var(--ink); }
+  .who { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--ink-2); white-space: nowrap; }
+  .who a { font-weight: 600; }
+
+  main.wrap { padding: 40px 28px 80px; }
+  h1 { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+  h2 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
+  .sub { margin: 4px 0 0; font-size: 13px; color: var(--ink-3); }
+  .head-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  .updated { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+  /* Stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tile { padding: 16px 18px; border-radius: var(--r-l); background: var(--ground-2); }
+  .tile .label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .tile .value { margin-top: 4px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tile .note { margin-top: 2px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .tile.alert .note { color: var(--bad); font-weight: 700; }
+
+  /* Cards and charts */
+  .grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  @media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { padding: 20px 22px; border-radius: var(--r-l); background: var(--ground-2); margin-top: 12px; min-width: 0; }
+  .grid2 .card { margin-top: 0; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--ground-3); }
+  .seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+  .seg button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart .axis text { font-size: 11px; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .chart .grid line { stroke: var(--rule); stroke-width: 1; }
+  .chart .base { stroke: var(--rule-2); stroke-width: 1; }
+  .chart .line { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .area { fill: var(--blue); opacity: .1; }
+  .chart .bar { fill: var(--blue); }
+  .chart .bar.hot { opacity: .75; }
+  .chart .cross { stroke: var(--ink-3); stroke-width: 1; }
+  .chart .dot { fill: var(--blue); stroke: var(--ground-2); stroke-width: 2; }
+  .chart .empty { font-size: 14px; color: var(--ink-3); padding: 40px 0; text-align: center; }
+  .tip { position: absolute; z-index: 5; pointer-events: none; padding: 8px 10px; border-radius: 10px; background: var(--paper);
+    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .35), 0 0 0 1px var(--rule); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tip b { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); margin-bottom: 2px; }
+  .tip div { display: flex; justify-content: space-between; gap: 18px; }
+  .tip span { color: var(--ink-2); }
+  .bars { display: grid; gap: 10px; }
+  .bars .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 48px; align-items: center; gap: 10px; font-size: 14px; }
+  .bars .track { height: 14px; }
+  .bars .fill { height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--blue); }
+  .bars .n { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* Tables */
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .field { height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule-2); min-width: 0; }
+  .field:focus { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
+  select.field { padding-right: 8px; }
+  .btn { height: 34px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.line { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+  .btn.line:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .btn.danger { background: none; color: var(--bad); box-shadow: inset 0 0 0 1.5px currentColor; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); padding: 0 10px 10px; white-space: nowrap; }
+  td { padding: 10px; border-top: 1px solid var(--rule); vertical-align: middle; }
+  td.num, th.num { text-align: right; }
+  tr.editing td { background: var(--hover); }
+  .person { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; text-decoration: none; }
+  a.person:hover span:last-child, a.person:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; overflow: hidden;
+    background: var(--ink); color: var(--ground); font-size: 11px; font-weight: 800; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .state.confirmed { color: var(--good); }
+  .state.disputed { color: var(--bad); }
+  .state.reported { color: var(--warn); }
+  .state.voided, .state.playing { color: var(--ink-3); }
+  .muted { color: var(--ink-3); }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+  .score { font-weight: 800; white-space: nowrap; }
+  .editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .editor input { width: 64px; text-align: center; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; color: var(--ink-3); }
+  .pager div { display: flex; gap: 8px; }
+  .msg { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
+  .msg.bad { color: var(--bad); } .msg.ok { color: var(--good); }
+  .online { font-size: 13px; font-weight: 600; color: var(--good); }
+
+  /* Gate */
+  .gate { max-width: 520px; margin: 12vh auto 0; padding: 0 28px; }
+  .gate h1 { font-size: 48px; }
+  .gate p { color: var(--ink-2); font-size: 17px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top" id="top" hidden>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="rinkside.png" alt="">RinkSide <span>Admin</span></a>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <button type="button" data-tab="overview" class="on">Overview</button>
+      <button type="button" data-tab="matches">Matches</button>
+      <button type="button" data-tab="players">Players</button>
+      <button type="button" data-tab="log">Log</button>
+    </nav>
+    <div class="who"><span id="me"></span><a href="/">Back to the site</a></div>
+  </div>
+</header>
+
+<div class="gate" id="gate" hidden>
+  <h1>Admin</h1>
+  <p id="gateText"></p>
+  <p><a class="btn" id="gateBtn" href="/#signin" style="display:inline-flex;align-items:center;text-decoration:none">Sign in</a></p>
+</div>
+
+<main class="wrap" id="app" hidden>
+  <!-- Overview -->
+  <section data-panel="overview">
+    <div class="head-row">
+      <div><h1>Overview</h1><p class="sub">Live numbers refresh every 20 seconds.</p></div>
+      <span class="updated" id="updated"></span>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Players online</h2><p class="sub" id="onlineSub">Signed in on RinkSide or in the game, the busiest minute of each stretch.</p></div>
+        <div class="seg" id="range" role="group" aria-label="Time range">
+          <button type="button" data-days="1" class="on">24 hours</button>
+          <button type="button" data-days="7">7 days</button>
+          <button type="button" data-days="30">30 days</button>
+          <button type="button" data-days="90">90 days</button>
+        </div>
+      </div>
+      <div class="chart" id="onlineChart"></div>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="card">
+        <div class="card-head"><div><h2>Games per day</h2><p class="sub">Counted matches and EASHL club games, last 30 days (UTC).</p></div></div>
+        <div class="chart" id="dayChart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h2>Matches by mode</h2><p class="sub">Counted, last 7 days.</p></div></div>
+        <div class="bars" id="modeBars"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h2>Games on now</h2><p class="sub">From the Blaze server, with the live score once a player's game sends it.</p></div></div>
+      <div class="table-wrap" id="liveTable"></div>
+    </div>
+  </section>
+
+  <!-- Matches -->
+  <section data-panel="matches" hidden>
+    <div class="head-row"><div><h1>Matches</h1><p class="sub">Change a score or void a match: every rating and record is then counted again from the whole history. Each change goes in the log.</p></div></div>
+    <div class="filters">
+      <select class="field" id="mStatus" aria-label="Status">
+        <option value="">Any status</option><option value="disputed">Disputed</option><option value="reported">Waiting on the guest</option>
+        <option value="confirmed">Counted</option><option value="voided">Voided</option><option value="playing">Being played</option>
+      </select>
+      <select class="field" id="mMode" aria-label="Mode">
+        <option value="">Any mode</option><option value="ranked_versus">Ranked</option><option value="versus">Versus</option>
+      </select>
+      <input class="field" id="mPlayer" placeholder="Player" aria-label="Player" maxlength="15" spellcheck="false">
+      <button type="button" class="btn line" id="mClubs">EASHL club games</button>
+    </div>
+    <div class="card" style="margin-top:0">
+      <div class="table-wrap" id="matchTable"></div>
+      <p class="msg" id="matchMsg" role="status"></p>
+      <div class="pager"><span id="matchCount"></span><div><button type="button" class="btn line" id="mPrev">Newer</button><button type="button" class="btn line" id="mNext">Older</button></div></div>
+    </div>
+  </section>
+
+  <!-- Players -->
+  <section data-panel="players" hidden>
+    <div class="head-row"><div><h1>Players</h1><p class="sub" id="playerCount"></p></div></div>
+    <div class="filters">
+      <input class="field" id="pSearch" placeholder="Username or Discord name" aria-label="Search players" spellcheck="false" style="width:260px">
+      <select class="field" id="pSort" aria-label="Sort">
+        <option value="joined">Newest first</option><option value="rating">Best rating</option><option value="games">Most ranked games</option>
+      </select>
+    </div>
+    <div class="card" style="margin-top:0">
+      <div class="table-wrap" id="playerTable"></div>
+      <p class="msg" id="playerMsg" role="status"></p>
+    </div>
+  </section>
+
+  <!-- Log -->
+  <section data-panel="log" hidden>
+    <div class="head-row"><div><h1>Log</h1><p class="sub">What admins changed, newest first.</p></div></div>
+    <div class="card" style="margin-top:0"><div class="table-wrap" id="logTable"></div></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const int = (v) => Number.isFinite(+v) ? Math.trunc(+v) : 0;
+  const num = (v) => int(v).toLocaleString("en-US");
+  const MODES = { ranked_versus: "Ranked", versus: "Versus" };
+  const STATUS = { confirmed: "Counted", reported: "Waiting", disputed: "Disputed", voided: "Voided", playing: "Playing" };
+  const when = (t) => t ? new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const av = (name, pic) => `<span class="avatar">${pic ? `<img src="${esc(pic)}" alt="" loading="lazy">` : esc((name || "?")[0].toUpperCase())}</span>`;
+
+  // --- The session: the site's sign-in (localStorage), checked against the admin list ---
+  let token = "";
+  try { token = (JSON.parse(localStorage.getItem("rs-session") || "null") || {}).token || ""; } catch (e) {}
+  function call(method, path, body) {
+    return fetch(path, { method, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: body ? JSON.stringify(body) : undefined }).then((r) => r.json().catch(() => ({})).then((d) => {
+      if (!r.ok) { const e = new Error(d.error || `The server said no (${r.status})`); e.status = r.status; throw e; }
+      return d;
+    }));
+  }
+  function gate(text, signIn) {
+    $("#gate").hidden = false;
+    $("#gateText").textContent = text;
+    $("#gateBtn").hidden = !signIn;
+  }
+  if (!token) { gate("Sign in on the site with the Discord account on the admin list.", true); return; }
+  call("GET", "/api/admin/me").then((me) => {
+    $("#me").textContent = me.username;
+    $("#top").hidden = false;
+    $("#app").hidden = false;
+    start();
+  }).catch((e) => {
+    if (e.status === 401) gate("Your sign-in has expired. Sign in on the site again.", true);
+    else if (e.status === 403) gate("This account isn't on the admin list. Admins are allowed by their linked Discord account.", false);
+    else gate("Couldn't reach the server. Refresh to try again.", false);
+  });
+
+  // --- Tabs ---
+  let tab = "overview";
+  function show(t) {
+    tab = t;
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    $$("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== t; });
+    if (t === "overview") loadOverview();
+    if (t === "matches") loadMatches();
+    if (t === "players") loadPlayers();
+    if (t === "log") loadLog();
+    history.replaceState(null, "", "#" + t);
+  }
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); });
+
+  // --- Charts (one series each: no legend; the title names it) ---
+  const SVG = "http://www.w3.org/2000/svg";
+  // The axis top: four equal whole-number steps that reach v (round ones past 10 a step).
+  function niceMax(v) {
+    const raw = Math.max(1, v) / 4;
+    if (raw <= 10) return 4 * Math.ceil(raw);
+    const p = 10 ** Math.floor(Math.log10(raw));
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= raw) return 4 * m * p;
+    return 40 * p;
+  }
+  function frame(el, h) {
+    el.innerHTML = "";
+    const w = Math.max(280, el.clientWidth);
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("height", h);
+    el.appendChild(svg);
+    const tip = document.createElement("div");
+    tip.className = "tip";
+    tip.hidden = true;
+    el.appendChild(tip);
+    return { svg, tip, w, h };
+  }
+  const node = (svg, tag, attrs, text) => {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text !== undefined) n.textContent = text;
+    svg.appendChild(n);
+    return n;
+  };
+  function yAxis(svg, w, top, bottom, left, max) {
+    const g = node(svg, "g", { class: "grid" });
+    const ax = node(svg, "g", { class: "axis" });
+    for (let i = 1; i <= 4; i++) {
+      const y = bottom - (bottom - top) * i / 4;
+      const l = document.createElementNS(SVG, "line");
+      l.setAttribute("x1", left); l.setAttribute("x2", w); l.setAttribute("y1", y); l.setAttribute("y2", y);
+      g.appendChild(l);
+      const t = document.createElementNS(SVG, "text");
+      t.setAttribute("x", left - 8); t.setAttribute("y", y + 4); t.setAttribute("text-anchor", "end");
+      t.textContent = num(max * i / 4);
+      ax.appendChild(t);
+    }
+    node(svg, "line", { class: "base", x1: left, x2: w, y1: bottom, y2: bottom });
+    return ax;
+  }
+  function placeTip(el, tip, x, y, html) {
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(0, x - tw / 2), el.clientWidth - tw) + "px";
+    tip.style.top = Math.max(0, y - tip.offsetHeight - 14) + "px";
+  }
+
+  // Players online over time: a line with a 10% area wash; crosshair and tooltip on hover.
+  function onlineChart(el, data) {
+    const pts = data.points || [];
+    if (!pts.length) { el.innerHTML = `<p class="empty">No samples yet. The server takes one each minute.</p>`; return; }
+    const { svg, tip, w, h } = frame(el, 240);
+    const left = 36, top = 10, bottom = h - 26;
+    const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + 60);
+    const max = niceMax(Math.max(...pts.map((p) => p.online)));
+    const X = (t) => left + (w - left) * (t - t0) / (t1 - t0);
+    const Y = (v) => bottom - (bottom - top) * v / max;
+    const ax = yAxis(svg, w, top, bottom, left, max);
+    const ticks = 5;
+    for (let i = 0; i <= ticks; i++) {
+      const t = t0 + (t1 - t0) * i / ticks;
+      const d = new Date(t * 1000);
+      const label = data.days <= 1 ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t);
+      node(ax, "text", { x: X(t), y: h - 6, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle" }, label);
+    }
+    const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)},${Y(p.online).toFixed(1)}`).join("");
+    node(svg, "path", { class: "area", d: `${line}L${X(pts[pts.length - 1].t).toFixed(1)},${bottom}L${X(pts[0].t).toFixed(1)},${bottom}Z` });
+    node(svg, "path", { class: "line", d: line });
+    const cross = node(svg, "line", { class: "cross", y1: top, y2: bottom, visibility: "hidden" });
+    const dot = node(svg, "circle", { class: "dot", r: 4, visibility: "hidden" });
+    const hit = node(svg, "rect", { x: left, y: 0, width: w - left, height: h, fill: "transparent" });
+    hit.addEventListener("mousemove", (e) => {
+      const box = svg.getBoundingClientRect();
+      const x = (e.clientX - box.left) * w / box.width;
+      const t = t0 + (t1 - t0) * (x - left) / (w - left);
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+      const px = X(best.t), py = Y(best.online);
+      cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", px); dot.setAttribute("cy", py); dot.setAttribute("visibility", "visible");
+      placeTip(el, tip, px * box.width / w, py * box.height / h, `<b>${esc(when(best.t))}</b>
+        <div><span>Online</span>${num(best.online)}</div><div><span>In a game</span>${num(best.in_game)}</div>
+        <div><span>Games on</span>${num(best.games)}</div>`);
+    });
+    hit.addEventListener("mouseleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  }
+
+  // Games per day: columns (at most 24 px, rounded ends, a 2 px gap), a tooltip each.
+  function dayChart(el, days) {
+    const { svg, tip, w, h } = frame(el, 220);
+    const left = 30, top = 10, bottom = h - 26;
+    const totals = days.map((d) => d.matches + d.club_games);
+    const max = niceMax(Math.max(1, ...totals));
+    const ax = yAxis(svg, w, top, bottom, left, max);
+    const slot = (w - left) / days.length;
+    const bw = Math.min(24, slot - 2);
+    days.forEach((d, i) => {
+      const v = totals[i];
+      const x = left + slot * i + (slot - bw) / 2;
+      const y = bottom - (bottom - top) * v / max;
+      const r = Math.min(4, bw / 2, bottom - y);
+      if (v > 0) {
+        node(svg, "path", { class: "bar", d: `M${x},${bottom}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${bottom}Z` });
+      }
+      if (i % 5 === 4 || i === days.length - 1) {
+        node(ax, "text", { x: x + bw / 2, y: h - 6, "text-anchor": "middle" },
+          new Date(d.day + "T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+      }
+      const hit = node(svg, "rect", { x: left + slot * i, y: top, width: slot, height: bottom - top, fill: "transparent" });
+      hit.addEventListener("mouseenter", () => {
+        const box = svg.getBoundingClientRect();
+        placeTip(el, tip, (x + bw / 2) * box.width / w, y * box.height / h,
+          `<b>${esc(new Date(d.day + "T12:00:00Z").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}</b>
+          <div><span>Matches</span>${num(d.matches)}</div><div><span>Club games</span>${num(d.club_games)}</div>`);
+      });
+      hit.addEventListener("mouseleave", () => { tip.hidden = true; });
+    });
+  }
+
+  // --- Overview ---
+  let days = 1, overviewTimer = 0;
+  function tile(label, value, note, alert) {
+    return `<div class="tile${alert ? " alert" : ""}"><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
+  }
+  function loadOverview() {
+    clearTimeout(overviewTimer);
+    call("GET", "/api/admin/overview").then((d) => {
+      const n = d.now, t = d.totals;
+      const waiting = int(t.reported) + int(t.disputed);
+      $("#tiles").innerHTML = [
+        tile("Online now", num(n.online), `${num(n.in_game)} in a game`),
+        tile("Games on", num(n.games), `${num(n.setting_up)} being set up`),
+        tile("Searching", num(n.searching), "in a queue"),
+        tile("Accounts", num(t.accounts), `${num(t.new_7d)} new this week, ${num(t.new_24h)} today`),
+        tile("Matches today", num(t.matches_24h), `${num(t.matches_7d)} this week, ${num(t.matches)} in all, ${num(t.voided_7d)} voided this week`),
+        tile("Waiting on a result", num(waiting), int(t.disputed) ? `${num(t.disputed)} disputed` : "none disputed", int(t.disputed) > 0),
+        tile("Placed in ranked", num(t.ranked_placed), `${num(t.discord_linked)} linked to Discord`),
+        tile("EASHL club games", num(t.club_games_7d), "this week"),
+      ].join("");
+      dayChart($("#dayChart"), d.per_day);
+      const most = Math.max(1, ...d.modes_7d.map((m) => int(m.matches)));
+      $("#modeBars").innerHTML = d.modes_7d.length ? d.modes_7d.map((m) =>
+        `<div class="row"><span>${esc(MODES[m.mode] || m.mode)}</span><div class="track"><div class="fill" style="width:${(100 * int(m.matches) / most).toFixed(1)}%"></div></div><span class="n">${num(m.matches)}</span></div>`).join("")
+        : `<p class="muted">No counted matches this week.</p>`;
+      $("#liveTable").innerHTML = d.games_on.length ? `<table><thead><tr><th>Mode</th><th>State</th><th>Score</th><th class="num">Minutes</th><th>Players</th></tr></thead><tbody>${
+        d.games_on.map((g) => {
+          const s = g.score;
+          const score = s ? `<span class="score">${esc(s.away)} ${int(s.away_score)} - ${int(s.home_score)} ${esc(s.home)}</span> <span class="muted">${esc(s.period)} ${esc(s.clock)}</span>` : `<span class="muted">No score yet</span>`;
+          const who = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => `${esc(c.name || "No club")} (${(c.players || []).map(esc).join(", ")})`).join(" vs ")
+            : (g.players || []).map(esc).join(", ");
+          return `<tr><td>${esc(g.mode)}</td><td>${g.playing ? '<span class="state confirmed">Playing</span>' : '<span class="state voided">Setting up</span>'}</td>
+            <td>${g.playing ? score : ""}</td><td class="num">${num(g.minutes)}</td><td>${who}</td></tr>`;
+        }).join("")}</tbody></table>` : `<p class="muted">No games right now.</p>`;
+      $("#updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    }).catch((e) => { $("#updated").textContent = e.message; });
+    loadHistory();
+    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 20000);
+  }
+  function loadHistory() {
+    call("GET", "/api/admin/history?days=" + days).then((d) => {
+      onlineChart($("#onlineChart"), d);
+      $("#onlineSub").textContent = d.peak
+        ? `Peak ${num(d.peak.online)} online on ${when(d.peak.t)}, ${num(d.peak_in_game)} in a game at most. Signed in on RinkSide or in the game.`
+        : "Signed in on RinkSide or in the game, the busiest minute of each stretch.";
+    }).catch(() => {});
+  }
+  $("#range").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-days]");
+    if (!b) return;
+    days = +b.dataset.days;
+    $$("#range button").forEach((x) => x.classList.toggle("on", x === b));
+    loadHistory();
+  });
+  let resizeTimer = 0;
+  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 250); });
+
+  // --- Matches ---
+  let mOffset = 0, mTotal = 0, editing = "", clubs = false;
+  const PAGE = 50;
+  const elo = (v) => v === null || v === undefined ? "" : `<span class="${v >= 0 ? "pos" : "neg"}">${v >= 0 ? "+" : ""}${Math.round(v)}</span>`;
+  function loadMatches() {
+    if (clubs) return loadClubGames();
+    const q = new URLSearchParams({ limit: PAGE, offset: mOffset });
+    if ($("#mStatus").value) q.set("status", $("#mStatus").value);
+    if ($("#mMode").value) q.set("mode", $("#mMode").value);
+    if ($("#mPlayer").value.trim()) q.set("player", $("#mPlayer").value.trim());
+    call("GET", "/api/admin/matches?" + q).then((d) => {
+      mTotal = d.total;
+      $("#matchTable").innerHTML = d.matches.length ? `<table><thead><tr><th>When</th><th>Mode</th><th>Host</th><th>Score</th><th>Guest</th><th>Status</th><th class="num">Elo (host)</th><th></th></tr></thead><tbody>${
+        d.matches.map((m) => {
+          const edit = editing === m.id;
+          const score = m.host_score === null ? '<span class="muted">-</span>' : `<span class="score">${int(m.host_score)} - ${int(m.guest_score)}</span>`;
+          const forfeit = m.forfeit_by ? ` <span class="muted">${esc(m.forfeit_by)} left</span>` : "";
+          const action = edit
+            ? `<div class="editor"><input class="field" type="number" min="0" max="99" id="eHost" value="${m.host_score ?? ""}" aria-label="${esc(m.host)}'s goals">
+                <input class="field" type="number" min="0" max="99" id="eGuest" value="${m.guest_score ?? ""}" aria-label="${esc(m.guest)}'s goals">
+                <button type="button" class="btn" data-save="${esc(m.id)}">Save score</button>
+                ${m.status !== "voided" ? `<button type="button" class="btn danger" data-void="${esc(m.id)}">Void</button>` : ""}
+                <button type="button" class="btn line" data-cancel>Cancel</button></div>`
+            : `<button type="button" class="btn line" data-edit="${esc(m.id)}">Edit</button>`;
+          return `<tr class="${edit ? "editing" : ""}"><td>${esc(when(m.created))}</td><td>${esc(MODES[m.mode] || m.mode)}</td>
+            <td>${esc(m.host)}</td><td>${score}</td><td>${esc(m.guest)}${forfeit}</td>
+            <td><span class="state ${esc(m.status)}">${esc(STATUS[m.status] || m.status)}</span></td>
+            <td class="num">${elo(m.host_elo_change)}</td><td>${action}</td></tr>`;
+        }).join("")}</tbody></table>` : `<p class="muted">No matches like that.</p>`;
+      $("#matchCount").textContent = mTotal ? `${num(mOffset + 1)}-${num(Math.min(mOffset + PAGE, mTotal))} of ${num(mTotal)}` : "";
+      $("#mPrev").disabled = mOffset === 0;
+      $("#mNext").disabled = mOffset + PAGE >= mTotal;
+      $("#mPrev").hidden = $("#mNext").hidden = false;
+    }).catch((e) => { $("#matchMsg").textContent = e.message; $("#matchMsg").className = "msg bad"; });
+  }
+  function loadClubGames() {
+    call("GET", "/api/admin/club-games").then((d) => {
+      $("#matchTable").innerHTML = d.games.length ? `<table><thead><tr><th>When</th><th>Home</th><th>Score</th><th>Away</th><th></th></tr></thead><tbody>${
+        d.games.map((g) => `<tr><td>${esc(when(g.created))}</td><td>${esc(g.home)}</td><td><span class="score">${int(g.home_score)} - ${int(g.away_score)}</span></td>
+          <td>${esc(g.away)}</td><td class="muted">${g.overtime ? "Overtime" : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No club games yet.</p>`;
+      $("#matchCount").textContent = `${num(d.games.length)} most recent`;
+      $("#mPrev").hidden = $("#mNext").hidden = true;
+    }).catch((e) => { $("#matchMsg").textContent = e.message; $("#matchMsg").className = "msg bad"; });
+  }
+  function matchMsg(text, ok) { $("#matchMsg").textContent = text; $("#matchMsg").className = "msg " + (ok ? "ok" : "bad"); }
+  $("#matchTable").addEventListener("click", (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.edit) { editing = t.dataset.edit; matchMsg("", true); loadMatches(); return; }
+    if (t.hasAttribute("data-cancel")) { editing = ""; loadMatches(); return; }
+    if (t.dataset.save) {
+      const hs = $("#eHost").value, gs = $("#eGuest").value;
+      if (!/^\d{1,2}$/.test(hs) || !/^\d{1,2}$/.test(gs)) return matchMsg("Enter both scores as whole numbers, 0 to 99.");
+      if (!confirm(`Set match ${t.dataset.save} to ${hs}-${gs}? Every rating is counted again.`)) return;
+      t.disabled = true;
+      call("POST", "/api/admin/matches/" + encodeURIComponent(t.dataset.save), { action: "score", host_score: +hs, guest_score: +gs })
+        .then(() => { editing = ""; matchMsg("Score saved. Ratings counted again.", true); loadMatches(); })
+        .catch((err) => { t.disabled = false; matchMsg(err.message); });
+    }
+    if (t.dataset.void) {
+      if (!confirm(`Void match ${t.dataset.void}? It comes off both players' records.`)) return;
+      t.disabled = true;
+      call("POST", "/api/admin/matches/" + encodeURIComponent(t.dataset.void), { action: "void" })
+        .then(() => { editing = ""; matchMsg("Match voided. Ratings counted again.", true); loadMatches(); })
+        .catch((err) => { t.disabled = false; matchMsg(err.message); });
+    }
+  });
+  const refilter = () => { mOffset = 0; editing = ""; loadMatches(); };
+  $("#mStatus").addEventListener("change", refilter);
+  $("#mMode").addEventListener("change", refilter);
+  let typeTimer = 0;
+  $("#mPlayer").addEventListener("input", () => { clearTimeout(typeTimer); typeTimer = setTimeout(refilter, 300); });
+  $("#mPrev").addEventListener("click", () => { mOffset = Math.max(0, mOffset - PAGE); loadMatches(); });
+  $("#mNext").addEventListener("click", () => { mOffset += PAGE; loadMatches(); });
+  $("#mClubs").addEventListener("click", () => {
+    clubs = !clubs;
+    $("#mClubs").textContent = clubs ? "Versus matches" : "EASHL club games";
+    for (const id of ["#mStatus", "#mMode", "#mPlayer"]) $(id).hidden = clubs;
+    matchMsg("", true);
+    loadMatches();
+  });
+
+  // --- Players ---
+  const ROLES = ["", "dev", "donator"];
+  function loadPlayers() {
+    const q = new URLSearchParams({ sort: $("#pSort").value, limit: 200 });
+    if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
+    call("GET", "/api/admin/players?" + q).then((d) => {
+      $("#playerCount").textContent = `${num(d.total)} accounts. Showing up to 200.`;
+      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th></tr></thead><tbody>${
+        d.players.map((p) => `<tr><td><a class="person" href="/#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></td>
+          <td>${esc(day(p.joined))}</td><td class="num">${p.placed ? num(p.rating) : `<span class="muted">${num(p.rating)}</span>`}</td>
+          <td class="num">${num(p.ranked_games)}</td><td class="num">${num(p.wins)}-${num(p.losses)}-${num(p.draws)}</td>
+          <td>${p.discord ? esc(p.discord) : '<span class="muted">-</span>'}</td>
+          <td>${p.online ? `<span class="online">${p.online === "game" ? "In the game" : "In RinkSide"}</span>` : ""}</td>
+          <td><select class="field" data-role="${esc(p.username)}" aria-label="${esc(p.username)}'s role">${ROLES.map((r) =>
+            `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Nobody like that.</p>`;
+    }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
+  }
+  $("#playerTable").addEventListener("change", (e) => {
+    const s = e.target.closest("select[data-role]");
+    if (!s) return;
+    s.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(s.dataset.role)}/role`, { role: s.value })
+      .then((d) => { $("#playerMsg").textContent = `${d.username}'s role is now ${d.role || "none"}.`; $("#playerMsg").className = "msg ok"; })
+      .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; loadPlayers(); })
+      .finally(() => { s.disabled = false; });
+  });
+  let searchTimer = 0;
+  $("#pSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadPlayers, 300); });
+  $("#pSort").addEventListener("change", loadPlayers);
+
+  // --- Log ---
+  function loadLog() {
+    call("GET", "/api/admin/log").then((d) => {
+      $("#logTable").innerHTML = d.entries.length ? `<table><thead><tr><th>When</th><th>Admin</th><th>Change</th><th>What</th><th>Details</th></tr></thead><tbody>${
+        d.entries.map((e) => `<tr><td>${esc(when(e.t))}</td><td>${esc(e.admin)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td class="muted">${esc(e.detail)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No changes yet.</p>`;
+    }).catch(() => {});
+  }
+
+  function start() {
+    const first = location.hash.slice(1);
+    show(["overview", "matches", "players", "log"].includes(first) ? first : "overview");
+  }
+})();
+</script>
+</body>
+</html>
