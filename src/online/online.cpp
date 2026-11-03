@@ -122,8 +122,7 @@ std::string IpStr(uint32_t net) {
 // The XUID profile.cpp signs in with (FNV-1a of the lowercased profile name in
 // the Live form), which keeps a player's tunnel address the same across runs.
 uint64_t TunnelXuid() {
-  const char* env = std::getenv("NHL_PROFILE_NAME");
-  std::string name = env && *env ? env : "Player";
+  std::string name = nhl::online::ProfileIdName();
   name.resize(std::min<size_t>(name.size(), 15));
   uint32_t h = 2166136261u;
   for (char ch : name) h = (h ^ uint8_t(std::tolower(uint8_t(ch)))) * 16777619u;
@@ -278,6 +277,12 @@ uint64_t OnlineXuid(uint64_t offline_xuid) {
   return 0x0009000000000000ull | (offline_xuid & 0x0000FFFFFFFFFFFFull);
 }
 
+std::string ProfileIdName() {
+  for (const char* var : {"NHL_PROFILE_ID", "NHL_PROFILE_NAME"})
+    if (const char* v = std::getenv(var); v && *v) return v;
+  return "Player";
+}
+
 }  // namespace nhl::online
 
 namespace {
@@ -398,8 +403,8 @@ uint64_t Identity() {
       for (int i = 0; i < 8; ++i) h = (h ^ ((v >> (i * 8)) & 0xFF)) * 1099511628211ull;
     };
     mix(Cfg().local);
-    if (const char* n = std::getenv("NHL_PROFILE_NAME")) {
-      for (const char* c = n; *c; ++c) mix(uint8_t(*c));
+    if (std::getenv("NHL_PROFILE_ID") || std::getenv("NHL_PROFILE_NAME")) {
+      for (char c : nhl::online::ProfileIdName()) mix(uint8_t(c));
     }
     return h;
   }();
@@ -1509,8 +1514,7 @@ extern "C" REX_FUNC(sub_830D74C0) {
   if (!Cfg().enabled || !accepted || !ctx.r4.u32) return __imp__sub_830D74C0(ctx, base);
   uint8_t* x = base + ctx.r4.u32;
   std::memset(x, 0, 84);
-  const char* me = std::getenv("NHL_PROFILE_NAME");
-  StoreBE64(x + 0, XuidForName(me && *me ? me : "Player"));
+  StoreBE64(x + 0, XuidForName(nhl::online::ProfileIdName()));
   StoreBE64(x + 8, accepted->from);
   StoreBE32(x + 16, kTitleId);
   std::memcpy(x + 20, accepted->info.data(), std::min(accepted->info.size(), kSessionInfoSize));

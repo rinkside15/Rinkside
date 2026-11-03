@@ -35,6 +35,12 @@ bool PinnedLocalAddr();
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);
 
+// The name the player's XUID is built from: the one the account signed up with
+// (NHL_PROFILE_ID, from the launcher), which stays the same when the username
+// changes, so saves, clubs and the tunnel address stay the player's. Else the
+// profile name (NHL_PROFILE_NAME), else "Player".
+std::string ProfileIdName();
+
 }  // namespace nhl::online
 
 namespace nhl::online {

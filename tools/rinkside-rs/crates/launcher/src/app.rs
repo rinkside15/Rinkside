@@ -22,7 +22,7 @@ use rinkside_core::{launch, mover, packs, paths, updater};
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
 use crate::profile;
-use crate::view::{Friend, OnlinePlayer, Profile, View};
+use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
 
@@ -76,10 +76,16 @@ pub struct App {
     /// Who is online (/api/online), polled with the friends.
     online: Job<HttpResult>,
     online_body: Value,
+    /// Games, queues and lobby rooms (/api/lobbies), polled on the Play page.
+    lobbies: Job<HttpResult>,
+    lobbies_at: Option<Instant>,
     known_incoming: BTreeSet<String>,
     friends_first: bool,
     password: Job<HttpResult>,
     password_changes: i32,
+    /// A username change (/api/account/username).
+    rename: Job<HttpResult>,
+    renames: i32,
     /// Sign in or link with Discord: the browser flow, waited on here (discord_flow).
     discord: Job<HttpResult>,
     discord_cancel: Arc<AtomicBool>,
@@ -176,9 +182,13 @@ impl App {
             friends_at: None,
             online: Job::default(),
             online_body: Value::Null,
+            lobbies: Job::default(),
+            lobbies_at: None,
             known_incoming: BTreeSet::new(),
             friends_first: true,
             password: Job::default(),
+            rename: Job::default(),
+            renames: 0,
             discord: Job::default(),
             discord_cancel: Arc::default(),
             discord_code: Arc::default(),
@@ -291,10 +301,12 @@ impl App {
             } else if r.str("status") == "signed_in" {
                 self.cfg.token = r.str("token");
                 self.cfg.username = r.str("username");
+                self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
                 self.me_for = Some(self.cfg.token.clone());
                 self.apply_discord(&r.body);
+                self.apply_names(&r.body);
                 self.stats_for = None;
                 let user = self.cfg.username.clone();
                 self.reset_key = r.str("reset");
@@ -323,6 +335,25 @@ impl App {
         self.view.discord_busy = self.discord.busy();
         self.view.discord_code = if self.view.discord_busy { self.discord_code.lock().unwrap().clone() } else { String::new() };
         self.view.discord_unlink_busy = self.discord_unlink.busy();
+    }
+
+    /// The username, the sign-up name and when the username may change again, from
+    /// /api/me (or a sign-in or rename answer). A change made on the website shows here.
+    fn apply_names(&mut self, body: &Value) {
+        let mut changed = false;
+        if let Some(name) = body["username"].as_str().filter(|n| !n.is_empty() && *n != self.cfg.username) {
+            self.cfg.username = name.to_string();
+            self.stats_for = None;
+            changed = true;
+        }
+        if let Some(id) = body["id_name"].as_str().filter(|n| *n != self.cfg.id_name) {
+            self.cfg.id_name = id.to_string();
+            changed = true;
+        }
+        if changed {
+            self.cfg.save();
+        }
+        self.view.next_rename = body["next_rename"].as_f64().unwrap_or(0.0);
     }
 
     /// The Discord link and password state from /api/me (or a Discord answer).
@@ -720,6 +751,19 @@ impl App {
         }
     }
 
+    /// The Play page's live line: open drop-ins first, then who's searching, then the
+    /// games being played. Polled every 15 s while the page is up.
+    fn poll_lobbies(&mut self, on_page: bool) {
+        if on_page && !self.lobbies.busy() && self.lobbies_at.map(|t| t.elapsed() > Duration::from_secs(15)).unwrap_or(true) {
+            let work = self.api("GET", "/api/lobbies".into(), None);
+            self.lobbies.run(work);
+            self.lobbies_at = Some(Instant::now());
+        }
+        if let Some(r) = self.lobbies.take() {
+            self.view.live = if r.ok() { live_items(&r.body) } else { Vec::new() };
+        }
+    }
+
     fn friend_action(&mut self, method: &'static str, name: String) {
         if self.friend_action.busy() || name.is_empty() {
             return;
@@ -968,6 +1012,14 @@ impl App {
                 self.stats_for = None;
                 self.me_for = None;
             }
+            "change_username" => {
+                let name = text("name").trim().to_string();
+                if name.is_empty() || name == self.cfg.username || self.rename.busy() {
+                    return;
+                }
+                let work = self.api("POST", "/api/account/username".into(), Some(json!({"username": name})));
+                self.rename.run(work);
+            }
             "change_password" => {
                 if text("fresh") != text("again") {
                     self.toast("The new passwords don't match");
@@ -1041,6 +1093,8 @@ impl App {
                 if !name.is_empty() {
                     self.cfg.username = name;
                 }
+                // A new account's sign-up name is its username ("").
+                self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
                 self.view.page = "Play".into();
@@ -1124,6 +1178,23 @@ impl App {
                 self.toast(msg);
             }
         }
+        if let Some(r) = self.rename.take() {
+            if r.ok() {
+                self.apply_names(&r.body);
+                self.renames += 1;
+                let user = self.cfg.username.clone();
+                let note = if self.game_running() {
+                    format!("You're now {user}. Restart the game to play under it")
+                } else {
+                    format!("You're now {user}")
+                };
+                self.toast(note);
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+        }
+        self.view.rename_busy = self.rename.busy();
+        self.view.renames = self.renames;
         self.view.report_busy = self.report.busy();
 
         // Account state.
@@ -1141,6 +1212,7 @@ impl App {
         if let Some(r) = self.me.take() {
             if r.ok() {
                 self.apply_discord(&r.body);
+                self.apply_names(&r.body);
             } else {
                 self.signed_out(&r);
             }
@@ -1176,6 +1248,9 @@ impl App {
             self.view.recent.clear();
         }
         self.view.profile_busy = self.stats.busy();
+
+        // What's going on online, while the Play page is up.
+        self.poll_lobbies(page == "Play");
 
         // Friends.
         self.poll_friends(self.view.friends_open && page != "Account");
@@ -1615,15 +1690,79 @@ fn demo(v: &mut View) {
         player("sniper99", true, "Playing Team Play", ""),
         player("twigs", false, "In launcher", ""),
     ];
+    v.live = vec![
+        LiveItem { what: "EASHL Drop-In".into(), detail: "4 spots open".into(), tone: "open".into() },
+        LiveItem { what: "Ranked".into(), detail: "2 searching".into(), tone: String::new() },
+        LiveItem { what: "3 games".into(), detail: "being played".into(), tone: String::new() },
+    ];
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;
     v.outgoing = vec!["canucks99".into()];
 }
 
+/// What /api/lobbies says, as the Play page's live line (at most four items).
+fn live_items(body: &Value) -> Vec<LiveItem> {
+    let mut items = Vec::new();
+    let mut playing = 0;
+    for g in body.get("games").and_then(Value::as_array).into_iter().flatten() {
+        let mode = g.get("mode").and_then(Value::as_str).unwrap_or("");
+        let players = g.get("players").and_then(Value::as_array).map_or(0, Vec::len) as i64;
+        let capacity = g.get("capacity").and_then(Value::as_i64).unwrap_or(0);
+        let live = g.get("playing").and_then(Value::as_bool).unwrap_or(false);
+        if live {
+            playing += 1;
+        } else if mode.starts_with("EASHL Drop") && capacity > players {
+            let open = capacity - players;
+            items.push(LiveItem {
+                what: mode.into(),
+                detail: format!("{open} {} open", if open == 1 { "spot" } else { "spots" }),
+                tone: "open".into(),
+            });
+        }
+    }
+    for q in body.get("queues").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(mode), Some(n)) = (q.get("mode").and_then(Value::as_str), q.get("players").and_then(Value::as_i64)) else {
+            continue;
+        };
+        items.push(LiveItem { what: mode.into(), detail: format!("{n} searching"), tone: String::new() });
+    }
+    if playing > 0 {
+        items.push(LiveItem {
+            what: format!("{playing} {}", if playing == 1 { "game" } else { "games" }),
+            detail: "being played".into(),
+            tone: String::new(),
+        });
+    }
+    items.truncate(4);
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_line_from_lobbies() {
+        let body = json!({
+            "games": [
+                {"mode": "EASHL Drop-In", "playing": false, "capacity": 12, "players": ["a", "b"]},
+                {"mode": "EASHL Drop-In", "playing": false, "capacity": 12, "players": ["c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]},
+                {"mode": "Versus", "playing": true, "capacity": 2, "players": ["x", "y"]},
+                {"mode": "Team Play", "playing": true, "capacity": 12, "players": ["z"]}
+            ],
+            "queues": [{"mode": "Ranked", "players": 2}]
+        });
+        let items = live_items(&body);
+        let line: Vec<String> = items.iter().map(|i| format!("{}: {} ({})", i.what, i.detail, i.tone)).collect();
+        assert_eq!(line, [
+            "EASHL Drop-In: 10 spots open (open)",
+            "EASHL Drop-In: 1 spot open (open)",
+            "Ranked: 2 searching ()",
+            "2 games: being played ()",
+        ]);
+        assert!(live_items(&Value::Null).is_empty());
+    }
 
     #[test]
     fn accepting_and_removing_show_at_once() {

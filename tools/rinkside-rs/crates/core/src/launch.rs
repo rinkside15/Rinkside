@@ -27,6 +27,10 @@ pub fn game_env(cfg: &Config) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     let name = if cfg.username.is_empty() { "Player" } else { &cfg.username };
     env.insert("NHL_PROFILE_NAME".into(), name.to_string());
+    // The XUID (saves, clubs, friends) stays built from the sign-up name.
+    if !cfg.username.is_empty() {
+        env.insert("NHL_PROFILE_ID".into(), cfg.id_name().to_string());
+    }
     env.insert("NHL_MATCH_SERVER".into(), cfg.server.clone());
     if !cfg.token.is_empty() {
         env.insert("NHL_ACCOUNT_TOKEN".into(), cfg.token.clone());
@@ -128,6 +132,25 @@ pub fn running(child: &mut Option<Child>) -> bool {
     match child {
         Some(c) => matches!(c.try_wait(), Ok(None)),
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn renamed_account_keeps_its_game_id() {
+        let mut cfg = Config::default();
+        cfg.username = "Ace".into();
+        let env = game_env(&cfg);
+        assert_eq!((env["NHL_PROFILE_NAME"].as_str(), env["NHL_PROFILE_ID"].as_str()), ("Ace", "Ace"));
+        cfg.id_name = "Alice_1".into();
+        let env = game_env(&cfg);
+        assert_eq!((env["NHL_PROFILE_NAME"].as_str(), env["NHL_PROFILE_ID"].as_str()), ("Ace", "Alice_1"));
+        assert_eq!(cfg.id_name(), "Alice_1");
+        // Offline, no account: the game's own default.
+        assert!(!game_env(&Config::default()).contains_key("NHL_PROFILE_ID"));
     }
 }
 

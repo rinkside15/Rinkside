@@ -187,6 +187,39 @@
   .people a { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--paper); text-decoration: none; font-weight: 600; font-size: 14px; box-shadow: inset 0 0 0 1px var(--rule); transition: box-shadow .2s, transform .2s var(--spring); }
   .people a:hover { box-shadow: inset 0 0 0 1.5px var(--ink); transform: translateY(-1px); }
   .people .tag { font-size: 11px; font-weight: 800; color: var(--good); }
+  /* --- Lobbies: Community > Lobby's rooms and who is in them --- */
+  .rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; margin-top: 16px; }
+  .sub-h { margin-top: 44px; font-size: 22px; }
+  .queues { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+  .queues:empty { display: none; }
+  .queues { gap: 8px 28px; }
+  .queue { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; color: var(--ink-2); }
+  .queue b { font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .queue .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { .queue .dot { animation: none; } }
+  .game .room-count { font-size: 14px; font-weight: 700; }
+  .game .live { color: var(--good); }
+  .versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; margin-top: 18px; }
+  .versus .vs { align-self: center; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--ink-3); }
+  .side h4 { margin: 0 0 8px; font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
+  .side .people { margin-top: 0; flex-direction: column; align-items: flex-start; }
+  .side.right { text-align: right; } .side.right .people { align-items: flex-end; }
+  .room { display: flex; flex-direction: column; min-height: 168px; }
+  .room-head { display: flex; align-items: baseline; gap: 12px; }
+  .room-head h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .room-count { font-size: 15px; font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .room-count b { font-size: 26px; font-weight: 800; color: var(--ink); letter-spacing: -.02em; }
+  .room-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--ink-3); }
+  .kind { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 800; color: var(--kind-c, var(--ink-2)); }
+  .kind::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .room-kind .ic { width: 14px; height: 14px; }
+  .room .people { margin-top: 18px; gap: 10px 18px; }
+  .room .people a { flex-direction: row; padding: 0; background: none; box-shadow: none; font-size: 15px; }
+  .room .people a:hover { box-shadow: none; text-decoration: underline; text-underline-offset: .2em; }
+  .room .people small { font-size: 12px; font-weight: 600; color: var(--ink-3); margin-left: 2px; }
+  .room .people .busy { color: var(--good); }
+  .room-empty { margin-top: auto; padding-top: 18px; font-size: 14px; color: var(--ink-3); }
   .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--ground); font-size: 13px; font-weight: 800; flex: none; overflow: hidden; }
   .av img { width: 100%; height: 100%; object-fit: cover; }
   .who-cell { display: inline-flex; align-items: center; gap: 10px; }
@@ -390,6 +423,7 @@
     <a class="brand" href="#top" data-home><img src="logo.svg" alt="" width="32" height="32">RinkSide</a>
     <ul class="links">
       <li><a href="#online" data-home>Online</a></li>
+      <li><a href="#lobbies" data-home>Lobbies</a></li>
       <li><a href="#standings" data-home>Standings</a></li>
       <li><a href="#clubs" data-home>Clubs</a></li>
       <li><a href="#results" data-home>Results</a></li>
@@ -447,6 +481,19 @@
       <p class="muted" id="counts">Loading.</p>
       <ul class="people" id="people"></ul>
     </div>
+  </div>
+</section>
+
+<section id="lobbies" aria-labelledby="h-lobbies">
+  <div class="wrap">
+    <div class="mark blue reveal" aria-hidden="true"></div>
+    <h2 id="h-lobbies" class="reveal">Lobbies</h2>
+    <p class="lede reveal">Games going on right now, and who's hanging out in the game's Community &gt; Lobby rooms.</p>
+    <div class="queues reveal" id="queues" aria-live="polite"></div>
+    <h3 class="sub-h reveal">Games</h3>
+    <div class="rooms reveal" id="games" aria-live="polite"><p class="muted">Loading.</p></div>
+    <h3 class="sub-h reveal">Rooms</h3>
+    <div class="rooms reveal" id="rooms" aria-live="polite"><p class="muted">Loading.</p></div>
   </div>
 </section>
 
@@ -658,7 +705,7 @@
   function refreshMe() {
     if (!me) { renderNav(); return Promise.resolve(); }
     return call("GET", "/api/me").then((d) => {
-      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password };
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0 };
       saveSession();
       renderNav();
       if (!friends) loadFriends();
@@ -867,6 +914,57 @@
   loadOnline();
   setInterval(loadOnline, 30000);
 
+  // --- Lobbies (refreshed) -------------------------------------------------------------
+  const LOCK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
+  const GAME_MODES = { Ranked: "var(--red)", Versus: "var(--blue)", "Team Play": "var(--good)", "EASHL Drop-In": "var(--rank-3)",
+    "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
+  const chips = (list) => `<ul class="people">${list.map((p) =>
+    `<li><a href="#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></li>`).join("")}</ul>`;
+  function gameCard(g) {
+    const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
+    const state = g.playing ? `<span class="live">Playing${g.minutes ? `, ${g.minutes} min` : ""}</span>`
+      : open && g.mode.startsWith("EASHL Drop") ? `<span class="live">${num(open)} ${open === 1 ? "spot" : "spots"} open</span>` : "Setting up";
+    // Who plays whom: two players face each other; an EASHL club game is club against club.
+    let body;
+    const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
+      : g.players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [g.players[0]]], [null, [g.players[1]]]] : null;
+    if (sides) {
+      body = `<div class="versus">${sides.map(([name, list], i) =>
+        `<div class="side ${i ? "right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${chips(list)}</div>`).join('<span class="vs">VS</span>')}</div>`;
+    } else {
+      body = chips(g.players);
+    }
+    return `<article class="card room game">
+      <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
+        <span class="room-count">${state}</span></div>
+      ${body}
+    </article>`;
+  }
+  function loadLobbies() {
+    api("/api/lobbies").then((d) => {
+      $("#queues").innerHTML = (d.queues || []).map((q) =>
+        `<span class="queue"><span class="dot" aria-hidden="true"></span><b>${num(q.players)}</b> searching for ${esc(q.mode)}</span>`).join("");
+      $("#games").innerHTML = (d.games || []).length ? d.games.map(gameCard).join("")
+        : `<p class="muted">No games right now.</p>`;
+      $("#rooms").innerHTML = d.rooms.length ? d.rooms.map((r) => {
+        const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
+        const n = r.members.length;
+        const people = r.members.map((m) => {
+          const busy = m.status && m.status !== "In menus";
+          return `<li><a href="#player/${encodeURIComponent(m.username)}">${av(m.username, m.avatar)}${esc(m.username)}${busy ? `<small class="busy">${esc(m.status)}</small>` : ""}</a></li>`;
+        }).join("");
+        return `<article class="card room">
+          <div class="room-head"><h3>${esc(r.name)}</h3><span class="room-count"><b>${num(n)}</b> ${n === 1 ? "player" : "players"}</span></div>
+          <div class="room-kind"><span class="kind" style="--kind-c:${color}">${kind}</span>${r.locked ? `${LOCK}<span>Password</span>` : ""}${r.kind === "player" && r.host ? `<span>Host: ${esc(r.host)}</span>` : ""}</div>
+          ${n ? `<ul class="people">${people}</ul>` : `<p class="room-empty">Nobody here right now.</p>`}
+        </article>`;
+      }).join("") : `<p class="muted">The lobbies show here when the game server is up.</p>`;
+    }).catch(() => { $("#rooms").innerHTML = `<p class="muted">${fail("the lobbies")}</p>`; });
+  }
+  loadLobbies();
+  setInterval(loadLobbies, 15000);
+
   // --- Results ------------------------------------------------------------------------
   api("/api/summary").then((s) => {
     $("#totals").textContent = `${num(s.players)} players have played ${num(s.games)} online games.`;
@@ -957,6 +1055,7 @@
       Promise.all(rivalsOf(p).map((o) => api(`/api/players/${encodeURIComponent(p.username)}/vs/${encodeURIComponent(o)}`).catch(() => null))),
     ])).then(([p, hist, h2h]) => {
       if (mine !== token) return;
+      // A link to a name the player had before lands on the address of the name they have now.
       if (location.pathname !== purl(p.username)) history.replaceState(null, "", purl(p.username));
       if (isMe(p.username) && me.discord) p.avatar = me.discord.avatar;
       if (isMe(p.username) && me.discord === null) p.avatar = "";
@@ -1101,8 +1200,21 @@
             <p class="code" id="linkCode"></p><button type="button" class="link" data-acct="cancel">Cancel</button></div></div>`;
     const reset = !!resetKey;
     const setting = me.has_password === false || reset;
+    const waiting = (me.next_rename || 0) * 1000 > Date.now();
+    const when = new Date((me.next_rename || 0) * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const nameRow = `<div class="acct-row"><div class="txt"><b>Username</b><span>${waiting
+        ? `You can change it again on ${esc(when)}.`
+        : "Once a week. Your stats, friends, club and saves stay with you, and links to your old name still work."}</span></div>
+          <form class="pw" id="nameForm" novalidate>
+            <div class="field"><input id="nameNew" placeholder="New username" maxlength="15" autocomplete="off" spellcheck="false"
+              aria-label="New username"${waiting ? " disabled" : ""}></div>
+            <button type="submit" class="pill"${waiting ? " disabled" : ""}>Change username</button>
+          </form>
+          <p class="form-err${nameNote ? " form-ok" : ""}" id="nameMsg" role="status" style="flex-basis:100%;margin-top:0">${esc(nameNote)}</p></div>`;
+    nameNote = "";
     return `<div class="card acct" id="acct"><h3>Your account</h3><p class="muted">Signed in on this browser as ${esc(me.username)}.</p>
       <div class="acct-rows">${discordRow}
+        ${nameRow}
         <div class="acct-row"><div class="txt"><b>${reset ? "Set a new password" : setting ? "Set a password" : "Password"}</b><span>${reset
           ? "You signed in with Discord, so your old password isn't needed." : setting
           ? "Then you can also sign in with your username." : "Changing it signs you out everywhere else."}</span></div>
@@ -1116,6 +1228,8 @@
           <button type="button" class="pill line" data-acct="signout">Sign out</button></div>
       </div></div>`;
   }
+  // Shown once on the account card after a username change (the profile redraws under the new name).
+  let nameNote = "";
   const acctMsg = (t, ok) => { const m = $("#acctMsg"); if (m) { m.textContent = t || ""; m.classList.toggle("form-ok", !!ok); } };
   function redrawAccount(msg, ok) {
     const box = $("#acct");
@@ -1154,6 +1268,22 @@
       if (where && where.id === "friendBox") $("#friendBox")?.insertAdjacentHTML("beforeend", msg);
       else $("#friendsCard")?.insertAdjacentHTML("beforeend", msg);
     }));
+  });
+  $("#profile").addEventListener("submit", (e) => {
+    if (e.target.id !== "nameForm" || !me) return;
+    e.preventDefault();
+    const name = $("#nameNew").value.trim(), msg = $("#nameMsg"), btn = e.target.querySelector("button");
+    const say = (t) => { msg.textContent = t; msg.classList.remove("form-ok"); };
+    if (!/^[A-Za-z0-9_]{3,15}$/.test(name)) return say("Use 3 to 15 letters, digits or _.");
+    if (name === me.username) return say("That's already your username.");
+    btn.disabled = true;
+    call("POST", "/api/account/username", { username: name }).then((d) => {
+      me = { ...me, username: d.username, next_rename: d.next_rename || 0 };
+      saveSession();
+      renderNav();
+      nameNote = `You're now ${d.username}. The game uses it the next time it starts.`;
+      go(purl(d.username), true);
+    }).catch((err) => { btn.disabled = false; say(err.message); });
   });
   $("#profile").addEventListener("submit", (e) => {
     if (e.target.id !== "pwForm" || !me) return;
