@@ -142,6 +142,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
+    # Online shootouts: the shootout camera follows the shooter, not into the crowd.
+    target_sources(nhllegacy PRIVATE src/shootout_camera.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
