@@ -2364,7 +2364,8 @@ class DiscordAuth:
             return {"status": "linked", **info}
         with self.accounts._lock:
             name = self.accounts._db.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()[0]
-        out = {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info}
+        out = {"status": "signed_in", "token": self.accounts.new_session(uid), "username": name, **info,
+               **self.accounts.name_info(uid)}
         if flow["mode"] == "reset":
             # One new password without the current one, within RESET_TTL.
             key = secrets.token_urlsafe(24)
