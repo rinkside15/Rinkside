@@ -734,6 +734,24 @@ bool IsUdpSocket(uint32_t socket) {
          type == SOCK_DGRAM;
 }
 
+// The port a socket stands for in the tunnel when the system could not give it the one the
+// game asked for (see bind). LocalPort reports it instead of the real one.
+std::mutex g_tunnel_port_mutex;
+std::unordered_map<SOCKET, uint16_t> g_tunnel_port;  // native socket -> asked port
+
+void SetTunnelPort(SOCKET native, uint16_t port) {
+  std::lock_guard lock(g_tunnel_port_mutex);
+  if (port) g_tunnel_port[native] = port; else g_tunnel_port.erase(native);
+}
+
+bool TunnelPortOf(SOCKET native, uint16_t& port) {
+  std::lock_guard lock(g_tunnel_port_mutex);
+  auto it = g_tunnel_port.find(native);
+  if (it == g_tunnel_port.end()) return false;
+  port = it->second;
+  return true;
+}
+
 REX_HOOK_RAW(__imp__NetDll_bind) {
   NHL_SDK(NetDll_bind);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
@@ -742,9 +760,40 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
   const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0 && IsUdpSocket(sock);
   if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
+  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(sock);
+  const SOCKET native = object ? SOCKET(object->native_handle()) : INVALID_SOCKET;
+  if (native != INVALID_SOCKET) SetTunnelPort(native, 0);  // a reused handle starts clean
+  const PPCContext before = ctx;
   WSASetLastError(0);
   CallSdk();
-  ForwardWsaError(ctx, base, WSAGetLastError());
+  int error = WSAGetLastError();
+  // The peer socket asks for port 1000, which Linux keeps for root: under Wine/Proton the
+  // bind fails (WSAEACCES) and the socket ends up on a port of the system's choosing. The
+  // tunnel delivers peer datagrams by port, so neither side's datagrams ever reached the
+  // other: no peer-hosted game (Online Versus) connected on Linux, while Team Play (to the
+  // server) did. Through the tunnel the real port doesn't matter: bind any port and keep
+  // the asked one as the socket's tunnel port (LocalPort). Also covers a port another
+  // program holds.
+  const uint16_t asked = sa ? uint16_t((sa[2] << 8) | sa[3]) : 0;
+  if (ctx.r3.u32 != 0 && asked != 0 && native != INVALID_SOCKET && Cfg().enabled &&
+      Cfg().tunnel != INVALID_SOCKET && IsUdpSocket(sock)) {
+    ctx = before;
+    sa[2] = sa[3] = 0;
+    WSASetLastError(0);
+    CallSdk();
+    sa[2] = uint8_t(asked >> 8);
+    sa[3] = uint8_t(asked);
+    if (ctx.r3.u32 == 0) {
+      SetTunnelPort(native, asked);
+      sockaddr_in local{};
+      int len = sizeof(local);
+      ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len);
+      REXLOG_WARN("[online] bind to port {} failed (error {}): bound port {} instead; the tunnel "
+                  "still carries it as {}", asked, error, ntohs(local.sin_port), asked);
+    }
+    error = WSAGetLastError();
+  }
+  ForwardWsaError(ctx, base, error);
   if (swap) std::memcpy(sa + 4, &orig_ip, 4);
   if (Cfg().trace && sa) {
     REXLOG_INFO("[online] bind(sock {:08X}, {}:{}) -> {:08X}", sock,
@@ -1123,6 +1172,7 @@ bool Tunneled() { return Cfg().tunnel != INVALID_SOCKET; }
 bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
 
 uint16_t LocalPort(SOCKET native) {
+  if (uint16_t port; TunnelPortOf(native, port)) return port;
   sockaddr_in local{};
   int len = sizeof(local);
   return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
@@ -1909,6 +1959,9 @@ REX_HOOK_RAW(__imp__NetDll_getsockname) {
     ctx.r3.u64 = 0xFFFFFFFF;
     return;
   }
+  // A socket that could not have the port it asked for (bind) reports that port: the game
+  // sends to its peers on its own port number, as on the Xbox every copy has the same one.
+  if (uint16_t port; TunnelPortOf(native, port)) local.sin_port = htons(port);
   StoreFrom(base, name, namelen, local);
   if (Cfg().trace)
     REXLOG_INFO("[online] getsockname({:08X}) -> {}:{}", socket, IpStr(local.sin_addr.s_addr),
