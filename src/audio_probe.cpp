@@ -150,6 +150,28 @@ void WriteWavHeader(FILE* f, uint64_t frames) {
   std::fwrite("data", 1, 4, f); u32(data);
   std::fseek(f, 0, SEEK_END);
 }
+// NHL_MIX_STAMPS=<file> (with NHL_MIX_DUMP): binary {u32 kind, u32 index, i64 ns}
+// records on one steady clock: kind 0 = mix block <index> written to the WAV
+// (256 samples), kind 1 = the game's D3D Swap (sub_827F0F38, one per rendered
+// frame). Maps every frame boundary onto the WAV's sample clock so the audio
+// envelope can be folded by frame phase.
+FILE* g_stamp_file = nullptr;
+std::mutex g_stamp_mutex;
+void MixStamp(uint32_t kind, uint32_t index) {
+  static const char* path = std::getenv("NHL_MIX_STAMPS");
+  if (!path) return;
+  if (kind != 0 && !g_mix_file) return;  // frames only once the WAV is running
+  struct { uint32_t kind, index; int64_t ns; } rec{kind, index,
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count()};
+  std::lock_guard lock(g_stamp_mutex);
+  if (!g_stamp_file) {
+    g_stamp_file = std::fopen(path, "wb");
+    if (!g_stamp_file) { path = nullptr; return; }
+  }
+  std::fwrite(&rec, sizeof(rec), 1, g_stamp_file);
+  if (kind == 0 && index % 188 == 0) std::fflush(g_stamp_file);
+}
 void DumpMix(uint32_t buffer, uint8_t* base) {
   static const char* path = std::getenv("NHL_MIX_DUMP");
   if (!path) return;
@@ -166,6 +188,7 @@ void DumpMix(uint32_t buffer, uint8_t* base) {
       std::memcpy(&out[s * 6 + c], &v, 4);
     }
   std::fwrite(out, sizeof(out), 1, g_mix_file);
+  MixStamp(0, uint32_t(g_mix_frames / 256));
   g_mix_frames += 256;
   if ((g_mix_frames / 256) % 188 == 0) {  // ~1 s: keep the header valid if killed
     WriteWavHeader(g_mix_file, g_mix_frames);
@@ -173,6 +196,12 @@ void DumpMix(uint32_t buffer, uint8_t* base) {
   }
 }
 }  // namespace
+
+REX_EXTERN(__imp__sub_827F0F38);
+extern "C" REX_FUNC(sub_827F0F38) {
+  MixStamp(1, 0);
+  __imp__sub_827F0F38(ctx, base);
+}
 
 extern "C" REX_FUNC(sub_830AB9B0) {
   const uint32_t buffer = ctx.r4.u32;
