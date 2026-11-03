@@ -148,6 +148,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
+    target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
     target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)
