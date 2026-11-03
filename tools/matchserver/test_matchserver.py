@@ -667,6 +667,67 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/logout", {}, token=new)[0], 200)
         self.assertEqual(self.call("GET", "/api/me", token=new)[0], 401)
 
+    def test_username_change(self):
+        import socket
+        import struct
+        alice, bob = self.register("Alice_1"), self.register("Bob_1")
+        me = self.call("GET", "/api/me", token=alice)[1]
+        self.assertEqual((me["id_name"], me["next_rename"]), ("Alice_1", 0))
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "Bob_1"}, token=alice)[0], 409)
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "no spaces"}, token=alice)[0], 400)
+        status, body = self.call("POST", "/api/account/username", {"username": "Ace"}, token=alice)
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["username"], body["id_name"]), ("Ace", "Alice_1"))
+        self.assertGreater(body["next_rename"], time.time())
+        # Signed in still, under the new name; the password goes with it.
+        self.assertEqual(self.call("GET", "/api/me", token=alice)[1]["username"], "Ace")
+        self.assertEqual(self.call("POST", "/api/login", {"username": "ace", "password": "correct horse"})[1]["id_name"],
+                         "Alice_1")
+        # A week before the next change; capitals only are free.
+        status, body = self.call("POST", "/api/account/username", {"username": "Ace_2"}, token=alice)
+        self.assertEqual(status, 429)
+        self.assertIn("7 days", body["error"])
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "ACE"}, token=alice)[1]["username"], "ACE")
+        # The sign-up name stays the account's for good (the XUID is built from it), the old
+        # name too for a week; the old profile link shows the player under the new name.
+        self.assertEqual(self.call("POST", "/api/register", {"username": "alice_1", "password": "x" * 10})[0], 409)
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "Alice_1"}, token=bob)[0], 409)
+        self.assertEqual(self.call("GET", "/api/players/Alice_1")[1]["username"], "ACE")
+        self.assertEqual(self.call("GET", "/api/players/Alice_1/history")[1]["username"], "ACE")
+
+        # The game signs in with the XUID of the sign-up name, and is verified as ACE.
+        ticket = self.call("POST", "/api/game-ticket", {}, token=alice)[1]["ticket"]
+        xuid = matchserver.xuid_for("Alice_1")
+        g = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        g.settimeout(3)
+        g.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid) + ticket.encode(),
+                 ("127.0.0.1", self.server.tunnel.port))
+        g.recvfrom(64)
+        g.close()
+        verified = self.call("GET", f"/api/server/verify?xuid={xuid}&ip=127.0.0.1",
+                             headers={"X-Server-Key": "blaze-key"})[1]
+        self.assertEqual(verified, {"verified": True, "username": "ACE"})
+        # Friends know the account by its new name and the old XUID.
+        self.call("POST", "/api/friends", {"username": "ACE"}, token=bob)
+        self.call("POST", "/api/friends", {"username": "Bob_1"}, token=alice)
+        self.assertEqual(self.server.friends.user_for_xuid(xuid)[1], "ACE")
+        self.assertTrue(self.call("GET", "/api/friends", token=bob)[1]["friends"][0]["online"])
+
+        # A week on: another change, and the name given up a week ago is free to take.
+        db = self.server.accounts._db
+        with db:
+            db.execute("UPDATE users SET renamed_at = renamed_at - 8 * 86400")
+            db.execute("UPDATE name_history SET changed = changed - 8 * 86400")
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "Alfie"}, token=alice)[0], 200)
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "ACE"}, token=bob)[0], 409)  # held
+        with db:
+            db.execute("UPDATE name_history SET changed = changed - 8 * 86400")
+        self.assertEqual(self.call("POST", "/api/account/username", {"username": "ace"}, token=bob)[0], 200)
+        self.assertEqual(self.call("GET", "/api/players/ace")[1]["username"], "ace")
+        self.assertEqual(self.call("GET", "/api/players/Alice_1")[1]["username"], "Alfie")
+        self.assertEqual(self.server.accounts.xuid("Alfie"), xuid)
+        self.assertEqual(self.server.accounts.xuid("ace"), matchserver.xuid_for("Bob_1"))
+
     # --- Sign in with Discord (DiscordAuth; Discord itself is stood in for) ---
 
     def discord_on(self, profiles):
