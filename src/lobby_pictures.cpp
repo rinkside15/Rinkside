@@ -319,6 +319,17 @@ std::shared_ptr<const Picture> PictureFor(const std::string& url) {
   return nullptr;
 }
 
+std::shared_ptr<const Picture> PictureForName(const std::string& name) {
+  if (name.empty() || !Enabled()) return nullptr;
+  StartWorker();
+  std::string url;
+  {
+    std::lock_guard lock(g_mutex);
+    if (auto it = g_players.find(name); it != g_players.end()) url = it->second;
+  }
+  return PictureFor(url);
+}
+
 std::vector<Label> Current() {
   std::vector<Label> out;
   const auto now = Clock::now();

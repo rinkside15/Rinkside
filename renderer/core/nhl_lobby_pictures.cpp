@@ -59,6 +59,26 @@ bool DrawPicture(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::stri
   return true;
 }
 
+void DrawPerson(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& name, ImVec2 center,
+                float diameter, float alpha, ImU32 disc, ImU32 ink, ImFont* font) {
+  const float r = diameter / 2;
+  const auto picture = nhl::lobby_pictures::PictureForName(name);
+  if (rex::ui::ImmediateTexture* texture = picture ? TextureOf(drawer, *picture) : nullptr) {
+    draw->AddImageRounded(reinterpret_cast<ImTextureID>(texture), ImVec2(center.x - r, center.y - r),
+                          ImVec2(center.x + r, center.y + r), ImVec2(0, 0), ImVec2(1, 1),
+                          IM_COL32(255, 255, 255, int(255 * alpha)), r);
+    return;
+  }
+  const ImU32 a = ImU32(255 * alpha * ((disc >> IM_COL32_A_SHIFT) & 0xFF) / 255) << IM_COL32_A_SHIFT;
+  draw->AddCircleFilled(center, r, (disc & ~IM_COL32_A_MASK) | a, 32);
+  const char letter[2] = {char(std::toupper(static_cast<unsigned char>(name.empty() ? '?' : name[0]))), 0};
+  if (!font) font = ImGui::GetFont();
+  const float size = diameter * 0.46f;
+  const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0, letter);
+  draw->AddText(font, size, ImVec2(center.x - extent.x / 2, center.y - extent.y / 2),
+                (ink & ~IM_COL32_A_MASK) | (ImU32(255 * alpha) << IM_COL32_A_SHIFT), letter);
+}
+
 NhlLobbyPictures::NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer)
     : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {}
 

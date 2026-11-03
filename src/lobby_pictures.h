@@ -58,6 +58,10 @@ std::vector<Label> Current();
 // downloaded; null until then (asking starts the download) or if it won't load.
 std::shared_ptr<const Picture> PictureFor(const std::string& url);
 
+// An online player's picture by username (/api/online), as PictureFor; null for
+// someone not online, without a picture, or not downloaded yet. For the chat.
+std::shared_ptr<const Picture> PictureForName(const std::string& name);
+
 // Bytes the game received on a socket (src/online/online.cpp): online players'
 // names in them (as Blaze writes a string: the name, then a zero byte) mark them as
 // seen by this game.
