@@ -611,7 +611,9 @@ class GmConnected:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
             return 200, {"member": members}
         if rest == "member/info":
-            return 200, {"member": [m for m in members if m.get("personaid") == me]}
+            # The player's own record: one role (with the GM's too the commissioner's Advance
+            # Schedule Period is greyed out); the lists say he is his team's GM as well.
+            return 200, {"member": [m for m in by_id.values() if m.get("personaid") == me]}
         m = re.match(r"member/(-?\d+)/info$", rest)
         if m:
             who = int(m.group(1))

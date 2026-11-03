@@ -184,6 +184,8 @@ class GmConnectedTest(unittest.TestCase):
         creator = self.league_call("GET", "member/list?role=commish")[1]["member"][0]["personaid"]
         self.assertTrue(self.svc.league_mates(8, creator))
         self.assertFalse(self.svc.league_mates(8, 9))
+        # The commissioner's own record is one role (two grey out Advance Schedule Period).
+        self.assertEqual([m["role"] for m in self.league_call("GET", "member/info")[1]["member"]], ["commish"])
         self.league_call("GET", f"member/{joined['id']}/team/1/update/role/gm")
         gms = self.league_call("GET", "member/list?role=gm")[1]["member"]
         self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])  # moved to team 1
