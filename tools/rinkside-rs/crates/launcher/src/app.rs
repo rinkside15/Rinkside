@@ -753,14 +753,18 @@ impl App {
 
     /// The Play page's live line: open drop-ins first, then who's searching, then the
     /// games being played. Polled every 15 s while the page is up.
-    fn poll_lobbies(&mut self, on_page: bool) {
-        if on_page && !self.lobbies.busy() && self.lobbies_at.map(|t| t.elapsed() > Duration::from_secs(15)).unwrap_or(true) {
+    fn poll_lobbies(&mut self, on_page: bool, every: Duration) {
+        if on_page && !self.lobbies.busy() && self.lobbies_at.map(|t| t.elapsed() > every).unwrap_or(true) {
             let work = self.api("GET", "/api/lobbies".into(), None);
             self.lobbies.run(work);
             self.lobbies_at = Some(Instant::now());
         }
         if let Some(r) = self.lobbies.take() {
             self.view.live = if r.ok() { live_items(&r.body) } else { Vec::new() };
+            self.view.lobbies_failed = !r.ok();
+            if r.ok() {
+                self.view.lobbies = r.body;
+            }
         }
     }
 
@@ -1250,7 +1254,9 @@ impl App {
         self.view.profile_busy = self.stats.busy();
 
         // What's going on online, while the Play page is up.
-        self.poll_lobbies(page == "Play");
+        // The Lobbies page shows the live scores: polled more often there.
+        let every = Duration::from_secs(if page == "Lobbies" { 8 } else { 15 });
+        self.poll_lobbies(page == "Play" || page == "Lobbies", every);
 
         // Friends.
         self.poll_friends(self.view.friends_open && page != "Account");
@@ -1693,15 +1699,38 @@ fn demo(v: &mut View) {
     v.live = vec![
         LiveItem { what: "EASHL Drop-In".into(), detail: "4 spots open".into(), tone: "open".into() },
         LiveItem { what: "Ranked".into(), detail: "2 searching".into(), tone: String::new() },
-        LiveItem { what: "3 games".into(), detail: "being played".into(), tone: String::new() },
     ];
+    v.live.push(LiveItem { what: "3 games".into(), detail: "on now".into(), tone: "games".into() });
+    let p = |n: &str, pic: &str| json!({"username": n, "avatar": pic});
+    let pic = "https://cdn.discordapp.com/embed/avatars/2.png";
+    v.lobbies = json!({
+        "queues": [{"mode": "Ranked", "players": 2}],
+        "games": [
+            {"mode": "EASHL Club", "playing": true, "minutes": 31, "capacity": 12,
+             "players": [p("Night_Owl", pic), p("Sens_Army", ""), p("Ice_Dog", ""), p("Top_Shelf", "")],
+             "clubs": [{"name": "Night Owls", "players": [p("Night_Owl", pic), p("Sens_Army", "")]},
+                       {"name": "Ice Dogs", "players": [p("Ice_Dog", ""), p("Top_Shelf", "")]}],
+             "score": {"away": "NOWL", "home": "ICED", "away_score": 4, "home_score": 4, "period": "OT", "clock": "2:15"}},
+            {"mode": "Ranked", "playing": true, "minutes": 14, "capacity": 2, "players": [p("RinkRat", ""), p("sens_army", "")],
+             "clubs": null, "score": {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3, "period": "2nd", "clock": "8:42"}},
+            {"mode": "Versus", "playing": true, "minutes": 2, "capacity": 2, "players": [p("twigs", ""), p("sniper99", "")],
+             "clubs": null, "score": null},
+            {"mode": "EASHL Drop-In", "playing": false, "minutes": 0, "capacity": 12, "players": [p("habs4life", ""), p("oilerz", "")],
+             "clubs": null, "score": null}
+        ],
+        "rooms": [{"name": "Versus Lobby", "kind": "versus", "locked": false, "capacity": 100, "host": "",
+                   "members": [{"username": "bigbadbruins", "avatar": pic, "status": "In menus"},
+                               {"username": "oilerz", "avatar": "", "status": "Playing Versus"}]}],
+        "players": 2
+    });
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;
     v.outgoing = vec!["canucks99".into()];
 }
 
-/// What /api/lobbies says, as the Play page's live line (at most four items).
+/// What /api/lobbies says, as the Play page's live line (at most four items): open
+/// drop-ins, who's searching and how many games are on (which opens the Lobbies page).
 fn live_items(body: &Value) -> Vec<LiveItem> {
     let mut items = Vec::new();
     let mut playing = 0;
@@ -1727,14 +1756,14 @@ fn live_items(body: &Value) -> Vec<LiveItem> {
         };
         items.push(LiveItem { what: mode.into(), detail: format!("{n} searching"), tone: String::new() });
     }
+    items.truncate(3);
     if playing > 0 {
         items.push(LiveItem {
             what: format!("{playing} {}", if playing == 1 { "game" } else { "games" }),
-            detail: "being played".into(),
-            tone: String::new(),
+            detail: "on now".into(),
+            tone: "games".into(),
         });
     }
-    items.truncate(4);
     items
 }
 
@@ -1759,7 +1788,7 @@ mod tests {
             "EASHL Drop-In: 10 spots open (open)",
             "EASHL Drop-In: 1 spot open (open)",
             "Ranked: 2 searching ()",
-            "2 games: being played ()",
+            "2 games: on now (games)",
         ]);
         assert!(live_items(&Value::Null).is_empty());
     }

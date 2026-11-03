@@ -19,6 +19,7 @@ set(NHLLEGACY_SOURCES
     src/name_tags.cpp
     src/name_tag_hooks.cpp
     src/lobby_pictures.cpp
+    src/live_score.cpp
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp

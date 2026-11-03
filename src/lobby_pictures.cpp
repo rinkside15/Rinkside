@@ -4,6 +4,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/account.h"
+#include "src/live_score.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -383,8 +384,9 @@ using namespace nhl::lobby_pictures;
 extern "C" REX_FUNC(sub_825AF500) {
   const uint32_t field = ctx.r3.u32;
   __imp__sub_825AF500(ctx, base);
-  if (!Enabled()) return;
-  StartWorker();
+  // The layouts are kept for the live score (the in-game scoreboard) too.
+  if (!Enabled() && !nhl::live_score::Wanted()) return;
+  if (Enabled()) StartWorker();
   const uint32_t layout = ctx.r3.u32;
   if (!layout) return;
   LayoutInfo info;
@@ -412,6 +414,26 @@ extern "C" REX_FUNC(sub_825AC9D0) {
 // moved to make room for their picture: right of a left-aligned picture, left of
 // a right-aligned one.
 extern "C" REX_FUNC(sub_825AF628) {
+  // The in-game scoreboard's boxes, where they're drawn, for the live score.
+  if (ctx.r3.u32 && ctx.r4.u32 && nhl::live_score::Wanted()) {
+    std::string text;
+    float x = 0, y = 0;
+    {
+      std::lock_guard lock(g_mutex);
+      const auto layout = g_layouts.find(ctx.r3.u32);
+      // The scoreboard's boxes are 70.5 wide (the box runs -2..70.5).
+      if (layout != g_layouts.end() && std::fabs(layout->second.right - 70.5f) < 0.75f) {
+        const uint32_t state = ctx.r4.u32;
+        const float sx = Float(base, state + 0), sy = Float(base, state + 20);
+        if (Float(base, state + 68) > 5 && sx > 0.05f && sy > 0.05f) {
+          text = layout->second.text;
+          x = Float(base, state + 48) + layout->second.left * sx;
+          y = Float(base, state + 52) + layout->second.top * sy;
+        }
+      }
+    }
+    if (!text.empty()) nhl::live_score::OnBoxDrawn(text, x, y);
+  }
   if (!Enabled() || !g_have_players.load(std::memory_order_relaxed) || !ctx.r3.u32 || !ctx.r4.u32) {
     __imp__sub_825AF628(ctx, base);
     return;

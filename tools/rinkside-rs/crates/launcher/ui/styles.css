@@ -712,3 +712,46 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
 }
+
+/* The Play page's live line: "3 games on now" opens Lobbies. */
+.live-line li.games button { display: inline-flex; align-items: center; gap: 8px; font: inherit; color: inherit; }
+.live-line li.games button:hover b { text-decoration: underline; text-underline-offset: .2em; }
+
+/* Lobbies: the website's game and room cards. */
+.lb-queues { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 24px; }
+.lb-queues:empty { display: none; }
+.lb-queue { display: inline-flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.lb-queue b { font-size: 19px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.lb-queue .pulse, .lb-live .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: live-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .lb-queue .pulse, .lb-live .pulse { animation: none; } }
+.lb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; margin-top: 14px; }
+.lb-card { display: flex; flex-direction: column; padding: 20px 22px; border-radius: var(--r-l); background: var(--ground-2); min-height: 132px; }
+.lb-head { display: flex; align-items: baseline; gap: 12px; }
+.lb-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 19px; font-weight: 800; overflow-wrap: anywhere; }
+.lb-kind { flex: 1; display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 800; color: var(--kind-c, var(--ink-2)); }
+.lb-kind::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.lb-sub .lb-kind { flex: none; font-size: 13px; }
+.lb-live { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--good); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lb-state { font-size: 13px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.lb-state b { font-size: 22px; font-weight: 800; color: var(--ink); }
+.lb-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 13px; color: var(--ink-3); }
+.lb-board { display: grid; gap: 2px; margin-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+.lb-row { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.lb-row b { font-size: 14px; font-weight: 800; letter-spacing: .04em; }
+.lb-row span { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-row strong { font-size: 28px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.lb-row.trail b, .lb-row.trail strong { color: var(--ink-3); }
+.lb-people { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0 0; padding: 0; list-style: none; }
+.lb-people li { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; min-width: 0; }
+.lb-people .avatar { width: 26px; height: 26px; font-size: 11px; flex: none; }
+.lb-people small { font-size: 12px; font-weight: 600; color: var(--good); }
+.lb-versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 10px; margin-top: 14px; }
+.lb-vs { align-self: center; font-size: 12px; font-weight: 800; letter-spacing: .08em; color: var(--ink-3); }
+.lb-side h4 { margin: 0 0 6px; font-size: 13px; font-weight: 800; overflow-wrap: anywhere; }
+.lb-side .lb-people { flex-direction: column; margin-top: 0; }
+.lb-side.right { text-align: right; }
+.lb-side.right .lb-people { align-items: flex-end; }
+/* The right side mirrored (name, then picture), so its pictures line up along the edge. */
+.lb-side.right .lb-people li { flex-direction: row-reverse; }
+.lb-empty, .lb-none { margin: auto 0 0; padding-top: 14px; font-size: 14px; color: var(--ink-3); }
+.lb-none { grid-column: 1 / -1; margin: 0; padding: 0; }

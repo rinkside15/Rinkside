@@ -92,6 +92,10 @@ std::optional<std::string> FetchUpdateNotice(const std::string& version, const s
 // the lobby pictures' own thread (src/lobby_pictures.h).
 std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures();
 
+// The live score of the online game the player is in (src/live_score.h), as JSON for
+// POST /api/live. Blocks: call it from the live score's own thread.
+bool PostLiveScore(const std::string& json);
+
 // Sends a Team Play game's sync snapshots (src/online/desync_trace.cpp) to the match server.
 // Blocks: call it from the trace's own thread.
 bool UploadDesyncTrace(const std::string& data);
