@@ -153,6 +153,7 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
+MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
 MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
@@ -1438,6 +1439,7 @@ class Tunnel(threading.Thread):
         self._verified = {}     # endpoint -> (user id, username), from its game ticket
         self._release = {}      # endpoint -> (launcher version, platform), from its game ticket
         self.gate: ReleaseGate | None = None  # online only on the newest release
+        self.gmc = None  # GM Connected: its league mates may invite each other as friends do
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1518,7 +1520,8 @@ class Tunnel(threading.Thread):
         sender = self._verified.get(endpoint)
         target = self.friends.user_for_xuid(to_xuid) if self.friends else None
         status = 2
-        if sender and target and self.friends.are_friends(sender[0], target[0]):
+        mates = self.gmc is not None and from_xuid and self.gmc.league_mates(from_xuid, to_xuid)
+        if sender and target and (mates or self.friends.are_friends(sender[0], target[0])):
             status = 1
             if self.online(to_xuid):
                 self._send(8, struct.pack("<IQ", invite_id, from_xuid) + _name16(sender[1])
@@ -2780,7 +2783,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None):
+                 cards: PlayerCards | None = None, gmc=None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -3025,10 +3028,24 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 raise ApiError(401, "not logged in")
             return accounts.authenticate(auth[len("Bearer "):])
 
+        def _league(self, method: str) -> None:
+            """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
+            <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
+            raw = self._raw_body(MAX_LEAGUE_BODY)
+            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip())
+            out = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
         def _dispatch(self, method: str) -> None:
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
-                if method == "POST" and path == "/api/register":
+                if gmc is not None and path.startswith("/nhl16_hm/"):
+                    self._league(method)
+                elif method == "POST" and path == "/api/register":
                     b = self._body()
                     token = accounts.register(b.get("username"), b.get("password"), self._ip())
                     self._send(200, {"token": token, "username": b.get("username")})
@@ -3297,7 +3314,7 @@ class MatchServer:
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
-                 discord_public_key: str | None = None):
+                 discord_public_key: str | None = None, gmc_template: str | None = None):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3313,11 +3330,24 @@ class MatchServer:
         self.releases = ReleaseGate(updates)
         self.tunnel.gate = self.releases if updates else None
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
+        self.gmc = None
+        if gmc_template:
+            from gmconnected import GmConnected
+            accounts = self.accounts
+
+            def identify(headers, ip):
+                """The league service's player: the launcher's game ticket (the game sends it
+                with each league request, src/online/online.cpp), as the game's XUID."""
+                user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
+                return xuid_for(user[1]) if user else None
+
+            self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            self.tunnel.gmc = self.gmc
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards))
+            bot=self.bot, cards=self.cards, gmc=self.gmc))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -3354,6 +3384,8 @@ def main() -> None:
                     help="give an account a temporary password in --db (printed), then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
+    ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
+                    ".json or .json.gz); the league service is off without it")
     ap.add_argument("--public-url", help="the address players reach this server at "
                     "(https://nhllegacy.duckdns.org): Discord sends sign-ins back to <it>/auth/discord")
     ap.add_argument("--discord-client-id", help="the Discord application's client id (sign in with Discord)")
@@ -3392,7 +3424,7 @@ def main() -> None:
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
-                         args.discord_public_key)
+                         args.discord_public_key, args.gmc_template)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

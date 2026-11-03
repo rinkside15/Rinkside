@@ -522,7 +522,6 @@ REX_HOOK_RAW(__imp__NetDll_recv) {
     nhl::lobby_pictures::SawNetworkData(base + a[2], ctx.r3.u32);
   if (Cfg().trace >= 2) TraceCall("NetDll_recv", a, ctx.r3.u32);
 }
-NHL_SOCKET_IMPORT(NetDll_send, 2)
 REX_HOOK_RAW(__imp__NetDll_WSARecv) {
   NHL_SDK(NetDll_WSARecv);
   // (xnet, socket, buffers, count, bytes received, flags, overlapped, ...)
@@ -637,11 +636,77 @@ NHL_TRACE_IMPORT(XamUserGetMembershipTierFromXUID, 1)
 NHL_TRACE_IMPORT(XamUserGetOnlineCountryFromXUID, 1)
 NHL_TRACE_IMPORT(XexCheckExecutablePrivilege, 1)
 
+// GM Connected's league service: the game talks plain HTTP to the server (port 80, the
+// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). The first request
+// on each such connection gets the player's launcher ticket and XUID as headers, which the
+// server's league service checks (tools/matchserver/gmconnected.py).
+std::mutex g_league_mutex;
+std::unordered_set<uint32_t> g_league_sockets;  // connected, no request sent yet (guest handles)
+
+bool IsLeagueService(const uint8_t* sa) {
+  uint32_t ip;
+  std::memcpy(&ip, sa + 4, 4);
+  return ((sa[2] << 8) | sa[3]) == 80 && Cfg().server && ip == Cfg().server;
+}
+
+std::string LeagueHeaders() {
+  std::string h = fmt::format("X-RinkSide-Xuid: {}\r\n", nhl::online::TunnelXuid());
+  if (const char* t = std::getenv("NHL_ONLINE_TICKET"); t && *t) h += fmt::format("X-RinkSide-Ticket: {}\r\n", t);
+  return h;
+}
+
+// send(caller, s, buf, len, flags)
+REX_HOOK_RAW(__imp__NetDll_send) {
+  NHL_SDK(NetDll_send);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  const uint32_t sock = ctx.r4.u32, buf = ctx.r5.u32, len = ctx.r6.u32;
+  bool first = false;
+  if (Cfg().enabled && buf && len) {
+    std::lock_guard lock(g_league_mutex);
+    first = g_league_sockets.erase(sock) > 0;
+  }
+  uint32_t extra = 0, copy = 0;
+  if (first) {
+    const char* data = reinterpret_cast<const char*>(base + buf);
+    const std::string_view request(data, len);
+    const size_t eol = request.find("\r\n");
+    if (eol != std::string_view::npos) {
+      const std::string headers = LeagueHeaders();
+      const uint32_t at = uint32_t(eol + 2);
+      copy = GuestAlloc(len + uint32_t(headers.size()));
+      if (copy) {
+        std::memcpy(base + copy, data, at);
+        std::memcpy(base + copy + at, headers.data(), headers.size());
+        std::memcpy(base + copy + at + headers.size(), data + at, len - at);
+        extra = uint32_t(headers.size());
+        ctx.r5.u64 = copy;
+        ctx.r6.u64 = len + extra;
+      }
+    }
+  }
+  WSASetLastError(0);
+  CallSdk();
+  ForwardWsaError(ctx, base, WSAGetLastError());
+  if (extra) {
+    // The game counts what it gave: all of it when the headers went too.
+    const int32_t sent = int32_t(ctx.r3.u32);
+    if (sent >= int32_t(len + extra)) ctx.r3.u64 = len;
+    else if (sent > 0) ctx.r3.u64 = uint32_t(std::max<int32_t>(0, sent - int32_t(extra)));
+    REX_KERNEL_MEMORY()->SystemHeapFree(copy);
+    if (Cfg().trace) REXLOG_INFO("[online] league request: {} bytes, +{} header bytes, sent {}", len, extra, sent);
+  }
+  if (Cfg().trace >= 2) TraceCall("NetDll_send", a, ctx.r3.u32);
+}
+
 // sendto/connect: also log the destination (guest sockaddr_in: be16 family,
 // be16 port, in_addr).
 REX_HOOK_RAW(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
+  if (Cfg().enabled && name && IsLeagueService(base + name)) {
+    std::lock_guard lock(g_league_mutex);
+    g_league_sockets.insert(sock);
+  }
   WSASetLastError(0);
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());

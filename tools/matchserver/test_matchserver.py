@@ -680,6 +680,17 @@ class MatchServerTest(unittest.TestCase):
         # Not friends: refused.
         c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 6, xa, 0), ("127.0.0.1", port))
         self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 6, 2))
+        # GMs of one GM Connected league: delivered, friends or not.
+        class Mates:
+            def league_mates(self, x, y):
+                return {x, y} == {xa, xc}
+        self.server.tunnel.gmc = Mates()
+        try:
+            c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 7, xa, 0), ("127.0.0.1", port))
+            self.assertEqual(struct.unpack_from("<IQ", a.recvfrom(4096)[0], 8), (7, xc))
+            self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 7, 0))
+        finally:
+            self.server.tunnel.gmc = None
         for s in (a, b, c):
             s.close()
 
