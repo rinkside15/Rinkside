@@ -166,6 +166,16 @@ def doc_key(coll, doc, fallback):
     return str(fallback)
 
 
+def served_roster(roster):
+    """A roster as the game reads it: a line slot it is not given is player 0, a player of
+    another team, and the roster is then invalid ("The GM must visit the Roster Moves screen")."""
+    if roster and roster.get("x2", -1) < 0:
+        x1 = roster.get("x1", -1)
+        x2 = next((roster[s] for s in ("l1rw", "l1lw", "l2rw", "l2lw") if roster.get(s, -1) not in (-1, x1)), -1)
+        roster = dict(roster, x2=x2)
+    return roster
+
+
 def game_slot(g):
     """A scheduled game's identity apart from its id."""
     return (g.get("year"), g.get("month"), g.get("day"), g.get("homeTeamId"), g.get("awayTeamId"),
@@ -427,14 +437,26 @@ class GmConnected:
             return 200, {}
         if rest.startswith("tickprocessing/"):
             return self.tick_route(db, league, rest.split("/")[1], info, settings)
+        if rest in ("team/roster/update", "team/roster/org/update") or re.fullmatch(r"team/\d+/roster(/update)?", rest) and b:
+            # the GM's (or the advance's) rosters: {"teamIds": [...], "rosters": [...]} or one roster
+            rosters = b.get("rosters") if isinstance(b.get("rosters"), list) else [b]
+            ids = b.get("teamIds") or []
+            teams = {t["teamId"]: t for t in self.docs(db, league, "teams")}
+            changed = []
+            for i, roster in enumerate(rosters):
+                team = ids[i] if i < len(ids) else roster.get("teamId")
+                if team in teams and isinstance(roster, dict):
+                    changed.append(dict(teams[team], roster=dict(teams[team].get("roster", {}), teamId=team, **roster)))
+            self.put(db, league, "teams", changed)
+            return 200, {}
         if rest == "team/roster":  # every asked team's roster
             ids = b.get("listTeamId") or []
             teams = {t["teamId"]: t for t in self.docs(db, league, "teams")}
-            return 200, {"rosters": [teams[i]["roster"] for i in ids if i in teams and "roster" in teams[i]]}
+            return 200, {"rosters": [served_roster(teams[i]["roster"]) for i in ids if i in teams and "roster" in teams[i]]}
         m = re.match(r"team/(\d+)/roster$", rest)
         if m:
             team = next((t for t in self.docs(db, league, "teams") if t["teamId"] == int(m.group(1))), None)
-            return 200, (team or {}).get("roster", {})
+            return 200, served_roster((team or {}).get("roster", {}))
         if rest == "teamstrategy/list":
             ids = set(b.get("listTeamId") or [])
             return 200, {"teamstrategy": [dict(st, competitionId=league) for st in self.docs(db, league, "strategies")
@@ -506,14 +528,25 @@ class GmConnected:
         info["mbrs"] = sum(1 for m in self.members(db, league) if m.get("role") != "pending")
         db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
 
+    @staticmethod
+    def as_seen(members):
+        """Members as the game reads them: a commissioner who runs a team is listed twice, as the
+        commissioner and as that team's GM (the game's roles are one each: as "commish" alone the
+        creator could not play his team's games, as "gm" alone he could not advance the league)."""
+        out = []
+        for m in members:
+            out.append(m)
+            if m.get("role") == "commish" and m.get("teamid", -1) >= 0:
+                out.append(dict(m, role="gm"))
+        return out
+
     def member_route(self, db, league, rest, q, b, me, info):
         members = self.members(db, league)
         by_id = {m["id"]: m for m in members}
+        members = self.as_seen(members)
         if rest == "member/list":
             role = q.get("role")
-            if role == "gm":
-                members = [m for m in members if m.get("teamid", -1) >= 0 and m.get("role") != "pending"]
-            elif role:
+            if role:
                 members = [m for m in members if m.get("role") == role]
             if "teamId" in q:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
@@ -649,9 +682,11 @@ class GmConnected:
         if m:
             keys = [int(m.group(1))] if m.group(1) else (b.get("consoleKeys") or [])
             teams = {k // TEAM_STATS_KEY for k in keys}
-            out = [d for d in self.docs(db, league, "teamstats")
+            out = [{k: v for k, v in d.items() if k != "periodType"} for d in self.docs(db, league, "teamstats")
                    if d.get("periodType") == m.group(2) and (not teams or d.get("team_id") in teams)]
-            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]}
+            if m.group(1):  # one team (stats/team/key/<key>/...): its record alone, as for one arena
+                return 200, out[0] if out else {}
+            return 200, {"stats": out} if out else {}
         m = re.match(r"stats/player(?:/(\d+))?/periodType/(\w+)(?:/year/(-?\d+))?(?:/type/(\w+))?$", rest)
         if m:
             player, period, year = m.group(1), m.group(2), m.group(3)
@@ -662,7 +697,10 @@ class GmConnected:
                    and (not wanted or d.get("playerId") in wanted)
                    and (year is None or d.get("year") == int(year))
                    and (league_q is None or d.get("league") == int(league_q))]
-            return 200, {"stats": [{k: v for k, v in d.items() if k != "periodType"} for d in out]} if out else {}
+            out = [{k: v for k, v in d.items() if k != "periodType"} for d in out]
+            if player is not None:  # one player: the record alone
+                return 200, out[0] if out else {}
+            return 200, {"stats": out} if out else {}
         if rest == "stats/game/list":
             want = {g.get("gameId") for g in b.get("gamestats") or [] if isinstance(g, dict)}
             return 200, {"gamestats": [g for g in self.docs(db, league, "gamestats") if not want or g.get("gameId") in want]}
@@ -684,7 +722,17 @@ class GmConnected:
                 continue
             merged = dict(known.get(str(rec["bio"]["playerId"]), {}))
             for section, value in rec.items():
-                merged[section] = dict(merged.get(section, {}), **value) if isinstance(value, dict) else value
+                if isinstance(value, dict):
+                    old = merged.get(section, {})
+                    value = dict(value)
+                    # The game sends a player's overall as 0 (it works it out as it plays): the
+                    # stored one stays (else every player read back 36 overall).
+                    for k in OVERALLS:
+                        if value.get(k) == 0 and old.get(k):
+                            value[k] = old[k]
+                    merged[section] = dict(old, **value)
+                else:
+                    merged[section] = value
             out.append(merged)
         self.put(db, league, "players", out)
         return out
@@ -804,6 +852,7 @@ def org_page(players, org, q):
     return mine[first:first + int(q.get("maxResults", 100))]
 
 
+OVERALLS = ("p_overall", "g_overall")
 TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id times this
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36

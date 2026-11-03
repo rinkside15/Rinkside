@@ -98,7 +98,7 @@ GOALIE_GEAR = (["maskid", "masktype", "neckprotector", "pads"]
 LINE_SLOTS = ("g1 g2 l1c l1ld l1lw l1rd l1rw l2c l2ld l2lw l2rd l2rw l3c l3ld l3lw l3rd l3rw l4c l4lw l4rw "
               "pk3_1c pk3_1ld pk3_1rd pk3_2c pk3_2ld pk3_2rd pk4_1c pk4_1ld pk4_1lw pk4_1rd pk4_2c pk4_2ld pk4_2lw "
               "pk4_2rd pp1c pp1ld pp1lw pp1rd pp1rw pp2c pp2ld pp2lw pp2rd pp2rw pp4_1c pp4_1ld pp4_1lw pp4_1rd "
-              "pp4_2c pp4_2ld pp4_2lw pp4_2rd s1 s2 s3 s4 s5 x1 ot_1c ot_1ld ot_1lw ot_1rd ot_2c ot_2ld ot_2lw "
+              "pp4_2c pp4_2ld pp4_2lw pp4_2rd s1 s2 s3 s4 s5 x1 x2 ot_1c ot_1ld ot_1lw ot_1rd ot_2c ot_2ld ot_2lw "
               "ot_2rd ot_3c ot_3ld ot_3lw ot_3rd").split()
 ROSTER_SIZE = 40
 
@@ -396,15 +396,18 @@ def build_league(L, E=None):
         pad = lambda vals, fill=0: vals + [fill] * (ROSTER_SIZE - len(vals))
         roster = {"numPlayers": len(rows), "teamId": t["index"],
                   "playerID": pad([r["playerindex"] for r in rows], -1),
-                  # the table's 1 (dressed) is the record's 0 (with 1 the game dressed the
-                  # scratches only, and its simulation never ended)
-                  "rosterStatus": pad([0 if r["rosterstatus"] else 1 for r in rows], 1),
+                  "rosterStatus": pad([r["rosterstatus"] for r in rows]),  # 1 dressed, 0 scratched
                   "jerseys": pad([r["jersey"] for r in rows]),
                   "playerStyles": pad([r["playerstyle"] for r in rows]),
                   "isCaptain": pad([1 if r["captain"] == 1 else 0 for r in rows]),
                   "isAssistant": pad([1 if r["captain"] == 2 else 0 for r in rows])}
         for slot in LINE_SLOTS:
             roster[slot] = next((r["playerindex"] for r in rows if r.get(slot)), -1)
+        # The league table keeps no second extra attacker (x2); the game's rosters always have one,
+        # and a roster without it is invalid (no games until the GM visits Roster Moves): the
+        # first-line winger who is not the first extra attacker.
+        if roster["x2"] < 0:
+            roster["x2"] = next((roster[s] for s in ("l1rw", "l1lw", "l2rw", "l2lw") if roster[s] not in (-1, roster["x1"])), -1)
         teams.append(team_of(t, roster))
 
     year = lambda v: 1900 + v if 0 <= v < 1000 else v

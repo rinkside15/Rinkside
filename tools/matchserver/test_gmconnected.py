@@ -96,6 +96,8 @@ class GmConnectedTest(unittest.TestCase):
         rosters = self.league_call("POST", "team/roster", {"listTeamId": [1]})[1]["rosters"]
         self.assertEqual(rosters[0]["playerID"][:2], [10, 11])
         self.assertEqual(self.league_call("GET", "team/2/roster")[1]["teamId"], 2)
+        self.league_call("POST", "team/roster/update", {"teamIds": [1], "rosters": [{"numPlayers": 1, "playerID": [11]}]})
+        self.assertEqual(self.league_call("GET", "team/1/roster")[1]["playerID"], [11])
 
     def test_players_by_organisation_in_pages(self):
         page = self.league_call("GET", "team/-1/players?firstResult=0&maxResults=3")[1]["players"]
@@ -111,6 +113,8 @@ class GmConnectedTest(unittest.TestCase):
         rec = self.league_call("GET", "player/0/info")[1]
         self.assertEqual((rec["bio"]["teamID"], rec["bio"]["lastname"]), (-1, "N0"))
         self.assertEqual(self.league_call("GET", "player/20/info")[1]["bio"]["jersey"], 9)
+        self.league_call("POST", "player/update/skaters", {"players": [{"bio": {"playerId": 0}, "attributesSkater": {"p_overall": 0}}]})
+        self.assertEqual(self.league_call("GET", "player/0/info")[1]["attributesSkater"]["p_overall"], 40)
 
     def test_schedule(self):
         games = self.league_call("GET", "schedule/list?startDay=0&startMonth=7&startYear=2015&endDay=30"
@@ -166,7 +170,8 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("POST", "periodType/season/game/1/boxscore/update", box)
         teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [0, 150]})[1]["stats"]
         self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0)) for t in teams), [(0, 2), (1, 0)])
-        self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1]["stats"], [])
+        self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1], {})
+        self.assertEqual(self.league_call("GET", "stats/team/key/150/periodType/season")[1]["team_id"], 1)
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 
