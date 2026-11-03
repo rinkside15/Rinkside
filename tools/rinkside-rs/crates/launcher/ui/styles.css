@@ -447,6 +447,15 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .status { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--ink-2); letter-spacing: .01em; }
 .hero .lede { max-width: min(34ch, 50cqw); }
 .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 34px; }
+/* The Play page's live line: what's going on online right now. */
+.live-line { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 22px 0 0; padding: 0; list-style: none; }
+.live-line li { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.live-line li b { font-weight: 700; color: var(--ink); }
+.live-line .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.live-line li.open span:last-child { color: var(--good); font-weight: 700; }
+.live-line li.open .pulse { background: var(--good); animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .35; transform: scale(.75); } }
+@media (prefers-reduced-motion: reduce) { .live-line li.open .pulse { animation: none; } }
 /* Its own line under the buttons, so Play offline beside Play online leaves room. */
 .cta .meta { flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; margin-top: -4px; font-size: 12px; color: var(--ink-3); line-height: 1.35; }
 .cta .meta b { color: var(--ink); font-size: 14px; font-weight: 700; }

@@ -16,6 +16,16 @@ pub struct Friend {
     pub status: String,
 }
 
+/// A line of what's going on online, for the Play page (/api/lobbies): "EASHL Drop-In"
+/// with "4 spots open", "Ranked" with "2 searching", "3 games" with "being played".
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct LiveItem {
+    pub what: String,
+    pub detail: String,
+    /// "open": a game you can still join (shown first, in green); else "".
+    pub tone: String,
+}
+
 /// Someone online now (/api/online).
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct OnlinePlayer {
@@ -134,6 +144,8 @@ pub struct View {
     pub friends_busy: bool,
     pub friend_action_busy: bool,
     pub online_players: Vec<OnlinePlayer>,
+    /// What's going on online right now (the Play page's live line).
+    pub live: Vec<LiveItem>,
 
     // --- Settings: graphics (the game's nhl_enhancements.ini) ---
     pub fps_index: i32,

@@ -53,6 +53,13 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
+    GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
+                                                            "host", "members": [{"username", "avatar",
+                                                            "status"}]}], "games": [{"mode", "playing",
+                                                            "minutes", "players", "clubs"}], "queues":
+                                                            [{"mode", "players"}] searching, "players"}:
+                                                            Community > Lobby and the games going on (the
+                                                            Blaze server's, with its presence report)
     GET    /                                             -> leaderboard website (web/)
     GET    /player/<username>                            -> the website on that profile; its link preview
                                                             (title, text, picture) is the player's
@@ -71,7 +78,8 @@ production - passwords and tokens travel in request bodies/headers):
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
            game had finished) | "forfeit" (quitter loses 0-1)}
-    POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing
+    POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
+           "rooms": the lobby rooms and their members' names)
            {"players": {username: status}} -> {"players": count}; shown as "status" in
            /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
@@ -1525,18 +1533,84 @@ class Presence:
     """What each player is doing, as the Blaze server last said ("In menus", "Queue: Ranked",
     "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only."""
 
+    ROOM_KINDS = ("versus", "team_play", "player")
+
     def __init__(self):
         self._lock = threading.Lock()
         self._statuses: dict[str, str] = {}  # lower-case username -> status
+        self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
+        self._games: list[dict] = []         # the games going on, likewise
         self._at = 0.0
 
-    def update(self, players) -> int:
+    @staticmethod
+    def _names(value, limit=24) -> list[str]:
+        return [str(n)[:40] for n in value or [] if isinstance(n, str) and n][:limit] if isinstance(value, list) else []
+
+    def update(self, players, rooms=None, games=None) -> int:
         if not isinstance(players, dict):
             raise ApiError(400, "players must be an object of username -> status")
         statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
+        kept = []
+        for r in rooms if isinstance(rooms, list) else []:
+            if not isinstance(r, dict) or not isinstance(r.get("name"), str):
+                continue
+            members = [str(m)[:40] for m in r.get("members") or [] if isinstance(m, str) and m][:200]
+            kept.append({"name": r["name"][:40],
+                         "kind": r.get("kind") if r.get("kind") in self.ROOM_KINDS else "player",
+                         "locked": r.get("locked") is True,
+                         "capacity": r["capacity"] if isinstance(r.get("capacity"), int) else 0,
+                         "host": str(r.get("host") or "")[:40],
+                         "members": members})
+        live = []
+        for g in games if isinstance(games, list) else []:
+            if not isinstance(g, dict):
+                continue
+            names = self._names(g.get("players"))
+            if not names:
+                continue
+            clubs = None
+            if isinstance(g.get("clubs"), list):
+                clubs = [{"name": str(c.get("name") or "")[:40], "players": self._names(c.get("players"))}
+                         for c in g["clubs"][:2] if isinstance(c, dict)]
+            live.append({"id": str(g.get("id") or "")[:24], "mode": str(g.get("mode") or "Online")[:24],
+                         "playing": g.get("playing") is True,
+                         "minutes": g["minutes"] if isinstance(g.get("minutes"), int) and g["minutes"] >= 0 else 0,
+                         "capacity": g["capacity"] if isinstance(g.get("capacity"), int) and 0 < g["capacity"] <= 64 else 0,
+                         "players": names, "clubs": clubs})
         with self._lock:
             self._statuses, self._at = statuses, time.time()
+            if rooms is not None:
+                self._rooms = kept[:100]
+            if games is not None:
+                self._games = live[:100]
         return len(statuses)
+
+    def games(self) -> list[dict]:
+        """The games going on; none once the Blaze server goes quiet."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return []
+            return [dict(g, players=list(g["players"]),
+                         clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
+                    for g in self._games]
+
+    def queues(self) -> dict[str, int]:
+        """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return {}
+            counts: dict[str, int] = {}
+            for status in self._statuses.values():
+                if status.startswith("Queue: "):
+                    counts[status[7:]] = counts.get(status[7:], 0) + 1
+            return counts
+
+    def rooms(self) -> list[dict]:
+        """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return []
+            return [dict(r, members=list(r["members"])) for r in self._rooms]
 
     def get(self, username: str) -> str | None:
         with self._lock:
@@ -2607,6 +2681,25 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                              "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
 
+    def lobby_listing() -> dict:
+        """The lobby rooms (Community > Lobby) and who is in each, with their pictures and
+        what they're doing (in the room, or in one of its games)."""
+        rooms, games = presence.rooms(), presence.games()
+        pics = accounts.avatars([m for r in rooms for m in r["members"]] + [p for g in games for p in g["players"]])
+        person = lambda n: {"username": n, "avatar": pics.get(n.lower(), "")}  # noqa: E731
+        for r in rooms:
+            r["members"] = [dict(person(m), status=presence.get(m) or "In menus")
+                            for m in sorted(r["members"], key=str.lower)]
+        for g in games:
+            g["players"] = [person(p) for p in g["players"]]
+            for c in g["clubs"] or []:
+                c["players"] = [person(p) for p in c["players"]]
+        # Being played first, longest first; then the ones being set up.
+        games.sort(key=lambda g: (not g["playing"], -g["minutes"]))
+        queues = [{"mode": m, "players": n} for m, n in sorted(presence.queues().items(), key=lambda kv: -kv[1])]
+        return {"rooms": rooms, "games": games, "queues": queues,
+                "players": sum(len(r["members"]) for r in rooms)}
+
     def status_of(name: str, game_open: bool, seen: bool) -> str | None:
         """A player's status: the Blaze server's when signed in there, else "In menus" for a
         game open through the tunnel, "In launcher" for RinkSide alone, None when offline."""
@@ -2958,6 +3051,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     out["players_online"] = len(online_listing()["players"])
                     self._send(200, out)
+                elif method == "GET" and path == "/api/lobbies":
+                    self._send(200, lobby_listing())
                 elif method == "GET" and path == "/api/online":
                     if self._token():  # RinkSide's poll keeps its player online
                         try:
@@ -3025,7 +3120,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    count = presence.update(b.get("players"))
+                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"))
                     notice = releases.announcement()
                     if notice:
                         chat.announce(notice)
@@ -3086,6 +3181,7 @@ class MatchServer:
                               discord_public_key)
         self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
+        self.presence = Presence()  # what players are doing and the lobby rooms (the Blaze server's)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
@@ -3095,8 +3191,8 @@ class MatchServer:
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
-            releases=self.releases, discord=self.discord, pictures=self.pictures, bot=self.bot,
-            cards=self.cards))
+            presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
+            bot=self.bot, cards=self.cards))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:

@@ -7,7 +7,8 @@ namespace Zamboni3;
 
 // What each signed-in player is doing ("In menus", "Queue: Ranked", "Playing Team Play"),
 // for the in-game leaderboard's Status column (StatsComponent) and, sent to the match
-// server every few seconds, for the F1 menu, RinkSide and the website (/api/online).
+// server every few seconds, for the F1 menu, RinkSide and the website (/api/online); the
+// lobby rooms and who is in them go with it (the website's Lobbies, /api/lobbies).
 public static class Presence
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -62,6 +63,58 @@ public static class Presence
             return game.ReplicatedGameData.mGameState == GameState.IN_GAME ? "Playing " + mode : "Lobby: " + mode;
         }
         return "In menus";
+    }
+
+    // The games going on (Versus, Team Play, EASHL, HUT): their mode, whether they're being
+    // set up or played, and who is in them. The sides players pick travel between the games
+    // (and their game server), not through here; an EASHL club game's sides are its clubs, so
+    // its players come grouped by club.
+    private static List<object> Games()
+    {
+        var list = new List<object>();
+        foreach (var game in ServerManager.GetServerGames().Values)
+        {
+            var data = game.ReplicatedGameData;
+            var players = game.ReplicatedGamePlayers.Values
+                .Where(p => !string.IsNullOrEmpty(p.mPlayerName))
+                .Select(p => (Id: p.mPlayerId, Name: p.mPlayerName)).ToList();
+            if (players.Count == 0) continue;
+            var attribs = data.mGameAttribs;
+            var modeId = attribs?.GetValueOrDefault("OSDK_gameMode") ?? "";
+            var mode = ModeName(modeId, attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game));
+            List<object>? clubs = null;
+            if (modeId == "5" && Clubs.Enabled)
+            {
+                try
+                {
+                    var members = Clubs.MembersOf(players.Select(p => p.Id)).ToDictionary(m => m.UserId, m => m.ClubId);
+                    var names = Clubs.Get(members.Values.Distinct()).ToDictionary(c => (uint)c.mClubId, c => c.mName);
+                    clubs = players.GroupBy(p => members.GetValueOrDefault(p.Id))
+                        .OrderBy(g => g.Key == 0).ThenBy(g => g.Key)
+                        .Select(g => (object)new
+                        {
+                            name = g.Key != 0 ? names.GetValueOrDefault(g.Key, "") : "",
+                            players = g.Select(p => p.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList()
+                        }).ToList();
+                }
+                catch (Exception e)
+                {
+                    Logger.Warn($"presence: clubs of game {data.mGameId} not read: {e.Message}");
+                }
+            }
+            list.Add(new
+            {
+                id = data.mGameId.ToString(),
+                mode,
+                playing = data.mGameState == GameState.IN_GAME,
+                minutes = game.InGameSince is { } since ? (int)(DateTime.UtcNow - since).TotalMinutes : 0,
+                // Its spots (public and private slots): open ones are a drop-in still filling.
+                capacity = data.mSlotCapacities is { Count: > 0 } caps ? caps.Sum(c => (int)c) : (int)data.mMaxPlayerCapacity,
+                players = players.Select(p => p.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
+                clubs
+            });
+        }
+        return list;
     }
 
     // The status of the signed-in player with this name, else null.
@@ -124,7 +177,10 @@ public static class Presence
             foreach (var player in ServerManager.GetServerPlayers().Values)
                 if (!string.IsNullOrEmpty(player.UserIdentification.mName))
                     players[player.UserIdentification.mName] = StatusOf(player);
-            var body = System.Text.Json.JsonSerializer.Serialize(new { players });
+            // With the lobby rooms and their members and the games going on, for the website.
+            var rooms = Components.Blaze.RoomsComponent.Snapshot();
+            var games = Games();
+            var body = System.Text.Json.JsonSerializer.Serialize(new { players, rooms, games });
             if (body == _lastSent && DateTime.UtcNow - _lastSentAt < Resend) return;
             using var message = new HttpRequestMessage(HttpMethod.Post,
                 config.MatchServerUrl.TrimEnd('/') + "/api/server/presence")
