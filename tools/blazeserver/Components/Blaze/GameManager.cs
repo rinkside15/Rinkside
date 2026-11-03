@@ -497,6 +497,7 @@ internal class GameManager : GameManagerBase.Server
         if (request.mNewGameState == GameState.IN_GAME) serverGame.InGameSince ??= DateTime.UtcNow;
         else
         {
+            serverGame.LastPlayedSeconds = serverGame.PlayedSeconds() ?? serverGame.LastPlayedSeconds;
             serverGame.InGameSince = null;
             serverGame.MatchStartedAt = null;
         }

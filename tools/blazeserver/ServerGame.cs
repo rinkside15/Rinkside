@@ -33,6 +33,9 @@ public class ServerGame
     // When play began on the game's dedicated server: the puck dropped after loading and the
     // intro (GameServerProvider.PlayStarted). IN_GAME comes as the games start loading.
     public DateTime? MatchStartedAt { get; set; }
+    // PlayedSeconds when the match last left IN_GAME: a player quitting from the pause menu
+    // ends it (post-game, both games report the quitter QUIT) before they leave the game.
+    public double? LastPlayedSeconds { get; set; }
 
     // Real seconds of play so far (forfeits: leaving early voids a ranked match). On a
     // dedicated server run by this Blaze server they count from the puck drop (0 while the
