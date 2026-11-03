@@ -919,20 +919,23 @@
     "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
   const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
   const initialOf = (n) => (n || "?").charAt(0).toUpperCase();
+  // Numbers from the server as plain whole numbers (never markup).
+  const int = (v) => Number.isFinite(+v) ? String(Math.trunc(+v)) : "0";
   const lbPeople = (list, note) => `<ul class="lb-people">${(list || []).map((p) =>
     `<li><span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
   function lbGame(g) {
     const players = g.players || [];
-    const open = g.capacity > players.length && !g.playing ? g.capacity - players.length : 0;
+    const cap = +int(g.capacity);
+    const open = cap > players.length && !g.playing ? cap - players.length : 0;
     const sc = g.playing ? g.score : null;
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ") : g.minutes ? `${g.minutes} min` : "";
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ") : +int(g.minutes) ? `${int(g.minutes)} min` : "";
     const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
       : `<span class="lb-state">Setting up</span>`;
     // The scoreboard: away on top, home below, the side that leads in full ink.
     const board = sc ? `<div class="lb-board">${[["Away", sc.away, sc.away_score, sc.home_score], ["Home", sc.home, sc.home_score, sc.away_score]]
-      .map(([side, abbr, goals, other]) => `<div class="lb-row${goals < other ? " trail" : ""}"><b>${esc(abbr)}</b>
-        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${goals}</strong></div>`).join("")}</div>` : "";
+      .map(([side, abbr, goals, other]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
+        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>`).join("")}</div>` : "";
     // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
       : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
@@ -955,7 +958,7 @@
     const none = (t) => `<p class="lb-none">${t}</p>`;
     const loading = !d && !S.lobbies_failed;
     rebuild($("#lbQueues"), JSON.stringify(d && d.queues), () => ((d && d.queues) || []).map((q) =>
-      `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${q.players}</b> searching for ${esc(q.mode)}</span>`).join(""));
+      `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${int(q.players)}</b> searching for ${esc(q.mode)}</span>`).join(""));
     rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed]), () => loading ? none("Loading.")
       : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
       : d.games.length ? d.games.map(lbGame).join("") : none("No games right now."));
