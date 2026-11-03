@@ -22,7 +22,7 @@ use rinkside_core::{launch, mover, packs, paths, updater};
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
 use crate::profile;
-use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
+use crate::view::{Friend, LiveGame, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
 
@@ -761,6 +761,9 @@ impl App {
         }
         if let Some(r) = self.lobbies.take() {
             self.view.live = if r.ok() { live_items(&r.body) } else { Vec::new() };
+            let games = if r.ok() { live_games(&r.body) } else { Vec::new() };
+            self.view.more_games = games.len().saturating_sub(MAX_GAMES_SHOWN) as i64;
+            self.view.games = games.into_iter().take(MAX_GAMES_SHOWN).collect();
         }
     }
 
@@ -1693,26 +1696,90 @@ fn demo(v: &mut View) {
     v.live = vec![
         LiveItem { what: "EASHL Drop-In".into(), detail: "4 spots open".into(), tone: "open".into() },
         LiveItem { what: "Ranked".into(), detail: "2 searching".into(), tone: String::new() },
-        LiveItem { what: "3 games".into(), detail: "being played".into(), tone: String::new() },
     ];
+    let game = |mode: &str, away: &str, home: &str, a: i64, h: i64, when: &str, who: &str| LiveGame {
+        mode: mode.into(),
+        away: away.into(),
+        home: home.into(),
+        away_score: a,
+        home_score: h,
+        when: when.into(),
+        who: who.into(),
+    };
+    v.games = vec![
+        game("EASHL Club", "NOWL", "ICED", 4, 4, "OT \u{b7} 2:15", "Night Owls vs Ice Dogs"),
+        game("Ranked", "ANA", "VAN", 1, 3, "2nd \u{b7} 8:42", "RinkRat vs sens_army"),
+    ];
+    v.more_games = 3;
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;
     v.outgoing = vec!["canucks99".into()];
 }
 
-/// What /api/lobbies says, as the Play page's live line (at most four items).
+const MAX_GAMES_SHOWN: usize = 2; // the Play page fits the window without scrolling
+
+/// The games being played, from /api/lobbies (being played first, as the server sorts them).
+fn live_games(body: &Value) -> Vec<LiveGame> {
+    let names = |list: Option<&Value>| -> Vec<String> {
+        list.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.get("username").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    let mut out = Vec::new();
+    for g in body.get("games").and_then(Value::as_array).into_iter().flatten() {
+        if !g.get("playing").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let mode = g.get("mode").and_then(Value::as_str).unwrap_or("").to_string();
+        let players = names(g.get("players"));
+        // Club against club, two players one against the other, else how many.
+        let clubs: Vec<String> = g.get("clubs").and_then(Value::as_array).into_iter().flatten()
+            .map(|c| c.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or("No club").to_string())
+            .collect();
+        let who = if clubs.len() == 2 {
+            format!("{} vs {}", clubs[0], clubs[1])
+        } else if players.len() == 2 {
+            format!("{} vs {}", players[0], players[1])
+        } else {
+            format!("{} players", players.len())
+        };
+        let sc = g.get("score").filter(|s| s.is_object());
+        let text = |k: &str| sc.and_then(|s| s.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
+        let goals = |k: &str| sc.and_then(|s| s.get(k)).and_then(Value::as_i64).unwrap_or(-1);
+        let when = if sc.is_some() {
+            [text("period"), text("clock")].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
+        } else {
+            match g.get("minutes").and_then(Value::as_i64).unwrap_or(0) {
+                0 => "Just started".to_string(),
+                m => format!("{m} min"),
+            }
+        };
+        out.push(LiveGame {
+            mode,
+            away: text("away"),
+            home: text("home"),
+            away_score: goals("away_score"),
+            home_score: goals("home_score"),
+            when,
+            who,
+        });
+    }
+    out
+}
+
+/// What /api/lobbies says, as the Play page's live line (at most four items): open
+/// drop-ins and who's searching (the games being played are listed below it).
 fn live_items(body: &Value) -> Vec<LiveItem> {
     let mut items = Vec::new();
-    let mut playing = 0;
     for g in body.get("games").and_then(Value::as_array).into_iter().flatten() {
         let mode = g.get("mode").and_then(Value::as_str).unwrap_or("");
         let players = g.get("players").and_then(Value::as_array).map_or(0, Vec::len) as i64;
         let capacity = g.get("capacity").and_then(Value::as_i64).unwrap_or(0);
         let live = g.get("playing").and_then(Value::as_bool).unwrap_or(false);
-        if live {
-            playing += 1;
-        } else if mode.starts_with("EASHL Drop") && capacity > players {
+        if !live && mode.starts_with("EASHL Drop") && capacity > players {
             let open = capacity - players;
             items.push(LiveItem {
                 what: mode.into(),
@@ -1726,13 +1793,6 @@ fn live_items(body: &Value) -> Vec<LiveItem> {
             continue;
         };
         items.push(LiveItem { what: mode.into(), detail: format!("{n} searching"), tone: String::new() });
-    }
-    if playing > 0 {
-        items.push(LiveItem {
-            what: format!("{playing} {}", if playing == 1 { "game" } else { "games" }),
-            detail: "being played".into(),
-            tone: String::new(),
-        });
     }
     items.truncate(4);
     items
@@ -1759,9 +1819,29 @@ mod tests {
             "EASHL Drop-In: 10 spots open (open)",
             "EASHL Drop-In: 1 spot open (open)",
             "Ranked: 2 searching ()",
-            "2 games: being played ()",
         ]);
         assert!(live_items(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn games_on_now_from_lobbies() {
+        let p = |n: &str| json!({"username": n, "avatar": ""});
+        let body = json!({"games": [
+            {"mode": "Ranked", "playing": true, "minutes": 14, "players": [p("amy"), p("zed")],
+             "score": {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3, "period": "2nd", "clock": "8:42"}},
+            {"mode": "EASHL Club", "playing": true, "minutes": 0, "players": [p("a"), p("b"), p("c")],
+             "clubs": [{"name": "Night Owls", "players": [p("a")]}, {"name": "", "players": [p("b"), p("c")]}], "score": null},
+            {"mode": "Team Play", "playing": true, "minutes": 3, "players": [p("x"), p("y"), p("w")], "score": null},
+            {"mode": "Versus", "playing": false, "players": [p("q"), p("r")]}
+        ]});
+        let games = live_games(&body);
+        let shown: Vec<String> = games.iter().map(|g| format!("{} | {} {} {} {} | {} | {}", g.mode, g.away, g.away_score,
+            g.home_score, g.home, g.when, g.who)).collect();
+        assert_eq!(shown, [
+            "Ranked | ANA 1 3 VAN | 2nd \u{b7} 8:42 | amy vs zed",
+            "EASHL Club |  -1 -1  | Just started | Night Owls vs No club",
+            "Team Play |  -1 -1  | 3 min | 3 players",
+        ]);
     }
 
     #[test]

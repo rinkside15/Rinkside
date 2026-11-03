@@ -444,6 +444,19 @@
     rebuild(live, JSON.stringify(items), () => items.map((it) =>
       `<li class="${it.tone === "open" ? "open" : ""}"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></li>`).join(""));
 
+    // The games being played: mode, the scoreboard (once a player's game sent it), when, who.
+    const games = supported && S.installed && !S.classic_rosters ? S.games || [] : [];
+    show($("#playGames"), games.length > 0);
+    rebuild($("#playGameList"), JSON.stringify(games), () => games.map((g) => {
+      const board = g.away_score >= 0
+        ? `<span class="gn-board"><b class="${g.away_score < g.home_score ? "trail" : ""}">${esc(g.away)} ${g.away_score}</b>` +
+          `<span class="gn-dash">-</span><b class="${g.home_score < g.away_score ? "trail" : ""}">${g.home_score} ${esc(g.home)}</b></span>`
+        : `<span class="gn-board none">Score soon</span>`;
+      return `<li><span class="gn-mode">${esc(g.mode)}</span>${board}<span class="gn-when"><span class="pulse" aria-hidden="true"></span>${esc(g.when)}</span>` +
+        `<span class="gn-who">${esc(g.who)}</span></li>`;
+    }).join(""));
+    setText($("#playMoreGames"), S.more_games > 0 ? `and ${S.more_games} more on the website` : "");
+
     show($("#playHelp"), supported && S.installed);
     const report = $("#reportBtn");
     report.disabled = !S.signed_in || S.report_busy;

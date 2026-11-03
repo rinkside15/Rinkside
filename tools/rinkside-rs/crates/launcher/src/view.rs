@@ -26,6 +26,20 @@ pub struct LiveItem {
     pub tone: String,
 }
 
+/// A game being played (/api/lobbies), for the Play page's Games on now: its mode, the
+/// scoreboard its players' games send (scores -1 before the first), the period and clock
+/// (or how long it's been on) and who's playing.
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct LiveGame {
+    pub mode: String,
+    pub away: String,
+    pub home: String,
+    pub away_score: i64,
+    pub home_score: i64,
+    pub when: String,
+    pub who: String,
+}
+
 /// Someone online now (/api/online).
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct OnlinePlayer {
@@ -146,6 +160,10 @@ pub struct View {
     pub online_players: Vec<OnlinePlayer>,
     /// What's going on online right now (the Play page's live line).
     pub live: Vec<LiveItem>,
+    /// The games being played right now (the Play page's Games on now), at most two.
+    pub games: Vec<LiveGame>,
+    /// How many more are being played than shown.
+    pub more_games: i64,
 
     // --- Settings: graphics (the game's nhl_enhancements.ini) ---
     pub fps_index: i32,

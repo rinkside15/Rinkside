@@ -456,6 +456,25 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .live-line li.open .pulse { background: var(--good); animation: live-pulse 1.6s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; transform: scale(.75); } }
 @media (prefers-reduced-motion: reduce) { .live-line li.open .pulse { animation: none; } }
+/* The Play page's Games on now: one line a game. */
+.games-now { margin-top: 22px; max-width: 600px; }
+.games-now h2 { margin: 0 0 2px; font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.games-now ul { margin: 0; padding: 0; list-style: none; }
+.games-now li { display: grid; grid-template-columns: 92px auto minmax(0, 1fr) auto; grid-template-areas: "mode board who when";
+  column-gap: 16px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--rule); }
+.games-now li:first-child { border-top: 0; }
+.gn-mode { grid-area: mode; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.gn-board { grid-area: board; display: inline-flex; gap: 7px; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gn-board b { font-weight: 800; color: var(--ink); }
+.gn-board b.trail { color: var(--ink-3); }
+.gn-board.none { font-size: 14px; color: var(--ink-3); }
+.gn-dash { color: var(--ink-3); }
+.gn-when { grid-area: when; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700;
+  color: var(--good); font-variant-numeric: tabular-nums; }
+.gn-when .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.gn-who { grid-area: who; font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.games-now .fine { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); }
+.games-now .fine:empty { display: none; }
 /* Its own line under the buttons, so Play offline beside Play online leaves room. */
 .cta .meta { flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; margin-top: -4px; font-size: 12px; color: var(--ink-3); line-height: 1.35; }
 .cta .meta b { color: var(--ink); font-size: 14px; font-weight: 700; }
