@@ -63,6 +63,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
         };
 
         new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
+        UserSessionsComponent.Remember(userIdentification);
         Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
 
         return new ConsoleLoginResponse

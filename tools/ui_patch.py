@@ -189,12 +189,13 @@ SIDE_SELECT = "fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big"
 # The arbitrator sends the countdown to every copy once a second (MSG_TIMER, -1 when it is
 # off), which calls the screen's OnTimerUpdate(secondsRemaining). Its first statement,
 # `this._Trace("OnTimerUpdate secondsRemaining = " + ...)` (20 bytes; _Trace only traces),
-# becomes `this._MudLocalEventHandlerNormalPlayer(secondsRemaining)`. That method is GM
-# Connected's input handler (only called when mIsMudGame; RinkSide has no GM Connected) and
-# its body (684 bytes, 8 registers: r1 this, r4 and r6 the arguments) becomes the auto-ready:
+# becomes `this.OnUpdateHeadset(secondsRemaining)`. OnUpdateHeadset(user) is the screen's
+# voice headset callback (RinkSide has no Xbox voice, so it never comes) and its body (400
+# bytes, 9 registers: r1 this, r6 the argument) becomes the auto-ready:
 #
-#   if (this.mIsMudGame) return;               // the method's own caller (GM Connected input)
-#   if (s < 0 || s > 5 || !this.mIsOTPRankedGames || this.mIsClubPractice) return;
+#   if (this.mIsMudGame) return;               // GM Connected's games ready their own way
+#   if (!(s < 6) || !(0 < s + 1)) return;      // 0..5 seconds (a headset event's user: NaN)
+#   if (!this.mIsOTPRankedGames || this.mIsClubPractice) return;
 #   var group = this.mSession.GetLocalUser().GetGroup();      // r5
 #   if (!group || !this._IsLocalUserCaptain()) return;
 #   var pos = NHLOTPUser(this.mSession.GetLocalUser()).GetPosition();   // r7
@@ -204,12 +205,14 @@ SIDE_SELECT = "fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big"
 #
 # (_SetReady also waits for the players still in the middle column to pick a side; with
 # 5 seconds left they are about to be dropped from the session, so the captain doesn't wait.)
-# Constants are this script's (its first code block's constant pool is the identity).
+# GM Connected's own input handler (_MudLocalEventHandlerNormalPlayer, which its head-to-head
+# side select needs) is left alone. Constants are this script's (its first code block's
+# constant pool is the identity).
 SIDE_SELECT_TRACE = bytes.fromhex("a3026ab90347a3026b47b901af29475ab901b233")
-SIDE_SELECT_MUD_HEADER = bytes.fromhex("a301948e")  # push "_MudLocalEventHandlerNormalPlayer", DefineFunction2
-SIDE_SELECT_MUD_SIZE = 684
-SIDE_SELECT_MUD_REGS = 8
-SIDE_SELECT_MUD_NAME = 0x194
+SIDE_SELECT_HEADSET_HEADER = bytes.fromhex("a3029b8e")  # push "OnUpdateHeadset", DefineFunction2
+SIDE_SELECT_HEADSET_SIZE = 400
+SIDE_SELECT_HEADSET_REGS = 9
+SIDE_SELECT_HEADSET_NAME = 0x29B
 
 
 def side_select_auto_ready():
@@ -218,8 +221,8 @@ def side_select_auto_ready():
     local_user = bytes.fromhex("59b901af5fa2 7d52".replace(" ", ""))  # this.mSession.GetLocalUser()
     return [
         bytes.fromhex("b901 af2c"), ("if", "end"),                         # this.mIsMudGame
-        bytes.fromhex("b904 59 48".replace(" ", "")), ("if", "end"),       # s < 0
-        bytes.fromhex("b904 b505 67".replace(" ", "")), ("if", "end"),     # s > 5
+        bytes.fromhex("b906 b506 48 12".replace(" ", "")), ("if", "end"),  # !(s < 6)
+        bytes.fromhex("59 b906 b501 47 48 12".replace(" ", "")), ("if", "end"),  # !(0 < s + 1)
         bytes.fromhex("b901 af2d 12"), ("if", "end"),                      # !this.mIsOTPRankedGames (as _SetReady)
         bytes.fromhex("b901 af52"), ("if", "end"),                         # this.mIsClubPractice
         bytes.fromhex("59") + local_user + bytes.fromhex("a27e52"), ("store", 5),  # GetGroup()
@@ -263,26 +266,27 @@ def assemble(items, base):
 
 def auto_ready_team(script):
     """The side select script with the auto-ready (count of changes)."""
-    if script.count(SIDE_SELECT_TRACE) != 1 or script.count(SIDE_SELECT_MUD_HEADER) != 1:
+    if script.count(SIDE_SELECT_TRACE) != 1 or script.count(SIDE_SELECT_HEADSET_HEADER) != 1:
         raise ValueError("the side select's timer code was not found (unexpected game version?)")
     # DefineFunction2: aligned name, parameter count, (0, registers, flags16), parameters, size,
     # (the byte at +9 is the register count: OnTimerUpdate's is 4 with r3 its last register,
     # _SetReady's 12 with r11)
     # a marker word, then 12 34 56 78 and the body.
-    at = script.index(SIDE_SELECT_MUD_HEADER) + len(SIDE_SELECT_MUD_HEADER)
+    at = script.index(SIDE_SELECT_HEADSET_HEADER) + len(SIDE_SELECT_HEADSET_HEADER)
     header = at + (-at % 4)
     regs = script[header + 9]
     size = struct.unpack_from(">I", script, header + 16)[0]
     body = header + 28
-    if (regs, size, script[body - 4:body]) != (SIDE_SELECT_MUD_REGS, SIDE_SELECT_MUD_SIZE, bytes.fromhex("12345678")):
-        raise ValueError("GM Connected's input handler is not the expected one (unexpected game version?)")
+    if (regs, size, script[body - 4:body]) != (SIDE_SELECT_HEADSET_REGS, SIDE_SELECT_HEADSET_SIZE,
+                                               bytes.fromhex("12345678")):
+        raise ValueError("the side select's headset callback is not the expected one (unexpected game version?)")
     code = assemble(side_select_auto_ready(), body)
     if len(code) > size:
         raise ValueError("the auto-ready does not fit")
     out = bytearray(script)
     out[body:body + size] = code + no_op(size - len(code))
-    # this._MudLocalEventHandlerNormalPlayer(secondsRemaining), returned value dropped.
-    call = (push_reg(3) + bytes((0x5A,)) + push_reg(1) + push_const(SIDE_SELECT_MUD_NAME) + bytes((0x52,)) + POP)
+    # this.OnUpdateHeadset(secondsRemaining), returned value dropped.
+    call = (push_reg(3) + bytes((0x5A,)) + push_reg(1) + push_const(SIDE_SELECT_HEADSET_NAME) + bytes((0x52,)) + POP)
     trace = script.index(SIDE_SELECT_TRACE)
     out[trace:trace + len(SIDE_SELECT_TRACE)] = call + no_op(len(SIDE_SELECT_TRACE) - len(call))
     return bytes(out), 2

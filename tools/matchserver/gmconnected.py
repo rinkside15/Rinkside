@@ -166,13 +166,64 @@ def doc_key(coll, doc, fallback):
     return str(fallback)
 
 
+ROSTER_FIELDS = ("numPlayers", "teamId")
+DRESSED = 20  # 18 skaters and 2 goalies
+REGULAR_SLOTS = {"D": [f"l{n}{s}" for n in (1, 2, 3) for s in ("ld", "rd")],
+                 "F": [f"l{n}{s}" for n in (1, 2, 3, 4) for s in ("c", "lw", "rw")],
+                 "G": ["g1", "g2"]}
+
+
+def slot_position(slot):
+    if slot in ("g1", "g2"):
+        return "G"
+    if slot.endswith(("ld", "rd")):
+        return "D"
+    return "F"
+
+
+def slot_unit(slot):
+    for suffix in ("ld", "rd", "lw", "rw", "c"):
+        if slot.endswith(suffix) and slot != suffix:
+            return slot[: -len(suffix)]
+    return slot[:1]  # g1/g2, s1..s5 (the shootout), x1/x2 (the extra attackers)
+
+
 def served_roster(roster):
-    """A roster as the game reads it: a line slot it is not given is player 0, a player of
-    another team, and the roster is then invalid ("The GM must visit the Roster Moves screen")."""
-    if roster and roster.get("x2", -1) < 0:
-        x1 = roster.get("x1", -1)
-        x2 = next((roster[s] for s in ("l1rw", "l1lw", "l2rw", "l2lw") if roster.get(s, -1) not in (-1, x1)), -1)
-        roster = dict(roster, x2=x2)
+    """A roster as the game reads it. Every line slot must hold one of the team's dressed players:
+    one it is not given is player 0 (a player of another team), and so is an empty slot in the
+    roster the game itself uploads after a tick (the second four-man penalty kill's defence pair
+    when a defenceman is scratched). A GM's game then never starts ("Your team has problems with
+    its roster", sub_831A3360 -> sub_82B7CE50). Such a slot gets a dressed player of its position
+    from the regular lines who is not already in that unit.
+    The game also only puts dressed players (rosterStatus 1) on its lines, and a team without
+    exactly 18 dressed skaters and 2 dressed goalies fails the same check (sub_82B7D9E8; a league
+    made before rosterStatus was right has teams with 3): the players of the regular lines and
+    the two goalies are then the dressed ones."""
+    if not roster or "playerID" not in roster:
+        return roster
+    roster = dict(roster)
+    ids = [p for p in roster["playerID"] if p >= 0]
+    status = list(roster.get("rosterStatus") or [])
+    status += [1] * (len(ids) - len(status))
+    regular = {roster.get(s) for slots in REGULAR_SLOTS.values() for s in slots} & set(ids)
+    if sum(1 for s in status[: len(ids)] if s == 1) != DRESSED and len(regular) == DRESSED:
+        status[: len(ids)] = [1 if p in regular else 0 for p in ids]
+    dressed = {p for i, p in enumerate(ids) if status[i] == 1}
+    slots = [k for k, v in roster.items() if isinstance(v, int) and k not in ROSTER_FIELDS]
+    slots += [s for s in ("x1", "x2") if s not in roster]
+    for slot in [s for s in slots if roster.get(s, -1) not in dressed]:
+        unit = slot_unit(slot)
+        used = {roster.get(s) for s in slots if s != slot and slot_unit(s) == unit}
+        position = slot_position(slot)
+        goalies = {roster.get(s) for s in REGULAR_SLOTS["G"]}
+        others = [p for p in sorted(dressed) if (p in goalies) == (position == "G")]
+        order = [roster.get(s) for s in REGULAR_SLOTS[position]]
+        if position != "G":
+            order += [roster.get(s) for s in REGULAR_SLOTS["D" if position == "F" else "F"]]
+        pick = next((p for p in order + others if p in dressed and p not in used), None)
+        if pick is not None:
+            roster[slot] = pick
+    roster["rosterStatus"] = status
     return roster
 
 
@@ -587,12 +638,14 @@ class GmConnected:
             target = dict(by_id[int(m.group(1))], teamid=int(m.group(2)), role=m.group(3))
             self.save_member(db, league, target)
             return 200, {}
-        m = re.match(r"member/(-?\d+)/team/(-?\d+)/isCpugame/(\w+)/gameStarted/update$", rest)
-        if m and int(m.group(1)) in by_id:
-            target = dict(by_id[int(m.group(1))])
-            key = "countcpugamestarted" if m.group(3).lower() == "true" else "counthumangamestarted"
-            target[key] = target.get(key, 0) + 1
-            self.save_member(db, league, target)
+        # A GM's game started or ended (member -1: the one asking), vs the CPU or a GM.
+        m = re.match(r"member/(-?\d+)/team/(-?\d+)/isCpugame/(\w+)/game(Started|Ended)/update$", rest)
+        if m:
+            who = int(m.group(1))
+            target = by_id.get(who) if who >= 0 else next((x for x in members if x.get("personaid") == me), None)
+            if target is not None:
+                key = f"count{'cpu' if m.group(3).lower() == 'true' else 'human'}game{m.group(4).lower()}"
+                self.save_member(db, league, dict(target, **{key: target.get(key, 0) + 1}))
             return 200, {}
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}

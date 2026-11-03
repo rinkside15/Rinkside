@@ -183,6 +183,11 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 2)
         self.assertEqual(len(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"]), 1)
+        self.league_call("GET", "member/-1/team/1/isCpugame/true/gameStarted/update", who=8)
+        self.league_call("GET", "member/-1/team/1/isCpugame/true/gameEnded/update", who=8)
+        self.league_call("GET", f"member/{joined['id']}/team/1/isCpugame/false/gameStarted/update")
+        me = self.league_call("GET", "member/info", who=8)[1]["member"][0]
+        self.assertEqual((me["countcpugamestarted"], me["countcpugameended"], me["counthumangamestarted"]), (1, 1, 1))
         self.league_call("GET", f"member/{joined['id']}/delete")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 1)
 
@@ -227,6 +232,34 @@ class MatchServerLeagueTest(unittest.TestCase):
             server.accounts._db.close()
             server.gmc.store.db.close()
             tmp.cleanup()
+
+
+class ServedRosterTest(unittest.TestCase):
+    def test_slots_off_the_team_get_a_dressed_player(self):
+        roster = {"numPlayers": 7, "teamId": 0, "playerID": [10, 11, 12, 13, 14, 15, 16],
+                  "rosterStatus": [1, 1, 1, 1, 1, 0, 1], "g1": 10, "l1c": 11, "l1lw": 12, "l1rw": 15,
+                  "l1ld": 13, "l1rd": 14, "l2c": 16, "pk4_2ld": 0, "pk4_2rd": 0, "pk4_2c": 11, "x1": 11, "x2": -1}
+        served = gmconnected.served_roster(roster)
+        self.assertEqual((served["pk4_2ld"], served["pk4_2rd"]), (13, 14))
+        self.assertEqual(served["l1rw"], 16)  # the scratched player's slot, not the goalie
+        self.assertEqual(served["x2"], 12)
+        self.assertEqual(roster["pk4_2ld"], 0)  # the stored roster is left alone
+        self.assertEqual(served["rosterStatus"], roster["rosterStatus"])  # 7 players: none dressed for them
+        dressed = {10, 11, 12, 13, 14, 16}
+        self.assertTrue(all(v in dressed for k, v in served.items() if isinstance(v, int)
+                            and k not in ("numPlayers", "teamId")))
+
+    def test_the_regular_lines_are_dressed_when_the_count_is_wrong(self):
+        ids = list(range(100, 123))
+        slots = [f"l{n}{s}" for n in (1, 2, 3, 4) for s in ("c", "lw", "rw")] +             [f"l{n}{s}" for n in (1, 2, 3) for s in ("ld", "rd")] + ["g1", "g2"]
+        roster = {"numPlayers": 23, "teamId": 4, "playerID": ids + [-1] * 17,
+                  "rosterStatus": [1 if i in (13, 15, 21) else 0 for i in range(23)] + [0] * 17,
+                  **{slot: ids[i + 2] for i, slot in enumerate(slots)}}
+        status = gmconnected.served_roster(roster)["rosterStatus"]
+        self.assertEqual(status[:23], [0, 0] + [1] * 20 + [0])
+        self.assertEqual(status[23:], [0] * 17)
+        ok = dict(roster, rosterStatus=[1] * 20 + [0] * 20)  # 20 dressed: kept
+        self.assertEqual(gmconnected.served_roster(ok)["rosterStatus"], ok["rosterStatus"])
 
 
 if __name__ == "__main__":

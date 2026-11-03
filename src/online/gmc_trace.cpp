@@ -288,3 +288,56 @@ void GmcTracePositions(uint8_t* base, uint32_t sim) {
     }
   }
 }
+
+// GM Connected's popups (sub_831AF0F0(r3, r4 = which)): who asked for one.
+REX_EXTERN(__imp__sub_831AF0F0);
+extern "C" REX_FUNC(sub_831AF0F0) {
+  if (Tracing())
+    REXLOG_INFO("[gmc] popup {} (lr {:08X}) {}", int32_t(ctx.r3.u32), uint32_t(ctx.lr), nhl::dev::GuestCallers(10));
+  __imp__sub_831AF0F0(ctx, base);
+}
+
+// The roster check before a GM's game (sub_831A3360(r3, r4 = team) -> valid): 18+ healthy
+// skaters (sub_82B93E88 - sub_82B94050), 2+ healthy goalies (sub_82B93EE8 - sub_82B940B0), no
+// problem (sub_82B5F9B0 = 0) and a lines state (sub_82B7D9E8) of 5 or 6.
+#define GMC_TRACE_ROSTER(fn, what)                                                                \
+  REX_EXTERN(__imp__##fn);                                                                        \
+  extern "C" REX_FUNC(fn) {                                                                       \
+    const uint32_t lr = uint32_t(ctx.lr);                                                         \
+    __imp__##fn(ctx, base);                                                                       \
+    if (Tracing() && lr > 0x831A3360 && lr < 0x831A3480)                                          \
+      REXLOG_INFO("[gmc] roster check: " what " -> {}", int32_t(ctx.r3.u32));                     \
+  }
+GMC_TRACE_ROSTER(sub_82B93E88, "skaters")
+GMC_TRACE_ROSTER(sub_82B94050, "skaters out")
+GMC_TRACE_ROSTER(sub_82B93EE8, "goalies")
+GMC_TRACE_ROSTER(sub_82B940B0, "goalies out")
+GMC_TRACE_ROSTER(sub_82B5F9B0, "problem")
+GMC_TRACE_ROSTER(sub_82B7D9E8, "lines state")
+
+// The lines' slots (sub_82B7CE50(r3 = lines): 21 groups of up to 5 roster indices at +4, the group
+// sizes at 0x82087658; an index of 40 or more is an empty slot and the lines are invalid).
+REX_EXTERN(__imp__sub_82B7CE50);
+extern "C" REX_FUNC(sub_82B7CE50) {
+  const uint32_t lines = ctx.r3.u32;
+  __imp__sub_82B7CE50(ctx, base);
+  if (!Tracing() || !ctx.r3.u32) return;
+  std::string out;
+  for (uint32_t g = 0; g < 21; ++g) {
+    const uint32_t n = REX_LOAD_U32(0x82087658 + g * 4);
+    out += " [";
+    for (uint32_t i = 0; i < n; ++i) out += std::to_string(int32_t(REX_LOAD_U32(lines + 4 + (g * 5 + i) * 4))) + (i + 1 < n ? "," : "");
+    out += "]";
+  }
+  REXLOG_INFO("[gmc] lines invalid:{}", out);
+  const uint32_t team = REX_LOAD_U32(REX_LOAD_U32(lines + 424) + 12);
+  const int32_t count = int32_t(REX_LOAD_U32(team + 3424));
+  for (int32_t i = 0; i < count && i < 40; ++i) {
+    std::string bytes;
+    for (uint32_t o = 404; o < 490; ++o) {
+      const uint8_t v = REX_LOAD_U8(team + i * 71 + o);
+      bytes += v ? char('0' + (v < 10 ? v : 9)) : '.';
+    }
+    REXLOG_INFO("[gmc]   player {} status {} rec {}", i, int32_t(REX_LOAD_U32(team + 104 + i * 4)), bytes);
+  }
+}
