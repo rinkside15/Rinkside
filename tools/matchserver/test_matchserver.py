@@ -10,6 +10,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -1199,6 +1200,93 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(fields["Placement"], "0/5 games")
         embed, private = command("whatever")
         self.assertTrue(private and "embeds" not in embed and embed["title"] == "Unknown command")
+
+    def test_discord_bot_lobbies(self):
+        bot = self.server.bot
+        bot.site = "https://example.org"
+        embed = bot.lobbies()
+        self.assertEqual((embed["title"], embed["url"]), ("Games on now", "https://example.org/#lobbies"))
+        self.assertIn("No games being played", embed["description"])
+        self.assertNotIn("fields", embed)
+        alice = self.register("Alice")
+        report = {"players": {"Alice": "Playing", "bob": "Queue: Ranked", "cy": "Queue: Ranked"},
+                  "rooms": [{"name": "Versus Lobby", "kind": "versus", "members": ["dee"]}],
+                  "games": [{"id": "1", "mode": "Ranked", "playing": True, "minutes": 9, "capacity": 2,
+                             "players": ["Alice", "b_ob"], "clubs": None},
+                            {"id": "2", "mode": "EASHL Club", "playing": True, "minutes": 3, "capacity": 12,
+                             "players": ["x", "y"], "clubs": [{"name": "Night Owls", "players": ["x"]},
+                                                              {"name": "Ice Dogs", "players": ["y"]}]},
+                            {"id": "3", "mode": "EASHL Drop-In", "playing": False, "minutes": 0, "capacity": 12,
+                             "players": ["z"], "clubs": None}]}
+        self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
+        self.call("POST", "/api/live", {"away": "ANA", "home": "VAN", "away_score": 1, "home_score": 3,
+                                        "period": "2nd", "clock": "8:42"}, token=alice)
+        embed = bot.lobbies()
+        self.assertEqual(embed["description"].split("\n"),
+                         ["**2** searching for Ranked", "EASHL Drop-In: **11** spots open", "1 game being set up."])
+        ranked, club = embed["fields"]
+        self.assertEqual(ranked["name"], "Ranked \u00b7 2nd 8:42")
+        self.assertEqual(ranked["value"], "**ANA 1 - 3 VAN**\nAlice vs b\\_ob")
+        self.assertEqual((club["name"], club["value"]), ("EASHL Club \u00b7 3 min", "Night Owls vs Ice Dogs"))
+        # Past MAX_GAMES: the rest are on the website.
+        report["games"] = [dict(report["games"][0], id=str(i)) for i in range(bot.MAX_GAMES + 3)]
+        self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
+        embed = bot.lobbies()
+        self.assertEqual(len(embed["fields"]), bot.MAX_GAMES)
+        self.assertEqual(embed["footer"]["text"], "And 3 more on the website.")
+
+    def test_discord_bot_as_its_own_service(self):
+        """discordbot.py against a running match server: its public API and, read-only, its database."""
+        import discordbot
+        db = self.server.accounts._db
+        self.server.accounts.register("Ace_1", "correct horse", "10.9.0.1")
+        uid = db.execute("SELECT id FROM users WHERE username = 'Ace_1'").fetchone()[0]
+        db.execute("INSERT INTO stats (user_id, rating, games, wins, losses, draws, goals_for, goals_against, "
+                   "ranked_games) VALUES (?, 1520, 10, 9, 0, 1, 30, 20, 10)", (uid,))
+        db.execute("UPDATE users SET discord_id = '500', discord_avatar = 'https://cdn.discordapp.com/a.png' "
+                   "WHERE id = ?", (uid,))
+        db.commit()
+        data = discordbot.RemoteBotData(self.base, os.path.join(self.tmp.name, "t.db"))
+        self.assertEqual(data.name_for_discord("500"), "Ace_1")
+        self.assertIsNone(data.name_for_discord("999"))
+        self.assertIsNone(data.player("nobody"))
+        self.assertEqual(data.leaderboard(5)["placement_games"], matchserver.PLACEMENT_GAMES)
+        bot = discordbot.DiscordBot(data, "1", "token", "https://example.org")
+        bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
+        http = discordbot.ThreadingHTTPServer(("127.0.0.1", 0), discordbot.make_handler(bot))
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{http.server_address[1]}"
+
+            def ask(name, **options):
+                raw = json.dumps({"type": 2, "data": {"name": name, "options": [{"name": k, "value": v} for k, v in options.items()]},
+                                  "member": {"user": {"id": "500"}}}).encode()
+                ts = str(int(time.time()))
+                _, sig = ed25519_sign(b"k" * 32, ts.encode() + raw)
+                req = urllib.request.Request(base + "/api/discord/interactions", data=raw, method="POST",
+                                             headers={"X-Signature-Ed25519": sig.hex(), "X-Signature-Timestamp": ts})
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return json.loads(r.read())["data"]["embeds"][0]
+
+            self.assertIn("[Ace\\_1](https://example.org/player/Ace_1)", ask("leaderboard")["description"])
+            self.assertEqual(ask("stats")["title"], "Ace_1")  # linked: the Discord id from the database
+            self.assertEqual(ask("stats", player="ace_1")["fields"][0]["value"], "1520")
+            self.assertIn("No games being played", ask("lobbies")["description"])
+            # Unsigned: refused.
+            req = urllib.request.Request(base + "/api/discord/interactions", data=b"{}", method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(e.exception.code, 401)
+            e.exception.close()
+        finally:
+            http.shutdown()
+            http.server_close()
+        # The match server leaves the commands to the service with --no-discord-bot.
+        quiet = matchserver.MatchServer(os.path.join(self.tmp.name, "q.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                        discord_client_id="1", discord_bot_token="t", discord_bot=False)
+        self.assertFalse(quiet.bot.enabled)
+        self.assertTrue(quiet.pictures.enabled)  # the picture refresh keeps the token
+        quiet.accounts._db.close()
 
     def test_discord_cancel_and_reuse(self):
         self.discord_on({})
