@@ -442,20 +442,9 @@
     const items = supported && S.installed && !S.classic_rosters ? S.live || [] : [];
     show(live, items.length > 0);
     rebuild(live, JSON.stringify(items), () => items.map((it) =>
-      `<li class="${it.tone === "open" ? "open" : ""}"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></li>`).join(""));
-
-    // The games being played: mode, the scoreboard (once a player's game sent it), when, who.
-    const games = supported && S.installed && !S.classic_rosters ? S.games || [] : [];
-    show($("#playGames"), games.length > 0);
-    rebuild($("#playGameList"), JSON.stringify(games), () => games.map((g) => {
-      const board = g.away_score >= 0
-        ? `<span class="gn-board"><b class="${g.away_score < g.home_score ? "trail" : ""}">${esc(g.away)} ${g.away_score}</b>` +
-          `<span class="gn-dash">-</span><b class="${g.home_score < g.away_score ? "trail" : ""}">${g.home_score} ${esc(g.home)}</b></span>`
-        : `<span class="gn-board none">Score soon</span>`;
-      return `<li><span class="gn-mode">${esc(g.mode)}</span>${board}<span class="gn-when"><span class="pulse" aria-hidden="true"></span>${esc(g.when)}</span>` +
-        `<span class="gn-who">${esc(g.who)}</span></li>`;
-    }).join(""));
-    setText($("#playMoreGames"), S.more_games > 0 ? `and ${S.more_games} more on the website` : "");
+      it.tone === "games"
+        ? `<li class="games"><button type="button" class="link" data-go="Lobbies"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></button></li>`
+        : `<li class="${it.tone === "open" ? "open" : ""}"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></li>`).join(""));
 
     show($("#playHelp"), supported && S.installed);
     const report = $("#reportBtn");
@@ -917,12 +906,70 @@
   });
   $("#railRefresh").addEventListener("click", () => call("refresh_friends"));
 
+  // --- Lobbies (the website's Lobbies section) ------------------------------------
+
+  // The game's team abbreviations, as its scoreboard shows them, to their cities.
+  const NHL_TEAMS = { ANA: "Anaheim", ARI: "Arizona", PHX: "Phoenix", BOS: "Boston", BUF: "Buffalo", CGY: "Calgary",
+    CAR: "Carolina", CHI: "Chicago", COL: "Colorado", CBJ: "Columbus", DAL: "Dallas", DET: "Detroit", EDM: "Edmonton",
+    FLA: "Florida", LA: "Los Angeles", LAK: "Los Angeles", MIN: "Minnesota", MTL: "Montreal", NSH: "Nashville",
+    NJ: "New Jersey", NJD: "New Jersey", NYI: "NY Islanders", NYR: "NY Rangers", OTT: "Ottawa", PHI: "Philadelphia",
+    PIT: "Pittsburgh", SJ: "San Jose", SJS: "San Jose", SEA: "Seattle", STL: "St. Louis", TB: "Tampa Bay", TBL: "Tampa Bay",
+    TOR: "Toronto", UTA: "Utah", VAN: "Vancouver", VGK: "Vegas", WSH: "Washington", WPG: "Winnipeg" };
+  const GAME_MODES = { Ranked: "var(--red)", Versus: "var(--blue)", "Team Play": "var(--good)", "EASHL Drop-In": "var(--rank-3)",
+    "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
+  const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
+  const initialOf = (n) => (n || "?").charAt(0).toUpperCase();
+  const lbPeople = (list, note) => `<ul class="lb-people">${(list || []).map((p) =>
+    `<li><span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  function lbGame(g) {
+    const players = g.players || [];
+    const open = g.capacity > players.length && !g.playing ? g.capacity - players.length : 0;
+    const sc = g.playing ? g.score : null;
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ") : g.minutes ? `${g.minutes} min` : "";
+    const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
+      : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
+      : `<span class="lb-state">Setting up</span>`;
+    // The scoreboard: away on top, home below, the side that leads in full ink.
+    const board = sc ? `<div class="lb-board">${[["Away", sc.away, sc.away_score, sc.home_score], ["Home", sc.home, sc.home_score, sc.away_score]]
+      .map(([side, abbr, goals, other]) => `<div class="lb-row${goals < other ? " trail" : ""}"><b>${esc(abbr)}</b>
+        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${goals}</strong></div>`).join("")}</div>` : "";
+    // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
+    const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
+      : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
+    const who = sides
+      ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
+          .join('<span class="lb-vs">VS</span>')}</div>`
+      : lbPeople(players);
+    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}</article>`;
+  }
+  function lbRoom(r) {
+    const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
+    const n = (r.members || []).length;
+    const busy = (p) => p.status && p.status !== "In menus" ? `<small>${esc(p.status)}</small>` : "";
+    return `<article class="lb-card"><div class="lb-head"><h3>${esc(r.name)}</h3><span class="lb-state"><b>${n}</b> ${n === 1 ? "player" : "players"}</span></div>
+      <p class="lb-sub"><span class="lb-kind" style="--kind-c:${color}">${kind}</span>${r.locked ? "<span>Password</span>" : ""}${r.kind === "player" && r.host ? `<span>Host: ${esc(r.host)}</span>` : ""}</p>
+      ${n ? lbPeople(r.members, busy) : `<p class="lb-empty">Nobody here right now.</p>`}</article>`;
+  }
+  function renderLobbies() {
+    const d = S.lobbies;
+    const none = (t) => `<p class="lb-none">${t}</p>`;
+    const loading = !d && !S.lobbies_failed;
+    rebuild($("#lbQueues"), JSON.stringify(d && d.queues), () => ((d && d.queues) || []).map((q) =>
+      `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${q.players}</b> searching for ${esc(q.mode)}</span>`).join(""));
+    rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed]), () => loading ? none("Loading.")
+      : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
+      : d.games.length ? d.games.map(lbGame).join("") : none("No games right now."));
+    rebuild($("#lbRooms"), JSON.stringify([d && d.rooms, S.lobbies_failed]), () => loading ? none("Loading.")
+      : !d ? "" : d.rooms.length ? d.rooms.map(lbRoom).join("") : none("The lobby rooms show here when the game server is up."));
+  }
+
   // --- Start ----------------------------------------------------------------------
 
   function render() {
     if (!S) return;
     renderFrame();
     renderPlay();
+    renderLobbies();
     renderInstall();
     renderAccount();
     renderProfile();
