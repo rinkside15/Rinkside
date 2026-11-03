@@ -127,6 +127,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawHeader(int pages, bool invite);    // logo, page tabs, theme picker
   void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
   void DrawThemePicker();                     // Light / Dark / System
+  // Your picture or initial (Discord picture address; header and Profile).
+  void DrawFace(const std::string& name, const std::string& picture, float size);
   void DrawGraphicsTab();
   void DrawFriendsTab();
   // Prompts shown while the menu is closed; true while they hold the controller.

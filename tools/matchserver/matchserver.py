@@ -1,6 +1,7 @@
 """NHL Legacy Recomp match server: accounts, mode queues, and a UDP relay.
 
-One process, Python standard library only, so it runs on any small VPS:
+One process, Python standard library only, so it runs on any small VPS (Pillow, if
+installed, also draws the picture a shared profile link previews with):
 
     python matchserver.py --db matchserver.db --http-port 8470 --relay-port 47800
 
@@ -60,6 +61,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             Community > Lobby and the games going on (the
                                                             Blaze server's, with its presence report)
     GET    /                                             -> leaderboard website (web/)
+    GET    /player/<username>                            -> the website on that profile; its link preview
+                                                            (title, text, picture) is the player's
+    GET    /og/player/<username>.png                     -> that preview picture, 1200x630 (Pillow; 404
+                                                            without it, and the preview uses og-image.png)
     GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
     POST   /api/reports  (auth, text body <= 4 MB)       -> {"report"}: a player's game log, kept in
@@ -118,6 +123,7 @@ import hashlib
 import html
 import http.cookies
 import hmac
+import io
 import json
 import logging
 import pathlib
@@ -2036,7 +2042,7 @@ class DiscordBot:
     # --- embeds --------------------------------------------------------------------------
 
     def _profile_url(self, name: str) -> str:
-        return f"{self.site}/#player/{urllib.parse.quote(name)}" if self.site else ""
+        return f"{self.site}/player/{urllib.parse.quote(name, safe='')}" if self.site else ""
 
     def _rank_image(self, rank: str) -> str:
         return f"{self.site}/ranks/{rank.lower().replace(' ', '-')}.png" if self.site and rank in RANK_COLORS else ""
@@ -2398,13 +2404,268 @@ def discord_confirm_page(state: str, mode: str, profile: dict, code: str) -> byt
 </form></main></body></html>
 """.encode()
 
+# --------------------------------------------------------------------------
+# Share cards: a player's profile link previews with a picture of the profile's top
+# --------------------------------------------------------------------------
+
+try:  # optional (python3-pil): without it, profile links preview with the site's own picture
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+except ImportError:
+    Image = None
+
+CARD_W, CARD_H = 1200, 630
+CARD_PAD = 64
+# The website's dark theme (index.html): the name tags' colours and glows are made for it.
+CARD_THEME = {"ground": 0x0E0E0D, "ground2": 0x171716, "ink": 0xF2F2EE, "ink2": 0xB4B4AD, "ink3": 0x828279}
+CARD_RANKS = {"Rookie": 0xA6B8CC, "Prospect": 0x66D6AD, "Starter": 0x66B8FF, "All-Star": 0xC294F5,
+              "Hall of Fame": 0xF0BF59}
+CARD_CACHE = 512                # players' cards kept drawn
+CARD_AVATARS = 256              # Discord pictures kept downloaded
+CARD_RETRY = 10 * 60           # a Discord picture that failed to download is tried again after this
+
+
+def _rgb(c: int, alpha: int = 255) -> tuple:
+    return (c >> 16 & 255, c >> 8 & 255, c & 255, alpha)
+
+
+def _mix(c: int, over: int, amount: float) -> tuple:
+    """`amount` of colour `c` over `over`, as the site's color-mix() tints."""
+    a, b = _rgb(c), _rgb(over)
+    return tuple(round(a[i] * amount + b[i] * (1 - amount)) for i in range(3)) + (255,)
+
+
+class PlayerCards:
+    """The 1200x630 picture a profile link shows when shared (Discord, iMessage, X): the
+    top of the player's profile - rank badge and picture, name, rank, rating and stats -
+    drawn with Pillow in the website's look. Cards are kept until the player's numbers
+    change."""
+
+    def __init__(self, records: Records, site: str | None = None):
+        self.records = records
+        self.site = (site or "").rstrip("/")
+        self.enabled = Image is not None
+        self._lock = threading.Lock()
+        # name -> (version, PNG, drawn at, picture missing); url -> (picture or None, fetched at)
+        self._cards: collections.OrderedDict[str, tuple[str, bytes, float, bool]] = collections.OrderedDict()
+        self._avatars: collections.OrderedDict[str, tuple[bytes | None, float]] = collections.OrderedDict()
+        self._fonts: dict = {}
+
+    @staticmethod
+    def version(p: dict) -> str:
+        """Changes whenever the card would: the image address carries it, so a shared link
+        never shows an old card from a cache."""
+        keep = {k: p.get(k) for k in ("username", "rating", "rank", "placement", "role", "avatar", "games",
+                                      "wins", "losses", "draws", "goals_for", "goals_against", "joined")}
+        return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:12]
+
+    @staticmethod
+    def summary(p: dict) -> tuple[str, str]:
+        """(title, description) for a profile link's preview text."""
+        record = f"{p['wins']}-{p['losses']}" + (f"-{p['draws']}" if p["draws"] else "")
+        games = f"{p['games']} {'game' if p['games'] == 1 else 'games'}"
+        if p["rank"] == UNRANKED:
+            pl = p["placement"]
+            standing = f"In placement, {pl['played']} of {pl['required']} ranked games played."
+        else:
+            standing = f"{p['rank']}, {p['rating']} rating."
+        played = f" {record} over {games}, {round(100 * p['wins'] / p['games'])}% won." if p["games"] else ""
+        return f"{p['username']} on RinkSide", standing + played + " NHL Legacy online, on your PC."
+
+    def png(self, username: str) -> bytes:
+        """The player's card; ApiError 404 for no such player (or no Pillow)."""
+        if not self.enabled:
+            raise ApiError(404, "not found")
+        p = self.records.player(username)
+        key, ver = p["username"].lower(), self.version(p)
+        now = time.time()
+        with self._lock:
+            hit = self._cards.get(key)
+            if hit and hit[0] == ver and not (hit[3] and now - hit[2] > CARD_RETRY):
+                self._cards.move_to_end(key)
+                return hit[1]
+        picture = self._avatar(p.get("avatar") or "")
+        raw = self.draw(p, picture)
+        with self._lock:
+            self._cards[key] = (ver, raw, now, bool(p.get("avatar")) and picture is None)
+            self._cards.move_to_end(key)
+            while len(self._cards) > CARD_CACHE:
+                self._cards.popitem(last=False)
+        return raw
+
+    def _avatar(self, url: str):
+        """The player's Discord picture as an image, or None (none, or it won't load)."""
+        if not url.startswith("https://cdn.discordapp.com/"):
+            return None
+        with self._lock:
+            raw, when = self._avatars.get(url, (b"", 0.0))
+        if raw == b"" or (raw is None and time.time() - when > CARD_RETRY):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "RinkSide (share cards)"})
+                with urllib.request.urlopen(req, timeout=4) as r:
+                    raw = r.read(4 * 1024 * 1024)
+            except (urllib.error.URLError, OSError, ValueError):
+                raw = None
+            with self._lock:
+                self._avatars[url] = (raw, time.time())
+                while len(self._avatars) > CARD_AVATARS:
+                    self._avatars.popitem(last=False)
+        if not raw:
+            return None
+        try:
+
+            return Image.open(io.BytesIO(raw)).convert("RGBA")
+        except Exception:  # not a picture Pillow can read
+            return None
+
+    def _font(self, weight: str, size: int):
+        key = (weight, size)
+        if key not in self._fonts:
+            self._fonts[key] = ImageFont.truetype(str(WEB_ROOT / "fonts" / f"Archivo-{weight}.ttf"), size)
+        return self._fonts[key]
+
+    @staticmethod
+    def _text(draw, x: float, y: float, s: str, font, fill, tracking: float = 0, anchor: str = "ls") -> float:
+        """Draws `s` with the site's tight letter-spacing (`tracking` em) from its left
+        (anchor l...) or right (r...) edge; returns its width."""
+        step = tracking * font.size
+        width = font.getlength(s) + step * max(len(s) - 1, 0)
+        left = x - width if anchor[0] == "r" else x
+        if not step:
+            draw.text((left, y), s, font=font, fill=fill, anchor="l" + anchor[1])
+            return width
+        for i, ch in enumerate(s):  # each letter where the kerned run puts it, pulled in
+            draw.text((left + font.getlength(s[:i]) + step * i, y), ch, font=font, fill=fill, anchor="l" + anchor[1])
+        return width
+
+    @staticmethod
+    def _circle(img, size: int):
+        """`img` cut to a smooth circle `size` across."""
+        w, h = img.size
+        side = min(w, h)
+        img = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+        img = img.resize((size, size), Image.LANCZOS)
+        mask = Image.new("L", (size * 4, size * 4), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)
+        mask = mask.resize((size, size), Image.LANCZOS)
+        out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        out.paste(img, (0, 0), Image.composite(img.getchannel("A"), Image.new("L", (size, size), 0), mask))
+        return out
+
+    def _disc(self, size: int, fill) -> "Image.Image":
+        big = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+        ImageDraw.Draw(big).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=fill)
+        return big.resize((size, size), Image.LANCZOS)
+
+    def draw(self, p: dict, avatar=None) -> bytes:
+        t = CARD_THEME
+        ground = _rgb(t["ground"])
+        img = Image.new("RGBA", (CARD_W, CARD_H), ground)
+        d = ImageDraw.Draw(img)
+        placed = p["rank"] != UNRANKED
+        rank_c = CARD_RANKS.get(p["rank"], t["ink2"])
+        right = CARD_W - CARD_PAD
+
+        # Top: the RinkSide mark and the site's address.
+        logo = Image.open(WEB_ROOT / "rinkside.png").convert("RGBA").resize((44, 44), Image.LANCZOS)
+        img.alpha_composite(logo, (CARD_PAD, 44))
+        self._text(d, CARD_PAD + 56, 66, "RinkSide", self._font("ExtraBold", 30), _rgb(t["ink"]), -0.03, "lm")
+        host = urllib.parse.urlsplit(self.site).netloc if self.site else ""
+        if host:
+            self._text(d, right, 66, host, self._font("Medium", 22), _rgb(t["ink3"]), 0, "rm")
+
+        # The head: badge (rank picture, theirs on its corner; before placement, theirs alone).
+        top, badge = 150, 176
+        if placed:
+            mark = Image.open(WEB_ROOT / "ranks" / f"{p['rank'].lower().replace(' ', '-')}.png").convert("RGBA")
+            img.alpha_composite(mark.resize((badge, badge), Image.LANCZOS), (CARD_PAD, top))
+            if avatar is not None:
+                corner, ring = 68, 5
+                cx, cy = CARD_PAD + badge - corner + 10, top + badge - corner + 4
+                img.alpha_composite(self._disc(corner + ring * 2, ground), (cx - ring, cy - ring))
+                img.alpha_composite(self._circle(avatar, corner), (cx, cy))
+        else:
+            size = 156
+            ax, ay = CARD_PAD + (badge - size) // 2, top + (badge - size) // 2
+            if avatar is not None:
+                img.alpha_composite(self._circle(avatar, size), (ax, ay))
+            else:
+                img.alpha_composite(self._disc(size, _rgb(t["ink"])), (ax, ay))
+                d.text((ax + size / 2, ay + size / 2), (p["username"] or "?")[0].upper(),
+                       font=self._font("ExtraBold", 70), fill=ground, anchor="mm")
+
+        # Rating (or placement progress), right.
+        big = f"{p['rating']}" if placed else f"{p['placement']['played']}/{p['placement']['required']}"
+        rating_w = self._text(d, right, top + 112, big, self._font("ExtraBold", 136),
+                              _rgb(rank_c if placed else t["ink"]), -0.04, "rs")
+        self._text(d, right, top + 148, "Rating" if placed else "Placement games", self._font("Bold", 22),
+                   _rgb(t["ink3"]), 0, "rs")
+
+        # Name: the server's name tag colour and glow, as on the profile and in the game.
+        nx = CARD_PAD + badge + 40
+        room = right - rating_w - 48 - nx
+        name, size = p["username"], 104
+        while size > 44 and self._font("ExtraBold", size).getlength(name) * 0.95 > room:
+            size -= 4
+        font = self._font("ExtraBold", size)
+        while len(name) > 1 and font.getlength(name) * 0.95 > room:
+            name = name[:-2] + "…"
+        tag = p.get("tag") or {}
+        colour = tag.get("color") if tag.get("color") not in (None, 0xFFFFFF) else t["ink"]
+        base = top + 98
+        if tag.get("glow") is not None and colour != t["ink"]:
+            glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            self._text(ImageDraw.Draw(glow), nx, base, name, font, _rgb(tag["glow"]), -0.05)
+            img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(12)))
+            d = ImageDraw.Draw(img)
+        self._text(d, nx, base, name, font, _rgb(colour), -0.05)
+
+        # Under the name: role and rank chips, then how long they've played.
+        x, chip_y, chip_h = nx, base + 30, 42
+        chips = []
+        if p.get("role"):
+            chips.append((p["role"], tag.get("color") or 0x888888))
+        chips.append((p["rank"] if placed else f"Placement {p['placement']['played']}/{p['placement']['required']}",
+                      rank_c if placed else t["ink2"]))
+        cf = self._font("ExtraBold", 20)
+        for label, c in chips:
+            w = cf.getlength(label) + 36
+            d.rounded_rectangle((x, chip_y, x + w, chip_y + chip_h), radius=chip_h // 2, fill=_mix(c, t["ground"], 0.14))
+            d.text((x + w / 2, chip_y + chip_h / 2), label, font=cf, fill=_rgb(c), anchor="mm")
+            x += w + 14
+        since = time.strftime("%B %Y", time.gmtime(p["joined"]))
+        d.text((x + 2, chip_y + chip_h / 2), f"On RinkSide since {since}", font=self._font("Medium", 21),
+               fill=_rgb(t["ink2"]), anchor="lm")
+
+        # The stats row.
+        pct = round(100 * p["wins"] / p["games"]) if p["games"] else 0
+        stats = [("Record", f"{p['wins']}-{p['losses']}" + (f"-{p['draws']}" if p["draws"] else "")),
+                 ("Games", str(p["games"])), ("Win rate", f"{pct}%"),
+                 ("Goals for:against", f"{p['goals_for']}:{p['goals_against']}")]
+        gap, box_top, box_bottom = 16, 404, CARD_H - CARD_PAD
+        box_w = (CARD_W - 2 * CARD_PAD - gap * 3) / 4
+        vs = 62  # one size for every number, the largest that fits them all
+        while vs > 34 and max(self._font("ExtraBold", vs).getlength(v) for _, v in stats) > box_w - 56:
+            vs -= 4
+        vf = self._font("ExtraBold", vs)
+        for i, (label, value) in enumerate(stats):
+            bx = CARD_PAD + i * (box_w + gap)
+            d.rounded_rectangle((bx, box_top, bx + box_w, box_bottom), radius=24, fill=_rgb(t["ground2"]))
+            d.text((bx + 28, box_top + 44), label, font=self._font("Bold", 22), fill=_rgb(t["ink2"]), anchor="ls")
+            self._text(d, bx + 28, box_bottom - 34, value, vf, _rgb(t["ink"]), -0.03)
+
+
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "PNG", optimize=True)
+        return out.getvalue()
+
 
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
-                 pictures: DiscordPictures | None = None, bot: DiscordBot | None = None):
+                 pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
+                 cards: PlayerCards | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -2501,6 +2762,51 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
             return True
+
+        def _player_page(self, name: str) -> None:
+            """The website at /player/<name>, its link preview (title, text, picture) that
+            player's: the shareable address of a profile."""
+            page = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+            status = 200
+            try:
+                p = records.player(name)
+            except ApiError:
+                p, status = None, 404
+            if p:
+                title, text = PlayerCards.summary(p)
+                site = (cards.site if cards and cards.site else f"http://{self.headers.get('Host', 'localhost')}")
+                quoted = urllib.parse.quote(p["username"], safe="")
+                tags = {"og:title": title, "twitter:title": title, "og:description": text,
+                        "twitter:description": text, "description": text, "og:url": f"{site}/player/{quoted}"}
+                if cards and cards.enabled:
+                    picture = f"{site}/og/player/{quoted}.png?v={PlayerCards.version(p)}"
+                    tags.update({"og:image": picture, "twitter:image": picture,
+                                 "og:image:alt": f"{p['username']}'s RinkSide profile: {text}"})
+                for key, value in tags.items():
+                    page = re.sub(r'(<meta (?:property|name)="%s" content=")[^"]*(")' % re.escape(key),
+                                  lambda m: m.group(1) + html.escape(value) + m.group(2), page, count=1)
+                page = page.replace("<title>RinkSide</title>", f"<title>{html.escape(title)}</title>", 1)
+                colour = CARD_RANKS.get(p["rank"])
+                if colour:  # Discord's embed stripe
+                    page = page.replace("</title>", f'</title>\n<meta name="theme-color" content="#{colour:06x}">', 1)
+            raw = page.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _player_card(self, name: str) -> None:
+            raw = cards.png(name) if cards else b""
+            if not raw:
+                raise ApiError(404, "not found")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=600")
+            self.end_headers()
+            self.wfile.write(raw)
 
         def _discord_page(self, status: int, page: bytes, cookie: str | None) -> None:
             """A Discord sign-in page; `cookie` sets the confirm cookie ("" clears it)."""
@@ -2828,6 +3134,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"status": records.server_forfeit(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
                         str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True)})
+                elif method == "GET" and (m := re.fullmatch(r"/player/([^/]+)", path)):
+                    self._player_page(urllib.parse.unquote(m.group(1)))
+                elif method == "GET" and (m := re.fullmatch(r"/og/player/([^/]+)\.png", path)):
+                    self._player_card(urllib.parse.unquote(m.group(1)))
                 elif method == "GET" and path == "/rosters/latest.json" and self._rosters_info():
                     pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
@@ -2869,6 +3179,7 @@ class MatchServer:
         self.records = Records(self.accounts)
         self.bot = DiscordBot(self.records, self.accounts, discord_client_id, discord_bot_token, public_url,
                               discord_public_key)
+        self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
         self.presence = Presence()  # what players are doing and the lobby rooms (the Blaze server's)
         self.matchmaker = Matchmaker(relay_port, self.records)
@@ -2881,7 +3192,7 @@ class MatchServer:
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot))
+            bot=self.bot, cards=self.cards))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
