@@ -585,6 +585,7 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/live", board)[0], 401)
         self.assertEqual(self.call("POST", "/api/live", dict(board, away="<b>"), token=alice)[0], 400)
         self.assertEqual(self.call("POST", "/api/live", dict(board, home_score=-1), token=alice)[0], 400)
+        self.assertEqual(self.call("POST", "/api/live", dict(board, away="(A)", home="(H)"), token=alice)[0], 200)
         self.assertEqual(self.call("POST", "/api/live", board, token=alice)[0], 200)
         games = self.call("GET", "/api/lobbies")[1]["games"]
         self.assertEqual(games[0]["score"], board)

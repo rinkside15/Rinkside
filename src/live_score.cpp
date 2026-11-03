@@ -47,9 +47,11 @@ bool Digits(const std::string& s, size_t most) {
   return !s.empty() && s.size() <= most && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
 }
 
-// A team's short name: "VAN", or an EASHL club's abbreviation.
+// A team's short name: "VAN", an EASHL club's abbreviation, or "(A)" / "(H)" when both
+// sides play the same team.
 bool Team(const std::string& s) {
-  return !s.empty() && s.size() <= 5 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c); }) &&
+  return !s.empty() && s.size() <= 5 &&
+         std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '(' || c == ')'; }) &&
          std::any_of(s.begin(), s.end(), [](unsigned char c) { return std::isalpha(c); });
 }
 
@@ -119,7 +121,7 @@ void Run() {
     if (!online::Enabled() || !account::Available()) continue;
     const auto now = Clock::now();
     if (now - sent_at < (board == sent ? kResendEvery : kSendEvery)) continue;
-    // Parse() lets through letters, digits, ':' and '.' only: nothing to escape.
+    // Parse() lets through letters, digits, '(', ')', ':' and '.' only: nothing to escape.
     const std::string body = "{\"away\":\"" + board->away + "\",\"home\":\"" + board->home +
                              "\",\"away_score\":" + std::to_string(board->away_score) +
                              ",\"home_score\":" + std::to_string(board->home_score) + ",\"period\":\"" +

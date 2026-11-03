@@ -173,7 +173,7 @@ EARLY_DISCONNECT_GRACE = 30  # real seconds of play: a player leaving before thi
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
 LIVE_SCORE_TTL = 60         # a game's scoreboard holds this long (games send it every 5-20 s)
-LIVE_TEAM_RE = re.compile(r"^[A-Za-z0-9]{1,5}$")
+LIVE_TEAM_RE = re.compile(r"^[A-Za-z0-9()]{1,5}$")  # "(A)" / "(H)": both sides the same team
 LIVE_PERIOD_RE = re.compile(r"^[A-Za-z0-9]{1,6}$")
 LIVE_CLOCK_RE = re.compile(r"^(\d{1,2}:\d{2}|\d{1,2}\.\d)?$")
 
