@@ -603,6 +603,89 @@ class MatchServerTest(unittest.TestCase):
         self.server.presence._at -= matchserver.PRESENCE_TTL + 1
         self.assertEqual(self.call("GET", "/api/lobbies")[1]["rooms"], [])
 
+    def test_admin_dashboard(self):
+        alice, bob = self.register("Alice"), self.register("Bob")
+        self.register("Cara")
+        db = self.server.accounts._db
+        with db:
+            db.execute("UPDATE users SET discord_id = '42' WHERE username = 'Alice'")
+            db.execute("UPDATE users SET discord_id = '77' WHERE username = 'Bob'")
+        # No admins file: nobody gets in.
+        self.assertEqual(self.call("GET", "/api/admin/overview")[0], 401)
+        self.assertEqual(self.call("GET", "/api/admin/overview", token=alice)[0], 403)
+        admins = os.path.join(self.tmp.name, "admins.txt")
+        with open(admins, "w") as f:
+            f.write("# admins\n42  # alice\nnot-an-id\n")
+        self.server.admin.admins.path = matchserver.pathlib.Path(admins)
+        self.assertEqual(self.call("GET", "/api/admin/me", token=alice)[1], {"admin": True, "username": "Alice"})
+        self.assertEqual(self.call("GET", "/api/admin/overview", token=bob)[0], 403)
+        self.assertTrue(self.call("GET", "/api/me", token=alice)[1]["admin"])
+        self.assertFalse(self.call("GET", "/api/me", token=bob)[1]["admin"])
+
+        # Ranked results; counting them all again gives the same ratings as one at a time.
+        records = self.server.records
+        records.server_result("m1", "ranked_versus", "Alice", "Bob", 3, 1)
+        records.server_result("m2", "ranked_versus", "Bob", "Cara", 2, 0)
+        records.server_result("m3", "ranked_versus", "Alice", "Cara", 1, 4)
+        rating = lambda n: self.call("GET", f"/api/players/{n}")[1]["rating"]  # noqa: E731
+        before = {n: rating(n) for n in ("Alice", "Bob", "Cara")}
+        with records._lock, records._db:
+            records._recount_locked()
+        self.assertEqual({n: rating(n) for n in before}, before)
+
+        # Change a score: Bob won m1 after all; ratings and records counted again.
+        status, body = self.call("POST", "/api/admin/matches/m1", {"action": "score", "host_score": 1,
+                                                                    "guest_score": 3}, token=alice)
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["match"]["host_score"], body["match"]["guest_score"]), (1, 3))
+        bob_p = self.call("GET", "/api/players/Bob")[1]
+        self.assertEqual((bob_p["wins"], bob_p["losses"]), (2, 0))
+        self.assertLess(rating("Alice"), before["Alice"])
+        self.assertEqual(self.call("POST", "/api/admin/matches/m1", {"action": "score", "host_score": -1,
+                                                                      "guest_score": 3}, token=alice)[0], 400)
+        self.assertEqual(self.call("POST", "/api/admin/matches/nope", {"action": "void"}, token=alice)[0], 404)
+        self.assertEqual(self.call("POST", "/api/admin/matches/m1", {"action": "void"}, token=bob)[0], 403)
+        # Void one: off both records.
+        self.assertEqual(self.call("POST", "/api/admin/matches/m2", {"action": "void"}, token=alice)[1]["match"]["status"],
+                         "voided")
+        cara = self.call("GET", "/api/players/Cara")[1]
+        self.assertEqual((cara["games"], cara["wins"], cara["losses"]), (1, 1, 0))
+
+        # The lists.
+        found = self.call("GET", "/api/admin/matches?player=cara", token=alice)[1]
+        self.assertEqual(sorted(m["id"] for m in found["matches"]), ["m2", "m3"])
+        self.assertEqual(self.call("GET", "/api/admin/matches?status=voided", token=alice)[1]["total"], 1)
+        players = self.call("GET", "/api/admin/players?sort=rating", token=alice)[1]
+        self.assertEqual(players["total"], 3)
+        self.assertEqual(players["players"][0]["username"], "Bob")
+        self.assertEqual([p["username"] for p in self.call("GET", "/api/admin/players?q=car", token=alice)[1]["players"]],
+                         ["Cara"])
+        self.assertEqual(self.call("POST", "/api/admin/players/Cara/role", {"role": "donator"}, token=alice)[0], 200)
+        self.assertEqual(self.call("GET", "/api/players/Cara")[1]["role"], "donator")
+        log = self.call("GET", "/api/admin/log", token=alice)[1]["entries"]
+        self.assertEqual([(e["admin"], e["action"], e["target"]) for e in log],
+                         [("Alice", "set role", "Cara"), ("Alice", "void match", "m2"), ("Alice", "set score", "m1")])
+        self.assertIn("Alice 3-1 Bob (confirmed) -> 1-3 (confirmed)", log[2]["detail"])
+
+        # Now and over time.
+        overview = self.call("GET", "/api/admin/overview", token=alice)[1]
+        self.assertEqual((overview["totals"]["accounts"], overview["totals"]["matches"],
+                          overview["totals"]["voided_7d"]), (3, 2, 1))
+        self.assertEqual(len(overview["per_day"]), 30)
+        self.assertEqual(sum(d["matches"] for d in overview["per_day"]), 2)
+        self.assertEqual(overview["modes_7d"], [{"mode": "ranked_versus", "matches": 2}])
+        self.server.admin.sample()
+        history = self.call("GET", "/api/admin/history?days=1", token=alice)[1]
+        self.assertEqual(len(history["points"]), 1)
+        self.assertGreaterEqual(history["points"][0]["online"], 2)  # Alice and Bob used the API just now
+        # The admins file changes: Alice is out, no restart.
+        time.sleep(0.05)
+        with open(admins, "w") as f:
+            f.write("77\n")
+        os.utime(admins, (time.time() + 5, time.time() + 5))
+        self.assertEqual(self.call("GET", "/api/admin/overview", token=alice)[0], 403)
+        self.assertEqual(self.call("GET", "/api/admin/overview", token=bob)[0], 200)
+
     def test_global_chat(self):
         ta, tb = self.register("Alice"), self.register("Bob")
         self.assertEqual(self.call("GET", "/api/chat")[0], 401)
