@@ -41,6 +41,15 @@ references the provider project):
   other players the combined input is the header alone (it used to carry a made-up
   Disconnected entry the game's roster did not name). PlayStarted (the first sync record
   of the match = the puck drop) times ranked forfeits on the Blaze server.
+- Catch-up ticks (Dedicated.BuildAndSendCatchUpTick): a game that stalled (a PC hitch,
+  loading, packets held up) keeps making inputs on its own clock, up to ~61 unused; the
+  relay used one per tick, so that pile never shrank and the player's inputs reached
+  everyone ~2 s late for the rest of the match (the other copy sat on "Please Wait" after
+  the intro). Now, while a player has more than 4 waiting, every tick is followed by an
+  extra one that carries only their next input (the others' entries Empty, as when an
+  input is late): 61 waiting drain in ~2 s. No input is skipped: each player's game
+  applies its own inputs from the consumed count, so dropping or folding one (tried)
+  desyncs it from the others. NHL_DEDICATED_CATCHUP=0 turns it off.
 - The receive loop survives a reset (Windows reports a closed player's port as one; the
   unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits

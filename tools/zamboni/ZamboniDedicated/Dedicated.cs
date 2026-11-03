@@ -39,6 +39,7 @@ public sealed class Dedicated
     private readonly double _tickPeriodMs;
     private double _nextTickDeadlineMs;
     private long _ticksRun;
+    private long _catchUpTicks;
 
     private readonly int _maxClients;
 
@@ -96,6 +97,11 @@ public sealed class Dedicated
     // NHL_DEDICATED_LAGKICK=0 turns it off, =vote leaves only the sync vote (tests).
     private static readonly bool LagKickEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") != "0";
     private static readonly bool OnlySyncVote = Environment.GetEnvironmentVariable("NHL_DEDICATED_LAGKICK") == "vote";
+    // Catch-up ticks: a player whose game got ahead of the relay (its inputs piled up here while
+    // it stalled or its packets were held up) is sent one extra tick per tick, holding only that
+    // player's next input, until the pile is down to CatchUpBacklog. NHL_DEDICATED_CATCHUP=0: off.
+    private static readonly bool CatchUpEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_CATCHUP") != "0";
+    private const int CatchUpBacklog = 4;
     private long _matchStartedMs = -1;
     private readonly SyncVote _syncVote = new();
 
@@ -163,6 +169,7 @@ public sealed class Dedicated
     {
         ProcessIncomingPackets();
         BuildAndSendCombinedInputs();
+        if (CatchUpEnabled) BuildAndSendCatchUpTick();
         KeepaliveConnections();
         CheckLaggingPlayers();
         CheckSyncVote();
@@ -295,7 +302,7 @@ public sealed class Dedicated
                               $"silent {now - connection.LastReceiveMs} ms, sent {connection.PacketsSent}, resend requests {connection.ResendRequests}, " +
                               $"inputs received {player.InputsReceived}, retransmits {connection.Retransmits}, duplicates {connection.Redundant}, " +
                               $"requests sent {connection.ResendRequestsSent}, " +
-                              $"in ok/old/ahead {connection.IncomingAccepted}/{connection.IncomingOld}/{connection.IncomingAhead}");
+                              $"in ok/old/ahead {connection.IncomingAccepted}/{connection.IncomingOld}/{connection.IncomingAhead}, catch-up ticks {_catchUpTicks}");
             player.StarvedTicks = 0;
             player.InputsReceived = 0;
             connection.ResetStats();
@@ -709,6 +716,34 @@ public sealed class Dedicated
                 RosterVersion = _roster.Version,
                 PlayerCount = Math.Max(2, connected.Count),
                 OtherPlayers = others,
+            };
+            recipient.ReliableConnection.Send([combined]);
+            recipient.ResetConsumedCount();
+        }
+    }
+
+    // One extra tick for the players with a backlog: each gets its next input in, every other
+    // player an Empty entry (as when an input is late) and nothing of theirs is used. No input is
+    // skipped, so every copy - the backlogged player's own, which applies its inputs from the
+    // consumed count - simulates the same inputs.
+    private void BuildAndSendCatchUpTick()
+    {
+        if (_headToHeadOver) return;
+        var connected = _players.Where(p => p is not null).Cast<Player>().ToList();
+        if (connected.Count < 2 || !connected.Any(p => p.PendingInputCount > CatchUpBacklog)) return;
+
+        var inputs = connected.ToDictionary(p => p, p => p.PendingInputCount > CatchUpBacklog
+            ? p.TakeInputForTick()
+            : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>()));
+        _catchUpTicks++;
+        foreach (var recipient in connected)
+        {
+            var combined = new CombinedInputSubPacket
+            {
+                RecipientInputsConsumedSinceLastTick = recipient.InputsConsumedSinceLastTick,
+                RosterVersion = _roster.Version,
+                PlayerCount = Math.Max(2, connected.Count),
+                OtherPlayers = connected.Where(p => p != recipient).Select(p => inputs[p]).ToList(),
             };
             recipient.ReliableConnection.Send([combined]);
             recipient.ResetConsumedCount();
