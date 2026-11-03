@@ -184,8 +184,8 @@ class GmConnectedTest(unittest.TestCase):
         creator = self.league_call("GET", "member/list?role=commish")[1]["member"][0]["personaid"]
         self.assertTrue(self.svc.league_mates(8, creator))
         self.assertFalse(self.svc.league_mates(8, 9))
-        # The commissioner's own record is one role (two grey out Advance Schedule Period).
-        self.assertEqual([m["role"] for m in self.league_call("GET", "member/info")[1]["member"]], ["commish"])
+        # The commissioner's own records: the GM's (team menus), then the commissioner's (Advance).
+        self.assertEqual([m["role"] for m in self.league_call("GET", "member/info")[1]["member"]], ["gm", "commish"])
         self.league_call("GET", f"member/{joined['id']}/team/1/update/role/gm")
         gms = self.league_call("GET", "member/list?role=gm")[1]["member"]
         self.assertEqual(sorted(m["teamid"] for m in gms), [0, 1])  # moved to team 1
@@ -278,6 +278,41 @@ class ServedRosterTest(unittest.TestCase):
         self.assertEqual(status[23:], [0] * 17)
         ok = dict(roster, rosterStatus=[1] * 20 + [0] * 20)  # 20 dressed: kept
         self.assertEqual(gmconnected.served_roster(ok)["rosterStatus"], ok["rosterStatus"])
+
+    def test_player_zero_is_an_empty_slot_on_his_own_team(self):
+        ids = list(range(0, 23))  # team 0 has player 0 (Anaheim)
+        slots = [f"l{n}{s}" for n in (1, 2, 3, 4) for s in ("c", "lw", "rw")] +             [f"l{n}{s}" for n in (1, 2, 3) for s in ("ld", "rd")] + ["g1", "g2"]
+        roster = {"numPlayers": 23, "teamId": 0, "playerID": ids + [-1] * 17,
+                  "rosterStatus": [1] * 20 + [0] * 20, **{slot: ids[i] for i, slot in enumerate(slots)},
+                  "pp1lw": 0, "pk4_2ld": 0}
+        served = gmconnected.served_roster(roster)
+        lines = [served[s] for s in slots]
+        self.assertNotIn(0, lines)
+        self.assertEqual(len(set(lines)), 20)
+        self.assertNotIn(0, (served["pp1lw"], served["pk4_2ld"]))
+        status = served["rosterStatus"]
+        self.assertEqual(status[0], 0)
+        self.assertEqual(sorted(p for p in ids if status[p] == 1), sorted(lines))
+        hurt = gmconnected.served_roster(dict(roster, l1rw=0, rosterStatus=[1] * 3 + [0] + [1] * 17 + [0] * 19),
+                                         injured={3})  # an injured player scratched: not put back
+        self.assertNotIn(3, [hurt[s] for s in slots])
+        self.assertEqual(hurt["rosterStatus"][3], 0)
+        self.assertEqual(sum(hurt["rosterStatus"]), 20)
+
+
+class ServedPlayerTest(unittest.TestCase):
+    def test_ratings_fill_the_first_set_and_traits_are_flags(self):
+        sk = {"bio": {"playerId": 1}, "attributesSkater": {"delta_p_speed": 0, "p_speed": 50, "p_overall": 40,
+                                                          "traits": 5}}
+        out = gmconnected.served_player(sk)["attributesSkater"]
+        self.assertEqual(out["delta_p_speed"], 50)
+        self.assertEqual(out["traits"][:4], [1, 0, 1, 0])
+        self.assertEqual(len(out["traits"]), 32)
+        self.assertEqual(sk["attributesSkater"]["delta_p_speed"], 0)  # the stored player is left alone
+        g = {"bio": {"playerId": 2}, "attributesGoalie": {"delta_g_vision": 0, "g_vision": 44, "traits": [0] * 32}}
+        self.assertEqual(gmconnected.served_player(g)["attributesGoalie"]["delta_g_vision"], 44)
+        played = {"bio": {"playerId": 3}, "attributesSkater": {"delta_p_speed": 51, "p_speed": 50}}
+        self.assertEqual(gmconnected.served_player(played)["attributesSkater"]["delta_p_speed"], 51)
 
 
 if __name__ == "__main__":

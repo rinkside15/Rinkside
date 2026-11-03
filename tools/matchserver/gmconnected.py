@@ -188,9 +188,13 @@ def slot_unit(slot):
     return slot[:1]  # g1/g2, s1..s5 (the shootout), x1/x2 (the extra attackers)
 
 
-def served_roster(roster):
+POSITION_GROUP = {0: "F", 1: "F", 2: "F", 3: "D", 4: "G"}  # bio position -> line slot group
+
+
+def served_roster(roster, injured=frozenset(), positions=None):
     """A roster as the game reads it. Every line slot must hold one of the team's dressed players:
-    one it is not given is player 0 (a player of another team), and so is an empty slot in the
+    one it is not given is player 0 (to the game an empty slot, even on the team player 0 plays for:
+    Anaheim's lines were refused), and so is an empty slot in the
     roster the game itself uploads after a tick (the second four-man penalty kill's defence pair
     when a defenceman is scratched). A GM's game then never starts ("Your team has problems with
     its roster", sub_831A3360 -> sub_82B7CE50). Such a slot gets a dressed player of its position
@@ -203,12 +207,36 @@ def served_roster(roster):
         return roster
     roster = dict(roster)
     ids = [p for p in roster["playerID"] if p >= 0]
+    # A slot holding 0 is an empty one to the game, even on player 0's team; an injured player
+    # cannot be dressed (sub_82B7D790 -> sub_82B54290: lines state 3, the same refusal).
+    usable = set(ids) - {0} - set(injured)
     status = list(roster.get("rosterStatus") or [])
     status += [1] * (len(ids) - len(status))
-    regular = {roster.get(s) for slots in REGULAR_SLOTS.values() for s in slots} & set(ids)
-    if sum(1 for s in status[: len(ids)] if s == 1) != DRESSED and len(regular) == DRESSED:
+    # The regular lines first: a slot that is empty (or holds someone off the team, or a player
+    # twice) gets a player of the team not on them, a dressed one if there is one.
+    regular_slots = [s for slots in REGULAR_SLOTS.values() for s in slots]
+    seen = set()
+    for slot in regular_slots:
+        p = roster.get(slot)
+        if p in usable and p not in seen:
+            seen.add(p)
+            continue
+        goalie_slot = slot_position(slot) == "G"
+        goalies = {roster.get(s) for s in REGULAR_SLOTS["G"]} - {roster.get(slot)}
+        free = [q for q in ids if q in usable and q not in seen and q not in
+                {roster.get(s) for s in regular_slots if s != slot} and (goalie_slot or q not in goalies)]
+        want = slot_position(slot)
+        free.sort(key=lambda q: (POSITION_GROUP.get((positions or {}).get(q), want) != want,
+                                 status[ids.index(q)] != 1))
+        if free:
+            roster[slot] = free[0]
+            seen.add(free[0])
+    regular = {roster.get(s) for s in regular_slots} & usable
+    count = sum(1 for s in status[: len(ids)] if s == 1)
+    unfit_dressed = any(status[i] == 1 and p not in usable for i, p in enumerate(ids))
+    if len(regular) == DRESSED and (count != DRESSED or unfit_dressed):
         status[: len(ids)] = [1 if p in regular else 0 for p in ids]
-    dressed = {p for i, p in enumerate(ids) if status[i] == 1}
+    dressed = {p for i, p in enumerate(ids) if status[i] == 1} & usable
     slots = [k for k, v in roster.items() if isinstance(v, int) and k not in ROSTER_FIELDS]
     slots += [s for s in ("x1", "x2") if s not in roster]
     for slot in [s for s in slots if roster.get(s, -1) not in dressed]:
@@ -467,6 +495,15 @@ class GmConnected:
                 "SELECT doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))]
         return self.store.cache[key]
 
+    def injured(self, db, league):
+        """The league's players who cannot play now (an injury with days left)."""
+        return {p["bio"]["playerId"] for p in self.docs(db, league, "players")
+                if p["bio"].get("injuryDaysLeft", 0) > 0 and not p["bio"].get("isInjuryPlayable")}
+
+    def positions(self, db, league):
+        """Each of the league's players' bio position (0 C, 1 LW, 2 RW, 3 D, 4 G)."""
+        return {p["bio"]["playerId"]: p["bio"].get("position") for p in self.docs(db, league, "players")}
+
     def stamped_news(self, db, league, items, me):
         """News as the game posts it has no id, sender or time (newsItemId 0, senderId -1, a
         creation date of 0s): the service gives each its own id, the poster and the time."""
@@ -530,11 +567,13 @@ class GmConnected:
         if rest == "team/roster":  # every asked team's roster
             ids = b.get("listTeamId") or []
             teams = {t["teamId"]: t for t in self.docs(db, league, "teams")}
-            return 200, {"rosters": [served_roster(teams[i]["roster"]) for i in ids if i in teams and "roster" in teams[i]]}
+            hurt, where = self.injured(db, league), self.positions(db, league)
+            return 200, {"rosters": [served_roster(teams[i]["roster"], hurt, where)
+                                     for i in ids if i in teams and "roster" in teams[i]]}
         m = re.match(r"team/(\d+)/roster$", rest)
         if m:
             team = next((t for t in self.docs(db, league, "teams") if t["teamId"] == int(m.group(1))), None)
-            return 200, served_roster((team or {}).get("roster", {}))
+            return 200, served_roster((team or {}).get("roster", {}), self.injured(db, league), self.positions(db, league))
         if rest == "teamstrategy/list":
             ids = set(b.get("listTeamId") or [])
             return 200, {"teamstrategy": [dict(st, competitionId=league) for st in self.docs(db, league, "strategies")
@@ -630,9 +669,11 @@ class GmConnected:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
             return 200, {"member": members}
         if rest == "member/info":
-            # The player's own record: one role (with the GM's too the commissioner's Advance
-            # Schedule Period is greyed out); the lists say he is his team's GM as well.
-            return 200, {"member": [m for m in by_id.values() if m.get("personaid") == me]}
+            # The player's own records, the commissioner's last: the game takes its rights from
+            # the last (with "gm" last Advance Schedule Period was greyed out) and its team menus
+            # from a "gm" one (with "commish" alone GM Options, Make Trade, ... were gone).
+            mine = [m for m in members if m.get("personaid") == me]
+            return 200, {"member": sorted(mine, key=lambda m: m.get("role") == "commish")}
         m = re.match(r"member/(-?\d+)/info$", rest)
         if m:
             who = int(m.group(1))
@@ -829,7 +870,7 @@ class GmConnected:
         m = re.match(r"player/(\d+)/info$", rest)
         if m:
             rec = next((x for x in self.docs(db, league, "players") if x["bio"]["playerId"] == int(m.group(1))), None)
-            return 200, rec or {}
+            return 200, served_player(rec) if rec else {}
         if re.match(r"player/(\d+)/update$", rest) or re.match(r"player/[^/]+/add$", rest):
             self.put_players(db, league, b.get("players") if isinstance(b.get("players"), list) else [b])
             return 200, {}
@@ -844,7 +885,7 @@ class GmConnected:
                                [(league, x) for x in gone])
             return 200, {}
         if rest == "player/injured/list":
-            return 200, {"players": [x for x in self.docs(db, league, "players")
+            return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
         log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
@@ -930,6 +971,29 @@ def period_days(settings):
     return 7 * weeks if weeks > 0 else 3
 
 
+def served_player(p):
+    """A player as the game reads him. A record keeps four 33-byte rating sets from +130 (overall
+    and 32 ratings, sub_82B003C0); the game reads delta_p_* into the first and p_* into the second,
+    and works out a skater's overall (sub_82B1FAC8 -> sub_82A6C870), team stars and line choices
+    from the first. A template player with his ratings only in p_* / g_* (every delta_ 0) came out
+    0 (36 on screen, half a star per team): the first set gets those ratings then.
+    The game reads traits as 32 flags (a list); a template's are a bit mask, which it dropped."""
+    out = p
+    for sec in ("attributesSkater", "attributesGoalie"):
+        a = out.get(sec)
+        if not a:
+            continue
+        b = a
+        delta, base = ("delta_p_", "p_") if sec == "attributesSkater" else ("delta_g_", "g_")
+        if not any(a.get(k) for k in a if k.startswith(delta)):
+            b = dict(b, **{k: a.get(base + k[len(delta):], 0) for k in a if k.startswith(delta)})
+        if isinstance(a.get("traits"), int):
+            b = dict(b, traits=[(a["traits"] >> n) & 1 for n in range(32)])
+        if b is not a:
+            out = dict(out, **{sec: b})
+    return out
+
+
 def org_page(players, org, q):
     """One page of team/<org>/players: the players of an organisation (bio proTeamID: an NHL team's
     players, its AHL affiliate's and its unsigned prospects; -1 = nobody's), by player id.
@@ -939,7 +1003,7 @@ def org_page(players, org, q):
     the organisation asked for."""
     mine = sorted((x for x in players if x["bio"].get("proTeamID", -1) == org), key=lambda x: x["bio"]["playerId"])
     first = int(q.get("firstResult", 0))
-    return mine[first:first + int(q.get("maxResults", 100))]
+    return [served_player(x) for x in mine[first:first + int(q.get("maxResults", 100))]]
 
 
 OVERALLS = ("p_overall", "g_overall")

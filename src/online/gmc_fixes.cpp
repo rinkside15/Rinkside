@@ -139,3 +139,22 @@ extern "C" REX_FUNC(sub_82E27EC0) {
   REXLOG_INFO("[gmc] advance: played up to day {} (the period began {})", int32_t(today), int32_t(REX_LOAD_U32(out)));
   REX_STORE_U32(out, today);
 }
+
+// A player's overall: sub_82B1FAC8(r3 = player record, r4 = mode) works it out from the record's
+// first rating set (+130: overall and 32 ratings) and the rating weights of the player's position
+// and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value
+// - 36). Each player of a GM Connected league reply (sub_831D0FF8) gets his overall (p_overall /
+// g_overall, +130) replaced with that. The league service fills that set (delta_p_* / delta_g_*,
+// tools/matchserver/gmconnected.py served_player); a player who still came out 0 (36 on screen)
+// keeps the overall the service sent, still at +130 then. Offline records hold 0 there.
+REX_EXTERN(__imp__sub_82B1FAC8);
+extern "C" REX_FUNC(sub_82B1FAC8) {
+  const uint32_t record = ctx.r3.u32;
+  __imp__sub_82B1FAC8(ctx, base);
+  if (ctx.r3.u32 != 0 || !record) return;
+  const uint8_t sent = REX_LOAD_U8(record + 130);
+  if (sent == 0 || sent > 63) return;
+  static int logged = 0;
+  if (logged++ < 3) REXLOG_INFO("[gmc] overall: computed 0, keeping the league's {}", sent);
+  ctx.r3.u64 = sent;
+}

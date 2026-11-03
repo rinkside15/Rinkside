@@ -341,3 +341,28 @@ extern "C" REX_FUNC(sub_82B7CE50) {
     REXLOG_INFO("[gmc]   player {} status {} rec {}", i, int32_t(REX_LOAD_U32(team + 104 + i * 4)), bytes);
   }
 }
+
+// sub_82B7D790(r3 = lines): true when a line player cannot play (lines state 3): a skater slot's
+// player is not a skater (+121 position 0..3), is hurt (sub_82B54290: the 16 bytes at +448) or is
+// not dressed (team +104 + 4i). Logs each slot's player when it is true.
+REX_EXTERN(__imp__sub_82B7D790);
+extern "C" REX_FUNC(sub_82B7D790) {
+  const uint32_t lines = ctx.r3.u32;
+  __imp__sub_82B7D790(ctx, base);
+  if (!Tracing() || !(ctx.r3.u32 & 0xFF) || !lines) return;
+  const uint32_t team = REX_LOAD_U32(REX_LOAD_U32(lines + 424) + 12);
+  for (uint32_t g = 0; g < 21; ++g) {
+    const uint32_t n = REX_LOAD_U32(0x82087658 + g * 4);
+    std::string out;
+    for (uint32_t i = 0; i < n; ++i) {
+      const uint32_t idx = REX_LOAD_U32(lines + 4 + (g * 5 + i) * 4);
+      if (idx >= 40) { out += " -"; continue; }
+      const uint32_t rec = REX_LOAD_U32(team + (idx + 816) * 4);
+      std::string hurt;
+      for (uint32_t o = 448; o < 464 && rec; ++o) hurt += std::to_string(REX_LOAD_U8(rec + o)) + ".";
+      out += " " + std::to_string(idx) + "(pos " + std::to_string(rec ? REX_LOAD_U8(rec + 121) : 99) + " st " +
+             std::to_string(int32_t(REX_LOAD_U32(team + 104 + idx * 4))) + " inj " + hurt + ")";
+    }
+    REXLOG_INFO("[gmc] lines unfit group {}:{}", g, out);
+  }
+}

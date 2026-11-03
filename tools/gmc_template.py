@@ -145,11 +145,14 @@ def bio_of(b, index, ai):
 
 
 def traits(a):
-    return sum(1 << n for n in range(32) if a.get(f"trait{n}"))
+    """The 32 trait flags (the game reads a list; a number is dropped)."""
+    return [1 if a.get(f"trait{n}") else 0 for n in range(32)]
 
 
 def skater_of(a):
-    d = {f"delta_p_{r}": 0 for r in SKATER_RATINGS}
+    # delta_p_* fill the record's first rating set, the one the game's overall, team stars and
+    # lines use; p_* the second (tools/matchserver/gmconnected.py served_player).
+    d = {f"delta_p_{r}": a[f"c_{r}"] for r in SKATER_RATINGS}
     d.update(shoot_passbias=a["shoot_passbias"], pass_carrybias=a["pass_carrybias"], off_defbias=a["off_defbias"],
              p_fighting=a["c_fighting"], p_style=a["playerstyle"])
     d.update({f"p_{r}": a[f"c_{r}"] for r in SKATER_RATINGS})
@@ -159,8 +162,8 @@ def skater_of(a):
 
 
 def goalie_of(a):
-    d = {f"delta_g_{r}": 0 for r in GOALIE_RATINGS}
-    d.update(g_paddledown=a["c_paddledown"], delta_g_consistency=0, g_style=a["playerstyle"])
+    d = {f"delta_g_{r}": a[f"c_{r}"] for r in GOALIE_RATINGS}
+    d.update(g_paddledown=a["c_paddledown"], delta_g_consistency=a["c_consistency"], g_style=a["playerstyle"])
     d.update({f"g_{r}": a[f"c_{r}"] for r in GOALIE_RATINGS})
     d.update(g_consistency=a["c_consistency"], g_overall=a["c_overall"], traits=traits(a),
              growthtier=a["growthtier"], growthletter=a["growthletter"], growthspeed=a["growthspeed"],
