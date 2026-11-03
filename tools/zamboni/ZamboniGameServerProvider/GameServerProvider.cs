@@ -17,6 +17,17 @@ public class GameServerProvider
     public static GameServerProviderConfig Config = null!;
 
     public readonly ConcurrentDictionary<Guid, GameInstance> Servers = new();
+
+    // Play began in a game on its dedicated server (Dedicated.PlayStarted), by the game's UUID.
+    // Heard only by a Blaze server running this provider in its own process
+    // (StartLocalGameServerProvider): it times ranked forfeits from it.
+    public static event Action<Guid>? PlayStarted;
+
+    internal static void RaisePlayStarted(Guid game)
+    {
+        try { PlayStarted?.Invoke(game); }
+        catch (Exception e) { Logger.Warn($"play start of {game}: {e.Message}"); }
+    }
     private readonly ConcurrentQueue<ushort> _freePorts = new();
 
     public GameServerProvider()

@@ -25,12 +25,16 @@ internal sealed class DedicatedInstance : GameInstance
         Dedicated = new Dedicated(ticksPerSecond: 30, maxClients: MaxPlayers, port: Port, standalone: false);
         Dedicated.Start();
         Dedicated.PlayerLeavingAction += InformPlayerLeaving;
+        Dedicated.PlayStarted += InformPlayStarted;
     }
+
+    private void InformPlayStarted() => GameServerProvider.RaisePlayStarted(Guid);
 
     public override void Stop()
     {
         Dedicated?.Stop();
         Dedicated!.PlayerLeavingAction -= InformPlayerLeaving;
+        Dedicated.PlayStarted -= InformPlayStarted;
     }
 
     public override bool AddJoiningPlayer(byte slot, string ipAddress)

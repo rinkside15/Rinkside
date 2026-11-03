@@ -39,6 +39,9 @@ public class ZamboniConfig
 
     // PeerHosted: the players' own games host (the Xbox build's netcode); Relayed / Dedicated need ZamboniGameServerProvider.
     public string ZamboniTopology { get; set; } = "PeerHosted";
+    // Online Versus (ranked, unranked and friends' games) on a dedicated game server, like
+    // Online Team Play: one player's lag slows only their own game.
+    public bool VersusOnGameServer { get; set; } = true;
 
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";

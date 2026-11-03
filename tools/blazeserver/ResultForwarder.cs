@@ -27,6 +27,8 @@ public static class ResultForwarder
         public string MatchId = "";
         public bool Ranked;
         public bool Sent;
+        // A report named a player who quit or dropped: no score from this game counts.
+        public bool Interrupted;
         public DateTime Seen = DateTime.UtcNow;
     }
 
@@ -43,6 +45,13 @@ public static class ResultForwarder
         if (request.mGameReport.mGameTypeName == UltimateTeamReport) return;
         if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } played && IsEashl(played)) return;
 
+        // A game that ended because a player quit or dropped (the game marks them QUIT/DISC):
+        // its score is only the score when they left (a 0-0 draw 40 s in, counted as a real
+        // result). The forfeit the Blaze server started when they left decides it
+        // (ServerGame.RemoveParticipant: void in the first 30 s, else the leaver loses).
+        var leavers = report.mPlayerReports.Values.Where(line => line.mDISC != 0 || line.mQUIT != 0)
+            .Select(line => line.mGTAG).ToList();
+
         var gameId = request.mGameReport.mGameReportingId;
         var pending = Games.GetOrAdd(gameId, id =>
         {
@@ -57,6 +66,12 @@ public static class ResultForwarder
         object payload;
         lock (pending)
         {
+            if (leavers.Count > 0 && !pending.Interrupted)
+            {
+                pending.Interrupted = true;
+                Logger.Info($"game {gameId}: {string.Join(", ", leavers)} quit or dropped; the forfeit decides the result");
+            }
+            if (pending.Interrupted) return;
             foreach (var (id, line) in report.mPlayerReports)
                 if (!string.IsNullOrEmpty(line.mGTAG)) pending.Players[id] = (line.mGTAG, line.mSCOR, line.mHOME);
             if (pending.Sent || pending.Players.Count < 2) return;
@@ -128,11 +143,13 @@ public static class ResultForwarder
             {
                 if (pending.Sent) return;  // both reports came in: that result counts
                 pending.Sent = true;       // a late second report must not count it again
+                // A report that only says the player left is no finished game.
+                if (!pending.Interrupted) noForfeit = "the game had finished";
             }
-            noForfeit = "the game had finished";
         }
-        else if (!ReferenceEquals(ServerManager.GetServerPlayerByUserId(opponent.UserIdentification.mAccountId), opponent) ||
-                 !ServerManager.IsConnected(opponent))
+        if (noForfeit == null &&
+            (!ReferenceEquals(ServerManager.GetServerPlayerByUserId(opponent.UserIdentification.mAccountId), opponent) ||
+             !ServerManager.IsConnected(opponent)))
         {
             noForfeit = "both players dropped";
         }
