@@ -12,6 +12,21 @@
 // made it (host frames, i.e. the sub_XXXXXXXX guest functions, from
 // nhllegacy.pdb). Off unless NHL_WATCH is set.
 //
+//   NHL_WATCH_TEXT=<text>[|<text>...]
+//
+// Finds the text in guest memory (as bytes, and as UTF-16 big-endian), logs
+// where, and watches reads of the first character of the first copies found
+// (the watch slots NHL_WATCH leaves free): each different call chain that reads
+// it is logged once. Which code reads a menu label while the menu is up.
+// NHL_WATCH_TEXT_AFTER=<s> starts looking that long after launch (default 5),
+// past copies made earlier (string tables); UTF-16 copies are watched first, and
+// the console's mirrors of a watched copy (the same memory at another address) are
+// skipped.
+//
+//   NHL_WATCH_READS_LATER=1
+//
+// Keeps the watch machinery running for WatchReads (a probe adding addresses).
+//
 //   NHL_SAMPLE=<ms>
 //
 // Every <ms>, each thread running guest code is paused for a moment and its
@@ -28,7 +43,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <atomic>
+#include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -46,6 +65,7 @@ struct Watch {
   int len = 4;
   uint32_t pointer = 0;  // *pointer+offset: guest = [pointer] + offset
   uint32_t offset = 0;
+  bool read = false;     // NHL_WATCH_TEXT: break on reads too
 };
 
 uint8_t* g_guest_base = nullptr;
@@ -54,6 +74,7 @@ std::vector<Watch> g_watches;
 std::mutex g_seen_mutex;
 uint32_t g_last[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};  // last value logged per watch
 int g_logged = 0;
+std::atomic<bool> g_rearm{false};  // WatchReads added one: arm every thread again
 
 uint32_t LoadBE(const uint8_t* p, int len) {
   uint32_t v = 0;
@@ -77,8 +98,8 @@ std::string SymbolOf(DWORD64 address) {
   return "?";
 }
 
-// "sub_A <- sub_B <- ..." for the code that wrote (the host stack, up to 6 frames).
-std::string Chain(const CONTEXT& start) {
+// "sub_A <- sub_B <- ..." for the code that wrote (the host stack, up to `frames`).
+std::string Chain(const CONTEXT& start, int frames = 6) {
   CONTEXT c = start;
   STACKFRAME64 f{};
   f.AddrPC.Offset = c.Rip;
@@ -88,7 +109,7 @@ std::string Chain(const CONTEXT& start) {
   f.AddrStack.Offset = c.Rsp;
   f.AddrStack.Mode = AddrModeFlat;
   std::string out;
-  for (int i = 0; i < 6; ++i) {
+  for (int i = 0; i < frames; ++i) {
     if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), GetCurrentThread(), &f, &c, nullptr,
                      SymFunctionTableAccess64, SymGetModuleBase64, nullptr) || !f.AddrPC.Offset)
       break;
@@ -108,6 +129,16 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
   c->Dr6 = 0;
   for (size_t i = 0; i < g_watches.size(); ++i) {
     if (!(hit & (1ull << i)) || !g_watches[i].host) continue;
+    if (g_watches[i].read) {
+      static std::mutex mutex;
+      static std::set<std::string> seen;
+      std::lock_guard lock(mutex);  // DbgHelp is single-threaded
+      if (seen.size() >= 400) continue;
+      std::string chain = Chain(*c, 12);
+      if (seen.insert(std::to_string(i) + chain).second)
+        REXLOG_INFO("[watch-text] {:08X} read by {}", g_watches[i].guest, chain);
+      continue;
+    }
     const uint32_t value = LoadBE(g_watches[i].host, g_watches[i].len);
     {
       std::lock_guard lock(g_seen_mutex);
@@ -133,7 +164,8 @@ void Arm(DWORD tid) {
         if (!g_watches[i].host) continue;
         *dr[i] = reinterpret_cast<DWORD64>(g_watches[i].host);
         const DWORD64 len = g_watches[i].len == 1 ? 0 : g_watches[i].len == 2 ? 1 : g_watches[i].len == 8 ? 2 : 3;
-        c.Dr7 |= (1ull << (i * 2)) | (1ull << (16 + i * 4)) | (len << (18 + i * 4));  // local, write
+        const DWORD64 rw = g_watches[i].read ? 3 : 1;  // reads and writes, or writes
+        c.Dr7 |= (1ull << (i * 2)) | (rw << (16 + i * 4)) | (len << (18 + i * 4));  // local
       }
       SetThreadContext(t, &c);
     }
@@ -219,6 +251,21 @@ void StartSample() {
 
 }  // namespace
 
+bool WatchReads(uint32_t guest, int len) {
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  if (!g_guest_base || g_watches.size() >= 4) return false;
+  Watch w;
+  w.guest = guest;
+  w.host = g_guest_base + guest;
+  w.len = len;
+  w.read = true;
+  g_watches.push_back(w);
+  g_rearm = true;
+  REXLOG_INFO("[watch-text] watching reads of {:08X} ({} bytes)", guest, len);
+  return true;
+}
+
 std::string GuestCallers(int max) {
   CONTEXT c{};
   RtlCaptureContext(&c);
@@ -242,11 +289,74 @@ std::string GuestCallers(int max) {
   return chain;
 }
 
+// NHL_WATCH_TEXT's texts as bytes and as UTF-16 big-endian.
+std::vector<std::string> g_texts;
+size_t g_text_copies = 0;  // copies found and watched so far
+
+// Looks for the texts in the guest's committed memory; watches new copies while
+// slots are free. True when it added one.
+bool FindTexts() {
+  bool added = false;
+  int logged = 0;
+  for (uint64_t at = 0; at < 0x100000000ull;) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(g_guest_base + at, &mbi, sizeof(mbi))) break;
+    const uint64_t start = reinterpret_cast<uint8_t*>(mbi.BaseAddress) - g_guest_base;
+    const uint64_t end = std::min<uint64_t>(start + mbi.RegionSize, 0x100000000ull);
+    const DWORD readable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE;
+    if (mbi.State == MEM_COMMIT && (mbi.Protect & readable) && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+      const char* lo = reinterpret_cast<const char*>(g_guest_base + start);
+      const char* hi = reinterpret_cast<const char*>(g_guest_base + end);
+      for (const std::string& text : g_texts) {
+        for (const char* p = lo; (p = std::search(p, hi, std::boyer_moore_horspool_searcher(text.begin(), text.end()))) != hi;
+             p += text.size()) {
+          const uint32_t guest = uint32_t(reinterpret_cast<const uint8_t*>(p) - g_guest_base);
+          const bool known = std::any_of(g_watches.begin(), g_watches.end(), [&](const Watch& w) {
+            return w.read && (w.guest & 0x1FFFFFFF) == (guest & 0x1FFFFFFF);  // or a mirror of it
+          });
+          if (known) continue;
+          if (logged++ < 48) REXLOG_INFO("[watch-text] text ({}) at {:08X}", text[0] ? "bytes" : "UTF-16", guest);
+          if (g_watches.size() < 4) {
+            Watch w;
+            w.guest = guest;
+            w.host = g_guest_base + guest;
+            w.len = 1;
+            w.read = true;
+            g_watches.push_back(w);
+            REXLOG_INFO("[watch-text] watching reads of {:08X}", guest);
+            added = true;
+          }
+          ++g_text_copies;
+        }
+      }
+    }
+    at = end;
+  }
+  return added;
+}
+
 void StartWatch(uint8_t* guest_base) {
   StartSample();
+  if (const char* texts = std::getenv("NHL_WATCH_TEXT"); texts && *texts) {
+    std::string list = texts;
+    for (size_t at = 0; at <= list.size();) {
+      size_t bar = list.find('|', at);
+      if (bar == std::string::npos) bar = list.size();
+      const std::string text = list.substr(at, bar - at);
+      at = bar + 1;
+      if (text.size() < 4) continue;
+      std::string wide;
+      for (char ch : text) wide += std::string{'\0', ch};
+      g_texts.insert(g_texts.begin(), wide);  // UTF-16 first: a menu's own text
+      g_texts.push_back(text);
+    }
+  }
   const char* env = std::getenv("NHL_WATCH");
-  if (!env || !*env || !guest_base) return;
-  std::string list = env;
+  const bool later = std::getenv("NHL_WATCH_READS_LATER") != nullptr;
+  if ((!env || !*env) && g_texts.empty() && !later) return;
+  if (!guest_base) return;
+  g_watches.reserve(4);  // never moves: the exception handler reads it while texts are added
+  std::string list = env ? env : "";
   for (size_t at = 0; at < list.size() && g_watches.size() < 4;) {
     size_t comma = list.find(',', at);
     if (comma == std::string::npos) comma = list.size();
@@ -265,16 +375,22 @@ void StartWatch(uint8_t* guest_base) {
     w.host = guest_base + w.guest;
     if (w.guest) g_watches.push_back(w);
   }
-  if (g_watches.empty()) return;
+  if (g_watches.empty() && g_texts.empty() && !later) return;
   g_guest_base = guest_base;
   AddVectoredExceptionHandler(1, OnException);
   for (const auto& w : g_watches)
     REXLOG_INFO("[watch] watching {:08X} *{:08X}+{:X} ({} bytes)", w.guest, w.pointer, w.offset, w.len);
   std::thread([] {
     std::unordered_set<DWORD> armed;
-    const DWORD self = GetCurrentThreadId();
+    const DWORD self = GetCurrentThreadId();  // also the one that searches: never armed
+    const char* after = std::getenv("NHL_WATCH_TEXT_AFTER");
+    auto next_search = std::chrono::steady_clock::now() + std::chrono::seconds(after ? std::atoi(after) : 5);
     for (;;) {
-      bool moved = false;
+      bool moved = g_rearm.exchange(false);
+      if (!g_texts.empty() && g_watches.size() < 4 && std::chrono::steady_clock::now() >= next_search) {
+        moved = FindTexts();
+        next_search = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+      }
       for (auto& w : g_watches) {
         if (!w.pointer) continue;
         const uint32_t target = LoadBE(g_guest_base + w.pointer, 4);

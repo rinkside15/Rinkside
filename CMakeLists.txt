@@ -18,6 +18,7 @@ set(NHLLEGACY_SOURCES
     src/account.cpp
     src/name_tags.cpp
     src/name_tag_hooks.cpp
+    src/lobby_pictures.cpp
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
@@ -113,6 +114,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
+    # Players' pictures beside their gamertags on the menus (src/lobby_pictures.h).
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_lobby_pictures.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
@@ -139,6 +142,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
+    # Online shootouts: the shootout camera follows the shooter, not into the crowd.
+    target_sources(nhllegacy PRIVATE src/shootout_camera.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).

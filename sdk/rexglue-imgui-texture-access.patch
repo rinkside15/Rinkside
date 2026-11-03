@@ -1,0 +1,15 @@
+diff --git a/include/rex/ui/imgui_drawer.h b/include/rex/ui/imgui_drawer.h
+index c72b628..1b03fa8 100644
+--- a/include/rex/ui/imgui_drawer.h
++++ b/include/rex/ui/imgui_drawer.h
+@@ -56,6 +56,10 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
+     SetImmediateDrawer(new_immediate_drawer);
+   }
+ 
++  // Makes textures for ImGui images (ImmediateDrawer::CreateTexture): an
++  // ImmediateTexture* is an ImTextureID. Null until a presenter is attached.
++  ImmediateDrawer* immediate_drawer() const { return immediate_drawer_; }
++
+   void Draw(UIDrawContext& ui_draw_context) override;
+ 
+  protected:

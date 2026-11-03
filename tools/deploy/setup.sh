@@ -29,6 +29,8 @@ case "$(uname -m)" in
   *) echo "unsupported CPU: $(uname -m)"; exit 1 ;;
 esac
 command -v python3 >/dev/null || { apt-get update && apt-get install -y python3; }
+# Pillow draws the picture a shared profile link previews with (the site works without it).
+python3 -c "import PIL" 2>/dev/null || { apt-get update -qq && apt-get install -y python3-pil; }
 
 id nhl >/dev/null 2>&1 || useradd --system --home-dir /opt/nhl --shell /usr/sbin/nologin nhl
 mkdir -p /opt/nhl/blaze /opt/nhl/match

@@ -22,6 +22,7 @@
 #include <objbase.h>  // CoInitializeEx, for the menu's logo (AddImages)
 
 #include "renderer/core/nhl_input_gate.h"
+#include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
@@ -629,6 +630,18 @@ void NhlEnhancementsDialog::ApplyTheme() {
   rinkside::SetDark(dark);
 }
 
+// A person as a circle `size` across at the cursor: their Discord picture, or their
+// initial (as rinkside::Avatar) until it's downloaded or without one.
+void NhlEnhancementsDialog::DrawFace(const std::string& name, const std::string& picture, float size) {
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  const ImVec2 center(at.x + size / 2, at.y + size / 2);
+  if (DrawPicture(ImGui::GetWindowDrawList(), imgui_drawer(), picture, center, size, ImGui::GetStyle().Alpha)) {
+    ImGui::Dummy(ImVec2(size, size));
+  } else {
+    rinkside::Avatar(name.c_str(), false, false, size);
+  }
+}
+
 void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   const rinkside::Palette& p = rinkside::P();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -659,14 +672,27 @@ void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   const float tabs_x = ImGui::GetCursorPosX();
   rinkside::Segmented("##pages", &tab_, tabs, pages, true);
 
-  // Light, dark or the system's, at the right when it fits (else on Graphics).
+  // Light, dark or the system's, at the right when it fits (else on Graphics), and
+  // right of it your picture (signed in), which opens Profile.
   const float theme_w = rinkside::SegmentedWidth(kThemes, 3);
-  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs, pages, true) + U(16) < x0 + avail - theme_w;
+  const bool signed_in = nhl::account::Available();
+  const float face = signed_in ? rinkside::SegmentedHeight() : 0.0f, face_gap = signed_in ? U(14) : 0.0f;
+  const float right_w = theme_w + face_gap + face;
+  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs, pages, true) + U(16) < x0 + avail - right_w;
   if (theme_in_header_) {
-    ImGui::SameLine(x0 + avail - theme_w);
+    ImGui::SameLine(x0 + avail - right_w);
     const float theme_h = rinkside::SegmentedHeight();
     ImGui::SetCursorPosY(top + (row_h - theme_h) * 0.5f);
     DrawThemePicker();
+  }
+  if (signed_in) {
+    const nhl::account::Profile me = nhl::account::GetProfile();
+    const std::string name = me.loaded ? me.username : nhl::account::Username();
+    ImGui::SameLine(x0 + avail - face);
+    ImGui::SetCursorPosY(top + (row_h - face) * 0.5f);
+    DrawFace(name, me.avatar, face);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
+    if (ImGui::IsItemClicked()) tab_ = 2;
   }
   ImGui::SetCursorPosY(top + row_h + U(10));
   ImGui::PushStyleColor(ImGuiCol_Text, p.ink3);
@@ -1356,18 +1382,13 @@ void NhlEnhancementsDialog::DrawProfileTab() {
   const ImVec4 rank_color = placed ? pal.rank[rank] : pal.ink2;
   ImDrawList* dl = ImGui::GetWindowDrawList();
 
-  // Who and where: the rank icon, the name, the rating.
+  // Who and where: your picture, the name, the rating.
   ImGui::Dummy(ImVec2(0, U(14)));
   const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
   const float top = ImGui::GetCursorPosY(), badge = U(104);
-  const ImVec2 at = ImGui::GetCursorScreenPos();
-  if (placed) {
-    DrawRankIcon(dl, rank, ImVec2(at.x + badge * 0.5f, at.y + badge * 0.5f), badge, ImGui::GetStyle().Alpha);
-    ImGui::Dummy(ImVec2(badge, badge));
-  } else {
-    ImGui::SetCursorPosY(top + U(6));
-    rinkside::Avatar(pr.username.c_str(), false, false, U(92));
-  }
+  // Your picture (or initial); the rank is the chip under your name.
+  ImGui::SetCursorPosY(top + U(2));
+  DrawFace(pr.username, pr.avatar, U(100));
   ImGui::SameLine(0, U(22));
   ImGui::SetCursorPosY(top + U(10));
   ImGui::BeginGroup();

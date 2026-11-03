@@ -7,6 +7,7 @@
 
 #include "src/online/online.h"
 #include "src/dev_watch.h"
+#include "src/lobby_pictures.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -508,9 +509,38 @@ NHL_SOCKET_IMPORT(NetDll_listen, 1)
 NHL_SOCKET_IMPORT(NetDll_accept, 2)
 NHL_SOCKET_IMPORT(NetDll_getpeername, 1)
 NHL_SOCKET_IMPORT(NetDll_select, 2)
-NHL_SOCKET_IMPORT(NetDll_recv, 2)
+// recv and WSARecv also show the lobby pictures (src/lobby_pictures.h) which online
+// players' names this game received.
+REX_HOOK_RAW(__imp__NetDll_recv) {
+  NHL_SDK(NetDll_recv);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  WSASetLastError(0);
+  CallSdk();
+  ForwardWsaError(ctx, base, WSAGetLastError());
+  // (xnet, socket, buffer, length, flags)
+  if (ctx.r3.s32 > 0 && uint32_t(ctx.r3.s32) <= a[3] && a[2])
+    nhl::lobby_pictures::SawNetworkData(base + a[2], ctx.r3.u32);
+  if (Cfg().trace >= 2) TraceCall("NetDll_recv", a, ctx.r3.u32);
+}
 NHL_SOCKET_IMPORT(NetDll_send, 2)
-NHL_TRACE_IMPORT(NetDll_WSARecv, 2)
+REX_HOOK_RAW(__imp__NetDll_WSARecv) {
+  NHL_SDK(NetDll_WSARecv);
+  // (xnet, socket, buffers, count, bytes received, flags, overlapped, ...)
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  TraceCaller("NetDll_WSARecv", uint32_t(ctx.lr));
+  CallSdk();
+  // Finished right away: the buffers ({length, address} each) hold *bytes received.
+  if (ctx.r3.u32 == 0 && a[2] && a[4] && a[3] && a[3] < 64) {
+    uint32_t left = REX_LOAD_U32(a[4]);
+    for (uint32_t i = 0; i < a[3] && left; ++i) {
+      const uint32_t len = REX_LOAD_U32(a[2] + 8 * i), at = REX_LOAD_U32(a[2] + 8 * i + 4);
+      const uint32_t n = std::min(len, left);
+      if (at && n) nhl::lobby_pictures::SawNetworkData(base + at, n);
+      left -= n;
+    }
+  }
+  if (Cfg().trace >= 2) TraceCall("NetDll_WSARecv", a, ctx.r3.u32);
+}
 NHL_TRACE_IMPORT(NetDll_XNetDnsRelease, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosListen, 1)
 NHL_TRACE_IMPORT(NetDll_XNetQosRelease, 1)
