@@ -199,6 +199,16 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", f"member/{joined['id']}/delete")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 1)
 
+    def test_posted_news_gets_id_sender_and_time(self):
+        post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
+                "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}
+        self.league_call("POST", "newsitem/gm/add", {"newsItems": [post]}, who=8)
+        self.league_call("POST", "newsitem/gm/add", {"newsItems": [dict(post, msg="again")]}, who=8)
+        news = self.league_call("GET", "newsitem/list")[1]["newsItems"]
+        self.assertEqual(sorted(n["newsItemId"] for n in news), [1, 2])
+        self.assertTrue(all(n["senderId"] == 8 and n["creationYear"] >= 2026 for n in news))
+        self.assertTrue(all(0 <= n["creationMonth"] <= 11 for n in news))
+
     def test_team_scoped_lists(self):
         self.league_call("POST", "tradeblock/1/add", {"tradeblock": [{"consoleKey": 1, "teamId": 1}, {"consoleKey": 2, "teamId": 0}]})
         self.assertEqual([d["consoleKey"] for d in self.league_call("GET", "tradeblock/1/list")[1]["tradeblock"]], [1])

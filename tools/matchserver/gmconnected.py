@@ -467,6 +467,25 @@ class GmConnected:
                 "SELECT doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))]
         return self.store.cache[key]
 
+    def stamped_news(self, db, league, items, me):
+        """News as the game posts it has no id, sender or time (newsItemId 0, senderId -1, a
+        creation date of 0s): the service gives each its own id, the poster and the time."""
+        top = max((d.get("newsItemId", 0) for d in self.docs(db, league, "newsItems")), default=0)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        out = []
+        for i, x in enumerate(items):
+            x = dict(x)
+            if not x.get("newsItemId"):
+                x["newsItemId"] = top + 1 + i
+            if x.get("senderId", -1) == -1 and me and x.get("msgtype") != 5:
+                x["senderId"] = me
+            if not x.get("creationYear"):
+                # the game counts the month and the day from 0 (3 Nov showed as 4/12)
+                x.update(creationYear=now.year, creationMonth=now.month - 1, creationDay=now.day - 1,
+                         creationHour=now.hour, creationMinute=now.minute, creationSecond=now.second)
+            out.append(x)
+        return out
+
     def put(self, db, league, coll, items):
         self.store.cache.pop((league, coll), None)
         n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
@@ -562,7 +581,7 @@ class GmConnected:
             return self.player_route(db, league, rest, q, b)
         if rest.startswith("stats/") or "/boxscore/" in rest:
             return self.stats_route(db, league, rest, q, b)
-        return self.collection_route(db, league, rest, q, b)
+        return self.collection_route(db, league, rest, q, b, me)
 
     def set_today(self, db, league, info):
         """The league's date (state 0: a day number) is the start of its current period: a GM
@@ -831,7 +850,7 @@ class GmConnected:
         return 200, {}
 
     # --- every other collection ------------------------------------------------------------------
-    def collection_route(self, db, league, rest, q, b):
+    def collection_route(self, db, league, rest, q, b, me=None):
         parts = rest.split("/")
         name = parts[0].lower()
         if name not in COLLECTIONS:
@@ -863,6 +882,8 @@ class GmConnected:
             if ids:  # an update changes the stored record's fields
                 known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
+            if root == "newsItems" and verb == "add":
+                items = self.stamped_news(db, league, items, me)
             self.put(db, league, root, items)
             return 200, {}
         if verb in ("delete", "deleteall", "drop"):
