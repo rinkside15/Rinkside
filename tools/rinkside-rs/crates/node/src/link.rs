@@ -19,7 +19,8 @@ const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Never returns: dials, serves until the link drops, then redials with backoff.
-pub fn run(node: Arc<Node>, key: Vec<u8>) -> ! {
+pub fn run(node: Arc<Node>) -> ! {
+    let key = node.key.clone().expect("link configured");
     let mut backoff = BACKOFF_MIN;
     loop {
         let mut welcomed = false;
@@ -123,6 +124,11 @@ fn dispatch(node: &Arc<Node>, v: Value) {
         Some("reserve") => reserve(&v),
         Some("join") => join(&v),
         Some("destroy") => uuid(&v).map(|guid| Command::Destroy { guid }),
+        Some("drain") => {
+            node.drain("blaze");
+            node.tell(json!({"t": "result", "id": v["id"], "status": "ok"}));
+            return;
+        }
         Some("reset") => serde_json::from_value(v["protocols"].clone()).map(|protocols| Command::ResetAll { protocols }).map_err(|e| e.to_string()),
         // heartbeat, and types a later Blaze adds: ignored.
         _ => return,

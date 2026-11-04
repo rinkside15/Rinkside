@@ -2,7 +2,8 @@
 # relays on loopback, driven through the ZProtocol.dll Blaze loads. Builds BlazeServer (which
 # builds the relay) and rinkside-node, then compiles and runs tools/test_orchestrator_e2e.cs.
 # Then drives a second node over the node link against Blaze's NodeLink.cs (compiled in).
-# Uses TCP 47737 and 47740 and UDP 47600-47609 on 127.0.0.1.
+# Last, a drain deploy with two nodes, and a tick log shipped to the match server (Python).
+# Uses TCP 47737, 47740, 47741 and 47870 and UDP 47600-47609 on 127.0.0.1.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe")
 $ErrorActionPreference = "Stop"
 & dotnet build (Join-Path $PSScriptRoot 'blazeserver/BlazeServer.csproj') -c Debug -nologo -v quiet
@@ -36,7 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw "Harness compilation failed" }
 
 $node = Join-Path $PSScriptRoot 'rinkside-rs/target/debug/rinkside-node.exe'
 $relay = Join-Path $PSScriptRoot 'zamboni/ZamboniDedicated/bin/Debug/net8.0/ZamboniDedicated.exe'
-& dotnet $assembly $node $relay $build
+& dotnet $assembly $node $relay $build (Join-Path $PSScriptRoot 'matchserver/matchserver.py')
 $code = $LASTEXITCODE
 Remove-Item -Recurse -Force $build
 if ($code -ne 0) { throw "Orchestrator end-to-end run failed" }

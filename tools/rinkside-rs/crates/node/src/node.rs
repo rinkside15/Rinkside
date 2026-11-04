@@ -4,12 +4,12 @@
 use crate::config::Config;
 use crate::log::emit;
 use crate::zprotocol::{self, Command, Reserve, Response, Status};
-use crate::{h2h, relay};
+use crate::{h2h, relay, ship};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -160,10 +160,16 @@ pub struct Node {
     next_join: AtomicU32,
     /// Frames to Blaze while the link (contract C) is up.
     pub link: Mutex<Option<mpsc::Sender<Value>>>,
+    /// The node key (link configured): the link's handshake and tick-log posts.
+    pub key: Option<Vec<u8>>,
+    /// Tick logs still being shipped.
+    pub shippers: AtomicUsize,
+    /// No new instances; the node exits once idle (drain deploys, plan 7.6 rule 3).
+    draining: AtomicBool,
 }
 
 impl Node {
-    pub fn new(cfg: Config) -> Arc<Node> {
+    pub fn new(cfg: Config, key: Option<Vec<u8>>) -> Arc<Node> {
         let ports =
             Ports::new(cfg.port_range_start, cfg.port_range_end, cfg.alert.port_use_pct, cfg.alert.clear_pct);
         Arc::new(Node {
@@ -171,7 +177,35 @@ impl Node {
             state: Mutex::new(State { ports, instances: HashMap::new() }),
             next_join: AtomicU32::new(1),
             link: Mutex::new(None),
+            key,
+            shippers: AtomicUsize::new(0),
+            draining: AtomicBool::new(false),
         })
+    }
+
+    /// Starts a drain: reserves get no_capacity, running instances go on. `by`: what asked.
+    pub fn drain(&self, by: &str) {
+        if !self.draining.swap(true, Ordering::SeqCst) {
+            let instances = lock(&self.state).instances.len();
+            emit("info", "drain_started", json!({"by": by, "instances": instances}));
+            // Blaze stops placing here at once rather than at the next beat.
+            self.tell(self.heartbeat());
+        }
+    }
+
+    /// Draining, with no instance left (each removed by Destroy) and every tick log shipped.
+    pub fn drained(&self) -> bool {
+        let st = lock(&self.state);
+        // A reserve holds its port from before the instance exists, so in_use covers that gap.
+        self.draining.load(Ordering::SeqCst)
+            && st.instances.is_empty()
+            && st.ports.in_use() == 0
+            && self.shippers.load(Ordering::SeqCst) == 0
+    }
+
+    /// The relay for this game has not exited yet.
+    pub fn running(&self, uuid: &str) -> bool {
+        lock(&self.state).instances.values().any(|i| i.uuid == uuid && i.phase != Phase::Exited)
     }
 
     /// Sends a frame to Blaze over the link; false when it is down (the frame is dropped).
@@ -186,7 +220,7 @@ impl Node {
     pub fn heartbeat(&self) -> Value {
         let st = lock(&self.state);
         let instances: Vec<&str> = st.instances.values().filter(|i| !i.destroyed && !i.abnormal).map(|i| i.uuid.as_str()).collect();
-        json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": false, "instances": instances})
+        json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": self.draining.load(Ordering::SeqCst), "instances": instances})
     }
 
     /// None means no response: the connection just closes (parity with the C# provider).
@@ -225,6 +259,11 @@ impl Node {
                 if st.live(&r.guid).is_some() {
                     return error;
                 }
+                // The port taken below keeps drained() false until the instance is removed or fails.
+                if self.draining.load(Ordering::SeqCst) {
+                    emit("info", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total, "draining": true}));
+                    return Response::Generic(Status::NoCapacity);
+                }
                 let Some(port) = st.ports.take() else {
                     emit("warn", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total}));
                     return Response::Generic(Status::NoCapacity);
@@ -261,10 +300,22 @@ impl Node {
     fn start_relay(self: &Arc<Self>, port: u16, attempt: u32, mut inst: Instance) -> Result<(), bool> {
         let t0 = Instant::now();
         let (tx, rx) = mpsc::channel();
-        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players) {
+        let tick_dir = self.cfg.ticklog.as_ref().map(|t| t.dir.join(&inst.uuid));
+        // Counted before the instance exists, so no moment shows neither it nor its shipper.
+        let shipping = tick_dir.is_some();
+        if shipping {
+            self.shippers.fetch_add(1, Ordering::SeqCst);
+        }
+        // Counted before the instance exists, so no moment shows neither it nor its shipper.
+        let shipping = tick_dir.is_some();
+        if shipping {
+            self.shippers.fetch_add(1, Ordering::SeqCst);
+        }
+        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, tick_dir.as_deref()) {
             Ok(x) => x,
             Err(e) => {
                 lock(&self.state).ports.give(port);
+                self.unship(shipping);
                 emit("error", "relay_start_failed", inst.tags(port, json!({"code": null, "attempt": attempt, "error": e.to_string()})));
                 return Err(false);
             }
@@ -297,24 +348,43 @@ impl Node {
             Some(Start::Ready) => {
                 ev["ready_ms"] = json!(t0.elapsed().as_millis());
                 emit("info", "instance_ready", ev);
+                if let Some(dir) = tick_dir {
+                    ship::start(self.clone(), uuid, dir);
+                }
                 Ok(())
             }
             Some(Start::Exited(exit)) => {
                 lock(&self.state).remove(port);
+                self.unship(shipping);
+                let retry = exit.code == Some(3);
+                if let (Some(dir), false) = (&tick_dir, retry && attempt < TRIES) {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 ev["code"] = json!(exit.code);
                 ev["signal"] = json!(exit.signal);
                 ev["attempt"] = json!(attempt);
                 emit("error", "relay_start_failed", ev);
-                Err(exit.code == Some(3))
+                Err(retry)
             }
             None => {
                 relay::kill(&ctl);
+                self.unship(shipping);
+                if let Some(dir) = &tick_dir {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 ev["code"] = Value::Null;
                 ev["attempt"] = json!(attempt);
                 ev["error"] = json!(format!("no ready within {} ms", ready_timeout.as_millis()));
                 emit("error", "relay_start_failed", ev);
                 Err(false)
             }
+        }
+    }
+
+    /// Gives back the shipper count taken in start_relay when no shipper will run.
+    fn unship(&self, shipping: bool) {
+        if shipping {
+            self.shippers.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
@@ -575,7 +645,7 @@ mod tests {
             40000 + ports
         ))
         .unwrap();
-        Node::new(cfg)
+        Node::new(cfg, None)
     }
 
     fn add(node: &Node, uuid: &str) -> u16 {
@@ -628,6 +698,51 @@ mod tests {
         assert_eq!(node.destroy("a"), Status::Error, "a destroyed instance is unknown to Blaze");
         node.on_exit(port, CRASH);
         assert_eq!(free(&node), 1);
+    }
+
+    fn reserve(node: &Arc<Node>, uuid: &str) -> Response {
+        let r = Reserve {
+            game_id: 1,
+            guid: uuid.into(),
+            topology: 2,
+            game_protocol_version: "P".into(),
+            max_players: 2,
+            match_maker_z_protocol_port: 0,
+        };
+        node.reserve(r, IpAddr::from([127, 0, 0, 1]))
+    }
+
+    #[test]
+    fn drain_waits_for_a_reserve_in_flight() {
+        let node = node_with(3);
+        let port = lock(&node.state).ports.take().unwrap(); // reserve took a port; no instance yet
+        node.drain("test");
+        assert!(!node.drained());
+        lock(&node.state).ports.give(port); // the start failed
+        assert!(node.drained());
+    }
+
+    #[test]
+    fn drain_refuses_new_instances_and_waits_for_running_ones() {
+        let node = node_with(3);
+        let port = add(&node, "a");
+        assert!(!node.drained(), "not draining");
+        assert_eq!(node.heartbeat()["draining"], false);
+        node.drain("test");
+        assert_eq!(node.heartbeat()["draining"], true);
+        // relay.command "none" would fail to start: no_capacity means it was never tried.
+        assert_eq!(reserve(&node, "b"), Response::Generic(Status::NoCapacity));
+        assert_eq!(free(&node), 2, "no port taken");
+        assert!(!node.drained(), "a running instance");
+        node.on_exit(port, CLEAN);
+        assert!(!node.drained(), "ended, but Blaze has not destroyed it");
+        assert_eq!(node.destroy("a"), Status::Ok);
+        node.shippers.fetch_add(1, Ordering::SeqCst);
+        assert!(!node.drained(), "its tick log is still shipping");
+        node.shippers.fetch_sub(1, Ordering::SeqCst);
+        assert!(node.drained());
+        node.drain("again");
+        assert!(node.drained(), "a second trigger changes nothing");
     }
 
     #[test]
