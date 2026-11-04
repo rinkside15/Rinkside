@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Zamboni3;
+
+// ReportTrust (who may report a game, club games' agreement) and ResultQueue (result posts
+// retried with one Idempotency-Key, kept on disk while the match server is down).
+internal static class ResultTrustTests
+{
+    private sealed class Handler : HttpMessageHandler
+    {
+        public readonly Queue<object> Answers = new();  // HttpStatusCode, or an Exception to throw
+        public readonly List<(string Path, string Key, string Body)> Seen = new();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var body = await request.Content!.ReadAsStringAsync(token);
+            lock (Seen) Seen.Add((request.RequestUri!.AbsolutePath, request.Headers.GetValues("Idempotency-Key").Single(), body));
+            var answer = Answers.Count > 0 ? Answers.Dequeue() : HttpStatusCode.OK;
+            if (answer is Exception e) throw e;
+            return new HttpResponseMessage((HttpStatusCode)answer) { Content = new StringContent("{\"status\":\"confirmed\"}") };
+        }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static ResultQueue Queue(Handler handler, bool retry, string folder) =>
+        new(new HttpClient(handler), "http://192.0.2.1:8080/", "test-key", retry, folder, _ => { }, _ => { })
+        {
+            FirstDelay = TimeSpan.FromMilliseconds(10), MaxDelay = TimeSpan.FromMilliseconds(40)
+        };
+
+    public static async Task Main()
+    {
+        // Participants: in the game now, or seen at an earlier report of it.
+        Check(ReportTrust.IsParticipant(1, new long[] { 10, 11 }, 10) == true, "a player in the game is a participant");
+        Check(ReportTrust.IsParticipant(1, new long[] { 11 }, 99) == false, "a stranger is not");
+        Check(ReportTrust.IsParticipant(1, null, 10) == true, "a player who left is still one after the game ends");
+        Check(ReportTrust.IsParticipant(1, null, 99) == false, "a stranger is not, after the game ends");
+        Check(ReportTrust.IsParticipant(2, null, 10) == null, "a game gone before any report is unknown");
+
+        // Club games: the result counts once both clubs reported the same one.
+        Check(ReportTrust.ClubClaim(5, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "one club alone waits");
+        Check(ReportTrust.ClubClaim(5, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "a second report of the same club still waits");
+        Check(ReportTrust.ClubClaim(5, 2, "1:3|2:1") == ReportTrust.Agreement.Agreed, "the other club agreeing counts");
+        Check(ReportTrust.ClubClaim(6, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "a new game waits");
+        Check(ReportTrust.ClubClaim(6, 2, "1:0|2:5") == ReportTrust.Agreement.Disagreed, "different results disagree");
+        Check(ReportTrust.ClubClaim(6, 2, "1:3|2:1") == ReportTrust.Agreement.Agreed, "a later agreeing report counts");
+        Check(ReportTrust.ModeName("gameType1", false) == "Versus" && ReportTrust.ModeName("gameType5", true) == "EASHL", "mode names");
+
+        var folder = Path.Combine(Path.GetTempPath(), "rinkside-result-queue-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Down, then a server error, then answered: three sends with the same key, then the file goes.
+            var handler = new Handler();
+            handler.Answers.Enqueue(new HttpRequestException("connection refused"));
+            handler.Answers.Enqueue(HttpStatusCode.ServiceUnavailable);
+            var sent = Queue(handler, true, folder).Post("/api/server/results", "uuid-1", "{\"match_id\":\"uuid-1\"}");
+            Check(Directory.GetFiles(folder, "*.json").Length == 1, "a waiting post is on disk");
+            await sent.WaitAsync(TimeSpan.FromSeconds(10));
+            Check(handler.Seen.Count == 3, $"sent until answered ({handler.Seen.Count})");
+            Check(handler.Seen.All(s => s == ("/api/server/results", "uuid-1", "{\"match_id\":\"uuid-1\"}")),
+                  "every send has the same path, key and body");
+            Check(Directory.GetFiles(folder).Length == 0, "an answered post leaves the disk");
+
+            // A refusal is an answer: sending it again would change nothing.
+            handler = new Handler();
+            handler.Answers.Enqueue(HttpStatusCode.Forbidden);
+            await Queue(handler, true, folder).Post("/api/server/forfeit", "uuid-2", "{}").WaitAsync(TimeSpan.FromSeconds(10));
+            Check(handler.Seen.Count == 1 && Directory.GetFiles(folder).Length == 0, "a refused post is not retried");
+
+            // Retries off: sent once, nothing on disk, as before.
+            handler = new Handler();
+            handler.Answers.Enqueue(HttpStatusCode.InternalServerError);
+            await Queue(handler, false, folder).Post("/api/server/results", "uuid-3", "{}").WaitAsync(TimeSpan.FromSeconds(10));
+            Check(handler.Seen.Count == 1 && Directory.GetFiles(folder).Length == 0, "retries off sends once");
+
+            // A post left waiting by an earlier run goes out after a restart.
+            var file = Path.Combine(folder, "api-server-club-game-uuid-4.json");
+            File.WriteAllText(file, "{\"Path\":\"/api/server/club-game\",\"Key\":\"uuid-4\",\"Body\":\"{}\"}");
+            handler = new Handler();
+            Queue(handler, true, folder).Resume();
+            for (var i = 0; i < 500 && File.Exists(file); i++) await Task.Delay(10);
+            Check(handler.Seen.SequenceEqual(new[] { ("/api/server/club-game", "uuid-4", "{}") }), "a queued post is resent");
+            Check(!File.Exists(file), "a resent post leaves the disk");
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+        Console.WriteLine("result trust tests passed");
+    }
+}
