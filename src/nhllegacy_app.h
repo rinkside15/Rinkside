@@ -591,8 +591,8 @@ class NhllegacyApp : public rex::ReXApp {
     // _mods). The loose tree serves them file by file instead. Older builds' are
     // removed from the scratch cache (the game writes nothing under fe there).
     std::filesystem::remove_all(cache_dir / "fe", ec);
+    // branding::PrepareAssets remakes the generated tree when its inputs changed.
     const std::filesystem::path generated = cache_root() / "generated";
-    std::filesystem::remove_all(generated, ec);
     nhllegacy::LooseTreeDevice::SetGeneratedRoot(generated);
     nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
     nhl::branding::PrepareAssets(loose_root, generated);
