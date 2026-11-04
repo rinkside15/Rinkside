@@ -15,14 +15,19 @@
 //                  period (4 B), +0x1B4 (4 B), all read as integers by the clock getters
 //                  (sub_83475E08); then GameStats, both teams (*0x83C1D120, 2 x 0x754 B: the
 //                  per-team game stats, read and written as int16 by the accessors at
-//                  0x82C360A0-0x82C36130). The score's own offset in it is not pinned down.
+//                  0x82C360A0-0x82C36130), except each team's u32 at +0x74C: a guest heap
+//                  pointer (0xBF9Bxxxx, different in every copy of one match; E2 byte dumps).
+//                  The score's own offset in it is not pinned down.
 // Pointer-free: the body ranges by the layout in trajectory_body.h (the constructor and
 // SetVelocity store only floats there). The tPuck block, AD fields and GameStats are argued
 // from their accessors (floats or integers), not proven over every writer.
+// After the groups, each row also holds the state group's parts (the raw AD fields and a
+// GameStats-only hash), so a state difference can be pinned to one field.
 // A body whose vtable is not a trajectory's (or a null object) hashes as a 0 marker.
 
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <process.h>
 #include <mutex>
 #include <utility>
@@ -41,7 +46,8 @@ constexpr uint32_t kPuck = 0x83C1D274;     // u32: the tPuck
 constexpr uint32_t kObjects = 0x83C1D318;  // u32[40]: the players by object index
 constexpr uint32_t kAD = 0x83C87508;       // gameplay state block
 constexpr uint32_t kGameStats = 0x83C1D120;
-constexpr uint32_t kGameStatsBytes = 2 * 0x754;
+constexpr uint32_t kTeamStatsBytes = 0x754;
+constexpr uint32_t kTeamStatsPointer = 0x74C;  // a heap pointer: left out of the hash
 constexpr std::pair<uint32_t, uint32_t> kStateFields[] = {{0xA8, 4}, {0xAC, 4}, {0x1AA, 2}, {0x1AC, 2}, {0x1B0, 4}, {0x1B4, 4}};
 
 struct Fnv {
@@ -86,8 +92,19 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame) {
   bytes(puck, block + 0x20, 12);
   for (uint32_t i = 0; i < 18; ++i) player(home, i), player(away, 20 + i);
   for (uint32_t i : {18u, 19u, 38u, 39u}) player(goalies, i);
+  Fnv stats;
+  for (uint32_t team = 0; team < 2; ++team) {
+    const uint32_t t = REX_LOAD_U32(kGameStats) + team * kTeamStatsBytes;
+    bytes(stats, t, kTeamStatsPointer);
+    bytes(stats, t + kTeamStatsPointer + 4, kTeamStatsBytes - kTeamStatsPointer - 4);
+  }
   for (const auto& [offset, n] : kStateFields) bytes(state, kAD + offset, n);
-  bytes(state, REX_LOAD_U32(kGameStats), kGameStatsBytes);
+  state.Add(stats.h);
+  uint32_t fields[std::size(kStateFields)];
+  for (size_t i = 0; i < std::size(kStateFields); ++i) {
+    const auto [offset, n] = kStateFields[i];
+    fields[i] = n == 4 ? REX_LOAD_U32(kAD + offset) : REX_LOAD_U16(kAD + offset);
+  }
 
   Fnv all;
   for (const Fnv* g : {&puck, &home, &away, &goalies, &state}) all.Add(g->h);
@@ -103,11 +120,14 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame) {
   g_summary.last_index = stream_index;
   // One file per process, so two copies of a match can be compared.
   if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w")))
-    std::fputs("index,sub,frame,all,puck,home,away,goalies,state\n", g_file);
+    std::fputs("index,sub,frame,all,puck,home,away,goalies,state,"
+               "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats\n", g_file);
   if (!g_file) return;
-  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx\n", stream_index, g_sub,
-               frame, (unsigned long long)all.h, (unsigned long long)puck.h, (unsigned long long)home.h,
-               (unsigned long long)away.h, (unsigned long long)goalies.h, (unsigned long long)state.h);
+  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx\n",
+               stream_index, g_sub, frame, (unsigned long long)all.h, (unsigned long long)puck.h,
+               (unsigned long long)home.h, (unsigned long long)away.h, (unsigned long long)goalies.h,
+               (unsigned long long)state.h, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
+               (unsigned long long)stats.h);
   if (g_summary.ticks % 30 == 0) std::fflush(g_file);
 }
 
