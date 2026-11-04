@@ -246,13 +246,17 @@ class TelemetryServerTest(unittest.TestCase):
                 "r3_idle_passes": 7, "digest_ticks": 2700, "digest_last_index": 2701, "digest_chain48": 2**48 - 1,
                 "l1b_other": 1, "r3_a_ms_p95": "fast", "digest_chain": 5}
         self.assertEqual(self.call("POST", "/api/netstats", body, auth)[0], 200)
-        stats = self.call("GET", "/api/server/telemetry", headers={"X-Server-Key": "blaze-key"})[1]["netstats"]
+        admin = self.call("GET", "/api/server/telemetry", headers={"X-Server-Key": "blaze-key"})[1]
+        stats = admin["netstats"]
         for key in ("l1b_sampled_ms_mean", "l1b_presented_ms_ci95", "l1b_presses", "l1b_dropped", "r3_a_ms_p99",
-                    "r3_frames_per_pass_max", "r3_idle_passes", "digest_ticks", "digest_last_index", "digest_chain48"):
+                    "r3_frames_per_pass_max", "r3_idle_passes"):
             self.assertIn(key, stats)
-        self.assertEqual(stats["digest_chain48"]["p50"], 2**48 - 1)
-        for key in ("l1b_other", "r3_a_ms_p95", "digest_chain"):
+        # The digest chain is listed per upload, never folded into percentiles.
+        for key in ("l1b_other", "r3_a_ms_p95", "digest_chain", "digest_ticks", "digest_last_index", "digest_chain48"):
             self.assertNotIn(key, stats)
+        [d] = admin["digests"]
+        self.assertEqual((d["digest_ticks"], d["digest_last_index"], d["digest_chain48"]), (2700, 2701, 2**48 - 1))
+        self.assertNotIn("account", d)
 
 
 if __name__ == "__main__":

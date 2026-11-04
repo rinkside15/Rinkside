@@ -52,6 +52,9 @@ NETSTAT_FIELDS |= ({f"{s}_{x}" for s in ("l1b_sampled_ms", "l1b_consumed_ms", "l
                    | {f"{s}_{x}" for s in ("r3_a_ms", "r3_b_ms", "r3_pass_ms", "r3_frames_per_pass") for x in _STATS}
                    | {"l1b_presses", "l1b_dropped", "r3_idle_passes", "digest_ticks", "digest_last_index",
                       "digest_chain48"})
+# The D8 chain is an identity, not a measure: listed per upload in the admin view, never averaged.
+DIGEST_FIELDS = {"digest_ticks", "digest_last_index", "digest_chain48"}
+MAX_DIGESTS = 50
 NETSTATS_TTL = 24 * 3600
 MAX_NETSTATS = 20000
 
@@ -270,8 +273,14 @@ class Telemetry:
                     p["last"] = g["players"][p["slot"]][1]
                 games.append({"game": game, "updated_ms": int(g["seen"] * 1000), "ticks": ticks, "players": players})
             by_field: dict[str, dict[int, list]] = {}
+            digests = []
             for line in self._netstats:
                 if now * 1000 - line["ts"] <= NETSTATS_TTL * 1000:
                     for k, v in line["stats"].items():
-                        by_field.setdefault(k, {}).setdefault(line["account"], []).append(v)
-        return {"games": games, "netstats": {k: robust_summary(v) for k, v in sorted(by_field.items())}}
+                        if k not in DIGEST_FIELDS:
+                            by_field.setdefault(k, {}).setdefault(line["account"], []).append(v)
+                    d = {k: v for k, v in line["stats"].items() if k in DIGEST_FIELDS}
+                    if d:
+                        digests.append({"ts": line["ts"], **({"game": line["game"]} if "game" in line else {}), **d})
+        return {"games": games, "netstats": {k: robust_summary(v) for k, v in sorted(by_field.items())},
+                "digests": digests[-MAX_DIGESTS:]}
