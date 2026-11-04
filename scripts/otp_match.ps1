@@ -9,7 +9,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\otp_match.ps1 -Out <dir>
 #   -Exe <path>        game program, relative to the repo (default: the optimized build)
 #   -GameRoot <dir>    game files (default: the game\ junction beside -Exe)
-#   -Seconds <n>       seconds of play after the intro (default 180)
+#   -Seconds <n>       seconds of play after the intro (default 60)
 #   -Env <k=v,...>     extra environment for both copies, e.g. NHL_PROBE=1,NHL_DET_SYNCJOBS=1
 #   -Lock <file>       game window lock, created exclusively before launch and deleted at
 #                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
@@ -19,15 +19,18 @@
 #                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
 #                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
 #
-# The menu walk is blind: fixed presses and waits, with a screenshot per step in
-# <Out>\shots\p<N>_*.png to check where each copy was. A profile that has never run
-# (out\online-local\p<N>\user empty) gets the first-run prompts first. Timings are
-# for the optimized build on an i7-8700K; a slower PC may need longer waits.
+# Each step waits for what the copies and the Blaze server log (title passed, signed in,
+# in the room, session created and joined, game started and loaded, puck dropped),
+# polled every 0.5 s; presses within one screen sequence keep fixed waits, sized for
+# the optimized build on an i7-8700K (a slower PC may need longer ones). A screenshot
+# per step lands in <Out>\shots\p<N>_*.png to check where each copy was
+# (p<N>_99_stuck.png when a step timed out). A profile that has never run
+# (out\online-local\p<N>\user empty) gets the first-run prompts first.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
     [string]$GameRoot = "",
-    [int]$Seconds = 180,
+    [int]$Seconds = 60,
     [string]$Env = "",
     [string]$Lock = "D:\rinkside-wt\game-run.lock",
     [int]$Budget = 570,
@@ -57,7 +60,24 @@ function Draws([int]$n) {
     if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
-function Pause([int]$s) { Check; Start-Sleep -Seconds $s }
+function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
+# The Blaze server's log says when each copy signs in, joins the room, creates or joins
+# the session, and when the game loads and the puck drops.
+function Blaze([string]$pattern) {
+    Select-String -Path (Join-Path $repo "out\online-test\blaze\blaze.log") -Pattern $pattern -Quiet -ErrorAction SilentlyContinue
+}
+function Marked([int]$n, [string]$text) {
+    Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "\[dev-pad\] mark $text" -Quiet -ErrorAction SilentlyContinue
+}
+# Polls $cond every 0.5 s; after $max seconds takes a screenshot and fails the run.
+function Until([string]$what, [int]$max, [scriptblock]$cond) {
+    $end = $clock.Elapsed.TotalSeconds + $max
+    while (-not (& $cond)) {
+        if ($clock.Elapsed.TotalSeconds -ge $end) { Shot "p_99_stuck"; Pause 2; throw "no $what after $max s" }
+        Pause 0.5
+    }
+    Say $what
+}
 
 if ($Lock) {
     while ($true) {
@@ -81,59 +101,64 @@ try {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started (fresh profiles: $fresh)"
 
-    # Title: START is ignored until the game is ready.
-    Pause 40
-    Shot "p_01_title"
-    foreach ($n in 1, 2) {
-        for ($i = 0; $i -lt 20 -and (Draws $n) -lt 85; $i++) { Send $n @("START"); Pause 6 }
+    # Title: START is ignored until the game is ready; the menus draw 85+ a frame, the title ~62.
+    $last = @{ 1 = -9; 2 = -9 }
+    Until "past the title" 150 {
+        foreach ($n in 1, 2) {
+            $d = Draws $n
+            if ($d -ge 55 -and $d -lt 85 -and $clock.Elapsed.TotalSeconds - $last[$n] -ge 3) {
+                if ($last[$n] -lt 0) { Send $n @("shot p_01_title") }
+                Send $n @("START"); $last[$n] = $clock.Elapsed.TotalSeconds
+            }
+        }
+        (Draws 1) -ge 85 -and (Draws 2) -ge 85
     }
     if ($fresh) {   # gamer type, gameplay style, controller settings, favorite team, tutorial
         Both @("wait 6000", "A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
         Pause 45
     }
-    Pause 20    # "connecting to the RinkSide servers", then the welcome message
-    Shot "p_02_welcome"
-    Both @("A", "wait 5000")                     # Continue
-    Pause 6
-    Shot "p_03_main"
-    Both @("DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000")   # Community > Lobby
-    Pause 14
-    Shot "p_04_rooms"
-    if ($Versus) { Both @("A", "wait 6000") }        # Versus Lobby (the first room)
-    else { Both @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
-    Pause 9
+    # "Connecting to the RinkSide servers", the welcome message (Continue), then
+    # Community > Lobby and the room. Each copy goes as soon as it is signed in.
+    $room = if ($Versus) { @("A", "wait 6000") }   # Versus Lobby (the first room)
+            else { @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
+    $toRoom = @("wait 4000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
+        "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    $sent = @{}
+    Until "both in the room" 120 {
+        foreach ($n in 1, 2) {
+            if (-not $sent[$n] -and (Blaze "Player$($n): logged in")) { Send $n $toRoom; $sent[$n] = $true }
+        }
+        (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom")
+    }
+    Pause 2   # the room's screen
     Shot "p_05_room"
     Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked)
-    Pause 15
+    Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
     # P2: the room list is sorted by gamertag, so Player1 (in a game) is first.
-    Send 2 @("A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
-    Pause 14
-    Shot "p_06_sides"
-    Send 1 @("LEFT"); Send 2 @("RIGHT")
-    Pause 3
-    Both @("A")                                      # Set Ready
-    Pause 15
-    Shot "p_07_lineups"
-    Both @("A")                                      # Advance (Versus: Select Jerseys)
-    Pause 25
+    Send 2 @("wait 2000", "A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
+    Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
+    # Sides, Set Ready, then Starting Lineups (Versus: Select Jerseys): Advance.
+    $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
+        "wait 4000", "mark lineups")
+    Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", "RIGHT")
+    Until "past the lineups" 40 { (Marked 1 "lineups") -and (Marked 2 "lineups") }
     # Position Lock: Set Ready (position: Any). The server moves both copies off the lineups
     # together, sometimes after the press, so press again (both at once: neither was ready)
-    # while the ice has not come up.
-    $streak = 0
-    for ($try = 1; $try -le 3 -and $streak -lt 3; $try++) {
+    # until the server starts the game.
+    for ($try = 1; -not (Blaze "advanceGameState"); $try++) {
+        if ($try -gt 6) { Shot "p_99_stuck"; Pause 2; throw "never left the lobby" }
         Shot "p_08_poslock$try"
         Both @("A")
-        $end = $clock.Elapsed.TotalSeconds + 30
-        while ($clock.Elapsed.TotalSeconds -lt $end -and $streak -lt 3) {
-            Pause 2
-            if ((Draws 1) -ge 1000 -and (Draws 2) -ge 1000) { $streak++ } else { $streak = 0 }
-        }
+        for ($i = 0; $i -lt 12 -and -not (Blaze "advanceGameState"); $i++) { Pause 0.5 }
     }
-    if ($streak -lt 3) { Shot "p_99_stuck"; Pause 2; throw "never reached the ice" }
-    Pause 15
-    Both @("A", "wait 2000", "A", "wait 2000", "A")   # skip the intro
-    Pause 15
+    Until "loaded" 90 { Blaze "All players are done loading" }
+    # The intro: skip it until the puck drops.
+    $script:skip = -9
+    Until "play started" 60 {
+        if ($clock.Elapsed.TotalSeconds - $script:skip -ge 2) { Both @("A"); $script:skip = $clock.Elapsed.TotalSeconds }
+        Blaze "game \d+: play started"
+    }
     Shot "p_09_play"
     Say "on the ice: playing $Seconds s"
     # Each copy skates its player around (different patterns, so the inputs differ).
@@ -148,12 +173,7 @@ try {
         }
         Send $n ($plan + @("shot p_10_end", "mark done"))
     }
-    $deadline = $clock.Elapsed.TotalSeconds + $Seconds + 30
-    while ($clock.Elapsed.TotalSeconds -lt $deadline) {
-        Pause 5
-        $done = Select-String -Path (Join-Path $ol "p1\nhllegacy_p1.log") -Pattern "\[dev-pad\] mark done" -Quiet
-        if ($done) { break }
-    }
+    Until "the end of play" ($Seconds + 30) { Marked 1 "done" }
     $ok = $true
     Say "done"
 } catch {
