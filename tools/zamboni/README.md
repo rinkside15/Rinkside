@@ -50,6 +50,11 @@ references the provider project):
   input is late): 61 waiting drain in ~2 s. No input is skipped: each player's game
   applies its own inputs from the consumed count, so dropping or folding one (tried)
   desyncs it from the others. NHL_DEDICATED_CATCHUP=0 turns it off.
+- Tick clock (TickClock.cs, NHL_DEDICATED_TICKCLOCK=1, off by default): ticks 30.000 times
+  a second from a thread above normal priority, sleeping until ~1 ms before each tick and
+  spinning the rest. A tick that starts over 2 ms late (the relay itself stalled) re-anchors
+  the schedule and is logged, instead of running the missed ticks back to back as the
+  Sleep(1) loop does. tools/test_tick_clock.ps1 tests it; -Bench compares both clocks.
 - The receive loop survives a reset (Windows reports a closed player's port as one; the
   unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits

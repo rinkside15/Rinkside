@@ -102,6 +102,9 @@ public sealed class Dedicated
     // player's next input, until the pile is down to CatchUpBacklog. NHL_DEDICATED_CATCHUP=0: off.
     private static readonly bool CatchUpEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_CATCHUP") != "0";
     private const int CatchUpBacklog = 4;
+    // NHL_DEDICATED_TICKCLOCK=1: ticks on TickClock (30.000 Hz, no back-to-back ticks after a
+    // stall) from a thread above normal priority. Off: the Sleep(1) loop below.
+    private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
     private long _matchStartedMs = -1;
     private readonly SyncVote _syncVote = new();
 
@@ -130,7 +133,11 @@ public sealed class Dedicated
         _networkThread = new Thread(() => ReceiveLoop(_cts.Token)) { IsBackground = true, Name = "NetworkThread" };
         _networkThread.Start();
 
-        _mainThread = new Thread(() => MainLoop(_cts.Token)) { IsBackground = true, Name = "MainThread" };
+        _mainThread = new Thread(() => MainLoop(_cts.Token))
+        {
+            IsBackground = true, Name = "MainThread",
+            Priority = PreciseTickClock ? ThreadPriority.AboveNormal : ThreadPriority.Normal
+        };
         _mainThread.Start();
     }
 
@@ -141,6 +148,12 @@ public sealed class Dedicated
 
     private void MainLoop(CancellationToken cancellationToken)
     {
+        if (PreciseTickClock)
+        {
+            TickClockLoop(cancellationToken);
+            return;
+        }
+
         _clock.Start();
         _nextTickDeadlineMs = _clock.Elapsed.TotalMilliseconds;
 
@@ -160,6 +173,41 @@ public sealed class Dedicated
             {
                 Thread.Sleep(1);
             }
+        }
+
+        Cleanup();
+    }
+
+    private void TickClockLoop(CancellationToken cancellationToken)
+    {
+        _clock.Start();
+        using var tickClock = new TickClock(_tickPeriodMs);
+        int reanchors = 0;
+        double worstLateMs = 0;
+        long lastReanchorLogMs = 0;
+
+        Logger.Info("Server started! (precise tick clock)");
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var lateMs = tickClock.WaitNext();
+            if (lateMs > 0)
+            {
+                // Counted, not logged per event: logging here would delay the next tick too.
+                reanchors++;
+                worstLateMs = Math.Max(worstLateMs, lateMs);
+            }
+            if (reanchors > 0 && _clock.ElapsedMilliseconds - lastReanchorLogMs >= 5000)
+            {
+                Logger.Info($"ServerTick: {_ticksRun}: tick schedule re-anchored {reanchors} times in the last {(_clock.ElapsedMilliseconds - lastReanchorLogMs) / 1000} s, worst {worstLateMs:F1} ms late");
+                reanchors = 0;
+                worstLateMs = 0;
+                lastReanchorLogMs = _clock.ElapsedMilliseconds;
+            }
+            Logger.Trace($"ServerTick: {_ticksRun} Starts");
+            Tick();
+            Logger.Trace($"ServerTick: {_ticksRun} Ends");
+            _ticksRun++;
         }
 
         Cleanup();
