@@ -306,11 +306,6 @@ impl Node {
         if shipping {
             self.shippers.fetch_add(1, Ordering::SeqCst);
         }
-        // Counted before the instance exists, so no moment shows neither it nor its shipper.
-        let shipping = tick_dir.is_some();
-        if shipping {
-            self.shippers.fetch_add(1, Ordering::SeqCst);
-        }
         let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, tick_dir.as_deref()) {
             Ok(x) => x,
             Err(e) => {
@@ -710,6 +705,21 @@ mod tests {
             match_maker_z_protocol_port: 0,
         };
         node.reserve(r, IpAddr::from([127, 0, 0, 1]))
+    }
+
+    #[test]
+    fn a_failed_relay_start_leaves_no_shipper_counted() {
+        let cfg = Config::load(
+            r#"{"public_host":"127.0.0.1","port_range_start":40000,"port_range_end":40003,"relay":{"command":"none"},
+            "link":{"connect":"127.0.0.1:3940","node_id":"n","key_file":"k"},
+            "ticklog":{"dir":"t","url":"http://127.0.0.1:8470"}}"#,
+        )
+        .unwrap();
+        let node = Node::new(cfg, None);
+        assert_eq!(reserve(&node, "b"), Response::Generic(Status::Error));
+        assert_eq!(node.shippers.load(Ordering::SeqCst), 0);
+        node.drain("test");
+        assert!(node.drained());
     }
 
     #[test]
