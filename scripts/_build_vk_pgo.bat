@@ -1,4 +1,9 @@
 @echo off
+REM Build through the shared view path so checkouts share caches (build_view.ps1).
+if "%RINKSIDE_IN_VIEW%"=="1" goto in_view
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_view.ps1" "%~f0" %*
+exit /b %errorlevel%
+:in_view
 REM PGO STAGE 2 (use): final optimized app build with -fprofile-use, guided by the
 REM gameplay profile captured from the instrumented build (Stage 1). Release base
 REM (-O3 -DNDEBUG) + -march=x86-64-v3 + ThinLTO, linking the Release+ThinLTO FFX SDK
@@ -18,7 +23,8 @@ if "%1"=="configure" (
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
     -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -flto=thin -fprofile-use=%PROFDATA% -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date" ^
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -flto=thin -fprofile-use=%PROFDATA% -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date" ^
-    -DCMAKE_EXE_LINKER_FLAGS="-flto=thin -fuse-ld=lld" ^
+    -DCMAKE_EXE_LINKER_FLAGS="-flto=thin -fuse-ld=lld %THINLTO_LINK_FLAGS%" ^
+    %CCACHE_ARGS% ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=ON -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
