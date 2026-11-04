@@ -572,8 +572,8 @@ public sealed class Dedicated
                         // Older bundled entries carry stale timestamps (loss delay), so only the newest gives an RTT sample.
                         if (j == 0)
                         {
-                            player.ReliableConnection.OnSyncReceived(sync.ReflectedTimestamp);
-                            if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
+                            player.ReliableConnection.OnSyncReceived(sync.ReflectedTimestamp, (long)tuple.ReceivedMs);
+                            if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)tuple.ReceivedMs - sync.ReflectedTimestamp);
                         }
                     }
 

@@ -139,9 +139,8 @@ public class ReliableConnection
     // Their sync block reflects the timestamp of our last sync plus how long they held it, so
     // now minus it is the round trip. One outside what we have sent is from before they heard
     // our first sync.
-    public void OnSyncReceived(uint reflectedTimestamp)
+    public void OnSyncReceived(uint reflectedTimestamp, long now)
     {
-        long now = Clock.ElapsedMilliseconds;
         if (_firstSyncSentMs < 0 || reflectedTimestamp < _firstSyncSentMs || reflectedTimestamp > now) return;
         _rtt.Add((int)(now - reflectedTimestamp));
     }
