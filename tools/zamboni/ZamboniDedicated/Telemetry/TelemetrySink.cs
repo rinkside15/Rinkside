@@ -71,6 +71,9 @@ public static class TelemetrySink
         return bytes == 0 ? null : body.ToString();
     }
 
+    // A batch that was taken but couldn't be sent.
+    public static void CountDropped(string batch) => Interlocked.Add(ref _dropped, batch.Count(c => c == '\n'));
+
     // The match server can't be reached: what is queued is dropped rather than kept.
     public static void DropQueued()
     {

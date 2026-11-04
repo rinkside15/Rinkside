@@ -54,6 +54,7 @@ public class ServerGame
     public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
+    private int _topologyReported;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -268,7 +269,7 @@ public class ServerGame
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
-        if (ServerPlayers.IsEmpty) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
+        if (Interlocked.Exchange(ref _topologyReported, 1) == 0) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
         ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
         ReplicatedGamePlayer replicatedGamePlayer;

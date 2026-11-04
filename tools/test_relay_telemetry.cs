@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using ZamboniDedicated;
@@ -29,6 +30,7 @@ internal static class RelayTelemetryTests
         TickStatsAndLeave();
         SinkBatchesAndDrops();
         TickLogRetention();
+        UploaderHttp().GetAwaiter().GetResult();
         RelayEndToEnd();
         Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
         return _failures == 0 ? 0 : 1;
@@ -53,6 +55,9 @@ internal static class RelayTelemetryTests
               (int)f["resend_requests"]! == 8 && (int)f["retransmits"]! == 10, "counters add up");
         Check((int)f["catchup_ticks_caused"]! == 1 && (int)f["endpoint_changes"]! == 1, "catch-up and endpoint counts");
         var next = s.Take(10);
+        var flood = new PlayerStats();
+        for (int i = 0; i < 100000; i++) { flood.Rtt(30 + i % 7); flood.Input(i, 1); }
+        Check(flood.Take(10)["rtt_ms"] is not null, "a flood of samples is capped and still measures");
         Check(next["rtt_ms"] is null && next["arrival_offset_ms_p50"] is null && (int)next["resend_requests"]! == 0,
               "a new interval starts empty; what wasn't measured is null (left out of the line)");
     }
@@ -83,10 +88,12 @@ internal static class RelayTelemetryTests
 
         lines.Clear();
         t.Player(3).Rtt(31);
+        t.Player(3).Counters(0, 0, 0, 4);
         t.Left(3, now + 1000, "stalled");
         t.Event("kick", 4, "lagging");
         t.End(now + 2000);
         var parsed = lines.Select(Parse).ToList();
+        Check(parsed[0].GetProperty("retransmits").GetInt32() == 4, "counters added just before the leave are in its player line");
         Check(parsed[0].GetProperty("kind").GetString() == "player" && parsed[0].GetProperty("interval_s").GetDouble() == 1,
               "a leaving player's part interval goes out at once");
         Check(parsed[1].GetProperty("event").GetString() == "leave" && parsed[1].GetProperty("reason").GetString() == "stalled", "leave with its reason");
@@ -136,6 +143,69 @@ internal static class RelayTelemetryTests
         Check(lines.Count == 3 && lines[1].GetProperty("e")[0].GetProperty("p").GetString() == "AQI=", "setup, tick (payload base64), end");
         Check(log.Dropped == 1 && lines[2].GetProperty("dropped").GetInt32() == 0, "a line after the end is dropped and counted");
         Directory.Delete(dir, true);
+
+        // Zero days must not wipe other matches' logs.
+        Directory.CreateDirectory(dir);
+        var fresh = Path.Combine(dir, "tick-9-20000101-000000-1.jsonl");
+        File.WriteAllText(fresh, "");
+        var zero = new TickLog(dir, 0, 6, 17600, 2, 30, clock);
+        zero.Close();
+        WaitForEnd(zero.Path);
+        Check(File.Exists(fresh), "retention of 0 days keeps recent logs");
+        Directory.Delete(dir, true);
+    }
+
+    // The uploader against an HttpListener on loopback: path, header, content type and body; a 500
+    // and a refused connection drop the queue, an odd answer body doesn't, the next send recovers.
+    private static async Task UploaderHttp()
+    {
+        int port;
+        using (var probe = new TcpListener(IPAddress.Loopback, 0)) { probe.Start(); port = ((IPEndPoint)probe.LocalEndpoint).Port; }
+        string prefix = $"http://127.0.0.1:{port}/";
+        var listener = new HttpListener();
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+        var seen = new List<(string Path, string? Key, string? Type, string Body)>();
+        string answer = "{\"accepted\": 2, \"rejected\": 0}";
+        int status = 200;
+        var serving = Task.Run(() =>
+        {
+            while (listener.IsListening)
+            {
+                HttpListenerContext c;
+                try { c = listener.GetContext(); } catch { return; }
+                seen.Add((c.Request.Url!.AbsolutePath, c.Request.Headers["X-Server-Key"], c.Request.ContentType, new StreamReader(c.Request.InputStream).ReadToEnd()));
+                c.Response.StatusCode = status;
+                c.Response.OutputStream.Write(System.Text.Encoding.UTF8.GetBytes(answer));
+                c.Response.Close();
+            }
+        });
+        TelemetrySink.Enabled = true;
+        TelemetrySink.DropQueued();
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var up = new TelemetryUploader(prefix + "api/server/telemetry", "KEY_X", http);
+        TelemetrySink.Post("{\"a\":1}");
+        TelemetrySink.Post("{\"a\":2}");
+        await up.Flush();
+        Check(seen.Count == 1 && seen[0].Path == "/api/server/telemetry" && seen[0].Key == "KEY_X" &&
+              seen[0].Type!.StartsWith("application/x-ndjson") && seen[0].Body == "{\"a\":1}\n{\"a\":2}\n", "uploader: POST path, X-Server-Key, NDJSON type and body lines");
+        answer = "not json"; TelemetrySink.Post("{}");
+        long before = TelemetrySink.Dropped;
+        await up.Flush();
+        Check(seen.Count == 2 && TelemetrySink.Dropped == before, "uploader: a non-JSON answer to a 200 is still a success");
+        status = 500; TelemetrySink.Post("{}"); TelemetrySink.Post("{}");
+        await up.Flush();
+        Check(TelemetrySink.TakeBatch() is null && TelemetrySink.Dropped - before == 2, "uploader: a 500 drops the queue");
+        status = 200; answer = "{\"accepted\": 1, \"rejected\": \"x\"}"; TelemetrySink.Post("{}");
+        await up.Flush();
+        Check(seen.Count == 4 && TelemetrySink.TakeBatch() is null, "uploader: recovers on the next send");
+        listener.Stop();
+        await serving;
+        TelemetrySink.Post("{}");
+        before = TelemetrySink.Dropped;
+        await up.Flush();
+        Check(TelemetrySink.TakeBatch() is null && TelemetrySink.Dropped - before == 1, "uploader: a refused connection drops the queue");
+        TelemetrySink.Enabled = false;
     }
 
     // Two fake games on loopback (127.0.0.1 and 127.0.0.2), a stray port on the second one's address.
