@@ -1,0 +1,11 @@
+[package]
+name = "rinkside-node"
+description = "RinkSide's game host agent: starts, stops and supervises match server instances for Blaze"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

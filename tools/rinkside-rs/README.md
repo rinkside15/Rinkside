@@ -22,6 +22,9 @@ crates/builder   nhl-legacy-builder, with its own XDVDFS (.iso) reader
 crates/launcher  the launcher; ui/ is its window, src/app.rs what it does
 crates/setup     the setup; ui/ is its window (the launcher's look), src/install.rs
                  the download and shortcuts
+crates/node      rinkside-node, the game host agent: starts and supervises match
+                 servers for Blaze (docs/orchestrator-design.md). No window:
+                 `cargo build --release -p rinkside-node` needs no WebKitGTK
 build-linux.sh   the Linux programs (run on Ubuntu 22.04)
 wsl-setup.sh     one time: makes an Ubuntu 22.04 WSL distro ready for build-linux.sh
 ```
