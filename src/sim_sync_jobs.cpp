@@ -1,0 +1,136 @@
+// Sim-pass determinism, experiment D11 (docs/netcode-plan-detail.md, the D11 job census):
+// NHL_DET_SYNCJOBS=1 runs every EA::Jobs job kicked inside a sim pass at once, on the
+// sim thread, so every sim-state write lands on that thread in submission order.
+//
+// Every job start, dependency release, continuation, child add and ForEach ends in the
+// kick sub_826FFA00(scheduler, job). With the scheduler's byte +0xFA1 set the kick runs the
+// job itself (context from sub_826FFB50, run sub_826FF030, release sub_826FFBA8); this build
+// never sets the byte. The hook takes that path for kicks made inside a sim pass, so jobs
+// kicked from render, audio and loader threads still go to the workers. Setting the byte
+// itself would change the other threads too.
+//
+// The FE update would then run inside AI0 every A tick: AI0 sets jm's FE-job flag through
+// jm vfn 0x2C(1) (sub_82E54AC0, call at 0x8340A878). With the switch on that flag stays 0
+// inside a sim pass, so the FE runs inline in the pre-pass (sub_82E56D98) as offline.
+//
+// NHL_DET_PASS_TIMER=1 logs the sim pass's wall time and sim-thread CPU cycles, overall and
+// for passes that ran an A tick (AI0, sub_8340A670), to compare the cost with the switch on.
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#include <rex/logging.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "sim_pass.h"
+
+namespace {
+
+constexpr uint32_t kJobManager = 0x83BF91A0;  // NhlJobManager*
+constexpr uint32_t kAudioScheduler = 0x50;    // jm+0x50: 'JobManager 4 Audio'
+
+bool Env(const char* name) {
+  const char* v = std::getenv(name);
+  return v && std::strcmp(v, "1") == 0;
+}
+
+const bool g_sync = Env("NHL_DET_SYNCJOBS");
+const bool g_timer = Env("NHL_DET_PASS_TIMER");
+thread_local bool t_in_pass = false;
+thread_local uint32_t t_a_ticks = 0;
+
+// Sim thread only.
+uint64_t g_passes = 0, g_sync_runs = 0, g_audio_kicks = 0, g_fe_job_blocked = 0;
+
+}  // namespace
+
+bool InSimPass() { return t_in_pass; }
+
+extern "C" REX_FUNC(sub_828ADFD8) {
+  t_in_pass = true;
+  LARGE_INTEGER t0{}, t1{};
+  ULONG64 c0 = 0, c1 = 0;
+  if (g_timer) {
+    QueryPerformanceCounter(&t0);
+    QueryThreadCycleTime(GetCurrentThread(), &c0);
+  }
+  __imp__sub_828ADFD8(ctx, base);
+  t_in_pass = false;
+  ++g_passes;
+  bool report = g_passes % 600 == 0;
+  if (g_timer) {
+    QueryPerformanceCounter(&t1);
+    QueryThreadCycleTime(GetCurrentThread(), &c1);
+    static LARGE_INTEGER freq{};
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    // Per report window; the per-A-tick figures cover only passes that ran one.
+    static double wall = 0, cycles = 0, tick_wall = 0, tick_cycles = 0;
+    static uint64_t passes = 0, ticks = 0;
+    const double us = double(t1.QuadPart - t0.QuadPart) * 1e6 / double(freq.QuadPart);
+    ++passes;
+    wall += us;
+    cycles += double(c1 - c0);
+    if (t_a_ticks) {
+      ticks += t_a_ticks;
+      tick_wall += us;
+      tick_cycles += double(c1 - c0);
+      t_a_ticks = 0;
+    }
+    report = passes >= 600 || ticks >= 120;
+    if (report) {
+      REXLOG_INFO("[det] sim pass: {} passes, mean {:.1f} us, {:.0f} kcycles; {} A ticks, {:.1f} us and {:.0f} "
+                  "kcycles per A tick (syncjobs={})",
+                  passes, wall / passes, cycles / passes / 1000, ticks, ticks ? tick_wall / ticks : 0.0,
+                  ticks ? tick_cycles / ticks / 1000 : 0.0, g_sync);
+      wall = cycles = tick_wall = tick_cycles = 0;
+      passes = ticks = 0;
+    }
+  }
+  if (g_sync && report)
+    REXLOG_INFO("[det] syncjobs: {} passes, {} jobs run on the sim thread, {} audio kicks left to workers, "
+                "{} FE job-mode requests dropped",
+                g_passes, g_sync_runs, g_audio_kicks, g_fe_job_blocked);
+}
+
+extern "C" REX_FUNC(sub_826FFA00) {
+  if (!g_sync || !t_in_pass) return __imp__sub_826FFA00(ctx, base);
+  const uint32_t scheduler = ctx.r3.u32, job = ctx.r4.u32;
+  if (scheduler == REX_LOAD_U32(kJobManager) + kAudioScheduler) {
+    ++g_audio_kicks;
+    return __imp__sub_826FFA00(ctx, base);
+  }
+  ++g_sync_runs;
+  // The game's own synchronous path (0x826FFA1C-0x826FFA38).
+  sub_826FFB50(ctx, base);
+  const uint32_t context = ctx.r3.u32;
+  ctx.r4.u64 = job;
+  sub_826FF030(ctx, base);
+  ctx.r3.u64 = scheduler;
+  ctx.r4.u64 = context;
+  sub_826FFBA8(ctx, base);
+}
+
+// jm vfn 0x2C(on): the FE-update job flag 0x83BF91A4.
+extern "C" REX_FUNC(sub_82E54AC0) {
+  if (g_sync && t_in_pass && ctx.r4.u8) {
+    ++g_fe_job_blocked;
+    ctx.r4.u64 = 0;
+  }
+  __imp__sub_82E54AC0(ctx, base);
+}
+
+// AI0's update (A ticks only), for the per-tick cost.
+extern "C" REX_FUNC(sub_8340A670) {
+  if (g_timer && t_in_pass) ++t_a_ticks;
+  __imp__sub_8340A670(ctx, base);
+}
