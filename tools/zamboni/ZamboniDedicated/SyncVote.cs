@@ -38,6 +38,8 @@ public sealed class SyncVote
     // Slot -> when its run of out-of-step records began (game time, our clock) and how many.
     private readonly Dictionary<byte, (uint Time, long Ms, int Records)> _outOfStep = new();
     private long _noMajorityLoggedMs = -5000;
+    // Telemetry: (slot, null for no majority) and what happened.
+    public Action<int?, string>? Changed;
 
     public static bool HasRecord(PlayerInputSubPacket input) =>
         input.Payload.Length >= 3 + RecordSize && (input.Payload[2] & 0x80) != 0;
@@ -72,6 +74,7 @@ public sealed class SyncVote
             {
                 if (nowMs - _noMajorityLoggedMs < 5000) continue;
                 _noMajorityLoggedMs = nowMs;
+                Changed?.Invoke(null, "no majority");
                 Logger.Warn($"DESYNC no majority at game time {time} ({voters} players; slot tag/state: {Slots()})");
                 continue;
             }
@@ -79,6 +82,7 @@ public sealed class SyncVote
             foreach (var slot in groups[0].Select(r => r.Key))
             {
                 if (!_outOfStep.Remove(slot, out var run)) continue;
+                Changed?.Invoke(slot, "back in step");
                 Logger.Warn($"DESYNC {name(slot)} back in step at game time {time} after {run.Records} record(s) " +
                             $"out of step (from game time {run.Time}, {nowMs - run.Ms} ms)");
             }
@@ -87,6 +91,7 @@ public sealed class SyncVote
                 if (!_outOfStep.TryGetValue(slot, out var run))
                 {
                     run = (time, nowMs, 0);
+                    Changed?.Invoke(slot, "out of step");
                     Logger.Warn($"DESYNC {name(slot)} out of step with {groups[0].Count()} of {voters} at game time {time} " +
                                 $"(slot tag/state: {Slots()})");
                 }

@@ -18,6 +18,8 @@ public class Player
     public int PendingInputCount => PendingInputs.Count;
     // Ticks since the last stats line where this player had no input to give.
     public int StarvedTicks { get; set; }
+    // Since the last stats line: inputs that replaced a pending Supersedable one.
+    public int Folds { get; set; }
     public byte Slot { get; init; }
     public byte InputsConsumedSinceLastTick { get; private set; }
 
@@ -64,6 +66,7 @@ public class Player
         {
             PendingInputs[^1] = input;
             PendingWeights[^1]++;
+            Folds++;
         }
         else
         {
