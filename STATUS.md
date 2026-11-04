@@ -27,18 +27,13 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
   - live-play profile;
   - A/B of the recompiler's register-as-local options (all off today), PGO and core pinning;
   - a roadmap.
-- **Research round 3, done:**
-  - `docs/netcode-research/l5-post-hold-silence.md` and `sync-check-silence.md`.
-  - The R9 arena design is on `exp/r9-arena`. Its counting build has not run yet.
+- **Research round 3, done:** `l5-post-hold-silence.md` and `sync-check-silence.md` in `docs/netcode-research/`; the R9 arena design is on `exp/r9-arena` (its counting build has not run yet).
 
 ## Untested
 - Everything against real players, production, other PCs, CPU classes and Proton; servers on Linux (publish only); stalls under 1 s during 1 s holds; `test_modern_team_assets.ps1` (needs a game root).
 
 ## Known bugs
-- **Versus on the relay, after a 4 s outage:** the game's send clock has no floor and its send check ignores a full ring.
-  - It bursts ~600 inputs, so both screens run at 2x for ~10 s.
-  - Then the held player goes silent for 5-10 s.
-  - Fix: clamp the clock and honour the full ring (G1+G2 in the note); not built yet.
+- **Versus on the relay, after a 4 s outage:** the game's send clock has no floor and ignores a full send ring. It bursts ~600 inputs, so both screens run at 2x for ~10 s, then the held player goes silent for 5-10 s. Fix: clamp the clock and honour the full ring (G1+G2 in the note); not built yet.
 - **Versus/HUT:** the client sends every 34 ms against the relay's 33.3 ms tick, so ~2% of ticks miss an input.
 - **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Rig tools:**
