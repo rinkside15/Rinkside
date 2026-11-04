@@ -62,7 +62,8 @@ extern "C" REX_FUNC(sub_8320E8C0) {
   if (result >= 1 && result <= 4) {
     ++compared;
     if (result >= 2) ++differed;
-    if (compared % 600 == 0)
+    // The first line proves the check runs; 100 is about 33 s of live play (one record per ~10 A ticks).
+    if (compared == 1 || compared % 100 == 0)
       REXLOG_INFO("[sync-check] {} records compared, {} differed", compared, differed);
   }
   if (result < 2 || result > 4 || !manager || count <= 0 || count > int32_t(kMaxSlots)) return;

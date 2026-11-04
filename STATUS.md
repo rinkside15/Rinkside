@@ -27,14 +27,19 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
   - live-play profile;
   - A/B of the recompiler's register-as-local options (all off today), PGO and core pinning;
   - a roadmap.
-- **Research round 3:** Versus post-hold silence, the silent sync check, R9 allocation counts and the sim arena design (`exp/r9-arena`).
+- **Research round 3, done:**
+  - `docs/netcode-research/l5-post-hold-silence.md` and `sync-check-silence.md`.
+  - The R9 arena design is on `exp/r9-arena`. Its counting build has not run yet.
 
 ## Untested
 - Everything against real players, production, other PCs, CPU classes and Proton; servers on Linux (publish only); stalls under 1 s during 1 s holds; `test_modern_team_assets.ps1` (needs a game root).
 
 ## Known bugs
-- **Versus:** after a 4 s uplink hold, the held player sends no inputs for 6-8 s, starting ~11 s later (under investigation).
-- **Sync check:** the game's sync check logs nothing in 2-copy online matches (under investigation).
+- **Versus on the relay, after a 4 s outage:** the game's send clock has no floor and its send check ignores a full ring.
+  - It bursts ~600 inputs, so both screens run at 2x for ~10 s.
+  - Then the held player goes silent for 5-10 s.
+  - Fix: clamp the clock and honour the full ring (G1+G2 in the note); not built yet.
+- **Versus/HUT:** the client sends every 34 ms against the relay's 33.3 ms tick, so ~2% of ticks miss an input.
 - **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Rig tools:**
   - `digest_compare.py` doesn't flag rows only one copy has, keeps the first duplicate key, and its kickoff guess misfires on long intros;
