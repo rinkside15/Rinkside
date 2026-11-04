@@ -195,8 +195,11 @@ impl Node {
 
     /// Draining, with no instance left (each removed by Destroy) and every tick log shipped.
     pub fn drained(&self) -> bool {
+        let st = lock(&self.state);
+        // A reserve holds its port from before the instance exists, so in_use covers that gap.
         self.draining.load(Ordering::SeqCst)
-            && lock(&self.state).instances.is_empty()
+            && st.instances.is_empty()
+            && st.ports.in_use() == 0
             && self.shippers.load(Ordering::SeqCst) == 0
     }
 
@@ -256,7 +259,7 @@ impl Node {
                 if st.live(&r.guid).is_some() {
                     return error;
                 }
-                // Under the lock, so a drained check never sees an instance start after it.
+                // The port taken below keeps drained() false until the instance is removed or fails.
                 if self.draining.load(Ordering::SeqCst) {
                     emit("info", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total, "draining": true}));
                     return Response::Generic(Status::NoCapacity);
@@ -298,10 +301,21 @@ impl Node {
         let t0 = Instant::now();
         let (tx, rx) = mpsc::channel();
         let tick_dir = self.cfg.ticklog.as_ref().map(|t| t.dir.join(&inst.uuid));
+        // Counted before the instance exists, so no moment shows neither it nor its shipper.
+        let shipping = tick_dir.is_some();
+        if shipping {
+            self.shippers.fetch_add(1, Ordering::SeqCst);
+        }
+        // Counted before the instance exists, so no moment shows neither it nor its shipper.
+        let shipping = tick_dir.is_some();
+        if shipping {
+            self.shippers.fetch_add(1, Ordering::SeqCst);
+        }
         let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, tick_dir.as_deref()) {
             Ok(x) => x,
             Err(e) => {
                 lock(&self.state).ports.give(port);
+                self.unship(shipping);
                 emit("error", "relay_start_failed", inst.tags(port, json!({"code": null, "attempt": attempt, "error": e.to_string()})));
                 return Err(false);
             }
@@ -341,14 +355,20 @@ impl Node {
             }
             Some(Start::Exited(exit)) => {
                 lock(&self.state).remove(port);
+                self.unship(shipping);
+                let retry = exit.code == Some(3);
+                if let (Some(dir), false) = (&tick_dir, retry && attempt < TRIES) {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 ev["code"] = json!(exit.code);
                 ev["signal"] = json!(exit.signal);
                 ev["attempt"] = json!(attempt);
                 emit("error", "relay_start_failed", ev);
-                Err(exit.code == Some(3))
+                Err(retry)
             }
             None => {
                 relay::kill(&ctl);
+                self.unship(shipping);
                 if let Some(dir) = &tick_dir {
                     let _ = std::fs::remove_dir_all(dir);
                 }
@@ -358,6 +378,13 @@ impl Node {
                 emit("error", "relay_start_failed", ev);
                 Err(false)
             }
+        }
+    }
+
+    /// Gives back the shipper count taken in start_relay when no shipper will run.
+    fn unship(&self, shipping: bool) {
+        if shipping {
+            self.shippers.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
@@ -683,6 +710,16 @@ mod tests {
             match_maker_z_protocol_port: 0,
         };
         node.reserve(r, IpAddr::from([127, 0, 0, 1]))
+    }
+
+    #[test]
+    fn drain_waits_for_a_reserve_in_flight() {
+        let node = node_with(3);
+        let port = lock(&node.state).ports.take().unwrap(); // reserve took a port; no instance yet
+        node.drain("test");
+        assert!(!node.drained());
+        lock(&node.state).ports.give(port); // the start failed
+        assert!(node.drained());
     }
 
     #[test]
