@@ -3,6 +3,7 @@
     python -m unittest discover -s tools/matchserver -v
 """
 
+import http.client
 import json
 import os
 import pathlib
@@ -159,7 +160,16 @@ class TelemetryServerTest(unittest.TestCase):
             {"bad": 1})).encode()
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, {"X-Server-Key": "wrong"})[0], 403)
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, key), (200, {"accepted": 3, "rejected": 1}))
-        self.assertEqual(self.call("POST", "/api/server/telemetry", b"x" * (256 * 1024 + 1), key)[0], 413)
+        # Only the header announces the oversized body: the server answers 413 without reading a
+        # body, and closing with ~256 KB unread resets the connection before the client reads the
+        # answer (on ~1% of posts, seen on Windows).
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+        conn.putrequest("POST", "/api/server/telemetry")
+        for k, v in dict(key, **{"Content-Length": str(256 * 1024 + 1)}).items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 413)
+        conn.close()
         # The game on the website: Blaze game 42, being played, with a scoreboard.
         token = self.register("User_1")
         self.call("POST", "/api/server/presence", {"players": {"User_1": "Playing"}, "games": [
