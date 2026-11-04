@@ -13,7 +13,7 @@ Build (Debug output under `bin/Debug/net8.0`):
 
 Load test, relays in the same process as in the Blaze server (one per match, ports 6767+i):
 
-    dotnet tools/zamboni/ZamboniSynth/bin/Debug/net8.0/ZamboniSynth.dll --host --matches 5 --players 4 --seconds 30 --out run/load5
+    dotnet tools/zamboni/ZamboniSynth/bin/Debug/net8.0/ZamboniSynth.dll --host --matches 5 --players 4 --seconds 30 --out out/rig/load5
 
 Loss test: LagSim (NHL_DEDICATED_LAG, syntax in ZamboniDedicated/LagSim.cs) on client 0 of
 match 0. Client k of match i sends from 127.0.0.1:(client-port + i*players + k), default 40000.

@@ -28,7 +28,7 @@ internal static class Program
         int relayPort = Int("relay-port", 6767), clientPort = Int("client-port", 40000);
         var relayIp = IPAddress.Parse(opts.GetValueOrDefault("relay-ip", "127.0.0.1"));
         bool host = opts.ContainsKey("host");
-        string outDir = opts.GetValueOrDefault("out", "synth-out");
+        string outDir = opts.GetValueOrDefault("out", "out/synth");
         (int Match, int Slot)? desync = opts.TryGetValue("desync", out var d) && d.Split(':') is [var m, var s]
             ? (int.Parse(m, CultureInfo.InvariantCulture), int.Parse(s, CultureInfo.InvariantCulture)) : null;
         if (players is < 2 or > 12 || matches < 1) return Usage("2-12 players, at least one match");
