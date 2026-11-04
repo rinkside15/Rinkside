@@ -7,11 +7,14 @@ mod auth;
 
 use auth::{Channel, FROM_BLAZE, FROM_NODE};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -335,3 +338,93 @@ fn blaze_drain_frame_drains_an_idle_node_at_once() {
     assert_eq!(node.exit_code(), Some(0));
 }
 
+/// The match server's /api/ticklog (tools/matchserver/ticklogs.py): checks the node's MAC and
+/// appends at the offset. While `up` is false it answers 503.
+struct Store {
+    addr: SocketAddr,
+    up: Arc<AtomicBool>,
+    logs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+}
+
+impl Store {
+    fn start() -> Store {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let store = Store { addr: listener.local_addr().unwrap(), up: Arc::default(), logs: Arc::default() };
+        let (up, logs) = (store.up.clone(), store.logs.clone());
+        thread::spawn(move || {
+            for conn in listener.incoming().map_while(Result::ok) {
+                Store::serve(conn, &up, &logs);
+            }
+        });
+        store
+    }
+
+    fn serve(conn: TcpStream, up: &AtomicBool, logs: &Mutex<HashMap<String, Vec<u8>>>) {
+        let mut r = BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let target = line.split_whitespace().nth(1).unwrap().to_string();
+        let (mut len, mut mac) = (0, String::new());
+        loop {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+            let Some((name, value)) = line.trim_end().split_once(": ") else { break };
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => len = value.parse().unwrap(),
+                "x-node-mac" => mac = value.to_string(),
+                _ => {}
+            }
+        }
+        let mut body = vec![0; len];
+        r.read_exact(&mut body).unwrap();
+        let (path, query) = target.split_once('?').unwrap();
+        let uuid = path.rsplit('/').next().unwrap();
+        let offset: u64 = query.strip_prefix("offset=").unwrap().parse().unwrap();
+        let (code, answer) = if !up.load(Ordering::SeqCst) {
+            (503, json!({}))
+        } else if mac != auth::ticklog_mac(&KEY, uuid, offset, &body) {
+            (403, json!({}))
+        } else {
+            let mut logs = logs.lock().unwrap();
+            let log = logs.entry(uuid.to_string()).or_default();
+            if offset > log.len() as u64 {
+                (409, json!({"size": log.len()}))
+            } else {
+                let have = log.len() - offset as usize;
+                log.extend_from_slice(&body[have.min(body.len())..]);
+                (200, json!({"size": log.len()}))
+            }
+        };
+        let answer = answer.to_string();
+        let mut w = conn;
+        let _ = write!(w, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+    }
+}
+
+#[test]
+fn tick_log_ships_through_a_store_outage() {
+    let store = Store::start();
+    let dir = scratch("ship");
+    let node = Node::start_with("ship", (47741, 47742), json!({"ticklog": {"dir": dir, "url": format!("http://{}", store.addr)}}));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let g = guid(1);
+    b.send(reserve(1, &g));
+    assert_eq!(b.recv("result")["status"], "ok");
+    udp(47741, "ticks 100");
+    node.expect("ticklog_store_down", |v| v["uuid"] == g.as_str());
+    assert!(dir.join(&g).join("tick-0-20261104-120000-0.jsonl").exists(), "the relay wrote into its own directory");
+    store.up.store(true, Ordering::SeqCst);
+    node.expect("ticklog_store_up", |v| v["uuid"] == g.as_str());
+    udp(47741, "end");
+    assert_eq!(b.recv("instance_ended")["abnormal"], false);
+    let shipped = node.expect("ticklog_shipped", |v| v["uuid"] == g.as_str());
+    assert_eq!(shipped["dropped"], 0);
+    let log = store.logs.lock().unwrap()[&g].clone();
+    let lines: Vec<Value> = log.split(|&c| c == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+    assert_eq!(lines.len(), 102, "setup, 100 ticks, end");
+    assert_eq!((lines[0]["k"].as_str(), lines[101]["k"].as_str()), (Some("setup"), Some("end")));
+    assert_eq!(shipped["bytes"], log.len());
+    assert!(!dir.join(&g).exists(), "the instance directory goes once shipped");
+    std::fs::remove_dir_all(dir).unwrap();
+}

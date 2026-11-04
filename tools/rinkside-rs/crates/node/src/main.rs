@@ -9,6 +9,7 @@ mod link;
 mod log;
 mod node;
 mod relay;
+mod ship;
 mod zprotocol;
 
 use config::Config;
@@ -56,7 +57,7 @@ fn main() {
             exit(3)
         })),
     };
-    let node = Node::new(cfg);
+    let node = Node::new(cfg, key);
     emit(
         "info",
         "node_started",
@@ -88,7 +89,7 @@ fn main() {
         }
         thread::sleep(DRAIN_POLL);
     });
-    let Some(listener) = listener else { link::run(node, key.unwrap()) };
+    let Some(listener) = listener else { link::run(node) };
     for conn in listener.incoming() {
         match conn {
             Ok(conn) => {

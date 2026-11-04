@@ -4,12 +4,12 @@
 use crate::config::Config;
 use crate::log::emit;
 use crate::zprotocol::{self, Command, Reserve, Response, Status};
-use crate::{h2h, relay};
+use crate::{h2h, relay, ship};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -160,12 +160,16 @@ pub struct Node {
     next_join: AtomicU32,
     /// Frames to Blaze while the link (contract C) is up.
     pub link: Mutex<Option<mpsc::Sender<Value>>>,
+    /// The node key (link configured): the link's handshake and tick-log posts.
+    pub key: Option<Vec<u8>>,
+    /// Tick logs still being shipped.
+    pub shippers: AtomicUsize,
     /// No new instances; the node exits once idle (drain deploys, plan 7.6 rule 3).
     draining: AtomicBool,
 }
 
 impl Node {
-    pub fn new(cfg: Config) -> Arc<Node> {
+    pub fn new(cfg: Config, key: Option<Vec<u8>>) -> Arc<Node> {
         let ports =
             Ports::new(cfg.port_range_start, cfg.port_range_end, cfg.alert.port_use_pct, cfg.alert.clear_pct);
         Arc::new(Node {
@@ -173,6 +177,8 @@ impl Node {
             state: Mutex::new(State { ports, instances: HashMap::new() }),
             next_join: AtomicU32::new(1),
             link: Mutex::new(None),
+            key,
+            shippers: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
         })
     }
@@ -187,9 +193,16 @@ impl Node {
         }
     }
 
-    /// Draining, with no instance left (each removed by Destroy).
+    /// Draining, with no instance left (each removed by Destroy) and every tick log shipped.
     pub fn drained(&self) -> bool {
-        self.draining.load(Ordering::SeqCst) && lock(&self.state).instances.is_empty()
+        self.draining.load(Ordering::SeqCst)
+            && lock(&self.state).instances.is_empty()
+            && self.shippers.load(Ordering::SeqCst) == 0
+    }
+
+    /// The relay for this game has not exited yet.
+    pub fn running(&self, uuid: &str) -> bool {
+        lock(&self.state).instances.values().any(|i| i.uuid == uuid && i.phase != Phase::Exited)
     }
 
     /// Sends a frame to Blaze over the link; false when it is down (the frame is dropped).
@@ -284,7 +297,8 @@ impl Node {
     fn start_relay(self: &Arc<Self>, port: u16, attempt: u32, mut inst: Instance) -> Result<(), bool> {
         let t0 = Instant::now();
         let (tx, rx) = mpsc::channel();
-        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players) {
+        let tick_dir = self.cfg.ticklog.as_ref().map(|t| t.dir.join(&inst.uuid));
+        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, tick_dir.as_deref()) {
             Ok(x) => x,
             Err(e) => {
                 lock(&self.state).ports.give(port);
@@ -320,6 +334,9 @@ impl Node {
             Some(Start::Ready) => {
                 ev["ready_ms"] = json!(t0.elapsed().as_millis());
                 emit("info", "instance_ready", ev);
+                if let Some(dir) = tick_dir {
+                    ship::start(self.clone(), uuid, dir);
+                }
                 Ok(())
             }
             Some(Start::Exited(exit)) => {
@@ -598,7 +615,7 @@ mod tests {
             40000 + ports
         ))
         .unwrap();
-        Node::new(cfg)
+        Node::new(cfg, None)
     }
 
     fn add(node: &Node, uuid: &str) -> u16 {
@@ -680,6 +697,9 @@ mod tests {
         node.on_exit(port, CLEAN);
         assert!(!node.drained(), "ended, but Blaze has not destroyed it");
         assert_eq!(node.destroy("a"), Status::Ok);
+        node.shippers.fetch_add(1, Ordering::SeqCst);
+        assert!(!node.drained(), "its tick log is still shipping");
+        node.shippers.fetch_sub(1, Ordering::SeqCst);
         assert!(node.drained());
         node.drain("again");
         assert!(node.drained(), "a second trigger changes nothing");

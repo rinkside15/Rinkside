@@ -19,7 +19,8 @@ const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Never returns: dials, serves until the link drops, then redials with backoff.
-pub fn run(node: Arc<Node>, key: Vec<u8>) -> ! {
+pub fn run(node: Arc<Node>) -> ! {
+    let key = node.key.clone().expect("link configured");
     let mut backoff = BACKOFF_MIN;
     loop {
         let mut welcomed = false;
