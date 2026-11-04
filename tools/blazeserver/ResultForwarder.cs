@@ -37,6 +37,17 @@ public static class ResultForwarder
     // Hockey Ultimate Team's games (its report type): not head-to-head results.
     private const string UltimateTeamReport = "gameType6";
 
+    // Sends the posts an earlier run left waiting.
+    public static void Start()
+    {
+        var config = Program.ZamboniConfig;
+        if (!string.IsNullOrEmpty(config.MatchServerUrl) && !string.IsNullOrEmpty(config.MatchServerKey)) Queue.Resume();
+    }
+
+    private static readonly ResultQueue Queue = new(Http, Program.ZamboniConfig.MatchServerUrl,
+        Program.ZamboniConfig.MatchServerKey, Program.ZamboniConfig.ResultRetries, Program.ZamboniConfig.ResultQueuePath,
+        message => Logger.Info(message), message => Logger.Warn(message));
+
     public static void Add(SubmitGameReportRequest request)
     {
         var config = Program.ZamboniConfig;
@@ -98,7 +109,7 @@ public static class ResultForwarder
         }
         foreach (var (key, old) in Games)
             if (DateTime.UtcNow - old.Seen > TimeSpan.FromHours(1)) Games.TryRemove(key, out _);
-        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload);
+        _ = Send(payload, pending.MatchId);
     }
 
     // A finished EASHL club game, for the website's club standings and recent club games.
@@ -114,7 +125,7 @@ public static class ResultForwarder
             away = new { id = away.Id, name = away.Name, score = away.Score },
             overtime
         };
-        _ = Send(config.MatchServerUrl, config.MatchServerKey, payload, "/api/server/club-game");
+        _ = Send(payload, matchId, "/api/server/club-game");
     }
 
     // How long a forfeit waits before it is decided: a crash or a network outage often
@@ -157,11 +168,11 @@ public static class ResultForwarder
         var gameId = game.ReplicatedGameData.mGameId;
         var matchId = game.ReplicatedGameData.mUUID;
         var ranked = IsRanked(game);
-        _ = DecideForfeit(config.MatchServerUrl, config.MatchServerKey, gameId, matchId, ranked, quitter,
+        _ = DecideForfeit(gameId, matchId, ranked, quitter,
                           opponent, Math.Max(0, Math.Round(elapsedSeconds, 1)));
     }
 
-    private static async Task DecideForfeit(string url, string key, ulong gameId, string matchId, bool ranked,
+    private static async Task DecideForfeit(ulong gameId, string matchId, bool ranked,
                                             string quitter, ServerPlayer opponent, double elapsed)
     {
         await Task.Delay(ForfeitWait);
@@ -189,7 +200,7 @@ public static class ResultForwarder
             match_id = matchId, mode = ranked ? "ranked_versus" : "versus",
             quitter, opponent = opponentName, elapsed, no_forfeit = noForfeit != null
         };
-        await Send(url, key, payload, "/api/server/forfeit");
+        await Send(payload, matchId, "/api/server/forfeit");
     }
 
     // An EA SPORTS Hockey League game (a Drop-In or a club game): its matchmaking sets
@@ -242,25 +253,7 @@ public static class ResultForwarder
         return null;
     }
 
-    private static async Task Send(string url, string key, object payload, string path = "/api/server/results")
-    {
-        try
-        {
-            // A plain body with its length: JsonContent streams it chunked, which the match
-            // server (Python's http.server) reads as empty ("unknown mode").
-            using var message = new HttpRequestMessage(HttpMethod.Post, url.TrimEnd('/') + path)
-            {
-                Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(payload),
-                                            System.Text.Encoding.UTF8, "application/json")
-            };
-            message.Headers.Add("X-Server-Key", key);
-            var response = await Http.SendAsync(message);
-            Logger.Info($"result {System.Text.Json.JsonSerializer.Serialize(payload)} -> {(int)response.StatusCode} " +
-                        await response.Content.ReadAsStringAsync());
-        }
-        catch (Exception e)
-        {
-            Logger.Warn($"result not sent to the match server: {e.Message}");
-        }
-    }
+    // Keyed by the match UUID: the match server counts a retried post once.
+    private static Task Send(object payload, string matchId, string path = "/api/server/results") =>
+        Queue.Post(path, matchId, System.Text.Json.JsonSerializer.Serialize(payload));
 }

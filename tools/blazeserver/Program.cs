@@ -45,6 +45,7 @@ internal class Program
         if (!Console.IsInputRedirected) tasks.Add(Task.Run(StartCommandListener));
         tasks.Add(StartCoreServer());
         tasks.Add(new Api().StartAsync());
+        ResultForwarder.Start();
         Presence.Start();
         if (ZamboniConfig.HostRedirectorInstance) tasks.Add(StartRedirectorServer());
         if (ZamboniConfig.StartLocalGameServerProvider)
