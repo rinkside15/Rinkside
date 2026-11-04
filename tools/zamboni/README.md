@@ -55,7 +55,7 @@ references the provider project):
   desyncs it from the others. NHL_DEDICATED_CATCHUP=0 turns it off.
 - Tick clock (TickClock.cs, NHL_DEDICATED_TICKCLOCK=1, off by default): ticks 30.000 times
   a second from a thread above normal priority, sleeping until ~1 ms before each tick and
-  spinning the rest. A tick that starts over 2 ms late (the relay itself stalled) re-anchors
+  spinning the rest. A tick that starts half a period or more late (the relay itself stalled) re-anchors
   the schedule and is logged, instead of running the missed ticks back to back as the
   Sleep(1) loop does. tools/test_tick_clock.ps1 tests it; -Bench compares both clocks.
 - The receive loop survives a reset (Windows reports a closed player's port as one; the
