@@ -269,6 +269,7 @@ public class ServerGame
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
+        ReportTrust.Note(ReplicatedGameData.mGameId, serverPlayer.UserIdentification.mAccountId);
         ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
         ReplicatedGamePlayer replicatedGamePlayer;
         switch (ZamboniTopology)

@@ -19,6 +19,9 @@ public static class ReportTrust
 
     public enum Agreement { Waiting, Agreed, Disagreed }
 
+    // A player joined the game: they stay a participant after they leave it.
+    public static void Note(ulong gameId, long player) => IsParticipant(gameId, new[] { player }, player);
+
     // Whether the reporter played in the game: in it now, or at an earlier report of it (players
     // leave as it ends, and a game whose host left is gone). Null: the game is gone and no
     // earlier report saw it, so nobody can be checked.
