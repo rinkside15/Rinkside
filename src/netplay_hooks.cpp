@@ -12,6 +12,7 @@
 // off (NHL_NETPLAY unset).
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -137,10 +138,17 @@ std::atomic<uint32_t> g_seed_calls{0};
 
 REX_HOOK_RAW(sub_82775F68) {
   if (const char* e = std::getenv("NHL_DET_RNGSEED"); e && *e) {
-    const uint32_t seed = uint32_t(std::strtoul(e, nullptr, 0));
-    REXLOG_INFO("[det] NHL_DET_RNGSEED: guest RNG seed {:08X} -> {:08X} (lr={:08X})", ctx.r3.u32,
-                seed, static_cast<uint32_t>(ctx.lr));
-    ctx.r3.u64 = seed;
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long v = std::strtoull(e, &end, 0);
+    if (end == e || *end || errno || v > 0xFFFFFFFFull) {
+      REXLOG_WARN("[det] NHL_DET_RNGSEED='{}' is not a valid u32; seed left alone", e);
+    } else {
+      const uint32_t seed = uint32_t(v);
+      REXLOG_INFO("[det] NHL_DET_RNGSEED: guest RNG seed {:08X} -> {:08X} (lr={:08X})", ctx.r3.u32,
+                  seed, static_cast<uint32_t>(ctx.lr));
+      ctx.r3.u64 = seed;
+    }
   }
   uint32_t shared;
   if (nhl::netplay::Active() && nhl::netplay::SharedRngSeed(&shared)) {
