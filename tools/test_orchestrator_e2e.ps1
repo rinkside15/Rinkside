@@ -1,7 +1,8 @@
 # End-to-end run of rinkside-node (the Rust orchestrator) with real managed ZamboniDedicated
 # relays on loopback, driven through the ZProtocol.dll Blaze loads. Builds BlazeServer (which
 # builds the relay) and rinkside-node, then compiles and runs tools/test_orchestrator_e2e.cs.
-# Uses TCP 47737 and UDP 47600-47609 on 127.0.0.1.
+# Then drives a second node over the node link against Blaze's NodeLink.cs (compiled in).
+# Uses TCP 47737 and 47740 and UDP 47600-47609 on 127.0.0.1.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe")
 $ErrorActionPreference = "Stop"
 & dotnet build (Join-Path $PSScriptRoot 'blazeserver/BlazeServer.csproj') -c Debug -nologo -v quiet
@@ -20,10 +21,15 @@ $zprotocol = Join-Path $PSScriptRoot 'blazeserver/bin/Debug/net8.0/ZProtocol.dll
 Copy-Item $zprotocol $build
 $assemblies = @('System.Private.CoreLib', 'System.Runtime', 'System.Console', 'System.Text.Json', 'System.Linq',
     'System.Collections', 'System.Diagnostics.Process', 'System.ComponentModel.Primitives', 'System.Net.Sockets',
-    'System.Net.Primitives', 'Microsoft.Win32.Primitives', 'System.Threading', 'System.Threading.Thread', 'System.Memory')
+    'System.Net.Primitives', 'Microsoft.Win32.Primitives', 'System.Threading', 'System.Threading.Thread', 'System.Memory',
+    'System.Threading.Tasks', 'System.Collections.Concurrent', 'System.Security.Cryptography', 'System.Runtime.Extensions', 'System.Text.Encoding.Extensions')
 $refs = $assemblies | ForEach-Object { '/r:' + (Join-Path $runtimeRoot ($_ + '.dll')) }
 $assembly = Join-Path $build 'e2e.dll'
-& $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs "/r:$zprotocol" `
+$globals = Join-Path $build 'GlobalUsings.cs'
+'global using System; global using System.IO; global using System.Linq; global using System.Collections.Generic; global using System.Threading; global using System.Threading.Tasks;' | Set-Content $globals
+$blaze = Join-Path $PSScriptRoot 'blazeserver'
+& $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs "/r:$zprotocol" $globals `
+    (Join-Path $blaze 'NodeLinkAuth.cs') (Join-Path $blaze 'NodeLink.cs') (Join-Path $blaze 'ServerFailures.cs') `
     (Join-Path $PSScriptRoot 'test_orchestrator_e2e.cs')
 if ($LASTEXITCODE -ne 0) { throw "Harness compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'e2e.runtimeconfig.json')

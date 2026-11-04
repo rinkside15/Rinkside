@@ -1,7 +1,9 @@
 // End-to-end run of rinkside-node on loopback, driven the way Blaze drives a game server
 // provider: the real ZProtocol library, one command per TCP connection. Starts the node,
 // which starts a real ZamboniDedicated --managed per match, and checks processes, UDP ports
-// and node events. Args: <rinkside-node exe> <ZamboniDedicated exe> <scratch dir>
+// and node events. Then the same over the node link (contract C) against Blaze's link server
+// (NodeLink.cs): a crashed relay and a killed node void their games, and no forfeit stands.
+// Args: <rinkside-node exe> <ZamboniDedicated exe> <scratch dir>
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,41 +12,41 @@ using System.Linq;
 using System.Threading;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Collections.Concurrent;
+using Zamboni3;
 using ZProtocol;
 using Protocol = ZProtocol.ZProtocol;
 
 internal static class OrchestratorE2E
 {
-    private const int ControlPort = 47737, PortStart = 47600, PortEnd = 47610;
+    private const int ControlPort = 47737, PortStart = 47600, PortEnd = 47610, LinkPort = 47740;
     private const string GameProtocol = "NHL16_1.00";
 
     private static readonly List<JsonElement> Events = new();
     private static readonly HashSet<int> Consumed = new();
     private static readonly List<Process> Relays = new();
+    private static readonly List<Process> Nodes = new();
     private static Process node = null!;
     private static int checks;
+    private static string nodeExe = "", relayExe = "", dir = "";
 
     private static int Main(string[] args)
     {
-        var dir = args[2];
-        var config = Path.Combine(dir, "node.json");
-        File.WriteAllText(config, JsonSerializer.Serialize(new
+        (nodeExe, relayExe, dir) = (args[0], args[1], args[2]);
+        node = StartNode("node.json", new
         {
             public_host = "127.0.0.1",
             control = new { bind = "127.0.0.1", port = ControlPort },
             port_range_start = PortStart,
             port_range_end = PortEnd,
-            relay = new { command = args[1], work_dir = dir, env = new Dictionary<string, string> { ["NHL_DEDICATED_BIND"] = "127.0.0.1" } },
-        }));
-        var info = new ProcessStartInfo(args[0]) { RedirectStandardOutput = true, UseShellExecute = false };
-        info.ArgumentList.Add("--config");
-        info.ArgumentList.Add(config);
-        node = Process.Start(info)!;
-        new Thread(ReadEvents) { IsBackground = true }.Start();
+            relay = new { command = relayExe, work_dir = dir, env = new Dictionary<string, string> { ["NHL_DEDICATED_BIND"] = "127.0.0.1" } },
+        });
         try
         {
             Run();
+            RunLink();
             Console.WriteLine($"Orchestrator end-to-end run: {checks} checks passed");
             return 0;
         }
@@ -55,7 +57,7 @@ internal static class OrchestratorE2E
         }
         finally
         {
-            if (!node.HasExited) node.Kill();
+            foreach (var n in Nodes.Where(n => !n.HasExited)) n.Kill();
             foreach (var relay in Relays.Where(r => !r.HasExited)) relay.Kill();
         }
     }
@@ -128,6 +130,101 @@ internal static class OrchestratorE2E
         Check(orphan.WaitForExit(5000), $"relay {orphan.Id} exited after the node was killed");
     }
 
+    private static Process StartNode(string name, object config)
+    {
+        var path = Path.Combine(dir, name);
+        File.WriteAllText(path, JsonSerializer.Serialize(config));
+        var info = new ProcessStartInfo(nodeExe) { RedirectStandardOutput = true, UseShellExecute = false };
+        info.ArgumentList.Add("--config");
+        info.ArgumentList.Add(path);
+        var started = Process.Start(info)!;
+        Nodes.Add(started);
+        new Thread(() => ReadEvents(started)) { IsBackground = true }.Start();
+        return started;
+    }
+
+    // Blaze's NodeLinkServer, with ServerFailure wired to ServerFailures the way
+    // GameServerEvents wires it to ResultForwarder.
+    private static void RunLink()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var keyFile = Path.Combine(dir, "node.key");
+        File.WriteAllText(keyFile, Convert.ToHexString(key));
+        var server = new NodeLinkServer(NodeLinkServer.ParseKeys(new[] { $"e2e-1 {Convert.ToHexString(key)}" }));
+        var failures = new ServerFailures();
+        var failed = new ConcurrentDictionary<Guid, string>();
+        server.ServerFailure = (game, why) =>
+        {
+            failed[game] = why;
+            failures.Fail(game);
+        };
+        server.Log = m => Console.WriteLine("  blaze> " + m);
+        server.Start(IPAddress.Loopback, LinkPort);
+        try
+        {
+            Step("8. With link set, the node dials Blaze and opens no control port");
+            var linked = StartNode("node-link.json", new
+            {
+                public_host = "127.0.0.1",
+                port_range_start = PortStart,
+                port_range_end = PortStart + 3,
+                relay = new { command = relayExe, work_dir = dir, env = new Dictionary<string, string> { ["NHL_DEDICATED_BIND"] = "127.0.0.1" } },
+                link = new { connect = $"127.0.0.1:{LinkPort}", node_id = "e2e-1", key_file = keyFile, site = "local" },
+            });
+            Expect("link_up", _ => true);
+            Check(Eventually(() => server.Connected("e2e-1")), "Blaze accepted the node's key");
+            Check(Send(new DestroyInstanceCommand(Guid.NewGuid())) == null, "no ZProtocol control port answers");
+
+            Step("9. Reserve and join over the link; a crashed relay voids its game");
+            var a = Guid.NewGuid();
+            var (portA, relayA) = LinkReserve(server, a);
+            Check(server.Join(a, 0, "127.0.0.1").Result == "ok", "join over the link answers ok");
+            Expect("player_join", e => Uuid(e) == a && e.GetProperty("ok").GetBoolean());
+            relayA.Kill();
+            Check(Eventually(() => failed.ContainsKey(a)), $"server failure for the crashed relay's game: {failed.GetValueOrDefault(a)}");
+            var refused = failures.ForfeitStands(a.ToString(), TimeSpan.FromSeconds(30));
+            Check(refused.Wait(1000) && !refused.Result, "the game is void: a forfeit for it is refused at once");
+            Check(server.Destroy(a).Result == "ok", "Destroy of the crashed instance reaches the node");
+            Check(!UdpBound(portA), $"UDP {portA} is free");
+
+            Step("10. Node killed: Blaze loses it after 5 s, voids its game and cancels the waiting forfeit");
+            var b = Guid.NewGuid();
+            var (_, relayB) = LinkReserve(server, b);
+            // A player's game dropped as the host died: Blaze started the forfeit wait (30 s).
+            var forfeit = failures.ForfeitStands(b.ToString(), TimeSpan.FromSeconds(30));
+            var clock = Stopwatch.StartNew();
+            linked.Kill();
+            Check(relayB.WaitForExit(5000), $"relay {relayB.Id} exited with its node (stdin EOF)");
+            Check(Eventually(() => failed.ContainsKey(b), 10000), $"server failure for the node's game: {failed.GetValueOrDefault(b)}");
+            Check(clock.ElapsedMilliseconds is > 4000 and < 8000, $"heartbeat lost after {clock.ElapsedMilliseconds} ms");
+            Check(forfeit.Wait(1000) && !forfeit.Result, "no forfeit: the waiting forfeit was cancelled");
+            Check(!server.Connected("e2e-1") && server.Games("e2e-1").Count == 0, "the node and its games are forgotten");
+            Check(failed.Count == 2, "exactly the games on the crashed relay and the killed node were voided");
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    private static (int Port, Process Relay) LinkReserve(NodeLinkServer server, Guid guid)
+    {
+        var (status, host, port) = server.Reserve("local", 42, guid, "dedicated", GameProtocol, 12).Result;
+        Check(status == "ok" && host == "127.0.0.1", $"reserve over the link answers ok: {status} {host}:{port}");
+        var ready = Expect("instance_ready", e => Uuid(e) == guid);
+        Check(ready.GetProperty("port").GetInt32() == port, "instance_ready names the same port");
+        var relay = Process.GetProcessById(ready.GetProperty("pid").GetInt32());
+        Relays.Add(relay);
+        return (port, relay);
+    }
+
+    private static bool Eventually(Func<bool> condition, int ms = 5000)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < ms && !condition()) Thread.Sleep(20);
+        return condition();
+    }
+
     // GameServerProvider.SendAsync, which Blaze uses for every provider command.
     private static ResponsePacket? Send(CommandPacket command)
     {
@@ -187,7 +284,7 @@ internal static class OrchestratorE2E
         return text;
     }
 
-    private static void ReadEvents()
+    private static void ReadEvents(Process node)
     {
         while (node.StandardOutput.ReadLine() is { } line)
         {
