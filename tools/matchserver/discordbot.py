@@ -347,7 +347,7 @@ class DiscordBot:
         for g in playing[:self.MAX_GAMES]:
             s = g.get("score")
             when = " ".join(x for x in (str(s.get("period") or ""), str(s.get("clock") or "")) if x) if s else \
-                f"{int(g.get('minutes') or 0)} min"
+                (f"started {int(g['minutes'])} min ago" if int(g.get("minutes") or 0) else "started just now")
             lines = []
             if s:
                 lines.append(f"**{self._md(str(s['away']))} {int(s['away_score'])} - "

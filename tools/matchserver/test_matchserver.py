@@ -1227,7 +1227,7 @@ class MatchServerTest(unittest.TestCase):
         ranked, club = embed["fields"]
         self.assertEqual(ranked["name"], "Ranked \u00b7 2nd 8:42")
         self.assertEqual(ranked["value"], "**ANA 1 - 3 VAN**\nAlice vs b\\_ob")
-        self.assertEqual((club["name"], club["value"]), ("EASHL Club \u00b7 3 min", "Night Owls vs Ice Dogs"))
+        self.assertEqual((club["name"], club["value"]), ("EASHL Club \u00b7 started 3 min ago", "Night Owls vs Ice Dogs"))
         # Past MAX_GAMES: the rest are on the website.
         report["games"] = [dict(report["games"][0], id=str(i)) for i in range(bot.MAX_GAMES + 3)]
         self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
