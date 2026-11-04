@@ -135,7 +135,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
         target_sources(nhllegacy PRIVATE src/det_log2.cpp)
         target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
         set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
-                     COMPILE_OPTIONS "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h\"")
+                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h")
     endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
