@@ -177,15 +177,22 @@ if ($Shots -gt 0) {
 }
 Send ($measure + @("shot 05_end", "mark done"))
 Write-Host "[bench] in gameplay; measuring $Seconds s"
+# Game CPU over the measured play: what one server copy of a match would cost.
+$p.Refresh(); $cpu0 = $p.TotalProcessorTime; $wall = [Diagnostics.Stopwatch]::StartNew()
 $deadline = (Get-Date).AddSeconds($Seconds + 60)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
     if (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet) { break }
 }
-if (-not $p.HasExited) { $p.Kill() }
+if (-not $p.HasExited) {
+    $p.Refresh(); $cpuS = ($p.TotalProcessorTime - $cpu0).TotalSeconds; $wallS = $wall.Elapsed.TotalSeconds
+    Write-Host ("game CPU: {0:N1} s over {1:N1} s wall = {2:N2} cores" -f $cpuS, $wallS, ($cpuS / $wallS))
+    $p.Kill()
+}
 Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
 python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
+if ($env:NHL_PROBE -eq "1") { python (Join-Path $repo "tools\probe_ticks.py") $log }
 # Seconds in the measured window when the game window was in the background.
 # The fps above counts frames the game rendered; this is what reached the
 # screen (the in-game counter), which is lower when frames are dropped.
