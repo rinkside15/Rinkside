@@ -36,6 +36,32 @@ A later static pass mapped the match simulation itself (`digest-3.txt`). These c
 - **Camera gating.** Human input is skipped on any tick where NHLCameras vfn 0x280 is true. A copy with no local player (referee, spectator) must give the same answer as players' copies (A8).
 - **Faceoff reseed.** Every milestone restore re-draws the gameplay seed from the main RNG (D10, C1).
 
+### Phase 1 results and decisions so far (2026-11-04)
+
+All on one PC (i7-8700K, the Mid class), each re-checked from raw data by a separate reviewer. Notes and data are in `D:\rinkside-wt\exp\results\e1`-`e3`; `STATUS.md` has the summary.
+
+- **R3, CPU per tick (E1).** On the optimized build (-O3, x86-64-v3, ThinLTO, no PGO), CPU-vs-CPU Play Now, live play only, c is:
+  - about 9.5 ms with jobs on worker threads;
+  - about 14.5 ms with `NHL_DET_SYNCJOBS`;
+  - about 14.9 ms with every determinism switch.
+
+  Stoppage ticks are much cheaper (A 0.6-5 ms) and must be filtered out. The sim thread is 87-94% on-CPU. Gate G1's CPU part therefore fails both tier A (c ≤ 3.4 ms) and tier B (c ≤ 6.0 ms) on Mid today; W=1 is marginal (about 19-20.5 ms of the 20 ms budget).
+- **Decision (the user, 2026-11-04).** Keep prediction. Do not take the tier C fallback for speed reasons; make the sim faster instead. Phase 1's prediction track gains a performance sub-track. It profiles the live-play tick and tests these levers in turn:
+  - the recompiler's register-as-local codegen options, all off today, so every guest register lives in the context struct in memory;
+  - PGO, which release builds use and E1 did not;
+  - core pinning;
+  - skipping presentation and audio work in re-simulated ticks;
+  - more job parallelism;
+  - bit-exact native rewrites of hot functions.
+
+  Every speed change must keep copies bit-identical; a mixed-build two-copy match with probe digests is the check.
+- **D11 and drift (E2).** Two copies of one build on one PC stayed bit-identical through about 3.2 minutes of Online Team Play: puck, 40 bodies, clock, period, seed and GameStats, on every tick. That held with jobs threaded and with every switch on. The reported 2-15 s drift is therefore a cross-machine effect (CRT or FMA math paths, Proton, drivers or network timing), and needs a second PC to reproduce.
+  - The same run found a guest heap pointer that differs between the two copies (GameStats team block +0x74C). Heap addresses are not stable across copies, which is evidence against F6 and against moving heap state between copies without the arena (R9).
+- **L5 (E3).** With `NHL_VERSUS_REPEAT=1`, a 4 s uplink hold on one Versus player left the other playing at 59+ frames/s, and both stayed identical. Without the switch, both froze.
+  - Open: holds of 1 s are resolved only to about 1 s.
+  - Defect: after a 4 s hold, the held player sends no inputs for 6-8 s, starting about 11 s later.
+- **Sync check.** The game's own sync check logged nothing in any 2-copy online run. Either it never compares in these modes or our hook never fires. Section 4.2 cannot rely on it until that is explained.
+
 ### How this plan was assembled
 
 - **Base:** the "staged" design (relay first, a server-only first phase, every risky step behind an experiment). All three judges picked it. Totals: staged 161, authority 151, feel 150.

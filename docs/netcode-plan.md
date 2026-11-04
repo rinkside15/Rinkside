@@ -82,7 +82,7 @@ Every phase ends by updating a status file (done, verified or untested, known bu
 - **Prediction** (12 weeks at most). Can a match be saved and restored every step, exactly, and fast enough? This includes:
   - **Threads:** running the gameplay on one thread. The game's own switches cover the main parts; the remaining background jobs must be found and handled [D11].
   - **Memory:** giving the simulation its own block of memory, so a step can be saved as one piece [R9].
-  - **CPU:** the cost per step. For the full target it needs about 3.4 ms or less on a mid-range PC (estimate). Up to about 6 ms still allows a weaker version that helps up to ~45 ms ping.
+  - **CPU:** the cost per step. For the full target it needs about 3.4 ms or less on a mid-range PC (estimate). Up to about 6 ms still allows a weaker version that helps up to ~45 ms ping. *Measured 2026-11-04 on a mid-range PC: about 9.5 ms in live play, so both versions fail today. You chose to make the game faster rather than drop prediction, so this track now includes a performance sub-track (see `STATUS.md`).*
 - **Server copy.** Does a screen-less copy fed the relay's stream stay identical to players' games for whole matches? Can it join as an invisible lobby member? Does having no player on that PC change how it reads the camera, and with it the inputs [A8]?
 - **Faceoffs.** Does one copy's checkpoint, loaded into another, keep it in step? Does the random re-seed at every faceoff explain the drift seen today [D10]?
 - **Versus and HUT** on the relay.
@@ -130,7 +130,7 @@ Every phase ends by updating a status file (done, verified or untested, known bu
 
 | What fails | What happens instead |
 |---|---|
-| Prediction can't save and restore exactly, or fast enough | Lockstep everywhere. Servers closer to players become the way to cut delay. T1 is met only at low ping. |
+| Prediction can't save and restore exactly, or fast enough | Lockstep everywhere. Servers closer to players become the way to cut delay. T1 is met only at low ping. (For speed alone you chose on 2026-11-04 to optimize rather than fall back.) |
 | The server copy disagrees with players' games | Find the cause before giving it authority. Results come from players, as today. |
 | Checkpoints can't be shared at faceoffs | No faceoff fix. Spectators join by fast-forwarding. On-screen drift stays until its cause is fixed. |
 | No x86 host, or no budget | Phases 0-2 still ship. No server copy and no in-game spectating. |
@@ -141,6 +141,7 @@ Numbers in brackets point to section 10 of the detailed plan.
 
 Needed now:
 1. **Build tools** [1]. Approved on 2026-11-04.
+   - **Prediction when the CPU is too slow.** Decided on 2026-11-04: keep prediction and make the simulation faster.
 2. **Game host** [2]. Your other server's CPU type is unknown. *Recommendation:* check its CPU, cores, RAM and location first. If it has an x86 CPU with AVX2 and sits near most players, use it. Otherwise rent one 16-core x86 host when Phase 3 starts.
 
 Needed by Phase 2 to 4:
