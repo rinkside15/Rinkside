@@ -77,7 +77,7 @@ internal static class GameManagerSecurityTests
         Check(BlazePolicy.HostOnly(member: true, privileged: true) == null, "the host may not change its game");
 
         Check(BlazePolicy.RemovePlayer(Guest, Guest, member: true, privileged: false) == null, "a player may not leave");
-        Check(BlazePolicy.RemovePlayer(Guest, Guest, member: false, privileged: false) == null, "a player not in the game may not leave it");
+        Check(BlazePolicy.RemovePlayer(Stranger, Stranger, member: false, privileged: false) != null, "a stranger may remove itself from a game");
         Check(BlazePolicy.RemovePlayer(Stranger, Host, member: false, privileged: false) != null, "a stranger may remove the host");
         Check(BlazePolicy.RemovePlayer(Guest, Host, member: true, privileged: false) != null, "a guest may remove the host");
         Check(BlazePolicy.RemovePlayer(Host, Guest, member: true, privileged: true) == null, "the host may not kick");
@@ -98,10 +98,46 @@ internal static class GameManagerSecurityTests
             "an ordinary name is reserved");
     }
 
+    private static async Task EmptyTests()
+    {
+        // A failed join into a game with no members must tear the game down.
+        var emptied = 0;
+        var players = new ConcurrentDictionary<long, string>();
+        var roster = new ConcurrentDictionary<long, int>();
+        try
+        {
+            await GameJoin.AddAsync(players, roster, Host, "creator", _ => { }, () => 1,
+                () => Task.FromException(new InvalidOperationException("provider")), true, () => ++emptied);
+        }
+        catch (InvalidOperationException) { }
+        Check(emptied == 1, "a failed join into an empty game did not tear it down");
+
+        emptied = 0;
+        players[Host] = "member"; roster[Host] = 1;
+        try
+        {
+            await GameJoin.AddAsync(players, roster, Guest, "joiner", _ => { }, () => 2,
+                () => Task.FromException(new InvalidOperationException("provider")), true, () => ++emptied);
+        }
+        catch (InvalidOperationException) { }
+        Check(emptied == 0, "a failed join tore down a game that still has members");
+    }
+
+    private static void HelperTests()
+    {
+        Check(BlazePolicy.Privileged(Host, new long[] { Host }, 0, 0), "an admin is not privileged");
+        Check(BlazePolicy.Privileged(Guest, null, Guest, 0) && BlazePolicy.Privileged(Guest, null, 0, Guest), "a host is not privileged");
+        Check(!BlazePolicy.Privileged(Guest, new long[] { Host }, DedicatedHost, 0), "a guest of a dedicated game is privileged");
+        Check(BlazePolicy.DigitsOnly("1") == "1" && BlazePolicy.DigitsOnly("1\nx") == "?" && BlazePolicy.DigitsOnly(null) == "?",
+            "a game mode is not sanitised");
+    }
+
     public static async Task<int> Main()
     {
         await JoinTests();
+        await EmptyTests();
         PolicyTests();
+        HelperTests();
         Console.WriteLine(_failures == 0 ? "GameManager security tests passed" : _failures + " failed");
         return _failures == 0 ? 0 : 1;
     }

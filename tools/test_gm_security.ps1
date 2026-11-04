@@ -9,10 +9,10 @@ $runtimeRoot = Join-Path $Matches[2] $Matches[1]
 $build = Join-Path ([System.IO.Path]::GetTempPath()) ("rinkside-gm-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $build | Out-Null
 $assemblies = @('System.Private.CoreLib', 'System.Runtime', 'System.Console', 'System.Threading',
-    'System.Threading.Tasks', 'System.Collections', 'System.Collections.Concurrent', 'System.Runtime.Extensions')
+    'System.Threading.Tasks', 'System.Collections', 'System.Collections.Concurrent', 'System.Runtime.Extensions', 'System.Linq')
 $refs = $assemblies | ForEach-Object { '/r:' + (Join-Path $runtimeRoot ($_ + '.dll')) }
 $globals = Join-Path $build 'GlobalUsings.cs'
-'global using System; global using System.Threading.Tasks;' | Set-Content $globals
+'global using System; global using System.Threading.Tasks; global using System.Collections.Generic; global using System.Linq;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
     (Join-Path $PSScriptRoot 'blazeserver/BlazePolicy.cs') (Join-Path $PSScriptRoot 'blazeserver/GameJoin.cs') `

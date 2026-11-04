@@ -311,7 +311,7 @@ internal class GameManager : GameManagerBase.Server
     private static void LogInGameJoin(ServerGame game, JoinGameRequest request, string outcome)
     {
         var data = game.ReplicatedGameData;
-        Logger.Info($"ingame-join game={data.mGameId} mode={data.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") ?? ""} " +
+        Logger.Info($"ingame-join game={data.mGameId} mode={BlazePolicy.DigitsOnly(data.mGameAttribs?.GetValueOrDefault("OSDK_gameMode"))} " +
                     $"topology={data.mNetworkTopology} method={request.mJoinMethod} " +
                     $"players={game.ReplicatedGamePlayers.Count}/{data.mSlotCapacities.Sum(c => c)} outcome={outcome}");
     }
@@ -722,7 +722,7 @@ internal class GameManager : GameManagerBase.Server
         var id = caller.UserIdentification.mAccountId;
         var data = game.ReplicatedGameData;
         return (id, game.ServerPlayers.ContainsKey(id),
-            data.mAdminPlayerList?.Contains(id) == true || data.mTopologyHostInfo.mPlayerId == id || data.mPlatformHostInfo.mPlayerId == id);
+            BlazePolicy.Privileged(id, data.mAdminPlayerList, data.mTopologyHostInfo.mPlayerId, data.mPlatformHostInfo.mPlayerId));
     }
 
     // Security fix 1: a call the rules refuse is logged, without names or addresses, and only
