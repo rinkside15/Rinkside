@@ -100,4 +100,8 @@ bool PostLiveScore(const std::string& json);
 // Blocks: call it from the trace's own thread.
 bool UploadDesyncTrace(const std::string& data);
 
+// The probe build's match stats (src/online/probe.cpp), a JSON object of numbers for
+// POST /api/netstats. Blocks: call it from the probe's own thread.
+bool PostNetstats(const std::string& json);
+
 }  // namespace nhl::account

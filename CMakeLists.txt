@@ -126,6 +126,17 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
+    # Referee determinism: guest ns stopwatch driven by the sim tick (NHL_DET_TICKCLOCK).
+    target_sources(nhllegacy PRIVATE src/det_clock.cpp)
+    # Deterministic, correctly rounded log2f for vlogefp (src/det_log2.h). Toggling it
+    # recompiles every generated source.
+    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic src/det_log2.cpp" OFF)
+    if(NHLLEGACY_DET_LOG2)
+        target_sources(nhllegacy PRIVATE src/det_log2.cpp)
+        target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
+        set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
+                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h")
+    endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
@@ -135,8 +146,12 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
+    target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
+    # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
+    target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
@@ -168,6 +183,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
     target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
+    # Netcode determinism: sim jobs on the sim thread (NHL_DET_SYNCJOBS=1), pass timer
+    # (NHL_DET_PASS_TIMER=1).
+    target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
+    # Netcode determinism: cut-in input gate on sim-only state (NHL_DET_CAMGATE=1).
+    target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3

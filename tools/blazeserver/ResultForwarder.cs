@@ -18,6 +18,14 @@ public static class ResultForwarder
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private static readonly ConcurrentDictionary<ulong, Pending> Games = new();
+    // Matches voided by a game server failure (GameServerEvents.ServerFailure).
+    private static readonly ServerFailures Failures = new();
+
+    // The match's relay or its host failed: no result or forfeit counts, and a forfeit
+    // waiting to be decided is cancelled.
+    public static void ServerFailure(Guid match) => Failures.Fail(match);
+
+    public static bool Failed(string matchId) => Failures.Failed(matchId);
 
     // A game's reports, by its reporting id. Its match id and ranked flag come from the
     // game when the first report arrives: the game may be gone by the second (a second
@@ -146,6 +154,11 @@ public static class ResultForwarder
     private static object? Complete(ulong gameId, Pending pending, ReportTrustMode trust)
     {
         if (pending.Sent || pending.Lines.Result() is not var (home, away)) return null;
+        if (Failures.VoidResult(pending.MatchId, ref pending.Sent))
+        {
+            Logger.Info($"game {gameId} ({Mode(pending)}): reports ignored, the game server failed");
+            return null;
+        }
         if (trust == ReportTrustMode.Log && pending.Lines.Players.Keys.Any(id => !pending.Lines.OwnLines.Contains(id)))
             Logger.Info($"game {gameId} ({Mode(pending)}): result counts a line its player's game did not report " +
                         "(Enforce would wait for it)");
@@ -248,8 +261,13 @@ public static class ResultForwarder
     private static async Task DecideForfeit(ulong gameId, string matchId, bool ranked,
                                             string quitter, ServerPlayer opponent, double elapsed)
     {
-        await Task.Delay(ForfeitWait);
         var opponentName = opponent.UserIdentification.mName;
+        if (await Failures.CancelForfeit(matchId, ForfeitWait, () =>
+            { if (Games.TryGetValue(gameId, out var voided)) lock (voided) voided.Sent = true; }))
+        {
+            Logger.Info($"{quitter} left {opponentName}'s game {gameId}: no forfeit, the game server failed");
+            return;
+        }
         string? noForfeit = null;
         if (Games.TryGetValue(gameId, out var pending))
         {

@@ -269,7 +269,7 @@ public static class Clubs
     public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report,
                                       long reporter)
     {
-        if (!Enabled) return;
+        if (!Enabled || ResultForwarder.Failed(matchId)) return;  // a failed game server voids the game
         // A club game says each club's result itself; the player lines carry no score.
         if (report.mTAMR is OsdkClubReport { mClubReports.Count: 2 } clubGame)
         {
