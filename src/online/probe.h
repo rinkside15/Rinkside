@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+struct PPCContext;
+
 namespace nhl::probe {
 
 extern const bool g_on;
@@ -14,6 +16,9 @@ void OnPress(uint16_t xinput_bit);
 void OnPadSampled(uint16_t buttons);
 // A frame went to the swap (VdSwap).
 void OnPresent();
+// One sim pass (sub_828ADFD8), timed. A guest function takes one hook: that one is
+// src/sim_sync_jobs.cpp's, which calls this.
+void SimPass(PPCContext& ctx, uint8_t* base);
 
 // Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
 // stream index; written to probe_digest_<pid>.csv.

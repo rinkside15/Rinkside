@@ -321,8 +321,9 @@ extern "C" REX_FUNC(sub_83438728) {
   }
 }
 
-// One sim pass: pre-pass work, the due frames back to back, post-pass work.
-extern "C" REX_FUNC(sub_828ADFD8) {
+// One sim pass: pre-pass work, the due frames back to back, post-pass work. The hook on
+// sub_828ADFD8 is src/sim_sync_jobs.cpp's, which calls this inside its pass marker.
+void nhl::probe::SimPass(PPCContext& ctx, uint8_t* base) {
   if (!g_on) return __imp__sub_828ADFD8(ctx, base);
   g_frames = 0;
   const int64_t start = Now();

@@ -170,6 +170,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
     target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
+    # Netcode determinism: sim jobs on the sim thread (NHL_DET_SYNCJOBS=1), pass timer
+    # (NHL_DET_PASS_TIMER=1).
+    target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
+    # Netcode determinism: cut-in input gate on sim-only state (NHL_DET_CAMGATE=1).
+    target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3
