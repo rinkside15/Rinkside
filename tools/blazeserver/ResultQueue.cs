@@ -94,7 +94,7 @@ public sealed class ResultQueue
             message.Headers.Add("Idempotency-Key", entry.Key);
             using var response = await _http.SendAsync(message);
             var code = (int)response.StatusCode;
-            _info($"result {entry.Body} -> {code} " + await response.Content.ReadAsStringAsync());
+            _info($"result {entry.Path} {entry.Key} -> {code}");  // not the body: it names players
             return code < 500 && code != 408 && code != 429;
         }
         catch (Exception e)
