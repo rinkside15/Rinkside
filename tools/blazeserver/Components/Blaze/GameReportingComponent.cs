@@ -42,7 +42,9 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
             }
         }
 
-        TelemetryForwarder.Reported(request.mGameReport.mGameReportingId, reporterUserId, request.mFinishedStatus.ToString());
+        TelemetryForwarder.Reported(request.mGameReport.mGameReportingId, reporterUserId, request.mFinishedStatus.ToString(),
+            request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report { mPlayerReports: { } lines }
+                ? ReportLines.Side(lines.Select(l => (l.Key, l.Value.mHOME)), reporterUserId) : null);
         ResultForwarder.Add(request, reporterUserId);
         // A HUT game's score, for its season record (SportsSeasonsComponent).
         if (request.mGameReport.mGameTypeName == "gameType6" &&

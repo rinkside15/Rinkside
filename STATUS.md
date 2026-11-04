@@ -34,7 +34,7 @@ Elsewhere (not merged yet):
 
 ## Known bugs
 - An oversized POST to the match server can get a connection reset instead of a 413 (already there before Phase 0).
-- Connection grades never show a team, because no sender sets `detail.team`.
+- Connection grades show a team only after the end-of-game report (admin view). The live view needs a side from the game client or relay.
 - A player can drop out of the quality list for one telemetry interval.
 - `tools/smoke_boot.ps1` reports "no main window" while the game is running.
 - The tunable editor and runtime dump read record+8, which is the type code, not the value (already there before Phase 0).

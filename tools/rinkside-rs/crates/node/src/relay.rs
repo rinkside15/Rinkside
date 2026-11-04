@@ -7,6 +7,7 @@ use crate::node::{lock, Exit, Node, Start};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -28,7 +29,13 @@ pub struct Relay {
     pub ready: Option<Sender<Start>>,
 }
 
-pub fn spawn(cfg: &config::Relay, port: u16, max_players: i32) -> io::Result<(Arc<Ctl>, ChildStdout, ChildStderr, u32)> {
+/// `tick_dir`: the relay writes its tick log there (NHL_DEDICATED_TICKLOG), for the node to ship.
+pub fn spawn(
+    cfg: &config::Relay,
+    port: u16,
+    max_players: i32,
+    tick_dir: Option<&Path>,
+) -> io::Result<(Arc<Ctl>, ChildStdout, ChildStderr, u32)> {
     let mut cmd = Command::new(&cfg.command);
     cmd.args(&cfg.args)
         .args(["--managed", "--port", &port.to_string(), "--max-players", &max_players.to_string()])
@@ -38,6 +45,9 @@ pub fn spawn(cfg: &config::Relay, port: u16, max_players: i32) -> io::Result<(Ar
         .stderr(Stdio::piped());
     if let Some(dir) = &cfg.work_dir {
         cmd.current_dir(dir);
+    }
+    if let Some(dir) = tick_dir {
+        cmd.env("NHL_DEDICATED_TICKLOG", dir);
     }
     let mut child = cmd.spawn()?;
     let (out, err, stdin) = (child.stdout.take().unwrap(), child.stderr.take().unwrap(), child.stdin.take());

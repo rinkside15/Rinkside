@@ -21,6 +21,25 @@ pub struct Config {
     /// Contract C (M2): set, the node dials Blaze and opens no control port.
     #[serde(default)]
     pub link: Option<Link>,
+    /// Drain trigger: once this file exists the node takes no new instances, and exits (code 0,
+    /// deleting the file) when the last one has ended and shipped its tick log.
+    #[serde(default)]
+    pub drain_file: Option<PathBuf>,
+    /// Off-host tick logs (M2, needs `link`): each relay writes its tick log to `<dir>/<uuid>`
+    /// and the node ships it to the match server.
+    #[serde(default)]
+    pub ticklog: Option<TickLog>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TickLog {
+    pub dir: PathBuf,
+    /// The match server, `http://host:port`; chunks go to `<url>/api/ticklog/<uuid>`.
+    pub url: String,
+    /// Per match: unshipped bytes past this are dropped, oldest first, and counted.
+    #[serde(default = "backlog_bytes")]
+    pub backlog_bytes: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +94,9 @@ fn port_range_end() -> u16 {
 }
 fn ready_timeout_ms() -> u64 {
     5000
+}
+fn backlog_bytes() -> u64 {
+    8 << 20
 }
 
 impl Default for Control {
@@ -132,6 +154,14 @@ impl Config {
                 return Err("link needs connect, and node_id and site of letters, digits, '-', '_' or '.'".into());
             }
         }
+        if let Some(t) = &c.ticklog {
+            if c.link.is_none() || !(t.url.starts_with("http://") || t.url.starts_with("https://")) {
+                return Err("ticklog needs link, and a url starting http:// or https://".into());
+            }
+            if t.backlog_bytes < crate::ship::CHUNK as u64 {
+                return Err(format!("ticklog.backlog_bytes must be at least {}", crate::ship::CHUNK));
+            }
+        }
         for ip in &mut c.control.allow {
             *ip = ip.to_canonical();
         }
@@ -180,5 +210,17 @@ mod tests {
         assert_eq!(Config::load(&link("eu-1")).unwrap().link.unwrap().site, "");
         assert!(Config::load(&link("")).is_err());
         assert!(Config::load(&link("a b")).is_err(), "Blaze's key file is space-separated");
+    }
+
+    #[test]
+    fn ticklog_needs_link_and_an_http_url() {
+        let base = r#"{"public_host":"127.0.0.1","relay":{"command":"x"}"#;
+        let link = r#""link":{"connect":"127.0.0.1:3940","node_id":"n","key_file":"k"}"#;
+        let tl = |url: &str| format!(r#""ticklog":{{"dir":"t","url":"{url}"}}"#);
+        let c = Config::load(&format!("{base},{link},{}}}", tl("http://127.0.0.1:8470"))).unwrap();
+        assert_eq!(c.ticklog.unwrap().backlog_bytes, 8 << 20);
+        assert!(c.drain_file.is_none());
+        assert!(Config::load(&format!("{base},{}}}", tl("http://127.0.0.1:8470"))).is_err());
+        assert!(Config::load(&format!("{base},{link},{}}}", tl("127.0.0.1:8470"))).is_err());
     }
 }

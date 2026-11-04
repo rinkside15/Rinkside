@@ -55,6 +55,11 @@ internal static class ResultTrustTests
         Check(ReportLines.Leavers(flags, 11, true).Single() == 11, "enforce: a player's own flag counts");
         Check(ReportLines.Leavers(flags, 10, false).Single() == 11, "log: any line's flag counts, as before");
 
+        // Telemetry's slot-to-team mapping: the side of the reporter's own line, never another's.
+        var sides = new (ulong, bool)[] { (10, true), (11, false) };
+        Check(ReportLines.Side(sides, 10) == "home" && ReportLines.Side(sides, 11) == "away", "the reporter's own side");
+        Check(ReportLines.Side(sides, 99) == null, "no side for a reporter without a line");
+
         // Lines: own lines count; the opponent's copy of the other line waits aside.
         var lines = new ReportLines();
         Check(!lines.Add(10, new("a", 3, true), true, true), "first line");

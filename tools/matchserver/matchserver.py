@@ -108,6 +108,9 @@ production - passwords and tokens travel in request bodies/headers):
            /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
+    POST   /api/ticklog/<uuid>?offset=N (X-Node, X-Node-Mac; whole JSON lines <= 64 KB) -> {"size"}: a
+           game host's relay tick log, streamed by rinkside-node as it is written and appended to
+           --ticklog-dir/<uuid>.jsonl (ticklogs.py has the MAC and offset rules); only with --node-keys
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -235,6 +238,8 @@ def name_tag(rank: str, role: str = "") -> dict:
     color, glow = NAME_TAGS[role or rank]
     return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
+# The most of a too-large body read and dropped before its 413 (Handler._too_large).
+MAX_DRAIN = 1024 * 1024
 # Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
 LOGIN_FAILS_PER_IP = 20
 LOGIN_FAILS_PER_USER = 10
@@ -2841,7 +2846,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False):
+                 cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False,
+                 ticklogs=None):
     chat = chat or GlobalChat()
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
@@ -2918,22 +2924,45 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
 
+        def _too_large(self, message: str, unread: int) -> ApiError:
+            """A 413 after reading and dropping up to MAX_DRAIN of the unread body: answering while
+            the client is still sending resets the connection before it reads the answer."""
+            self.rfile.read(min(unread, MAX_DRAIN))
+            self.close_connection = True
+            return ApiError(413, message)
+
+        def _length(self) -> int:
+            self._unread = False
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:  # read(-1) would read until the client closes, past every limit
+                raise ApiError(400, "bad Content-Length")
+            return n
+
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
+            self._unread = False
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-                data = b""
+                data, dropped = b"", None  # dropped: bytes read past the limit, once over it
                 while True:
                     size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size < 0:
+                        raise ApiError(400, "bad chunk size")
                     if size == 0:
                         self.rfile.readline()
-                        return data
-                    if len(data) + size > limit:
-                        raise ApiError(413, "request too large")
-                    data += self.rfile.read(size)
+                        break
+                    if dropped is None and len(data) + size <= limit:
+                        data += self.rfile.read(size)
+                    elif (dropped or 0) + size > MAX_DRAIN:
+                        break
+                    else:
+                        dropped = (dropped or 0) + len(self.rfile.read(size))
                     self.rfile.readline()
-            n = int(self.headers.get("Content-Length") or 0)
+                if dropped is not None or size:
+                    raise self._too_large("request too large", 0)
+                return data
+            n = self._length()
             if n > limit:
-                raise ApiError(413, "request too large")
+                raise self._too_large("request too large", n)
             return self.rfile.read(n)
 
         def _body(self) -> dict:
@@ -3023,9 +3052,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _report(self) -> str:
             """Saves a player's game log ("Report a problem" in the launcher)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "log too large")
+                raise self._too_large("log too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
             _, username = self._uploader("reports")
             if reports_dir is None:
@@ -3040,9 +3069,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _desync_trace(self) -> str:
             """Saves a Team Play game's sync snapshots (src/online/desync_trace.cpp)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "trace too large")
+                raise self._too_large("trace too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
             _, username = self._uploader("desync")
             if reports_dir is None:
@@ -3151,6 +3180,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self._send(200, {"status": status})
 
         def _dispatch(self, method: str) -> None:
+            self._unread = method == "POST"
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if gmc is not None and path.startswith("/nhl16_hm/"):
@@ -3383,6 +3413,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     telemetry_posts.add(self._ip())
                     accepted, rejected = telemetry.ingest(raw)
                     self._send(200, {"accepted": accepted, "rejected": rejected})
+                elif method == "POST" and (m := re.fullmatch(r"/api/ticklog/([^/]+)", path)) and ticklogs:
+                    raw = self._raw_body(ticklogs.max_chunk)  # read first: a reply before the body resets the connection
+                    offset = self._query().get("offset", "")
+                    status, answer = ticklogs.append(self.headers.get("X-Node", ""), self.headers.get("X-Node-Mac", ""),
+                                                     m.group(1), int(offset) if offset.isdigit() else -1, raw)
+                    self._send(status, answer)
                 elif method == "GET" and path == "/api/server/telemetry" and telemetry:
                     self._server_key()
                     self._send(200, telemetry.admin())
@@ -3426,10 +3462,21 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 else:
                     raise ApiError(404, "not found")
             except ApiError as e:
+                self._drain()
                 self._send(e.status, {"error": e.message})
             except Exception:
                 log.exception("unhandled error")
+                self._drain()
                 self._send(500, {"error": "internal error"})
+
+        def _drain(self) -> None:
+            """Reads a body no route read (refused before reading it, or no such route): answering
+            with it unread resets the connection, sometimes before the client reads the answer."""
+            if self._unread:
+                try:
+                    self._raw_body(MAX_DRAIN)
+                except ApiError:
+                    pass
 
         def do_GET(self):
             self._dispatch("GET")
@@ -3452,7 +3499,9 @@ class MatchServer:
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
-                 telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True):
+                 telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True,
+                 node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
+                 ticklog_max_gb: float = 5):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3486,11 +3535,18 @@ class MatchServer:
             from telemetry import Telemetry
             self.telemetry = Telemetry(pathlib.Path(telemetry_dir or pathlib.Path(db).resolve().parent / "telemetry"),
                                        telemetry_days)
+        self.ticklogs = None
+        if node_keys:
+            from ticklogs import TickLogs, parse_keys
+            self.ticklogs = TickLogs(pathlib.Path(ticklog_dir or pathlib.Path(db).resolve().parent / "ticklogs"),
+                                     parse_keys(pathlib.Path(node_keys).read_text().splitlines()), ticklog_days,
+                                     int(ticklog_max_gb * 1024 ** 3))
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
+            ticklogs=self.ticklogs))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -3545,6 +3601,14 @@ def main() -> None:
     ap.add_argument("--upload-guard", choices=("on", "off"), default="on",
                     help="reports, sync traces and netstats: accept the game ticket as well as the sign-in, "
                     "and at most UPLOADS_PER_HOUR per account (default on)")
+    ap.add_argument("--node-keys", help="game hosts' node keys, Blaze's NodeKeysFile (\"<node id> <64 hex>\" "
+                    "lines): turns on POST /api/ticklog, where rinkside-node ships relay tick logs")
+    ap.add_argument("--ticklog-dir", help="where shipped tick logs are kept, a file per match "
+                    "(default: ticklogs/ next to --db)")
+    ap.add_argument("--ticklog-days", type=lambda v: int(v) if int(v) >= 1 else ap.error("--ticklog-days must be at least 1"),
+                    default=14, help="days shipped tick logs are kept (default 14)")
+    ap.add_argument("--ticklog-max-gb", type=float, default=5,
+                    help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3576,7 +3640,8 @@ def main() -> None:
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
-                         args.upload_guard == "on")
+                         args.upload_guard == "on", args.node_keys, args.ticklog_dir, args.ticklog_days,
+                         args.ticklog_max_gb)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

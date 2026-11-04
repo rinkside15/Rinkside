@@ -134,7 +134,8 @@ class Telemetry:
         self.folder, self.days = pathlib.Path(folder), days
         self._lock = threading.Lock()
         self._pruned = ""
-        # Blaze game id -> {"seen", "players": {slot: (received, line)}, "teams": {slot: team}, "ticks": deque}
+        # Blaze game id -> {"seen", "players": {slot: (received, line)}, "measured": {slot: last line with rtt_ms},
+        #                   "teams": {slot: team}, "ticks": deque}
         self._games: dict[int, dict] = {}
         self._streams: dict[str, dict] = {}  # lower-case username -> its game's scoreboard timeline
         self._netstats: collections.deque = collections.deque(maxlen=MAX_NETSTATS)
@@ -171,10 +172,15 @@ class Telemetry:
             if good:
                 self._append("telemetry", [json.dumps(o, separators=(",", ":")) for o in good], now)
             for o in good:
-                g = self._games.setdefault(o["game"], {"players": {}, "teams": {}, "ticks": collections.deque(maxlen=30)})
+                g = self._games.setdefault(o["game"], {"players": {}, "measured": {}, "teams": {},
+                                                      "ticks": collections.deque(maxlen=30)})
                 g["seen"] = now
+                if o.get("event") == "leave" and "slot" in o:
+                    g["measured"].pop(o["slot"], None)  # a reused slot is a new player
                 if o["kind"] == "player":
                     g["players"][o["slot"]] = (now, o)
+                    if "rtt_ms" in o:
+                        g["measured"][o["slot"]] = o
                 elif o["kind"] == "ticks":
                     g["ticks"].append(o)
                 elif "slot" in o and isinstance(o.get("detail"), dict) and o["detail"].get("team") in ("home", "away"):
@@ -188,11 +194,14 @@ class Telemetry:
     def _players(self, g: dict, now: float, ttl: float) -> list[dict]:
         out = []
         for slot, (at, p) in sorted(g["players"].items()):
-            if now - at > ttl or "rtt_ms" not in p:
+            # A line without rtt_ms (an interval with no RTT sample, such as the relay's short final
+            # flush) keeps the last measured RTT and jitter rather than hiding the player.
+            m = g["measured"].get(slot)
+            if now - at > ttl or m is None:
                 continue
-            jitter, loss = p.get("jitter_ms", 0), loss_pct(p)
-            out.append({"slot": slot, "team": g["teams"].get(slot), "grade": grade(p["rtt_ms"], jitter, loss),
-                        "rtt_ms": round(p["rtt_ms"]), "jitter_ms": round(jitter), "loss_pct": round(loss, 1)})
+            jitter, loss = m.get("jitter_ms", 0), loss_pct(p)
+            out.append({"slot": slot, "team": g["teams"].get(slot), "grade": grade(m["rtt_ms"], jitter, loss),
+                        "rtt_ms": round(m["rtt_ms"]), "jitter_ms": round(jitter), "loss_pct": round(loss, 1)})
         return out
 
     def quality(self, game: int, now: float | None = None) -> dict | None:

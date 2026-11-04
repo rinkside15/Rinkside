@@ -59,6 +59,17 @@ impl Channel {
     }
 }
 
+/// X-Node-Mac of a tick-log chunk (tools/matchserver/ticklogs.py): the offset is signed, so a
+/// chunk is only ever accepted where the node put it.
+pub fn ticklog_mac(node_key: &[u8], uuid: &str, offset: u64, body: &[u8]) -> String {
+    let mut m = HmacSha256::new_from_slice(node_key).expect("HMAC takes any key length");
+    m.update(b"rinkside-ticklog-v1");
+    m.update(uuid.as_bytes());
+    m.update(&offset.to_be_bytes());
+    m.update(body);
+    hex(&m.finalize().into_bytes())
+}
+
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -151,6 +162,14 @@ mod tests {
         assert_eq!(unhex("00ABff"), Some(vec![0, 0xab, 0xff]));
         assert_eq!(unhex("abc"), None);
         assert_eq!(unhex("zz"), None);
+    }
+
+    /// Python's ticklogs.mac gives the same (tools/matchserver/test_ticklogs.py).
+    #[test]
+    fn ticklog_mac_matches_the_match_server() {
+        let mac = ticklog_mac(&[0x11; 32], "00000000-0000-4000-8000-000000000001", 5, b"{}
+");
+        assert_eq!(mac, "77cee667755e9e6956f5f81945c1a2eca55e20b34691de6f3f1dafd440224dda");
     }
 
     /// Line 1 is the session key, line 2 the node's first frame under it; both computed with
