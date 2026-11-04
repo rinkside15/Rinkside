@@ -69,32 +69,32 @@ public sealed class LagSim
             {
                 if (_firstSeen == DateTime.MinValue) _firstSeen = now;
                 double t = (now - _firstSeen).TotalSeconds;
-                if (!Profile.Active(t))
+                if (Profile.Active(t))
                 {
-                    deliver();
+                    if (Profile.Next(incoming, t) is not { } holdMs) return;
+                    if (!_workersStarted)
+                    {
+                        _workersStarted = true;
+                        StartWorker(_inQueue);
+                        StartWorker(_outQueue);
+                    }
+                    var due = now.AddMilliseconds(holdMs);
+                    if (incoming)
+                    {
+                        if (due < _lastDueIn) due = _lastDueIn;
+                        _lastDueIn = due;
+                        _inQueue.Add((due, deliver));
+                    }
+                    else
+                    {
+                        if (due < _lastDueOut) due = _lastDueOut;
+                        _lastDueOut = due;
+                        _outQueue.Add((due, deliver));
+                    }
                     return;
                 }
-                if (Profile.Next(incoming, t) is not { } holdMs) return;
-                if (!_workersStarted)
-                {
-                    _workersStarted = true;
-                    StartWorker(_inQueue);
-                    StartWorker(_outQueue);
-                }
-                var due = now.AddMilliseconds(holdMs);
-                if (incoming)
-                {
-                    if (due < _lastDueIn) due = _lastDueIn;
-                    _lastDueIn = due;
-                    _inQueue.Add((due, deliver));
-                }
-                else
-                {
-                    if (due < _lastDueOut) due = _lastDueOut;
-                    _lastDueOut = due;
-                    _outQueue.Add((due, deliver));
-                }
             }
+            deliver(); // outside the lock: a socket send must not serialise the relay's threads
         }
     }
 
