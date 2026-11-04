@@ -1,0 +1,1 @@
+{"Id":2,"GameInstanceInfo":{"Host":"192.0.2.1","Port":17600},"Version":3,"Status":1}
