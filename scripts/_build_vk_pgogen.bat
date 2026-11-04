@@ -1,4 +1,9 @@
 @echo off
+REM Build through the shared view path so checkouts share caches (build_view.ps1).
+if "%RINKSIDE_IN_VIEW%"=="1" goto in_view
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_view.ps1" "%~f0" %*
+exit /b %errorlevel%
+:in_view
 REM PGO STAGE 1 (instrument): app build with -fprofile-generate to capture a
 REM gameplay profile of the guest recomp. Links the (now ThinLTO) SDK. The
 REM instrumented exe runs SLOWER (counter overhead) — that's expected; it only
@@ -19,6 +24,7 @@ if "%1"=="configure" (
     -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -fprofile-generate" ^
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -fprofile-generate -DNHL_PGO_INSTRUMENT" ^
     -DCMAKE_EXE_LINKER_FLAGS="-fprofile-generate" ^
+    %CCACHE_ARGS% ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=OFF -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
