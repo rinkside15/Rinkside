@@ -182,13 +182,28 @@ public sealed class Dedicated
     {
         _clock.Start();
         using var tickClock = new TickClock(_tickPeriodMs);
+        int reanchors = 0;
+        double worstLateMs = 0;
+        long lastReanchorLogMs = 0;
 
         Logger.Info("Server started! (precise tick clock)");
 
         while (!cancellationToken.IsCancellationRequested)
         {
             var lateMs = tickClock.WaitNext();
-            if (lateMs > 0) Logger.Info($"ServerTick: {_ticksRun} started {lateMs:F1} ms late, tick schedule re-anchored");
+            if (lateMs > 0)
+            {
+                // Counted, not logged per event: logging here would delay the next tick too.
+                reanchors++;
+                worstLateMs = Math.Max(worstLateMs, lateMs);
+            }
+            if (reanchors > 0 && _clock.ElapsedMilliseconds - lastReanchorLogMs >= 5000)
+            {
+                Logger.Info($"ServerTick: {_ticksRun}: tick schedule re-anchored {reanchors} times in the last {(_clock.ElapsedMilliseconds - lastReanchorLogMs) / 1000} s, worst {worstLateMs:F1} ms late");
+                reanchors = 0;
+                worstLateMs = 0;
+                lastReanchorLogMs = _clock.ElapsedMilliseconds;
+            }
             Logger.Trace($"ServerTick: {_ticksRun} Starts");
             Tick();
             Logger.Trace($"ServerTick: {_ticksRun} Ends");

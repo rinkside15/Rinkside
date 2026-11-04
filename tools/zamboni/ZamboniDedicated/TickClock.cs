@@ -4,13 +4,16 @@ using System.Runtime.InteropServices;
 namespace ZamboniDedicated;
 
 // The relay's tick clock: ticks due exactly one period apart on the Stopwatch. It sleeps until
-// about SpinMs before a tick is due, then spins the rest. A tick that starts more than StallMs
-// late (the relay itself stalled: a GC pause, a busy host) re-anchors the schedule at now, so
-// the ticks it missed are never run back to back. One per thread.
+// about SpinMs before a tick is due, then spins the rest. A tick that starts half a period or
+// more late (the relay itself stalled: a GC pause, a busy host) re-anchors the schedule at now,
+// so the ticks it missed are never run back to back. A smaller delay keeps the grid: the next
+// tick is on time again, so ordinary jitter doesn't slow the 30 Hz rate. One per thread.
 public sealed class TickClock : IDisposable
 {
+    // The high-resolution timer wakes within about 0.5 ms, so a shorter spin tail is enough and
+    // saves the CPU 50 above-normal threads would burn.
     private const double SpinMs = 1.0;
-    private const double StallMs = 2.0;
+    private const double SpinMsHighRes = 0.3;
 
     private readonly double _period;
     private readonly long _spin;
@@ -28,10 +31,10 @@ public sealed class TickClock : IDisposable
     {
         _period = periodMs * Stopwatch.Frequency / 1000.0;
         _due = _anchor;
-        _spin = ToTimestamp(SpinMs);
-        _stall = ToTimestamp(StallMs);
+        _stall = (long)(_period / 2);
         if (OperatingSystem.IsWindows())
             _timer = CreateWaitableTimerExW(IntPtr.Zero, null, CreateWaitableTimerHighResolution, TimerAllAccess);
+        _spin = ToTimestamp(_timer != IntPtr.Zero ? SpinMsHighRes : SpinMs);
     }
 
     // Waits for the next tick. Returns how many ms late it started when that re-anchored the
@@ -49,7 +52,7 @@ public sealed class TickClock : IDisposable
     internal double Advance(long now)
     {
         double lateMs = 0;
-        if (now - _due > _stall)
+        if (now - _due >= _stall)
         {
             lateMs = (now - _due) * 1000.0 / Stopwatch.Frequency;
             _anchor = now;

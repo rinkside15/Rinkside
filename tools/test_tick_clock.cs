@@ -34,9 +34,20 @@ internal static class TickClockTests
             long stalled = grid + Ts(2 * PeriodMs + 100);
             var late = clock.Advance(stalled);
             Check(Math.Abs(late - 100) < 0.01, $"a 100 ms stall reported {late:F2} ms");
-            // Due one period after the stall: 2.5 ms past that is 2.5 ms late.
-            late = clock.Advance(stalled + Ts(PeriodMs + 2.5));
-            Check(Math.Abs(late - 2.5) < 0.01, $"the tick after a stall was {late:F2} ms late, not 2.5");
+            // Due one period after the stall: 20 ms past that is 20 ms late.
+            late = clock.Advance(stalled + Ts(PeriodMs + 20));
+            Check(Math.Abs(late - 20) < 0.01, $"the tick after a stall was {late:F2} ms late, not 20");
+        }
+
+        // Ordinary jitter (10 ms, under half a period) keeps the grid; a tick half a period late
+        // re-anchors. Next tick 17 ms late on the original grid reads 17, off a moved grid it would read 7.
+        using (var clock = new TickClock(PeriodMs))
+        {
+            long t0 = Stopwatch.GetTimestamp() + Ts(1000);
+            clock.Advance(t0);
+            Check(clock.Advance(t0 + Ts(PeriodMs + 10)) == 0, "10 ms late re-anchored");
+            var late = clock.Advance(t0 + Ts(2 * PeriodMs + 17));
+            Check(Math.Abs(late - 17) < 0.01, $"after a 10 ms late tick the grid moved: {late:F2} ms late, not 17");
         }
 
         // The real clock waits (90 ticks take 3 s) and only its short tail spins. Loose bounds:
