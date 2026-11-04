@@ -68,7 +68,7 @@ extern "C" REX_FUNC(sub_8320F170) {
 // two buffers. Returns > 0 if there was one, 0 if not, -4 unless exactly 2 players.
 extern "C" REX_FUNC(sub_825831F0) {
   const uint32_t dist = ctx.r3.u32;
-  if (!g_on || !REX_LOAD_U32(dist + kServerMode) || REX_LOAD_U32(dist + kCount) != 2) {
+  if (!g_on || REX_LOAD_U32(dist + kCount) != 2) {
     __imp__sub_825831F0(ctx, base);
     return;
   }
@@ -100,7 +100,9 @@ extern "C" REX_FUNC(sub_825831F0) {
     kind[i] = REX_LOAD_U8(sp + 80 + index[i]);
     len[i] = REX_LOAD_U32(sp + 96 + 4 * index[i]);
   }
-  if (int32_t(c.r3.u32) > 0) {
+  // The parser's own receive sets 0x5E0 on the first CombinedInputs packet, so it can only be
+  // tested after the call: packet 0 must take the same rules as every later one on both copies.
+  if (int32_t(c.r3.u32) > 0 && REX_LOAD_U32(dist + kServerMode)) {
     ++g_packets;
     // sub_8320EED0: the gate opens once both slots have sent anything but Empty.
     if (!g_gate) {
