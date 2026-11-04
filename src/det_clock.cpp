@@ -3,15 +3,16 @@
 // docs/netcode-research/a5-wallclock-readers.md).
 //
 // The ns stopwatch (0x83BF9248) feeds the ScriptsManager timeline, the FE watchdog, two
-// camera hold timers and srand(-1). From the first sim tick on it reads
-// base + ticks x 16,666,667 ns, base being its real reading at that tick. The ms stopwatch
-// (0x83BF9230) stays on real time: frozen between ticks it would stall the 16 ms receive
-// pump and the FE pause/quit timeouts.
+// camera hold timers and srand(-1). At match load (the ScriptsManager constructor) it is
+// re-based to the next multiple of 2^40 ns above its current reading and from then on reads
+// base + ticks x 16,666,667 ns. The clock only jumps forward, and its low 40 bits (the
+// srand seed word included) are the same on every run. The ms stopwatch (0x83BF9230) stays
+// on real time: frozen between ticks it would stall the 16 ms receive pump and the FE
+// pause/quit timeouts.
 
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
-#include <mutex>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -27,9 +28,11 @@ constexpr uint32_t kNsStopwatch = 0x83BF9248;
 constexpr uint32_t kTickGeneratorReturn = 0x8360C2C4;
 constexpr uint64_t kNsPerTick = 16666667;
 
+constexpr uint64_t kBaseAlign = 1ull << 40;
+
 std::atomic<uint64_t> g_ticks{0};
-std::once_flag g_latch;
-uint64_t g_base_ns = 0, g_base_tick = 0;
+std::atomic<uint64_t> g_base_ns{0}, g_base_tick{0};
+std::atomic<bool> g_active{false};
 
 bool TickClock() {
   static const bool on = [] {
@@ -57,14 +60,33 @@ REX_HOOK_RAW(sub_8265CAD8) {
   const uint32_t stopwatch = ctx.r3.u32;
   const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_8265CAD8(ctx, base);
-  if (stopwatch != kNsStopwatch || lr == kTickGeneratorReturn || !TickClock()) return;
+  if (stopwatch != kNsStopwatch || lr == kTickGeneratorReturn || !g_active.load(std::memory_order_acquire))
+    return;
+  ctx.r3.u64 = g_base_ns.load(std::memory_order_relaxed) +
+               (g_ticks.load(std::memory_order_relaxed) - g_base_tick.load(std::memory_order_relaxed)) *
+                   kNsPerTick;
+}
+
+// sub_834D1F98(this): ScriptsManager constructor, run at match load (sub_828AD098 ->
+// sub_834D22C0). Re-bases the tick clock.
+REX_HOOK_RAW(sub_834D1F98) {
+  __imp__sub_834D1F98(ctx, base);
+  if (!TickClock()) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);
-  if (!ticks) return;
-  std::call_once(g_latch, [&] {
-    g_base_ns = ctx.r3.u64;
-    g_base_tick = ticks;
-    REXLOG_INFO("[det] tick clock latched at sim tick {}, base {} ns", ticks, g_base_ns);
-  });
-  // Another thread may have latched on a newer tick count than this thread loaded.
-  ctx.r3.u64 = g_base_ns + (ticks > g_base_tick ? ticks - g_base_tick : 0) * kNsPerTick;
+  uint64_t cur;
+  if (g_active.load(std::memory_order_acquire)) {
+    cur = g_base_ns.load(std::memory_order_relaxed) +
+          (ticks - g_base_tick.load(std::memory_order_relaxed)) * kNsPerTick;
+  } else {
+    PPCContext real = ctx;  // the real reading, read the way the guest does
+    real.r3.u64 = kNsStopwatch;
+    real.lr = 0;
+    __imp__sub_8265CAD8(real, base);
+    cur = real.r3.u64;
+  }
+  const uint64_t rebased = (cur + kBaseAlign - 1) & ~(kBaseAlign - 1);
+  g_base_ns.store(rebased, std::memory_order_relaxed);
+  g_base_tick.store(ticks, std::memory_order_relaxed);
+  g_active.store(true, std::memory_order_release);
+  REXLOG_INFO("[det] tick clock re-based at sim tick {}: {} ns -> {} ns", ticks, cur, rebased);
 }
