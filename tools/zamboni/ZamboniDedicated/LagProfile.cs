@@ -44,11 +44,12 @@ public sealed class LagProfile
         if (!IPAddress.TryParse(host[0], out var ip)) throw new FormatException($"'{host[0]}' is not an IP address");
         profile.Ip = ip;
         profile.Port = host.Length > 1 ? int.Parse(host[1], CultureInfo.InvariantCulture) : 0;
+        int pos = 0; // positional values count among themselves, not against named ones
         for (int i = 1; i < parts.Length; i++)
         {
             var kv = parts[i].Split('=', 2);
             string key = kv.Length == 2 ? kv[0].ToLowerInvariant()
-                : i - 1 < Positional.Length ? Positional[i - 1] : throw new FormatException($"too many values at '{parts[i]}'");
+                : pos < Positional.Length ? Positional[pos++] : throw new FormatException($"too many values at '{parts[i]}'");
             profile.Set(key, kv[^1]);
         }
         if (profile.Seed is { } seed)
@@ -64,18 +65,19 @@ public sealed class LagProfile
         double D(string s) => double.Parse(s, CultureInfo.InvariantCulture);
         int I(string s) => int.Parse(s, CultureInfo.InvariantCulture);
         (string, string) Pair(string s) => s.Split(':') is [var a, var b] ? (a, b) : throw new FormatException($"'{s}' is not <a>:<b>");
+        double Chance(double c) => c is >= 0 and <= 1 ? c : throw new FormatException($"chance {c} is outside 0..1");
         switch (key)
         {
             case "delay": DelayMs = I(value); break;
             case "jitter": JitterMs = I(value); break;
-            case "loss": Loss = D(value); break;
+            case "loss": Loss = Chance(D(value)); break;
             case "start": StartS = D(value); break;
             case "length": LengthS = D(value); break;
             case "every": EveryS = D(value); break;
             case "seed": Seed = I(value); break;
             case "burst":
                 var (chance, length) = Pair(value);
-                BurstChance = D(chance);
+                BurstChance = Chance(D(chance));
                 BurstLength = Math.Max(1, D(length));
                 break;
             case "hitch":

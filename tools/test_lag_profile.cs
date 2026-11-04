@@ -42,6 +42,10 @@ internal static class LagProfileTests
         Check(a == b, "same seed, same drops");
         Check(a != c, "uplink and downlink draw separately");
 
+        // Positional values count among themselves, whatever named ones sit before them.
+        var mixedOrder = LagProfile.Parse("192.0.2.1:40000,dir=down,80,20");
+        Check(mixedOrder.DelayMs == 80 && mixedOrder.JitterMs == 20 && mixedOrder.Loss == 0, "positional after named");
+
         // Loss rate.
         int n = 200000;
         int lost = Pattern(LagProfile.Parse("192.0.2.1,loss=0.02,seed=1"), false, n).Count(ch => ch == 'x');
@@ -63,7 +67,7 @@ internal static class LagProfileTests
         Check(Math.Abs(hitchy.Next(false, 20.1)!.Value - 410) < 1e-6, "100 ms into a 500 ms hitch: held 400 + 10");
         Check(hitchy.Next(false, 20.6) == 10, "after the hitch: just the delay");
 
-        foreach (var bad in new[] { "nonsense,1,2", "192.0.2.1,dir=sideways", "192.0.2.1,burst=0.1", "192.0.2.1,colour=red", "192.0.2.1,1,2,0,0,0,0,9" })
+        foreach (var bad in new[] { "nonsense,1,2", "192.0.2.1,dir=sideways", "192.0.2.1,burst=0.1", "192.0.2.1,colour=red", "192.0.2.1,1,2,0,0,0,0,9", "192.0.2.1,loss=20", "192.0.2.1,burst=2:3" })
         {
             try
             {
