@@ -31,6 +31,7 @@ FIELDS = {
 }
 SIGNED = {"arrival_offset_ms_p50", "arrival_offset_ms_p95"}  # early arrivals are negative
 MAX_DETAIL = 2048
+NET_KEYS = {"port", "host", "hostname", "ip", "addr", "address"}  # detail keys that would carry what the contract bans
 # Addresses never belong in a line; catches the ones a sender slips into reason/detail text.
 ADDRESS_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){3,7}")
 TICK_HZ = 30           # relay ticks per second: what loss is counted against
@@ -39,12 +40,20 @@ GAME_TTL = 60 * 60     # a game stays in the admin view this long after its last
 MAX_GAMES = 500
 STREAM_IDLE = 10 * 60  # a scoreboard stream quiet this long starts a new game's timeline
 MAX_EVENTS = 30
+# The numbers a game may upload as netstats: the relay's per-player and per-match names (the same
+# stats seen from the client) and a few only the client has. Any other key is dropped.
+NETSTAT_FIELDS = (FIELDS["player"] | FIELDS["ticks"] | {"frame_ms_p50", "frame_ms_p99", "frame_ms_max", "stalls",
+                                                         "catchup_ticks", "desyncs", "mispredictions"}) - {"slot"}
 NETSTATS_TTL = 24 * 3600
 MAX_NETSTATS = 20000
 
 
 def _number(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _refuse(name):
+    raise ValueError(name)
 
 
 def _int(x) -> bool:
@@ -65,7 +74,8 @@ def valid(o) -> bool:
             return False
         if "reason" in o and not (isinstance(o["reason"], str) and len(o["reason"]) <= 200):
             return False
-        if "detail" in o and not (isinstance(o["detail"], dict) and len(json.dumps(o["detail"])) <= MAX_DETAIL):
+        if "detail" in o and not (isinstance(o["detail"], dict) and len(json.dumps(o["detail"])) <= MAX_DETAIL
+                                  and not NET_KEYS & {k.lower() for k in o["detail"]}):
             return False
         return not ADDRESS_RE.search(json.dumps([o.get("reason"), o.get("detail")]))
     if kind not in FIELDS or set(o) - COMMON - FIELDS[kind]:
@@ -98,7 +108,9 @@ def robust_summary(by_account: dict) -> dict:
     kept = medians
     if len(medians) >= 4:
         q1, _, q3 = statistics.quantiles(medians, n=4, method="inclusive")
-        fence = 3 * (q3 - q1)
+        # IQR 0: most accounts share one value (counts of resends, silences), and a fence of
+        # width 0 would drop every account that has any. Keep all then.
+        fence = 3 * (q3 - q1) if q3 > q1 else math.inf
         kept = [m for m in medians if q1 - fence <= m <= q3 + fence]
     return {"accounts": len(kept), "dropped": len(medians) - len(kept),
             "p50": statistics.median(kept) if kept else None, "mean": statistics.fmean(kept) if kept else None}
@@ -122,9 +134,10 @@ class Telemetry:
         if self._pruned != day.isoformat():
             self._pruned = day.isoformat()
             oldest = (day - datetime.timedelta(days=self.days)).isoformat()
-            for f in self.folder.glob("*-????-??-??.jsonl"):
-                if f.stem[-10:] < oldest:
-                    f.unlink(missing_ok=True)
+            for prefix_ in ("telemetry", "netstats"):  # only our own files: the folder may be shared
+                for f in self.folder.glob(f"{prefix_}-????-??-??.jsonl"):
+                    if f.stem[-10:] < oldest:
+                        f.unlink(missing_ok=True)
         with open(self.folder / f"{prefix}-{day.isoformat()}.jsonl", "a", encoding="utf-8") as out:
             out.writelines(line + "\n" for line in lines)
 
@@ -136,7 +149,7 @@ class Telemetry:
             if not raw.strip():
                 continue
             try:
-                o = json.loads(raw)
+                o = json.loads(raw, parse_constant=_refuse)  # NaN/Infinity would break strict readers of the file
             except ValueError:
                 o = None
             if valid(o):
@@ -220,7 +233,7 @@ class Telemetry:
     def netstats(self, account: int, body: dict, now: float | None = None) -> int:
         """A player's own connection stats (POST /api/netstats): the numbers kept, by account."""
         now = time.time() if now is None else now
-        stats = {k[:40]: v for k, v in list(body.items())[:64] if k != "game" and _number(v)}
+        stats = {k: v for k, v in body.items() if k in NETSTAT_FIELDS and _number(v)}
         if not stats:
             return 0
         line = {"ts": int(now * 1000), "account": account, "stats": stats}

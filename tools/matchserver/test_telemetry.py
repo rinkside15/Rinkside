@@ -56,6 +56,28 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual((s["accounts"], s["dropped"], s["p50"]), (4, 1, 56.5))
         self.assertEqual(telemetry.robust_summary({}), {"accounts": 0, "dropped": 0, "p50": None, "mean": None})
 
+    def test_robust_summary_mostly_equal(self):
+        # Most accounts at 0 makes the IQR 0: the few with resends must still count.
+        s = telemetry.robust_summary({i: [0] for i in range(20)} | {30: [1], 31: [3], 32: [5]})
+        self.assertEqual((s["accounts"], s["dropped"]), (23, 0))
+        self.assertGreater(s["mean"], 0)
+
+    def test_valid_strict(self):
+        ev = {"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "join"}
+        self.assertFalse(telemetry.valid(dict(ev, detail={"port": 3659})))
+        self.assertFalse(telemetry.valid(dict(ev, detail={"Host": "relay.example.invalid"})))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = telemetry.Telemetry(pathlib.Path(tmp))
+            body = json.dumps(dict(ev, detail={"x": 1})).replace('"x": 1', '"x": NaN').encode()
+            self.assertEqual(t.ingest(body), (0, 1))
+
+    def test_retention_only_own_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = pathlib.Path(tmp, "backup-2000-01-01.jsonl")
+            other.write_text("x")
+            telemetry.Telemetry(pathlib.Path(tmp), days=1).ingest(json.dumps(PLAYER).encode(), 1_700_000_000.0)
+            self.assertTrue(other.exists())
+
     def test_ingest_and_retention(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = telemetry.Telemetry(pathlib.Path(tmp), days=2)
@@ -84,22 +106,22 @@ class TelemetryTest(unittest.TestCase):
         def push(name, home, away, at, **kw):
             t.board(name, dict(BOARD, home_score=home, away_score=away, **kw), at)
 
-        push("alice", 0, 0, now)
-        push("alice", 1, 0, now + 10, period="2", clock="5:00")   # home scores
-        push("bob", 0, 0, now + 11)                                # bob's first board: no goal
-        push("bob", 1, 0, now + 12)                                # the same goal, reported later
-        push("alice", 2, 1, now + 20)                              # both rose (a push missed): no goal
-        push("alice", 2, 2, now + 30, period="OT")                 # away scores
-        push("bob", 0, 0, now + 31)                                # a reset: a new baseline, nothing counted
-        push("bob", 1, 0, now + 40)                                # ...so this counts again only for bob
-        events = t.events(["Alice", "Bob"], 60, now + 41)
+        push("user_1", 0, 0, now)
+        push("user_1", 1, 0, now + 10, period="2", clock="5:00")   # home scores
+        push("user_2", 0, 0, now + 11)                                # user_2's first board: no goal
+        push("user_2", 1, 0, now + 12)                                # the same goal, reported later
+        push("user_1", 2, 1, now + 20)                              # both rose (a push missed): no goal
+        push("user_1", 2, 2, now + 30, period="OT")                 # away scores
+        push("user_2", 0, 0, now + 31)                                # a reset: a new baseline, nothing counted
+        push("user_2", 1, 0, now + 40)                                # ...so this counts again only for user_2
+        events = t.events(["User_1", "User_2"], 60, now + 41)
         self.assertEqual([(e["team"], e["home_score"], e["away_score"], e["period"]) for e in events],
                          [("home", 1, 0, 2), ("away", 2, 2, "OT")])
         self.assertEqual(events[0], {"t_ms": int((now + 10) * 1000), "type": "goal", "team": "home",
                                      "home_score": 1, "away_score": 0, "period": 2, "clock": "5:00"})
         # Other teams on the board: another game.
-        t.board("alice", dict(BOARD, home="(H)", away="(A)", home_score=3), now + 50)
-        self.assertEqual(t.events(["alice"], 60, now + 51), [])
+        t.board("user_1", dict(BOARD, home="(H)", away="(A)", home_score=3), now + 50)
+        self.assertEqual(t.events(["user_1"], 60, now + 51), [])
 
 
 class TelemetryServerTest(unittest.TestCase):
@@ -139,9 +161,9 @@ class TelemetryServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, key), (200, {"accepted": 3, "rejected": 1}))
         self.assertEqual(self.call("POST", "/api/server/telemetry", b"x" * (256 * 1024 + 1), key)[0], 413)
         # The game on the website: Blaze game 42, being played, with a scoreboard.
-        token = self.register("Alice")
-        self.call("POST", "/api/server/presence", {"players": {"Alice": "Playing"}, "games": [
-            {"id": "42", "mode": "Versus", "playing": True, "minutes": 3, "players": ["Alice", "bob"]}]},
+        token = self.register("User_1")
+        self.call("POST", "/api/server/presence", {"players": {"User_1": "Playing"}, "games": [
+            {"id": "42", "mode": "Versus", "playing": True, "minutes": 3, "players": ["User_1", "user_2"]}]},
             {"X-Server-Key": "blaze-key"})
         auth = {"Authorization": f"Bearer {token}"}
         self.assertEqual(self.call("POST", "/api/live", BOARD, auth)[0], 200)
@@ -183,14 +205,28 @@ class TelemetryServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/desync", b"NHLDSY1\0x", {"X-RinkSide-Ticket": ticket})[0], 200)
         self.assertEqual(self.call("POST", "/api/desync", b"NHLDSY1\0x", {"X-RinkSide-Ticket": "nope"})[0], 401)
 
+    def test_netstats_limited_without_guard(self):
+        self.server.stop()
+        self.server.accounts._db.close()
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0, 0,
+                                              server_key="blaze-key", tunnel_port=0, upload_guard=False)
+        self.server.start()
+        self.base = f"http://127.0.0.1:{self.server.http_port}"
+        auth = {"Authorization": f"Bearer {self.register('Netter2')}"}
+        n = matchserver.UPLOADS_PER_HOUR["netstats"]
+        statuses = [self.call("POST", "/api/netstats", {"rtt_ms": 50}, auth)[0] for _ in range(n + 1)]
+        self.assertEqual(statuses, [200] * n + [429])
+
     def test_netstats(self):
         token = self.register("Netter1")
         auth = {"Authorization": f"Bearer {token}"}
         self.assertEqual(self.call("POST", "/api/netstats", {"rtt_ms": 50})[0], 401)
         self.assertEqual(self.call("POST", "/api/netstats", {"name": "x"}, auth)[0], 400)
-        self.assertEqual(self.call("POST", "/api/netstats", {"rtt_ms": 50, "game": 42}, auth)[0], 200)
+        self.assertEqual(self.call("POST", "/api/netstats", {"rtt_ms": 50, "game": 42, "junk": 1}, auth)[0], 200)
+        self.assertEqual(self.call("POST", "/api/netstats", {"junk": 1}, auth)[0], 400)
         admin = self.call("GET", "/api/server/telemetry", headers={"X-Server-Key": "blaze-key"})[1]
         self.assertEqual(admin["netstats"]["rtt_ms"]["p50"], 50)
+        self.assertNotIn("junk", admin["netstats"])
 
 
 if __name__ == "__main__":

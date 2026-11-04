@@ -3099,10 +3099,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         def _uploader(self, kind: str) -> tuple[int, str]:
             """The account behind an upload: the launcher's sign-in, or (--upload-guard) the
             game ticket it gave the game; at most UPLOADS_PER_HOUR[kind] an hour each."""
-            if not upload_guard:
+            if not upload_guard and kind != "netstats":  # netstats stay limited: they fill the disk
                 return self._user()
             ticket = self.headers.get("X-RinkSide-Ticket", "")
-            user = accounts.user_for_ticket(ticket) if ticket and not self._token() else None
+            user = accounts.user_for_ticket(ticket) if ticket and upload_guard and not self._token() else None
             uid, name = user or self._user()
             wait = uploads[kind].wait(str(uid))
             if wait:
@@ -3517,7 +3517,8 @@ def main() -> None:
     ap.add_argument("--telemetry-dir", help="where the relay's and Blaze's telemetry lines and players' netstats "
                     "are kept, a JSONL file a UTC day (default: telemetry/ next to --db); off: no telemetry, "
                     "no /api/netstats, no live quality or goals on /api/lobbies")
-    ap.add_argument("--telemetry-days", type=int, default=30, help="days of telemetry files kept (default 30)")
+    ap.add_argument("--telemetry-days", type=lambda v: int(v) if int(v) >= 1 else ap.error("--telemetry-days must be at least 1"),
+                    default=30, help="days of telemetry files kept (default 30)")
     ap.add_argument("--upload-guard", choices=("on", "off"), default="on",
                     help="reports, sync traces and netstats: accept the game ticket as well as the sign-in, "
                     "and at most UPLOADS_PER_HOUR per account (default on)")
