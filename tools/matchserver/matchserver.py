@@ -3463,7 +3463,8 @@ class MatchServer:
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
                  telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True,
-                 node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14):
+                 node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
+                 ticklog_max_gb: float = 5):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3501,7 +3502,8 @@ class MatchServer:
         if node_keys:
             from ticklogs import TickLogs, parse_keys
             self.ticklogs = TickLogs(pathlib.Path(ticklog_dir or pathlib.Path(db).resolve().parent / "ticklogs"),
-                                     parse_keys(pathlib.Path(node_keys).read_text().splitlines()), ticklog_days)
+                                     parse_keys(pathlib.Path(node_keys).read_text().splitlines()), ticklog_days,
+                                     int(ticklog_max_gb * 1024 ** 3))
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
@@ -3568,6 +3570,8 @@ def main() -> None:
                     "(default: ticklogs/ next to --db)")
     ap.add_argument("--ticklog-days", type=lambda v: int(v) if int(v) >= 1 else ap.error("--ticklog-days must be at least 1"),
                     default=14, help="days shipped tick logs are kept (default 14)")
+    ap.add_argument("--ticklog-max-gb", type=float, default=5,
+                    help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3599,7 +3603,8 @@ def main() -> None:
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
-                         args.upload_guard == "on", args.node_keys, args.ticklog_dir, args.ticklog_days)
+                         args.upload_guard == "on", args.node_keys, args.ticklog_dir, args.ticklog_days,
+                         args.ticklog_max_gb)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

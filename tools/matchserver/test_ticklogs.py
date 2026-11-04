@@ -59,6 +59,19 @@ class TickLogsTest(unittest.TestCase):
             self.assertEqual(self.post(0, b"x" * 11)[0], 413)
         self.assertEqual(list(self.dir.iterdir()), [])
 
+    def test_total_is_capped_oldest_first(self):
+        other = [f"00000000-0000-4000-8000-00000000000{n}" for n in (2, 3)]
+        self.logs.max_total = 10
+        self.post(0, b"aaaa\n", uuid=other[0])
+        os.utime(self.dir / f"{other[0]}.jsonl", (1, 1))
+        self.post(0, b"bbbb\n", uuid=other[1])
+        # 5 + 5 + 5 > 10: the oldest file goes, the others stay.
+        self.assertEqual(self.post(0, b"cccc\n")[0], 200)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted([f"{other[1]}.jsonl", f"{UUID}.jsonl"]))
+        # One match alone past the cap: nothing else to drop, refused, and nothing written.
+        self.assertEqual(self.post(5, b"d" * 20)[0], 507)
+        self.assertEqual((self.dir / f"{UUID}.jsonl").read_bytes(), b"cccc\n")
+
     def test_old_files_are_deleted(self):
         self.post(0, b"a\n")
         old = self.dir / "00000000-0000-4000-8000-000000000002.jsonl"
