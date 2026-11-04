@@ -184,16 +184,6 @@ class TelemetryServerTest(unittest.TestCase):
             {"bad": 1})).encode()
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, {"X-Server-Key": "wrong"})[0], 403)
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, key), (200, {"accepted": 3, "rejected": 1}))
-        # Only the header announces the oversized body: the server answers 413 without reading a
-        # body, and closing with ~256 KB unread resets the connection before the client reads the
-        # answer (on ~1% of posts, seen on Windows).
-        conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
-        conn.putrequest("POST", "/api/server/telemetry")
-        for k, v in dict(key, **{"Content-Length": str(256 * 1024 + 1)}).items():
-            conn.putheader(k, v)
-        conn.endheaders()
-        self.assertEqual(conn.getresponse().status, 413)
-        conn.close()
         # The game on the website: Blaze game 42, being played, with a scoreboard.
         token = self.register("User_1")
         self.call("POST", "/api/server/presence", {"players": {"User_1": "Playing"}, "games": [
@@ -211,6 +201,19 @@ class TelemetryServerTest(unittest.TestCase):
         self.assertEqual(admin["games"][0]["game"], 42)
         self.assertEqual(admin["games"][0]["ticks"]["interval_ms_p99"], 34)
         self.assertEqual(admin["games"][0]["players"][1]["last"]["rtt_ms"], 200)
+
+    def test_oversized_body_gets_413(self):
+        # A real body past the limit, sent whole: answering before reading it and closing with it
+        # unread resets the connection while the client is still sending. The server reads (up
+        # to a bound) and drops it first. Both with a Content-Length and chunked.
+        body = b"x" * (telemetry.MAX_BODY + 512 * 1024)
+        for chunked in (False, True):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+            data = (body[i:i + 65536] for i in range(0, len(body), 65536)) if chunked else body
+            conn.request("POST", "/api/server/telemetry", data, {"X-Server-Key": "blaze-key"}, encode_chunked=chunked)
+            response = conn.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "request too large"}))
+            conn.close()
 
     def test_telemetry_rate_limit(self):
         self.server.stop()
