@@ -485,7 +485,8 @@ public sealed class Dedicated
                     {
                         player.ReliableConnection.LastEcho = sync.LocalTimestamp;
                         player.ReliableConnection.LastEchoReceivedTick = now;
-                        player.ReliableConnection.OnSyncReceived(sync.ReflectedTimestamp);
+                        // Older bundled entries carry stale timestamps (loss delay), so only the newest gives an RTT sample.
+                        if (j == 0) player.ReliableConnection.OnSyncReceived(sync.ReflectedTimestamp);
                     }
 
                     switch (subPacket)
