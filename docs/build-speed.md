@@ -71,11 +71,18 @@ last; retarget it or map the source path when debugging another checkout.
 - Existing build dirs were configured at the checkout path and keep building
   there (no sharing). Delete `out\build\<dir>` once to move a checkout onto the
   view; CMake refuses to reconfigure a build dir created at another path.
+- Build through the scripts, not `cmake --build out\build\<dir>` or `ninja`.
+  A build dir's `build.ninja` names sources by the view path, so a direct
+  build compiles whichever checkout the view points at, which may be another
+  worktree. Before a direct build (e.g. `--target nhllegacy_codegen`), check
+  `(Get-Item <view>).Target`.
 - `RINKSIDE_BUILD_VIEW=off` builds in place, as before.
 - `RINKSIDE_CACHE_DIR` (default `%LOCALAPPDATA%\rinkside-build-cache`) holds
   `ccache\`, `thinlto\` and `git\glslang.git`. Clear the caches by deleting the
   folder, or `ccache -d <dir>\ccache -C` for ccache alone. Both caches trim
   themselves to their caps. Stats: `ccache -d <dir>\ccache -s`.
+- The glslang mirror is never refreshed. If CMakeLists.txt moves glslang to a
+  newer tag, run `git -C <dir>\git\glslang.git fetch` once.
 - Cache settings are baked in at configure time: delete the build dir after
   installing or removing ccache.
 - glslang's 29 precompiled-header compiles are not cached (ccache needs
