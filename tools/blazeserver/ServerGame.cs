@@ -306,7 +306,7 @@ public class ServerGame
                     if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
                 }
             },
-            Program.ZamboniConfig.RollBackFailedJoins);
+            Program.ZamboniConfig.RollBackFailedJoins, RemoveGame);
 
         // Each player hears why they are in the game as they asked for it: the creator of a
         // dedicated game it asked for (resetDedicatedServer) that the server was reset, the
