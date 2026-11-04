@@ -264,6 +264,8 @@ code is 2 for a config error and 3 if the control port fails to bind.
 | `relay.ready_timeout_ms` | 5000 | |
 | `alert.port_use_pct`, `alert.clear_pct` | 80, 70 | Hysteresis |
 | `link.connect`, `link.node_id`, `link.key_file`, `link.site` | unset | M2. Set, the node dials Blaze (`host:port`) and opens **no** control port. The key file holds 64 hex characters; Blaze's `NodeKeysFile` has the same key under `node_id`. |
+| `drain_file` | unset | M2. Once this file exists the node drains (section 8); it deletes the file when it exits drained. |
+| `ticklog.dir`, `ticklog.url`, `ticklog.backlog_bytes` | unset, unset, 8 MiB | M2, needs `link`. Each relay gets `NHL_DEDICATED_TICKLOG=<dir>/<uuid>`, and the node ships that log to the match server at `url` (section 9, M2 as built). |
 
 **Port alert.**
 - `port_alert` fires once when the number of ports in use rises to at least `ceil(total × 80%)`. That is 80 of 100.
@@ -309,6 +311,12 @@ the link.
 | `link_up` | info | `blaze`, `node` (M2) |
 | `link_down` | warn | `error` (`bad MAC`, `no frame for 5 s`, ...), `retry_ms` (M2) |
 | `link_keep` | info | `kept`, `stopped`: instances stopped because `welcome.keep` did not list them (M2) |
+| `drain_started` | info | `by` (`drain_file` or `blaze`), `instances` (M2) |
+| `drained` | info | none; the node exits 0 next (M2) |
+| `ticklog_store_down`, `ticklog_store_up` | warn, info | `uuid`, `error`: the first failed post of an outage, and the first good one after it (M2) |
+| `ticklog_gap` | warn | `uuid`, `dropped`: unshipped bytes past `backlog_bytes` skipped (M2) |
+| `ticklog_shipped` | info | `uuid`, `bytes` (held by the store), `dropped` (M2) |
+| `ticklog_dropped` | warn | `uuid`, `bytes`, `unshipped`, `dropped`: the store stayed down for 10 min after the relay exited (M2) |
 
 Example:
 `{"ts_ms":1793865600123,"level":"warn","event":"port_alert","in_use":80,"total":100,"pct":80}`
@@ -325,6 +333,7 @@ Example:
   - The unit runs `ExecStart=/opt/rinkside/node/rinkside-node --config /opt/rinkside/node/node.json` with `Restart=on-failure`, `KillMode=control-group` and user `nhl`.
   - The relay is a self-contained `dotnet publish -r linux-x64|linux-arm64`, as `build_package.ps1` already does for Blaze.
   - A drain deploy of the relay flips `current`.
+  - A node upgrade is a drain deploy with two slots, `a` and `b`, each with its own config: its own `link.node_id` (both in Blaze's `NodeKeysFile`), half of the UDP range (for example 17600-17650 and 17650-17700) and its own `drain_file`. Start the new build in the idle slot, then create the old slot's `drain_file`. The old node takes no new games, Blaze places on the new one, and the old one exits 0 once Blaze has destroyed its last game and its tick logs have shipped. With `Restart=on-failure` a clean exit stays down. The units are not written yet.
 - **Linux, Docker** (regional hosts, plan 7.4):
   - One multi-arch image (linux/amd64, linux/arm64). The build stage runs `cargo build --release -p rinkside-node --locked` and `dotnet publish` of ZamboniDedicated. The runtime stage is a Debian slim base.
   - Compose with `network_mode: host`, so UDP ranges need no port mapping and relays bind the host's address. `restart: unless-stopped`.
@@ -360,7 +369,14 @@ Example:
 - `ServerFailure` takes the game's UUID and a reason. Games whose relay ended abnormally stay mapped to their node, so Blaze's Destroy still frees the port. A lost node's games are forgotten.
 - A node may only report on games Blaze placed on it.
 - Tested: Rust unit and integration tests (`tests/link.rs`: wrong key, replay, silent Blaze, `keep`), `tools/test_node_link.ps1` (Blaze side and void rule), and steps 8-10 of `tools/test_orchestrator_e2e.ps1` (real node and relays: crashed relay and killed node void their games, the waiting forfeit is cancelled). Not run in a rig match with real games.
-- Not built: drain (needs an operator trigger: production Blaze has no console), alert frames, and tick-log shipping (needs the match-server endpoint, and `--managed` relays get no game id, so they write no tick log yet).
+- Drain (branch impl/orch-m2b). The trigger is on the host, `drain_file` (production Blaze has no console), or contract C's `drain` frame, which Blaze has no caller for yet. A draining node answers reserves `no_capacity` and heartbeats `draining: true` at once, so Blaze's placement, which already skipped draining nodes, goes elsewhere. Running games go on. Once the last is destroyed and its tick log shipped, the node logs `drained` and exits 0.
+- Tick-log shipping (branch impl/orch-m2b).
+  - No relay change: the node sets `NHL_DEDICATED_TICKLOG=<ticklog.dir>/<uuid>`, so each relay's log, `tick-0-<start>-<port>.jsonl` (managed relays have no game id), is alone in its directory.
+  - The node reads it every 500 ms and POSTs whole lines (at most 64 KiB) to the match server's `/api/ticklog/<uuid>?offset=N` with `X-Node` and `X-Node-Mac` = HMAC-SHA256(node key, `rinkside-ticklog-v1` || uuid || offset_be64 || body). It uses the node key, not the server key, so a game host cannot post results. The match server reads the same `NodeKeysFile` (`--node-keys`).
+  - The store appends at `offset` (a repeat is acknowledged, a gap gets 409 and its size) to `<uuid>.jsonl`, keeps files 14 days and caps a match at 64 MB (`tools/matchserver/ticklogs.py`).
+  - The relay never waits: it writes its own file. While the store is down the node retries with backoff up to 30 s. The unshipped part is capped at `backlog_bytes` per match; older lines are skipped, counted, and marked with a `{"k":"ship_gap","dropped":N}` line. After the relay exits, an unreachable store is retried for 10 min, then the log is dropped and counted. The directory is deleted either way.
+  - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by file and by frame; shipping through a store outage), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
+- Not built: alert frames; Blaze's own drain trigger; shipping logs left on disk by a node that crashed.
 
 **M3: referees (plan Phase 3; needs the client's server mode, plan 2.7).**
 - **Same stdio contract.** Events add `lag_ms`, `digest` and `cpu_ms`.
