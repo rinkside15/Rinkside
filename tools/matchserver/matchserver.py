@@ -2932,6 +2932,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             return ApiError(413, message)
 
         def _length(self) -> int:
+            self._unread = False
             n = int(self.headers.get("Content-Length") or 0)
             if n < 0:  # read(-1) would read until the client closes, past every limit
                 raise ApiError(400, "bad Content-Length")
@@ -2939,6 +2940,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
+            self._unread = False
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
                 data, dropped = b"", None  # dropped: bytes read past the limit, once over it
                 while True:
@@ -3178,6 +3180,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self._send(200, {"status": status})
 
         def _dispatch(self, method: str) -> None:
+            self._unread = method == "POST"
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if gmc is not None and path.startswith("/nhl16_hm/"):
@@ -3459,10 +3462,21 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 else:
                     raise ApiError(404, "not found")
             except ApiError as e:
+                self._drain()
                 self._send(e.status, {"error": e.message})
             except Exception:
                 log.exception("unhandled error")
+                self._drain()
                 self._send(500, {"error": "internal error"})
+
+        def _drain(self) -> None:
+            """Reads a body no route read (refused before reading it, or no such route): answering
+            with it unread resets the connection, sometimes before the client reads the answer."""
+            if self._unread:
+                try:
+                    self._raw_body(MAX_DRAIN)
+                except ApiError:
+                    pass
 
         def do_GET(self):
             self._dispatch("GET")

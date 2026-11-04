@@ -65,6 +65,17 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
+    def test_refusal_reads_the_body_first(self):
+        # The body arrives after the headers, as a later segment: a server that answers and closes
+        # without reading it gets it on a closed socket and resets the connection, losing its answer.
+        for path, status in (("/api/live", b"401"), ("/api/no-such-route", b"404")):
+            with socket.create_connection(("127.0.0.1", self.server.http_port), timeout=5) as s:
+                s.sendall(f"POST {path} HTTP/1.0\r\nContent-Length: 2\r\n\r\n".encode())
+                time.sleep(0.2)
+                s.sendall(b"{}")
+                time.sleep(0.2)
+                self.assertEqual(s.makefile("rb").read().split(b" ")[1], status, path)
+
     def test_game_ticket_needs_newest_release(self):
         token = self.register("Alice_1")
         # No --updates folder: any launcher gets a ticket.
