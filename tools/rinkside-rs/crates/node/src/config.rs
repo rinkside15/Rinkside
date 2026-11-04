@@ -31,6 +31,8 @@ pub struct Control {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Relay {
+    /// Must be the relay itself, or a wrapper that execs it: the node reaps on stdout EOF,
+    /// which a wrapper leaving a grandchild holding the pipe would never produce.
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -99,8 +101,8 @@ impl Config {
         if !private(c.control.bind) {
             return Err(format!("control.bind {} is not a loopback or private address", c.control.bind));
         }
-        if c.port_range_start >= c.port_range_end {
-            return Err("port_range_start must be below port_range_end".into());
+        if c.port_range_start == 0 || c.port_range_start >= c.port_range_end {
+            return Err("port_range_start must be 1 or more and below port_range_end".into());
         }
         if !(c.alert.clear_pct <= c.alert.port_use_pct && c.alert.port_use_pct <= 100) {
             return Err("alert needs clear_pct <= port_use_pct <= 100".into());
@@ -125,6 +127,13 @@ mod tests {
         assert_eq!((c.control.port, c.port_range_start, c.port_range_end), (3737, 17600, 17700));
         assert_eq!(c.control.bind, IpAddr::from([127, 0, 0, 1]));
         assert_eq!((c.alert.port_use_pct, c.alert.clear_pct, c.relay.ready_timeout_ms), (80, 70, 5000));
+    }
+
+    #[test]
+    fn port_range_cannot_start_at_zero() {
+        let c = |s: u16| format!(r#"{{"public_host":"127.0.0.1","relay":{{"command":"x"}},"port_range_start":{s}}}"#);
+        assert!(Config::load(&c(0)).is_err());
+        assert!(Config::load(&c(1)).is_ok());
     }
 
     #[test]

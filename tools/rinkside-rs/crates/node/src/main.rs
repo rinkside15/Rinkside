@@ -59,9 +59,18 @@ fn main() {
         status.status();
         thread::sleep(STATUS_EVERY);
     });
-    for conn in listener.incoming().flatten() {
-        let node = node.clone();
-        thread::spawn(move || serve(&node, conn));
+    for conn in listener.incoming() {
+        match conn {
+            Ok(conn) => {
+                let node = node.clone();
+                thread::spawn(move || serve(&node, conn));
+            }
+            Err(e) => {
+                // Persistent errors (out of file handles) must not spin the loop.
+                emit("warn", "accept_failed", json!({"error": e.to_string()}));
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
     }
 }
 

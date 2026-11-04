@@ -299,7 +299,6 @@ impl Node {
 
     fn start_h2h(self: &Arc<Self>, port: u16, attempt: u32, mut inst: Instance) -> Result<(), bool> {
         let bind = self.cfg.relay.env.get("NHL_DEDICATED_BIND").and_then(|b| b.parse().ok());
-        let mut st = lock(&self.state);
         match h2h::start(self.clone(), bind.unwrap_or(IpAddr::from([0, 0, 0, 0])), port) {
             Ok(h) => {
                 inst.run = Run::H2h(h);
@@ -309,11 +308,11 @@ impl Node {
                 let mut ready = tags;
                 ready["ready_ms"] = json!(0);
                 emit("info", "instance_ready", ready);
-                st.instances.insert(port, inst);
+                lock(&self.state).instances.insert(port, inst);
                 Ok(())
             }
             Err(e) => {
-                st.ports.give(port);
+                lock(&self.state).ports.give(port);
                 emit("error", "relay_start_failed", inst.tags(port, json!({"code": null, "attempt": attempt, "error": e.to_string()})));
                 Err(true)
             }

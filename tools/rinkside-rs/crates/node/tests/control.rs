@@ -227,6 +227,33 @@ fn hung_relay_is_killed_after_5s_and_only_then_frees_its_port() {
 }
 
 #[test]
+fn relay_that_never_reads_stdin_is_still_killed() {
+    let node = Node::start("deaf", (47710, 47711), json!({"relay": {"env": {"FAKE_RELAY": "deaf"}}}));
+    let a = guid(1);
+    assert_eq!(node.status(&reserve(&a, 2, "P", 3939)), 1);
+    // Big joins fill the pipe so a join write blocks while holding the stdin lock.
+    let big = "1".repeat(8000);
+    let frame = join(&a, 0).replace("192.0.2.10", &big);
+    let control = node.control;
+    for _ in 0..16 {
+        let frame = frame.clone();
+        thread::spawn(move || {
+            if let Ok(mut c) = TcpStream::connect(("127.0.0.1", control)) {
+                let _ = c.write_all(format!("{frame}
+").as_bytes());
+                let _ = c.read_to_string(&mut String::new());
+            }
+        });
+    }
+    thread::sleep(Duration::from_millis(1500));
+    let t0 = Instant::now();
+    assert_eq!(node.status(&destroy(&a)), 1);
+    node.expect("instance_stopped", |v| v["uuid"] == a.as_str() && v["requested"] == true);
+    assert!(t0.elapsed() < Duration::from_secs(8), "{:?}", t0.elapsed());
+    assert!(port_free(47710));
+}
+
+#[test]
 fn ready_timeout_answers_error_and_frees_the_port() {
     let node = Node::start(
         "noready",

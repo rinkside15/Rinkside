@@ -121,12 +121,14 @@ pub fn send(ctl: &Ctl, line: &Value) -> bool {
 
 /// `stop`, then EOF; killed if still running after 5 s.
 pub fn stop(ctl: Arc<Ctl>) {
-    send(&ctl, &serde_json::json!({"cmd": "stop"}));
-    lock(&ctl.stdin).take();
+    // The timer starts first: a write to a hung relay's full pipe blocks until the kill.
+    let killer = ctl.clone();
     thread::spawn(move || {
         thread::sleep(KILL_AFTER);
-        kill(&ctl);
+        kill(&killer);
     });
+    send(&ctl, &serde_json::json!({"cmd": "stop"}));
+    lock(&ctl.stdin).take();
 }
 
 pub fn kill(ctl: &Ctl) {

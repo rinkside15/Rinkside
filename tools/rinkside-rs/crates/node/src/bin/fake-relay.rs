@@ -1,7 +1,7 @@
 //! Test double for contract B (docs/orchestrator-design.md section 5). Binds its UDP
 //! port on 127.0.0.1 for real, so a taken port gives exit 3. Datagrams to that port
 //! drive it: "leave <slot>", "play", "end" (self-stop) and "crash" (exit 7).
-//! FAKE_RELAY=hang ignores stop and EOF; FAKE_RELAY=noready never says ready.
+//! FAKE_RELAY=hang ignores stop and EOF; FAKE_RELAY=noready never says ready; FAKE_RELAY=deaf says ready and never reads stdin.
 //! Both give up after 20 s so a failed test leaves no process behind.
 
 use std::io::BufRead;
@@ -28,6 +28,10 @@ fn main() {
     }
     let Ok(sock) = UdpSocket::bind(("127.0.0.1", port)) else { exit(3) };
     let mode = std::env::var("FAKE_RELAY").unwrap_or_default();
+    if mode == "deaf" {
+        say(&format!(r#"{{"ev":"ready","port":{port}}}"#));
+        linger();
+    }
     if mode == "noready" {
         linger();
     }
