@@ -54,6 +54,7 @@ public class ServerGame
     public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
+    private int _topologyReported;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -268,52 +269,61 @@ public class ServerGame
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
-        ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
-        ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
-        ReplicatedGamePlayer replicatedGamePlayer;
-        switch (ZamboniTopology)
-        {
-            case ZamboniTopology.PeerHosted:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
-                break;
-            case ZamboniTopology.Relayed:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+        if (Interlocked.Exchange(ref _topologyReported, 1) == 0) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
+        ReplicatedGamePlayer replicatedGamePlayer = default;
+        await GameJoin.AddAsync(ServerPlayers, ReplicatedGamePlayers, serverPlayer.UserIdentification.mAccountId, serverPlayer,
+            joined => ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, joined),
+            () =>
+            {
+                switch (ZamboniTopology)
                 {
-                    IpAddress = new IpAddress
-                    {
-                        mIp = Instance!.Value.mIp,
-                        mPort = Instance!.Value.mPort,
-                    },
-                });
-                break;
-            case ZamboniTopology.Dedicated:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
+                    case ZamboniTopology.PeerHosted:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
+                        break;
+                    case ZamboniTopology.Relayed:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+                        {
+                            IpAddress = new IpAddress
+                            {
+                                mIp = Instance!.Value.mIp,
+                                mPort = Instance!.Value.mPort,
+                            },
+                        });
+                        break;
+                    case ZamboniTopology.Dedicated:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException();
+                }
 
-        rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
-
-        ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
-
-        if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
-        {
-            var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
-            if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
-        }
+                rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
+                return replicatedGamePlayer;
+            },
+            async () =>
+            {
+                if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
+                {
+                    var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
+                    if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+                }
+            },
+            Program.ZamboniConfig.RollBackFailedJoins, RemoveGame);
+        ReportTrust.Note(ReplicatedGameData.mGameId, serverPlayer.UserIdentification.mAccountId);
 
         // Each player hears why they are in the game as they asked for it: the creator of a
         // dedicated game it asked for (resetDedicatedServer) that the server was reset, the
         // creator of a friend's Versus game (createGame, also on a dedicated server) that it
         // created it, a player matchmaking found the game for its matchmaking result (else it
         // leaves the game it did not ask for).
+        var roster = ReplicatedGamePlayers.Values.ToList();
         GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
         {
             mGameData = ReplicatedGameData,
-            mGameRoster = ReplicatedGamePlayers.Values.ToList(),
+            mGameRoster = roster,
             mGameSetupReason = setupReason
         }, true);
+        TelemetryForwarder.Joined(this, replicatedGamePlayer.mSlotId, roster);
 
         ServerPlayers.Values.ToList().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
@@ -354,6 +364,7 @@ public class ServerGame
 
     private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
+        TelemetryForwarder.Left(this, leaver.UserIdentification.mAccountId, reason);
         bool wasInMatch = InGameSince != null && ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId);
         if (PlayedSeconds() is double played && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
@@ -439,6 +450,7 @@ public class ServerGame
 
     private void RemoveGame()
     {
+        TelemetryForwarder.Ended(this);
         _ = GameServerCommunicator.DestroyInstance(this);
 
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()

@@ -477,6 +477,30 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/server/results", unknown, headers=key)[1]["status"],
                          "no account Nobody")
 
+    def test_server_posts_idempotent(self):
+        # A retried post (same Idempotency-Key) gets the first answer and changes nothing;
+        # the key is per endpoint, and a post without one behaves as before.
+        self.register("Home1")
+        self.register("Away1")
+        key = {"X-Server-Key": "blaze-key", "Idempotency-Key": "uuid-1"}
+        result = {"match_id": "uuid-1", "mode": "ranked_versus", "host": "Home1", "guest": "Away1",
+                  "host_score": 1, "guest_score": 0}
+        forfeit = {"match_id": "uuid-1", "mode": "ranked_versus", "quitter": "Away1", "opponent": "Home1",
+                   "elapsed": 600}
+        club = {"game_id": "uuid-1", "home": {"id": 1, "name": "Ducks", "score": 2},
+                "away": {"id": 2, "name": "Kings", "score": 1}}
+        for path, body, first in (("/api/server/results", result, "confirmed"),
+                                  ("/api/server/forfeit", forfeit, "already recorded"),
+                                  ("/api/server/club-game", club, "recorded")):
+            for _ in range(2):
+                self.assertEqual(self.call("POST", path, body, headers=key), (200, {"status": first}), path)
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers={"X-Server-Key": "blaze-key"}),
+                         (200, {"status": "already recorded"}))
+        # A bad server key never reads the stored answer.
+        self.assertEqual(self.call("POST", "/api/server/results", result,
+                                   headers={"X-Server-Key": "no", "Idempotency-Key": "uuid-1"})[0], 403)
+        self.assertEqual(self.call("GET", "/api/players/Home1")[1]["games"], 1)
+
     def test_game_tunnel(self):
         import struct
         port = self.server.tunnel.port

@@ -206,6 +206,12 @@
   .b-row .team { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .b-row .goals { font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .b-row.trail .abbr, .b-row.trail .goals { color: var(--ink-3); }
+  /* Goals so far, in the board's columns: team, when, the score after it. */
+  .goal-list { list-style: none; padding: 0 0 12px; margin-top: 12px; display: grid; gap: 2px; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .goal-list li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 12px; }
+  .goal-list b { font-weight: 800; letter-spacing: .04em; color: var(--ink-2); }
+  .goal-list .after { font-weight: 700; color: var(--ink-2); }
+  .conn-team { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; margin-top: 18px; }
   .versus .vs { align-self: center; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--ink-3); }
   .side h4 { margin: 0 0 8px; font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
@@ -936,6 +942,8 @@
     NJ: "New Jersey", NJD: "New Jersey", NYI: "NY Islanders", NYR: "NY Rangers", OTT: "Ottawa", PHI: "Philadelphia",
     PIT: "Pittsburgh", SJ: "San Jose", SJS: "San Jose", SEA: "Seattle", STL: "St. Louis", TB: "Tampa Bay", TBL: "Tampa Bay",
     TOR: "Toronto", UTA: "Utah", VAN: "Vancouver", VGK: "Vegas", WSH: "Washington", WPG: "Winnipeg" };
+  const SIDES = ["away", "home"];
+  const QUALITY = { good: ["Good", "var(--good)"], fair: ["Fair", "var(--rank-4)"], poor: ["Poor", "var(--bad)"] };
   function gameCard(g) {
     const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
     const sc = g.playing ? g.score : null;
@@ -950,6 +958,20 @@
         `<div class="b-row${goals < other ? " trail" : ""}"><span class="abbr">${esc(abbr)}</span>
           <span class="team">${esc(NHL_TEAMS[abbr] || (side === "away" ? "Away" : "Home"))}</span>
           <span class="goals">${num(goals)}</span></div>`).join("")}</div>` : "";
+    // Optional live extras from newer servers; an older one sends neither and nothing shows.
+    const abbrOf = (team) => esc(sc && sc[team] || (team === "away" ? "Away" : "Home"));
+    const goals = sc && Array.isArray(g.events) ? g.events.filter((e) => e && e.type === "goal" && SIDES.includes(e.team)
+      && Number.isInteger(e.away_score) && Number.isInteger(e.home_score)) : [];
+    const timeline = goals.length ? `<ol class="goal-list" aria-label="Goals">${goals.map((e) =>
+      `<li><b>${abbrOf(e.team)}</b><span>${[e.period, e.clock].filter((v) => v !== undefined && v !== null && v !== "").map(esc).join(" &middot; ")}</span>
+        <span class="after"><span class="sr">${abbrOf("away")} ${num(e.away_score)}, ${abbrOf("home")} ${num(e.home_score)}</span><span aria-hidden="true">${num(e.away_score)}-${num(e.home_score)}</span></span></li>`).join("")}</ol>` : "";
+    // Only the grade shows, never the numbers behind it. Away first, as on the board.
+    const graded = sc && g.quality && Array.isArray(g.quality.players) ? g.quality.players.filter((p) => p && QUALITY[p.grade]) : [];
+    const conn = graded.length ? `<p class="room-kind">Connection${[...SIDES, null].map((team) => {
+      const list = graded.filter((p) => (SIDES.includes(p.team) ? p.team : null) === team);
+      return list.length ? `<span class="conn-team">${team ? `<span>${abbrOf(team)}</span>` : ""}${list.map((p) =>
+        `<span class="kind" role="img" aria-label="${team ? abbrOf(team) + " player" : "Player"}: ${p.grade} connection" style="--kind-c:${QUALITY[p.grade][1]}">${QUALITY[p.grade][0]}</span>`).join("")}</span>` : "";
+    }).join("")}</p>` : "";
     // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
     let who;
     const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
@@ -963,7 +985,7 @@
     return `<article class="card room game${sc ? " has-board" : ""}">
       <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
         <span class="room-count">${state}</span></div>
-      ${board}${who}
+      ${board}${timeline}${conn}${who}
     </article>`;
   }
   function loadLobbies() {
