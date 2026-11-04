@@ -141,16 +141,20 @@ public sealed class NodeLinkServer
             node = new Node(id, site ?? "", stream, new LinkChannel(session, LinkChannel.FromBlaze)) { InUse = listed.Count, Total = total };
             // Replaced before the old connection closes, so closing it is no loss.
             Node? old = null;
-            _nodes.AddOrUpdate(id, node, (_, prev) => { old = prev; return node; });
-            old?.Closed.Cancel();
-
-            // A game Blaze placed here that the node no longer runs ended while the link was down.
             var keep = new List<Guid>();
-            foreach (var game in Games(id))
+            // Under the lock Closed() takes, so a reconnect sees the games either before an old
+            // connection's loss fails them or not at all.
+            lock (_loss)
             {
-                if (listed.Contains(game)) keep.Add(game);
-                else Fail(game, $"node {id} reconnected without it");
+                _nodes.AddOrUpdate(id, node, (_, prev) => { old = prev; return node; });
+                // A game Blaze placed here that the node no longer runs ended while the link was down.
+                foreach (var game in Games(id))
+                {
+                    if (listed.Contains(game)) keep.Add(game);
+                    else Fail(game, $"node {id} reconnected without it");
+                }
             }
+            old?.Closed.Cancel();
             await Send(node, new { t = "welcome", heartbeat_ms = HeartbeatMs, keep });
             Log($"node link: node {id} (site '{node.Site}', {total} ports) connected from {peer}; kept {keep.Count} games");
             _ = Heartbeats(node);
@@ -178,15 +182,20 @@ public sealed class NodeLinkServer
     }
 
     // The connection is gone. The node is lost unless it reconnects within LostAfter of its last frame.
+    private readonly object _loss = new();
+
     private async Task Closed(Node node)
     {
         node.Closed.Cancel();
         foreach (var pending in node.Pending.Values) pending.TrySetResult(null);
         var left = node.LastFrame + LostAfter - DateTime.UtcNow;
         if (left > TimeSpan.Zero) await Task.Delay(left);
-        if (!_nodes.TryRemove(new KeyValuePair<string, Node>(node.Id, node))) return;  // it reconnected
-        Log($"node link: node {node.Id} lost: no frame for {LostAfter.TotalSeconds:0} s");
-        foreach (var game in Games(node.Id)) Fail(game, $"node {node.Id} lost");
+        lock (_loss)
+        {
+            if (!_nodes.TryRemove(new KeyValuePair<string, Node>(node.Id, node))) return;  // it reconnected
+            Log($"node link: node {node.Id} lost: no frame for {LostAfter.TotalSeconds:0} s");
+            foreach (var game in Games(node.Id)) Fail(game, $"node {node.Id} lost");
+        }
     }
 
     // The node and its instance are gone, so Blaze forgets where the game ran.
