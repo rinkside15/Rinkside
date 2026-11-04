@@ -108,6 +108,8 @@ pub struct Instance {
     pub phase: Phase,
     /// Destroyed, reset or abandoned: unknown to Blaze. Its port frees when it exits.
     pub destroyed: bool,
+    /// Crashed. Never listed to Blaze, so a reconnect fails its game even if the crash went unreported.
+    abnormal: bool,
     pub run: Run,
 }
 
@@ -178,12 +180,12 @@ impl Node {
     }
 
     pub fn live_uuids(&self) -> Vec<String> {
-        lock(&self.state).instances.values().filter(|i| !i.destroyed).map(|i| i.uuid.clone()).collect()
+        lock(&self.state).instances.values().filter(|i| !i.destroyed && !i.abnormal).map(|i| i.uuid.clone()).collect()
     }
 
     pub fn heartbeat(&self) -> Value {
         let st = lock(&self.state);
-        let instances: Vec<&str> = st.instances.values().filter(|i| !i.destroyed).map(|i| i.uuid.as_str()).collect();
+        let instances: Vec<&str> = st.instances.values().filter(|i| !i.destroyed && !i.abnormal).map(|i| i.uuid.as_str()).collect();
         json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": false, "instances": instances})
     }
 
@@ -238,6 +240,7 @@ impl Node {
                 blaze: SocketAddr::new(peer, r.match_maker_z_protocol_port),
                 phase: Phase::Starting,
                 destroyed: false,
+                abnormal: false,
                 run: placeholder(),
             };
             let started = if r.topology == 2 {
@@ -497,6 +500,7 @@ impl Node {
         i.phase = Phase::Exited;
         let mut ev = i.tags(port, json!({"code": exit.code, "signal": exit.signal}));
         let abnormal = !matches!(exit.code, Some(0 | 4));
+        i.abnormal = abnormal;
         if !i.destroyed {
             // Blaze voids the game on an abnormal end (plan 7.6 rule 1).
             self.tell(json!({"t": "instance_ended", "uuid": i.uuid, "abnormal": abnormal, "code": exit.code}));
@@ -586,6 +590,7 @@ mod tests {
             blaze: "127.0.0.1:1".parse().unwrap(),
             phase: Phase::Running,
             destroyed: false,
+            abnormal: false,
             run: placeholder(),
         };
         st.instances.insert(port, inst);

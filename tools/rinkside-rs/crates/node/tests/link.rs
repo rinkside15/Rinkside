@@ -244,3 +244,21 @@ fn silent_blaze_is_lost_after_5s_and_welcome_keep_decides() {
     let hb = b2.recv("heartbeat");
     assert_eq!(hb["instances"], json!([kept]));
 }
+
+#[test]
+fn relay_crash_while_link_is_down_is_not_listed_on_reconnect() {
+    let node = Node::start("crashdown", (47730, 47732));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let g = guid(1);
+    b.send(reserve(1, &g));
+    b.recv("result");
+    // Blaze goes silent; the crash happens once the link is down, so instance_ended is dropped.
+    node.expect("link_down", |v| v["error"] == "no frame for 5 s");
+    udp(47730, "crash");
+    node.expect("instance_exit", |v| v["uuid"] == g.as_str());
+    let (mut b2, hello) = node.accept(&KEY);
+    assert_eq!(hello["instances"], json!([]), "a crashed relay is not claimed alive");
+    b2.send(welcome(&[]));
+    node.expect("link_keep", |v| v["stopped"] == 1);
+}
