@@ -22,6 +22,7 @@
 #include "src/dev_pad.h"
 #include "src/chat.h"
 #include "src/online/online.h"
+#include "src/online/probe.h"
 
 #include <algorithm>
 #include <atomic>
@@ -167,6 +168,7 @@ void Run(const std::string& line) {
   } else if (uint16_t bit = ButtonBit(cmd)) {
     uint32_t ms = 120;
     in >> ms;
+    nhl::probe::OnPress(bit);
     g_pad.buttons |= bit;
     Bump();
     Hold(ms);
@@ -236,6 +238,7 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
   std::memset(out, 0, sizeof(*out));
   out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed);
   out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load());
+  nhl::probe::OnPadSampled(out->gamepad.buttons);
   out->gamepad.left_trigger = std::max(real.gamepad.left_trigger, g_pad.lt.load());
   out->gamepad.right_trigger = std::max(real.gamepad.right_trigger, g_pad.rt.load());
   auto axis = [](int16_t r, int16_t s) { return s ? s : r; };

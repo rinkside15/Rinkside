@@ -444,6 +444,12 @@ bool UploadDesyncTrace(const std::string& data) {
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/desync", data, 60000).status == 200;
 }
 
+bool PostNetstats(const std::string& json) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/netstats", json).status == 200;
+}
+
 bool PostLiveScore(const std::string& json) {
   Client& c = TheClient();
   if (!c.Available()) return false;

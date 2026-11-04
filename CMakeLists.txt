@@ -137,6 +137,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
+    # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
+    target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
