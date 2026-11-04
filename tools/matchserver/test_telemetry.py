@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
 import time
@@ -97,8 +98,37 @@ class TelemetryTest(unittest.TestCase):
             t.ingest(json.dumps({"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "join",
                                  "slot": 0, "detail": {"team": "away"}}).encode(), now)
             self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "away")
+            # Blaze's report event (TelemetryForwarder.Reported): the reporter's slot and own side;
+            # a report without the reporter's line sends a null team, which maps nothing.
+            report = {"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "end", "slot": 0,
+                      "reason": "report", "detail": {"status": "FINISHED", "team": "home"}}
+            self.assertEqual(t.ingest(json.dumps(report).encode(), now), (1, 0))
+            self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "home")
+            self.assertEqual(t.ingest(json.dumps(dict(report, detail={"status": "FINISHED", "team": None})).encode(),
+                                      now), (1, 0))
+            self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "home")
             self.assertIsNone(t.quality(42, now + telemetry.QUALITY_TTL + 1))
             self.assertIsNone(t.quality(7, now))
+
+    def test_line_without_rtt_keeps_player(self):
+        # The relay's short final flush has no rtt_ms: the player keeps the last measured RTT and
+        # jitter (loss is the new line's), not dropping out of the list for an interval.
+        t = telemetry.Telemetry(pathlib.Path(tempfile.gettempdir()))
+        now = 1000.0
+        t.ingest(json.dumps(PLAYER).encode(), now)
+        flush = {k: v for k, v in PLAYER.items() if k not in ("rtt_ms", "jitter_ms")}
+        t.ingest(json.dumps(dict(flush, interval_s=1, resend_requests=3)).encode(), now + 10)
+        self.assertEqual(t.quality(42, now + 11)["players"], [{"slot": 0, "team": None, "grade": "poor", "rtt_ms": 60,
+                                                              "jitter_ms": 4, "loss_pct": 10.0}])
+        self.assertNotIn("rtt_ms", t.admin(now + 11)["games"][0]["players"][0]["last"])
+        # Never measured: still not listed.
+        t.ingest(json.dumps(dict(flush, slot=1)).encode(), now + 10)
+        self.assertEqual([p["slot"] for p in t.quality(42, now + 11)["players"]], [0])
+        # A slot reused by a new player (after a leave) does not inherit the old RTT.
+        t.ingest(json.dumps({"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "leave",
+                             "slot": 0}).encode(), now + 12)
+        t.ingest(json.dumps(dict(flush, slot=0)).encode(), now + 13)
+        self.assertIsNone(t.quality(42, now + 14))
 
     def test_goals(self):
         t = telemetry.Telemetry(pathlib.Path(tempfile.gettempdir()))
@@ -160,16 +190,6 @@ class TelemetryServerTest(unittest.TestCase):
             {"bad": 1})).encode()
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, {"X-Server-Key": "wrong"})[0], 403)
         self.assertEqual(self.call("POST", "/api/server/telemetry", lines, key), (200, {"accepted": 3, "rejected": 1}))
-        # Only the header announces the oversized body: the server answers 413 without reading a
-        # body, and closing with ~256 KB unread resets the connection before the client reads the
-        # answer (on ~1% of posts, seen on Windows).
-        conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
-        conn.putrequest("POST", "/api/server/telemetry")
-        for k, v in dict(key, **{"Content-Length": str(256 * 1024 + 1)}).items():
-            conn.putheader(k, v)
-        conn.endheaders()
-        self.assertEqual(conn.getresponse().status, 413)
-        conn.close()
         # The game on the website: Blaze game 42, being played, with a scoreboard.
         token = self.register("User_1")
         self.call("POST", "/api/server/presence", {"players": {"User_1": "Playing"}, "games": [
@@ -187,6 +207,28 @@ class TelemetryServerTest(unittest.TestCase):
         self.assertEqual(admin["games"][0]["game"], 42)
         self.assertEqual(admin["games"][0]["ticks"]["interval_ms_p99"], 34)
         self.assertEqual(admin["games"][0]["players"][1]["last"]["rtt_ms"], 200)
+
+    def test_oversized_body_gets_413(self):
+        # A real body past the limit, sent whole: answering before reading it and closing with it
+        # unread resets the connection while the client is still sending. The server reads (up
+        # to a bound) and drops it first. Both with a Content-Length and chunked.
+        body = b"x" * (telemetry.MAX_BODY + 512 * 1024)
+        for chunked in (False, True):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+            data = (body[i:i + 65536] for i in range(0, len(body), 65536)) if chunked else body
+            conn.request("POST", "/api/server/telemetry", data, {"X-Server-Key": "blaze-key"}, encode_chunked=chunked)
+            response = conn.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "request too large"}))
+            conn.close()
+
+    def test_negative_length_gets_400(self):
+        # read(-1) would read until the client closes: a negative length must not bypass the limit.
+        for headers, body in (({"Content-Length": "-1"}, b"x" * 4096),
+                              ({"Transfer-Encoding": "chunked"}, b"-1\r\n" + b"x" * 4096)):
+            with socket.create_connection(("127.0.0.1", self.server.http_port), timeout=5) as sock:
+                head = "".join(f"{k}: {v}\r\n" for k, v in {"X-Server-Key": "blaze-key", **headers}.items())
+                sock.sendall(f"POST /api/server/telemetry HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() + body)
+                self.assertIn(b" 400 ", sock.recv(4096).split(b"\r\n")[0])
 
     def test_telemetry_rate_limit(self):
         self.server.stop()

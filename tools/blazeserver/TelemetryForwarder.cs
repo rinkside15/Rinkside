@@ -46,10 +46,11 @@ public static class TelemetryForwarder
     public static void Left(ServerGame game, long accountId, PlayerRemovedReason reason) =>
         Event(game, "leave", Slot(game, accountId), reason.ToString());
 
-    // A game sent its report: the reporter's slot.
-    public static void Reported(ulong gameId, long accountId, string status)
+    // A game sent its report: the reporter's slot and its side (the match server's slot-to-team
+    // mapping). The report is the first place Blaze learns a side: slots carry none.
+    public static void Reported(ulong gameId, long accountId, string status, string? team)
     {
-        if (ServerManager.GetServerGame(gameId) is { } game) Event(game, "end", Slot(game, accountId), "report", new { status });
+        if (ServerManager.GetServerGame(gameId) is { } game) Event(game, "end", Slot(game, accountId), "report", new { status, team });
     }
 
     public static void Ended(ServerGame game) => Event(game, "end");

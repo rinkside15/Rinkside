@@ -235,6 +235,8 @@ def name_tag(rank: str, role: str = "") -> dict:
     color, glow = NAME_TAGS[role or rank]
     return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
+# The most of a too-large body read and dropped before its 413 (Handler._too_large).
+MAX_DRAIN = 1024 * 1024
 # Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
 LOGIN_FAILS_PER_IP = 20
 LOGIN_FAILS_PER_USER = 10
@@ -2918,22 +2920,43 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(raw)
 
+        def _too_large(self, message: str, unread: int) -> ApiError:
+            """A 413 after reading and dropping up to MAX_DRAIN of the unread body: answering while
+            the client is still sending resets the connection before it reads the answer."""
+            self.rfile.read(min(unread, MAX_DRAIN))
+            self.close_connection = True
+            return ApiError(413, message)
+
+        def _length(self) -> int:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:  # read(-1) would read until the client closes, past every limit
+                raise ApiError(400, "bad Content-Length")
+            return n
+
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-                data = b""
+                data, dropped = b"", None  # dropped: bytes read past the limit, once over it
                 while True:
                     size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size < 0:
+                        raise ApiError(400, "bad chunk size")
                     if size == 0:
                         self.rfile.readline()
-                        return data
-                    if len(data) + size > limit:
-                        raise ApiError(413, "request too large")
-                    data += self.rfile.read(size)
+                        break
+                    if dropped is None and len(data) + size <= limit:
+                        data += self.rfile.read(size)
+                    elif (dropped or 0) + size > MAX_DRAIN:
+                        break
+                    else:
+                        dropped = (dropped or 0) + len(self.rfile.read(size))
                     self.rfile.readline()
-            n = int(self.headers.get("Content-Length") or 0)
+                if dropped is not None or size:
+                    raise self._too_large("request too large", 0)
+                return data
+            n = self._length()
             if n > limit:
-                raise ApiError(413, "request too large")
+                raise self._too_large("request too large", n)
             return self.rfile.read(n)
 
         def _body(self) -> dict:
@@ -3023,9 +3046,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _report(self) -> str:
             """Saves a player's game log ("Report a problem" in the launcher)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "log too large")
+                raise self._too_large("log too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
             _, username = self._uploader("reports")
             if reports_dir is None:
@@ -3040,9 +3063,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _desync_trace(self) -> str:
             """Saves a Team Play game's sync snapshots (src/online/desync_trace.cpp)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "trace too large")
+                raise self._too_large("trace too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
             _, username = self._uploader("desync")
             if reports_dir is None:
