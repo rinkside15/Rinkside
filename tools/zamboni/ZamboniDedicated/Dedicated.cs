@@ -108,8 +108,10 @@ public sealed class Dedicated
 
     private int _consecutiveEmptyTicks;
 
-    // Telemetry (null: off, or no Blaze game).
+    // Telemetry (null: off, or no Blaze game) and the tick log (null: off or not sampled).
     private readonly RelayTelemetry? _telemetry;
+    private readonly TickLog? _tickLog;
+    private long _lobbyMessages;
     // Every log line of this relay's threads names its game and port.
     private readonly string _logScope;
     // Endpoints not in the game that share an address with a player (NoteStranger).
@@ -135,6 +137,7 @@ public sealed class Dedicated
         _logScope = $"[game {gameId} port {port}] ";
         if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
+        _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
     }
 
     public void Start()
@@ -337,6 +340,8 @@ public sealed class Dedicated
         _serverUdpClient.Close();
         _telemetry?.End(_clock.Elapsed.TotalMilliseconds);
         TelemetrySink.WakeSender();
+        _tickLog?.Close();
+        if (_tickLog?.Error is { } tickLogError) Logger.Warn($"Tick log {_tickLog.Path} failed: {tickLogError}");
 
         _networkThread?.Join(TimeSpan.FromSeconds(1));
         Stopped?.Invoke(this);
@@ -507,6 +512,7 @@ public sealed class Dedicated
                         case SyncSubPacket:
                             break;
                         case LobbyMessageSubPacket:
+                            _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
                             foreach (var peer in _players)
                             {
                                 if (peer is null) continue;
@@ -519,6 +525,7 @@ public sealed class Dedicated
                             if (readiness.Ready)
                             {
                                 if (!player.Ready) _telemetry?.Event("ready", player.Slot, detail: new { ms_since_join = now - player.JoinedMs });
+                                _tickLog?.Write(new { k = "ready", slot = player.Slot });
                                 player.Ready = true;
 
                                 bool nowAllReady = AllPlayersReady();
@@ -527,6 +534,7 @@ public sealed class Dedicated
                                     Logger.Info("All players are done loading, the game will start now");
                                     _matchStartedMs = _clock.ElapsedMilliseconds;
                                     _telemetry?.Event("start", reason: "loaded");
+                                    _tickLog?.Write(new { k = "start" });
                                     foreach (var peer in _players)
                                         if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
                                     foreach (var peer in _players)
@@ -551,6 +559,7 @@ public sealed class Dedicated
                                 Logger.Info($"Play started ({now - _matchStartedMs} ms after the games loaded)");
                                 PlayStarted?.Invoke();
                                 _telemetry?.Event("start", reason: "play", detail: new { ms_since_loaded = now - _matchStartedMs });
+                                _tickLog?.Write(new { k = "play" });
                             }
                             player.EnqueueInput(playerInput);
                             // Against this tick's deadline (it moves on after the tick): negative = arrived before it.
@@ -580,6 +589,7 @@ public sealed class Dedicated
     private void BroadcastRosterUpdate()
     {
         _roster.UpdateRoster(_players);
+        _tickLog?.Write(new { k = "roster", v = _roster.Version, mask = _roster.Mask });
         foreach (var player in _players)
         {
             if (player is null) continue;
@@ -623,6 +633,7 @@ public sealed class Dedicated
         // V2: players behind one address (housemates, or one game seen on two ports).
         int sharedAddress = _players.Count(p => p is not null && p != newPlayer && p.IpEndpoint.Address.Equals(ipEndPoint.Address));
         _telemetry?.Event("join", slot, detail: new { shared_address = sharedAddress });
+        _tickLog?.Write(new { k = "join", slot, shared_address = sharedAddress });
 
         newPlayer.ReliableConnection.SendSignalPacket(new ConnectionAcceptPacket(playerIdentifier));
         BroadcastRosterUpdate();
@@ -632,6 +643,7 @@ public sealed class Dedicated
     private void RemovePlayer(Player player, string? why = null)
     {
         _telemetry?.Left(player.Slot, _clock.Elapsed.TotalMilliseconds, why);
+        _tickLog?.Write(new { k = "leave", slot = player.Slot, why });
         byte index = (byte)Array.IndexOf(_players, player);
         _syncVote.Forget(player.Slot);
         _players[Array.IndexOf(_players, player)] = null;
@@ -747,6 +759,7 @@ public sealed class Dedicated
         }
 
         var inputs = connected.ToDictionary(p => p, p => p.TakeInputForTick());
+        _tickLog?.Tick(_ticksRun, false, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
 
         foreach (var recipient in connected)
         {
@@ -782,6 +795,7 @@ public sealed class Dedicated
         var inputs = connected.ToDictionary(p => p, p => p.PendingInputCount > CatchUpBacklog
             ? p.TakeInputForTick()
             : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>()));
+        _tickLog?.Tick(_ticksRun, true, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
         _catchUpTicks++;
         foreach (var recipient in connected)
         {
