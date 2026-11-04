@@ -1,6 +1,9 @@
 // Sim-pass determinism, experiment D11 (docs/netcode-plan-detail.md, the D11 job census):
-// NHL_DET_SYNCJOBS=1 runs every EA::Jobs job kicked inside a sim pass at once, on the
-// sim thread, so every sim-state write lands on that thread in submission order.
+// NHL_DET_SYNCJOBS=1 runs every EA::Jobs job kicked inside a sim pass during live play
+// (game sub-state 1) at once, on the sim thread, so every sim-state write lands on that
+// thread in submission order. Load, intro, pause and the other sub-states keep the workers
+// (D11 patch 1's scope caveat). Each report logs the deepest nesting of synchronous runs
+// and the most guest stack they used, measured from the sim pass's entry.
 //
 // Every job start, dependency release, continuation, child add and ForEach ends in the
 // kick sub_826FFA00(scheduler, job). With the scheduler's byte +0xFA1 set the kick runs the
@@ -39,6 +42,7 @@ namespace {
 
 constexpr uint32_t kJobManager = 0x83BF91A0;  // NhlJobManager*
 constexpr uint32_t kAudioScheduler = 0x50;    // jm+0x50: slot holding the 'JobManager 4 Audio' impl pointer
+constexpr uint32_t kCurrentGame = 0x83BFE998;  // u32: the current game (+0x2C sub-state, 1 = play)
 
 bool Env(const char* name) {
   const char* v = std::getenv(name);
@@ -52,6 +56,13 @@ thread_local uint32_t t_a_ticks = 0;
 
 // Sim thread only.
 uint64_t g_passes = 0, g_sync_runs = 0, g_audio_kicks = 0, g_fe_job_blocked = 0;
+uint32_t g_pass_sp = 0, g_depth = 0, g_peak_depth = 0, g_peak_stack = 0;
+
+bool SyncHere(uint8_t* base) {
+  if (!g_sync || !t_in_pass) return false;
+  const uint32_t game = REX_LOAD_U32(kCurrentGame);
+  return game && REX_LOAD_U32(game + 0x2C) == 1;
+}
 
 }  // namespace
 
@@ -59,6 +70,7 @@ bool InSimPass() { return t_in_pass; }
 
 extern "C" REX_FUNC(sub_828ADFD8) {
   t_in_pass = true;
+  g_pass_sp = ctx.r1.u32;
   LARGE_INTEGER t0{}, t1{};
   ULONG64 c0 = 0, c1 = 0;
   if (g_timer) {
@@ -99,12 +111,12 @@ extern "C" REX_FUNC(sub_828ADFD8) {
   }
   if (g_sync && report)
     REXLOG_INFO("[det] syncjobs: {} passes, {} jobs run on the sim thread, {} audio kicks left to workers, "
-                "{} FE job-mode requests dropped",
-                g_passes, g_sync_runs, g_audio_kicks, g_fe_job_blocked);
+                "{} FE job-mode requests dropped; peak nesting {}, peak guest stack {} bytes",
+                g_passes, g_sync_runs, g_audio_kicks, g_fe_job_blocked, g_peak_depth, g_peak_stack);
 }
 
 extern "C" REX_FUNC(sub_826FFA00) {
-  if (!g_sync || !t_in_pass) return __imp__sub_826FFA00(ctx, base);
+  if (!SyncHere(base)) return __imp__sub_826FFA00(ctx, base);
   const uint32_t scheduler = ctx.r3.u32, job = ctx.r4.u32;
   static bool logged = false;
   if (!logged) {
@@ -118,6 +130,9 @@ extern "C" REX_FUNC(sub_826FFA00) {
     return __imp__sub_826FFA00(ctx, base);
   }
   ++g_sync_runs;
+  // A job's own kicks (continuations, dependents) nest here, so depth is the recursion.
+  g_peak_depth = std::max(g_peak_depth, ++g_depth);
+  g_peak_stack = std::max(g_peak_stack, g_pass_sp - ctx.r1.u32);
   // The game's own synchronous path (0x826FFA1C-0x826FFA38).
   sub_826FFB50(ctx, base);
   const uint32_t context = ctx.r3.u32;
@@ -126,11 +141,12 @@ extern "C" REX_FUNC(sub_826FFA00) {
   ctx.r3.u64 = scheduler;
   ctx.r4.u64 = context;
   sub_826FFBA8(ctx, base);
+  --g_depth;
 }
 
 // jm vfn 0x2C(on): the FE-update job flag 0x83BF91A4.
 extern "C" REX_FUNC(sub_82E54AC0) {
-  if (g_sync && t_in_pass && ctx.r4.u8) {
+  if (ctx.r4.u8 && SyncHere(base)) {
     ++g_fe_job_blocked;
     ctx.r4.u64 = 0;
   }
