@@ -11,9 +11,11 @@
 //   presented  the next VdSwap.
 // Each stage is logged as ms since the press, and the match summary gives mean, p50, p95 and
 // a 95% confidence interval of the mean. The press time is exact and the poll phase is random,
-// so the mean is unbiased: with a ~12 ms spread, 25 presses per run put the mean within
-// +-5 ms, which is what reading a LagSim +50 ms step as +50 +- 5 ms needs. Only the scripted
-// pad may press during a run (any pad's rising button counts as consumed).
+// so the mean is unbiased. A LagSim step is the difference of two run means, so its error is
+// sd*sqrt(2/n): +-5 ms at 95% needs n = 2*(1.96*sd/5)^2 presses per run, about 30 at sd 10 ms
+// and 44 at 12 ms. "presented" is the first swap after the record, so absolute press-to-present
+// is a lower bound; the offset cancels between two runs. Only the scripted pad may press
+// during a run (any pad's rising button counts as consumed).
 //
 // R3, sim CPU: wall time of Module::Update (sub_83438728) by module vtable. A tick c = AiModule0
 // + AiModule1 + PhysicsModule; B tick = PresentationModule + ReplayModule. Per sim pass
@@ -69,7 +71,7 @@ using nhl::probe::g_on;
 // Module vtables (each slot 2 is Module::Update, sub_83438728).
 constexpr uint32_t kAiModule0 = 0x8221E198, kAiModule1 = 0x8221E1BC, kPhysicsModule = 0x821ED028;
 constexpr uint32_t kPresentationModule = 0x820D73B4, kReplayModule = 0x821ED49C;
-constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x84 frames since swap)
+constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x84 sub-frame index within the batch)
 constexpr uint32_t kCurrentGame = 0x83BFE998;  // u32: the current game (+0x2C sub-state, 1 = play)
 constexpr int64_t kPressTimeoutNs = 2'000'000'000, kMatchIdleNs = 15'000'000'000;
 constexpr size_t kMaxSamples = 200'000;
@@ -82,9 +84,12 @@ int64_t Now() {
 
 struct Series {
   std::vector<float> window, match;
+  void AddMatch(float v) {
+    if (match.size() < kMaxSamples) match.push_back(v);
+  }
   void Add(float v) {
     window.push_back(v);
-    if (match.size() < kMaxSamples) match.push_back(v);
+    AddMatch(v);
   }
 };
 
@@ -255,7 +260,7 @@ void OnPresent() {
   int stage = g_stage.load();
   std::lock_guard lock(g_mutex);
   if (g_a_ticks && g_last_present && now - g_last_present < 1'000'000'000)
-    g_frame_ms.Add(float((now - g_last_present) / 1e6));
+    g_frame_ms.AddMatch(float((now - g_last_present) / 1e6));
   g_last_present = now;
   if (!stage) return;
   const int64_t t0 = g_t[0].load();
@@ -265,7 +270,7 @@ void OnPresent() {
   }
   if (stage != 4 || !g_stage.compare_exchange_strong(stage, 0)) return;
   const int64_t t[4] = {g_t[1].load(), g_t[2].load(), g_t[3].load(), now};
-  for (int i = 0; i < 4; ++i) g_stage_ms[i].Add(float((t[i] - t0) / 1e6));
+  for (int i = 0; i < 4; ++i) g_stage_ms[i].AddMatch(float((t[i] - t0) / 1e6));
   REXLOG_INFO("[probe] press: sampled {:.1f} consumed {:.1f} recorded {:.1f} presented {:.1f} ms", (t[0] - t0) / 1e6,
               (t[1] - t0) / 1e6, (t[2] - t0) / 1e6, (t[3] - t0) / 1e6);
 }
@@ -324,6 +329,7 @@ extern "C" REX_FUNC(sub_828ADFD8) {
   __imp__sub_828ADFD8(ctx, base);
   const float ms = float((Now() - start) / 1e6);
   std::lock_guard lock(g_mutex);
+  if (!g_a_ticks) return;  // menus and loading are not part of a match
   if (!g_frames) {
     ++g_idle_passes;
     return;
