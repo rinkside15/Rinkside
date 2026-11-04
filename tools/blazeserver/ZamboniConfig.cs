@@ -54,6 +54,9 @@ public class ZamboniConfig
     // only from the game's members, and those kept for its host or admins only from them.
     // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
     public bool EnforceGameManagerRoles { get; set; } = false;
+    // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
+    // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
+    public bool RefuseInGameJoins { get; set; } = false;
     // A join that fails (no free slot, the game server refusing it) takes the player back out
     // of the game. Off: the player stays half in the game, as before.
     public bool RollBackFailedJoins { get; set; } = true;

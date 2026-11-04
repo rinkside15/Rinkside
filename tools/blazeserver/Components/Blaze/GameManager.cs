@@ -271,19 +271,49 @@ internal class GameManager : GameManagerBase.Server
         Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
-        if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // Joining a match in progress changes a relay game's roster mid-match, re-sends Ready and
+        // restarts everyone's lag grace, yet the relay admits such a joiner on purpose (1448ff3).
+        // Until the logged attempts show whether these joins happen and work, only
+        // RefuseInGameJoins refuses them (security fix 2).
+        var inGame = serverGame.ReplicatedGameData.mGameState == GameState.IN_GAME;
+        if (inGame && Program.ZamboniConfig.RefuseInGameJoins)
+        {
+            LogInGameJoin(serverGame, request, "refused");
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_IN_PROGRESS);
+        }
 
-        if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+        try
+        {
+            if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
-        await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
+            var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+
+            if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+
+            await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
+        }
+        catch (Exception e) when (inGame)
+        {
+            LogInGameJoin(serverGame, request, "failed-" + (e is BlazeRpcException rpc ? ((Blaze3RpcError)rpc.ErrorCode).ToString() : e.GetType().Name));
+            throw;
+        }
+        if (inGame) LogInGameJoin(serverGame, request, "joined");
         UpdateGameLobbies();
         return new JoinGameResponse
         {
             mGameId = serverGame.ReplicatedGameData.mGameId,
             mJoinState = JoinState.JOINED_GAME
         };
+    }
+
+    // One line per join attempt into a match in progress, for telemetry to count.
+    private static void LogInGameJoin(ServerGame game, JoinGameRequest request, string outcome)
+    {
+        var data = game.ReplicatedGameData;
+        Logger.Info($"ingame-join game={data.mGameId} mode={data.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") ?? ""} " +
+                    $"topology={data.mNetworkTopology} method={request.mJoinMethod} " +
+                    $"players={game.ReplicatedGamePlayers.Count}/{data.mSlotCapacities.Sum(c => c)} outcome={outcome}");
     }
 
     // A friend's Xbox invite (or joining a friend) names the player, not the game:
