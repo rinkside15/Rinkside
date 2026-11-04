@@ -135,8 +135,10 @@ try {
     Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked)
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
-    # P2: the room list is sorted by gamertag, so Player1 (in a game) is first.
-    Send 2 @("wait 2000", "A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
+    # P2: the room list is sorted by gamertag, so Player1 (in a game) is first. A Versus
+    # session joined 9 s after it was created told P2 it was "no longer available".
+    $settle = if ($Versus) { 9000 } else { 2000 }
+    Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
     # Sides, Set Ready, then Starting Lineups (Versus: Select Jerseys): Advance.
     $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
