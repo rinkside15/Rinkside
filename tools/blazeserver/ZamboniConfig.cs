@@ -44,6 +44,8 @@ public class ZamboniConfig
     // hosted, as it was before (the players preferred how it played).
     public bool VersusOnGameServer { get; set; } = false;
 
+    // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
+    public bool Telemetry { get; set; } = true;
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";
     public string MatchServerKey { get; set; } = "";
