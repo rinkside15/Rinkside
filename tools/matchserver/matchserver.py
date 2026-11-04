@@ -2927,12 +2927,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.close_connection = True
             return ApiError(413, message)
 
+        def _length(self) -> int:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:  # read(-1) would read until the client closes, past every limit
+                raise ApiError(400, "bad Content-Length")
+            return n
+
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
                 data, dropped = b"", None  # dropped: bytes read past the limit, once over it
                 while True:
                     size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size < 0:
+                        raise ApiError(400, "bad chunk size")
                     if size == 0:
                         self.rfile.readline()
                         break
@@ -2946,7 +2954,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 if dropped is not None or size:
                     raise self._too_large("request too large", 0)
                 return data
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > limit:
                 raise self._too_large("request too large", n)
             return self.rfile.read(n)
@@ -3038,7 +3046,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _report(self) -> str:
             """Saves a player's game log ("Report a problem" in the launcher)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
                 raise self._too_large("log too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
@@ -3055,7 +3063,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _desync_trace(self) -> str:
             """Saves a Team Play game's sync snapshots (src/online/desync_trace.cpp)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
                 raise self._too_large("trace too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
