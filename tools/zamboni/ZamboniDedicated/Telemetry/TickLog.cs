@@ -34,6 +34,7 @@ public sealed class TickLog
     private readonly Stopwatch _clock;
     private readonly string _dir;
     private readonly int _retentionDays;
+    private readonly Thread _writer;
     private volatile bool _closing;
     private volatile bool _failed;
     private long _dropped;
@@ -59,7 +60,8 @@ public sealed class TickLog
         Path = System.IO.Path.Combine(dir, $"tick-{game}-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{port}.jsonl");
         Write(new { k = "setup", game, port, max = maxClients, tps = ticksPerSecond,
                     unix_ms = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - clock.ElapsedMilliseconds });
-        new Thread(WriteLoop) { IsBackground = true, Name = "TickLog" }.Start();
+        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "TickLog" };
+        _writer.Start();
     }
 
     // Any line: an object with "k" and its fields.
@@ -79,12 +81,14 @@ public sealed class TickLog
         return bytes[..written];
     }
 
-    // The end line goes last; the writer then finishes on its own.
+    // The end line goes last, and is on disk when this returns: a managed relay exits right
+    // after it stops, which would kill the (background) writer with lines still queued.
     public void Close()
     {
         if (_closing) return;
         _queue.Enqueue((Math.Round(_clock.Elapsed.TotalMilliseconds, 1), new { k = "end", dropped = Dropped }));
         _closing = true;
+        _writer.Join(TimeSpan.FromSeconds(1));
     }
 
     private void WriteLoop()
