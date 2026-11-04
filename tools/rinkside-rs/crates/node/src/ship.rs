@@ -25,8 +25,10 @@ const POST_TIMEOUT: Duration = Duration::from_secs(5);
 const LINGER: Duration = Duration::from_secs(600);
 
 pub enum Post {
-    /// 409: the store has less than the offset sent; resend from its size.
+    /// 409: the store has less than the offset sent; what it lost is counted and marked.
     Behind(u64),
+    /// 400, 403 or 413: retrying cannot help (bad request, key not accepted, match log full).
+    Rejected(u16),
     Failed(String),
 }
 
@@ -39,11 +41,13 @@ pub struct Tail {
     pub sent: u64,
     pending: Option<Vec<u8>>,
     pub dropped: u64,
+    /// Set by step when the store refused the log for good.
+    pub rejected: Option<u16>,
 }
 
 impl Tail {
     pub fn new(dir: PathBuf, backlog: u64) -> Tail {
-        Tail { dir, backlog, pos: 0, sent: 0, pending: None, dropped: 0 }
+        Tail { dir, backlog, pos: 0, sent: 0, pending: None, dropped: 0, rejected: None }
     }
 
     /// The relay names it tick-<game>-<start>-<port>.jsonl; there is one per directory.
@@ -110,8 +114,22 @@ impl Tail {
                     self.pending = None;
                 }
                 Err(Post::Behind(size)) => {
+                    // The store lost bytes it had acknowledged: count them, and mark the gap.
+                    let lost = self.sent.saturating_sub(size);
                     self.sent = size;
+                    if lost > 0 {
+                        self.dropped += lost;
+                        let uuid = self.dir.file_name().and_then(|n| n.to_str());
+                        emit("warn", "ticklog_gap", json!({"uuid": uuid, "dropped": lost}));
+                        let mut p = format!("{{\"k\":\"ship_gap\",\"dropped\":{lost}}}\n").into_bytes();
+                        p.extend(self.pending.take().unwrap_or_default());
+                        self.pending = Some(p);
+                    }
                     return Err(format!("store holds {size} bytes; resending from there"));
+                }
+                Err(Post::Rejected(code)) => {
+                    self.rejected = Some(code);
+                    return Err(format!("store answered {code}"));
                 }
                 Err(Post::Failed(e)) => return Err(e),
             }
@@ -120,8 +138,8 @@ impl Tail {
 }
 
 /// Ships `dir` until the relay has ended and its log is in the store, then deletes it.
+/// The caller has already counted this shipper in `node.shippers`.
 pub fn start(node: Arc<Node>, uuid: String, dir: PathBuf) {
-    node.shippers.fetch_add(1, Ordering::SeqCst);
     thread::spawn(move || {
         let (level, event, fields) = run(&node, &uuid, &dir);
         let _ = std::fs::remove_dir_all(&dir);
@@ -142,6 +160,10 @@ fn run(node: &Node, uuid: &str, dir: &Path) -> (&'static str, &'static str, Valu
         // Read before the file: a relay seen exited has written all it will.
         let exited = !node.running(uuid);
         let result = tail.step(|offset, body| post(&url, &link.node_id, key, uuid, offset, body));
+        if let Some(code) = tail.rejected {
+            let unshipped = tail.unshipped();
+            return ("error", "ticklog_rejected", json!({"uuid": uuid, "code": code, "bytes": tail.sent, "unshipped": unshipped, "dropped": tail.dropped + unshipped}));
+        }
         match result {
             Ok(()) if exited => {
                 return ("info", "ticklog_shipped", json!({"uuid": uuid, "bytes": tail.sent, "dropped": tail.dropped}));
@@ -179,6 +201,7 @@ fn post(url: &str, node_id: &str, key: &[u8], uuid: &str, offset: u64, body: &[u
     match resp {
         Ok(r) => size(r).ok_or_else(|| Post::Failed("no size in the answer".into())),
         Err(ureq::Error::Status(409, r)) => size(r).map(Post::Behind).map_or_else(|| Err(Post::Failed("409 without a size".into())), Err),
+        Err(ureq::Error::Status(code @ (400 | 403 | 413), _)) => Err(Post::Rejected(code)),
         Err(e) => Err(Post::Failed(e.to_string())),
     }
 }
@@ -302,7 +325,18 @@ mod tests {
         f.write_all(b"b\n").unwrap();
         assert!(tail.step(|o, b| store.post(o, b)).is_err());
         tail.step(|o, b| store.post(o, b)).unwrap();
-        assert_eq!(store.data, b"b\n");
+        assert_eq!(store.data, b"{\"k\":\"ship_gap\",\"dropped\":2}\nb\n");
+        assert_eq!(tail.dropped, 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_is_final_and_counted() {
+        let (dir, mut f) = setup("rejected");
+        let mut tail = Tail::new(dir.clone(), 1 << 20);
+        f.write_all(b"a\n").unwrap();
+        assert!(tail.step(|_, _| Err(Post::Rejected(403))).is_err());
+        assert_eq!((tail.rejected, tail.unshipped()), (Some(403), 2));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
