@@ -70,6 +70,7 @@ using nhl::probe::g_on;
 constexpr uint32_t kAiModule0 = 0x8221E198, kAiModule1 = 0x8221E1BC, kPhysicsModule = 0x821ED028;
 constexpr uint32_t kPresentationModule = 0x820D73B4, kReplayModule = 0x821ED49C;
 constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x84 frames since swap)
+constexpr uint32_t kCurrentGame = 0x83BFE998;  // u32: the current game (+0x2C sub-state, 1 = play)
 constexpr int64_t kPressTimeoutNs = 2'000'000'000, kMatchIdleNs = 15'000'000'000;
 constexpr size_t kMaxSamples = 200'000;
 constexpr uint32_t kRollEvery = 300;
@@ -121,6 +122,7 @@ Series g_stage_ms[4], g_a_ms, g_b_ms, g_pass_ms, g_pass_frames, g_frame_ms;
 uint32_t g_presses = 0, g_dropped = 0, g_idle_passes = 0, g_a_ticks = 0;
 int64_t g_first_tick = 0, g_last_tick = 0, g_last_present = 0;
 std::atomic<bool> g_watching{false};
+std::atomic<bool> g_in_play{false};  // the last A tick was in play (sub-state 1)
 
 // Sim thread only.
 float g_a = 0, g_b = 0;
@@ -194,6 +196,7 @@ void FinishMatch() {
       *s = {};
     g_presses = g_dropped = g_idle_passes = g_a_ticks = 0;
   }
+  REXLOG_INFO("[probe] netstats {}", json);
   std::thread([json = std::move(json)] {
     const bool ok = nhl::account::PostNetstats(json);
     REXLOG_INFO("[probe] netstats upload ({} bytes): {}", json.size(), ok ? "ok" : "failed");
@@ -217,6 +220,8 @@ void EndATick(uint8_t* base) {
       g_a_ms.window.clear(), g_b_ms.window.clear(), g_pass_ms.window.clear(), g_pass_frames.window.clear();
     }
   }
+  const uint32_t game = REX_LOAD_U32(kCurrentGame);
+  g_in_play.store(game && REX_LOAD_U32(game + 0x2C) == 1);
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0);
   if (!g_watching.exchange(true)) std::thread(Watch).detach();
@@ -226,8 +231,9 @@ void EndATick(uint8_t* base) {
 
 namespace nhl::probe {
 
+// Only presses in play are timed: menus, intros and stoppages have no replay frame to wait for.
 void OnPress(uint16_t xinput_bit) {
-  if (!g_on) return;
+  if (!g_on || !g_in_play.load()) return;
   const int64_t now = Now();
   {
     std::lock_guard lock(g_mutex);
