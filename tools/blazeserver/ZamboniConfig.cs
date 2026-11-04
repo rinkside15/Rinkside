@@ -50,6 +50,10 @@ public class ZamboniConfig
     // Only games the match server verified (a launcher's game ticket) may sign in, under
     // their account's name: nobody plays or reports results as someone else.
     public bool RequireVerifiedPlayers { get; set; } = false;
+    // Game changes (settings, state, the Xbox session, removing a player, connection reports)
+    // only from the game's members, and those kept for its host or admins only from them.
+    // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
+    public bool EnforceGameManagerRoles { get; set; } = false;
     // A join that fails (no free slot, the game server refusing it) takes the player back out
     // of the game. Off: the player stays half in the game, as before.
     public bool RollBackFailedJoins { get; set; } = true;

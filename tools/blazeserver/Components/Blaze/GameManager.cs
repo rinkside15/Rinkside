@@ -467,6 +467,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("FinalizeGameCreation", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
@@ -489,6 +490,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("AdvanceGameState", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mGameState = request.mNewGameState;
@@ -543,10 +545,15 @@ internal class GameManager : GameManagerBase.Server
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return new NullStruct();
+        var (senderId, member, _) = Standing(serverGame, serverPlayer);
 
         foreach (var playerConnectionStatus in request.mMeshConnectionStatusList)
         {
             var target = playerConnectionStatus.mTargetPlayer == 123 ? serverPlayer.UserIdentification.mBlazeId : playerConnectionStatus.mTargetPlayer;
+            if (Refused("UpdateMeshConnection", serverGame, BlazePolicy.MeshReport(senderId, target,
+                    serverGame.ReplicatedGameData.mTopologyHostInfo.mPlayerId, member,
+                    playerConnectionStatus.mPlayerNetConnectionStatus == PlayerNetConnectionStatus.DISCONNECTED)))
+                continue;
             Logger.Info($"{serverPlayer?.UserIdentification.mName}: connection to " +
                         $"{ServerManager.GetServerPlayerByUserId(target)?.UserIdentification.mName ?? target.ToString()} " +
                         $"{playerConnectionStatus.mPlayerNetConnectionStatus} (game {request.mGameId})");
@@ -623,6 +630,9 @@ internal class GameManager : GameManagerBase.Server
         }
 
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
+        var (senderId, member, privileged) = Standing(serverGame, sender);
+        if (Refused("RemovePlayer", serverGame, BlazePolicy.RemovePlayer(senderId, request.mPlayerId, member, privileged)))
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
 
         serverGame.RemoveGameParticipant(target, request.mPlayerRemovedReason);
 
@@ -634,6 +644,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("UpdateGameSession", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
@@ -656,6 +667,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("SetGameSettings", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mGameSettings = request.mGameSettings;
@@ -670,6 +682,34 @@ internal class GameManager : GameManagerBase.Server
             });
         UpdateGameLobbies();
         return Task.FromResult(new NullStruct());
+    }
+
+    // The caller's account id, whether it is in the game, and whether it is the game's host or
+    // one of its admins (a dedicated game's host is its game server, 123, which never calls).
+    private static (long id, bool member, bool privileged) Standing(ServerGame game, ServerPlayer caller)
+    {
+        if (caller == null) return (0, false, false);
+        var id = caller.UserIdentification.mAccountId;
+        var data = game.ReplicatedGameData;
+        return (id, game.ServerPlayers.ContainsKey(id),
+            data.mAdminPlayerList?.Contains(id) == true || data.mTopologyHostInfo.mPlayerId == id || data.mPlatformHostInfo.mPlayerId == id);
+    }
+
+    // Security fix 1: a call the rules refuse is logged, without names or addresses, and only
+    // refused with EnforceGameManagerRoles (until the logs show no legitimate caller trips them).
+    private static bool Refused(string rpc, ServerGame game, string reason)
+    {
+        if (reason == null) return false;
+        var enforce = Program.ZamboniConfig.EnforceGameManagerRoles;
+        Logger.Warn($"gm-auth rpc={rpc} game={game.ReplicatedGameData.mGameId} reason={reason} action={(enforce ? "refused" : "logged")}");
+        return enforce;
+    }
+
+    private static void CheckHostOnly(string rpc, ServerGame game, BlazeRpcContext context)
+    {
+        var (_, member, privileged) = Standing(game, ServerManager.GetServerPlayerByConnectionId(context.Connection.ID));
+        if (Refused(rpc, game, BlazePolicy.HostOnly(member, privileged)))
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
     }
 
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)

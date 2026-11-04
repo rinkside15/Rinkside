@@ -15,7 +15,7 @@ internal static class GameManagerSecurityTests
         Console.WriteLine("FAIL: " + message);
     }
 
-    private const long Host = 1, Guest = 2;
+    private const long Host = 1, Guest = 2, Stranger = 3, DedicatedHost = 123;
 
     // A join through GameJoin.AddAsync into a game whose members are given: the game's two
     // maps and the player's session game list afterwards, and whether the join threw.
@@ -69,9 +69,35 @@ internal static class GameManagerSecurityTests
             "RollBackFailedJoins off no longer keeps the old behaviour");
     }
 
+    private static void PolicyTests()
+    {
+        // Security fix 1.
+        Check(BlazePolicy.HostOnly(member: false, privileged: false) != null, "a stranger may change a game");
+        Check(BlazePolicy.HostOnly(member: true, privileged: false) != null, "a member who is not host or admin may change a game");
+        Check(BlazePolicy.HostOnly(member: true, privileged: true) == null, "the host may not change its game");
+
+        Check(BlazePolicy.RemovePlayer(Guest, Guest, member: true, privileged: false) == null, "a player may not leave");
+        Check(BlazePolicy.RemovePlayer(Guest, Guest, member: false, privileged: false) == null, "a player not in the game may not leave it");
+        Check(BlazePolicy.RemovePlayer(Stranger, Host, member: false, privileged: false) != null, "a stranger may remove the host");
+        Check(BlazePolicy.RemovePlayer(Guest, Host, member: true, privileged: false) != null, "a guest may remove the host");
+        Check(BlazePolicy.RemovePlayer(Host, Guest, member: true, privileged: true) == null, "the host may not kick");
+
+        Check(BlazePolicy.MeshReport(Stranger, Stranger, Host, member: false, disconnected: false) != null, "a stranger may report connections");
+        Check(BlazePolicy.MeshReport(Stranger, Host, Host, member: false, disconnected: true) != null, "a stranger may drop the host");
+        Check(BlazePolicy.MeshReport(Guest, Host, Host, member: true, disconnected: false) == null, "a guest may not report it reached the host");
+        Check(BlazePolicy.MeshReport(Guest, Host, Host, member: true, disconnected: true) == null, "a guest may not report losing the host");
+        Check(BlazePolicy.MeshReport(Guest, Guest, Host, member: true, disconnected: true) == null, "a guest may not report its own loss");
+        Check(BlazePolicy.MeshReport(Host, Guest, Host, member: true, disconnected: true) == null, "the host may not report losing a guest");
+        Check(BlazePolicy.MeshReport(Guest, Stranger, Host, member: true, disconnected: true) != null, "a guest may drop another guest");
+        Check(BlazePolicy.MeshReport(Guest, Stranger, DedicatedHost, member: true, disconnected: true) != null,
+            "a guest of a dedicated game may drop another guest");
+
+    }
+
     public static async Task<int> Main()
     {
         await JoinTests();
+        PolicyTests();
         Console.WriteLine(_failures == 0 ? "GameManager security tests passed" : _failures + " failed");
         return _failures == 0 ? 0 : 1;
     }
