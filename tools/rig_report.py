@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Pass/fail per scenario of a test-rig run, from the sync records in its logs.
 
-    python tools/rig_report.py <run folder>
+    python tools/rig_report.py <folder of run folders>
 
-Each subfolder of the run folder is a scenario (no subfolders: the folder is one). Every
-*.log under it is read:
+Each subfolder is a scenario (no subfolders: the folder is one). Every
+*.log and synth.txt under it is read (synth.txt: "match i: NOT STARTED" fails):
   - game logs (src/online/sync_vote.cpp): "[sync-check] N records compared, M differed",
     "... the game rewinds" (2 players) and "[sync-vote] ... differ" (3+ players);
   - relay logs (ZamboniDedicated SyncVote, Dedicated; ZamboniSynth writes relay.log):
@@ -27,12 +27,13 @@ PATTERNS = {
     "desyncs": re.compile(r"DESYNC .* out of step with"),
     "no_majority": re.compile(r"DESYNC no majority"),
     "kicks": re.compile(r"LAGKICK"),
+    "not_started": re.compile(r"match \d+: NOT STARTED"),  # synth.txt
 }
 
 
 def scan(folder: pathlib.Path) -> dict:
     counts = dict.fromkeys(["compared", "differed", *PATTERNS], 0)
-    for log in sorted(folder.rglob("*.log")):
+    for log in sorted([*folder.rglob("*.log"), *folder.rglob("synth.txt")]):
         compared = differed = 0  # the game's counters are running totals: keep each file's last
         with log.open(encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -49,7 +50,7 @@ def scan(folder: pathlib.Path) -> dict:
 def verdict(c: dict) -> tuple[bool, str]:
     if not c["compared"] and not c["plays"]:
         return False, "no sync records seen"
-    bad = [k for k in ("differed", "rewinds", "votes", "desyncs", "no_majority") if c[k]]
+    bad = [k for k in ("differed", "rewinds", "votes", "desyncs", "no_majority", "not_started") if c[k]]
     return not bad, ", ".join(f"{k} {c[k]}" for k in bad) or "in step"
 
 
