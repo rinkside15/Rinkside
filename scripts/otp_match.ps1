@@ -15,6 +15,9 @@
 #                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
 #   -Budget <s>        stop everything when the run (from taking the lock) reaches this
 #                      many seconds (default 570)
+#   -Versus            an Online Versus match on the dedicated relay instead (Versus Lobby
+#                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
+#                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
 #
 # The menu walk is blind: fixed presses and waits, with a screenshot per step in
 # <Out>\shots\p<N>_*.png to check where each copy was. A profile that has never run
@@ -27,7 +30,8 @@ param(
     [int]$Seconds = 180,
     [string]$Env = "",
     [string]$Lock = "D:\rinkside-wt\game-run.lock",
-    [int]$Budget = 570
+    [int]$Budget = 570,
+    [switch]$Versus
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -74,7 +78,7 @@ try {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
     }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started (fresh profiles: $fresh)"
 
     # Title: START is ignored until the game is ready.
@@ -95,11 +99,13 @@ try {
     Both @("DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000")   # Community > Lobby
     Pause 14
     Shot "p_04_rooms"
-    Both @("DOWN", "wait 1500", "A", "wait 6000")   # Team Play Lobby
+    if ($Versus) { Both @("A", "wait 6000") }        # Versus Lobby (the first room)
+    else { Both @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
     Pause 9
     Shot "p_05_room"
-    Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked OTP)
+    Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked)
     Pause 15
+    Shot "p_05b_created"
     # P2: the room list is sorted by gamertag, so Player1 (in a game) is first.
     Send 2 @("A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
     Pause 14
@@ -109,7 +115,7 @@ try {
     Both @("A")                                      # Set Ready
     Pause 15
     Shot "p_07_lineups"
-    Both @("A")                                      # Advance
+    Both @("A")                                      # Advance (Versus: Select Jerseys)
     Pause 25
     # Position Lock: Set Ready (position: Any). The server moves both copies off the lineups
     # together, sometimes after the press, so press again (both at once: neither was ready)
