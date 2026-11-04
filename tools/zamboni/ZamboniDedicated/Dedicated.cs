@@ -321,12 +321,20 @@ public sealed class Dedicated
                               $"inputs received {player.InputsReceived}, retransmits {connection.Retransmits}, duplicates {connection.Redundant}, " +
                               $"requests sent {connection.ResendRequestsSent}, " +
                               $"in ok/old/ahead {connection.IncomingAccepted}/{connection.IncomingOld}/{connection.IncomingAhead}, catch-up ticks {_catchUpTicks}");
-            _telemetry?.Player(player.Slot).Counters(player.StarvedTicks, player.Folds, connection.ResendRequests, connection.Retransmits);
-            player.StarvedTicks = 0;
-            player.Folds = 0;
-            player.InputsReceived = 0;
-            connection.ResetStats();
+            TakeCounters(player);
         }
+    }
+
+    // The counters since the last stats line go to telemetry and start again; also called as a
+    // player leaves or the relay ends, so the last seconds before a kick are not lost.
+    private void TakeCounters(Player player)
+    {
+        var connection = player.ReliableConnection;
+        _telemetry?.Player(player.Slot).Counters(player.StarvedTicks, player.Folds, connection.ResendRequests, connection.Retransmits);
+        player.StarvedTicks = 0;
+        player.Folds = 0;
+        player.InputsReceived = 0;
+        connection.ResetStats();
     }
 
     private void Cleanup()
@@ -335,6 +343,7 @@ public sealed class Dedicated
         {
             if (player == null) continue;
             player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+            TakeCounters(player);
         }
 
         _serverUdpClient.Close();
@@ -504,7 +513,7 @@ public sealed class Dedicated
                     {
                         player.ReliableConnection.LastEcho = sync.LocalTimestamp;
                         player.ReliableConnection.LastEchoReceivedTick = now;
-                        _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
+                        if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
                     }
 
                     switch (subPacket)
@@ -642,6 +651,7 @@ public sealed class Dedicated
 
     private void RemovePlayer(Player player, string? why = null)
     {
+        TakeCounters(player);
         _telemetry?.Left(player.Slot, _clock.Elapsed.TotalMilliseconds, why);
         _tickLog?.Write(new { k = "leave", slot = player.Slot, why });
         byte index = (byte)Array.IndexOf(_players, player);

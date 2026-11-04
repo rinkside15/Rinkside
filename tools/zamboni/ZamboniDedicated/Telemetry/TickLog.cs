@@ -122,8 +122,12 @@ public sealed class TickLog
 
     private void DeleteOld()
     {
-        var cutoff = DateTime.UtcNow.AddDays(-_retentionDays);
+        // Under a day would delete the open logs of matches still running.
+        var cutoff = DateTime.UtcNow.AddDays(-Math.Max(_retentionDays, 1));
         foreach (var file in Directory.EnumerateFiles(_dir, "tick-*.jsonl"))
-            if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file);
+        {
+            try { if (File.GetLastWriteTimeUtc(file) < cutoff) File.Delete(file); }
+            catch (IOException) { }   // locked or gone: leave it, the log itself goes on
+        }
     }
 }

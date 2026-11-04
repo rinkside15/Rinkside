@@ -7,6 +7,9 @@ public sealed class PlayerStats
     // A gap in their packets this long counts as a silence (Dedicated.HiccupLogMs).
     public const double SilenceMs = 300;
 
+    // Samples kept per interval: a flood of packets can't grow the lists the tick thread sorts.
+    private const int MaxSamples = 2000;
+
     private readonly List<double> _rtts = new();
     private double _jitterSum;
     private double _lastArrivalMs = -1;
@@ -19,7 +22,7 @@ public sealed class PlayerStats
     // A round trip from a sync echo; out-of-range values (no echo of ours yet) are ignored.
     public void Rtt(double ms)
     {
-        if (ms is < 0 or > 10000) return;
+        if (ms is < 0 or > 10000 || _rtts.Count >= MaxSamples) return;
         if (_rtts.Count > 0) _jitterSum += Math.Abs(ms - _rtts[^1]);
         _rtts.Add(ms);
     }
@@ -40,7 +43,7 @@ public sealed class PlayerStats
     // (negative: before it), and how many of theirs were then queued.
     public void Input(double offsetMs, int backlog)
     {
-        _offsets.Add(offsetMs);
+        if (_offsets.Count < MaxSamples) _offsets.Add(offsetMs);
         _backlogMax = Math.Max(_backlogMax, backlog);
     }
 
