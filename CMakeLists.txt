@@ -430,3 +430,11 @@ set_source_files_properties(${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} ${_nhl_no_pc
     SKIP_PRECOMPILE_HEADERS ON)
 set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/pch_fixup.h")
+
+# Dev build: line tables only for the generated sources, which were most of its
+# compile time. Stack traces keep function names and line numbers; locals and
+# types go. The code is the same (docs/build-speed-src.md).
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
+        COMPILE_OPTIONS -gline-tables-only)
+endif()
