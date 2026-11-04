@@ -21,6 +21,10 @@ pub struct Config {
     /// Contract C (M2): set, the node dials Blaze and opens no control port.
     #[serde(default)]
     pub link: Option<Link>,
+    /// Drain trigger: once this file exists the node takes no new instances, and exits (code 0,
+    /// deleting the file) when the last one has ended.
+    #[serde(default)]
+    pub drain_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -123,6 +123,11 @@ fn dispatch(node: &Arc<Node>, v: Value) {
         Some("reserve") => reserve(&v),
         Some("join") => join(&v),
         Some("destroy") => uuid(&v).map(|guid| Command::Destroy { guid }),
+        Some("drain") => {
+            node.drain("blaze");
+            node.tell(json!({"t": "result", "id": v["id"], "status": "ok"}));
+            return;
+        }
         Some("reset") => serde_json::from_value(v["protocols"].clone()).map(|protocols| Command::ResetAll { protocols }).map_err(|e| e.to_string()),
         // heartbeat, and types a later Blaze adds: ignored.
         _ => return,

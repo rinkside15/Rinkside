@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -160,6 +160,8 @@ pub struct Node {
     next_join: AtomicU32,
     /// Frames to Blaze while the link (contract C) is up.
     pub link: Mutex<Option<mpsc::Sender<Value>>>,
+    /// No new instances; the node exits once idle (drain deploys, plan 7.6 rule 3).
+    draining: AtomicBool,
 }
 
 impl Node {
@@ -171,7 +173,23 @@ impl Node {
             state: Mutex::new(State { ports, instances: HashMap::new() }),
             next_join: AtomicU32::new(1),
             link: Mutex::new(None),
+            draining: AtomicBool::new(false),
         })
+    }
+
+    /// Starts a drain: reserves get no_capacity, running instances go on. `by`: what asked.
+    pub fn drain(&self, by: &str) {
+        if !self.draining.swap(true, Ordering::SeqCst) {
+            let instances = lock(&self.state).instances.len();
+            emit("info", "drain_started", json!({"by": by, "instances": instances}));
+            // Blaze stops placing here at once rather than at the next beat.
+            self.tell(self.heartbeat());
+        }
+    }
+
+    /// Draining, with no instance left (each removed by Destroy).
+    pub fn drained(&self) -> bool {
+        self.draining.load(Ordering::SeqCst) && lock(&self.state).instances.is_empty()
     }
 
     /// Sends a frame to Blaze over the link; false when it is down (the frame is dropped).
@@ -186,7 +204,7 @@ impl Node {
     pub fn heartbeat(&self) -> Value {
         let st = lock(&self.state);
         let instances: Vec<&str> = st.instances.values().filter(|i| !i.destroyed && !i.abnormal).map(|i| i.uuid.as_str()).collect();
-        json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": false, "instances": instances})
+        json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": self.draining.load(Ordering::SeqCst), "instances": instances})
     }
 
     /// None means no response: the connection just closes (parity with the C# provider).
@@ -224,6 +242,11 @@ impl Node {
                 let mut st = lock(&self.state);
                 if st.live(&r.guid).is_some() {
                     return error;
+                }
+                // Under the lock, so a drained check never sees an instance start after it.
+                if self.draining.load(Ordering::SeqCst) {
+                    emit("info", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total, "draining": true}));
+                    return Response::Generic(Status::NoCapacity);
                 }
                 let Some(port) = st.ports.take() else {
                     emit("warn", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total}));
@@ -628,6 +651,38 @@ mod tests {
         assert_eq!(node.destroy("a"), Status::Error, "a destroyed instance is unknown to Blaze");
         node.on_exit(port, CRASH);
         assert_eq!(free(&node), 1);
+    }
+
+    fn reserve(node: &Arc<Node>, uuid: &str) -> Response {
+        let r = Reserve {
+            game_id: 1,
+            guid: uuid.into(),
+            topology: 2,
+            game_protocol_version: "P".into(),
+            max_players: 2,
+            match_maker_z_protocol_port: 0,
+        };
+        node.reserve(r, IpAddr::from([127, 0, 0, 1]))
+    }
+
+    #[test]
+    fn drain_refuses_new_instances_and_waits_for_running_ones() {
+        let node = node_with(3);
+        let port = add(&node, "a");
+        assert!(!node.drained(), "not draining");
+        assert_eq!(node.heartbeat()["draining"], false);
+        node.drain("test");
+        assert_eq!(node.heartbeat()["draining"], true);
+        // relay.command "none" would fail to start: no_capacity means it was never tried.
+        assert_eq!(reserve(&node, "b"), Response::Generic(Status::NoCapacity));
+        assert_eq!(free(&node), 2, "no port taken");
+        assert!(!node.drained(), "a running instance");
+        node.on_exit(port, CLEAN);
+        assert!(!node.drained(), "ended, but Blaze has not destroyed it");
+        assert_eq!(node.destroy("a"), Status::Ok);
+        assert!(node.drained());
+        node.drain("again");
+        assert!(node.drained(), "a second trigger changes nothing");
     }
 
     #[test]

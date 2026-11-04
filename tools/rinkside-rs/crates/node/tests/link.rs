@@ -9,6 +9,7 @@ use auth::{Channel, FROM_BLAZE, FROM_NODE};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -33,17 +34,25 @@ struct Node {
 
 impl Node {
     fn start(name: &str, ports: (u16, u16)) -> Node {
+        Node::start_with(name, ports, json!({}))
+    }
+
+    /// `extra`: more top-level config fields.
+    fn start_with(name: &str, ports: (u16, u16), extra: Value) -> Node {
         let blaze = TcpListener::bind("127.0.0.1:0").unwrap();
         let dir = std::env::temp_dir();
         let key = dir.join(format!("rinkside-link-{}-{name}.key", std::process::id()));
         std::fs::write(&key, auth::hex(&KEY)).unwrap();
-        let cfg = json!({
+        let mut cfg = json!({
             "public_host": "127.0.0.1",
             "port_range_start": ports.0,
             "port_range_end": ports.1,
             "relay": {"command": env!("CARGO_BIN_EXE_fake-relay")},
             "link": {"connect": blaze.local_addr().unwrap().to_string(), "node_id": "test-1", "key_file": key, "site": "eu"},
         });
+        if let (Value::Object(c), Value::Object(e)) = (&mut cfg, extra) {
+            c.extend(e);
+        }
         let path = dir.join(format!("rinkside-link-{}-{name}.json", std::process::id()));
         std::fs::write(&path, cfg.to_string()).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rinkside-node"))
@@ -75,6 +84,18 @@ impl Node {
             }
         }
         panic!("no {event} event");
+    }
+
+    /// The node's exit code, once it has exited by itself within 5 s.
+    fn exit_code(&mut self) -> Option<i32> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status.code();
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        None
     }
 
     /// Accepts the node's next dial and runs Blaze's half of the handshake under `key`.
@@ -262,3 +283,55 @@ fn relay_crash_while_link_is_down_is_not_listed_on_reconnect() {
     b2.send(welcome(&[]));
     node.expect("link_keep", |v| v["stopped"] == 1);
 }
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rinkside-link-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn drain_file_refuses_new_games_and_the_node_exits_once_idle() {
+    let dir = scratch("drainfile");
+    let drain = dir.join("drain");
+    let mut node = Node::start_with("drainfile", (47733, 47735), json!({"drain_file": drain}));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let g = guid(1);
+    b.send(reserve(1, &g));
+    assert_eq!(b.recv("result")["status"], "ok");
+
+    std::fs::write(&drain, "").unwrap();
+    node.expect("drain_started", |v| v["by"] == "drain_file" && v["instances"] == 1);
+    b.send(reserve(2, &guid(2)));
+    assert_eq!(b.recv("result"), json!({"t": "result", "id": 2, "status": "no_capacity"}));
+    assert_eq!(b.recv("heartbeat")["draining"], true, "Blaze is told, so it places elsewhere");
+    // The running game goes on.
+    b.send(json!({"t": "join", "id": 3, "uuid": g, "slot": 1, "ip": "192.0.2.10"}));
+    assert_eq!(b.recv("result")["status"], "ok");
+    udp(47733, "end");
+    assert_eq!(b.recv("instance_ended")["abnormal"], false);
+    thread::sleep(Duration::from_millis(600));
+    assert!(node.child.try_wait().unwrap().is_none(), "still up until Blaze destroys the game");
+
+    b.send(json!({"t": "destroy", "id": 4, "uuid": g}));
+    assert_eq!(b.recv("result")["status"], "ok");
+    node.expect("drained", |_| true);
+    assert_eq!(node.exit_code(), Some(0));
+    assert!(!drain.exists(), "the trigger is cleared for the next node on this config");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn blaze_drain_frame_drains_an_idle_node_at_once() {
+    let mut node = Node::start("drainframe", (47738, 47739));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    b.send(json!({"t": "drain", "id": 1}));
+    assert_eq!(b.recv("result"), json!({"t": "result", "id": 1, "status": "ok"}));
+    node.expect("drain_started", |v| v["by"] == "blaze" && v["instances"] == 0);
+    node.expect("drained", |_| true);
+    assert_eq!(node.exit_code(), Some(0));
+}
+

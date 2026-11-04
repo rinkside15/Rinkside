@@ -25,6 +25,7 @@ use zprotocol::Command;
 
 const IDLE: Duration = Duration::from_secs(5);
 const STATUS_EVERY: Duration = Duration::from_secs(60);
+const DRAIN_POLL: Duration = Duration::from_millis(250);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,6 +72,21 @@ fn main() {
     thread::spawn(move || loop {
         status.status();
         thread::sleep(STATUS_EVERY);
+    });
+    let drain = node.clone();
+    thread::spawn(move || loop {
+        if drain.cfg.drain_file.as_ref().is_some_and(|f| f.exists()) {
+            drain.drain("drain_file");
+        }
+        if drain.drained() {
+            emit("info", "drained", json!({}));
+            // Deleted, so the next node started with this config does not drain at once.
+            if let Some(f) = &drain.cfg.drain_file {
+                let _ = std::fs::remove_file(f);
+            }
+            exit(0);
+        }
+        thread::sleep(DRAIN_POLL);
     });
     let Some(listener) = listener else { link::run(node, key.unwrap()) };
     for conn in listener.incoming() {
