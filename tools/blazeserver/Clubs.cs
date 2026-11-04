@@ -262,22 +262,26 @@ public static class Clubs
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, bool> Recorded = new();
 
-    // A club game's report (each player sends one; the first decides): the two sides
-    // are the teams, each the club most of its players belong to. A game between two
-    // different clubs goes on both records; Drop-In and pickup sides record nothing.
-    public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report)
+    // A club game's report (each player sends one; the first decides, or under ReportTrust
+    // Enforce the first a player of each club agrees on): the two sides are the teams, each
+    // the club most of its players belong to. A game between two different clubs goes on both
+    // records; Drop-In and pickup sides record nothing.
+    public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report,
+                                      long reporter)
     {
         if (!Enabled) return;
         // A club game says each club's result itself; the player lines carry no score.
         if (report.mTAMR is OsdkClubReport { mClubReports.Count: 2 } clubGame)
         {
-            if (!Recorded.TryAdd(gameId, true)) return;
             var clubs = clubGame.mClubReports.Select(c => (Id: (uint)(c.Value.mClubId != 0 ? c.Value.mClubId : (long)c.Key), Line: c.Value)).ToList();
-            Logger.Info($"club game {gameId}: " + string.Join(" vs ", clubs.Select(c =>
-                $"club {c.Id} {c.Line.mScore} (W{c.Line.mWins} L{c.Line.mLosses} OTL{c.Line.mOvertimeLosses})")));
             // The game states no result itself (its flags stay 0): the score decides, and a
             // game that went to overtime (or a shootout) is an overtime loss for the loser.
             var overtime = report.mGameInfoReport.mOVRT != 0 || report.mGameInfoReport.mSHOO != 0;
+            if (!ClubsAgree(gameId, reporter, clubs[0].Id, clubs[1].Id, string.Join("|",
+                    clubs.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.Line.mScore}")) + (overtime ? "|OT" : ""))) return;
+            if (!Recorded.TryAdd(gameId, true)) return;
+            Logger.Info($"club game {gameId}: " + string.Join(" vs ", clubs.Select(c =>
+                $"club {c.Id} {c.Line.mScore} (W{c.Line.mWins} L{c.Line.mLosses} OTL{c.Line.mOvertimeLosses})")));
             var named = clubs.Select(c => (c.Id, Name: Get(c.Id)?.mName ?? "", Score: (int)c.Line.mScore, Home: c.Line.mHome != 0)).ToList();
             var home = named.FirstOrDefault(c => c.Home);
             if (home.Id == 0) home = named[0];
@@ -303,6 +307,8 @@ public static class Clubs
         if (sides.Count != 2 || sides[0].Club == 0 || sides[1].Club == 0 || sides[0].Club == sides[1].Club) return;
         // Without the club report there is no score to go by: record only a stated result.
         if (sides.All(x => x.Line.mWINS == 0 && x.Line.mLOSS == 0 && x.Line.mOTL == 0 && x.Score == 0)) return;
+        if (!ClubsAgree(gameId, reporter, sides[0].Club, sides[1].Club, string.Join("|", sides.OrderBy(x => x.Club)
+                .Select(x => $"{x.Club}:{x.Score}:{x.Line.mWINS}{x.Line.mLOSS}{x.Line.mOTL}")))) return;
         if (!Recorded.TryAdd(gameId, true)) return;
         if (Recorded.Count > 1000) Recorded.Clear();
 
@@ -314,6 +320,26 @@ public static class Clubs
                 score > oppo.Score ? "W" : "L";
             RecordGame(club, result, oppo.Club, Get(oppo.Club)?.mName ?? "");
         }
+    }
+
+    // Security fix 4 (ReportTrust): whether the result (claim) may count. Every report goes in, so
+    // Log sees the clubs disagree even after the first report counted.
+    private static bool ClubsAgree(ulong gameId, long reporter, uint clubA, uint clubB, string claim)
+    {
+        var trust = Program.ZamboniConfig.GameReportTrust;
+        if (trust == ReportTrustMode.Off) return true;
+        var club = MembersOf(new[] { reporter }).Select(m => m.ClubId).FirstOrDefault(c => c == clubA || c == clubB);
+        var agreement = club == 0 ? ReportTrust.Agreement.Waiting : ReportTrust.ClubClaim(gameId, club, claim);
+        var enforce = trust == ReportTrustMode.Enforce;
+        if (club == 0)
+            Logger.Info($"game {gameId} (EASHL club game): report from a player of neither club " +
+                        (enforce ? "does not count" : "(Enforce would not count it)"));
+        else if (agreement == ReportTrust.Agreement.Disagreed)
+            Logger.Info($"game {gameId} (EASHL club game): the clubs' reports disagree" +
+                        (enforce ? "; waiting for reports that agree" : ""));
+        else if (agreement == ReportTrust.Agreement.Waiting && !enforce && !Recorded.ContainsKey(gameId))
+            Logger.Info($"game {gameId} (EASHL club game): result counted from one club's report (Enforce would wait for the other's)");
+        return !enforce || agreement == ReportTrust.Agreement.Agreed;
     }
 
     public static (int Wins, int Losses, int Otl) Record(uint clubId) =>

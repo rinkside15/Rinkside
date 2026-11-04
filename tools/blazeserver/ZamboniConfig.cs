@@ -52,6 +52,9 @@ public class ZamboniConfig
     // memory only) and sent after a restart. Off: each is sent once, as before.
     public bool ResultRetries { get; set; } = true;
     public string ResultQueuePath { get; set; } = "result-queue";
+    // Who may report a game (ReportTrust): Off, Log (reports count as before; what Enforce would
+    // refuse is logged) or Enforce.
+    public ReportTrustMode GameReportTrust { get; set; } = ReportTrustMode.Log;
     // Only games the match server verified (a launcher's game ticket) may sign in, under
     // their account's name: nobody plays or reports results as someone else.
     public bool RequireVerifiedPlayers { get; set; } = false;
