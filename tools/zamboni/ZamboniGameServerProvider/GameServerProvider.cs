@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Text.Json;
 using NLog;
 using ZProtocol;
 using YamlDotNet.Serialization;
@@ -28,15 +30,39 @@ public class GameServerProvider
         try { PlayStarted?.Invoke(game); }
         catch (Exception e) { Logger.Warn($"play start of {game}: {e.Message}"); }
     }
-    private readonly ConcurrentQueue<ushort> _freePorts = new();
+    private readonly PortPool _ports;
+    private static readonly HttpClient Telemetry = new() { Timeout = TimeSpan.FromSeconds(5) };
 
     public GameServerProvider()
     {
         InitConfig();
-        for (ushort p = Config.PortRangeStart; p < Config.PortRangeEnd; p++)
+        _ports = new PortPool(Config.PortRangeStart, Config.PortRangeEnd);
+    }
+
+    // A structured log line, and the match server's "port_alert" telemetry event when
+    // MatchServerUrl is set (one POST, dropped if it fails).
+    private void PortAlert(ulong gameId)
+    {
+        int inUse = _ports.InUse, capacity = _ports.Capacity;
+        Logger.Warn($"PORT_ALERT in_use={inUse} capacity={capacity} percent={inUse * 100 / capacity} alert_percent={PortPool.AlertPercent}");
+        if (string.IsNullOrEmpty(Config.MatchServerUrl)) return;
+        var line = JsonSerializer.Serialize(new Dictionary<string, object>
         {
-            _freePorts.Enqueue(p);
-        }
+            ["v"] = 1, ["src"] = "relay", ["game"] = gameId, ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["kind"] = "event", ["event"] = "port_alert",
+            ["detail"] = new Dictionary<string, int> { ["in_use"] = inUse, ["capacity"] = capacity }
+        });
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{Config.MatchServerUrl.TrimEnd('/')}/api/server/telemetry")
+        {
+            Content = new StringContent(line + "\n")
+        };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-ndjson");
+        request.Headers.Add("X-Server-Key", Config.MatchServerKey);
+        _ = Task.Run(async () =>
+        {
+            try { using var _ = await Telemetry.SendAsync(request); }
+            catch (Exception e) { Logger.Warn($"port_alert telemetry: {e.Message}"); }
+        });
     }
 
     public Task Start()
@@ -101,14 +127,18 @@ public class GameServerProvider
                             {
                                 case ReserveInstanceCommand reserve:
 
-                                    if (!_freePorts.TryDequeue(out var port))
+                                    if (!_ports.TryTake(out var port, out var alert))
                                     {
+                                        // Blaze then keeps the game as peer hosted (ServerGame.CreateAsync).
+                                        Logger.Warn($"No free relay port for game {reserve.Request.GameId}: all {_ports.Capacity} in use");
                                         await Protocol.SendResponseAsync(stream, new GenericResponse
                                         {
                                             Status = Status.NoCapacity
                                         });
                                         break;
                                     }
+
+                                    if (alert) PortAlert(reserve.Request.GameId);
 
                                     GameInstance gameInstance;
                                     if (reserve.Request.Topology == ZamboniTopology.Dedicated)
@@ -133,7 +163,7 @@ public class GameServerProvider
                                     if (Servers.TryRemove(destroy.Guid, out var destroyed))
                                     {
                                         destroyed.Stop();
-                                        _freePorts.Enqueue(destroyed.Port);
+                                        _ports.Return(destroyed.Port);
                                         Logger.Debug($"Destroyed server on port {destroyed.Port}");
                                         await Protocol.SendResponseAsync(stream, new GenericResponse
                                         {
@@ -156,7 +186,7 @@ public class GameServerProvider
                                         if (Servers.TryRemove(server.Guid, out var removed))
                                         {
                                             removed.Stop();
-                                            _freePorts.Enqueue(server.Port);
+                                            _ports.Return(server.Port);
                                         }
                                     }
 

@@ -120,6 +120,12 @@ public sealed class Dedicated
     // Endpoints not in the game that share an address with a player (NoteStranger).
     private readonly HashSet<IPEndPoint> _strangers = new();
 
+    // NHL_DEDICATED_LOBBY_GROUP=<bytes>: forward each sender's multi-fragment lobby message
+    // whole (LobbyFragmentGrouper); the value is a full fragment's length, from D3's LOBBYFRAG lines.
+    private readonly LobbyFragmentGrouper<LobbyMessageSubPacket>? _lobbyGrouper =
+        int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_LOBBY_GROUP"), out var full) && full > 0
+            ? new LobbyFragmentGrouper<LobbyMessageSubPacket>(full) : null;
+
     public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0)
     {
         _maxClients = maxClients;
@@ -238,6 +244,7 @@ public sealed class Dedicated
         KeepaliveConnections();
         CheckLaggingPlayers();
         CheckSyncVote();
+        if (_lobbyGrouper is not null) ForwardLobbyFragments(_lobbyGrouper.Expire(_clock.ElapsedMilliseconds));
         LogConnectionStats();
     }
 
@@ -561,22 +568,29 @@ public sealed class Dedicated
                     {
                         player.ReliableConnection.LastEcho = sync.LocalTimestamp;
                         player.ReliableConnection.LastEchoReceivedTick = now;
-                        if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
+                        // Older bundled entries carry stale timestamps (loss delay), so only the newest gives an RTT sample.
+                        if (j == 0)
+                        {
+                            player.ReliableConnection.OnSyncReceived(sync.ReflectedTimestamp);
+                            if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
+                        }
                     }
 
                     switch (subPacket)
                     {
                         case SyncSubPacket:
                             break;
-                        case LobbyMessageSubPacket:
+                        case LobbyMessageSubPacket lobby:
+                        {
                             _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
-                            foreach (var peer in _players)
-                            {
-                                if (peer is null) continue;
-                                if (!sender.Equals(peer.IpEndpoint)) peer.ReliableConnection.Send([subPacket]);
-                            }
-
+                            var ready = _lobbyGrouper?.Add(player.Slot, lobby, lobby.Payload.Length, now) ?? [(player.Slot, lobby)];
+                            // Experiment D3: fragment order and framing. The header layout is unknown, so its first bytes.
+                            Logger.Info($"LOBBYFRAG slot {player.Slot} seq {effectiveSeq} entry {j}/{packet.SubPackets.Count} " +
+                                        $"len {lobby.Payload.Length} head {Convert.ToHexString(lobby.Payload, 0, Math.Min(16, lobby.Payload.Length))} " +
+                                        $"{(ready.Count == 0 ? $"held ({_lobbyGrouper!.HeldCount})" : "forwarded")}");
+                            ForwardLobbyFragments(ready);
                             break;
+                        }
                         case ReadinessSubPacket readiness:
                         {
                             if (readiness.Ready)
@@ -641,6 +655,13 @@ public sealed class Dedicated
                 Logger.Warn(ex);
             }
         }
+    }
+
+    private void ForwardLobbyFragments(List<(byte Sender, LobbyMessageSubPacket Fragment)> fragments)
+    {
+        foreach (var (from, fragment) in fragments)
+            foreach (var peer in _players)
+                if (peer is not null && peer.Slot != from) peer.ReliableConnection.Send([fragment]);
     }
 
     private void BroadcastRosterUpdate()
