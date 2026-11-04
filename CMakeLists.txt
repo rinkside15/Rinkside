@@ -126,6 +126,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
+    # Referee determinism: guest ns stopwatch driven by the sim tick (NHL_DET_TICKCLOCK).
+    target_sources(nhllegacy PRIVATE src/det_clock.cpp)
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
