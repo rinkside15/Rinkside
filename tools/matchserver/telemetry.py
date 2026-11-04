@@ -164,6 +164,8 @@ class Telemetry:
                 g = self._games.setdefault(o["game"], {"players": {}, "measured": {}, "teams": {},
                                                       "ticks": collections.deque(maxlen=30)})
                 g["seen"] = now
+                if o.get("event") == "leave" and "slot" in o:
+                    g["measured"].pop(o["slot"], None)  # a reused slot is a new player
                 if o["kind"] == "player":
                     g["players"][o["slot"]] = (now, o)
                     if "rtt_ms" in o:

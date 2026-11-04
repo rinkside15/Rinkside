@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
 import time
@@ -123,6 +124,11 @@ class TelemetryTest(unittest.TestCase):
         # Never measured: still not listed.
         t.ingest(json.dumps(dict(flush, slot=1)).encode(), now + 10)
         self.assertEqual([p["slot"] for p in t.quality(42, now + 11)["players"]], [0])
+        # A slot reused by a new player (after a leave) does not inherit the old RTT.
+        t.ingest(json.dumps({"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "leave",
+                             "slot": 0}).encode(), now + 12)
+        t.ingest(json.dumps(dict(flush, slot=0)).encode(), now + 13)
+        self.assertIsNone(t.quality(42, now + 14))
 
     def test_goals(self):
         t = telemetry.Telemetry(pathlib.Path(tempfile.gettempdir()))
@@ -214,6 +220,15 @@ class TelemetryServerTest(unittest.TestCase):
             response = conn.getresponse()
             self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "request too large"}))
             conn.close()
+
+    def test_negative_length_gets_400(self):
+        # read(-1) would read until the client closes: a negative length must not bypass the limit.
+        for headers, body in (({"Content-Length": "-1"}, b"x" * 4096),
+                              ({"Transfer-Encoding": "chunked"}, b"-1\r\n" + b"x" * 4096)):
+            with socket.create_connection(("127.0.0.1", self.server.http_port), timeout=5) as sock:
+                head = "".join(f"{k}: {v}\r\n" for k, v in {"X-Server-Key": "blaze-key", **headers}.items())
+                sock.sendall(f"POST /api/server/telemetry HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() + body)
+                self.assertIn(b" 400 ", sock.recv(4096).split(b"\r\n")[0])
 
     def test_telemetry_rate_limit(self):
         self.server.stop()
