@@ -386,3 +386,47 @@ if(WIN32)
     target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
+
+# One precompiled header for the hand-written sources: most of their compile time
+# went to parsing the 4 MB generated nhllegacy_init.h and the SDK and STL headers
+# again in every file (docs/build-speed-src.md). Generated sources skip it, so their
+# compile commands and compiler-cache entries stay as they were. So do the sources
+# in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
+# never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
+# <windows.h>). The rest also get src/pch_fixup.h (see there). Kept last so it sees
+# every source.
+target_precompile_headers(nhllegacy PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<atomic$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<chrono$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdint$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdio$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdlib$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstring$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<fstream$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<memory$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<mutex$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<string$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<thread$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<unordered_map$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<vector$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/logging.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/hook.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/types.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/cvar.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/runtime.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/system/kernel_state.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/graphics/graphics_system.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/nhllegacy_init.h>")
+set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
+get_target_property(_nhl_pch_sources nhllegacy SOURCES)
+list(FILTER _nhl_pch_sources INCLUDE REGEX "[.](cpp|cc)$")
+list(REMOVE_ITEM _nhl_pch_sources ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})
+set(_nhl_no_pch ${_nhl_pch_sources})
+list(FILTER _nhl_no_pch INCLUDE REGEX "${_nhl_no_pch_regex}")
+list(FILTER _nhl_pch_sources EXCLUDE REGEX "${_nhl_no_pch_regex}")
+set_source_files_properties(${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} ${_nhl_no_pch} PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON)
+set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
+    COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/pch_fixup.h")
