@@ -235,6 +235,8 @@ void EndATick(uint8_t* base) {
 
 namespace nhl::probe {
 
+uint32_t StreamIndex() { return g_index.load(); }
+
 // Only presses in play are timed: menus, intros and stoppages have no replay frame to wait for.
 void OnPress(uint16_t xinput_bit) {
   if (!g_on || !g_in_play.load()) return;

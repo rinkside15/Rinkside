@@ -146,6 +146,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    # Observer v1 (NHL_OBSERVER=1): a slotless copy plays the relay's input stream.
+    target_sources(nhllegacy PRIVATE src/online/observer.cpp src/online/observer_feed.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
     target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
