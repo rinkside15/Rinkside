@@ -1,3 +1,4 @@
+#nullable enable
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using Blaze3SDK.Blaze.GameManager;
@@ -23,9 +24,7 @@ public static class ResultForwarder
     // match id would send the result twice).
     private class Pending
     {
-        public readonly Dictionary<ulong, (string Name, int Score, bool Home)> Players = new();
-        // The players whose own game reported their line (ReportTrust).
-        public readonly HashSet<ulong> OwnLines = new();
+        public readonly ReportLines Lines = new();
         public string MatchId = "";
         public bool Ranked;
         public bool Sent;
@@ -33,8 +32,17 @@ public static class ResultForwarder
         public bool Interrupted;
         // A forfeit was started for this game (by a leave the Blaze server saw, or a report).
         public bool Forfeiting;
+        // Enforce: the opponent's report said this player quit (their own report may never come).
+        public string? ForeignQuitter;
+        public ServerGame? ForfeitGame;
+        public ServerPlayer? ForfeitOpponent;
+        public bool GraceStarted;
         public DateTime Seen = DateTime.UtcNow;
     }
+
+    // Enforce: how long a result waits for the other player's own report before it is decided
+    // without it (a player who closed the game or quit never sends it).
+    private static readonly TimeSpan ReportGrace = TimeSpan.FromSeconds(30);
 
     // Hockey Ultimate Team's games (its report type): not head-to-head results.
     private const string UltimateTeamReport = "gameType6";
@@ -64,19 +72,33 @@ public static class ResultForwarder
         // its score is only the score when they left (a 0-0 draw 40 s in, counted as a real
         // result). The forfeit the Blaze server started when they left decides it
         // (ServerGame.RemoveParticipant: void in the first 30 s, else the leaver loses).
-        var leaverLines = report.mPlayerReports.Where(line => line.Value.mDISC != 0 || line.Value.mQUIT != 0).ToList();
-        var leavers = leaverLines.Select(line => line.Value.mGTAG).ToList();
         var trust = config.GameReportTrust;
+        var enforce = trust == ReportTrustMode.Enforce;
+        var flagged = report.mPlayerReports.Where(line => line.Value.mDISC != 0 || line.Value.mQUIT != 0).ToList();
+        var leaverIds = ReportLines.Leavers(report.mPlayerReports.Select(l => (l.Key, flagged.Contains(l))), reporter, enforce).ToHashSet();
+        var leaverLines = flagged.Where(line => leaverIds.Contains(line.Key)).ToList();
+        var leavers = leaverLines.Select(line => line.Value.mGTAG).ToList();
+        var foreignFlags = flagged.Where(line => (long)line.Key != reporter).ToList();
 
         var gameId = request.mGameReport.mGameReportingId;
         var pending = Games.GetOrAdd(gameId, id => NewPending(id, ServerManager.GetServerGame(id)));
-        object payload;
+        object? payload;
         lock (pending)
         {
+            if (trust != ReportTrustMode.Off && foreignFlags.Count > 0)
+                Logger.Info($"game {gameId} ({Mode(pending)}): a quit flag on another player's line " +
+                            (enforce ? "ignored" : "(Enforce would ignore it)"));
+            if (enforce && foreignFlags.Count == 1 && pending.ForeignQuitter == null &&
+                ServerManager.GetServerGame(gameId) is { } flagGame)
+            {
+                pending.ForeignQuitter = foreignFlags[0].Value.mGTAG;
+                pending.ForfeitGame = flagGame;
+                pending.ForfeitOpponent = flagGame.ServerPlayers.GetValueOrDefault(reporter);
+            }
             if (leavers.Count > 0 && !pending.Interrupted)
             {
                 pending.Interrupted = true;
-                Logger.Info($"game {gameId}: {string.Join(", ", leavers)} quit or dropped; the forfeit decides the result");
+                Logger.Info($"game {gameId}: a player quit or dropped; the forfeit decides the result");
             }
             if (pending.Interrupted)
             {
@@ -88,15 +110,10 @@ public static class ResultForwarder
                 var opponent = game?.ServerPlayers.Values.FirstOrDefault(p =>
                     quitter != null && !string.Equals(p.UserIdentification.mName, quitter, StringComparison.OrdinalIgnoreCase) &&
                     report.mPlayerReports.Values.Any(l => string.Equals(l.mGTAG, p.UserIdentification.mName, StringComparison.OrdinalIgnoreCase)));
-                // Another player's report saying they quit: under Enforce only the quitter's own
-                // report starts the forfeit (both games report a pause-menu quit).
+                // Another player's report saying they quit (Log mode only: Enforce ignores such flags).
                 if (game != null && quitter != null && opponent != null && !pending.Forfeiting &&
-                    trust != ReportTrustMode.Off && (long)leaverLines[0].Key != reporter)
-                {
-                    Logger.Info($"game {gameId} ({Mode(pending)}): forfeit from another player's report " +
-                                (trust == ReportTrustMode.Enforce ? "refused" : "(Enforce would refuse it)"));
-                    if (trust == ReportTrustMode.Enforce) return;
-                }
+                    trust == ReportTrustMode.Log && (long)leaverLines[0].Key != reporter)
+                    Logger.Info($"game {gameId} ({Mode(pending)}): forfeit from another player's report (Enforce would refuse it)");
                 if (game != null && quitter != null && opponent != null && !pending.Forfeiting)
                 {
                     pending.Forfeiting = true;
@@ -109,31 +126,61 @@ public static class ResultForwarder
             foreach (var (id, line) in report.mPlayerReports)
             {
                 if (string.IsNullOrEmpty(line.mGTAG)) continue;
-                var own = (long)id == reporter;
-                if (trust == ReportTrustMode.Enforce && !own) continue;
-                if (own) pending.OwnLines.Add(id);
-                if (trust != ReportTrustMode.Off && pending.Players.TryGetValue(id, out var had) &&
-                    (had.Score, had.Home) != (line.mSCOR, line.mHOME))
+                if (pending.Lines.Add(id, new ReportLines.Line(line.mGTAG, line.mSCOR, line.mHOME), (long)id == reporter, enforce) &&
+                    trust != ReportTrustMode.Off)
                     Logger.Info($"game {gameId} ({Mode(pending)}): reports disagree on a player's line");
-                pending.Players[id] = (line.mGTAG, line.mSCOR, line.mHOME);
             }
-            if (pending.Sent || pending.Players.Count < 2) return;
-            var home = pending.Players.Values.FirstOrDefault(p => p.Home);
-            var away = pending.Players.Values.FirstOrDefault(p => !p.Home);
-            if (home.Name == null || away.Name == null) return;
-            if (trust == ReportTrustMode.Log && pending.Players.Keys.Any(id => !pending.OwnLines.Contains(id)))
-                Logger.Info($"game {gameId} ({Mode(pending)}): result counts a line its player's game did not report " +
-                            "(Enforce would wait for it)");
-            pending.Sent = true;
-            payload = new
+            payload = Complete(gameId, pending, trust);
+            if (payload == null && enforce && !pending.Sent && !pending.GraceStarted)
             {
-                match_id = pending.MatchId, mode = pending.Ranked ? "ranked_versus" : "versus",
-                host = home.Name, guest = away.Name, host_score = home.Score, guest_score = away.Score
-            };
+                pending.GraceStarted = true;
+                _ = Grace(gameId, pending);
+            }
         }
         foreach (var (key, old) in Games)
             if (DateTime.UtcNow - old.Seen > TimeSpan.FromHours(1)) Games.TryRemove(key, out _);
-        _ = Send(payload, pending.MatchId);
+        if (payload != null) _ = Send(payload, pending.MatchId);
+    }
+
+    // The result once both players' lines are in (the caller holds the lock).
+    private static object? Complete(ulong gameId, Pending pending, ReportTrustMode trust)
+    {
+        if (pending.Sent || pending.Lines.Result() is not var (home, away)) return null;
+        if (trust == ReportTrustMode.Log && pending.Lines.Players.Keys.Any(id => !pending.Lines.OwnLines.Contains(id)))
+            Logger.Info($"game {gameId} ({Mode(pending)}): result counts a line its player's game did not report " +
+                        "(Enforce would wait for it)");
+        pending.Sent = true;
+        return new
+        {
+            match_id = pending.MatchId, mode = pending.Ranked ? "ranked_versus" : "versus",
+            host = home.Name, guest = away.Name, host_score = home.Score, guest_score = away.Score
+        };
+    }
+
+    // Enforce: only one player's own report came. The other's never will when they quit from
+    // the pause menu (the opponent's report said so: they forfeit) or closed the game after the
+    // final whistle (the opponent's copy of their line counts).
+    private static async Task Grace(ulong gameId, Pending pending)
+    {
+        await Task.Delay(ReportGrace);
+        object? payload;
+        lock (pending)
+        {
+            if (pending.Sent || pending.Interrupted || pending.Forfeiting) return;
+            if (pending.ForeignQuitter != null && pending.ForfeitGame != null && pending.ForfeitOpponent != null)
+            {
+                pending.Interrupted = pending.Forfeiting = true;
+                var played = pending.ForfeitGame.PlayedSeconds() ?? pending.ForfeitGame.LastPlayedSeconds ?? 0;
+                Logger.Info($"game {gameId} ({Mode(pending)}): the quitter's own report never came; forfeit from the opponent's report");
+                StartForfeit(pending.ForfeitGame, pending.ForeignQuitter, pending.ForfeitOpponent, played);
+                return;
+            }
+            pending.Lines.FillFromForeign();
+            payload = Complete(gameId, pending, ReportTrustMode.Enforce);
+            if (payload != null)
+                Logger.Info($"game {gameId} ({Mode(pending)}): a player's own report never came; result counted from the opponent's copy");
+        }
+        if (payload != null) await Send(payload, pending.MatchId);
     }
 
     private static string Mode(Pending pending) => pending.Ranked ? "ranked Versus" : "Versus";
@@ -211,7 +258,7 @@ public static class ResultForwarder
                 if (pending.Sent) return;  // both reports came in: that result counts
                 pending.Sent = true;       // a late second report must not count it again
                 // A report that only says the player left is no finished game.
-                if (!pending.Interrupted && pending.Players.Count > 0) noForfeit = "the game had finished";
+                if (!pending.Interrupted && pending.Lines.Players.Count > 0) noForfeit = "the game had finished";
             }
         }
         if (noForfeit == null &&

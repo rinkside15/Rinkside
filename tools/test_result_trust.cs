@@ -46,6 +46,26 @@ internal static class ResultTrustTests
         Check(ReportTrust.IsParticipant(1, null, 99) == false, "a stranger is not, after the game ends");
         Check(ReportTrust.IsParticipant(2, null, 10) == null, "a game gone before any report is unknown");
 
+        ReportTrust.Note(3, 20);
+        Check(ReportTrust.IsParticipant(3, null, 20) == true, "a player noted at joining is a participant before any report");
+
+        // Quit flags: under Enforce only the reporter's own line may end the game.
+        var flags = new (ulong, bool)[] { (10, false), (11, true) };
+        Check(ReportLines.Leavers(flags, 10, true).Count() == 0, "enforce: a flag on the opponent's line is ignored");
+        Check(ReportLines.Leavers(flags, 11, true).Single() == 11, "enforce: a player's own flag counts");
+        Check(ReportLines.Leavers(flags, 10, false).Single() == 11, "log: any line's flag counts, as before");
+
+        // Lines: own lines count; the opponent's copy of the other line waits aside.
+        var lines = new ReportLines();
+        Check(!lines.Add(10, new("a", 3, true), true, true), "first line");
+        Check(!lines.Add(11, new("b", 1, false), false, true), "foreign line is kept aside");
+        Check(lines.Result() == null && lines.Foreign.Count == 1, "one own line alone is no result");
+        Check(lines.Add(11, new("b", 2, false), false, true), "enforce still sees a disagreeing copy");
+        lines.FillFromForeign();
+        var (home, away) = lines.Result()!.Value;
+        Check(home.Name == "a" && away.Name == "b" && away.Score == 2, "the grace fallback completes from the opponent's copy");
+        Check(lines.OwnLines.Count == 1, "only the reporter's line is marked own");
+
         // Club games: the result counts once both clubs reported the same one.
         Check(ReportTrust.ClubClaim(5, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "one club alone waits");
         Check(ReportTrust.ClubClaim(5, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "a second report of the same club still waits");
