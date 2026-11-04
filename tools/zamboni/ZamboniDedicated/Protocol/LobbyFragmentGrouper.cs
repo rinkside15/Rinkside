@@ -10,7 +10,7 @@ public sealed class LobbyFragmentGrouper<T>
 {
     public const int HoldLimitMs = 500;
     private readonly int _fullSize;
-    private readonly List<(byte Sender, T Item, int Length)> _held = new();
+    private readonly List<(byte Sender, T Item, int Length, long QueuedMs)> _held = new();
     private byte? _open;
     private long _openSinceMs;
 
@@ -24,7 +24,7 @@ public sealed class LobbyFragmentGrouper<T>
         var ready = new List<(byte, T)>();
         if (_open is { } open && open != sender)
         {
-            _held.Add((sender, item, length));
+            _held.Add((sender, item, length, nowMs));
             return ready;
         }
         Pass(sender, item, length, nowMs, ready);
@@ -36,7 +36,8 @@ public sealed class LobbyFragmentGrouper<T>
     public List<(byte Sender, T Item)> Expire(long nowMs)
     {
         var ready = new List<(byte, T)>();
-        if (_open is null || nowMs - _openSinceMs < HoldLimitMs) return ready;
+        // Timed from the oldest held fragment too: a sender whose fragments keep arriving must not hold the rest for good.
+        if (_open is null || (nowMs - _openSinceMs < HoldLimitMs && (_held.Count == 0 || nowMs - _held[0].QueuedMs < HoldLimitMs))) return ready;
         _open = null;
         Drain(nowMs, ready);
         return ready;
@@ -57,7 +58,7 @@ public sealed class LobbyFragmentGrouper<T>
         {
             int i = _open is { } open ? _held.FindIndex(h => h.Sender == open) : _held.Count > 0 ? 0 : -1;
             if (i < 0) return;
-            var (sender, item, length) = _held[i];
+            var (sender, item, length, _) = _held[i];
             _held.RemoveAt(i);
             Pass(sender, item, length, nowMs, ready);
         }

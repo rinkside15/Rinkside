@@ -57,6 +57,18 @@ internal static class RelayNetTests
         var released = grouper.Expire(LobbyFragmentGrouper<string>.HoldLimitMs);
         Check(released.Count == 1 && released[0].Item == "2end" && grouper.HeldCount == 0, "not released at the hold limit");
 
+        // A sender that keeps sending full fragments must not hold the others past the limit.
+        grouper = new LobbyFragmentGrouper<string>(Full);
+        grouper.Add(1, "1a", Full, 0);
+        grouper.Add(2, "2end", 1, 10);
+        int chattyReleased = 0;
+        for (long t = 100; t <= 10000; t += 100)
+        {
+            grouper.Add(1, "1x", Full, t);
+            chattyReleased += grouper.Expire(t).Count;
+        }
+        Check(chattyReleased > 0, "a chatty sender held another sender's fragment for 10 s");
+
         // RTT resend timers: the fixed timer until a sample, then RTT + 2 ticks, never below 100 ms.
         var rtt = new RttEstimator();
         Check(rtt.TimeoutMs(300) == 300, "no samples should keep the fixed timer");
