@@ -3,11 +3,7 @@
 Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Nothing is pushed.
 
 ## Done and merged
-- **Phase 0 server work:**
-  - Blaze security switches, trusted results with retries;
-  - relay tick clock, tick log, loss handling and telemetry;
-  - match-server telemetry, live view and admin view; website badges;
-  - the LagSim/ZamboniSynth rig.
+- **Phase 0 server work:** Blaze security switches; trusted results with retries; relay tick clock, tick log, loss handling and telemetry; match-server live and admin views; website badges; the LagSim/ZamboniSynth rig.
 - **Wave 2** (a812bca):
   - `NHL_PROBE=1` (latency, CPU per tick, per-tick digests);
   - determinism switches `NHL_DET_SYNCJOBS`, `_CAMGATE`, `_TICKCLOCK`, `_RNGSEED` and CMake `NHLLEGACY_DET_LOG2`;
@@ -34,8 +30,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Research round 3:** Versus post-hold silence, the silent sync check, R9 allocation counts and the sim arena design (`exp/r9-arena`).
 
 ## Untested
-- Everything against real players, production, other PCs, CPU classes and Proton. Servers on Linux (publish only).
-- Stalls under 1 s during 1 s holds. `test_modern_team_assets.ps1` (needs a game root).
+- Everything against real players, production, other PCs, CPU classes and Proton; servers on Linux (publish only); stalls under 1 s during 1 s holds; `test_modern_team_assets.ps1` (needs a game root).
 
 ## Known bugs
 - **Versus:** after a 4 s uplink hold, the held player sends no inputs for 6-8 s, starting ~11 s later (under investigation).
@@ -56,8 +51,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 
 ## Commands
 - **C# servers:** pinned deps beside the repo (CI pins). Then `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` and `powershell -File tools/test_<name>.ps1`.
-- **Python:** `python -m unittest discover -s tools/matchserver`; in `tools/`: `python -m unittest test_digest_compare test_hold_rate test_probe_ticks`.
-- **Rust:** `cd tools/rinkside-rs; cargo test --workspace`.
+- **Python and Rust:** `python -m unittest discover -s tools/matchserver`; in `tools/`: `python -m unittest test_digest_compare test_hold_rate test_probe_ticks`; `cd tools/rinkside-rs; cargo test --workspace`.
 - **Game:** `BOOTSTRAP.md`, then `scripts\_build_vk_opt.bat configure` and build. Then:
   - `scripts\bench_playnow.ps1 -Env "NHL_PROBE=1"` (CPU bench);
   - `scripts\otp_match.ps1 [-Versus]` (two-copy match);
