@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -130,9 +131,17 @@ REX_HOOK_RAW(sub_82775E30) {
 // RNG seed (r3 = seed; the game passes a system-time word from a boot thread,
 // which lands on different frames per peer). Once synced, substitute the shared
 // seed, varied per call so repeated seedings still differ from each other.
+// NHL_DET_RNGSEED=<u32> pins the boot seed instead (a referee rebuilding a match
+// from its tick log); the only call is sub_828B0720's at boot.
 std::atomic<uint32_t> g_seed_calls{0};
 
 REX_HOOK_RAW(sub_82775F68) {
+  if (const char* e = std::getenv("NHL_DET_RNGSEED"); e && *e) {
+    const uint32_t seed = uint32_t(std::strtoul(e, nullptr, 0));
+    REXLOG_INFO("[det] NHL_DET_RNGSEED: guest RNG seed {:08X} -> {:08X} (lr={:08X})", ctx.r3.u32,
+                seed, static_cast<uint32_t>(ctx.lr));
+    ctx.r3.u64 = seed;
+  }
   uint32_t shared;
   if (nhl::netplay::Active() && nhl::netplay::SharedRngSeed(&shared)) {
     const uint32_t n = g_seed_calls.fetch_add(1, std::memory_order_relaxed);
