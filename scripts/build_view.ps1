@@ -19,9 +19,12 @@ if ($view -eq 'off' -or $repo -eq $view) {
 
 $lock = $null
 $waited = $false
+# A cold build takes ~9 min; an hour covers several queued builds.
+$deadline = (Get-Date).AddMinutes(60)
 while (-not $lock) {
   try { $lock = [IO.File]::Open("$view.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
   catch [IO.IOException] {
+    if ((Get-Date) -gt $deadline) { throw "[view] gave up after 60 min waiting for $view.lock" }
     if (-not $waited) { Write-Host "[view] waiting for another build using $view"; $waited = $true }
     Start-Sleep 2
   }

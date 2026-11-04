@@ -1,0 +1,147 @@
+diff --git a/include/rex/codegen/function_graph.h b/include/rex/codegen/function_graph.h
+--- a/include/rex/codegen/function_graph.h
++++ b/include/rex/codegen/function_graph.h
+@@ -193,6 +193,8 @@
+       functionsByBase_;  // sorted by base for O(log f) interval lookup
+   std::unordered_map<uint32_t, bool> functionHasXrefs_;  // entry -> hasXrefs
+   std::vector<std::pair<uint32_t, uint32_t>> chunks_;    // base, size pairs
++  // jump target -> entries of functions that recorded an unresolved jump to it
++  std::unordered_map<uint32_t, std::vector<uint32_t>> unresolvedJumpSources_;
+   MemoryReader memoryReader_;
+ 
+   // Notify all PENDING functions that a new function was added
+diff --git a/src/codegen/function_graph.cpp b/src/codegen/function_graph.cpp
+--- a/src/codegen/function_graph.cpp
++++ b/src/codegen/function_graph.cpp
+@@ -961,6 +961,7 @@
+ 
+   // Not resolvable yet - add as unresolved
+   node->addUnresolvedJump(site, target, isCall, conditional);
++  unresolvedJumpSources_[target].push_back(entry);
+   REXCODEGEN_TRACE("FunctionGraph: added unresolved {} 0x{:08X}->0x{:08X} to function 0x{:08X}",
+                    isCall ? "call" : "jump", site, target, entry);
+ }
+@@ -1206,9 +1207,16 @@
+ }
+ 
+ void FunctionGraph::notifyFunctionAdded(FunctionNode* newFunction) {
+-  for (auto& [base, node] : functions_) {
+-    if (node.get() != newFunction && node->isPending()) {
+-      node->tryResolveAgainst(newFunction);
++  // Only functions that recorded an unresolved jump to this address can resolve
++  // against it; visiting just those (not every function) keeps adding F
++  // functions from costing O(F^2).
++  auto sources = unresolvedJumpSources_.find(newFunction->base());
++  if (sources == unresolvedJumpSources_.end())
++    return;
++  for (uint32_t entry : sources->second) {
++    auto it = functions_.find(entry);
++    if (it != functions_.end() && it->second.get() != newFunction && it->second->isPending()) {
++      it->second->tryResolveAgainst(newFunction);
+     }
+   }
+ }
+diff --git a/src/codegen/phase_gapfill.cpp b/src/codegen/phase_gapfill.cpp
+--- a/src/codegen/phase_gapfill.cpp
++++ b/src/codegen/phase_gapfill.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "ppc/instruction.h"
+ 
++#include <algorithm>
+ #include <unordered_set>
+ 
+ #include <rex/codegen/phases.h>
+@@ -180,23 +181,36 @@
+   auto& graph = ctx.graph;
+   std::vector<uint32_t> toRemove;
+ 
++  // A GAP_FILL is removed when another function contains its entry: either a
++  // higher authority absorbed it, or a lower-addressed GAP_FILL survives it.
++  // containsAddress(addr) implies base <= addr, so every container has a lower
++  // base and both cases reduce to "some lower-based function contains addr".
++  // Checking only lower-based functions whose extent reaches addr (prefix max
++  // of end) replaces the all-pairs scan, which was O(gapfills * functions).
++  struct Span {
++    uint32_t base;
++    uint64_t end;
++    const FunctionNode* node;
++  };
++  std::vector<Span> spans;
++  spans.reserve(graph.functions().size());
++  for (const auto& [addr, node] : graph.functions())
++    spans.push_back({addr, uint64_t(addr) + node->size(), node.get()});
++  std::sort(spans.begin(), spans.end(),
++            [](const Span& a, const Span& b) { return a.base < b.base; });
++  std::vector<uint64_t> maxEnd(spans.size());
++  for (size_t i = 0; i < spans.size(); i++)
++    maxEnd[i] = std::max(spans[i].end, i ? maxEnd[i - 1] : 0);
++
+   for (const auto& [addr, node] : graph.functions()) {
+     if (node->authority() != FunctionAuthority::GAP_FILL)
+       continue;
+ 
+-    for (const auto& [otherAddr, otherNode] : graph.functions()) {
+-      if (otherAddr == addr)
+-        continue;
+-      if (!otherNode->containsAddress(addr))
+-        continue;
+-
+-      // This GAP_FILL is inside another function's blocks
+-      if (otherNode->authority() != FunctionAuthority::GAP_FILL) {
+-        // Absorbed by higher authority - remove
+-        toRemove.push_back(addr);
+-        break;
+-      } else if (otherAddr < addr) {
+-        // Both GAP_FILL, other has lower address - it survives
++    size_t i = std::lower_bound(spans.begin(), spans.end(), addr,
++                                [](const Span& s, uint32_t a) { return s.base < a; }) -
++               spans.begin();
++    while (i-- > 0 && maxEnd[i] > addr) {
++      if (spans[i].end > addr && spans[i].node->containsAddress(addr)) {
+         toRemove.push_back(addr);
+         break;
+       }
+diff --git a/src/codegen/codegen_writer.cpp b/src/codegen/codegen_writer.cpp
+--- a/src/codegen/codegen_writer.cpp
++++ b/src/codegen/codegen_writer.cpp
+@@ -16,6 +16,7 @@
+ #include <filesystem>
+ #include <string>
+ #include <unordered_map>
++#include <unordered_set>
+ 
+ #include <fmt/format.h>
+ #include <inja/inja.hpp>
+@@ -152,6 +153,9 @@
+   std::filesystem::create_directories(outputPath);
+ 
+   // --- Clean old generated files (from recompile.cpp) ---
++  // Removal waits until after FlushPendingWrites and skips files written again:
++  // deleting first defeated its unchanged-content check, so every run gave all
++  // generated files new timestamps and forced a full rebuild of them.
+   std::string prefix = config().projectName + "_";
+   for (const auto& entry : std::filesystem::directory_iterator(outputPath)) {
+     auto ext = entry.path().extension();
+@@ -161,7 +165,6 @@
+           filename.starts_with("ppc_recomp") || filename.starts_with("ppc_func_mapping") ||
+           filename.starts_with("function_table_init") || filename.starts_with("ppc_config")) {
+         deletedFiles_.push_back(filename);
+-        std::filesystem::remove(entry.path());
+       }
+     }
+   }
+@@ -267,6 +270,13 @@
+ 
+   // Write all buffered files to disk
+   FlushPendingWrites();
++
++  // Remove old generated files this run did not write again
++  std::unordered_set<std::string> written(writtenFiles_.begin(), writtenFiles_.end());
++  for (const auto& filename : deletedFiles_) {
++    if (!written.contains(filename))
++      std::filesystem::remove(outputPath / filename);
++  }
+   return true;
+ }
+ 

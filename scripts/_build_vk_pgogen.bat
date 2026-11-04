@@ -1,9 +1,4 @@
 @echo off
-REM Build through the shared view path so checkouts share caches (build_view.ps1).
-if "%RINKSIDE_IN_VIEW%"=="1" goto in_view
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_view.ps1" "%~f0" %*
-exit /b %errorlevel%
-:in_view
 REM PGO STAGE 1 (instrument): app build with -fprofile-generate to capture a
 REM gameplay profile of the guest recomp. Links the (now ThinLTO) SDK. The
 REM instrumented exe runs SLOWER (counter overhead) — that's expected; it only
