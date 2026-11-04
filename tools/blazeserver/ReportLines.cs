@@ -17,6 +17,11 @@ public sealed class ReportLines
     public static IEnumerable<ulong> Leavers(IEnumerable<(ulong Id, bool Left)> lines, long reporter, bool enforce) =>
         lines.Where(l => l.Left && (!enforce || (long)l.Id == reporter)).Select(l => l.Id);
 
+    // The reporter's side ("home" or "away") from its own line, for telemetry's slot-to-team
+    // mapping. Only the own line: the others' copies may be partial.
+    public static string? Side(IEnumerable<(ulong Id, bool Home)> lines, long reporter) =>
+        lines.Where(l => (long)l.Id == reporter).Select(l => l.Home ? "home" : "away").FirstOrDefault();
+
     // True when an earlier copy of this player's line has another score or side.
     public bool Add(ulong id, Line line, bool own, bool enforce)
     {

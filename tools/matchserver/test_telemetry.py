@@ -97,6 +97,15 @@ class TelemetryTest(unittest.TestCase):
             t.ingest(json.dumps({"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "join",
                                  "slot": 0, "detail": {"team": "away"}}).encode(), now)
             self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "away")
+            # Blaze's report event (TelemetryForwarder.Reported): the reporter's slot and own side;
+            # a report without the reporter's line sends a null team, which maps nothing.
+            report = {"v": 1, "src": "blaze", "game": 42, "ts": 1, "kind": "event", "event": "end", "slot": 0,
+                      "reason": "report", "detail": {"status": "FINISHED", "team": "home"}}
+            self.assertEqual(t.ingest(json.dumps(report).encode(), now), (1, 0))
+            self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "home")
+            self.assertEqual(t.ingest(json.dumps(dict(report, detail={"status": "FINISHED", "team": None})).encode(),
+                                      now), (1, 0))
+            self.assertEqual(t.quality(42, now + 1)["players"][0]["team"], "home")
             self.assertIsNone(t.quality(42, now + telemetry.QUALITY_TTL + 1))
             self.assertIsNone(t.quality(7, now))
 
