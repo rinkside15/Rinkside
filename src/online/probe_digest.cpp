@@ -22,7 +22,8 @@
 // SetVelocity store only floats there). The tPuck block, AD fields and GameStats are argued
 // from their accessors (floats or integers), not proven over every writer.
 // After the groups, each row also holds the state group's parts (the raw AD fields and a
-// GameStats-only hash), so a state difference can be pinned to one field.
+// GameStats-only hash), so a state difference can be pinned to one field, then the tick's A
+// time in us and whether it was live play (sim_pass.h): not state, digest_compare skips them.
 // A body whose vtable is not a trajectory's (or a null object) hashes as a 0 marker.
 
 #include <cstdint>
@@ -71,7 +72,7 @@ FILE* g_file = nullptr;
 
 namespace nhl::probe {
 
-void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame) {
+void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live) {
   auto bytes = [&](Fnv& f, uint32_t va, uint32_t n) {
     if (Guest(va, n)) f.Add(static_cast<const uint8_t*>(REX_RAW_ADDR(va)), n);
     else f.Add(0);
@@ -121,13 +122,13 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame) {
   // One file per process, so two copies of a match can be compared.
   if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w")))
     std::fputs("index,sub,frame,all,puck,home,away,goalies,state,"
-               "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats\n", g_file);
+               "ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats,a_us,live\n", g_file);
   if (!g_file) return;
-  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx\n",
+  std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx,%x,%x,%x,%x,%x,%x,%016llx,%u,%d\n",
                stream_index, g_sub, frame, (unsigned long long)all.h, (unsigned long long)puck.h,
                (unsigned long long)home.h, (unsigned long long)away.h, (unsigned long long)goalies.h,
                (unsigned long long)state.h, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
-               (unsigned long long)stats.h);
+               (unsigned long long)stats.h, unsigned(a_ms * 1000.0f), int(live));
   if (g_summary.ticks % 30 == 0) std::fflush(g_file);
 }
 

@@ -741,6 +741,8 @@ void Init() { std::call_once(g_init_once, InitImpl); }
 
 bool Active() { return g.role != Role::kOff; }
 
+void ReseedRngs(uint32_t seed) { ReseedGuestRngs(seed); }
+
 bool SharedRngSeed(uint32_t* seed) {
   if (!g.synced.load(std::memory_order_acquire)) return false;
   *seed = g.rng_seed;

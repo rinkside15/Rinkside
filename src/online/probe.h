@@ -23,12 +23,18 @@ void SimPass(PPCContext& ctx, uint8_t* base);
 void OnSimFrame();
 
 // Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
-// stream index; written to probe_digest_<pid>.csv.
+// stream index; written to probe_digest_<pid>.csv with the tick's A time and live-play flag
+// (tools/bench_pair.py pairs two runs' ticks by them).
 struct DigestSummary {
   uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
   uint32_t last_index = 0;
 };
-void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame);
+void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bool live);
 DigestSummary TakeDigestSummary();
 
 }  // namespace nhl::probe
+
+namespace nhl::dev {
+// End of an A tick with the probe on (src/dev_bench_seed.cpp, NHL_DEV_BENCHSEED).
+void BenchSeedOnATick(uint8_t* base, bool live);
+}  // namespace nhl::dev

@@ -52,6 +52,9 @@ bool OnFrameThread();
 // frame-unrelated moments.
 bool SharedRngSeed(uint32_t* seed);
 
+// Re-seeds every known guest RNG (kGuestRngs) from seed; netplay does it at sync.
+void ReseedRngs(uint32_t seed);
+
 // Guest VdSwap hook, called once per presented frame before the SDK swap.
 // Blocks until the peer's input for the next frame is available.
 void OnFrame();
