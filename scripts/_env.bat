@@ -55,9 +55,11 @@ REM Build caches (docs/build-speed.md): ccache for compiles when it is on PATH
 REM (CCACHE_DISABLE=1 bypasses it), the ThinLTO cache for LTO links. Both are
 REM baked in at configure time. Depend mode takes include lists from the -MD
 REM files the build already writes, so a miss costs no extra preprocessor run.
+REM The sloppiness lets ccache cache sources built with a precompiled header
+REM (no source uses __DATE__ or __TIME__); changing it re-keys every entry.
 if not defined RINKSIDE_CACHE_DIR set "RINKSIDE_CACHE_DIR=%LOCALAPPDATA%\rinkside-build-cache"
 set "CCACHE_ARGS="
-for /f "delims=" %%c in ('where ccache 2^>nul') do if not defined CCACHE_ARGS set "CCACHE_ARGS=%%c;cache_dir=%RINKSIDE_CACHE_DIR%\ccache;max_size=20G;depend_mode=true"
+for /f "delims=" %%c in ('where ccache 2^>nul') do if not defined CCACHE_ARGS set "CCACHE_ARGS=%%c;cache_dir=%RINKSIDE_CACHE_DIR%\ccache;max_size=20G;depend_mode=true;sloppiness=pch_defines,time_macros"
 if defined CCACHE_ARGS set "CCACHE_ARGS=-DCMAKE_C_COMPILER_LAUNCHER="%CCACHE_ARGS%" -DCMAKE_CXX_COMPILER_LAUNCHER="%CCACHE_ARGS%""
 REM CMake's FetchContent clones glslang from GitHub into every new build dir
 REM (~30 s); point that URL at a local mirror instead (made once, here).

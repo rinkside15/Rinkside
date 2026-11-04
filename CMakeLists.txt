@@ -9,6 +9,14 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
+# built in another checkout is byte-identical and ccache can reuse it and every
+# object compiled against it (docs/build-speed.md). Code is unaffected.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    list(APPEND CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH -Xclang -fno-pch-timestamp)
+    list(APPEND CMAKE_CXX_COMPILE_OPTIONS_USE_PCH -Xclang -fno-pch-timestamp)
+endif()
+
 include(generated/rexglue.cmake)
 
 # Sources
