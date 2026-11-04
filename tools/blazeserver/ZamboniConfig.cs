@@ -47,6 +47,14 @@ public class ZamboniConfig
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";
     public string MatchServerKey { get; set; } = "";
+    // Result posts (ResultQueue) are sent again, waiting longer each time, until the match server
+    // answers; it counts a repeat once. Waiting posts are kept in ResultQueuePath (empty: in
+    // memory only) and sent after a restart. Off: each is sent once, as before.
+    public bool ResultRetries { get; set; } = true;
+    public string ResultQueuePath { get; set; } = "result-queue";
+    // Who may report a game (ReportTrust): Off, Log (reports count as before; what Enforce would
+    // refuse is logged) or Enforce.
+    public ReportTrustMode GameReportTrust { get; set; } = ReportTrustMode.Log;
     // Only games the match server verified (a launcher's game ticket) may sign in, under
     // their account's name: nobody plays or reports results as someone else.
     public bool RequireVerifiedPlayers { get; set; } = false;
