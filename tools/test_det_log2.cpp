@@ -15,7 +15,15 @@
 
 namespace {
 
-constexpr double kBound = 0x1p-46;  // relative; Log2Double is within ~2^-51
+// Relative bound on Log2Double's error, from analysis rather than from the Python rows alone:
+// |s| <= (sqrt2-1)/(sqrt2+1) = 0.1716, so the series tail after the s^23 term is below
+// s2^12/25 ~ 2^-66 of s. The roundings that remain are the division, the final sum in
+// atanh_s and the constant and product, each at most 2^-53 relative (the Horner part is
+// <= 1% of s, so its roundings are negligible): atanh_s*2/ln2 is within ~2^-51. Adding e
+// cannot amplify that: e == 0 adds nothing, and e != 0 leaves |log2 m| <= 0.5 with a
+// result >= 0.5 (m in [sqrt(1/2), sqrt2)), so the relative error stays below 2^-50. The
+// measured worst case is 2^-51.79. kBound = 2^-46 leaves 16x of margin on that bound.
+constexpr double kBound = 0x1p-46;
 constexpr uint32_t kSampleStride = 104729;  // ~20k spread inputs
 constexpr uint64_t kCrtStride = 128;        // keep every 128th CRT disagreement
 
