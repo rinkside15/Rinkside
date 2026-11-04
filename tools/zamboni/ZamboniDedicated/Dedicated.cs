@@ -213,6 +213,7 @@ public sealed class Dedicated
         while (!cancellationToken.IsCancellationRequested)
         {
             var lateMs = tickClock.WaitNext();
+            _nextTickDeadlineMs = _clock.Elapsed.TotalMilliseconds; // telemetry's input offset is measured against this
             if (lateMs > 0)
             {
                 // Counted, not logged per event: logging here would delay the next tick too.

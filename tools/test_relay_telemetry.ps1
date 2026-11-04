@@ -27,3 +27,7 @@ Copy-Item -LiteralPath $nlog -Destination $build
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
 & dotnet $assembly
 if ($LASTEXITCODE -ne 0) { throw "Relay telemetry tests failed" }
+# Same tests on the precise tick clock, which sets the deadline the input offsets are measured against.
+$env:NHL_DEDICATED_TICKCLOCK = '1'
+try { & dotnet $assembly } finally { Remove-Item Env:NHL_DEDICATED_TICKCLOCK }
+if ($LASTEXITCODE -ne 0) { throw "Relay telemetry tests failed with the tick clock" }
