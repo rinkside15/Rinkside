@@ -1,4 +1,9 @@
 @echo off
+REM Build through the shared view path so checkouts share caches (build_view.ps1).
+if "%RINKSIDE_IN_VIEW%"=="1" goto in_view
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_view.ps1" "%~f0" %*
+exit /b %errorlevel%
+:in_view
 REM Optimized Vulkan build (PERF: docs/vulkan-enhancements / profile verdict =
 REM dense gameplay is CPU/draw-submission bound). Separate build dir so the dev
 REM RelWithDebInfo build (win-amd64-vk) stays intact for iteration.

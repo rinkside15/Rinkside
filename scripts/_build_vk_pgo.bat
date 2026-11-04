@@ -1,4 +1,9 @@
 @echo off
+REM Build through the shared view path so checkouts share caches (build_view.ps1).
+if "%RINKSIDE_IN_VIEW%"=="1" goto in_view
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_view.ps1" "%~f0" %*
+exit /b %errorlevel%
+:in_view
 REM PGO STAGE 2 (use): final optimized app build with -fprofile-use, guided by the
 REM gameplay profile captured from the instrumented build (Stage 1). Release base
 REM (-O3 -DNDEBUG) + -march=x86-64-v3 + ThinLTO, linking the Release+ThinLTO FFX SDK
