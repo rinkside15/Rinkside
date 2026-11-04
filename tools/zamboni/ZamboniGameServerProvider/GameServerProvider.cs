@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text.Json;
 using NLog;
+using ZamboniDedicated.Telemetry;
 using ZProtocol;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -45,6 +46,12 @@ public class GameServerProvider
     {
         int inUse = _ports.InUse, capacity = _ports.Capacity;
         Logger.Warn($"PORT_ALERT in_use={inUse} capacity={capacity} percent={inUse * 100 / capacity} alert_percent={PortPool.AlertPercent}");
+        // In the Blaze process the sink is already on with Blaze's URL and key.
+        if (TelemetrySink.Enabled)
+        {
+            TelemetrySink.Event("relay", gameId, "port_alert", detail: new { in_use = inUse, capacity });
+            return;
+        }
         if (string.IsNullOrEmpty(Config.MatchServerUrl)) return;
         var line = JsonSerializer.Serialize(new Dictionary<string, object>
         {
