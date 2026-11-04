@@ -30,6 +30,7 @@
 #include <rex/types.h>
 
 #include "src/netplay.h"
+#include "src/online/probe.h"
 
 // SDK entries we chain to. Not declared in SDK headers; rexruntime exports all
 // symbols (WINDOWS_EXPORT_ALL_SYMBOLS). Signatures must match the SDK sources:
@@ -176,6 +177,7 @@ REX_HOOK_RAW(__imp__VdSwap) {
   nhl::ThreadProbeOnFrame();
   nhl::netplay::OnFrame();
   nhl::ScoreProbeOnFrame();
+  nhl::probe::OnPresent();
   if (nhl::netplay::Active()) {
     if (uint32_t mgr = g_input_manager.load(std::memory_order_relaxed)) {
       rex::CallFrame frame(ctx);

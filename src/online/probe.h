@@ -1,0 +1,27 @@
+// Phase 0B probe build (NHL_PROBE=1; docs/netcode-plan-detail.md section 8, experiments L1b,
+// R3, D2): press-to-effect latency of scripted presses, sim CPU per tick, a fine digest per
+// confirmed tick, and a stats upload at match end. Off: every hook only calls through.
+#pragma once
+
+#include <cstdint>
+
+namespace nhl::probe {
+
+extern const bool g_on;
+
+// The scripted pad (src/dev_pad.cpp) pressed `xinput_bit`, and the guest polled `buttons`.
+void OnPress(uint16_t xinput_bit);
+void OnPadSampled(uint16_t buttons);
+// A frame went to the swap (VdSwap).
+void OnPresent();
+
+// Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
+// stream index; appended to probe_digest.csv.
+struct DigestSummary {
+  uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
+  uint32_t last_index = 0;
+};
+void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame);
+DigestSummary TakeDigestSummary();
+
+}  // namespace nhl::probe
