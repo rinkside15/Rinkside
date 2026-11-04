@@ -25,6 +25,10 @@ Every game build script (`_build_vk_opt.bat`, `_build_vk_pgogen.bat`,
    A lock file (`<view>.lock`) keeps two builds from retargeting the view under
    each other: a second build waits (`[view] waiting ...`). The OS releases the
    lock when the build exits, however it exits.
+   The PGO scripts skip this step and build in place: clang names a profile's
+   static functions by their full source path, so a profile captured at one
+   path silently misses every static function when used at another (and the
+   scripts silence that warning). They still get the caches below.
 2. **Caches compiles with ccache** when `ccache` is on PATH (direct + depend
    mode, `cache_dir=%RINKSIDE_CACHE_DIR%\ccache`, 20 GB cap). Without ccache
    the scripts configure exactly as before. `CCACHE_DISABLE=1` bypasses it.
@@ -52,14 +56,14 @@ built at the same path.
 | New worktree's first build (warm caches) | 563       | 31     |
 | One-line src change                      | 165-186   | 12.1   |
 | No-op                                    | 1.6       | 2.4    |
-| Clean build, cold caches                 | 563       | 529 (before the PCH; not re-measured) |
+| Clean build, cold caches                 | 563       | 545 (ccache off, empty ThinLTO cache) |
 
 | Dev build (`_game_ffx_build.bat`)        | Before    | After  |
 |------------------------------------------|----------:|-------:|
 | New worktree's first build (warm caches) | 551       | 24.3   |
 | One-line src change                      | 13.9      | 5.4    |
 | No-op                                    | 3.2       | 2.3    |
-| Clean build, cold caches                 | 551       | 534 (two runs, ccache on) |
+| Clean build, cold caches                 | 551       | 534 (built in two halves, 268 + 265 s, ccache on) |
 
 | Codegen (`rexglue codegen`, one core)    | Before    | After  |
 |------------------------------------------|----------:|-------:|
