@@ -180,12 +180,12 @@ internal class GameManager : GameManagerBase.Server
     }
 
     // Online Versus (OSDK game mode 1: ranked and unranked quick and custom matches, a
-    // friend's game) plays on a dedicated game server like Online Team Play when
-    // VersusOnGameServer is on. Peer hosted, the host's game ran the match and waited for
-    // the other game's input every tick, so one player's lag froze both games; on the game
-    // server the match runs at its own pace and a lagging player falls behind alone.
+    // friend's game) and HUT (mode 6) play on a dedicated game server like Online Team Play
+    // when VersusOnGameServer is on. Their 2-player comm still waits for a late input on the
+    // game server unless both games run NHL_VERSUS_REPEAT=1 (src/online/versus_repeat.cpp),
+    // which repeats that player's last input instead; never mix the two in one game.
     private static bool IsVersus(string? mode, int players) =>
-        Program.ZamboniConfig.VersusOnGameServer && mode == "1" && players <= 2;
+        Program.ZamboniConfig.VersusOnGameServer && mode is ("1" or "6") && players <= 2;
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)

@@ -146,6 +146,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
+    target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
     # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
