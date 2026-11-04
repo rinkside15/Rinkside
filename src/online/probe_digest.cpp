@@ -23,9 +23,11 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <process.h>
 #include <mutex>
 #include <utility>
 
+#include <fmt/format.h>
 #include <rex/logging.h>
 #include <rex/types.h>
 
@@ -99,7 +101,8 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame) {
   g_summary.chain = chain.h;
   ++g_summary.ticks;
   g_summary.last_index = stream_index;
-  if (!g_file && (g_file = std::fopen("probe_digest.csv", "a")))
+  // One file per process, so two copies of a match can be compared.
+  if (!g_file && (g_file = std::fopen(fmt::format("probe_digest_{}.csv", _getpid()).c_str(), "w")))
     std::fputs("index,sub,frame,all,puck,home,away,goalies,state\n", g_file);
   if (!g_file) return;
   std::fprintf(g_file, "%u,%u,%u,%016llx,%016llx,%016llx,%016llx,%016llx,%016llx\n", stream_index, g_sub,

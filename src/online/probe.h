@@ -16,7 +16,7 @@ void OnPadSampled(uint16_t buttons);
 void OnPresent();
 
 // Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
-// stream index; appended to probe_digest.csv.
+// stream index; written to probe_digest_<pid>.csv.
 struct DigestSummary {
   uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
   uint32_t last_index = 0;
