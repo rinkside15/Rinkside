@@ -339,10 +339,10 @@ void nhl::probe::SimPass(PPCContext& ctx, uint8_t* base) {
   g_pass_frames.Add(float(g_frames));
 }
 
-// The per-frame skip check: called once for every frame of a pass.
-extern "C" REX_FUNC(sub_828A0360) {
+// The per-frame skip check sub_828A0360: called once for every frame of a pass. Its hook is
+// src/det_clock.cpp's, which calls this.
+void nhl::probe::OnSimFrame() {
   if (g_on) ++g_frames;
-  __imp__sub_828A0360(ctx, base);
 }
 
 // OCUQ pop(queue): byte 3 of the head record counts its frames left; at 1 this pop removes it.

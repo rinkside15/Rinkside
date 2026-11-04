@@ -19,6 +19,8 @@ void OnPresent();
 // One sim pass (sub_828ADFD8), timed. A guest function takes one hook: that one is
 // src/sim_sync_jobs.cpp's, which calls this.
 void SimPass(PPCContext& ctx, uint8_t* base);
+// A frame of the pass is about to run (sub_828A0360, hooked in src/det_clock.cpp).
+void OnSimFrame();
 
 // Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
 // stream index; written to probe_digest_<pid>.csv.
