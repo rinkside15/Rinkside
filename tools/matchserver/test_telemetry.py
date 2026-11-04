@@ -109,6 +109,21 @@ class TelemetryTest(unittest.TestCase):
             self.assertIsNone(t.quality(42, now + telemetry.QUALITY_TTL + 1))
             self.assertIsNone(t.quality(7, now))
 
+    def test_line_without_rtt_keeps_player(self):
+        # The relay's short final flush has no rtt_ms: the player keeps the last measured RTT and
+        # jitter (loss is the new line's), not dropping out of the list for an interval.
+        t = telemetry.Telemetry(pathlib.Path(tempfile.gettempdir()))
+        now = 1000.0
+        t.ingest(json.dumps(PLAYER).encode(), now)
+        flush = {k: v for k, v in PLAYER.items() if k not in ("rtt_ms", "jitter_ms")}
+        t.ingest(json.dumps(dict(flush, interval_s=1, resend_requests=3)).encode(), now + 10)
+        self.assertEqual(t.quality(42, now + 11)["players"], [{"slot": 0, "team": None, "grade": "poor", "rtt_ms": 60,
+                                                              "jitter_ms": 4, "loss_pct": 10.0}])
+        self.assertNotIn("rtt_ms", t.admin(now + 11)["games"][0]["players"][0]["last"])
+        # Never measured: still not listed.
+        t.ingest(json.dumps(dict(flush, slot=1)).encode(), now + 10)
+        self.assertEqual([p["slot"] for p in t.quality(42, now + 11)["players"]], [0])
+
     def test_goals(self):
         t = telemetry.Telemetry(pathlib.Path(tempfile.gettempdir()))
         now = 1000.0
