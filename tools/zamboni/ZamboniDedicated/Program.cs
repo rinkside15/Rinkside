@@ -12,6 +12,8 @@ internal static class Program
 
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--managed") Environment.Exit(Managed.Run(args));
+
         var port = DefaultPort;
         var ticksPerSecond = DefaultTicksPerSecond;
         var maxClients = DefaultMaxClients;
