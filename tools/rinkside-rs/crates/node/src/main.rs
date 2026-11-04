@@ -81,6 +81,8 @@ fn main() {
         }
         if drain.drained() {
             emit("info", "drained", json!({}));
+            // Lets frames already queued (the last destroy's result) reach Blaze.
+            thread::sleep(DRAIN_POLL);
             // Deleted, so the next node started with this config does not drain at once.
             if let Some(f) = &drain.cfg.drain_file {
                 let _ = std::fs::remove_file(f);

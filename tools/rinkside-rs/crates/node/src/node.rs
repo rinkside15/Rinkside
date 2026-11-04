@@ -349,6 +349,9 @@ impl Node {
             }
             None => {
                 relay::kill(&ctl);
+                if let Some(dir) = &tick_dir {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 ev["code"] = Value::Null;
                 ev["attempt"] = json!(attempt);
                 ev["error"] = json!(format!("no ready within {} ms", ready_timeout.as_millis()));
