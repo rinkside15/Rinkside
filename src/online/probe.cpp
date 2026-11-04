@@ -53,7 +53,6 @@ REX_EXTERN(__imp__sub_8360E5B0);
 REX_EXTERN(__imp__sub_83371880);
 REX_EXTERN(__imp__sub_83438728);
 REX_EXTERN(__imp__sub_828ADFD8);
-REX_EXTERN(__imp__sub_828A0360);
 REX_EXTERN(__imp__sub_8313A8B8);
 REX_EXTERN(__imp__sub_8360E098);
 
