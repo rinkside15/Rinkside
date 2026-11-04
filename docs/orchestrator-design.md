@@ -263,6 +263,7 @@ code is 2 for a config error and 3 if the control port fails to bind.
 | `relay.env` | `{}` | Extra environment for relays |
 | `relay.ready_timeout_ms` | 5000 | |
 | `alert.port_use_pct`, `alert.clear_pct` | 80, 70 | Hysteresis |
+| `link.connect`, `link.node_id`, `link.key_file`, `link.site` | unset | M2. Set, the node dials Blaze (`host:port`) and opens **no** control port. The key file holds 64 hex characters; Blaze's `NodeKeysFile` has the same key under `node_id`. |
 
 **Port alert.**
 - `port_alert` fires once when the number of ports in use rises to at least `ceil(total × 80%)`. That is 80 of 100.
@@ -305,6 +306,9 @@ the link.
 | `port_alert_cleared` | info | `in_use`, `total`, `pct` |
 | `no_capacity` | warn | `game_id`, `uuid`, `total` |
 | `reset` | info | `protocols`, `stopped` (count) |
+| `link_up` | info | `blaze`, `node` (M2) |
+| `link_down` | warn | `error` (`bad MAC`, `no frame for 5 s`, ...), `retry_ms` (M2) |
+| `link_keep` | info | `kept`, `stopped`: instances stopped because `welcome.keep` did not list them (M2) |
 
 Example:
 `{"ts_ms":1793865600123,"level":"warn","event":"port_alert","in_use":80,"total":100,"pct":80}`
@@ -350,6 +354,13 @@ Example:
 - The Blaze void rule and forfeit cancellation hang off `ServerFailure` (Blaze track, plan Phase 2).
 - Tick-log shipping. When the Phase 0 tick log exists, the relay gets `--work-dir <data>/instances/<uuid>` and writes `ticks.log` there. The node tails it and POSTs chunks to a match-server endpoint `/api/ticklog/<uuid>?offset=N` under the server key. That endpoint does not exist yet. Chunks are retried until acknowledged, and the directory is deleted after the match ends and the log has shipped.
 - Exit: plan 7.6 test 1. Kill a relay, and separately the node, in a ranked rig match: no forfeit and no rating change.
+
+**M2 as built (branch impl/orch-m2).**
+- Done: the link on both sides (`crates/node/src/auth.rs`, `link.rs`; `tools/blazeserver/NodeLink*.cs`), `ProviderLink`, `IGameServerLink`, `GameServerEvents`, heartbeats with loss after 5 s, `instance_ended`, and the void rule (`ServerFailures.cs`, consulted by `ResultForwarder` before any result or forfeit post).
+- `ServerFailure` takes the game's UUID and a reason. Games whose relay ended abnormally stay mapped to their node, so Blaze's Destroy still frees the port. A lost node's games are forgotten.
+- A node may only report on games Blaze placed on it.
+- Tested: Rust unit and integration tests (`tests/link.rs`: wrong key, replay, silent Blaze, `keep`), `tools/test_node_link.ps1` (Blaze side and void rule), and steps 8-10 of `tools/test_orchestrator_e2e.ps1` (real node and relays: crashed relay and killed node void their games, the waiting forfeit is cancelled). Not run in a rig match with real games.
+- Not built: drain (needs an operator trigger: production Blaze has no console), alert frames, and tick-log shipping (needs the match-server endpoint, and `--managed` relays get no game id, so they write no tick log yet).
 
 **M3: referees (plan Phase 3; needs the client's server mode, plan 2.7).**
 - **Same stdio contract.** Events add `lag_ms`, `digest` and `cpu_ms`.
