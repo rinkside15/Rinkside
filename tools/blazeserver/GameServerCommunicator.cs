@@ -8,9 +8,12 @@ using Protocol = ZProtocol.ZProtocol;
 
 namespace Zamboni3;
 
-public class GameServerCommunicator
+public class GameServerCommunicator : IGameServerLink
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+
+    // The link games are placed through (ProviderLink): this one unless it is NodeLink.
+    public static IGameServerLink Link { get; set; } = new GameServerCommunicator();
 
     // The provider's control address: one on this machine (its public address, which the
     // machine may not reach itself from inside a cloud network) is reached on loopback.
@@ -33,7 +36,7 @@ public class GameServerCommunicator
                Program.ZamboniConfig.GameServerProviders.Values.Any(config => config.ResolveIp() == remoteIp.ToString());
     }
 
-    public static async Task<ReserveInstanceResponse> ReserveInstance(ServerPlayer creator, ReserveInstanceCommand command)
+    public async Task<ReserveInstanceResponse> ReserveInstance(ServerPlayer creator, ReserveInstanceCommand command)
     {
         var target = Provider(creator.ExtendedData.mBestPingSiteAlias);
         var response = await GameServerProvider.SendAsync(ControlIp(target.ResolveIp()), target.ZProtocolPort, command);
@@ -47,7 +50,7 @@ public class GameServerCommunicator
         return null;
     }
 
-    public static async Task DestroyInstance(ServerGame serverGame)
+    public async Task DestroyInstance(ServerGame serverGame)
     {
         var ipAddress = serverGame.Instance;
         ushort zProtocolPort = 3737;
@@ -60,7 +63,7 @@ public class GameServerCommunicator
         await GameServerProvider.SendAsync(ControlIp(ip), zProtocolPort, new DestroyInstanceCommand(Guid.Parse(serverGame.ReplicatedGameData.mUUID)));
     }
 
-    public static async Task ResetAllInstances(string[] gameVersionProtocols)
+    public async Task ResetAllInstances(string[] gameVersionProtocols)
     {
         foreach (var gameServerProvider in Program.ZamboniConfig.GameServerProviders.Values)
         {
@@ -68,7 +71,10 @@ public class GameServerCommunicator
         }
     }
 
-    public static async Task<ResponsePacket> InformPlayerJoining(ServerGame serverGame, ServerPlayer serverPlayer)
+    public static string PlayerIp(ServerPlayer serverPlayer) =>
+        ((IPEndPoint)serverPlayer.BlazeServerConnection.ProtoFireConnection.Socket.RemoteEndPoint)!.Address.ToString();
+
+    public async Task<ResponsePacket> InformPlayerJoining(ServerGame serverGame, ServerPlayer serverPlayer)
     {
         var ipAddress = serverGame.Instance;
         ushort zProtocolPort = 3737;
@@ -82,7 +88,7 @@ public class GameServerCommunicator
             };
 
         var serverIp = Util.GetUIntAsIPAddress(ipAddress.Value.mIp);
-        var playerIp = ((IPEndPoint)serverPlayer.BlazeServerConnection.ProtoFireConnection.Socket.RemoteEndPoint)!.Address.ToString();
+        var playerIp = PlayerIp(serverPlayer);
         // No answer (provider down) counts as an error, not a crash.
         return await GameServerProvider.SendAsync(ControlIp(serverIp), zProtocolPort, new PlayerJoiningCommand(playerIp, serverGame.ReplicatedGamePlayers[serverPlayer.UserIdentification.mAccountId].mSlotId, Guid.Parse(serverGame.ReplicatedGameData.mUUID))) ?? new GenericResponse { Status = Status.Error };
     }
@@ -125,32 +131,10 @@ public class GameServerCommunicator
                             switch (command)
                             {
                                 case PlayerLeavingCommand playerLeaving:
-
-                                    var game = ServerManager.GetServerGames().Values.FirstOrDefault(game => Guid.Parse(game.ReplicatedGameData.mUUID).Equals(playerLeaving.Guid));
-                                    if (game == null)
-                                    {
-                                        await Protocol.SendResponseAsync(stream, new GenericResponse
-                                        {
-                                            Status = Status.Error
-                                        });
-                                        break;
-                                    }
-
-                                    var playerId = game.ReplicatedGamePlayers.Values.ToList().FirstOrDefault(player => player.mSlotId == playerLeaving.Slot).mPlayerId;
-                                    var serverPlayer = ServerManager.GetServerPlayerByUserId(playerId);
-                                    if (serverPlayer == null)
-                                    {
-                                        await Protocol.SendResponseAsync(stream, new GenericResponse
-                                        {
-                                            Status = Status.Error
-                                        });
-                                        break;
-                                    }
-
-                                    game.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
+                                    var left = GameServerEvents.PlayerLeaving(playerLeaving.Guid, playerLeaving.Slot);
                                     await Protocol.SendResponseAsync(stream, new GenericResponse
                                     {
-                                        Status = Status.Ok
+                                        Status = left ? Status.Ok : Status.Error
                                     });
                                     break;
 
