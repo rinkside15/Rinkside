@@ -268,40 +268,45 @@ public class ServerGame
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
-        ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
-        ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
-        ReplicatedGamePlayer replicatedGamePlayer;
-        switch (ZamboniTopology)
-        {
-            case ZamboniTopology.PeerHosted:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
-                break;
-            case ZamboniTopology.Relayed:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+        ReplicatedGamePlayer replicatedGamePlayer = default;
+        await GameJoin.AddAsync(ServerPlayers, ReplicatedGamePlayers, serverPlayer.UserIdentification.mAccountId, serverPlayer,
+            joined => ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, joined),
+            () =>
+            {
+                switch (ZamboniTopology)
                 {
-                    IpAddress = new IpAddress
-                    {
-                        mIp = Instance!.Value.mIp,
-                        mPort = Instance!.Value.mPort,
-                    },
-                });
-                break;
-            case ZamboniTopology.Dedicated:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
+                    case ZamboniTopology.PeerHosted:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
+                        break;
+                    case ZamboniTopology.Relayed:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+                        {
+                            IpAddress = new IpAddress
+                            {
+                                mIp = Instance!.Value.mIp,
+                                mPort = Instance!.Value.mPort,
+                            },
+                        });
+                        break;
+                    case ZamboniTopology.Dedicated:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException();
+                }
 
-        rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
-
-        ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
-
-        if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
-        {
-            var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
-            if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
-        }
+                rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
+                return replicatedGamePlayer;
+            },
+            async () =>
+            {
+                if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
+                {
+                    var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
+                    if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+                }
+            },
+            Program.ZamboniConfig.RollBackFailedJoins);
 
         // Each player hears why they are in the game as they asked for it: the creator of a
         // dedicated game it asked for (resetDedicatedServer) that the server was reset, the
