@@ -10,7 +10,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Build speed** (0fdba28, `docs/build-speed.md`): every checkout builds through one junction path (`scripts/build_view.ps1`) with shared ccache and ThinLTO caches; a precompiled header for src; line tables only for generated code in dev builds; local git mirrors for glslang and DXC. Exes are byte-identical with the caches on or off.
   - Opt: new worktree's first build 563 → 31 s; one-line change 186 → 12 s; cold 563 → 545 s.
   - Dev: new worktree's first build 551 → 24 s; one-line change 13.9 → 5.4 s.
-  - Codegen: 963 → ~25 CPU-s with byte-identical output (`sdk/rexglue-codegen-parallel.patch`). Inactive until the shared SDK is rebuilt with `scripts/setup_sdk.ps1`.
+  - Codegen: 963 → ~25 CPU-s with byte-identical output (`sdk/rexglue-codegen-parallel.patch`, applied by `scripts/setup_sdk.ps1`; then rebuild the SDK). This PC's SDK has it: 23 s, all 185 files identical.
 
 ## Phase 1 results (one PC, i7-8700K; raw data in `D:\rinkside-wt\exp\results`)
 - **E1, live-play CPU per tick** (optimized, no PGO): 9.5 ms; 14.5 ms with SYNCJOBS; 14.9 ms with all switches.
@@ -42,7 +42,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 ## Next
 1. Finish test and launch speed, then decide on the global-lock fix.
 2. Read the perf roadmap and build the levers that work. Then prototype the sim arena (exact save/restore).
-3. **Needs the user:** a second PC or a Proton machine for cross-PC drift; the blocked V1 note; the other server's CPU (G2); plan decisions (plan section 9); a go-ahead to rebuild the shared SDK (turns on the codegen speed-up).
+3. **Needs the user:** a second PC or a Proton machine for cross-PC drift; the blocked V1 note; the other server's CPU (G2); plan decisions (plan section 9).
 
 ## Commands
 - **C# servers:** pinned deps beside the repo (CI pins). Then `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` and `powershell -File tools/test_<name>.ps1`.
