@@ -1,0 +1,269 @@
+# Observer v1: a hidden copy that plays a relay-hosted Team Play match from the relay's input stream
+
+Spec for three parallel implementers (Blaze, relay, game) and the rig test. Built on a1-a2-observer-role (a1), r8-feeder-seam (r8), a8-camera-gating (a8), f5-forced-faceoff-join (f5), digest-1b (d1b) and E2 (`D:\rinkside-wt\exp\results\e2\result.md`). Claims are **CONFIRMED** (code read in this repo, or a verified note finding) or **HYPOTHESIS** (to be shown by the test). Nothing here has run.
+
+## 1. Scope
+
+- **v1 goal:** in a relay-hosted Online Team Play match, an observer copy (rendering on) joins as an '@' member, gets every slot's confirmed input from the relay, sends nothing, and keeps probe digests equal to the players'. The players' experience is unchanged.
+- **Out of v1:** headless, mid-match join (A3), spectator camera (S3), Versus/HUT observers, full 12-member lobbies (A2-12, the aliased index), the online pause menu, match end. See section 9.
+- **Default off everywhere:**
+  - Blaze without `ObserverKey` refuses '@' logins (`RejectReservedNames`, CONFIRMED: AuthenticationComponent.cs).
+  - The relay without `NHL_DEDICATED_OBSERVER_KEY` opens no TCP port.
+  - The game without `NHL_OBSERVER=1` installs only call-through hooks.
+
+## 2. Interfaces at a glance
+
+| Item | Value |
+|---|---|
+| Blaze config (`zamboni-config.yml`) | `ObserverKey: <secret>` (empty = observers off) |
+| Relay env | `NHL_DEDICATED_OBSERVER_KEY=<same secret>`. The local provider runs inside the Blaze process, so it inherits Blaze's env (CONFIRMED: Program.cs). |
+| Blaze mint endpoint | `POST http://<blaze>:<ApiServerPort>/<ApiServerIdentifier>/observers`, header `X-Observer-Key: <ObserverKey>`, body `{"player":"<gamertag>"}` |
+| Mint answer | `200 {"name":"@Observer<k>","token":"<token>","relay":"<ip>:<port>"}`. 403 on a bad key, 404 when the player has no relay-hosted game, 409 when that game is not in its lobby (not INITIALIZING/PRE_GAME). |
+| Token | `<gameId>:<expiryUnix>:<mac>:<name>`, where `mac` = the first 32 lowercase hex characters of HMAC-SHA256(key UTF-8, `"<gameId>:<expiryUnix>:<name>"` UTF-8). Expiry = mint time + 6 h. |
+| Token test vector | key `test-key`, gameId 42, expiry 1900000000, name `@Observer1` → mac `cce8e2818def94c061161900bf40dd46`, token `42:1900000000:cce8e2818def94c061161900bf40dd46:@Observer1` |
+| Relay observer port | TCP, the same number and bind address as the relay's UDP port |
+| Game env (observer copy) | `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN=<token>`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>` (the gamertag Blaze sees) |
+| Match-wide env (every copy, test only) | `NHL_PROBE=1`, `NHL_DET_CAMGATE=1` |
+| Rig | `scripts/otp_match.ps1 -Observer` (third copy, `127.0.0.4`, profile dir `out\online-local\p3`) |
+
+## 3. Sequence (v1)
+
+1. P1 creates a Team Play session and P2 joins it, as `otp_match.ps1` does today.
+2. The rig mints an observer: `POST .../observers {"player":"Player1"}`. Blaze stores a pending ticket {name, token, gameId}.
+3. The rig starts copy 3 with the game env above. Its host code opens TCP to `relay` and sends the hello (5.2). The relay answers `OK`, and from then on admits a DirtySDK connection from that peer IP as this observer.
+4. Copy 3 signs in as `@Observer<k>`. Blaze accepts the name only for a pending, unused, unexpired ticket and marks the session as an observer.
+5. Copy 3 walks Community > Lobby > Team Play Lobby and joins Player1, as P2 did. Blaze puts it in the game's observer collection and sends it its own NotifyGameSetup (4.2). Players hear nothing.
+6. Copy 3's ConnApi connects to the relay. The relay replays every LobbyMessage forwarded so far, forwards later ones, and sends it the players' RosterUpdates and Readiness.
+7. The players advance, set up and load. Copy 3 runs stock setup with the suppressions in 6.2 and reaches StartMatch with a facade and a QueueManager.
+8. From StartMatch on, copy 3's feeder turns relay TICK frames into merged 0xFC records and pushes them into its OCUQ (r8). It sends nothing at any point.
+
+## 4. Blaze side (`tools/blazeserver`)
+
+### 4.1 State
+
+- **New `Observers.cs`:** the ticket store (by name), `Mint(player)`, `Mac(...)` and `TryLogin(name)`. Tickets are single-use for login.
+- **`ServerPlayer.Observer`:** the ticket, or null for a normal player.
+- **`ServerGame.Observers`:** `ConcurrentDictionary<long, (ServerPlayer Player, ReplicatedGamePlayer Entry)>`.
+  - It is never part of `ServerPlayers`, `ReplicatedGamePlayers`, `FirstFreeSlotId`, `HasSpaceForPlayer`, game-list head counts, `ServerManager.SetUserGame`, `TelemetryForwarder`, `ReportTrust`, `ResultForwarder`, `EashlStats`/`Clubs` or matchmaking.
+  - Each of those reads only the player collections today, so keeping observers in their own collection excludes them (CONFIRMED by reading ServerGame.cs and GameManager.cs).
+
+### 4.2 Join and setup
+
+- **Join.** `JoinGameAsync` from an observer session ignores the request's target and joins the ticket's game. It skips `HasSpaceForPlayer` and `InformPlayerJoining`, so the relay reserves no slot.
+  - It refuses a game with no `Instance` (peer-hosted).
+  - It refuses a game whose players hold `mSlotId = capacity−1` (A2-12, out of v1).
+  - It answers `JoinGameResponse{JOINED_GAME}`.
+- **The observer's own entry.** Build it with `ToReplicatedGamePlayer(slot = capacity−1, ...)`, taking the address the same way `AddGameParticipant` does for the game's topology.
+  - Set `mPlayerAttribs = {"_GI":"1"}`. That is side 0 (d1b C7: "1"→0), a valid local side (a1 finding 8). It is pinned: the observer cannot change it.
+  - Capacity is the sum of `mSlotCapacities`.
+  - HYPOTHESIS: the client accepts `mSlotId < capacity`. Slot id = capacity is the A2-12 alternative.
+- **NotifyGameSetup to the observer only:**
+  - `mGameData` = the game's `ReplicatedGameData`, unchanged (same object the players got).
+  - `mGameRoster` = the players' entries ordered by `mSlotId` ascending, then the observer's entry.
+  - `mGameSetupReason = JoinedReason()`.
+  - HYPOTHESIS D3: the client keeps that order and it equals each player's list order. The game logs (6.4) check it.
+- **Players are never told.** No NotifyPlayerJoining, NotifyPlayerRemoved, NotifyPlayerAttribChange, NotifyGamePlayerStateChange or NotifyPlayerJoinCompleted names an observer to a player.
+
+### 4.3 Fan-out to observers
+
+- Add `ServerGame.Watchers()` = `ServerPlayers.Values` plus the observers' `ServerPlayer`s. Use it at every site that tells members about the game or about a *player*:
+  - ServerGame: NotifyPlayerJoining (:329), NotifyPlayerRemoved (:381, :463 GAME_DESTROYED), and the admin change near :441;
+  - GameManager: NotifyGameSessionUpdated (:509, :685), NotifyGameStateChange (:537), NotifyPlayerAttribChange (:562), NotifyGamePlayerStateChange and NotifyPlayerJoinCompleted for player targets (:606, :614, :625), and NotifyGameSettingsChange (:707).
+- Never use it for game chat (MessagingComponent :71).
+- After the fan-out, observers' roster entries for players are updated exactly as the players' own copies are.
+
+### 4.4 Fences (sender is an observer session)
+
+| RPC | Behaviour |
+|---|---|
+| CreateGame, ResetDedicatedServer, StartMatchmaking | error `GAMEMANAGER_ERR_PERMISSION_DENIED` |
+| AdvanceGameState, SetGameSettings, UpdateGameSession, FinalizeGameCreation | success, no effect, nobody notified |
+| SetPlayerAttributes | applies to its own entry only; `_GI` stays `"1"`; NotifyPlayerAttribChange to the observer only |
+| UpdateMeshConnection | only target = itself (or 123): CONNECTED sends NotifyGamePlayerStateChange(ACTIVE_CONNECTED) and NotifyPlayerJoinCompleted to the observer only; other targets ignored, DISCONNECTED never removes anyone |
+| RemovePlayer | self only: removed from `Observers`, NotifyPlayerRemoved to itself only; any other target refused |
+| GameReporting / GameReportingLegacy submit | the same answer a player gets, but nothing is stored, forwarded or counted |
+| Messaging into the game | dropped |
+
+When the Blaze connection closes, the observer is removed silently. A player name starting with '@' stays refused (existing).
+
+### 4.5 Blaze check (runnable)
+
+`tools/test_observers.cs` + `tools/test_observers.ps1`, following `test_gm_security`. It must cover:
+- the token vector (section 2);
+- that a mismatched name or gameId is refused;
+- that the roster builder orders players by slot and appends the observer;
+- that `Watchers()` includes observers while the player-only paths do not.
+
+## 5. Relay side (`tools/zamboni/ZamboniDedicated`)
+
+### 5.1 Observer objects
+
+- **Class:** a new `Observer` class, never in `_players`.
+- **Fields:** the TCP peer IP, the token's name, `ReliableConnection?` (null until the DirtySDK connection), `Ready`, and the writer queue.
+- **Limit:** at most 4 observers per relay.
+
+### 5.2 TCP stream (`ObserverStream.cs`, `ObserverToken.cs`)
+
+- **Hello (client → relay):** one ASCII line, `RSOBS 1 <token>\n`, at most 512 bytes, within 5 s of connecting.
+- **Check:** the relay checks `gameId` == its own, `expiry` > now and the MAC (constant-time compare). Its answer is `OK\n`, or `NO <bad-token|expired|wrong-game|full>\n` and close.
+- **After `OK`:** the client sends nothing more; any byte from it closes the stream.
+- **Frames (relay → client), little-endian:** `u32 len` (bytes after this field) | `u8 type` | body.
+- **TICK frame (type 1):**
+  - The relay sends one per CombinedInputs round, normal or catch-up, in send order, built from the same `inputs` dictionary the players' packets use.
+  - Body: `u32 n` (relay tick, `_ticksRun`) | `u8 flags` (bit 0 = catch-up) | `u8 rosterVersion` | `u8 count` | `count ×` { `u8 slot` (relay slot = Blaze `mSlotId`) | `u8 kind` (1 Empty, 2 Guaranteed, 3 Supersedable, 4 Disconnected) | `u16 len` | `len` payload bytes }.
+  - Entries cover every connected player (sender included, unlike CombinedInputs), in ascending slot.
+  - Rounds the relay skips (4+ empty ticks) send no frame.
+- **TICK test vector:** n = 7, no catch-up, rv = 2, slot 0 kind 2 payload `AA BB`, slot 1 Empty →
+  `12 00 00 00 01 07 00 00 00 00 02 02 00 02 02 00 AA BB 01 01 00 00`.
+- **Replay:** the relay keeps every TICK frame from the match's first round and sends them all on `OK`, then live frames. A ponytail ceiling: about 6 KB/s for 2 players, all in memory. Add a cap when matches run longer than one hour.
+- **Writer:** one writer thread per observer, fed by a queue; the tick thread only enqueues (plan 6.1). A write error or more than 30 s of queue drops the observer.
+- **End:** EOF on the TCP stream means the relay stopped or dropped the observer.
+
+### 5.3 The observer's DirtySDK connection (Dedicated.cs)
+
+- **Admission.** A ConnectionRequest whose source IP exactly equals an `OK`'d observer's TCP peer IP becomes that observer's connection. Observers are checked before `_joiningPlayers`: loopback addresses all share one join key (`JoinKey`), so a player reservation could otherwise capture the observer. Requests that arrive before the hello are ignored, as for unknown players today, and DirtySDK retries.
+- **Sent to the observer:**
+  - ConnectionAccept;
+  - then every LobbyMessage forwarded so far (a new `_lobbyLog`, as forwarded after the grouper), then each new one from any sender;
+  - the current RosterUpdate, then every later one (the players' mask and version, never the observer's own bit);
+  - Readiness(true) once both the match has started and the observer has sent Ready;
+  - keepalives, sync pings and retransmits as for players.
+- **Received from the observer:** acks, resend requests and sync are processed. Readiness sets `Ready`. LobbyMessage and PlayerInput are dropped and counted (`observer sent N messages` in the log). Disconnect removes it.
+- **Kept out of:**
+  - `AllPlayersReady`, the roster mask, CombinedInputs, catch-up, `_consecutiveEmptyTicks`;
+  - SyncVote, CheckLaggingPlayers, the stall kick, `Kick`, `PlayerLeavingAction`, PlayStarted and telemetry kicks;
+  - the stop-when-empty rule and the `_maxClients == 2` head-to-head rule.
+- **Its own timeout:** an observer silent for 30 s is dropped quietly (log line only).
+- **Tick log:** `{"k":"observer","ev":"join|leave","name":...}`.
+
+### 5.4 Relay check (runnable)
+
+`tools/test_observer_relay.cs` + `.ps1`. It covers:
+- the token and TICK vectors;
+- a loopback run with two ZamboniSynth clients plus one observer. Pass when:
+  - the observer gets TICK frames whose entries equal the tick log's;
+  - the players' RosterUpdate mask has 2 bits;
+  - the players' CombinedInputs hold one entry each;
+  - the observer never delays the start;
+  - killing the observer changes nothing for the players.
+
+## 6. Game side (behind `NHL_OBSERVER=1`)
+
+### 6.1 Files
+
+- `src/online/observer.h`: `bool nhl::observer::On()`, and the feeder entry points used by the hooks.
+- `src/online/observer.cpp`: the role hooks (6.2).
+- `src/online/observer_feed.cpp`: the TCP client and the feeder (6.3).
+- An edit to `src/online/sync_vote.cpp` (the one existing hook on sub_831417E0), plus the CMake source list.
+- **One guest function takes one hook** (CONFIRMED: probe.h). None of the targets below is hooked in `src/` today, except sub_831417E0.
+- Hook pattern: `REX_EXTERN(__imp__sub_X)` and `extern "C" REX_FUNC(sub_X)`, calling through when not an observer.
+
+### 6.2 Role hooks (observer only; addresses from a1 and r8)
+
+| Hook | Address | Action |
+|---|---|---|
+| Local index | sub_83214580 | Call the original. If gd+0xA4 is still 0 (self not found), write N+1, where N is the count of the last '@'-filtered list sub_83147D98 returned (hook it to record its output count). Abort the observer (log, call through from then on) if N = 12. gd = *(*0x83BFE99C + 0x20). |
+| ConnectionWaiter | sub_83148028 | return 1 (a1 finding 6) |
+| 'osdk' enqueue | sub_83142DB0 | drop every message |
+| ParallelSync post | sub_8320FA60 | return |
+| TurnChooser done | sub_8320FD20 | return |
+| GameInterface interceptor | sub_832120B0 | return (keep the receiver sub_832122C8) |
+| CreatedPlayer build | sub_83216E30 | return |
+| Input driver | sub_8313A930 | return (no build, send, direct push or checker) |
+| Checker comparison | sub_831417E0 | return, inside sync_vote.cpp's existing override |
+| Own-flag gate | sub_83217878 (after) | write 0 to *0x83D18BEC + 0x1C4 + 8 × byte[0x83D18BF1] |
+| Local side | sub_83216400 (after) | facade = *0x83C175CC; setup = facade+0x24; write setup+0x48 = 0 (the side of the pinned `_GI` "1") |
+| Multi comm receive | sub_83210B60 | post nothing, from comm creation on. The observer gets no CombinedInputs, so the ring stays empty (a1 finding 24); without this hook, kind-5 polls would queue type-6 drops of every player before StartMatch (r8 finding 2). |
+| 'osdk' receive and pump | sub_8320F290, sub_831423A0 (after) | Hold a message while router+0x4C ≤ 0 or its handler slot router+0x18+4×type is null, and queue every later message behind it. After each pump, deliver held messages in order while deliverable (a1 finding 7). |
+| Magnum state 5 | sub_8320F790 (after), sub_83148310, type-9 delivery | Hold type 9 until sub_8320F790 has run, then zero both MagnumManager blobs (keep its pointer writes). sub_83148310 uses GameTeam[side of the sender slot]+0x9668 (a1 finding 8). Log on every copy whether state 5 ran. |
+| Setup timeouts | sub_832169B8, sub_8320FAD0, sub_8320FBB8, sub_8320FDE8 | Refresh their start fields to "now" before calling, until 180 s after comm creation. Then stop refreshing, so the stock timeout fails setup (state 9) and the observer leaves by the stock path. |
+| Presentation latch | sub_8331EBF8, sub_8331E750 (after) | S = 0x83C1D220: set S+0x24 bit 0x01000000, so the observer is never later than the players into SYNCHING (f5 finding 6; a1 finding 18) |
+| StartMatch prep | sub_8313E798 (before) | reset the feeder |
+| Merge | sub_8313EA38 | replace with the feeder's push (6.3) |
+| Front end | none in v1 | The pinned `_GI` should stop the C5 self-kick (d1b C5: the kick needs a local user with no group). If the log shows `OSDK_OTP_RDY_KICK` or a Blaze RemovePlayer from the observer, find the native call under Apt `_LeaveSession` and return from it on the observer (HYPOTHESIS; d1b line 61 names the Apt branch). |
+
+Camera (a8):
+- The test sets `NHL_DET_CAMGATE=1` on every copy, so the cut-in gate no longer depends on any copy's camera choice.
+- The observer logs its +0x1BC (vfn 0x1E8) once per match, and warns when CAMGATE is off and the id is 5 or 0xB.
+- pad[9] reaches the sim verbatim through the feeder.
+
+### 6.3 Feeder (observer_feed.cpp; follows r8 "Decode and merge" and finding 15)
+
+- **Stream thread.** It connects to `NHL_OBSERVER_STREAM` at startup, from local address `NHL_ONLINE_IP` when set, and sends the hello. It retries every 2 s until `OK`, and logs `NO` reasons. It appends parsed TICK frames to a mutex-protected deque. It never touches guest memory.
+- **State.** All of it is reset at StartMatch prep:
+  - 12 previous-state records (guest buffers the feeder owns, zeroed);
+  - per-slot saved wire bytes, and a per-slot "has delivered non-Empty" flag;
+  - a per-slot FIFO of decoded records;
+  - the set of present slots;
+  - the relay-slot → game-index map, read from the multi comm's ConnApi-to-game-index table that sub_83213C88 built (HYPOTHESIS: relay slot = ConnApi index, d1b C11).
+- **Per TICK frame, in order from the first frame ever received.** For each present slot s (mapped to game index g):
+  - **kind 2 or 3 with len > 0:** save the bytes, mark s as delivered, then decode with sub_831454F8 and unpack with sub_83145230 against g's previous-state record, and queue the result.
+  - **Empty, or kind 2/3 with len 0:** if s has delivered, queue the saved bytes again (decoded the same way); otherwise queue nothing.
+  - **Drop.** s is missing from a frame after it appeared, or has kind 4. That frame gives s one zeroed contribution with byte3 = 2 and +0xA = 1<<g, and s leaves the present set (r8 finding 15). Untested in v1.
+- **Gate.** v1 applies the gate per slot. That is exactly what each player's copy does in a 2-player match, where the stock gate covers the one other relay index. With 3 or more players the stock gate is global and may treat early entries differently (r8 finding 2; HYPOTHESIS, r8 open question 1).
+- **Merge.** While every present slot has a queued head: copy the first slot's record as the base, fold the later slots in slot order with sub_831456F0, and set byte3 = 2. Then push through OCUQ vfn 0x14 (sub_8313DA90) and pop the heads. If the push returns 0, keep the heads and retry on the next merge call. With one present slot, push its record verbatim (r8 finding 6).
+- **Never** use sub_8313A500 or sub_8313B1C8 (phantom valid entry, r8 finding 8).
+- **Catch-up frames** are fed like any other frame.
+- **Self-check:** at every 0x80 record, compare the observer's own sync record with the players' records carried in their Guaranteed inputs (d1b; the sub_8320EDB0 hook in desync_trace.cpp). Log `[observer] sync mismatch idx=…` and keep running.
+
+### 6.4 Logging (every copy with NHL_PROBE=1, and the observer)
+
+- **Roster.** Log the ConnApi-to-game-index table after sub_83213C88, and the PlayerSetup ids by index after sub_83216400, to check D3.
+- **SITCOM.** Log transitions (the setter sub_8330C890: old state, new state, probe stream index), to show a missed or early barrier exit.
+- **Feeder (observer).** Log each record's index, its slot mask and its tick n every 300 records, plus the stream lag (frames queued).
+
+## 7. Rig and test
+
+- **Script changes.**
+  - `online_test.ps1 -ObserverKey <k>` writes `ObserverKey` into the yml and sets `NHL_DEDICATED_OBSERVER_KEY` for the Blaze process.
+  - `online_local.ps1 -Name <gamertag>` overrides `NHL_PROFILE_NAME` when used with `-Only`.
+  - `otp_match.ps1 -Observer`:
+    - generates a random key;
+    - after P2's join (shot `p_06_sides`), mints the observer and starts copy 3 with the game env plus the `-Env` switches;
+    - walks copy 3 like P2: title, Community > Lobby > Team Play Lobby, join, then A at Set Ready, Advance and Position Lock, with no LEFT/RIGHT and no in-play pads;
+    - copies `p3_*` logs and digests;
+    - takes a default `-Budget` of 660 s and the 11-min game-run lock.
+  - First run: check `shots\p3_05_room` for where the observer's room list puts Player1. Blaze joins the ticket's game whichever player is picked.
+- **`tools/digest_compare.py`:** also report rows after kickoff present in only one file (its known bug), with a count.
+- **Runs** (each holds `D:\rinkside-wt\game-run.lock`, after `D:\rinkside-wt\perf\results\p1\result.md` exists):
+  - base: `otp_match.ps1 -Out <r>\base -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`;
+  - observer: `otp_match.ps1 -Out <r>\obs -Observer -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`.
+  - Then `digest_compare.py` on p1/p2, p1/p3 and p2/p3, with p1/p2's kickoff passed as `--kickoff` to the p3 pairs.
+- **Pass (all must hold):**
+  1. p3 equals p1 and p2 on every common row from kickoff to the end.
+  2. Rows only p1/p2 have lie after p3's last row (it lags at stop), and number at most 300.
+  3. p1 equals p2 from kickoff in both runs (as E2).
+  4. Players' timing in obs is within these limits of base:
+     - median "A ms" and "frames/pass" (probe roll lines) within ±10%;
+     - relay catch-up ticks equal;
+     - starved ticks per slot within ±20%;
+     - "Play started (N ms after the games loaded)" within ±5 s.
+  5. The relay log shows the observer was in no CombinedInputs, roster mask or vote. Blaze sent no notification naming `@Observer*` to a player.
+- **Players' digests across runs** cannot be bit-equal: scripted pads are wall-timed, so inputs land on different ticks. "Match the 2-copy run" is therefore read as items 3 and 4. A third rendering copy also loads the CPU and GPU, which item 4 may show. If it does, repeat base with a third idle copy at the title screen before calling it a netcode effect.
+
+## 8. Risks (highest first)
+
+1. **Presentation timing.** If the latch is not enough, the observer reaches SYNCHING after the players' exit record X and waits forever. If it exits on a stale GOOF_OFF tail, it leaves early (f5 finding 6). The SITCOM log shows either. The fix is the plan's forced SITCOM at X (f5 finding 8), which needs X from the referee and so is out of v1.
+2. **Roster order and slot map (D3, d1b C11).** A wrong order or map diverges at the first input after kickoff. The 6.4 logs show which.
+3. **Gate.** With 3 or more players the per-slot gate can differ from the stock global gate. The 2-player test cannot show this; A1 with 4 copies can.
+4. **Self-kick or setup failure on the observer.** Possible causes: C5, the 2-minute facade timer (a1 open question 8), state-9 paths not covered here, and slot id capacity−1 rejected. The observer then drops out of the match. The players are unaffected by design, which item 5 of the pass checks.
+5. **Lobby ordering against ticks.** Pause-menu writes ride the lobby stream (UDP) while ticks ride TCP. With no pause in the test this does not apply, but it must be ordered before pauses are allowed (r8 open question 6).
+6. **Setup state 5 (Magnum)** is gated on an unknown mode (a1 finding 8). The log shows whether it ran.
+7. **Room list.** In Community > Lobby, players see `@Observer<k>` as a room member. The game itself never names it, but the rig must mint after P2 joins, or P2's blind walk may pick the observer.
+
+## 9. Left for later
+
+- **Headless referee** (plan 2.7): a non-FE join (Blaze places it without the lobby walk), a null GPU and audio, and the period-end callback sub_8330D1E0.
+- **Mid-match join (A3, F5):** decode bases or forwarded merged records, plus the forced faceoff join. The relay's full replay already covers late connects before the first faceoff.
+- **Spectator camera (S3):** hook sub_834665C0 for a broadcast look while keeping +0x1BC out of {5, 0xB}.
+- **Versus/HUT observers:** the 2-player comm feeder (r8 finding 3, slot −1 posts) and Magnum on both sides. This needs Versus on the relay (L5) first.
+- **Full lobbies (A2-12):** the aliased index P = 12 and its hooks: sub_832170E0 with gd+0xA4 = 0, sub_8330C9B0, and the local controller blocks.
+- **Online pause menu, match end** (r8 open question 9), and **drops** beyond the v1 rule.
+- **Production:** spectator relay fan-out, the 30 s / 5 s delay, the observer cap, hiding '@' members from room lists, a replay-log cap, the spectator NAT case (observer and player behind one IP), and security fix 11.
+
+## 10. Assumptions
+
+- OTP's capacity is at least 3, so slot capacity−1 is free in a 2-player lobby. It is unverified for the rig's "Create Session" defaults.
+- Team Play setup's 'osdk' messages reach the observer through the relay's forwarding alone. The Apt lobby's MSG_ADVANCE also arrives this way or through Blaze's NotifyGameStateChange (HYPOTHESIS).
+- Players do not send inputs before every copy's StartMatch. The relay starts the match only when all players are Ready, so the observer's feeder may start from the first TICK frame.
+- The relay index equals the Blaze `mSlotId` (CONFIRMED in GameServerCommunicator.cs:93). The ConnApi index equals the relay index on the observer as on players (HYPOTHESIS).
