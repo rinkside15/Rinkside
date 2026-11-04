@@ -200,6 +200,23 @@ internal static class NodeLinkTests
         Check(!await failures.ForfeitStands(c.ToString(), TimeSpan.FromSeconds(30)) && clock.ElapsedMilliseconds < 1000,
               "a forfeit for an already failed match is refused without waiting");
         Check(!failures.Failed(a) && !failures.Failed("not a uuid"), "other matches are untouched");
+
+        // The two decisions ResultForwarder routes through: Complete() and DecideForfeit().
+        var (d, e) = (Guid.NewGuid(), Guid.NewGuid());
+        bool sent = false;
+        Check(!failures.VoidResult(d.ToString(), ref sent) && !sent, "a result for a healthy match is posted");
+        failures.Fail(d);
+        Check(failures.VoidResult(d.ToString(), ref sent) && sent, "a result for a failed match is dropped and marked sent");
+        bool lateSent = false;
+        Check(failures.VoidResult(d.ToString(), ref lateSent) && lateSent, "a late report after the failure posts nothing");
+        bool marked = false;
+        var cancelled = failures.CancelForfeit(e.ToString(), TimeSpan.FromSeconds(30), () => marked = true);
+        await Task.Delay(100);
+        failures.Fail(e);
+        Check(await cancelled && marked, "a waiting forfeit is cancelled and its game marked sent");
+        bool markedStands = false;
+        Check(!await failures.CancelForfeit(Guid.NewGuid().ToString(), TimeSpan.FromMilliseconds(50), () => markedStands = true) && !markedStands,
+              "a forfeit that stands leaves its game alone");
     }
 
     private static async Task Link()

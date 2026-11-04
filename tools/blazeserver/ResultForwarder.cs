@@ -25,6 +25,8 @@ public static class ResultForwarder
     // waiting to be decided is cancelled.
     public static void ServerFailure(Guid match) => Failures.Fail(match);
 
+    public static bool Failed(string matchId) => Failures.Failed(matchId);
+
     // A game's reports, by its reporting id. Its match id and ranked flag come from the
     // game when the first report arrives: the game may be gone by the second (a second
     // match id would send the result twice).
@@ -152,9 +154,8 @@ public static class ResultForwarder
     private static object? Complete(ulong gameId, Pending pending, ReportTrustMode trust)
     {
         if (pending.Sent || pending.Lines.Result() is not var (home, away)) return null;
-        if (Failures.Failed(pending.MatchId))
+        if (Failures.VoidResult(pending.MatchId, ref pending.Sent))
         {
-            pending.Sent = true;
             Logger.Info($"game {gameId} ({Mode(pending)}): reports ignored, the game server failed");
             return null;
         }
@@ -261,9 +262,9 @@ public static class ResultForwarder
                                             string quitter, ServerPlayer opponent, double elapsed)
     {
         var opponentName = opponent.UserIdentification.mName;
-        if (!await Failures.ForfeitStands(matchId, ForfeitWait))
+        if (await Failures.CancelForfeit(matchId, ForfeitWait, () =>
+            { if (Games.TryGetValue(gameId, out var voided)) lock (voided) voided.Sent = true; }))
         {
-            if (Games.TryGetValue(gameId, out var voided)) lock (voided) voided.Sent = true;
             Logger.Info($"{quitter} left {opponentName}'s game {gameId}: no forfeit, the game server failed");
             return;
         }

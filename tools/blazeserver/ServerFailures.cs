@@ -40,4 +40,21 @@ public sealed class ServerFailures
         var failed = Get(match).Failed.Task;
         return await Task.WhenAny(failed, Task.Delay(wait)) != failed;
     }
+
+    // A result is ready to post. True when the match failed: it is marked sent so a late report
+    // posts nothing either.
+    public bool VoidResult(string matchId, ref bool sent)
+    {
+        if (!Failed(matchId)) return false;
+        sent = true;
+        return true;
+    }
+
+    // ForfeitStands, running onVoid when the forfeit is cancelled. True when it was.
+    public async Task<bool> CancelForfeit(string matchId, TimeSpan wait, Action onVoid)
+    {
+        if (await ForfeitStands(matchId, wait)) return false;
+        onVoid();
+        return true;
+    }
 }
