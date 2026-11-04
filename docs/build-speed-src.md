@@ -56,7 +56,7 @@ Opt build (`_build_vk_opt.bat` flags, -j12):
 | `pro_unlocks.cpp` alone | 6.4 s | 0.6 s |
 | `online/online.cpp` alone | 9.7 s | 3.6 s |
 | `renderer/core/nhl_command_processor.cpp` alone | 12.6 s | 8.5 s |
-| one-line src change, compile + ThinLTO link | 12 s + 171 s | 0.6-6 s + 171-194 s |
+| one-line src change, compile + ThinLTO link | 12 s + 171 s (link time from the clean build) | 0.6-6 s + 177-187 s (two links in .ninja_log) |
 | full clean opt build | 515 s | not re-run (expected ~40 s less) |
 
 The opt one-line change is still the ThinLTO link (the game-build track's area).
@@ -66,7 +66,7 @@ Dev build (`_game_ffx_build.bat` configuration, -j12):
 | step | before | after |
 |---|---|---|
 | generated sources, paired sample of 12 files | 359 CPU-s, 26.1 MB obj | 331 CPU-s (-8%), 18.2 MB obj (-30%) |
-| full clean build in a new build dir | 10-13 min (earlier logs) | 9 min 3 s (generated 6,620 CPU-s, src 562) |
+| full clean build, paired (same worktree, back to back, ninja only) | 527.6 s (generated 6,001 CPU-s, src 994) | 460.5 s (generated 5,604, src 499) |
 | `main.cpp` alone | 14.0 s | 7.8 s |
 | `pro_unlocks.cpp` alone | 6.4 s | 0.6 s |
 | `online/online.cpp` alone | 11.1 s | 5.3 s |
@@ -87,14 +87,26 @@ re-runs the CMake configure on every call (the game-build track's scripts).
   52/52 identical with the opt flags, and 52/52 with the PGO flags
   (`-fprofile-use` with the profile from the perf worktree; the branch-weight and entry-count metadata
   compared too).
-- Dev: the 12 sampled generated objects plus two more have identical code and data
-  sections with `-g` and `-gline-tables-only` (only `.debug$*` and
-  `.llvm_addrsig`, the symbol-index table, differ). `llvm-symbolizer` on the dev exe
-  maps an address in `sub_82A392B0` to `nhllegacy_recomp.51.cpp:35227`.
+- Dev: `tools/pch_irdiff.py` with the dev flags: 52/52 identical. The 12 sampled
+  generated objects plus two more have identical code and data sections with `-g`
+  and `-gline-tables-only` (only `.debug$*` and `.llvm_addrsig`, the symbol-index
+  table, differ). `llvm-symbolizer` on the dev exe maps an address in
+  `sub_82A392B0` to `nhllegacy_recomp.51.cpp:35227`.
+- Dev exe, both changes against a base build from the same worktree: `.data`,
+  `.pdata`, `.reloc`, `.rsrc` and `.tls` identical. `.text` and `.rdata` are not
+  byte-identical, and the cause is harmless: in every PCH object the read-only
+  constants `_Fenv1` (UCRT) and the `L":AM:am:PM:pm"` literal are emitted in the
+  opposite order, so the dev exe lays those two out differently. All 562 differing
+  `.text` spots are RIP-relative displacements that moved by exactly that (+2 or -8),
+  so the code of all 183 generated files is the same with line tables only;
+  the rest of `.rdata` is the PDB path and GUID. PCH objects also gain a
+  `/DEFAULTLIB:uuid.lib` directive. ThinLTO hides both, so the opt exe is
+  byte-identical.
 
 Not verified: a PGO exe built end to end (the IR check covers the compile step);
-the instrumented `_build_vk_pgogen.bat` build; a full dev exe compared against a
-`-g` one (the object comparison covers the code).
+the instrumented `_build_vk_pgogen.bat` build; sources behind options that are off
+in the scripts (`NHLLEGACY_DET_LOG2`, `NHLLEGACY_IMPORT_TRACE`, the tdb-rx2-ffi
+define), which get the PCH unchecked when turned on.
 
 ## Maintenance
 
@@ -104,10 +116,15 @@ the instrumented `_build_vk_pgogen.bat` build; a full dev exe compared against a
   the precompiled header was built".
 - To check a change to the PCH, `pch_fixup.h` or the no-PCH list, build the PCH
   and run `tools/pch_irdiff.py` (usage in the file). A file that differs goes in
-  `_nhl_no_pch_regex`, or its cause into `pch_fixup.h`.
+  `_nhl_no_pch_regex`, or its cause into `pch_fixup.h`. It ignores the order of
+  globals and module-level linker options, so it cannot see the dev layout change
+  above; compare objects or the exe for that. The `-fprofile-use` run used a copy
+  that also compares `!prof` metadata.
 - ccache: a source that uses a PCH is only cached with
   `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`; without
-  them ccache compiles it uncached. Generated sources do not use the PCH.
+  them ccache compiles it uncached (ccache 4.13 logs
+  `could_not_use_precompiled_header` and runs the compiler). Generated sources do
+  not use the PCH.
 
 ## Tried or rejected
 
