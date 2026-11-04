@@ -128,6 +128,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
     # Referee determinism: guest ns stopwatch driven by the sim tick (NHL_DET_TICKCLOCK).
     target_sources(nhllegacy PRIVATE src/det_clock.cpp)
+    # Deterministic, correctly rounded log2f for vlogefp (src/det_log2.h). Toggling it
+    # recompiles every generated source.
+    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic src/det_log2.cpp" OFF)
+    if(NHLLEGACY_DET_LOG2)
+        target_sources(nhllegacy PRIVATE src/det_log2.cpp)
+        target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
+        set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
+                     COMPILE_OPTIONS "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h\"")
+    endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
