@@ -81,6 +81,19 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/desync  (auth, binary body <= 4 MB)      -> {"trace"}: a Team Play game's sync snapshots
            (src/online/desync_trace.cpp), kept in reports/desync/ (the newest MAX_DESYNC_TRACES);
            tools/desync_compare.py finds where copies of a game parted
+           With --upload-guard (default on) reports, traces and netstats also take the game ticket
+           (X-RinkSide-Ticket) instead of the sign-in, at most UPLOADS_PER_HOUR an hour per account
+    POST   /api/netstats (auth, JSON object <= 64 KB)    -> {}: a game's own connection stats (numbers),
+           kept by account in --telemetry-dir; GET /api/server/telemetry sums them up one value per
+           account, accounts far outside the rest dropped
+    POST   /api/server/telemetry (X-Server-Key, JSON lines <= 256 KB) -> {"accepted", "rejected"}: the
+           relay's and Blaze's per-player, per-match and event lines, by Blaze game id (telemetry.py
+           has the format), kept a JSONL file per UTC day for --telemetry-days; TELEMETRY_POSTS_PER_MIN
+           per sender address. /api/lobbies then adds to a game being played (matched by its Blaze
+           game id, the presence report's "id") "quality": each slot's latest connection grade, and
+           "events": the goals its players' scoreboards (/api/live) show, oldest first
+    GET    /api/server/telemetry (X-Server-Key)          -> {"games": [recent games' tick stats and players'
+           quality], "netstats": {stat: {"accounts", "dropped", "p50", "mean"}}} (admin)
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
@@ -228,6 +241,13 @@ REGISTERS_PER_IP = 5
 REGISTER_WINDOW = 60 * 60
 MAX_REPORTS = 200
 MAX_DESYNC_TRACES = 1000
+# Uploads per account per hour (--upload-guard): a launcher's "Report a problem", a Team Play
+# match's sync trace (one per match), a game's netstats.
+UPLOADS_PER_HOUR = {"reports": 10, "desync": 20, "netstats": 120}
+MAX_NETSTATS = 64 * 1024
+# Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
+# at each match end, so this leaves room for many matches ending at once.
+TELEMETRY_POSTS_PER_MIN = 600
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -1668,7 +1688,7 @@ class Presence:
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
 
-    def live(self, username: str, b: dict) -> None:
+    def live(self, username: str, b: dict) -> dict:
         """A player's game's scoreboard (src/live_score.cpp): {away, home, away_score,
         home_score, period, clock}. Shown on the game they're in while it's being played."""
         try:
@@ -1684,6 +1704,7 @@ class Presence:
         with self._lock:
             self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= LIVE_SCORE_TTL}
             self._scores[username.lower()] = (board, now)
+        return board
 
     def score_of(self, players) -> dict | None:
         """The newest scoreboard any of these players' games sent lately."""
@@ -2817,8 +2838,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None, gmc=None):
+                 cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False):
     chat = chat or GlobalChat()
+    uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
+    telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
@@ -2845,6 +2868,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         for g in games:
             # Its scoreboard, while it's being played (from the players' own games).
             g["score"] = presence.score_of(g["players"]) if g["playing"] else None
+            # Telemetry is keyed by Blaze game id, which the Blaze server's presence report
+            # sends as the game's "id"; goals come from the same players' scoreboard pushes.
+            if telemetry and g["score"]:
+                quality = telemetry.quality(int(g["id"])) if g["id"].isdigit() else None
+                events = telemetry.events(g["players"], LIVE_SCORE_TTL)
+                if quality:
+                    g["quality"] = quality
+                if events:
+                    g["events"] = events
             g["players"] = [person(p) for p in g["players"]]
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
@@ -2986,7 +3018,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             if n > MAX_REPORT:
                 raise ApiError(413, "log too large")
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
-            _, username = self._user()
+            _, username = self._uploader("reports")
             if reports_dir is None:
                 raise ApiError(404, "reports are off")
             reports_dir.mkdir(parents=True, exist_ok=True)
@@ -3003,7 +3035,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             if n > MAX_REPORT:
                 raise ApiError(413, "trace too large")
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
-            _, username = self._user()
+            _, username = self._uploader("desync")
             if reports_dir is None:
                 raise ApiError(404, "reports are off")
             if not data.startswith(b"NHLDSY"):
@@ -3063,6 +3095,25 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             if not auth.startswith("Bearer "):
                 raise ApiError(401, "not logged in")
             return accounts.authenticate(auth[len("Bearer "):])
+
+        def _uploader(self, kind: str) -> tuple[int, str]:
+            """The account behind an upload: the launcher's sign-in, or (--upload-guard) the
+            game ticket it gave the game; at most UPLOADS_PER_HOUR[kind] an hour each."""
+            if not upload_guard:
+                return self._user()
+            ticket = self.headers.get("X-RinkSide-Ticket", "")
+            user = accounts.user_for_ticket(ticket) if ticket and not self._token() else None
+            uid, name = user or self._user()
+            wait = uploads[kind].wait(str(uid))
+            if wait:
+                raise _too_many(wait)
+            uploads[kind].add(str(uid))
+            return uid, name
+
+        def _server_key(self) -> None:
+            given = self.headers.get("X-Server-Key", "")
+            if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                raise ApiError(403, "bad server key")
 
         def _league(self, method: str) -> None:
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
@@ -3231,7 +3282,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, out)
                 elif method == "POST" and path == "/api/live":
                     _, name = self._user()
-                    presence.live(name, self._body())
+                    board = presence.live(name, self._body())
+                    if telemetry:
+                        telemetry.board(name, board)
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
                     self._send(200, lobby_listing())
@@ -3289,6 +3342,27 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/desync":
                     self._send(200, {"trace": self._desync_trace()})
+                elif method == "POST" and path == "/api/netstats" and telemetry:
+                    try:
+                        b = json.loads(self._raw_body(MAX_NETSTATS) or b"{}")
+                    except ValueError:
+                        raise ApiError(400, "invalid JSON")
+                    uid, _ = self._uploader("netstats")
+                    if not isinstance(b, dict) or not telemetry.netstats(uid, b):
+                        raise ApiError(400, "expected an object of numbers")
+                    self._send(200, {})
+                elif method == "POST" and path == "/api/server/telemetry" and telemetry:
+                    raw = self._raw_body(telemetry.max_body)  # read first: a reply before the body resets the connection
+                    self._server_key()
+                    wait = telemetry_posts.wait(self._ip())
+                    if wait:
+                        raise _too_many(wait)
+                    telemetry_posts.add(self._ip())
+                    accepted, rejected = telemetry.ingest(raw)
+                    self._send(200, {"accepted": accepted, "rejected": rejected})
+                elif method == "GET" and path == "/api/server/telemetry" and telemetry:
+                    self._server_key()
+                    self._send(200, telemetry.admin())
                 elif method == "POST" and path == "/api/server/results":
                     b = self._body()  # read first: a reply before the body resets the connection
                     given = self.headers.get("X-Server-Key", "")
@@ -3354,7 +3428,8 @@ class MatchServer:
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
-                 discord_public_key: str | None = None, gmc_template: str | None = None):
+                 discord_public_key: str | None = None, gmc_template: str | None = None,
+                 telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3383,11 +3458,16 @@ class MatchServer:
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             self.tunnel.gmc = self.gmc
+        self.telemetry = None
+        if telemetry_dir != "off":
+            from telemetry import Telemetry
+            self.telemetry = Telemetry(pathlib.Path(telemetry_dir or pathlib.Path(db).resolve().parent / "telemetry"),
+                                       telemetry_days)
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -3434,6 +3514,13 @@ def main() -> None:
                     "keeps linked players' Discord pictures current, and runs the /leaderboard and /stats bot")
     ap.add_argument("--discord-public-key", help="the Discord application's public key (hex); learned with "
                     "the bot token when not given")
+    ap.add_argument("--telemetry-dir", help="where the relay's and Blaze's telemetry lines and players' netstats "
+                    "are kept, a JSONL file a UTC day (default: telemetry/ next to --db); off: no telemetry, "
+                    "no /api/netstats, no live quality or goals on /api/lobbies")
+    ap.add_argument("--telemetry-days", type=int, default=30, help="days of telemetry files kept (default 30)")
+    ap.add_argument("--upload-guard", choices=("on", "off"), default="on",
+                    help="reports, sync traces and netstats: accept the game ticket as well as the sign-in, "
+                    "and at most UPLOADS_PER_HOUR per account (default on)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3464,7 +3551,8 @@ def main() -> None:
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
-                         args.discord_public_key, args.gmc_template)
+                         args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
+                         args.upload_guard == "on")
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:
