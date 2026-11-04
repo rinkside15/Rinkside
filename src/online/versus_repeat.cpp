@@ -1,0 +1,133 @@
+// Versus and HUT on the relay: a late player's input repeats instead of freezing both games
+// (NHL_VERSUS_REPEAT=1; docs/netcode-research/l5-versus-empty.md).
+//
+// Two-player modes (Versus 1, HUT 6) use the 2-player comm, whose query sub_825831F0 drops
+// the entry kinds. On the relay a player with no input for a tick comes back as an Empty
+// (kind 1, length 0) on the other copy, and as consumed-0 (kind 1, length 0) on their own
+// copy; the QueueManager ignores length 0, so both merges wait for the late input. The team
+// modes' multi comm (sub_83210B60) instead saves each slot's last wire bytes, opens a start
+// gate once every slot has sent a real input, and from then on posts the saved bytes on
+// Empty. This applies the same rules to the 2-player query. Both copies see the same kinds
+// for every relay tick, so both repeat the same input on the same record.
+// Peer-hosted games (no CombinedInputs: dist+0x5E0 is 0) and team modes are untouched.
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+
+REX_EXTERN(__imp__sub_825831F0);
+REX_EXTERN(__imp__sub_8320F170);
+
+namespace {
+
+constexpr uint32_t kLocalIndex = 0x5D8;  // dist: this copy's index (ours)
+constexpr uint32_t kCount = 0x5DC;       // dist: players in the input exchange
+constexpr uint32_t kServerMode = 0x5E0;  // dist: set by the first CombinedInputs packet
+constexpr uint32_t kMaxInput = 0x130;    // the caller's larger buffer (theirs; ours is 0x100)
+
+struct Slot {
+  bool latched;  // sent something other than Empty since StartMatch
+  uint32_t len;
+  uint8_t bytes[kMaxInput];
+};
+
+// One comm at a time, polled from one thread (sub_83210EE8); cleared at StartMatch.
+bool g_on = false;
+bool g_gate = false;
+Slot g_slot[2];  // 0 = ours, 1 = theirs
+uint32_t g_packets = 0, g_repeats[2] = {};
+
+// Seam: decided per match at StartMatch. Today an environment switch; later the match's Blaze
+// attribute, so both copies of a game always agree.
+bool RepeatWanted() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_VERSUS_REPEAT");
+    return v && v[0] == '1';
+  }();
+  return on;
+}
+
+}  // namespace
+
+// sub_8320F170(comm): the 2-player comm's StartMatch reset (also run by the multi comm's).
+extern "C" REX_FUNC(sub_8320F170) {
+  g_on = RepeatWanted();
+  g_gate = false;
+  std::memset(g_slot, 0, sizeof g_slot);
+  g_packets = g_repeats[0] = g_repeats[1] = 0;
+  __imp__sub_8320F170(ctx, base);
+}
+
+// sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len): reads one input packet into the
+// two buffers. Returns > 0 if there was one, 0 if not, -4 unless exactly 2 players.
+extern "C" REX_FUNC(sub_825831F0) {
+  const uint32_t dist = ctx.r3.u32;
+  if (!g_on || !REX_LOAD_U32(dist + kServerMode) || REX_LOAD_U32(dist + kCount) != 2) {
+    __imp__sub_825831F0(ctx, base);
+    return;
+  }
+  const uint32_t buf[2] = {ctx.r4.u32, ctx.r6.u32}, len_out[2] = {ctx.r5.u32, ctx.r7.u32};
+  const uint32_t ours = REX_LOAD_U32(dist + kLocalIndex) & 1;
+  const uint32_t index[2] = {ours, ours ^ 1};
+
+  // The original's frame: kinds (bytes) at +80, buffers at +88, lengths at +96, by dist index.
+  // Lengths start at 0: a slot missing from the roster (kind 5) is never written.
+  const uint32_t sp = ctx.r1.u32 - 144;
+  REX_STORE_U32(sp, ctx.r1.u32);
+  for (int i = 0; i < 2; ++i) {
+    REX_STORE_U8(sp + 80 + index[i], 0);
+    REX_STORE_U32(sp + 88 + 4 * index[i], buf[i]);
+    REX_STORE_U32(sp + 96 + 4 * index[i], 0);
+  }
+  PPCContext c = ctx;
+  c.r1.u64 = sp;
+  c.r3.u64 = dist;
+  c.r4.u64 = sp + 80;
+  c.r5.u64 = sp + 88;
+  c.r6.u64 = sp + 96;
+  sub_82583288(c, base);
+  ctx.r3.u64 = c.r3.u64;
+
+  uint8_t kind[2];
+  uint32_t len[2];
+  for (int i = 0; i < 2; ++i) {
+    kind[i] = REX_LOAD_U8(sp + 80 + index[i]);
+    len[i] = REX_LOAD_U32(sp + 96 + 4 * index[i]);
+  }
+  if (int32_t(c.r3.u32) > 0) {
+    ++g_packets;
+    // sub_8320EED0: the gate opens once both slots have sent anything but Empty.
+    if (!g_gate) {
+      for (int i = 0; i < 2; ++i) g_slot[i].latched |= kind[i] != 1;
+      g_gate = g_slot[0].latched && g_slot[1].latched;
+      if (g_gate) REXLOG_INFO("[versus-repeat] start gate open at input packet {}", g_packets);
+    }
+    for (int i = 0; i < 2; ++i) {
+      Slot& s = g_slot[i];
+      // Bit 8 is a flag on top of the kind (the parser masks it the same way).
+      uint8_t k = kind[i] & ~8;
+      if (g_gate && len[i] == 0 && (k == 2 || k == 3)) k = 1;
+      if (k == 2 || k == 3) {
+        s.len = len[i] <= kMaxInput ? len[i] : 0;
+        std::memcpy(s.bytes, base + buf[i], s.len);
+      } else if (k == 1) {
+        std::memcpy(base + buf[i], s.bytes, s.len);
+        len[i] = s.len;
+        if (s.len) ++g_repeats[i];
+      } else {
+        len[i] = 0;  // kinds 4/5: player gone (stock posted an uninitialised length)
+      }
+      if (!g_gate) len[i] = 0;
+    }
+    if (g_packets % 1800 == 0)
+      REXLOG_INFO("[versus-repeat] {} input packets: repeated ours {}, theirs {}", g_packets,
+                  g_repeats[0], g_repeats[1]);
+  }
+  for (int i = 0; i < 2; ++i) REX_STORE_U32(len_out[i], len[i]);
+}
