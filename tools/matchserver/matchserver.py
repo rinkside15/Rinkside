@@ -87,6 +87,8 @@ production - passwords and tokens travel in request bodies/headers):
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
            game had finished) | "forfeit" (quitter loses 0-1)}
+           The three result posts (results, forfeit, club-game) take an optional Idempotency-Key
+           (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
            "rooms": the lobby rooms and their members' names)
            {"players": {username: status}} -> {"players": count}; shown as "status" in
@@ -228,6 +230,7 @@ REGISTERS_PER_IP = 5
 REGISTER_WINDOW = 60 * 60
 MAX_REPORTS = 200
 MAX_DESYNC_TRACES = 1000
+MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -2863,6 +2866,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
         return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
 
+    # The answers to the Blaze server's result posts, by (path, Idempotency-Key): it retries a
+    # post whose answer it lost, and the repeat gets the first answer and changes nothing.
+    # ponytail: in memory, so a repeat after a restart gets the records' "already recorded".
+    server_posts: dict[tuple[str, str], str] = {}
+    server_posts_lock = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -3076,6 +3085,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(out)
 
+        def _server_post(self, path: str, run) -> None:
+            """Answers a result post from the Blaze server once per Idempotency-Key."""
+            key = self.headers.get("Idempotency-Key", "")
+            if not key:
+                self._send(200, {"status": run()})
+                return
+            with server_posts_lock:
+                if (path, key) not in server_posts:
+                    server_posts[(path, key)] = run()  # an ApiError stores nothing: a retry runs again
+                    if len(server_posts) > MAX_SERVER_POSTS:
+                        del server_posts[next(iter(server_posts))]
+                status = server_posts[(path, key)]
+            self._send(200, {"status": status})
+
         def _dispatch(self, method: str) -> None:
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
@@ -3214,8 +3237,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_club_game(
-                        str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False))})
+                    self._server_post(path, lambda: records.server_club_game(
+                        str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False)))
                 elif method == "GET" and path == "/api/players":
                     seen = {n.lower() for n in accounts.seen_recently()}
                     playing = {n.lower() for n in tunnel.online_users()} if tunnel else set()
@@ -3294,9 +3317,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_result(
+                    self._server_post(path, lambda: records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
-                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score")))
                 elif method == "POST" and path == "/api/server/presence":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -3313,9 +3336,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_forfeit(
+                    self._server_post(path, lambda: records.server_forfeit(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
-                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True)})
+                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True))
                 elif method == "GET" and (m := re.fullmatch(r"/player/([^/]+)", path)):
                     self._player_page(urllib.parse.unquote(m.group(1)))
                 elif method == "GET" and (m := re.fullmatch(r"/og/player/([^/]+)\.png", path)):
