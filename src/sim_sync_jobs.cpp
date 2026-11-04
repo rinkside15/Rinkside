@@ -37,7 +37,7 @@
 namespace {
 
 constexpr uint32_t kJobManager = 0x83BF91A0;  // NhlJobManager*
-constexpr uint32_t kAudioScheduler = 0x50;    // jm+0x50: 'JobManager 4 Audio'
+constexpr uint32_t kAudioScheduler = 0x50;    // jm+0x50: slot holding the 'JobManager 4 Audio' impl pointer
 
 bool Env(const char* name) {
   const char* v = std::getenv(name);
@@ -105,7 +105,14 @@ extern "C" REX_FUNC(sub_828ADFD8) {
 extern "C" REX_FUNC(sub_826FFA00) {
   if (!g_sync || !t_in_pass) return __imp__sub_826FFA00(ctx, base);
   const uint32_t scheduler = ctx.r3.u32, job = ctx.r4.u32;
-  if (scheduler == REX_LOAD_U32(kJobManager) + kAudioScheduler) {
+  static bool logged = false;
+  if (!logged) {
+    logged = true;
+    const uint32_t jm = REX_LOAD_U32(kJobManager);
+    REXLOG_INFO("[det] syncjobs: jm={:08X} audio impl={:08X} *(jm+0x30)={:08X}", jm,
+                REX_LOAD_U32(jm + kAudioScheduler), REX_LOAD_U32(jm + 0x30));
+  }
+  if (scheduler == REX_LOAD_U32(REX_LOAD_U32(kJobManager) + kAudioScheduler)) {
     ++g_audio_kicks;
     return __imp__sub_826FFA00(ctx, base);
   }
