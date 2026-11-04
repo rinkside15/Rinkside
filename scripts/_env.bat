@@ -12,6 +12,8 @@ REM   REXGLUE_SDK_INSTALL  SDK install prefix the game links against
 REM   REXGLUE_FFX_PREBUILT prebuilt amd_fidelityfx_vk.dll/.lib (VS-generator build)
 REM   VULKAN_SDK           LunarG Vulkan SDK
 REM   VCVARS64             VS2022 vcvars64.bat (auto-discovered if unset)
+REM   RINKSIDE_CACHE_DIR   build caches shared by every checkout (docs/build-speed.md)
+REM   RINKSIDE_BUILD_VIEW  path every checkout builds through (build_view.ps1; "off" disables)
 
 for %%i in ("%~dp0..") do set "REPO_ROOT=%%~fi"
 if not defined REXGLUE_SDK_SRC set "REXGLUE_SDK_SRC=%REPO_ROOT%\third_party\rexglue-sdk"
@@ -48,4 +50,24 @@ REM Prefer a standalone LLVM (clang 20+) when present; vcvars puts the VS-bundle
 REM clang on PATH otherwise.
 if exist "C:\Program Files\LLVM\bin\clang.exe" set "PATH=C:\Program Files\LLVM\bin;%PATH%"
 set "PATH=%VULKAN_SDK%\Bin;%PATH%"
+
+REM Build caches (docs/build-speed.md): ccache for compiles when it is on PATH
+REM (CCACHE_DISABLE=1 bypasses it), the ThinLTO cache for LTO links. Both are
+REM baked in at configure time. Depend mode takes include lists from the -MD
+REM files the build already writes, so a miss costs no extra preprocessor run.
+if not defined RINKSIDE_CACHE_DIR set "RINKSIDE_CACHE_DIR=%LOCALAPPDATA%\rinkside-build-cache"
+set "CCACHE_ARGS="
+for /f "delims=" %%c in ('where ccache 2^>nul') do if not defined CCACHE_ARGS set "CCACHE_ARGS=%%c;cache_dir=%RINKSIDE_CACHE_DIR%\ccache;max_size=20G;depend_mode=true"
+if defined CCACHE_ARGS set "CCACHE_ARGS=-DCMAKE_C_COMPILER_LAUNCHER="%CCACHE_ARGS%" -DCMAKE_CXX_COMPILER_LAUNCHER="%CCACHE_ARGS%""
+REM CMake's FetchContent clones glslang from GitHub into every new build dir
+REM (~30 s); point that URL at a local mirror instead (made once, here).
+set "GLSLANG_URL=https://github.com/KhronosGroup/glslang.git"
+set "GLSLANG_MIRROR=%RINKSIDE_CACHE_DIR%\git\glslang.git"
+if not exist "%GLSLANG_MIRROR%\HEAD" git clone -q --mirror %GLSLANG_URL% "%GLSLANG_MIRROR%"
+if exist "%GLSLANG_MIRROR%\HEAD" (
+  set "GIT_CONFIG_COUNT=1"
+  set "GIT_CONFIG_KEY_0=url.%GLSLANG_MIRROR:\=/%.insteadOf"
+  set "GIT_CONFIG_VALUE_0=%GLSLANG_URL%"
+)
+set "THINLTO_LINK_FLAGS=-Xlinker /lldltocache:%RINKSIDE_CACHE_DIR%\thinlto -Xlinker /lldltocachepolicy:cache_size_bytes=10g -Xlinker /opt:lldltojobs=all"
 exit /b 0
