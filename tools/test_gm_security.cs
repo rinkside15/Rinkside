@@ -92,6 +92,10 @@ internal static class GameManagerSecurityTests
         Check(BlazePolicy.MeshReport(Guest, Stranger, DedicatedHost, member: true, disconnected: true) != null,
             "a guest of a dedicated game may drop another guest");
 
+        // Security fix 13.
+        Check(BlazePolicy.IsReservedName("@referee"), "an '@' name is not reserved");
+        Check(!BlazePolicy.IsReservedName("Player1") && !BlazePolicy.IsReservedName("a@b") && !BlazePolicy.IsReservedName(""),
+            "an ordinary name is reserved");
     }
 
     public static async Task<int> Main()

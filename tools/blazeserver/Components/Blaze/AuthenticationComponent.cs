@@ -31,6 +31,11 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
             }
             name = verified;
         }
+        if (config.RejectReservedNames && BlazePolicy.IsReservedName(name))
+        {
+            Logger.Warn("sign-in refused: the name starts with '@', which is kept for observers");
+            throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_PERSONA);
+        }
 
         var userIdentification = new UserIdentification
         {

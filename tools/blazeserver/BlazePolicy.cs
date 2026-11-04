@@ -20,4 +20,9 @@ public static class BlazePolicy
     public static string? MeshReport(long sender, long target, long topologyHost, bool member, bool disconnected) =>
         !member ? "not-member"
         : disconnected && target != sender && sender != topologyHost && target != topologyHost ? "not-host" : null;
+
+    // Observers (referee and spectator copies) sign in as '@' names, which the game leaves out
+    // of its setup lists; a player under one would be in the relay mask but on no copy's list,
+    // and its inputs (game index -1) crash the copies (security fix 13).
+    public static bool IsReservedName(string name) => name.StartsWith('@');
 }
