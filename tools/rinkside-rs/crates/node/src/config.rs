@@ -18,6 +18,22 @@ pub struct Config {
     pub relay: Relay,
     #[serde(default)]
     pub alert: Alert,
+    /// Contract C (M2): set, the node dials Blaze and opens no control port.
+    #[serde(default)]
+    pub link: Option<Link>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    /// Blaze's NodeLinkPort, `host:port`.
+    pub connect: String,
+    pub node_id: String,
+    /// 64 hex characters; Blaze's NodeKeysFile holds the same key under node_id.
+    pub key_file: PathBuf,
+    /// The ping site this node serves (Blaze places a game on its creator's best site).
+    #[serde(default)]
+    pub site: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +126,12 @@ impl Config {
         if c.relay.command.is_empty() || c.relay.ready_timeout_ms == 0 {
             return Err("relay.command and relay.ready_timeout_ms are required".into());
         }
+        if let Some(l) = &c.link {
+            let id_ok = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+            if l.node_id.is_empty() || !id_ok(&l.node_id) || !id_ok(&l.site) || l.connect.is_empty() {
+                return Err("link needs connect, and node_id and site of letters, digits, '-', '_' or '.'".into());
+            }
+        }
         for ip in &mut c.control.allow {
             *ip = ip.to_canonical();
         }
@@ -148,5 +170,15 @@ mod tests {
         assert!(Config::load(public).is_err());
         let typo = r#"{"public_host":"192.0.2.1","relay":{"command":"x"},"port_range":1}"#;
         assert!(Config::load(typo).is_err());
+    }
+
+    #[test]
+    fn link_is_off_by_default_and_validated() {
+        let base = r#"{"public_host":"127.0.0.1","relay":{"command":"x"}"#;
+        assert!(Config::load(&format!("{base}}}")).unwrap().link.is_none());
+        let link = |id: &str| format!(r#"{base},"link":{{"connect":"127.0.0.1:3940","node_id":"{id}","key_file":"k"}}}}"#);
+        assert_eq!(Config::load(&link("eu-1")).unwrap().link.unwrap().site, "");
+        assert!(Config::load(&link("")).is_err());
+        assert!(Config::load(&link("a b")).is_err(), "Blaze's key file is space-separated");
     }
 }

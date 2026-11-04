@@ -1,0 +1,246 @@
+//! rinkside-node over contract C: a fake Blaze accepts the node's link, checks its key and
+//! drives fake-relay children through it. Each test has its own UDP port range.
+
+#[path = "../src/auth.rs"]
+#[allow(dead_code)]
+mod auth;
+
+use auth::{Channel, FROM_BLAZE, FROM_NODE};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const KEY: [u8; 32] = [0x5a; 32];
+
+fn guid(n: u32) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
+fn udp(port: u16, msg: &str) {
+    UdpSocket::bind("127.0.0.1:0").unwrap().send_to(msg.as_bytes(), ("127.0.0.1", port)).unwrap();
+}
+
+struct Node {
+    child: Child,
+    events: Receiver<Value>,
+    blaze: TcpListener,
+    files: Vec<std::path::PathBuf>,
+}
+
+impl Node {
+    fn start(name: &str, ports: (u16, u16)) -> Node {
+        let blaze = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dir = std::env::temp_dir();
+        let key = dir.join(format!("rinkside-link-{}-{name}.key", std::process::id()));
+        std::fs::write(&key, auth::hex(&KEY)).unwrap();
+        let cfg = json!({
+            "public_host": "127.0.0.1",
+            "port_range_start": ports.0,
+            "port_range_end": ports.1,
+            "relay": {"command": env!("CARGO_BIN_EXE_fake-relay")},
+            "link": {"connect": blaze.local_addr().unwrap().to_string(), "node_id": "test-1", "key_file": key, "site": "eu"},
+        });
+        let path = dir.join(format!("rinkside-link-{}-{name}.json", std::process::id()));
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rinkside-node"))
+            .arg("--config")
+            .arg(&path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let (tx, events) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(serde_json::from_str::<Value>(&line).unwrap());
+            }
+        });
+        let node = Node { child, events, blaze, files: vec![key, path] };
+        let started = node.expect("node_started", |_| true);
+        assert_eq!(started["control"], Value::Null, "no inbound control port under the link");
+        node
+    }
+
+    fn expect(&self, event: &str, pred: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match self.events.recv_timeout(left) {
+                Ok(v) if v["event"] == event && pred(&v) => return v,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        panic!("no {event} event");
+    }
+
+    /// Accepts the node's next dial and runs Blaze's half of the handshake under `key`.
+    fn accept(&self, key: &[u8]) -> (Blaze, Value) {
+        let (conn, _) = self.blaze.accept().unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let mut b = Blaze { r: BufReader::new(conn.try_clone().unwrap()), w: conn, tx: None, rx: None };
+        let nonce = [9u8; 16];
+        b.w.write_all(format!("{{\"t\":\"challenge\",\"v\":1,\"nonce\":\"{}\"}}\n", auth::hex(&nonce)).as_bytes()).unwrap();
+        let line = b.line();
+        let json: Value = serde_json::from_slice(&line[65..]).unwrap();
+        let node_nonce = auth::unhex(json["nonce"].as_str().unwrap()).unwrap();
+        let session = auth::session_key(key, &nonce, &node_nonce);
+        let mut rx = Channel::new(session, FROM_NODE);
+        let hello = rx.open(&line);
+        b.tx = Some(Channel::new(session, FROM_BLAZE));
+        b.rx = Some(rx);
+        (b, hello.unwrap_or_else(|e| json!({"error": e})))
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+struct Blaze {
+    r: BufReader<TcpStream>,
+    w: TcpStream,
+    tx: Option<Channel>,
+    rx: Option<Channel>,
+}
+
+impl Blaze {
+    fn line(&mut self) -> Vec<u8> {
+        let mut buf = Vec::new();
+        self.r.read_until(b'\n', &mut buf).unwrap();
+        assert_eq!(buf.pop(), Some(b'\n'), "a frame, not EOF");
+        buf
+    }
+
+    fn send(&mut self, v: Value) -> String {
+        let frame = self.tx.as_mut().unwrap().seal(&v.to_string());
+        self.w.write_all(frame.as_bytes()).unwrap();
+        frame
+    }
+
+    /// The next frame of type `t`, skipping others (heartbeats).
+    fn recv(&mut self, t: &str) -> Value {
+        loop {
+            let line = self.line();
+            let v = self.rx.as_mut().unwrap().open(&line).expect("frame MAC verifies");
+            if v["t"] == t {
+                return v;
+            }
+        }
+    }
+
+    fn closed(&mut self) -> bool {
+        let mut buf = Vec::new();
+        matches!(self.r.read_until(b'\n', &mut buf), Ok(0) | Err(_))
+    }
+}
+
+fn welcome(keep: &[&str]) -> Value {
+    json!({"t": "welcome", "heartbeat_ms": 200, "keep": keep})
+}
+
+fn reserve(id: u32, g: &str) -> Value {
+    json!({"t": "reserve", "id": id, "game_id": 7, "uuid": g, "topology": "dedicated", "protocol": "P", "max_players": 12})
+}
+
+#[test]
+fn reserve_join_events_and_heartbeats_over_the_link() {
+    let node = Node::start("basic", (47720, 47722));
+    let (mut b, hello) = node.accept(&KEY);
+    assert_eq!((hello["t"].as_str(), hello["node"].as_str(), hello["site"].as_str()), (Some("hello"), Some("test-1"), Some("eu")));
+    assert_eq!((hello["ports_total"].as_u64(), hello["instances"].clone()), (Some(2), json!([])));
+    b.send(welcome(&[]));
+    node.expect("link_up", |_| true);
+
+    let g = guid(1);
+    b.send(reserve(1, &g));
+    assert_eq!(b.recv("result"), json!({"t": "result", "id": 1, "status": "ok", "host": "127.0.0.1", "port": 47720}));
+    b.send(json!({"t": "join", "id": 2, "uuid": g, "slot": 3, "ip": "192.0.2.10"}));
+    assert_eq!(b.recv("result")["status"], "ok");
+    b.send(json!({"t": "join", "id": 3, "uuid": g, "slot": 12, "ip": "192.0.2.10"}));
+    assert_eq!(b.recv("result"), json!({"t": "result", "id": 3, "status": "error"}));
+    b.send(json!({"t": "some_later_type", "id": 4}));
+
+    let hb = b.recv("heartbeat");
+    assert_eq!((hb["in_use"].as_u64(), hb["total"].as_u64(), hb["instances"].clone()), (Some(1), Some(2), json!([g])));
+
+    udp(47720, "play");
+    assert_eq!(b.recv("play_started")["uuid"], g.as_str());
+    udp(47720, "leave 3");
+    assert_eq!(b.recv("player_leaving"), json!({"t": "player_leaving", "uuid": g, "slot": 3}));
+    node.expect("player_leaving", |v| v["delivered"] == true);
+    udp(47720, "crash");
+    assert_eq!(b.recv("instance_ended"), json!({"t": "instance_ended", "uuid": g, "abnormal": true, "code": 7}));
+
+    b.send(json!({"t": "destroy", "id": 5, "uuid": g}));
+    assert_eq!(b.recv("result")["status"], "ok");
+    b.send(reserve(6, &guid(2)));
+    assert_eq!(b.recv("result")["port"], 47721, "FIFO: the freed port went to the back");
+    udp(47721, "end");
+    assert_eq!(b.recv("instance_ended")["abnormal"], false, "a self-stop is a normal end");
+}
+
+#[test]
+fn wrong_key_is_rejected_both_ways() {
+    let node = Node::start("wrongkey", (47723, 47724));
+    // Blaze holding another key cannot verify the hello.
+    let (mut b, hello) = node.accept(&[1; 32]);
+    assert_eq!(hello["error"], "bad MAC");
+    // And the node will not take a welcome sealed under it.
+    b.send(welcome(&[]));
+    node.expect("link_down", |v| v["error"] == "bad MAC");
+    assert!(b.closed());
+}
+
+#[test]
+fn replayed_frame_is_rejected() {
+    let node = Node::start("replay", (47725, 47726));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let frame = b.send(reserve(1, &guid(1)));
+    assert_eq!(b.recv("result")["status"], "ok");
+    b.w.write_all(frame.as_bytes()).unwrap();
+    node.expect("link_down", |v| v["error"] == "bad MAC");
+
+    // Nor does it verify in the next session (a fresh nonce, so a fresh key).
+    let (mut b2, hello) = node.accept(&KEY);
+    assert_eq!(hello["instances"], json!([guid(1)]), "instances survive a lost link");
+    b2.w.write_all(frame.as_bytes()).unwrap();
+    node.expect("link_down", |v| v["error"] == "bad MAC");
+}
+
+#[test]
+fn silent_blaze_is_lost_after_5s_and_welcome_keep_decides() {
+    let node = Node::start("silent", (47727, 47729));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let (kept, dropped) = (guid(1), guid(2));
+    b.send(reserve(1, &kept));
+    b.recv("result");
+    b.send(reserve(2, &dropped));
+    b.recv("result");
+    let t0 = Instant::now();
+    // Blaze says nothing more: no heartbeats.
+    node.expect("link_down", |v| v["error"] == "no frame for 5 s");
+    let silent = t0.elapsed();
+    assert!(silent >= Duration::from_millis(4500) && silent < Duration::from_secs(8), "lost after {silent:?}");
+
+    let (mut b2, hello) = node.accept(&KEY);
+    let mut listed: Vec<String> = serde_json::from_value(hello["instances"].clone()).unwrap();
+    listed.sort();
+    assert_eq!(listed, [kept.clone(), dropped.clone()]);
+    b2.send(welcome(&[&kept]));
+    node.expect("link_keep", |v| v["kept"] == 1 && v["stopped"] == 1);
+    node.expect("instance_stopped", |v| v["uuid"] == dropped.as_str() && v["requested"] == true);
+    let hb = b2.recv("heartbeat");
+    assert_eq!(hb["instances"], json!([kept]));
+}

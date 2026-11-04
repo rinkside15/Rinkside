@@ -156,6 +156,8 @@ pub struct Node {
     pub cfg: Config,
     pub state: Mutex<State>,
     next_join: AtomicU32,
+    /// Frames to Blaze while the link (contract C) is up.
+    pub link: Mutex<Option<mpsc::Sender<Value>>>,
 }
 
 impl Node {
@@ -166,7 +168,23 @@ impl Node {
             cfg,
             state: Mutex::new(State { ports, instances: HashMap::new() }),
             next_join: AtomicU32::new(1),
+            link: Mutex::new(None),
         })
+    }
+
+    /// Sends a frame to Blaze over the link; false when it is down (the frame is dropped).
+    pub fn tell(&self, frame: Value) -> bool {
+        lock(&self.link).as_ref().is_some_and(|tx| tx.send(frame).is_ok())
+    }
+
+    pub fn live_uuids(&self) -> Vec<String> {
+        lock(&self.state).instances.values().filter(|i| !i.destroyed).map(|i| i.uuid.clone()).collect()
+    }
+
+    pub fn heartbeat(&self) -> Value {
+        let st = lock(&self.state);
+        let instances: Vec<&str> = st.instances.values().filter(|i| !i.destroyed).map(|i| i.uuid.as_str()).collect();
+        json!({"t": "heartbeat", "in_use": st.ports.in_use(), "total": st.ports.total, "draining": false, "instances": instances})
     }
 
     /// None means no response: the connection just closes (parity with the C# provider).
@@ -336,10 +354,21 @@ impl Node {
     }
 
     fn reset(&self, protocols: &[String]) {
+        let stopped = self.stop_where(|i| protocols.contains(&i.protocol));
+        emit("info", "reset", json!({"protocols": protocols, "stopped": stopped}));
+    }
+
+    /// The link's welcome: every instance Blaze no longer knows is stopped.
+    pub fn keep_only(&self, keep: &[String]) {
+        let stopped = self.stop_where(|i| !keep.contains(&i.uuid));
+        emit("info", "link_keep", json!({"kept": keep.len(), "stopped": stopped}));
+    }
+
+    fn stop_where(&self, pick: impl Fn(&Instance) -> bool) -> usize {
         let mut st = lock(&self.state);
         let (mut stops, mut exited) = (Vec::new(), Vec::new());
         for (port, i) in st.instances.iter_mut() {
-            if !i.destroyed && protocols.contains(&i.protocol) {
+            if !i.destroyed && pick(i) {
                 i.destroyed = true;
                 if i.phase == Phase::Exited {
                     exited.push(*port);
@@ -356,7 +385,7 @@ impl Node {
         for stop in stops {
             stop();
         }
-        emit("info", "reset", json!({"protocols": protocols, "stopped": stopped}));
+        stopped
     }
 
     fn join(&self, guid: &str, slot: u8, ip: &str) -> Status {
@@ -421,9 +450,13 @@ impl Node {
     }
 
     pub fn on_play_started(&self, port: u16) {
-        if let Some(i) = lock(&self.state).instances.get(&port) {
+        let Some(uuid) = lock(&self.state).instances.get(&port).map(|i| {
             emit("info", "play_started", i.tags(port, json!({})));
-        }
+            i.uuid.clone()
+        }) else {
+            return;
+        };
+        self.tell(json!({"t": "play_started", "uuid": uuid}));
     }
 
     /// Forwards a leave to Blaze as ZProtocol 5. 5 s timeout, no retry (parity).
@@ -435,6 +468,11 @@ impl Node {
         else {
             return;
         };
+        if self.cfg.link.is_some() {
+            let mut ev = tags;
+            ev["delivered"] = json!(self.tell(json!({"t": "player_leaving", "uuid": guid, "slot": slot})));
+            return emit("info", "player_leaving", ev);
+        }
         thread::spawn(move || {
             let mut ev = tags;
             ev["delivered"] = json!(send_leaving(blaze, slot, guid).unwrap_or(false));
@@ -458,16 +496,21 @@ impl Node {
         }
         i.phase = Phase::Exited;
         let mut ev = i.tags(port, json!({"code": exit.code, "signal": exit.signal}));
+        let abnormal = !matches!(exit.code, Some(0 | 4));
+        if !i.destroyed {
+            // Blaze voids the game on an abnormal end (plan 7.6 rule 1).
+            self.tell(json!({"t": "instance_ended", "uuid": i.uuid, "abnormal": abnormal, "code": exit.code}));
+        }
         if i.destroyed {
             ev["requested"] = json!(true);
             emit("info", "instance_stopped", ev);
             st.remove(port);
-        } else if matches!(exit.code, Some(0 | 4)) {
+        } else if !abnormal {
             // Self-stop: the match ended. The port is held until Destroy (parity).
             ev["requested"] = json!(false);
             emit("info", "instance_stopped", ev);
         } else {
-            // M1 only logs a crash: a synthetic PlayerLeaving would charge a forfeit.
+            // Never a synthetic PlayerLeaving: that would charge a forfeit. The link reports it.
             ev["abnormal"] = json!(true);
             emit("error", "instance_exit", ev);
         }

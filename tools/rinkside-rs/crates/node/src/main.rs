@@ -1,8 +1,11 @@
 //! rinkside-node: runs on a game host, starts and supervises match server instances
-//! for Blaze. Design: docs/orchestrator-design.md. M1 speaks ZProtocol v3.
+//! for Blaze. Design: docs/orchestrator-design.md. M1 speaks ZProtocol v3; with `link`
+//! configured (M2) the node dials Blaze instead and opens no control port.
 
+mod auth;
 mod config;
 mod h2h;
+mod link;
 mod log;
 mod node;
 mod relay;
@@ -38,11 +41,20 @@ fn main() {
         eprintln!("{path}: {e}");
         exit(2)
     });
-    let addr = SocketAddr::new(cfg.control.bind, cfg.control.port);
-    let listener = TcpListener::bind(addr).unwrap_or_else(|e| {
-        eprintln!("control {addr}: {e}");
-        exit(3)
+    let key = cfg.link.as_ref().map(|l| {
+        auth::read_key(&l.key_file).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            exit(2)
+        })
     });
+    let addr = SocketAddr::new(cfg.control.bind, cfg.control.port);
+    let listener = match key {
+        Some(_) => None,
+        None => Some(TcpListener::bind(addr).unwrap_or_else(|e| {
+            eprintln!("control {addr}: {e}");
+            exit(3)
+        })),
+    };
     let node = Node::new(cfg);
     emit(
         "info",
@@ -50,7 +62,8 @@ fn main() {
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "public_host": node.cfg.public_host,
-            "control": addr.to_string(),
+            "control": listener.as_ref().map(|_| addr.to_string()),
+            "link": node.cfg.link.as_ref().map(|l| &l.connect),
             "ports_total": node::lock(&node.state).ports.total,
         }),
     );
@@ -59,6 +72,7 @@ fn main() {
         status.status();
         thread::sleep(STATUS_EVERY);
     });
+    let Some(listener) = listener else { link::run(node, key.unwrap()) };
     for conn in listener.incoming() {
         match conn {
             Ok(conn) => {
