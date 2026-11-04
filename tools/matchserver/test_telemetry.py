@@ -238,6 +238,22 @@ class TelemetryServerTest(unittest.TestCase):
         self.assertEqual(admin["netstats"]["rtt_ms"]["p50"], 50)
         self.assertNotIn("junk", admin["netstats"])
 
+    def test_netstats_probe_keys(self):
+        # The keys the probe build's FinishMatch (src/online/probe.cpp) uploads.
+        auth = {"Authorization": f"Bearer {self.register('Prober1')}"}
+        body = {"interval_s": 90.0, "ticks": 2700, "l1b_sampled_ms_mean": 1.5, "l1b_presented_ms_ci95": 0.2,
+                "l1b_presses": 12, "l1b_dropped": 0, "r3_a_ms_p99": 4.1, "r3_frames_per_pass_max": 3,
+                "r3_idle_passes": 7, "digest_ticks": 2700, "digest_last_index": 2701, "digest_chain48": 2**48 - 1,
+                "l1b_other": 1, "r3_a_ms_p95": "fast", "digest_chain": 5}
+        self.assertEqual(self.call("POST", "/api/netstats", body, auth)[0], 200)
+        stats = self.call("GET", "/api/server/telemetry", headers={"X-Server-Key": "blaze-key"})[1]["netstats"]
+        for key in ("l1b_sampled_ms_mean", "l1b_presented_ms_ci95", "l1b_presses", "l1b_dropped", "r3_a_ms_p99",
+                    "r3_frames_per_pass_max", "r3_idle_passes", "digest_ticks", "digest_last_index", "digest_chain48"):
+            self.assertIn(key, stats)
+        self.assertEqual(stats["digest_chain48"]["p50"], 2**48 - 1)
+        for key in ("l1b_other", "r3_a_ms_p95", "digest_chain"):
+            self.assertNotIn(key, stats)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -162,7 +162,7 @@ void AddJson(std::string& out, const std::string& prefix, const Stats& s, bool c
 }
 
 // Logs the match's summary and uploads it. The match server keeps only the keys it knows
-// (telemetry.py NETSTAT_FIELDS): today interval_s, ticks and frame_ms_*.
+// (telemetry.py NETSTAT_FIELDS), which include every key below.
 void FinishMatch() {
   static const char* kStage[4] = {"l1b_sampled_ms", "l1b_consumed_ms", "l1b_recorded_ms", "l1b_presented_ms"};
   std::string json;

@@ -44,6 +44,14 @@ MAX_EVENTS = 30
 # stats seen from the client) and a few only the client has. Any other key is dropped.
 NETSTAT_FIELDS = (FIELDS["player"] | FIELDS["ticks"] | {"frame_ms_p50", "frame_ms_p99", "frame_ms_max", "stalls",
                                                          "catchup_ticks", "desyncs", "mispredictions"}) - {"slot"}
+# The probe build's per-match summary (src/online/probe.cpp FinishMatch): L1b press-to-effect
+# stages, R3 sim cost and the D8 digest chain.
+_STATS = ("mean", "p50", "p95", "p99", "max")
+NETSTAT_FIELDS |= ({f"{s}_{x}" for s in ("l1b_sampled_ms", "l1b_consumed_ms", "l1b_recorded_ms", "l1b_presented_ms")
+                    for x in _STATS + ("ci95",)}
+                   | {f"{s}_{x}" for s in ("r3_a_ms", "r3_b_ms", "r3_pass_ms", "r3_frames_per_pass") for x in _STATS}
+                   | {"l1b_presses", "l1b_dropped", "r3_idle_passes", "digest_ticks", "digest_last_index",
+                      "digest_chain48"})
 NETSTATS_TTL = 24 * 3600
 MAX_NETSTATS = 20000
 
