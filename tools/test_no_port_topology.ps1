@@ -5,6 +5,8 @@
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
       [string]$Bin = (Join-Path $PSScriptRoot 'blazeserver/bin/Debug/net8.0'))
 $ErrorActionPreference = "Stop"
+try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 https://checkip.amazonaws.com/ | Out-Null }
+catch { Write-Host "SKIPPED: checkip.amazonaws.com is unreachable and Blaze's startup needs it"; return }
 $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
 if (!$runtime -or !(Test-Path -LiteralPath $Compiler)) { throw "Requires the .NET 8 runtime and Visual Studio C# compiler" }
 if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build tools/blazeserver/BlazeServer.csproj first" }
