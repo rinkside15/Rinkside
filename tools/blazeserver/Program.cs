@@ -51,20 +51,19 @@ internal class Program
         if (ZamboniConfig.HostRedirectorInstance) tasks.Add(StartRedirectorServer());
         if (ZamboniConfig.StartLocalGameServerProvider)
         {
-            // Play began in a dedicated game (puck drop): forfeits are timed from it.
-            GameServerProvider.PlayStarted += uuid =>
-            {
-                var game = ServerManager.GetServerGames().Values.FirstOrDefault(g =>
-                    Guid.TryParse(g.ReplicatedGameData.mUUID, out var id) && id == uuid);
-                if (game == null) return;
-                game.MatchStartedAt ??= DateTime.UtcNow;
-                Logger.Info($"game {game.ReplicatedGameData.mGameId}: play started");
-            };
+            GameServerProvider.PlayStarted += GameServerEvents.PlayStarted;
             var gameServerProvider = new GameServerProvider();
             tasks.Add(gameServerProvider.Start());
         }
 
-        await GameServerCommunicator.ResetAllInstances([ZamboniConfig.TargetProtocol]);
+        if (ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink)
+        {
+            var nodeLink = new NodeLinkProvider(ZamboniConfig.NodeKeysFile);
+            nodeLink.Server.Start(IPAddress.Parse(ZamboniConfig.ListenIp), ZamboniConfig.NodeLinkPort);
+            GameServerCommunicator.Link = nodeLink;
+        }
+
+        await GameServerCommunicator.Link.ResetAllInstances([ZamboniConfig.TargetProtocol]);
         Logger.Warn(Name + " started");
         await Task.WhenAll(tasks);
     }

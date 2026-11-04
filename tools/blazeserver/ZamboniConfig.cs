@@ -17,6 +17,13 @@ public class ZamboniConfig
     public string TargetProtocol { get; set; } = "NHL16_1.00";
     public bool StartLocalGameServerProvider { get; set; } = false;  // dedicated servers (PS3); peer hosted needs none
     public ushort CoreServerZProtocolPort { get; set; } = 3939;
+    // How games reach their game servers: ZProtocol (ZamboniGameServerProvider, as before) or
+    // NodeLink (rinkside-node hosts dial in on NodeLinkPort, each with its key in NodeKeysFile:
+    // "<node id> <64 hex characters>" per line, readable by this server only). Under NodeLink a
+    // lost relay or host voids its games (no forfeit, no rating change).
+    public ProviderLinkMode ProviderLink { get; set; } = ProviderLinkMode.ZProtocol;
+    public ushort NodeLinkPort { get; set; } = 3940;
+    public string NodeKeysFile { get; set; } = "node-keys.txt";
 
     public Dictionary<string, GameServerProviderConfig> GameServerProviders { get; set; } = new()
     {

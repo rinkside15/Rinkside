@@ -38,13 +38,14 @@ public class ServerGame
     public double? LastPlayedSeconds { get; set; }
 
     // Real seconds of play so far (forfeits: leaving early voids a ranked match). On a
-    // dedicated server run by this Blaze server they count from the puck drop (0 while the
+    // dedicated server run by this Blaze server or a node they count from the puck drop (0 while the
     // games load and play the intro). A peer-hosted game, which no server watches, counts
     // from IN_GAME less PeerLoadAndIntroSeconds.
     public double? PlayedSeconds()
     {
         if (InGameSince is not DateTime inGame) return null;
-        if (ZamboniTopology == ZamboniTopology.Dedicated && Program.ZamboniConfig.StartLocalGameServerProvider)
+        if (ZamboniTopology == ZamboniTopology.Dedicated &&
+            (Program.ZamboniConfig.StartLocalGameServerProvider || Program.ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink))
             return MatchStartedAt is DateTime started ? (DateTime.UtcNow - started).TotalSeconds : 0;
         return Math.Max(0, (DateTime.UtcNow - inGame).TotalSeconds - PeerLoadAndIntroSeconds);
     }
@@ -61,7 +62,7 @@ public class ServerGame
         var game = new ServerGame(creator, request, zamboniTopology);
         if (zamboniTopology == ZamboniTopology.PeerHosted) return game;
 
-        var reserveResponse = await GameServerCommunicator.ReserveInstance(creator, new ReserveInstanceCommand(new ReserveRequest(game.ReplicatedGameData.mGameId, Guid.Parse(game.ReplicatedGameData.mUUID), zamboniTopology, request.mGameProtocolVersionString, request.mSlotCapacities[0] + request.mSlotCapacities[1], Program.ZamboniConfig.CoreServerZProtocolPort)));
+        var reserveResponse = await GameServerCommunicator.Link.ReserveInstance(creator, new ReserveInstanceCommand(new ReserveRequest(game.ReplicatedGameData.mGameId, Guid.Parse(game.ReplicatedGameData.mUUID), zamboniTopology, request.mGameProtocolVersionString, request.mSlotCapacities[0] + request.mSlotCapacities[1], Program.ZamboniConfig.CoreServerZProtocolPort)));
 
         var updated = game.ReplicatedGameData;
         if (reserveResponse is not null)
@@ -304,7 +305,7 @@ public class ServerGame
             {
                 if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
                 {
-                    var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
+                    var response = await GameServerCommunicator.Link.InformPlayerJoining(this, serverPlayer);
                     if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
                 }
             },
@@ -451,7 +452,7 @@ public class ServerGame
     private void RemoveGame()
     {
         TelemetryForwarder.Ended(this);
-        _ = GameServerCommunicator.DestroyInstance(this);
+        _ = GameServerCommunicator.Link.DestroyInstance(this);
 
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
         {
