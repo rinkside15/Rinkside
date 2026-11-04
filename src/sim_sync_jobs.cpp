@@ -137,8 +137,9 @@ extern "C" REX_FUNC(sub_82E54AC0) {
   __imp__sub_82E54AC0(ctx, base);
 }
 
-// AI0's update (A ticks only), for the per-tick cost.
+// AI0's update (A ticks only), for the per-tick cost and the tick clock's start.
 extern "C" REX_FUNC(sub_8340A670) {
+  OnATick();
   if (g_timer && t_in_pass) ++t_a_ticks;
   __imp__sub_8340A670(ctx, base);
 }
