@@ -212,6 +212,22 @@ Camera (a8):
 - **SITCOM.** Log transitions (the setter sub_8330C890: old state, new state, probe stream index), to show a missed or early barrier exit.
 - **Feeder (observer).** Log each record's index, its slot mask and its tick n every 300 records, plus the stream lag (frames queued).
 
+### 6.5 Game-side implementation notes (exp/observer-game)
+
+Where the code differs from 6.1-6.4, and why. CONFIRMED = read in generated/default.
+
+- **gd** is `*0x83BFE99C`, not `*(*0x83BFE99C + 0x20)`: sub_83214580 loads it and reads +0xA4 straight away (CONFIRMED).
+- **Local side.** The setup object is r3 of sub_83216400; sub_83213168 stores the local 'O'/side/'P' at that object's +0x44/+0x48/+0x4C (CONFIRMED). The hook writes r3+0x48 = 0 after every sub_83216400, also when the list was already built (early return).
+- **N** is the count at out+0x14 that the last sub_83147D98 call wrote (CONFIRMED: it appends to out+8 and sub_83214580 reads the count at that offset).
+- **Setup timeouts.** sub_8320FAD0 stores its own start at entry and blocks inside, so a refresh before the call does nothing. Instead, within the window: sub_8320FAD0 is called again when it returns 2 (timed out); sub_8320FBB8's 2 becomes 0 (it has already reset its start); sub_8320FDE8's 1 (more than 10 s) becomes 0; sub_832169B8 gets setup+0xB0 = the guest clock (sub_82E54D08 vfn 4) while the inner state is 0. The window starts at the first sub_83214580 call that finds gd+0xA4 = 0 (setup state 0, where the comm is created).
+- **Magnum.** The sender's side comes from the PlayerSetup (+0x54) of its game index, recorded through sub_83213168 while sub_83216400 runs (non-guest setups in list order). HYPOTHESIS: sub_83148310's r5 is that game index. Type 9 is held only while the state-5 gate ((gd+4)+0x34 == 1, sub_832129A0) is set and sub_8320F790 has not run, so modes without state 5 never hold it.
+- **Merge order.** The merge takes the QueueManager's own slots (QM+0x4C[i] != -1 for i < QM+0x44) in game-index order, as the stock merge does. A dropped slot leaves the merge when the stock drop handler marks QM+0x4C[g] = -1, also as stock. The relay slot only picks the per-slot queue, through the ConnApi table at comm+0xC60 (12 x {u32 game index, u8 active}, logged after sub_83213C88).
+- **Comm receive.** Muted without a drain call: the observer gets no CombinedInputs, so the ring stays empty (a1 finding 24).
+- **Self-check (6.3, sync mismatch): not implemented.** The decoder returns the sync tail, but the tail's layout (a count and up to 6 records, sub_8320ECA0/sub_832107D8) was not traced. The probe digest comparison is the pass test; add this when a run needs it.
+- **Camera log** sits in src/sim_camera_gate.cpp's existing vfn 0x1E8 hook (sub_83462FE0, one hook per function), once per StartMatch.
+- **Stream.** The thread starts at process start (5 s delay for logging), retries every 2 s until OK, and does not reconnect after EOF, since a reconnect replays the match from its start.
+- **Rig (section 7)** is not in this branch: it needs the Blaze and relay sides. tools/test_observer_feed.cpp checks the frame parser (the 5.2 vector) and the per-slot rules.
+
 ## 7. Rig and test
 
 - **Script changes.**
