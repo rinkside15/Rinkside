@@ -1,0 +1,596 @@
+//! Node state and Blaze command handling: the port FIFO, instances, alert hysteresis.
+//! One Mutex holds it all; it is never held across a wait.
+
+use crate::config::Config;
+use crate::log::emit;
+use crate::zprotocol::{self, Command, Reserve, Response, Status};
+use crate::{h2h, relay};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+const BLAZE_TIMEOUT: Duration = Duration::from_secs(5);
+const TRIES: u32 = 3;
+
+/// A panic elsewhere must not wedge the node, so poisoned locks are still taken.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Free ports in FIFO order (a freed port goes to the back), and the port_alert hysteresis.
+pub struct Ports {
+    free: VecDeque<u16>,
+    pub total: usize,
+    alert_at: usize,
+    clear_below: usize,
+    alerted: bool,
+}
+
+impl Ports {
+    pub fn new(start: u16, end: u16, alert_pct: u32, clear_pct: u32) -> Ports {
+        let total = (end - start) as usize;
+        Ports {
+            free: (start..end).collect(),
+            total,
+            alert_at: (total * alert_pct as usize).div_ceil(100),
+            clear_below: total * clear_pct as usize / 100,
+            alerted: false,
+        }
+    }
+
+    pub fn in_use(&self) -> usize {
+        self.total - self.free.len()
+    }
+
+    pub fn take(&mut self) -> Option<u16> {
+        let port = self.free.pop_front();
+        self.check();
+        port
+    }
+
+    pub fn give(&mut self, port: u16) {
+        self.free.push_back(port);
+        self.check();
+    }
+
+    fn check(&mut self) {
+        let in_use = self.in_use();
+        let (level, event) = if !self.alerted && in_use >= self.alert_at {
+            ("warn", "port_alert")
+        } else if self.alerted && in_use < self.clear_below {
+            ("info", "port_alert_cleared")
+        } else {
+            return;
+        };
+        self.alerted = !self.alerted;
+        emit(level, event, json!({"in_use": in_use, "total": self.total, "pct": in_use * 100 / self.total}));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    Starting,
+    Running,
+    Exited,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Exit {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+/// What a starting relay tells the Reserve handler waiting on it.
+pub enum Start {
+    Ready,
+    Exited(Exit),
+}
+
+pub enum Run {
+    Relay(relay::Relay),
+    H2h(h2h::H2h),
+}
+
+pub struct Instance {
+    pub game_id: u64,
+    pub uuid: String,
+    pub protocol: String,
+    pub topology: i64,
+    pub max_players: i32,
+    blaze: SocketAddr,
+    pub phase: Phase,
+    /// Destroyed, reset or abandoned: unknown to Blaze. Its port frees when it exits.
+    pub destroyed: bool,
+    pub run: Run,
+}
+
+impl Instance {
+    pub fn tags(&self, port: u16, extra: Value) -> Value {
+        let mut v = json!({"game_id": self.game_id, "uuid": self.uuid, "port": port});
+        if let (Value::Object(a), Value::Object(b)) = (&mut v, extra) {
+            a.extend(b);
+        }
+        v
+    }
+
+    fn stopper(&self) -> Box<dyn FnOnce() + Send> {
+        match &self.run {
+            Run::Relay(r) => {
+                let ctl = r.ctl.clone();
+                Box::new(move || relay::stop(ctl))
+            }
+            Run::H2h(h) => {
+                let stop = h.stop.clone();
+                Box::new(move || stop.store(true, Ordering::Relaxed))
+            }
+        }
+    }
+}
+
+pub struct State {
+    pub ports: Ports,
+    /// Keyed by port: a port belongs to exactly one instance until that instance is removed.
+    pub instances: HashMap<u16, Instance>,
+}
+
+impl State {
+    fn live(&mut self, uuid: &str) -> Option<(u16, &mut Instance)> {
+        self.instances.iter_mut().find(|(_, i)| !i.destroyed && i.uuid == uuid).map(|(p, i)| (*p, i))
+    }
+
+    fn remove(&mut self, port: u16) {
+        if self.instances.remove(&port).is_some() {
+            self.ports.give(port);
+        }
+    }
+}
+
+pub struct Node {
+    pub cfg: Config,
+    pub state: Mutex<State>,
+    next_join: AtomicU32,
+}
+
+impl Node {
+    pub fn new(cfg: Config) -> Arc<Node> {
+        let ports =
+            Ports::new(cfg.port_range_start, cfg.port_range_end, cfg.alert.port_use_pct, cfg.alert.clear_pct);
+        Arc::new(Node {
+            cfg,
+            state: Mutex::new(State { ports, instances: HashMap::new() }),
+            next_join: AtomicU32::new(1),
+        })
+    }
+
+    /// None means no response: the connection just closes (parity with the C# provider).
+    pub fn handle(self: &Arc<Self>, cmd: Command, peer: IpAddr) -> Option<Response> {
+        Some(match cmd {
+            Command::Reserve(r) => self.reserve(r, peer),
+            Command::Destroy { guid } => Response::Generic(self.destroy(&guid)),
+            Command::ResetAll { protocols } => {
+                self.reset(&protocols);
+                Response::Generic(Status::Ok)
+            }
+            Command::PlayerJoining { ip, slot, guid } => Response::Generic(self.join(&guid, slot, &ip)),
+            Command::PlayerLeaving { .. } => return None,
+        })
+    }
+
+    pub fn status(&self) {
+        let st = lock(&self.state);
+        let instances = st.instances.values().filter(|i| !i.destroyed).count();
+        emit(
+            "info",
+            "status",
+            json!({"instances": instances, "ports_in_use": st.ports.in_use(), "ports_total": st.ports.total}),
+        );
+    }
+
+    fn reserve(self: &Arc<Self>, r: Reserve, peer: IpAddr) -> Response {
+        let error = Response::Generic(Status::Error);
+        if !(0..=2).contains(&r.topology) || !(1..=12).contains(&r.max_players) {
+            emit("warn", "control_rejected", json!({"peer": peer.to_string(), "reason": "bad reserve request"}));
+            return error;
+        }
+        for attempt in 1..=TRIES {
+            let port = {
+                let mut st = lock(&self.state);
+                if st.live(&r.guid).is_some() {
+                    return error;
+                }
+                let Some(port) = st.ports.take() else {
+                    emit("warn", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total}));
+                    return Response::Generic(Status::NoCapacity);
+                };
+                port
+            };
+            let inst = Instance {
+                game_id: r.game_id,
+                uuid: r.guid.clone(),
+                protocol: r.game_protocol_version.clone(),
+                topology: r.topology,
+                max_players: r.max_players,
+                blaze: SocketAddr::new(peer, r.match_maker_z_protocol_port),
+                phase: Phase::Starting,
+                destroyed: false,
+                run: placeholder(),
+            };
+            let started = if r.topology == 2 {
+                self.start_relay(port, attempt, inst)
+            } else {
+                self.start_h2h(port, attempt, inst)
+            };
+            match started {
+                Ok(()) => return Response::Reserve { host: self.cfg.public_host.clone(), port, status: Status::Ok },
+                Err(true) => continue,
+                Err(false) => return error,
+            }
+        }
+        error
+    }
+
+    /// Err(true) means the port could not be bound: try the next one.
+    fn start_relay(self: &Arc<Self>, port: u16, attempt: u32, mut inst: Instance) -> Result<(), bool> {
+        let t0 = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players) {
+            Ok(x) => x,
+            Err(e) => {
+                lock(&self.state).ports.give(port);
+                emit("error", "relay_start_failed", inst.tags(port, json!({"code": null, "attempt": attempt, "error": e.to_string()})));
+                return Err(false);
+            }
+        };
+        inst.run = Run::Relay(relay::Relay { ctl: ctl.clone(), joins: HashMap::new(), ready: Some(tx) });
+        let uuid = inst.uuid.clone();
+        let started = inst.tags(
+            port,
+            json!({"topology": inst.topology, "protocol": inst.protocol, "max_players": inst.max_players, "pid": pid}),
+        );
+        emit("info", "instance_started", started.clone());
+        lock(&self.state).instances.insert(port, inst);
+        relay::watch(self.clone(), port, started.clone(), out, err, ctl.clone());
+
+        let ready_timeout = Duration::from_millis(self.cfg.relay.ready_timeout_ms);
+        let got = rx.recv_timeout(ready_timeout).ok().or_else(|| {
+            // Decide under the lock: the watcher only reports while `ready` is still set.
+            let mut st = lock(&self.state);
+            rx.try_recv().ok().or_else(|| {
+                let i = st.instances.get_mut(&port).filter(|i| i.uuid == uuid && i.phase == Phase::Starting);
+                if let Some(Instance { destroyed, run: Run::Relay(r), .. }) = i {
+                    *destroyed = true;
+                    r.ready = None;
+                }
+                None
+            })
+        });
+        let mut ev = started;
+        match got {
+            Some(Start::Ready) => {
+                ev["ready_ms"] = json!(t0.elapsed().as_millis());
+                emit("info", "instance_ready", ev);
+                Ok(())
+            }
+            Some(Start::Exited(exit)) => {
+                lock(&self.state).remove(port);
+                ev["code"] = json!(exit.code);
+                ev["signal"] = json!(exit.signal);
+                ev["attempt"] = json!(attempt);
+                emit("error", "relay_start_failed", ev);
+                Err(exit.code == Some(3))
+            }
+            None => {
+                relay::kill(&ctl);
+                ev["code"] = Value::Null;
+                ev["attempt"] = json!(attempt);
+                ev["error"] = json!(format!("no ready within {} ms", ready_timeout.as_millis()));
+                emit("error", "relay_start_failed", ev);
+                Err(false)
+            }
+        }
+    }
+
+    fn start_h2h(self: &Arc<Self>, port: u16, attempt: u32, mut inst: Instance) -> Result<(), bool> {
+        let bind = self.cfg.relay.env.get("NHL_DEDICATED_BIND").and_then(|b| b.parse().ok());
+        match h2h::start(self.clone(), bind.unwrap_or(IpAddr::from([0, 0, 0, 0])), port) {
+            Ok(h) => {
+                inst.run = Run::H2h(h);
+                inst.phase = Phase::Running;
+                let tags = inst.tags(port, json!({"topology": inst.topology, "protocol": inst.protocol, "max_players": inst.max_players, "pid": null}));
+                emit("info", "instance_started", tags.clone());
+                let mut ready = tags;
+                ready["ready_ms"] = json!(0);
+                emit("info", "instance_ready", ready);
+                lock(&self.state).instances.insert(port, inst);
+                Ok(())
+            }
+            Err(e) => {
+                lock(&self.state).ports.give(port);
+                emit("error", "relay_start_failed", inst.tags(port, json!({"code": null, "attempt": attempt, "error": e.to_string()})));
+                Err(true)
+            }
+        }
+    }
+
+    fn destroy(&self, guid: &str) -> Status {
+        let mut st = lock(&self.state);
+        let Some((port, i)) = st.live(guid) else {
+            return Status::Error;
+        };
+        i.destroyed = true;
+        if i.phase == Phase::Exited {
+            st.remove(port);
+            return Status::Ok;
+        }
+        let stop = i.stopper();
+        drop(st);
+        stop();
+        Status::Ok
+    }
+
+    fn reset(&self, protocols: &[String]) {
+        let mut st = lock(&self.state);
+        let (mut stops, mut exited) = (Vec::new(), Vec::new());
+        for (port, i) in st.instances.iter_mut() {
+            if !i.destroyed && protocols.contains(&i.protocol) {
+                i.destroyed = true;
+                if i.phase == Phase::Exited {
+                    exited.push(*port);
+                } else {
+                    stops.push(i.stopper());
+                }
+            }
+        }
+        let stopped = stops.len() + exited.len();
+        for port in exited {
+            st.remove(port);
+        }
+        drop(st);
+        for stop in stops {
+            stop();
+        }
+        emit("info", "reset", json!({"protocols": protocols, "stopped": stopped}));
+    }
+
+    fn join(&self, guid: &str, slot: u8, ip: &str) -> Status {
+        let mut st = lock(&self.state);
+        let Some((port, i)) = st.live(guid).filter(|(_, i)| i.phase == Phase::Running) else {
+            emit("info", "player_join", json!({"uuid": guid, "slot": slot, "ok": false}));
+            return Status::Error;
+        };
+        let tags = i.tags(port, json!({"slot": slot}));
+        let pending = match &mut i.run {
+            Run::H2h(h) => Err(h.peers.load(Ordering::Relaxed) < 2),
+            Run::Relay(r) => {
+                let id = self.next_join.fetch_add(1, Ordering::Relaxed);
+                let (tx, rx) = mpsc::channel();
+                r.joins.insert(id, tx);
+                Ok((id, rx, r.ctl.clone()))
+            }
+        };
+        drop(st);
+        let ok = match pending {
+            Err(ok) => ok,
+            Ok((id, rx, ctl)) => {
+                let sent = relay::send(&ctl, &json!({"cmd": "join", "id": id, "slot": slot, "ip": ip}));
+                let ok = sent && rx.recv_timeout(JOIN_TIMEOUT).unwrap_or(false);
+                // Join ids are never reused, so this cannot hit another instance's entry.
+                if let Some(Instance { run: Run::Relay(r), .. }) = lock(&self.state).instances.get_mut(&port) {
+                    r.joins.remove(&id);
+                }
+                ok
+            }
+        };
+        let mut ev = tags;
+        ev["ok"] = json!(ok);
+        emit("info", "player_join", ev);
+        if ok {
+            Status::Ok
+        } else {
+            Status::Error
+        }
+    }
+
+    // Events from instance watcher threads, by port.
+
+    pub fn on_ready(&self, port: u16) {
+        let mut st = lock(&self.state);
+        if let Some(i) = st.instances.get_mut(&port).filter(|i| i.phase == Phase::Starting && !i.destroyed) {
+            if let Run::Relay(r) = &mut i.run {
+                if let Some(tx) = r.ready.take() {
+                    i.phase = Phase::Running;
+                    let _ = tx.send(Start::Ready);
+                }
+            }
+        }
+    }
+
+    pub fn on_join_result(&self, port: u16, id: u32, ok: bool) {
+        if let Some(Instance { run: Run::Relay(r), .. }) = lock(&self.state).instances.get_mut(&port) {
+            if let Some(tx) = r.joins.remove(&id) {
+                let _ = tx.send(ok);
+            }
+        }
+    }
+
+    pub fn on_play_started(&self, port: u16) {
+        if let Some(i) = lock(&self.state).instances.get(&port) {
+            emit("info", "play_started", i.tags(port, json!({})));
+        }
+    }
+
+    /// Forwards a leave to Blaze as ZProtocol 5. 5 s timeout, no retry (parity).
+    pub fn on_player_leaving(&self, port: u16, slot: u8) {
+        let Some((blaze, guid, tags)) = lock(&self.state)
+            .instances
+            .get(&port)
+            .map(|i| (i.blaze, i.uuid.clone(), i.tags(port, json!({"slot": slot}))))
+        else {
+            return;
+        };
+        thread::spawn(move || {
+            let mut ev = tags;
+            ev["delivered"] = json!(send_leaving(blaze, slot, guid).unwrap_or(false));
+            emit("info", "player_leaving", ev);
+        });
+    }
+
+    pub fn on_exit(&self, port: u16, exit: Exit) {
+        let mut st = lock(&self.state);
+        let Some(i) = st.instances.get_mut(&port) else {
+            return;
+        };
+        if let Run::Relay(r) = &mut i.run {
+            r.joins.clear();
+            if i.phase == Phase::Starting {
+                if let Some(tx) = r.ready.take() {
+                    let _ = tx.send(Start::Exited(exit));
+                    return;
+                }
+            }
+        }
+        i.phase = Phase::Exited;
+        let mut ev = i.tags(port, json!({"code": exit.code, "signal": exit.signal}));
+        if i.destroyed {
+            ev["requested"] = json!(true);
+            emit("info", "instance_stopped", ev);
+            st.remove(port);
+        } else if matches!(exit.code, Some(0 | 4)) {
+            // Self-stop: the match ended. The port is held until Destroy (parity).
+            ev["requested"] = json!(false);
+            emit("info", "instance_stopped", ev);
+        } else {
+            // M1 only logs a crash: a synthetic PlayerLeaving would charge a forfeit.
+            ev["abnormal"] = json!(true);
+            emit("error", "instance_exit", ev);
+        }
+    }
+}
+
+fn placeholder() -> Run {
+    Run::H2h(h2h::H2h::default())
+}
+
+fn send_leaving(blaze: SocketAddr, slot: u8, guid: String) -> std::io::Result<bool> {
+    let mut conn = TcpStream::connect_timeout(&blaze, BLAZE_TIMEOUT)?;
+    conn.set_read_timeout(Some(BLAZE_TIMEOUT))?;
+    conn.set_write_timeout(Some(BLAZE_TIMEOUT))?;
+    conn.write_all(&Command::PlayerLeaving { slot, guid }.encode())?;
+    let frame = zprotocol::read_frame(&conn)?;
+    Ok(Response::decode(&frame) == Ok(Response::Generic(Status::Ok)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ports_are_fifo() {
+        let mut p = Ports::new(100, 103, 80, 70);
+        assert_eq!((p.take(), p.take()), (Some(100), Some(101)));
+        p.give(100);
+        assert_eq!((p.take(), p.take(), p.take()), (Some(102), Some(100), None));
+    }
+
+    #[test]
+    fn alert_fires_once_at_80_and_clears_below_70() {
+        let mut p = Ports::new(17600, 17700, 80, 70);
+        let mut taken = Vec::new();
+        for n in 1..=100 {
+            taken.push(p.take().unwrap());
+            assert_eq!(p.alerted, n >= 80, "after taking {n}");
+        }
+        // Down from 100 in use: stays raised until use drops below 70.
+        for n in (0..100).rev() {
+            p.give(taken.pop().unwrap());
+            assert_eq!(p.in_use(), n);
+            assert_eq!(p.alerted, n >= 70, "at {n} in use");
+        }
+        // Hysteresis: back up to 79 does not re-fire; 80 does.
+        for _ in 0..79 {
+            p.take();
+        }
+        assert!(!p.alerted);
+        p.take();
+        assert!(p.alerted);
+    }
+
+    fn node_with(ports: u16) -> Arc<Node> {
+        let cfg = Config::load(&format!(
+            r#"{{"public_host":"127.0.0.1","port_range_start":40000,"port_range_end":{},"relay":{{"command":"none"}}}}"#,
+            40000 + ports
+        ))
+        .unwrap();
+        Node::new(cfg)
+    }
+
+    fn add(node: &Node, uuid: &str) -> u16 {
+        let mut st = lock(&node.state);
+        let port = st.ports.take().unwrap();
+        let inst = Instance {
+            game_id: 1,
+            uuid: uuid.into(),
+            protocol: "P".into(),
+            topology: 1,
+            max_players: 2,
+            blaze: "127.0.0.1:1".parse().unwrap(),
+            phase: Phase::Running,
+            destroyed: false,
+            run: placeholder(),
+        };
+        st.instances.insert(port, inst);
+        port
+    }
+
+    fn free(node: &Node) -> usize {
+        let st = lock(&node.state);
+        st.ports.total - st.ports.in_use()
+    }
+
+    const CRASH: Exit = Exit { code: Some(7), signal: None };
+    const CLEAN: Exit = Exit { code: Some(0), signal: None };
+
+    #[test]
+    fn crash_and_self_stop_hold_the_port_until_destroy() {
+        for exit in [CRASH, CLEAN] {
+            let node = node_with(1);
+            let port = add(&node, "a");
+            node.on_exit(port, exit);
+            assert_eq!(free(&node), 0);
+            assert_eq!(node.join("a", 0, "192.0.2.10"), Status::Error);
+            assert_eq!(node.destroy("a"), Status::Ok);
+            assert_eq!(free(&node), 1);
+            assert_eq!(node.destroy("a"), Status::Error);
+        }
+    }
+
+    #[test]
+    fn destroy_frees_the_port_only_after_exit() {
+        let node = node_with(1);
+        let port = add(&node, "a");
+        assert_eq!(node.destroy("a"), Status::Ok);
+        assert_eq!(free(&node), 0);
+        assert_eq!(node.destroy("a"), Status::Error, "a destroyed instance is unknown to Blaze");
+        node.on_exit(port, CRASH);
+        assert_eq!(free(&node), 1);
+    }
+
+    #[test]
+    fn reset_stops_only_listed_protocols() {
+        let node = node_with(3);
+        let a = add(&node, "a");
+        add(&node, "b");
+        lock(&node.state).instances.get_mut(&a).unwrap().protocol = "OLD".into();
+        node.reset(&["OLD".into()]);
+        node.on_exit(a, CLEAN);
+        assert_eq!(free(&node), 2);
+        assert_eq!(node.destroy("b"), Status::Ok);
+    }
+}

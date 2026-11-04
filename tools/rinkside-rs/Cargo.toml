@@ -4,7 +4,7 @@
 # tools/setup, tools/packager) still build alongside; see README.md here.
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup"]
+members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup", "crates/node"]
 
 [workspace.package]
 version = "0.9.0"

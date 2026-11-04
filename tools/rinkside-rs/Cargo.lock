@@ -2694,6 +2694,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rinkside-node"
+version = "0.9.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rinkside-setup"
 version = "0.9.0"
 dependencies = [
