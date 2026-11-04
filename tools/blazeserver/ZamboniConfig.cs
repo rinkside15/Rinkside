@@ -58,6 +58,20 @@ public class ZamboniConfig
     // Only games the match server verified (a launcher's game ticket) may sign in, under
     // their account's name: nobody plays or reports results as someone else.
     public bool RequireVerifiedPlayers { get; set; } = false;
+    // Names starting with '@' are kept for observers (referee and spectator copies), so a
+    // sign-in under one is refused, verified or not. Off: any name signs in, as before.
+    public bool RejectReservedNames { get; set; } = true;
+
+    // Game changes (settings, state, the Xbox session, removing a player, connection reports)
+    // only from the game's members, and those kept for its host or admins only from them.
+    // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
+    public bool EnforceGameManagerRoles { get; set; } = false;
+    // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
+    // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
+    public bool RefuseInGameJoins { get; set; } = false;
+    // A join that fails (no free slot, the game server refusing it) takes the player back out
+    // of the game. Off: the player stays half in the game, as before.
+    public bool RollBackFailedJoins { get; set; } = true;
 
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
