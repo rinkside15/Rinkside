@@ -58,7 +58,7 @@ public sealed class SynthClient
         _desync = desync;
         _clock = clock;
         _random = new Random(match * 100 + slot);
-        _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, localPort));
+        _udp = new UdpClient(new IPEndPoint(IPAddress.Any, localPort));
         _udp.Connect(relay);
         new Thread(ReceiveLoop) { IsBackground = true, Name = $"synth {match}/{slot}" }.Start();
     }
