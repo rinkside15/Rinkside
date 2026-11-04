@@ -7,6 +7,7 @@ using ZamboniDedicated.Protocol;
 using ZamboniDedicated.Protocol.Packets;
 using ZamboniDedicated.Protocol.Packets.Signaling;
 using ZamboniDedicated.Protocol.Packets.SubPackets;
+using ZamboniDedicated.Telemetry;
 
 namespace ZamboniDedicated;
 
@@ -32,7 +33,7 @@ public sealed class Dedicated
     // A Versus match one of its two players left (RemovePlayer): no more ticks or roster updates.
     private bool _headToHeadOver;
 
-    private readonly ConcurrentQueue<(IPEndPoint Sender, Packet Packet)> _incomingPacketQueue = new();
+    private readonly ConcurrentQueue<(IPEndPoint Sender, Packet Packet, double ReceivedMs)> _incomingPacketQueue = new();
     public event Action<Dedicated>? Stopped;
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _clock = new();
@@ -110,7 +111,16 @@ public sealed class Dedicated
 
     private int _consecutiveEmptyTicks;
 
-    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone)
+    // Telemetry (null: off, or no Blaze game) and the tick log (null: off or not sampled).
+    private readonly RelayTelemetry? _telemetry;
+    private readonly TickLog? _tickLog;
+    private long _lobbyMessages;
+    // Every log line of this relay's threads names its game and port.
+    private readonly string _logScope;
+    // Endpoints not in the game that share an address with a player (NoteStranger).
+    private readonly HashSet<IPEndPoint> _strangers = new();
+
+    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0)
     {
         _maxClients = maxClients;
 
@@ -126,6 +136,11 @@ public sealed class Dedicated
         _tickPeriodMs = 1000.0 / ticksPerSecond;
 
         _standalone = standalone;
+
+        _logScope = $"[game {gameId} port {port}] ";
+        if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
+        _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
+        _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
     }
 
     public void Start()
@@ -148,6 +163,7 @@ public sealed class Dedicated
 
     private void MainLoop(CancellationToken cancellationToken)
     {
+        using var logScope = ScopeContext.PushProperty("relay", _logScope);
         if (PreciseTickClock)
         {
             TickClockLoop(cancellationToken);
@@ -215,6 +231,7 @@ public sealed class Dedicated
 
     private void Tick()
     {
+        _telemetry?.Tick(_clock.Elapsed.TotalMilliseconds);
         ProcessIncomingPackets();
         BuildAndSendCombinedInputs();
         if (CatchUpEnabled) BuildAndSendCatchUpTick();
@@ -319,8 +336,9 @@ public sealed class Dedicated
     private void Kick(Player player, string why)
     {
         Logger.Warn($"LAGKICK {player}: {why}. Dropping them so the others play on.");
+        _telemetry?.Event("kick", player.Slot, why);
         player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
-        RemovePlayer(player);
+        RemovePlayer(player, why);
     }
 
     private const int StatsIntervalMs = 5000;
@@ -351,10 +369,20 @@ public sealed class Dedicated
                               $"inputs received {player.InputsReceived}, retransmits {connection.Retransmits}, duplicates {connection.Redundant}, " +
                               $"requests sent {connection.ResendRequestsSent}, " +
                               $"in ok/old/ahead {connection.IncomingAccepted}/{connection.IncomingOld}/{connection.IncomingAhead}, catch-up ticks {_catchUpTicks}");
-            player.StarvedTicks = 0;
-            player.InputsReceived = 0;
-            connection.ResetStats();
+            TakeCounters(player);
         }
+    }
+
+    // The counters since the last stats line go to telemetry and start again; also called as a
+    // player leaves or the relay ends, so the last seconds before a kick are not lost.
+    private void TakeCounters(Player player)
+    {
+        var connection = player.ReliableConnection;
+        _telemetry?.Player(player.Slot).Counters(player.StarvedTicks, player.Folds, connection.ResendRequests, connection.Retransmits);
+        player.StarvedTicks = 0;
+        player.Folds = 0;
+        player.InputsReceived = 0;
+        connection.ResetStats();
     }
 
     private void Cleanup()
@@ -363,9 +391,14 @@ public sealed class Dedicated
         {
             if (player == null) continue;
             player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+            TakeCounters(player);
         }
 
         _serverUdpClient.Close();
+        _telemetry?.End(_clock.Elapsed.TotalMilliseconds);
+        TelemetrySink.WakeSender();
+        _tickLog?.Close();
+        if (_tickLog?.Error is { } tickLogError) Logger.Warn($"Tick log {_tickLog.Path} failed: {tickLogError}");
 
         _networkThread?.Join(TimeSpan.FromSeconds(1));
         Stopped?.Invoke(this);
@@ -374,6 +407,7 @@ public sealed class Dedicated
 
     private void ReceiveLoop(CancellationToken cancellationToken)
     {
+        using var logScope = ScopeContext.PushProperty("relay", _logScope);
         while (!cancellationToken.IsCancellationRequested)
         {
             UdpReceiveResult result;
@@ -401,9 +435,9 @@ public sealed class Dedicated
             {
                 var packet = PacketDecoder.Decode(result.Buffer);
                 if (LagSim.Instance is { } lagSim)
-                    lagSim.Pass(result.RemoteEndPoint, true, () => _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet)));
+                    lagSim.Pass(result.RemoteEndPoint, true, () => _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds)));
                 else
-                    _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet));
+                    _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds));
                 Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
             }
             catch (Exception ex)
@@ -433,6 +467,7 @@ public sealed class Dedicated
                 var player = _players.FirstOrDefault(player => player != null && player.IpEndpoint.Equals(sender));
 
                 if (player is not null) player.ReliableConnection.LastReceiveMs = _clock.ElapsedMilliseconds;
+                if (player is null) NoteStranger(sender, packet); else _telemetry?.Player(player.Slot).Arrival(tuple.ReceivedMs);
 
                 if (packet.Header.IsSignalPacket)
                 {
@@ -483,7 +518,7 @@ public sealed class Dedicated
                         {
                             if (player != null)
                             {
-                                RemovePlayer(player);
+                                RemovePlayer(player, "disconnected");
                                 Logger.Info($"Player {player} has left the server");
                             }
 
@@ -526,6 +561,7 @@ public sealed class Dedicated
                     {
                         player.ReliableConnection.LastEcho = sync.LocalTimestamp;
                         player.ReliableConnection.LastEchoReceivedTick = now;
+                        if (sync.ReflectedTimestamp != 0) _telemetry?.Player(player.Slot).Rtt((uint)now - sync.ReflectedTimestamp);
                     }
 
                     switch (subPacket)
@@ -533,6 +569,7 @@ public sealed class Dedicated
                         case SyncSubPacket:
                             break;
                         case LobbyMessageSubPacket:
+                            _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
                             foreach (var peer in _players)
                             {
                                 if (peer is null) continue;
@@ -544,6 +581,8 @@ public sealed class Dedicated
                         {
                             if (readiness.Ready)
                             {
+                                if (!player.Ready) _telemetry?.Event("ready", player.Slot, detail: new { ms_since_join = now - player.JoinedMs });
+                                _tickLog?.Write(new { k = "ready", slot = player.Slot });
                                 player.Ready = true;
 
                                 bool nowAllReady = AllPlayersReady();
@@ -551,6 +590,8 @@ public sealed class Dedicated
                                 {
                                     Logger.Info("All players are done loading, the game will start now");
                                     _matchStartedMs = _clock.ElapsedMilliseconds;
+                                    _telemetry?.Event("start", reason: "loaded");
+                                    _tickLog?.Write(new { k = "start" });
                                     foreach (var peer in _players)
                                         if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
                                     foreach (var peer in _players)
@@ -574,8 +615,12 @@ public sealed class Dedicated
                                 _playStarted = true;
                                 Logger.Info($"Play started ({now - _matchStartedMs} ms after the games loaded)");
                                 PlayStarted?.Invoke();
+                                _telemetry?.Event("start", reason: "play", detail: new { ms_since_loaded = now - _matchStartedMs });
+                                _tickLog?.Write(new { k = "play" });
                             }
                             player.EnqueueInput(playerInput);
+                            // Against this tick's deadline (it moves on after the tick): negative = arrived before it.
+                            _telemetry?.Player(player.Slot).Input(tuple.ReceivedMs - _nextTickDeadlineMs, player.PendingInputCount);
                             break;
                     }
                 }
@@ -601,6 +646,7 @@ public sealed class Dedicated
     private void BroadcastRosterUpdate()
     {
         _roster.UpdateRoster(_players);
+        _tickLog?.Write(new { k = "roster", v = _roster.Version, mask = _roster.Mask });
         foreach (var player in _players)
         {
             if (player is null) continue;
@@ -627,7 +673,8 @@ public sealed class Dedicated
             long stallKickMs = _matchStartedMs < 0 ? StallKickLoadingMs : StallKickMs;
             if (player.ReliableConnection.LastReceiveMs != 0 && silence >= stallKickMs)
             {
-                RemovePlayer(player);
+                _telemetry?.Event("kick", player.Slot, $"stalled (silent {silence} ms)");
+                RemovePlayer(player, "stalled");
                 Logger.Info($"Player {player} stalled. Kicking from server.");
             }
         }
@@ -640,14 +687,21 @@ public sealed class Dedicated
         // One joining a match in progress: its own start is now.
         if (_matchStartedMs >= 0) newPlayer.MatchStartSequence = newPlayer.ReliableConnection.NextOutgoingSequence;
         _players[slot] = newPlayer;
+        // V2: players behind one address (housemates, or one game seen on two ports).
+        int sharedAddress = _players.Count(p => p is not null && p != newPlayer && p.IpEndpoint.Address.Equals(ipEndPoint.Address));
+        _telemetry?.Event("join", slot, detail: new { shared_address = sharedAddress });
+        _tickLog?.Write(new { k = "join", slot, shared_address = sharedAddress });
 
         newPlayer.ReliableConnection.SendSignalPacket(new ConnectionAcceptPacket(playerIdentifier));
         BroadcastRosterUpdate();
         Logger.Info($"Player {newPlayer} joined the server");
     }
 
-    private void RemovePlayer(Player player)
+    private void RemovePlayer(Player player, string? why = null)
     {
+        TakeCounters(player);
+        _telemetry?.Left(player.Slot, _clock.Elapsed.TotalMilliseconds, why);
+        _tickLog?.Write(new { k = "leave", slot = player.Slot, why });
         byte index = (byte)Array.IndexOf(_players, player);
         _syncVote.Forget(player.Slot);
         _players[Array.IndexOf(_players, player)] = null;
@@ -671,6 +725,20 @@ public sealed class Dedicated
         {
             PlayerLeavingAction.Invoke(index);
         }
+    }
+
+    // V2: a packet from an endpoint not in the game whose address a player plays from. Traffic
+    // (not a connection request) from it is most likely that player's NAT moving them to a new
+    // port: the relay knows players by address and port, so their packets now go unanswered.
+    // Logged once per endpoint, for the first 64.
+    private void NoteStranger(IPEndPoint sender, Packet packet)
+    {
+        if (_strangers.Count >= 64 || !_strangers.Add(sender)) return;
+        var same = _players.Where(p => p is not null && p.IpEndpoint.Address.Equals(sender.Address)).Cast<Player>().ToList();
+        if (same.Count == 0) return;
+        bool connecting = packet.Header.IsSignalPacket && packet.Header.SignalType == SignalType.ConnectionRequest;
+        Logger.Info($"ENDPOINT {sender} ({(connecting ? "connection request" : "traffic")}) shares an address with {string.Join(", ", same)}");
+        if (!connecting && same.Count == 1) _telemetry?.Player(same[0].Slot).EndpointChange();
     }
 
     private bool AllPlayersReady()
@@ -749,6 +817,7 @@ public sealed class Dedicated
         }
 
         var inputs = connected.ToDictionary(p => p, p => p.TakeInputForTick());
+        _tickLog?.Tick(_ticksRun, false, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
 
         foreach (var recipient in connected)
         {
@@ -780,9 +849,11 @@ public sealed class Dedicated
         var connected = _players.Where(p => p is not null).Cast<Player>().ToList();
         if (connected.Count < 2 || !connected.Any(p => p.PendingInputCount > CatchUpBacklog)) return;
 
+        foreach (var p in connected) if (p.PendingInputCount > CatchUpBacklog) _telemetry?.Player(p.Slot).CatchUp();
         var inputs = connected.ToDictionary(p => p, p => p.PendingInputCount > CatchUpBacklog
             ? p.TakeInputForTick()
             : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>()));
+        _tickLog?.Tick(_ticksRun, true, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
         _catchUpTicks++;
         foreach (var recipient in connected)
         {

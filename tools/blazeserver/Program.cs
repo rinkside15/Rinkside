@@ -47,6 +47,7 @@ internal class Program
         tasks.Add(new Api().StartAsync());
         ResultForwarder.Start();
         Presence.Start();
+        TelemetryForwarder.Start();
         if (ZamboniConfig.HostRedirectorInstance) tasks.Add(StartRedirectorServer());
         if (ZamboniConfig.StartLocalGameServerProvider)
         {
@@ -71,7 +72,7 @@ internal class Program
     private static void StartLogger()
     {
         var logLevel = LogLevel.FromString(ZamboniConfig.LogLevel);
-        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${message:withexception=true}");
+        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
         LogManager.Setup().LoadConfiguration(builder =>
         {
             builder.ForLogger().FilterMinLevel(logLevel)

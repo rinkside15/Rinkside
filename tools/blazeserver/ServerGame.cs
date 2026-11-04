@@ -54,6 +54,7 @@ public class ServerGame
     public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
+    private int _topologyReported;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
@@ -268,6 +269,7 @@ public class ServerGame
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
+        if (Interlocked.Exchange(ref _topologyReported, 1) == 0) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
         ReplicatedGamePlayer replicatedGamePlayer = default;
         await GameJoin.AddAsync(ServerPlayers, ReplicatedGamePlayers, serverPlayer.UserIdentification.mAccountId, serverPlayer,
             joined => ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, joined),
@@ -314,12 +316,14 @@ public class ServerGame
         // creator of a friend's Versus game (createGame, also on a dedicated server) that it
         // created it, a player matchmaking found the game for its matchmaking result (else it
         // leaves the game it did not ask for).
+        var roster = ReplicatedGamePlayers.Values.ToList();
         GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
         {
             mGameData = ReplicatedGameData,
-            mGameRoster = ReplicatedGamePlayers.Values.ToList(),
+            mGameRoster = roster,
             mGameSetupReason = setupReason
         }, true);
+        TelemetryForwarder.Joined(this, replicatedGamePlayer.mSlotId, roster);
 
         ServerPlayers.Values.ToList().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
@@ -360,6 +364,7 @@ public class ServerGame
 
     private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
+        TelemetryForwarder.Left(this, leaver.UserIdentification.mAccountId, reason);
         bool wasInMatch = InGameSince != null && ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId);
         if (PlayedSeconds() is double played && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
@@ -445,6 +450,7 @@ public class ServerGame
 
     private void RemoveGame()
     {
+        TelemetryForwarder.Ended(this);
         _ = GameServerCommunicator.DestroyInstance(this);
 
         ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()

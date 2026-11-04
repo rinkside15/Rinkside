@@ -22,7 +22,7 @@ internal sealed class DedicatedInstance : GameInstance
 
     public override void Start()
     {
-        Dedicated = new Dedicated(ticksPerSecond: 30, maxClients: MaxPlayers, port: Port, standalone: false);
+        Dedicated = new Dedicated(ticksPerSecond: 30, maxClients: MaxPlayers, port: Port, standalone: false, gameId: GameId);
         Dedicated.Start();
         Dedicated.PlayerLeavingAction += InformPlayerLeaving;
         Dedicated.PlayStarted += InformPlayStarted;

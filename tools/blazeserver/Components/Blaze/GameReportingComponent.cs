@@ -42,6 +42,7 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
             }
         }
 
+        TelemetryForwarder.Reported(request.mGameReport.mGameReportingId, reporterUserId, request.mFinishedStatus.ToString());
         ResultForwarder.Add(request, reporterUserId);
         // A HUT game's score, for its season record (SportsSeasonsComponent).
         if (request.mGameReport.mGameTypeName == "gameType6" &&
