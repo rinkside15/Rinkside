@@ -33,6 +33,8 @@
 #include "branding.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
+#include "src/online/observer.h"
+#include "src/spectate_ui.h"
 
 namespace nhllegacy {
 
@@ -231,6 +233,12 @@ class LooseTreeEntry final : public fs::Entry {
     // picker emits one open per requested fe\ion\artassets\createplayer\sticks\
     // stickN.big, so the set of N logged == the selectable catalog. Grep the log
     // for the asset family of interest (createplayer\sticks, \brands, ...).
+    nhl::observer::OnAssetOpen(path());  // the observer's menu walk
+    // Spectating front end: the state movie, and the spectator menu's commands.
+    if (auto data = nhl::spectate_ui::ServeAsset(path())) {
+      *out_file = new MemFile(desired_access, this, std::move(data));
+      return X_STATUS_SUCCESS;
+    }
     // Env-gated (checked once); the default path logs nothing.
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;

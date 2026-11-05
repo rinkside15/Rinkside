@@ -1,0 +1,119 @@
+# Spectating in the game's own front end
+
+Branch `exp/spectate-ui`. The spectator itself (contract C8/C9, `src/online/observer*`) is
+the core's; this is what the player sees. **Nothing here has run.** Every item marked
+HYPOTHESIS is listed again under "To check".
+
+## What a player sees
+
+| Where | What | Patched movie |
+|---|---|---|
+| Game browser (Community > Lobby > a room > Y *View Sessions*, and the custom-match search) | A match in progress shows **In Progress** (or **In Progress - N Watching**) in the column that shows FULL / PRIVATE SESSION, without the quality slider. A on it reads **Spectate** in the legend and joins it. | `fe/ion/online/screens/matchmaking/gamebrowser.big` |
+| Under the scorebug, while spectating | **SPECTATING  LIVE** (or **SPECTATING  Catching up...**) in the scorebug's font, and under it the controls: *LB/RB Camera, Y Next Player, START Menu*. | `fe/ion/game/overlays/overlay_0.big`, `overlay_27.big` |
+| START while spectating | The game's pause menu with **Resume**, **Camera** (Broadcast, Follow Puck, Follow Player; Next / Previous Player while following one) and **Stop Spectating** (Yes/No confirm). The menu's own other items are hidden. | `fe/ion/game/menus/onlinepauselimited.big`, `offlinepause.big` |
+| A player's pause menu | A greyed **N Watching** as the last item, only when N > 0. | same two menus |
+| Website *Watch* while in the menus | The game's own popup **Joining match to spectate...** while the join is pending; its message popup if the join fails. | `fe/ion/external/ion_online/main/zoneonlinemain.big` |
+
+No status text mentions a delay: spectating is as live as the stream (the server uses 0 s).
+
+### Why no "Watch Live Games" menu item
+
+The game browser is the game's list of joinable sessions and is already one A press away
+from every lobby room (Y *View Sessions*) and from the custom-match search. A separate
+top-level entry would need a new search context: the browser lists whatever the
+Matchmaker's search criteria return, and neither the game nor Blaze has a "live games"
+criterion. Adding one means a server change and a new screen flow, so it is left out.
+
+## How it works
+
+### Movies (`src/spectate_ui_assets.inc`, included by `src/branding_assets.cpp`)
+
+At launch, `PrepareAssets` → `PrepareSpectateAssets` writes the patched movies into the
+generated overlay the loose-tree device serves (as the branding patches are). Each patch
+**appends one ActionScript block** to an `Apt Data:1:7` movie and changes no existing
+code: the root frame's item list is copied to the end of the file with a new Action item
+added, and the block wraps the screen's own methods the way ActionScript 2 overrides them
+(keep the old method under a new name, install one that handles the spectating case and
+calls the old one). New strings go into new constant-file records. The block's
+ActionScript is written out in comments above each `With...` function.
+
+- `AptFile`: the movie's data and constant files; `Record`, `AddAction`, `Finish`.
+- `Script` (an `Asm`): its own ConstantPool, `DefineFunction2` literals with their
+  argument lists, and the constant pushes and calls the scripts use.
+- Each movie is checked for the names its script uses before it is patched; on any
+  error the stock movie is served and `[spectate-ui] ... left stock: <why>` is logged.
+- `NHL_SPECTATE_UI=0` serves the stock movies.
+
+### Host link (`src/spectate_ui.cpp`, one call in `src/loose_tree_device.cpp`)
+
+The Apt side cannot call the host, and the host cannot write Apt variables. They talk
+through file opens, which the loose-tree device sees:
+
+- **State.** The scorebug (in an online match) and the online zone (in the menus) load
+  `game/rinkside/rsstate.swf` into a fresh empty clip every second. The device hands the
+  open of `fe\ion\game\rinkside\rsstate.big` to `spectate_ui::ServeAsset`, which serves a
+  movie whose one action is `_global.rsSpec = {on, catching, watchers, cam, pending,
+  failed}` from the C9 API: `Active()`, `CatchingUp()`, `WatchersOnThisGame()`,
+  `CameraPreset()`, `RemoteSpectatePending()`. `failed` is true once after a pending Watch
+  join ends without spectating. Every state's movie is the same size as the file on disk.
+- **Commands.** The spectator menu loads `game/rinkside/rscmd_<name>.swf`; the open is the
+  command: `cam0`..`cam2` → `SetCameraPreset`, `next` / `prev` → `NextFollowPlayer(±1)`,
+  `leave` → `RequestLeave()`. Ignored (and logged) when not spectating. The files are
+  inert movies.
+
+Off when there is nothing to show: the game browser changes only rows with `RSLIVE="1"`
+(set only by a spectate-capable Blaze); the tag, the spectator items and the watchers line
+show only when `rsSpec` says so, which needs a spectating role or `RSWCH`; offline the
+scorebug does not poll (`_global.isOnline()`).
+
+### Texts (`tools/spectate_texts.py`)
+
+The keys are added to every `fe/loc/nhl_*.db` by `tools/roster_default.py` (the same path
+as the menu patches' texts), English everywhere. Without the text pack installed the keys
+themselves show.
+
+## To check (HYPOTHESIS, first run)
+
+1. **Movie loads reopen the file.** A new empty clip at the same depth replaces the last
+   one and `loadMovie` opens `rsstate.big` again every second. If the loader caches a
+   movie by path, state never updates: check `NHL_LOG_ASSET_OPENS=1` for one
+   `fe\ion\game\rinkside\rsstate.big` open per second, and one `rscmd_*` open per command.
+2. **URL mapping:** `game/rinkside/rsstate.swf` → `fe\ion\game\rinkside\rsstate.big` (as
+   `game/asFiles/pods/DraftManager.swf` → `fe/ion/game/asfiles/pods/draftmanager.big`).
+3. **Appended blocks run:** the Apt loader follows the new frame item list and runs an
+   Action item appended after the root frame's InitActions. Pointers in the appended block
+   are file offsets like the movie's own.
+4. **Game browser:** a live match's `GetAttribute("RSLIVE")` returns the list entry's
+   attribute; `JoinSessionByIndex_Async` sends the stock JoinGame for an IN_GAME session
+   (no client-side refusal). The first help item is A when `canJoinSession` is true.
+5. **Scorebug:** overlay_0 (or 27) is the online scorebug; `createTextField` with
+   `new TextFormat("EA HelveticaNeue Con Bold", 16)` renders in the HUD font; the tag sits
+   under `bg` (overlay_0) or `mcClockText` (overlay_27).
+6. **Pause menu:** START on the spectator opens `onlinepauselimited` or `offlinepause`
+   locally (the input record never leaves the observer); `isHidden` works for root items;
+   an item name that is not a key ("3 Watching") is shown as is; `MenuCallback("Resume")`
+   closes the menu; `gStdPopup.showByObj` without `callbackFunction1` keeps the menu.
+7. **Stop Spectating:** after `RequestLeave()` the stock end-of-match flow (core) takes the
+   copy back to the menus.
+8. **Watch popup:** `zoneonlinemain` is loaded during the online menus; a popup with
+   `nButtons: 0` shows as the game's wait popup and `deletePopup` closes it.
+9. Movies the game keeps loaded from before the role switched on are not reloaded: if the
+   pause menu or scorebug is loaded once per session, the items still work (they read
+   `rsSpec` when shown), but check that the scorebug's interval starts in online matches.
+
+## Order of runs and screenshots
+
+1. Launch once; check the log for six `[spectate-ui] ... patched` lines, then
+   `python tools/check_spectate_assets.py <generated overlay root>`.
+2. Online, no spectators: open the pause menu → no "Watching" line (screenshot). Game browser
+   with no live game → unchanged rows.
+3. Two players in a relay Team Play match; a third copy: Community > Lobby > Team Play
+   Lobby > Y View Sessions → row "In Progress", legend "A Spectate" (screenshot).
+4. Press A: the copy joins and loads; scorebug tag "SPECTATING  Catching up..." then
+   "SPECTATING  LIVE" (screenshots), with the controls line.
+5. START on the spectator: Resume / Camera / Stop Spectating (screenshot); Camera >
+   Follow Puck, Follow Player, Next Player (screenshots of the camera after each).
+6. A player opens the pause menu: "1 Watching" (screenshot).
+7. Spectator: Stop Spectating > Yes → back to the menus (screenshots of each screen).
+8. From the menus, press Watch on the website: "Joining match to spectate..." popup, then
+   the same screens as step 4; with a finished match id: the failure popup.

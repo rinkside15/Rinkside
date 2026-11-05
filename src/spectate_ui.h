@@ -1,0 +1,22 @@
+// Spectating in the game's own menus (docs/spectate-ui.md): the host end of the patched
+// front-end movies (src/spectate_ui_assets.inc).
+//
+// The movies load fe/ion/game/rinkside/rsstate.big every second (scorebug in an online
+// match, the online zone in the menus); it is served here, built for the current state
+// of the spectator API (contract C9, src/online/observer.h). The spectator pause menu loads
+// rscmd_<name>.big to ask for a camera preset (cam0..cam2), the next or previous followed
+// player (next, prev) or to leave (leave); the open is the command.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+namespace nhl::spectate_ui {
+
+// Called for every guest open of a loose asset (src/loose_tree_device.cpp). The bytes to
+// serve instead of the file, or nullptr to serve the file.
+std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path);
+
+}  // namespace nhl::spectate_ui

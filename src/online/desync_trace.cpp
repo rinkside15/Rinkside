@@ -38,6 +38,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "src/account.h"
 #include "src/online/trajectory_body.h"
+#include "src/online/observer.h"
 #include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_835443F8);
@@ -190,6 +191,7 @@ extern "C" REX_FUNC(sub_835443F8) {
 // game time} (big-endian, sub_83210970's stack). Keeps the snapshot of that state with it.
 extern "C" REX_FUNC(sub_8320EDB0) {
   const uint32_t record = ctx.r4.u32;
+  if (GuestAddress(record)) nhl::observer::NoteOwnSync(base, record);  // the observer's self-check
   if (GuestAddress(record) && nhl::online::TeamPlayGame()) {
     const uint8_t tag = REX_LOAD_U8(record);
     const uint32_t state = REX_LOAD_U32(record + 4);

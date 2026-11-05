@@ -31,4 +31,7 @@ struct DigestSummary {
 void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame);
 DigestSummary TakeDigestSummary();
 
+// Records consumed this match (the digest key); 0 with the probe off.
+uint32_t StreamIndex();
+
 }  // namespace nhl::probe

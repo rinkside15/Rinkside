@@ -29,6 +29,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/observer.h"
 #include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_83481650);
@@ -58,7 +59,7 @@ std::string Attribute(uint8_t *base, uint32_t game, const char *name) {
   const uint32_t first = REX_LOAD_U32(game + kAttributes), end = REX_LOAD_U32(game + kAttributes + 4);
   if (!first || end < first || end - first > kEntrySize * kMaxEntries) return "";
   for (uint32_t e = first; e + kEntrySize <= end; e += kEntrySize)
-    if (GuestString(base, REX_LOAD_U32(e), 64) == name) return GuestString(base, REX_LOAD_U32(e + 12), 64);
+    if (GuestString(base, REX_LOAD_U32(e), 64) == name) return GuestString(base, REX_LOAD_U32(e + 12), 256);
   return "";
 }
 
@@ -87,6 +88,8 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   }
   g_eashl.store(eashl, std::memory_order_relaxed);
   g_relay_game.store(m == kModeClub || m == kModeTeamPlay, std::memory_order_relaxed);
+  // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
+  nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }

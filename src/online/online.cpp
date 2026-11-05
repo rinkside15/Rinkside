@@ -1643,6 +1643,22 @@ void AnswerInvite(bool accept) {
   }
 }
 
+void AcceptGameInvite(uint32_t game_id) {
+  // The stock accepted-invite flow names the game by part of the session's XNKID
+  // (tools/blazeserver GameManager.cs FindByXnetSession); both halves carry the id, big-endian.
+  Invite invite;
+  invite.name = "spectate";
+  invite.info.assign(kSessionInfoSize, 0);
+  for (int half = 0; half < 2; ++half)
+    for (int i = 0; i < 4; ++i) invite.info[half * 4 + i] = uint8_t(game_id >> (24 - 8 * i));
+  {
+    std::lock_guard lock(g_live_mutex);
+    g_accepted = invite;
+  }
+  REXLOG_INFO("[online] joining game {:08X} from outside the game (accepted invite)", game_id);
+  REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+}
+
 bool InvitePickerOpen() { return g_picker_open.load(std::memory_order_relaxed); }
 
 void NoteInviteButton() { g_invite_button_at.store(NowMs(), std::memory_order_relaxed); }
