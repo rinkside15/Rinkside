@@ -97,6 +97,8 @@ int main() {
   assert(in_game.Update(12, true) == SpectateSession::kStart);
   in_game.Stopped();                                              // an abort
   assert(!in_game.Active() && in_game.Update(12, true) == SpectateSession::kNothing);
+  assert(in_game.Update(0, false) == SpectateSession::kNothing);  // left it
+  assert(in_game.Update(12, true) == SpectateSession::kStart);    // joined again: spectates
   // NHL_OBSERVER=1: on from the start, the first game is its own, with or without a token.
   SpectateSession launcher(true);
   assert(launcher.Update(0, false) == SpectateSession::kNothing && launcher.Active());

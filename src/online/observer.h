@@ -111,7 +111,8 @@ void OnStartMatch();
 
 // Which game the role belongs to (C8). It is on from start-up with NHL_OBSERVER=1 and then
 // takes the first game joined; otherwise a game whose setup carries a token starts it. Leaving
-// that game (none, or another one) stops it, and a stopped game never restarts it.
+// that game (none, or another one) stops it. A stopped game doesn't restart it while the copy
+// is still in it (after an abort); once the copy has left, joining it again spectates again.
 class SpectateSession {
  public:
   enum Action { kNothing, kStart, kStop };
@@ -126,7 +127,11 @@ class SpectateSession {
       Stopped();
       return kStop;
     }
-    if (!game || !token || game == done_) return kNothing;
+    if (!game) {
+      done_ = 0;
+      return kNothing;
+    }
+    if (!token || game == done_) return kNothing;
     active_ = true;
     game_ = game;
     return kStart;
