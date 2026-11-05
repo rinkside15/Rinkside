@@ -105,14 +105,16 @@ bool UploadDesyncTrace(const std::string& data);
 bool PostNetstats(const std::string& json);
 
 // The website's Watch (contract C10, src/online/spectate_remote.cpp): a match the player asked
-// to watch from the website, taken once (GET /api/spectate/pending); nothing when there is
-// none or the server can't be reached. Each poll also tells the server this game is open.
+// to watch from the website, taken once (GET /api/spectate/pending?wait=N). A long-poll: the
+// server holds it up to `wait_seconds` and answers as soon as a Watch comes. Returns the HTTP
+// status: 200 (`out` filled), 204 (none), anything else a failure (0: no answer). Each poll
+// also tells the server this game is open.
 struct SpectateAsk {
   std::string id;
   uint64_t game_id = 0;
   std::string mode;
 };
-std::optional<SpectateAsk> TakeSpectateRequest();
+int WaitSpectateRequest(int wait_seconds, SpectateAsk* out);
 // What became of it: "joined", "busy", "not_online" or "failed" (POST /api/spectate/ack).
 // Both block: call them from the poller's own thread.
 bool AckSpectate(const std::string& id, const std::string& result);
