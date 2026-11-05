@@ -24,6 +24,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
+#include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_83214580);
@@ -198,9 +199,12 @@ extern "C" REX_FUNC(sub_83214580) {
   if (!gd || REX_LOAD_U32(gd + kLocalIndex) != 0) return;
   const int32_t n = g_filtered.load();
   if (n < 0) return;  // no game yet: the stock path decides
-  if (n >= 12) return nhl::observer::Abort("the lobby is full (12 players)");
-  REX_STORE_U32(gd + kLocalIndex, uint32_t(n + 1));
-  REXLOG_INFO("[observer] {} players: local index {}", n, n + 1);
+  // G2 (A2-12): a full lobby has no free index; 12 aliases player 12's (observer_alias.cpp).
+  if (n > 12) return nhl::observer::Abort("more than 12 players");
+  nhl::observer::SetAliased(n == 12);
+  const uint32_t p = n == 12 ? 12 : uint32_t(n + 1);
+  REX_STORE_U32(gd + kLocalIndex, p);
+  REXLOG_INFO("[observer] {} players: local index {}", n, p);
 }
 
 // ConnectionWaiter: nobody hears the observer's index broadcast, so it is done at once.

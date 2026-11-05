@@ -25,6 +25,10 @@ void ResetPair();
 // One TICK frame through the 2-player comm's rules; keeps the feeder's slot map current.
 std::vector<Contribution> ApplyPair(const TickFrame& f);
 
+// Full lobbies (observer_alias.cpp): set by the local-index preset, true when it found 12
+// players and wrote index 12.
+void SetAliased(bool on);
+
 // The 2-player comm's input rules (sub_83210EE8 with sub_825831F0; l5 findings 3 and 7) for
 // the match's two relay slots. Game index = rank of the relay slot: slots are Blaze mSlotIds,
 // and the roster every copy builds its list from is in mSlotId order (HYPOTHESIS, spec D3).
