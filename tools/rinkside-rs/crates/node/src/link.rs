@@ -130,6 +130,13 @@ fn dispatch(node: &Arc<Node>, v: Value) {
             return;
         }
         Some("reset") => serde_json::from_value(v["protocols"].clone()).map(|protocols| Command::ResetAll { protocols }).map_err(|e| e.to_string()),
+        // Fire and forget, like the in-process ObserverStream.Revoke.
+        Some("revoke") => {
+            if let (Ok(guid), Some(name)) = (uuid(&v), v["name"].as_str()) {
+                node.revoke(&guid, name);
+            }
+            return;
+        }
         // heartbeat, and types a later Blaze adds: ignored.
         _ => return,
     };

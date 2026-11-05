@@ -306,7 +306,7 @@ impl Node {
         if shipping {
             self.shippers.fetch_add(1, Ordering::SeqCst);
         }
-        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, tick_dir.as_deref()) {
+        let (ctl, out, err, pid) = match relay::spawn(&self.cfg.relay, port, inst.max_players, inst.game_id, tick_dir.as_deref()) {
             Ok(x) => x,
             Err(e) => {
                 lock(&self.state).ports.give(port);
@@ -525,6 +525,26 @@ impl Node {
             return;
         };
         self.tell(json!({"t": "play_started", "uuid": uuid}));
+    }
+
+    /// A relay's good observer hello goes to Blaze, which takes that observer's sign-in only from `ip`.
+    /// Only the link carries it: a ZProtocol provider has no message for it, so '@' sign-ins stay refused there.
+    pub fn on_observer_hello(&self, port: u16, name: &str, ip: &str) {
+        let Some((uuid, tags)) = lock(&self.state).instances.get(&port).map(|i| (i.uuid.clone(), i.tags(port, json!({"name": name})))) else {
+            return;
+        };
+        let mut ev = tags;
+        ev["delivered"] = json!(self.tell(json!({"t": "observer_hello", "uuid": uuid, "name": name, "ip": ip})));
+        emit("info", "observer_hello", ev);
+    }
+
+    /// Blaze took an observer out of the game: the game's relay closes its stream. No reply.
+    pub fn revoke(&self, uuid: &str, name: &str) {
+        let ctl = match lock(&self.state).live(uuid) {
+            Some((_, Instance { run: Run::Relay(r), .. })) => r.ctl.clone(),
+            _ => return,
+        };
+        relay::send(&ctl, &json!({"cmd": "revoke", "name": name}));
     }
 
     /// Forwards a leave to Blaze as ZProtocol 5. 5 s timeout, no retry (parity).
