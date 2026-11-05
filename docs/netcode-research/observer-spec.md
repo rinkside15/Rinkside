@@ -291,7 +291,11 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
 
 ### 11.1 Production pass (branch exp/observer-server, after the custom-spectating merge)
 
-- **Mid-match join, Blaze.** Every AdvanceGameState is logged per game. An observer joining after the game left its lobby gets NotifyGameSetup with the game data as the lobby had it (the `From` state of the last lobby-to-play change), then, once its own CONNECTED completes its join, a NotifyGameStateChange for each change since, in order. HYPOTHESIS: its game then walks setup and loads as the players' did.
+- **Mid-match join, Blaze.** Each game logs what its members heard after setup: state changes, and players joining and leaving. The change that leaves the lobby also records the roster at that moment.
+  - An observer joining after that gets NotifyGameSetup with the game data and the roster as they were when the match began.
+  - Once its own CONNECTED completes its join, it gets every logged event since, in order: NotifyGameStateChange, NotifyPlayerRemoved for a player who left, and NotifyPlayerJoining plus NotifyPlayerJoinCompleted for one who joined.
+  - This is the sequence a copy there from the start saw, so the roster lines up with the relay's TICK replay from round 1.
+  - HYPOTHESIS: its game then walks setup and loads as the players' did, and handles the replayed removals as theirs did (including the join/complete pair standing in for a later joiner's connect).
 - **Mid-match join, relay.** No change: the stream replays every frame from the match's first round, and Readiness goes to an observer's game once the match started and it is Ready.
 - **Delay: none** (contract change, the user's call: as close to live as possible). Every TICK, LIVE and LOBBY frame goes to the observers as soon as it is built, and each writer wakes on every append. The 5 s / 30 s rule is gone, ranked and club games included, and there is no knob for it. The stream keeps a delay parameter (default 0) that only its test sets.
 - **Relay end.** When the relay stops, queued frames get up to 2 s to go out, then the streams close.
@@ -307,10 +311,10 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
 - **Modes.** Any game on a dedicated game server (Team Play, EASHL, and Versus and HUT with `VersusOnGameServer`) takes observers. A relayed (H2HRelay) game does not: that relay only forwards packets. Its mint answers 404.
 - **Lists.** An observer's game lists (criteria and room lists) hold only its ticket's game, in any state. Its room member lists show only that game's players.
 
+- **Lobby fan-out.** The tick thread only appends pre-match lobby messages to the stream (`PreMatchLobby`). Each observer's writer thread sends them over its game's DirtySDK connection, from the first, once that connection is admitted (after ConnectionAccept and the roster). Every use of an observer's connection, on either thread, holds `lock (observer)`. The writer never holds the stream lock while taking it.
+
 Gaps left:
-- **Node path.** rinkside-node (Rust) does not yet pass `--game-id` or `NHL_DEDICATED_OBSERVER_KEY` to managed relays, and does not forward `observer_hello`. Until it does, observers work only with relays in the Blaze process (StartLocalGameServerProvider). With remote ZProtocol providers, '@' sign-ins are always refused (fail closed).
-- **A player who left mid-match** is missing from a late observer's roster, while the relay replays that player's inputs from round 1.
-- **Lobby fan-out** to observers' DirtySDK connections (before the match only, C3b) runs on the relay tick thread.
+- **Node path.** The C# side is done: `--game-id`, `observer_hello`, and C11 revoke. The node side is on exp/spectate-node. With remote ZProtocol providers (no node link), '@' sign-ins are always refused (fail closed), and a revoke reaches no relay.
 
 ## 12. Spectating contract
 
@@ -378,6 +382,13 @@ Four agents built against this in parallel. Changes are recorded here.
     - The relay drops its stream and refuses its token after that (`NO expired`), through `ObserverStream.Revoke`, which works for relays in Blaze's process only.
     - The session is a normal player's again. A disconnect does the same.
   - **Watchers.** C2 lists such spectators by gamertag, without the '@', since their session name is the gamertag.
+  - **Website Watch (the game's RequestSpectate).** The game fakes an accepted invite whose XNKID holds the Blaze game id big-endian in both 4-byte halves, with no online-peer bit and no host address. Its stock invite handling then joins.
+    - HYPOTHESIS: that join is GameManager JoinGame, and its `mGameId` is one half of the XNKID.
+    - Blaze finds the game by `GetServerGame(mGameId)`, then by inviter, then by `FindByXnetSession`, and then by the byte-swapped `mGameId` (one half read little-endian).
+    - With the game found, the C8 spectate test runs as for a lobby JoinGame. Blaze checks neither the XNKID flags nor the host address.
+- **C11. Revoke on node relays** (the node agent called it C10).
+  - Blaze to node, on the node link: `{"t":"revoke","uuid":"<game uuid>","name":"<observer name>"}`. It has no id and gets no reply, and goes only to the node that runs that game. It is sent whenever an observer leaves (`Observers.Leave`), alongside the in-process `ObserverStream.Revoke`.
+  - Node to relay, on stdin: `{"cmd":"revoke","name":"<observer name>"}`. The relay closes that observer's stream and refuses its token from then on (`NO expired`). It replies on stdout with `{"ev":"revoked","name":"<observer name>"}`. A revoke without a string name answers `{"ev":"error","msg":...}`.
 - **C9. Spectating in the game's own menus.**
   - `RSWCH` (a game attribute) is the number of observers in the game, minted copies included.
     - Blaze sets it whenever an observer joins or leaves, and every member's client hears it as a NotifyGameAttribChange.
