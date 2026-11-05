@@ -133,8 +133,11 @@ public sealed class Dedicated
     private readonly List<LobbyMessageSubPacket> _lobbyLog = new();
     private readonly HashSet<IPAddress> _observerAddresses = new();
     private const int ObserverSilenceMs = 30000;
+    private const int ObserverPacketsPerSecond = 300;
 
-    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0)
+    // observerDelaySeconds: how far observers' frames are held back; < 0 for the delay Blaze set
+    // for the game in this process (ObserverStream.SetDelay).
+    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0, int observerDelaySeconds = -1)
     {
         _maxClients = maxClients;
 
@@ -156,7 +159,7 @@ public sealed class Dedicated
         if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
         _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
-        _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope);
+        _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope, observerDelaySeconds);
     }
 
     public void Start()
@@ -801,11 +804,16 @@ public sealed class Dedicated
         {
             var address = sender.Address.IsIPv4MappedToIPv6 ? sender.Address.MapToIPv4() : sender.Address;
             // Checked before the players' reservations, which all loopback addresses share
-            // (JoinKey). A second endpoint on an observer's address, or one that observed
-            // before, is ignored, never a player.
-            if (!observers.Any(o => o.Address.Equals(address))) return _observerAddresses.Contains(address);
+            // (JoinKey), so on loopback the exact address decides and an address that carried an
+            // observer never becomes a player. Elsewhere an observer and a player may share an
+            // address (one NAT): a player Blaze reserved there takes the next new endpoint, since
+            // a player's game connects within seconds of its reservation while an observer's
+            // walks its menus first (HYPOTHESIS: no identifier in the request tells them apart).
+            bool playerFirst = !IPAddress.IsLoopback(address) && HasJoiningSlot(address);
             observer = observers.FirstOrDefault(o => o.Connection is null && o.Address.Equals(address));
-            if (observer is null || !packet.Header.IsSignalPacket || packet.Header.SignalType != SignalType.ConnectionRequest) return true;
+            if (observer is null || playerFirst)
+                return !playerFirst && (_observerAddresses.Contains(address) || observers.Any(o => o.Address.Equals(address)));
+            if (!packet.Header.IsSignalPacket || packet.Header.SignalType != SignalType.ConnectionRequest) return true;
             observer.Endpoint = sender;
             _observerAddresses.Add(address);
             observer.Connection = new ReliableConnection(_serverUdpClient, sender, _clock) { LastReceiveMs = now };
@@ -819,6 +827,13 @@ public sealed class Dedicated
 
         var connection = observer.Connection!;
         connection.LastReceiveMs = now;
+        // Security fix 11 (rate-limited): its acks and syncs run well under this; a flood ends it.
+        if (now / 1000 != observer.PacketSecond) (observer.PacketSecond, observer.PacketsThisSecond) = (now / 1000, 0);
+        if (++observer.PacketsThisSecond > ObserverPacketsPerSecond)
+        {
+            _observerStream!.Drop(observer, $"its game sent over {ObserverPacketsPerSecond} packets in a second");
+            return true;
+        }
         if (packet.Header.IsSignalPacket)
         {
             switch (packet.Header.SignalType)
@@ -934,6 +949,11 @@ public sealed class Dedicated
     {
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
         return IPAddress.IsLoopback(ip) ? "loopback" : ip.ToString();
+    }
+
+    private bool HasJoiningSlot(IPAddress sender)
+    {
+        lock (_joiningPlayers) return _joiningPlayers.TryGetValue(JoinKey(sender), out var slots) && slots.Count > 0;
     }
 
     private bool TakeJoiningSlot(IPAddress sender, out byte slot)

@@ -33,7 +33,7 @@ internal static class Managed
         Dedicated server;
         try
         {
-            server = new Dedicated(parsed.TicksPerSecond, parsed.MaxPlayers, parsed.Port, standalone: false);
+            server = new Dedicated(parsed.TicksPerSecond, parsed.MaxPlayers, parsed.Port, standalone: false, parsed.GameId, parsed.ObserverDelay);
         }
         catch (SocketException e)
         {
@@ -45,6 +45,7 @@ internal static class Managed
         var stopRequested = new ManualResetEventSlim();
         server.PlayerLeavingAction += slot => Emit(ManagedEvent.PlayerLeaving(slot));
         server.PlayStarted += () => Emit(ManagedEvent.PlayStarted);
+        ObserverStream.Hello += (_, name, ip) => Emit(ManagedEvent.ObserverHello(name, ip.ToString()));
         server.Stopped += _ =>
         {
             Emit(ManagedEvent.Stopped);

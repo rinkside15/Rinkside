@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using NLog;
 using ZamboniDedicated.Protocol;
 using ZamboniDedicated.Protocol.Packets.SubPackets;
@@ -24,73 +25,121 @@ public sealed class Observer
     public bool ReadySent { get; set; }
     // Lobby messages and inputs it sent, which nobody gets.
     public int Ignored { get; set; }
+    // Packets from its game in the current second (Dedicated's flood rule).
+    public long PacketSecond { get; set; } = -1;
+    public int PacketsThisSecond { get; set; }
 
     internal readonly TcpClient Tcp;
-    internal readonly ConcurrentQueue<(long Ms, byte[] Bytes)> Queue = new();
-    internal readonly SemaphoreSlim Signal = new(0);
+    internal readonly long JoinedMs;
+    internal readonly int DelayMs;
+    // Frames written to it so far.
+    internal int Sent;
+    // When the write in progress began (0: none): a write blocked past the limit drops it.
+    internal long WriteSinceMs;
     internal volatile string? GoneWhy;
 
-    internal Observer(IPAddress address, string name, TcpClient tcp)
+    internal Observer(IPAddress address, string name, TcpClient tcp, long joinedMs, int delayMs)
     {
         Address = address;
         Name = name;
         Tcp = tcp;
+        JoinedMs = joinedMs;
+        DelayMs = delayMs;
     }
 
     public override string ToString() => $"[{Name}][{Endpoint?.ToString() ?? Address.ToString()}]";
 }
 
 // The observers' input stream: TCP on the relay's UDP port number. The observer opens with
-// "RSOBS 1 <token>\n" and gets "OK\n" (or "NO <why>\n" and a close), then a TICK frame per input
-// round from the first round of the match on: u32 length (of what follows), u8 type 1, u32 relay
-// tick, u8 flags (bit 0: catch-up), u8 roster version, u8 count, then per connected player in
-// slot order u8 slot, u8 input kind, u16 length, the input. Little-endian.
+// "RSOBS 1 <token>\n" and gets "OK\n" (or "NO <why>\n" and a close), then every TICK frame of
+// the match from its first round, each held back by the game's delay, and once a second a LIVE
+// frame. Frames: u32 length (of what follows), u8 type, body; little-endian.
+//   TICK (1): u32 relay tick, u8 flags (bit 0: catch-up), u8 roster version, u8 count, then per
+//             connected player in slot order u8 slot, u8 input kind, u16 length, the input.
+//   LIVE (2): u32 the newest relay tick the stream may send now.
 public sealed class ObserverStream
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
-    public const int MaxObservers = 4;
     private const int HelloLimit = 512;
     private const int HelloTimeoutMs = 5000;
     private const int QueueLimitMs = 30000;
+    // A joiner's catch-up (the match so far) must be sent within this, then the 30 s rule holds.
+    private const int BacklogMs = 300000;
+    // Hellos per address per minute (security fix 11: rate-limited).
+    private const int HellosPerMinute = 20;
+    private const int ChunkBytes = 64 * 1024;
     public const byte TickType = 1;
+    public const byte LiveType = 2;
+    // The delay when Blaze named none for the game (SetDelay): the longest, so never too short.
+    public const int DefaultDelaySeconds = 30;
+
+    // Per game id, how far (seconds) every frame is held back: 30 for ranked and club games, 5
+    // otherwise (Blaze decides at mint). In-process relays read it here; a managed relay gets it
+    // on its command line.
+    private static readonly ConcurrentDictionary<ulong, int> Delays = new();
+    public static void SetDelay(ulong gameId, int seconds) => Delays[gameId] = seconds;
+
+    // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
+    // from an address that said one for that name (the pending-name gap).
+    public static event Action<ulong, string, IPAddress>? Hello;
 
     private readonly string _key;
     private readonly ulong _gameId;
+    private readonly int _maxObservers;
+    private readonly int _fixedDelayMs;
     private readonly TcpListener _listener;
     private readonly Stopwatch _clock;
     private readonly TickLog? _tickLog;
     private readonly string _logScope;
     private readonly object _lock = new();
-    // ponytail: every frame of the match in memory (about 6 KB/s for 2 players) for late
-    // connects; cap it when matches run past an hour.
-    private readonly List<byte[]> _frames = new();
+    // Every frame of the match, appended to a file that goes when the stream closes, so a late
+    // joiner can fast-forward from the first round however long the match runs; only the index
+    // (24 bytes a frame) stays in memory.
+    private readonly SafeFileHandle _log;
+    private long _logLength;
+    private readonly List<(long Offset, int Length, long Ms, uint N)> _index = new();
     private readonly List<Observer> _observers = new();
-    private volatile bool _closed;
+    private readonly Dictionary<IPAddress, (long WindowMs, int Count)> _hellos = new();
+    private volatile bool _closed, _closing;
 
-    // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers.
-    public static ObserverStream? Open(IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope)
+    // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers, at most
+    // NHL_DEDICATED_OBSERVER_MAX at once (default 64: Blaze holds each game to its own cap).
+    // delaySeconds < 0: the delay Blaze set for the game (SetDelay), else DefaultDelaySeconds.
+    public static ObserverStream? Open(IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope,
+                                       int delaySeconds = -1)
     {
         var key = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY");
         if (string.IsNullOrEmpty(key)) return null;
-        // A taken TCP port costs the observers, never the match.
-        try { return new ObserverStream(key, bind, port, gameId, clock, tickLog, logScope); }
-        catch (SocketException e)
+        int max = int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_MAX"), out var m) && m > 0 ? m : 64;
+        // A taken TCP port or no room for the log costs the observers, never the match.
+        try { return new ObserverStream(key, bind, port, gameId, max, delaySeconds, clock, tickLog, logScope); }
+        catch (Exception e) when (e is SocketException or IOException or UnauthorizedAccessException)
         {
-            Logger.Warn($"{logScope}Observers off: TCP port {port} unavailable ({e.SocketErrorCode})");
+            Logger.Warn($"{logScope}Observers off: {e.Message}");
             return null;
         }
     }
 
-    private ObserverStream(string key, IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope)
+    private ObserverStream(string key, IPAddress bind, int port, ulong gameId, int maxObservers, int delaySeconds, Stopwatch clock,
+                           TickLog? tickLog, string logScope)
     {
         _key = key;
         _gameId = gameId;
+        _maxObservers = maxObservers;
+        _fixedDelayMs = delaySeconds < 0 ? -1 : delaySeconds * 1000;
         _clock = clock;
         _tickLog = tickLog;
         _logScope = logScope;
+        _log = File.OpenHandle(Path.Combine(Path.GetTempPath(), $"rinkside-observers-{gameId}-{port}-{Guid.NewGuid():N}.bin"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
         _listener = new TcpListener(bind, port);
-        _listener.Start();
+        try { _listener.Start(); }
+        catch (SocketException)
+        {
+            _log.Dispose();
+            throw;
+        }
     }
 
     public void Start() => new Thread(AcceptLoop) { IsBackground = true, Name = "ObserverAccept" }.Start();
@@ -122,28 +171,34 @@ public sealed class ObserverStream
         }
         Logger.Info($"Observer {observer} left: {why} (it sent {observer.Ignored} messages, dropped)");
         _tickLog?.Write(new { k = "observer", ev = "leave", name = observer.Name, why });
-        observer.Signal.Release();
         try { observer.Tcp.Close(); } catch (Exception) { }
     }
 
-    // One input round, as built for the players' CombinedInputs (tick thread: only queues).
+    // One input round, as built for the players' CombinedInputs (tick thread: one positional
+    // file write, then the writers pick it up).
     public void Tick(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
     {
         var frame = TickFrame(n, catchUp, rosterVersion, entries);
         long now = _clock.ElapsedMilliseconds;
-        List<Observer> late = new();
+        List<Observer> stuck;
         lock (_lock)
         {
-            _frames.Add(frame);
-            foreach (var o in _observers)
+            if (_closed) return;
+            try { RandomAccess.Write(_log, frame, _logLength); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
-                if (o.GoneWhy is not null) continue;
-                if (o.Queue.TryPeek(out var head) && now - head.Ms > QueueLimitMs) { late.Add(o); continue; }
-                o.Queue.Enqueue((now, frame));
-                o.Signal.Release();
+                // The match goes on without its log; every observer goes (they would miss rounds).
+                Logger.Warn($"Observers off: the frame log failed ({e.Message})");
+                _closed = true;
+                foreach (var o in _observers.ToList()) _ = Task.Run(() => Drop(o, "the relay's frame log failed"));
+                return;
             }
+            _index.Add((_logLength, frame.Length, now, n));
+            _logLength += frame.Length;
+            stuck = _observers.Where(o => o.GoneWhy is null && Interlocked.Read(ref o.WriteSinceMs) is var since && since > 0 &&
+                                          now - since > QueueLimitMs).ToList();
         }
-        foreach (var o in late) Drop(o, $"its stream fell {QueueLimitMs / 1000} s behind");
+        foreach (var o in stuck) Drop(o, $"a write to it blocked for {QueueLimitMs / 1000} s");
     }
 
     public static byte[] TickFrame(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
@@ -168,24 +223,44 @@ public sealed class ObserverStream
         return frame;
     }
 
-    // At the relay's end: what is queued goes out (up to a second), then every stream closes.
+    public static byte[] LiveFrame(uint n)
+    {
+        var frame = new byte[9];
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, 5);
+        frame[4] = LiveType;
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(5), n);
+        return frame;
+    }
+
+    // At the relay's end the match is over, so the delay no longer protects anything: what is
+    // left goes out at once (up to 2 s), then every stream closes.
     public void Close()
     {
-        _closed = true;
+        _closing = true;
         _listener.Stop();
-        var deadline = _clock.ElapsedMilliseconds + 1000;
+        var deadline = _clock.ElapsedMilliseconds + 2000;
         foreach (var o in Live())
         {
-            while (!o.Queue.IsEmpty && o.GoneWhy is null && _clock.ElapsedMilliseconds < deadline) Thread.Sleep(10);
+            while (o.GoneWhy is null && Volatile.Read(ref o.Sent) < FrameCount() && _clock.ElapsedMilliseconds < deadline) Thread.Sleep(10);
             Drop(o, "the relay stopped");
         }
+        lock (_lock)
+        {
+            _closed = true;
+            _log.Dispose();
+        }
+    }
+
+    private int FrameCount()
+    {
+        lock (_lock) return _index.Count;
     }
 
     private void AcceptLoop()
     {
         using var logScope = ScopeContext.PushProperty("relay", _logScope);
         Logger.Info($"Observers: listening on TCP {_listener.LocalEndpoint}");
-        while (!_closed)
+        while (!_closing)
         {
             TcpClient tcp;
             try { tcp = _listener.AcceptTcpClient(); }
@@ -194,11 +269,31 @@ public sealed class ObserverStream
         }
     }
 
+    // False when the address said too many hellos this minute.
+    private bool CountHello(IPAddress peer)
+    {
+        long now = _clock.ElapsedMilliseconds;
+        lock (_lock)
+        {
+            if (_hellos.Count > 4096) _hellos.Clear();
+            var (window, count) = _hellos.GetValueOrDefault(peer, (now, 0));
+            if (now - window >= 60000) (window, count) = (now, 0);
+            _hellos[peer] = (window, count + 1);
+            return count < HellosPerMinute;
+        }
+    }
+
     private async Task Serve(TcpClient tcp)
     {
         using var logScope = ScopeContext.PushProperty("relay", _logScope);
         var peer = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address;
         if (peer.IsIPv4MappedToIPv6) peer = peer.MapToIPv4();
+        if (!CountHello(peer))
+        {
+            Logger.Debug($"Observer stream from {peer}: over {HellosPerMinute} hellos a minute, closed");
+            tcp.Close();
+            return;
+        }
         Observer? observer = null;
         try
         {
@@ -220,23 +315,23 @@ public sealed class ObserverStream
             string name = "";
             var why = !hello.StartsWith("RSOBS 1 ") ? "bad-token"
                 : ObserverToken.Check(_key, hello["RSOBS 1 ".Length..], _gameId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out name);
+            int delayMs = _fixedDelayMs >= 0 ? _fixedDelayMs : Delays.GetValueOrDefault(_gameId, DefaultDelaySeconds) * 1000;
             lock (_lock)
             {
-                if (why is null && _observers.Count(o => o.GoneWhy is null) >= MaxObservers) why = "full";
-                if (why is null && !_closed)
+                if (why is null && _observers.Count(o => o.GoneWhy is null) >= _maxObservers) why = "full";
+                if (why is null && !_closing)
                 {
-                    // OK and the match so far go out first, in order, before any live frame.
-                    observer = new Observer(peer, name, tcp);
-                    long now = _clock.ElapsedMilliseconds;
-                    observer.Queue.Enqueue((now, "OK\n"u8.ToArray()));
-                    foreach (var frame in _frames) observer.Queue.Enqueue((now, frame));
-                    observer.Signal.Release(_frames.Count + 1);
+                    observer = new Observer(peer, name, tcp, _clock.ElapsedMilliseconds, delayMs);
                     _observers.Add(observer);
                 }
             }
             if (observer is null) { await Refuse(tcp, peer, why ?? "full"); return; }
-            Logger.Info($"Observer {observer} joined ({observer.Queue.Count - 1} frames to catch up)");
+            // OK goes out before the writer starts, so it is the first thing on the stream.
+            await stream.WriteAsync("OK\n"u8.ToArray());
+            Logger.Info($"Observer {observer} joined ({FrameCount()} frames to catch up, {delayMs / 1000} s behind live)");
             _tickLog?.Write(new { k = "observer", ev = "join", name });
+            try { Hello?.Invoke(_gameId, name, peer); }
+            catch (Exception e) { Logger.Warn($"observer hello handler: {e.Message}"); }
             new Thread(() => WriteLoop(observer)) { IsBackground = true, Name = "ObserverWriter" }.Start();
 
             // It sends nothing after the hello: a byte or its close ends it.
@@ -264,19 +359,63 @@ public sealed class ObserverStream
         tcp.Close();
     }
 
+    // One per observer: sends the frames its delay has released, from the first round of the
+    // match on, in chunks read back from the log, and a LIVE frame each second.
     private void WriteLoop(Observer observer)
     {
         using var logScope = ScopeContext.PushProperty("relay", _logScope);
+        var buffer = new byte[ChunkBytes];
+        int sent = 0, released = 0;
+        long liveAt = 0;
         try
         {
             var stream = observer.Tcp.GetStream();
-            while (true)
+            while (observer.GoneWhy is null)
             {
-                observer.Signal.Wait();
-                if (observer.GoneWhy is not null) return;
-                if (!observer.Queue.TryPeek(out var item)) continue;
-                stream.Write(item.Bytes);
-                observer.Queue.TryDequeue(out _);
+                long now = _clock.ElapsedMilliseconds;
+                int count = 0;
+                long from = 0, to = 0, due = 0;
+                uint newest = 0;
+                lock (_lock)
+                {
+                    if (_closed) return;
+                    long cutoff = _closing ? long.MaxValue : now - observer.DelayMs;
+                    while (released < _index.Count && _index[released].Ms <= cutoff) released++;
+                    if (released > 0) newest = _index[released - 1].N;
+                    // The next chunk: whole frames from `sent`, up to ChunkBytes (at least one).
+                    if (sent < released)
+                    {
+                        from = _index[sent].Offset;
+                        to = from;
+                        while (sent + count < released && (count == 0 || to + _index[sent + count].Length - from <= ChunkBytes))
+                            to += _index[sent + count++].Length;
+                        var release = _index[sent].Ms + observer.DelayMs;
+                        due = release < observer.JoinedMs ? observer.JoinedMs + BacklogMs : release;
+                    }
+                }
+                // Also during a joiner's catch-up: it tells the joiner how far it must fast-forward.
+                if (released > 0 && now - liveAt >= 1000)
+                {
+                    liveAt = now;
+                    stream.Write(LiveFrame(newest));
+                }
+                if (count > 0)
+                {
+                    if (!_closing && now - due > QueueLimitMs)
+                    {
+                        Drop(observer, $"its stream fell {QueueLimitMs / 1000} s behind");
+                        return;
+                    }
+                    var chunk = to - from <= buffer.Length ? buffer.AsSpan(0, (int)(to - from)) : new byte[to - from];
+                    RandomAccess.Read(_log, chunk, from);
+                    Interlocked.Exchange(ref observer.WriteSinceMs, Math.Max(1, now));
+                    stream.Write(chunk);
+                    Interlocked.Exchange(ref observer.WriteSinceMs, 0);
+                    sent += count;
+                    Volatile.Write(ref observer.Sent, sent);
+                    continue;
+                }
+                Thread.Sleep(20);
             }
         }
         catch (Exception e)

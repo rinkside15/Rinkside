@@ -4,26 +4,31 @@ namespace ZamboniDedicated;
 
 // Managed mode (a relay supervised by rinkside-node): command line, stdin commands and
 // stdout events. No NLog or Dedicated here, so it compiles alone for the isolated test.
-public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, int LogLevel)
+// --game-id and --observer-delay (seconds) are for observers (ObserverStream): without the game id
+// no observer token matches; without the delay frames are held back the longest (30 s).
+public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, int LogLevel, ulong GameId = 0, int ObserverDelay = -1)
 {
     // args[0] is "--managed". Returns null and sets error on any bad, missing or unknown flag.
     public static ManagedArgs? Parse(string[] args, out string error)
     {
         int? port = null, maxPlayers = null;
-        int tps = 30, logLevel = 2;
+        int tps = 30, logLevel = 2, observerDelay = -1;
+        ulong gameId = 0;
         for (var i = 1; i < args.Length; i += 2)
         {
-            if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out var value))
+            if (i + 1 >= args.Length || !long.TryParse(args[i + 1], out var value))
             {
                 error = $"{args[i]} needs a number";
                 return null;
             }
             switch (args[i])
             {
-                case "--port" when value is >= 1 and <= 65535: port = value; break;
-                case "--max-players" when value is >= 1 and <= 12: maxPlayers = value; break;
-                case "--tps" when value > 0: tps = value; break;
-                case "--log-level" when value is >= 0 and <= 6: logLevel = value; break;
+                case "--port" when value is >= 1 and <= 65535: port = (int)value; break;
+                case "--max-players" when value is >= 1 and <= 12: maxPlayers = (int)value; break;
+                case "--tps" when value is > 0 and <= int.MaxValue: tps = (int)value; break;
+                case "--log-level" when value is >= 0 and <= 6: logLevel = (int)value; break;
+                case "--game-id" when value > 0: gameId = (ulong)value; break;
+                case "--observer-delay" when value is >= 0 and <= 600: observerDelay = (int)value; break;
                 default:
                     error = $"bad argument {args[i]} {args[i + 1]}";
                     return null;
@@ -35,7 +40,7 @@ public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, i
             return null;
         }
         error = "";
-        return new ManagedArgs(port.Value, maxPlayers.Value, tps, logLevel);
+        return new ManagedArgs(port.Value, maxPlayers.Value, tps, logLevel, gameId, observerDelay);
     }
 }
 
@@ -82,5 +87,8 @@ public static class ManagedEvent
     public static string PlayerLeaving(byte slot) => $"{{\"ev\":\"player_leaving\",\"slot\":{slot}}}";
     public const string PlayStarted = "{\"ev\":\"play_started\"}";
     public const string Stopped = "{\"ev\":\"stopped\"}";
+    // A good observer hello: Blaze takes that observer's sign-in only from this address.
+    public static string ObserverHello(string name, string ip) =>
+        $"{{\"ev\":\"observer_hello\",\"name\":{JsonSerializer.Serialize(name)},\"ip\":{JsonSerializer.Serialize(ip)}}}";
     public static string Error(string msg) => $"{{\"ev\":\"error\",\"msg\":{JsonSerializer.Serialize(msg)}}}";
 }
