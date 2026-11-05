@@ -35,6 +35,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
+#include "src/online/observer_modes.h"  // G2
 
 namespace {
 
@@ -204,6 +205,7 @@ void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
 
 void ResetFeed() {
   g_rules.Reset();
+  ResetPair();  // G2: Versus/HUT rules (observer_versus.cpp)
   for (auto& q : g_queue) q.clear();
   g_records = g_frames_done = 0;
   g_stuck_logged = false;
@@ -223,10 +225,11 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     std::lock_guard lock(g_mutex);
     frames.swap(g_frames);
   }
+  const bool pair = PairComm(base);  // G2: Versus/HUT take the 2-player comm's rules
   for (const TickFrame& f : frames) {
     g_last_n = f.n;
     ++g_frames_done;
-    for (const Contribution& c : g_rules.Apply(f)) Queue(ctx, base, c);
+    for (const Contribution& c : pair ? ApplyPair(f) : g_rules.Apply(f)) Queue(ctx, base, c);
   }
 
   const uint32_t ocuq = REX_LOAD_U32(kOcuq);
