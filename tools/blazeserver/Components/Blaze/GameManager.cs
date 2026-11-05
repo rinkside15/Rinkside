@@ -132,6 +132,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        RefuseObserver(host);
         LogCreate("resetDedicatedServer", host, request);
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
@@ -232,6 +233,7 @@ internal class GameManager : GameManagerBase.Server
         // build only allowed mode 6, the Xbox build searches ranked as mode 1.
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        RefuseObserver(serverPlayer);
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
@@ -267,6 +269,14 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<JoinGameResponse> JoinGameAsync(JoinGameRequest request, BlazeRpcContext context)
     {
+        // An observer joins the game its ticket names, whichever it asked for.
+        if (ObserverCaller(context) is { } observer)
+        {
+            var observed = ServerManager.GetServerGame(observer.Observer!.GameId) ??
+                           throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
+            observed.AddObserver(observer);
+            return new JoinGameResponse { mGameId = observed.ReplicatedGameData.mGameId, mJoinState = JoinState.JOINED_GAME };
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
         Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
@@ -495,6 +505,7 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> FinalizeGameCreationAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
         CheckHostOnly("FinalizeGameCreation", serverGame, context);
@@ -506,7 +517,7 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSessionUpdatedAsync(serverPlayer.BlazeServerConnection, new GameSessionUpdatedNotification
             {
                 mGameId = request.mGameId,
@@ -518,6 +529,7 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> AdvanceGameStateAsync(AdvanceGameStateRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
         CheckHostOnly("AdvanceGameState", serverGame, context);
@@ -534,7 +546,7 @@ internal class GameManager : GameManagerBase.Server
             serverGame.MatchStartedAt = null;
         }
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
         {
             NotifyGameStateChangeAsync(serverPlayer.BlazeServerConnection, new NotifyGameStateChange
             {
@@ -551,6 +563,11 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> SetPlayerAttributesAsync(SetPlayerAttributesRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) is { } observer)
+        {
+            ObserverAttributes(observer, request);
+            return Task.FromResult(new NullStruct());
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         var serverGameReplicatedGamePlayer = serverGame.ReplicatedGamePlayers[request.mPlayerId];
@@ -559,7 +576,7 @@ internal class GameManager : GameManagerBase.Server
         serverGameReplicatedGamePlayer.mPlayerAttribs = attributes;
         serverGame.ReplicatedGamePlayers[request.mPlayerId] = serverGameReplicatedGamePlayer;
 
-        foreach (var participant in serverGame.ServerPlayers.Values)
+        foreach (var participant in serverGame.Watchers())
             NotifyPlayerAttribChangeAsync(participant.BlazeServerConnection, new NotifyPlayerAttribChange
             {
                 mGameId = serverGame.ReplicatedGameData.mGameId,
@@ -573,6 +590,11 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<NullStruct> UpdateMeshConnectionAsync(UpdateMeshConnectionRequest request, BlazeRpcContext context)
     {
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (serverPlayer?.Observer != null)
+        {
+            ObserverMesh(serverPlayer, request);
+            return new NullStruct();
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return new NullStruct();
         var (senderId, member, _) = Standing(serverGame, serverPlayer);
@@ -603,7 +625,7 @@ internal class GameManager : GameManagerBase.Server
                     {
                         realPlayer.mPlayerState = PlayerState.ACTIVE_CONNECTED;
                         serverGame.ReplicatedGamePlayers[realPlayer.mPlayerId] = realPlayer;
-                        serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
+                        serverGame.Watchers().ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
                     }
 
                     var joinCompletedPacket = new NotifyPlayerJoinCompleted
@@ -611,7 +633,7 @@ internal class GameManager : GameManagerBase.Server
                         mGameId = request.mGameId,
                         mPlayerId = target
                     };
-                    serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyPlayerJoinCompletedAsync(participant.BlazeServerConnection, joinCompletedPacket));
+                    serverGame.Watchers().ToList().ForEach(participant => NotifyPlayerJoinCompletedAsync(participant.BlazeServerConnection, joinCompletedPacket));
                     break;
                 }
                 case PlayerNetConnectionStatus.ESTABLISHING_CONNECTION:
@@ -622,7 +644,7 @@ internal class GameManager : GameManagerBase.Server
                         mPlayerId = target,
                         mPlayerState = PlayerState.ACTIVE_CONNECTING
                     };
-                    serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
+                    serverGame.Watchers().ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
                     break;
                 }
                 case PlayerNetConnectionStatus.DISCONNECTED:
@@ -645,6 +667,20 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<NullStruct> RemovePlayerAsync(RemovePlayerRequest request, BlazeRpcContext context)
     {
         var sender = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (sender?.Observer is { } ticket)
+        {
+            // It may only leave, and only it hears that it did.
+            if (request.mPlayerId != sender.UserIdentification.mBlazeId) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+            if (ServerManager.GetServerGame(ticket.GameId)?.Observers.TryRemove(sender.UserIdentification.mAccountId, out _) == true)
+                NotifyPlayerRemovedAsync(sender.BlazeServerConnection, new NotifyPlayerRemoved
+                {
+                    mPlayerRemovedTitleContext = 0,
+                    mGameId = ticket.GameId,
+                    mPlayerId = request.mPlayerId,
+                    mPlayerRemovedReason = request.mPlayerRemovedReason
+                });
+            return new NullStruct();
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         var target = ServerManager.GetServerPlayerByUserId(request.mPlayerId);
 
@@ -672,6 +708,7 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> UpdateGameSessionAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
         CheckHostOnly("UpdateGameSession", serverGame, context);
@@ -682,7 +719,7 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSessionUpdatedAsync(serverPlayer.BlazeServerConnection, new GameSessionUpdatedNotification
             {
                 mGameId = request.mGameId,
@@ -695,6 +732,7 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> SetGameSettingsAsync(SetGameSettingsRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
         CheckHostOnly("SetGameSettings", serverGame, context);
@@ -704,7 +742,7 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSettingsChangeAsync(serverPlayer.BlazeServerConnection, new NotifyGameSettingsChange
             {
                 mGameSettings = request.mGameSettings,
@@ -712,6 +750,55 @@ internal class GameManager : GameManagerBase.Server
             });
         UpdateGameLobbies();
         return Task.FromResult(new NullStruct());
+    }
+
+    // Observers (Observers.cs; observer-spec.md 4.4) change nothing about a game and are never
+    // named to its players.
+    private static ServerPlayer? ObserverCaller(BlazeRpcContext context) =>
+        ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) is { Observer: not null } observer ? observer : null;
+
+    private static void RefuseObserver(ServerPlayer? caller)
+    {
+        if (caller?.Observer != null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+    }
+
+    // Its own entry only, its side staying pinned; only it hears of the change.
+    private static void ObserverAttributes(ServerPlayer observer, SetPlayerAttributesRequest request)
+    {
+        var id = observer.UserIdentification.mAccountId;
+        var game = ServerManager.GetServerGame(observer.Observer!.GameId);
+        if (game == null || request.mPlayerId != observer.UserIdentification.mBlazeId || !game.Observers.TryGetValue(id, out var own)) return;
+        var attributes = new SortedDictionary<string, string>(request.mPlayerAttributes ?? new()) { ["_GI"] = "1" };
+        own.Entry.mPlayerAttribs = attributes;
+        game.Observers[id] = own;
+        NotifyPlayerAttribChangeAsync(observer.BlazeServerConnection, new NotifyPlayerAttribChange
+        {
+            mGameId = game.ReplicatedGameData.mGameId,
+            mPlayerAttribs = attributes,
+            mPlayerId = request.mPlayerId
+        });
+    }
+
+    // Its own connection (to itself, or to the game server 123) only: CONNECTED completes its
+    // join, which only it hears; nothing it reports removes anyone.
+    private static void ObserverMesh(ServerPlayer observer, UpdateMeshConnectionRequest request)
+    {
+        var self = observer.UserIdentification.mBlazeId;
+        var game = ServerManager.GetServerGame(observer.Observer!.GameId);
+        if (game == null || !game.Observers.TryGetValue(observer.UserIdentification.mAccountId, out var own)) return;
+        foreach (var status in request.mMeshConnectionStatusList)
+        {
+            var target = status.mTargetPlayer == 123 ? self : status.mTargetPlayer;
+            if (target != self || status.mPlayerNetConnectionStatus != PlayerNetConnectionStatus.CONNECTED) continue;
+            own.Entry.mPlayerState = PlayerState.ACTIVE_CONNECTED;
+            game.Observers[observer.UserIdentification.mAccountId] = own;
+            var gameId = (uint)game.ReplicatedGameData.mGameId;
+            NotifyGamePlayerStateChangeAsync(observer.BlazeServerConnection, new NotifyGamePlayerStateChange
+            {
+                mGameId = gameId, mPlayerId = self, mPlayerState = PlayerState.ACTIVE_CONNECTED
+            });
+            NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = self });
+        }
     }
 
     // The caller's account id, whether it is in the game, and whether it is the game's host or
@@ -745,6 +832,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        RefuseObserver(host);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&

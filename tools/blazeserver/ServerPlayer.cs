@@ -21,6 +21,8 @@ public class ServerPlayer
     public UserSessionExtendedData ExtendedData { get; set; }
     public SessionInfo SessionInfo { get; set; }
     public uint LastPingedTime { get; set; }
+    // An observer's session (Observers.cs): its ticket; null for a player.
+    public ObserverTicket? Observer { get; set; }
 
     public ReplicatedGamePlayer ToReplicatedGamePlayer(byte slot, ulong gameId, bool hideAddress, NetworkAddress address = null)
     {

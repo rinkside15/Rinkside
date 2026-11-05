@@ -70,6 +70,10 @@ public class ZamboniConfig
     // Names starting with '@' are kept for observers (referee and spectator copies), so a
     // sign-in under one is refused, verified or not. Off: any name signs in, as before.
     public bool RejectReservedNames { get; set; } = true;
+    // Observers (Observers.cs; docs/netcode-research/observer-spec.md): the key the API's
+    // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
+    // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
+    public string ObserverKey { get; set; } = "";
 
     // Game changes (settings, state, the Xbox session, removing a player, connection reports)
     // only from the game's members, and those kept for its host or admins only from them.

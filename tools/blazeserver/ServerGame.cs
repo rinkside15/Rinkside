@@ -17,6 +17,13 @@ public class ServerGame
     public ConcurrentDictionary<long, ServerPlayer> ServerPlayers { get; } = new();
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
+    // Observers (Observers.cs) by account id, with the entry their own setup named them by. Never
+    // players: no slot, head count, relay slot, report, stats or session game list.
+    public ConcurrentDictionary<long, (ServerPlayer Player, ReplicatedGamePlayer Entry)> Observers { get; } = new();
+
+    // Who hears about the game and its players: the players and the observers. (Game chat and
+    // everything about an observer goes to players only, or to that observer only.)
+    public IEnumerable<ServerPlayer> Watchers() => ServerPlayers.Values.Concat(Observers.Values.Select(o => o.Player));
     private ZamboniTopology ZamboniTopology { get; set; }
     // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
     public IpAddress? Instance { get; private set; }
@@ -326,13 +333,36 @@ public class ServerGame
         }, true);
         TelemetryForwarder.Joined(this, replicatedGamePlayer.mSlotId, roster);
 
-        ServerPlayers.Values.ToList().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
+        Watchers().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
             mGameId = ReplicatedGameData.mGameId,
             mJoiningPlayer = replicatedGamePlayer
         }, true));
         // Game browsers (a lobby room's games) show the new head count, or drop a full game.
         GameManager.UpdateGameLobbies();
+    }
+
+    // An observer joins the game its ticket names, in the last slot, its side pinned to the first
+    // (_GI "1"). Only it hears of it: one NotifyGameSetup with the players by slot, then itself.
+    public void AddObserver(ServerPlayer observer)
+    {
+        if (Instance is not { } relay) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+        var slot = (byte)(ReplicatedGameData.mSlotCapacities.Sum(x => x) - 1);
+        // A player there would share the observer's game index (A2-12, left for later).
+        if (ReplicatedGamePlayers.Values.Any(p => p.mSlotId == slot)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+        var entry = ZamboniTopology == ZamboniTopology.Relayed
+            ? observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, false,
+                new NetworkAddress { IpAddress = new IpAddress { mIp = relay.mIp, mPort = relay.mPort } })
+            : observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, true);
+        entry.mPlayerAttribs = new SortedDictionary<string, string> { ["_GI"] = "1" };
+        Observers[observer.UserIdentification.mAccountId] = (observer, entry);
+        Logger.Info($"game {ReplicatedGameData.mGameId}: observer {observer.UserIdentification.mName} joined in slot {slot}");
+        GameManagerBase.Server.NotifyGameSetupAsync(observer.BlazeServerConnection, new NotifyGameSetup
+        {
+            mGameData = ReplicatedGameData,
+            mGameRoster = Zamboni3.Observers.Roster(ReplicatedGamePlayers.Values, p => p.mSlotId, entry),
+            mGameSetupReason = JoinedReason()
+        }, true);
     }
 
     private byte FirstFreeSlotId()
@@ -378,7 +408,7 @@ public class ServerGame
             MatchStartedAt = null;
         }
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mPlayerRemovedTitleContext = 0,
             mGameId = ReplicatedGameData.mGameId,
@@ -445,7 +475,7 @@ public class ServerGame
         };
         if (next != null)
             Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left, {next.UserIdentification.mName} is admin now");
-        ServerPlayers.Values.ToList().ForEach(participant =>
+        Watchers().ToList().ForEach(participant =>
             GameManagerBase.Server.NotifyAdminListChangeAsync(participant.BlazeServerConnection, change));
     }
 
@@ -454,13 +484,13 @@ public class ServerGame
         TelemetryForwarder.Ended(this);
         _ = GameServerCommunicator.Link.DestroyInstance(this);
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
         {
             mGameId = ReplicatedGameData.mGameId,
             mDestructionReason = GameDestructionReason.SYS_GAME_ENDING
         }));
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mGameId = ReplicatedGameData.mGameId,
             mPlayerId = participant.UserIdentification.mBlazeId,

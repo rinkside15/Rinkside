@@ -12,9 +12,11 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
 
     public override async Task<NullStruct> SubmitGameReportAsync(SubmitGameReportRequest request, BlazeRpcContext context)
     {
-        var reporterUserId = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!.UserIdentification.mAccountId;
+        var reporter = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        var reporterUserId = reporter.UserIdentification.mAccountId;
         var trust = Program.ZamboniConfig.GameReportTrust;
-        if (!FromParticipant(request, reporterUserId, trust))
+        // An observer gets a player's answer; its report is neither stored, forwarded nor counted.
+        if (reporter.Observer != null || !FromParticipant(request, reporterUserId, trust))
         {
             NotifyResult(context, request.mGameReport.mGameReportingId);
             return new NullStruct();
