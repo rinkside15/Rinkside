@@ -285,8 +285,71 @@ The Blaze and relay sides follow sections 4 and 5. Where those sections were sil
 - **Blaze, attributes.** An observer's SetPlayerAttributes replaces its attributes as a player's would, with `_GI` forced back to `"1"`.
 - **Blaze, mesh reports.** Only CONNECTED about itself (or 123) has an effect. ESTABLISHING_CONNECTION is ignored.
 - **Blaze, removal.** NotifyGameRemoved also goes to observers (Watchers), with the GAME_DESTROYED removals.
-- **Blaze, messaging.** No change was needed. A game's chat goes to `ServerPlayers` only, and an observer is in no game's `ServerPlayers`, so its game messages already go nowhere.
+- **Blaze, messaging.** An observer's messages go to nobody but itself (its echo), whatever their target: room chat, users, playgroups or its game.
 
-Known gaps (v1, not fixed):
-- **A later player can take the observer's slot.** A player who joins after the observer can be given slot capacity−1, the observer's own index. This needs a lobby one short of full (A2-12).
-- **A pending name can be taken by someone else.** The name is the only sign-in credential. Whoever first signs in under a pending `@Observer<k>` name gets that observer's place: watch-only, within the 6 h window. The relay stream still needs the token.
+Gaps from v1, closed in the production pass (11.1): a later player taking the observer's slot (C7), and a pending name signed in by someone else (the hello address check).
+
+### 11.1 Production pass (branch exp/observer-server, after the custom-spectating merge)
+
+- **Mid-match join, Blaze.** Every AdvanceGameState is logged per game. An observer joining after the game left its lobby gets NotifyGameSetup with the game data as the lobby had it (the `From` state of the last lobby-to-play change), then, once its own CONNECTED completes its join, a NotifyGameStateChange for each change since, in order. HYPOTHESIS: its game then walks setup and loads as the players' did.
+- **Mid-match join, relay.** No change: the stream replays every frame from the match's first round, and Readiness goes to an observer's game once the match started and it is Ready.
+- **Delay.** Blaze computes the delay at mint and hands it to relays in its own process (`ObserverStream.SetDelay`). A relay without one holds frames 30 s, the longest delay, so it never shows a match too early. A managed relay takes `--observer-delay`.
+- **Relay end.** When the relay stops, the match is over, so the frames still held are sent at once (up to 2 s), then the streams close.
+- **LIVE** goes out once a second also during a joiner's catch-up, so the joiner knows how far it must fast-forward.
+- **Replay log.** Every frame is appended to a temporary file (deleted on close), and only a 24-byte index entry per frame stays in memory. A joiner's catch-up must be sent within 5 minutes; after that, 30 s of lag drops it, as does one write blocked for 30 s.
+- **Shared IP.** Loopback is unchanged: the exact address decides, and an address that carried an observer never becomes a player. On any other address, a pending player reservation takes the next new endpoint before a pending observer. HYPOTHESIS: a player's game connects within seconds of its reservation, while an observer's walks its menus first. The ConnectionRequest carries nothing that tells the two apart.
+- **Pending-name gap.** The relay reports each good hello (game id, name, address): in-process through `ObserverStream.Hello`, from a managed relay as stdout `{"ev":"observer_hello","name","ip"}`, and over the node link as a `{"t":"observer_hello","uuid","name","ip"}` frame. Blaze takes an '@' sign-in only from an address that said that name's hello. Loopback addresses count as one machine. It waits up to 10 s for the hello.
+- **Security fix 11.**
+  - Feeds are authenticated by ticket and delayed by the server.
+  - Rate limits: 20 hellos per address per minute, and an observer's game sending more than 300 packets in one second is dropped.
+  - Feeds carry no addresses: an observer's roster entries have none.
+  - Observers are hidden from players' room lists, room counts, the room host, presence and the website's room snapshot.
+- **Modes.** Any game on a dedicated game server (Team Play, EASHL, and Versus and HUT with `VersusOnGameServer`) takes observers. A relayed (H2HRelay) game does not: that relay only forwards packets. Its mint answers 404.
+- **Lists.** An observer's game lists (criteria and room lists) hold only its ticket's game, in any state. Its room member lists show only that game's players.
+
+Gaps left:
+- **Node path.** rinkside-node (Rust) does not yet pass `--game-id`, `--observer-delay` or `NHL_DEDICATED_OBSERVER_KEY` to managed relays, and does not forward `observer_hello`. Until it does, observers work only with relays in the Blaze process (StartLocalGameServerProvider). With remote ZProtocol providers, '@' sign-ins are always refused (fail closed).
+- **A player who left mid-match** is missing from a late observer's roster, while the relay replays that player's inputs from round 1.
+- **Lobby fan-out** to observers' DirtySDK connections (before the match only, C3b) runs on the relay tick thread.
+
+## 12. Spectating contract
+
+Four agents built against this in parallel. Changes are recorded here.
+
+- **C1. Mint.** `POST /<ApiServerIdentifier>/observers`, header `X-Observer-Key`, body `{"player":"<gamertag>"}`.
+  - Success: 200 `{"name","token","relay","gameId","mode":"teamplay|versus|hut","delay":<s>}`.
+  - Allowed while the game is INITIALIZING, PRE_GAME or IN_GAME; mid-match join is in scope.
+  - Errors:
+    - 404: the player has no relay-hosted game.
+    - 409: the game has ended.
+    - 403: the game refuses spectators (private or invite-only).
+    - 429: the per-game cap (zamboni config `MaxObserversPerGame`, default 50).
+  - delay is 30 s for ranked and club games and 5 s otherwise.
+  - Clarifications (server):
+    - A bad key also answers 403, as in v1, and a body without `player` answers 400.
+    - "Private or invite-only" means the game is open to none of browsing, matchmaking or joining by player (HYPOTHESIS).
+    - A full lobby whose last slot a player holds also answers 403 without `ObserverAliasSlot`.
+    - mode comes from OSDK_gameMode: 1 is versus, 6 is hut, anything else is teamplay.
+- **C2. Watchers.** `GET /<ApiServerIdentifier>/observers` with the same header returns `{"<gameId>": ["@Observer1", ...]}` for games with at least one admitted observer.
+- **C3. Relay stream.** As in 5.2, plus:
+  - Frame type 2 LIVE, sent once a second. Body: `u32 n`, the newest relay tick the stream may send.
+  - The relay holds every frame back by the game's delay.
+- **C3b. In-match lobby messages.**
+  - Lobby messages forwarded before the match's first TICK round are replayed over the observer's DirtySDK connection on admission, as before.
+  - Lobby messages forwarded after the first TICK round never go to observers over DirtySDK, neither in the admission replay nor live. Each goes into the TCP stream as frame type 3 LOBBY.
+  - LOBBY frames travel in send order with the TICK frames, after the TICK frame of the round in which they were forwarded. They are held back by the delay like TICKs, and included in the from-the-start replay.
+  - LOBBY body: `u32 n` (the relay tick `_ticksRun` when forwarded) | `u8 senderSlot` (relay slot = Blaze `mSlotId`) | `u16 len` | the LobbyMessage payload exactly as forwarded to players.
+  - Vector: n = 7, sender 1, payload `AA BB` → `0A 00 00 00 03 07 00 00 00 01 02 00 AA BB`.
+- **C4. Game env for an observer copy.**
+  - `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>`, `NHL_OBSERVER_MODE=<mode>`.
+  - The copy reaches the match with no user input: it walks its own menus.
+  - Blaze shows an observer session only its ticket's game, in every game list and room member list.
+- **C5. Launcher URL.** `rinkside://watch?name=&token=&stream=&mode=` (URL-encoded). The launcher starts the game with C4's env.
+- **C6. Rink feed.**
+  - An observer copy with `NHL_RINK_FEED=<match server URL>` and `NHL_RINK_FEED_KEY` posts `POST /api/rink/<gameId>` once a second, header `X-Rink-Key`.
+  - Body: `{"t":<relay tick of the first sample>,"hz":10,"samples":[{"puck":[x,y,z],"players":[[side,num,x,y],...],"score":[h,a],"period":p,"clock":s},...]}`.
+  - The match server serves `GET /api/rink/<gameId>/stream` as SSE.
+- **C7. Observer slot.**
+  - Blaze gives an observer `mSlotId` = capacity−1, or 12 with `ObserverAliasSlot: true` (A2-12).
+  - A player is never given an observer's index. While an observer holds capacity−1, the game has one place fewer for players.
+- **Not in the contract:** NHL_VERSUS_REPEAT. It is each copy's own env, and Blaze never sees it, so the mint answer cannot carry it. Whoever starts the observer copy must give it the same value as the players' copies (the rig passes one `-Env` to all three).
