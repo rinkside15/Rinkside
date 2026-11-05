@@ -331,6 +331,25 @@ extern "C" REX_FUNC(sub_8320F290) {
   g_held.push_back(std::move(msg));
 }
 
+namespace nhl::observer {
+
+// C3b: the stream's lobby messages take the same path as DirtySDK's. sub_8320F290 reads only
+// r6/r7 (the payload and its length) and posts with slot 0 whoever sent it, so the sender slot
+// needs no mapping. HYPOTHESIS: the relay's forwarded LobbyMessage payload is exactly that
+// r6/r7 buffer ("gamedata" + router type + body), with no further framing; and the feeder runs
+// on the same thread as the net pump (both are P5 / after-tick work on the sim thread).
+void InjectLobby(std::vector<uint8_t> msg) {
+  if (msg.size() < 9) {
+    REXLOG_WARN("[observer] {}-byte lobby message from the stream dropped", msg.size());
+    return;
+  }
+  if (!GameData(msg)) REXLOG_WARN("[observer] stream lobby message without the 'gamedata' tag (type {})", msg[8]);
+  ++g_held_total;
+  g_held.push_back(std::move(msg));
+}
+
+}  // namespace nhl::observer
+
 // Net pump: after it, deliver held messages in order while they can be.
 extern "C" REX_FUNC(sub_831423A0) {
   __imp__sub_831423A0(ctx, base);

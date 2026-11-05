@@ -87,6 +87,7 @@ constexpr auto kThrottle = std::chrono::milliseconds(50);  // per render frame w
 // Stream thread -> game thread.
 std::mutex g_mutex;
 std::deque<TickFrame> g_frames;
+std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
 std::atomic<uint32_t> g_live{0};
 
 // Game thread only.
@@ -188,9 +189,15 @@ void StreamThread() {
         g_live.store(live, std::memory_order_relaxed);
         continue;
       }
+      nhl::observer::LobbyFrame lobby;
+      if (nhl::observer::ParseLobby(buf.data(), len, lobby)) {
+        std::lock_guard lock(g_mutex);
+        g_lobby.push_back(std::move(lobby));
+        continue;
+      }
       TickFrame f;
       if (!nhl::observer::ParseTick(buf.data(), len, f)) {
-        if (buf[0] <= 2) REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
+        if (buf[0] <= 3) REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
         continue;  // an unknown frame type
       }
       ++frames;
@@ -300,6 +307,26 @@ bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
 
 uint32_t QueuedRecords(uint8_t* base, uint32_t ocuq) { return REX_LOAD_U32(ocuq + kOcuqFrames) / 2; }
 
+// C3b: hands over the stream's lobby messages up to relay tick `sim` (all of them with
+// `all`), in stream order. Released when the sim has reached the message's tick, not when its
+// record was pushed: the OCUQ can hold hundreds of records, and a player applies a lobby
+// message as it arrives, a few records after the round's input.
+void ReleaseLobby(uint32_t sim, bool all) {
+  std::deque<nhl::observer::LobbyFrame> ready;
+  {
+    std::lock_guard lock(g_mutex);
+    while (!g_lobby.empty() && (all || g_lobby.front().n <= sim)) {
+      ready.push_back(std::move(g_lobby.front()));
+      g_lobby.pop_front();
+    }
+  }
+  for (auto& m : ready) {
+    REXLOG_INFO("[observer] stream lobby message: tick {}, relay slot {}, {} bytes, sim at {}", m.n, m.slot,
+                m.bytes.size(), sim);
+    nhl::observer::InjectLobby(std::move(m.bytes));
+  }
+}
+
 void SetFast(bool fast) {
   if (g_fast.exchange(fast) == fast) return;
   rex::chrono::Clock::set_guest_time_scalar(fast ? kFastScale : 1.0);
@@ -396,6 +423,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   // The sim's relay tick: the last pushed one, less what the OCUQ still holds.
   const uint32_t queued = QueuedRecords(base, ocuq);
   const uint32_t sim = g_pushed_n > queued ? g_pushed_n - queued : 0;
+  if (g_pushed_n) ReleaseLobby(sim, false);
   SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
 }
 
@@ -414,6 +442,7 @@ void FeedIdle(PPCContext& ctx, uint8_t* base) {
                 state, REX_LOAD_U8(qm + kQmStopped), g_pushed_n, g_frames.size());
   }
   SetFast(false);
+  ReleaseLobby(0, true);  // no more records: the rest (post-game traffic) goes now
   // As the players' sub_83142DF0 does at the switch: the merge stops for good.
   if (state == kMatchOver) REX_STORE_U8(qm + kQmStopped, 1);
   if (REX_LOAD_U32(ocuq + kOcuqFrames) >= kIdleFrames) return;

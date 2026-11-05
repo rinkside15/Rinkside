@@ -58,6 +58,27 @@ inline bool ParseLive(const uint8_t* p, size_t size, uint32_t& n) {
   return true;
 }
 
+// LOBBY frame (type 3, contract C3b): a lobby message the relay forwarded after the match's
+// first TICK round, at relay tick n, from relay slot `slot`; `bytes` is the payload exactly as
+// players got it over DirtySDK.
+struct LobbyFrame {
+  uint32_t n = 0;
+  uint8_t slot = 0;
+  std::vector<uint8_t> bytes;
+};
+inline bool ParseLobby(const uint8_t* p, size_t size, LobbyFrame& out) {
+  if (size < 8 || p[0] != 3) return false;
+  const size_t len = size_t(p[6]) | size_t(p[7]) << 8;
+  if (size != 8 + len) return false;
+  out.n = uint32_t(p[1]) | uint32_t(p[2]) << 8 | uint32_t(p[3]) << 16 | uint32_t(p[4]) << 24;
+  out.slot = p[5];
+  out.bytes.assign(p + 8, p + 8 + len);
+  return true;
+}
+// Feeder -> role hooks: a C3b lobby message whose tick the sim has reached joins the
+// held-message queue that the net pump hook drains (observer.cpp).
+void InjectLobby(std::vector<uint8_t> msg);
+
 // Catch-up (plan 6.1 fallback): the guest clock runs x8 from more than 2 s (60 relay ticks
 // at 30 records a second) behind LIVE until within 1 s.
 constexpr uint32_t kFastFrom = 60, kFastUntil = 30;

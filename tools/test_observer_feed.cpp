@@ -57,6 +57,14 @@ int main() {
   assert(!ParseLive(lv, 4, live) && !ParseLive(v + 4, sizeof v - 4, live));
   assert(!ParseTick(lv, sizeof lv, f));
 
+  // LOBBY frame (contract C3b): type 3, u32 n, u8 sender slot, u16 len, payload.
+  const uint8_t lb[] = {3, 0x2A, 0x01, 0, 0, 1, 3, 0, 'g', 'a', 'm'};
+  LobbyFrame lobby;
+  assert(ParseLobby(lb, sizeof lb, lobby) && lobby.n == 0x12A && lobby.slot == 1);
+  assert((lobby.bytes == std::vector<uint8_t>{'g', 'a', 'm'}));
+  assert(!ParseLobby(lb, sizeof lb - 1, lobby));  // length disagrees
+  assert(!ParseLobby(lv, sizeof lv, lobby) && !ParseTick(lb, sizeof lb, f) && !ParseLive(lb, sizeof lb, live));
+
   // Catch-up: x8 from more than 60 ticks behind, back to x1 within 30.
   assert(!FastForward(false, 1000, 940) && FastForward(false, 1000, 939));
   assert(FastForward(true, 1000, 969) && !FastForward(true, 1000, 970));
