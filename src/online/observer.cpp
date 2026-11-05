@@ -40,6 +40,7 @@ REX_EXTERN(__imp__sub_83216400);
 REX_EXTERN(__imp__sub_83213168);
 REX_EXTERN(__imp__sub_83213C88);
 REX_EXTERN(__imp__sub_83210B60);
+REX_EXTERN(__imp__sub_83210FB8);
 REX_EXTERN(__imp__sub_8320F290);
 REX_EXTERN(__imp__sub_831423A0);
 REX_EXTERN(__imp__sub_8320F790);
@@ -174,7 +175,9 @@ namespace nhl::observer {
 bool On() { return g_env && !g_aborted.load(std::memory_order_relaxed); }
 
 void Abort(const char* why) {
-  if (!g_aborted.exchange(true)) REXLOG_ERROR("[observer] off for the rest of the run: {}", why);
+  if (g_aborted.exchange(true)) return;
+  REXLOG_ERROR("[observer] off for the rest of the run: {}", why);
+  NormalSpeed();
 }
 
 }  // namespace nhl::observer
@@ -234,9 +237,11 @@ extern "C" REX_FUNC(sub_83216E30) {
   if (!On()) __imp__sub_83216E30(ctx, base);
 }
 
-// Input driver: no build, send, direct push or checker.
+// Input driver: no build, send, direct push or checker. After the end-of-match switch the
+// feeder pushes empty records here instead (FeedIdle).
 extern "C" REX_FUNC(sub_8313A930) {
-  if (!On()) __imp__sub_8313A930(ctx, base);
+  if (!On()) return __imp__sub_8313A930(ctx, base);
+  nhl::observer::FeedIdle(ctx, base);
 }
 
 // Setup state 3; on completion it calls SetLocalSlot(gd+0xA4 - 1) and moves to state 4.
@@ -302,6 +307,16 @@ extern "C" REX_FUNC(sub_83213C88) {
 // would post drops of every player before StartMatch (r8 finding 2). The feeder replaces it.
 extern "C" REX_FUNC(sub_83210B60) {
   if (!On()) __imp__sub_83210B60(ctx, base);
+}
+
+// 2-player comm link-down (Versus/HUT): stock posts type-6 drops for slots 0 and 1
+// (0x83210FF4-0x83211020), which would end the observer's match when only its own DirtySDK
+// link to the relay died. Its drops come from the relay stream instead, so the whole handler
+// is skipped, link cleanup included (HYPOTHESIS: nothing after StartMatch needs that link but
+// lobby messages, which then stop).
+extern "C" REX_FUNC(sub_83210FB8) {
+  if (!On()) return __imp__sub_83210FB8(ctx, base);
+  REXLOG_WARN("[observer] the relay link is down: no drops posted, the stream decides");
 }
 
 // 'osdk' receive (r6 = payload, r7 = length). A message that would hit a missing handler,
@@ -403,7 +418,10 @@ extern "C" REX_FUNC(sub_8331E750) {
 // StartMatch prep: the feeder starts from a clean state.
 extern "C" REX_FUNC(sub_8313E798) {
   g_camera_logged.store(false);
-  if (On()) nhl::observer::ResetFeed();
+  if (On()) {
+    nhl::observer::ResetFeed();
+    nhl::observer::OnStartMatch();
+  }
   __imp__sub_8313E798(ctx, base);
 }
 

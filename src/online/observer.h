@@ -4,14 +4,18 @@
 //   NHL_OBSERVER=1                 this copy is an observer (off: every hook only calls through)
 //   NHL_OBSERVER_TOKEN=<token>     from Blaze's mint call
 //   NHL_OBSERVER_STREAM=<ip:port>  the relay's observer TCP port
-// observer.cpp holds the role hooks, observer_feed.cpp the stream client and the feeder.
-// The frame parser and the per-slot input rules are here, free of guest state, so
-// tools/test_observer_feed.cpp can check them.
+//   NHL_OBSERVER_MODE=teamplay|versus|hut  the menu path the copy walks (default teamplay)
+// observer.cpp holds the role hooks, observer_feed.cpp the stream client, the feeder, the
+// catch-up and the self-check, observer_walk.cpp the menu walk, observer_camera.cpp the
+// spectator camera. The frame parsers, the per-slot input rules and the sync self-check are
+// here, free of guest state, so tools/test_observer_feed.cpp can check them.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <string_view>
 #include <vector>
 
 struct PPCContext;
@@ -30,9 +34,97 @@ void ResetFeed();
 void SetSlotMap(const std::array<int32_t, 12>& map);
 // Replaces the stock merge (QueueManager `qm`): pushes every finished record into the OCUQ.
 void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm);
+// Guest clock back to x1 (catch-up over, or the role stopped).
+void NormalSpeed();
+
+// The input driver's slot (sub_8313A930, P5 and after each tick): after the end-of-match
+// switch, keeps the sim ticking with empty records, as the players' own pushes do.
+void FeedIdle(PPCContext& ctx, uint8_t* base);
+// A sync record this copy's sim made (sub_8320EDB0, hooked in desync_trace.cpp).
+void NoteOwnSync(uint8_t* base, uint32_t record);
 
 // Camera rule (a8): the requested camera id, from src/sim_camera_gate.cpp's vfn 0x1E8 hook.
 void NoteCamera(uint32_t id, bool camgate);
+
+// Menu walk (observer_walk.cpp): every loose asset the guest opens (src/loose_tree_device.cpp),
+// and the StartMatch prep.
+void OnAssetOpen(std::string_view path);
+void OnStartMatch();
+
+// LIVE frame (type 2, contract C3): the newest relay tick the stream may send.
+inline bool ParseLive(const uint8_t* p, size_t size, uint32_t& n) {
+  if (size != 5 || p[0] != 2) return false;
+  n = uint32_t(p[1]) | uint32_t(p[2]) << 8 | uint32_t(p[3]) << 16 | uint32_t(p[4]) << 24;
+  return true;
+}
+
+// Catch-up (plan 6.1 fallback): the guest clock runs x8 from more than 2 s (60 relay ticks
+// at 30 records a second) behind LIVE until within 1 s.
+constexpr uint32_t kFastFrom = 60, kFastUntil = 30;
+inline bool FastForward(bool fast, uint32_t live, uint32_t sim) {
+  const uint32_t behind = live > sim ? live - sim : 0;
+  return fast ? behind > kFastUntil : behind > kFastFrom;
+}
+
+// Self-check (spec 6.3): sync records {u8 tag, u8 flag, 2 unused, u32 state, u32 game time}.
+// Players' records ride their Guaranteed inputs; this copy's sim makes its own. Records are
+// matched by game time; a player's record repeats until acknowledged, so a (slot, time) pair
+// is compared once.
+struct SyncRecord {
+  uint8_t tag = 0;
+  uint32_t state = 0, time = 0;
+};
+struct SyncMismatch {
+  uint8_t slot = 0;
+  SyncRecord mine, theirs;
+};
+class SyncCheck {
+ public:
+  void Reset() { times_.clear(); compared_ = 0; }
+  std::vector<SyncMismatch> Own(const SyncRecord& r) {
+    Entry& e = At(r.time);
+    e.own = true;
+    e.mine = r;
+    std::vector<SyncMismatch> out;
+    for (const auto& [slot, theirs] : e.theirs) Compare(e, slot, theirs, out);
+    e.theirs.clear();
+    return out;
+  }
+  std::vector<SyncMismatch> Player(uint8_t slot, const SyncRecord& r) {
+    Entry& e = At(r.time);
+    std::vector<SyncMismatch> out;
+    if (slot >= 32 || e.done & (1u << slot)) return out;
+    if (e.own) {
+      Compare(e, slot, r, out);
+    } else {
+      for (const auto& t : e.theirs)
+        if (t.first == slot) return out;
+      e.theirs.push_back({slot, r});
+    }
+    return out;
+  }
+  uint64_t Compared() const { return compared_; }
+
+ private:
+  struct Entry {
+    bool own = false;
+    SyncRecord mine;
+    uint32_t done = 0;  // slots compared
+    std::vector<std::pair<uint8_t, SyncRecord>> theirs;
+  };
+  static constexpr size_t kKeep = 4096;  // game times kept (records come ~3 a second)
+  Entry& At(uint32_t time) {
+    if (times_.size() >= kKeep && !times_.count(time)) times_.erase(times_.begin());
+    return times_[time];
+  }
+  void Compare(Entry& e, uint8_t slot, const SyncRecord& theirs, std::vector<SyncMismatch>& out) {
+    e.done |= 1u << slot;
+    ++compared_;
+    if (theirs.tag != e.mine.tag || theirs.state != e.mine.state) out.push_back({slot, e.mine, theirs});
+  }
+  std::map<uint32_t, Entry> times_;
+  uint64_t compared_ = 0;
+};
 
 // One relay TICK frame (spec 5.2).
 enum Kind : uint8_t { kEmpty = 1, kGuaranteed = 2, kSupersedable = 3, kDisconnected = 4 };

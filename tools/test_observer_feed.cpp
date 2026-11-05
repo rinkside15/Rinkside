@@ -50,6 +50,31 @@ int main() {
   c = rules.Apply(Frame(1, {{3, kDisconnected, {}}}));
   assert(c.empty());
 
+  // LIVE frame (contract C3): type 2, u32 n little-endian.
+  uint32_t live = 0;
+  const uint8_t lv[] = {2, 0x10, 0x27, 0, 0};
+  assert(ParseLive(lv, sizeof lv, live) && live == 10000);
+  assert(!ParseLive(lv, 4, live) && !ParseLive(v + 4, sizeof v - 4, live));
+  assert(!ParseTick(lv, sizeof lv, f));
+
+  // Catch-up: x8 from more than 60 ticks behind, back to x1 within 30.
+  assert(!FastForward(false, 1000, 940) && FastForward(false, 1000, 939));
+  assert(FastForward(true, 1000, 969) && !FastForward(true, 1000, 970));
+  assert(!FastForward(true, 0, 500));  // no LIVE yet
+
+  // Self-check: by game time, either order, each (slot, time) once.
+  SyncCheck sync;
+  assert(sync.Player(0, {1, 0xAA, 100}).empty());
+  assert(sync.Player(0, {1, 0xAA, 100}).empty());  // repeated until acknowledged
+  assert(sync.Player(1, {1, 0xBB, 100}).empty());
+  auto m = sync.Own({1, 0xAA, 100});
+  assert(m.size() == 1 && m[0].slot == 1 && m[0].theirs.state == 0xBB && sync.Compared() == 2);
+  assert(sync.Player(1, {1, 0xBB, 100}).empty() && sync.Compared() == 2);
+  assert(sync.Own({2, 0xCC, 200}).empty());
+  m = sync.Player(0, {3, 0xCC, 200});  // the tag differs
+  assert(m.size() == 1 && m[0].mine.tag == 2 && sync.Compared() == 3);
+  assert(sync.Player(0, {2, 0xCC, 300}).empty() && sync.Compared() == 3);
+
   std::puts("test_observer_feed: ok");
   return 0;
 }
