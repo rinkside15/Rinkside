@@ -13,7 +13,8 @@
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\bench_playnow.ps1 -GameRoot "C:\Games\NHL Legacy\game"
 #   -Exe <path>       build to measure (default: the optimized build)
-#   -Seconds <n>      seconds of on-ice play to measure (default 60; -Classic 180)
+#   -Seconds <n>      seconds of on-ice play to measure (default 20, all the live play before
+#                     seed 1's first long stoppage; -Classic 180)
 #   -FpsCap <n|-1>    NHL_FPS_CAP for the run (default -1 = uncapped)
 #   -Tag <name>       run folder name under out\bench (default: timestamp)
 #   -Env <k=v,...>    extra environment variables for A/B runs
@@ -55,7 +56,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = if ([IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $repo $Exe }
 if (-not (Test-Path $exePath)) { throw "build not found: $exePath" }
-if (-not $Seconds) { $Seconds = if ($Classic) { 180 } else { 60 } }
+if (-not $Seconds) { $Seconds = if ($Classic) { 180 } else { 20 } }
 if (-not $Tag) { $Tag = Get-Date -Format "yyyyMMdd-HHmmss" }
 $run = Join-Path $repo "out\bench\$Tag"
 if (Test-Path $run) { Remove-Item -Recurse -Force $run }
@@ -148,10 +149,11 @@ $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -Argument
 Write-Host "[bench] running $Tag (pid $($p.Id))"
 $clock = [Diagnostics.Stopwatch]::StartNew()
 function Seen([string]$text) { (Test-Path $log) -and (Select-String -Path $log -SimpleMatch $text -Quiet) }
-# The probe's digest row of the last A tick ends in ",<live>".
+# The probe's digest row of an A tick ends in ",<live>". The last line can be half written,
+# so read the one before it.
 function Live {
     $f = Get-ChildItem $run -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1
-    $f -and ((Get-Content $f.FullName -Tail 1) -match ",1$")
+    $f -and (@(Get-Content $f.FullName -Tail 2)[0] -match ",1$")
 }
 # Presses $button every $every s until $done is true, checking every 0.5 s.
 function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptblock]$done, [string]$what) {
@@ -176,17 +178,11 @@ if (-not $Classic) {
     # Play, Play Now, teams, jerseys, Advance to Gameplay: each takes A when ready.
     PressUntil "A" 1.5 120 { Seen "tick clock re-based" } "match loading"
     PressUntil "START" 1.5 120 { Seen "runs from the first A tick" } "past the lineups"
-    # The intro takes A only after a few seconds. Each press waits for an A tick (dev_pad
-    # "tick"), so it lands on the same game state in every run and the runs stay paired.
-    $skip = 90
-    Send @("tick $skip", "A", "mark A at tick $skip sent")
-    PressUntil "" 0 150 {
-        if (Seen "mark A at tick $script:skip sent") {
-            $script:skip += 45
-            Send @("tick $script:skip", "A", "mark A at tick $script:skip sent")
-        }
-        Live
-    } "live play (intro skipped)"
+    # Skip the intro with A on fixed A ticks (dev_pad "tick"), so the game sees each press on
+    # the same game state in every run; seed 1's opening faceoff comes at tick 332. A press
+    # in live play would change the match, so none comes later.
+    Send @("tick 90 A", "tick 135 A", "tick 180 A")
+    PressUntil "" 0 150 { Live } "live play (intro skipped)"
 } else {
 # Boot time varies and the title ignores START until it is ready, so press it
 # every 6 s until the game is past the title: the title draws ~60 per frame,
@@ -248,14 +244,19 @@ Send ($measure + @("shot 05_end", "mark done"))
 Write-Host "[bench] in gameplay; measuring $Seconds s"
 # Game CPU over the measured play: what one server copy of a match would cost.
 $p.Refresh(); $cpu0 = $p.TotalProcessorTime; $wall = [Diagnostics.Stopwatch]::StartNew()
+# Other processes' CPU over the same time: a busy PC is the main source of run-to-run noise.
+$others0 = @{}; Get-Process | Where-Object { $_.Id -ne $p.Id } | ForEach-Object { $others0[$_.Id] = $_.CPU }
 $deadline = (Get-Date).AddSeconds($Seconds + 60)
 while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
-    Start-Sleep -Seconds 5
+    Start-Sleep -Milliseconds 500
     if (Select-String -Path $log -Pattern "\[dev-pad\] mark done" -Quiet) { break }
 }
 if (-not $p.HasExited) {
     $p.Refresh(); $cpuS = ($p.TotalProcessorTime - $cpu0).TotalSeconds; $wallS = $wall.Elapsed.TotalSeconds
     Write-Host ("game CPU: {0:N1} s over {1:N1} s wall = {2:N2} cores" -f $cpuS, $wallS, ($cpuS / $wallS))
+    $others = Get-Process | Where-Object { $others0.ContainsKey($_.Id) -and $_.Name -ne "Idle" -and $_.CPU } |
+        ForEach-Object { [pscustomobject]@{ Name = $_.Name; Sec = $_.CPU - [double]$others0[$_.Id] } } | Sort-Object Sec -Descending
+    Write-Host ("other processes' CPU: {0:N1} s (most: {1} {2:N1} s)" -f ($others | Measure-Object Sec -Sum).Sum, $others[0].Name, $others[0].Sec)
     $p.Kill()
 }
 Start-Sleep -Milliseconds 500
