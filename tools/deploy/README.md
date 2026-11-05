@@ -51,7 +51,9 @@ subdomain, set its IP to the VM's), open TCP 80 and 443 too, and run
 `https://<name>` with a Let's Encrypt certificate it renews itself, and the
 launcher's server is `https://<name>` (the game reaches the Blaze server and the
 tunnel by the same name). Moving the server later only means pointing the name
-at the new VM. Live: `https://nhllegacy.duckdns.org` (AWS, us-east-2).
+at the new VM. Live: `https://nhllegacy.duckdns.org` (the server the launcher and
+the game connect to); the website players visit is `https://zamboni.gg/rinkside`,
+which forwards to it.
 
 Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
 Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then

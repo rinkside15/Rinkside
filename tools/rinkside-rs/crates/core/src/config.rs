@@ -7,7 +7,11 @@ use std::path::PathBuf;
 
 use crate::paths;
 
+/// The server the launcher and the game connect to (the game also reaches the
+/// Blaze server and the tunnel at its host name).
 pub const DEFAULT_SERVER: &str = "https://nhllegacy.duckdns.org";
+/// The website players visit (stats, leaderboard): it forwards to DEFAULT_SERVER.
+pub const WEBSITE: &str = "https://zamboni.gg/rinkside";
 
 #[derive(Clone, Debug)]
 pub struct Config {

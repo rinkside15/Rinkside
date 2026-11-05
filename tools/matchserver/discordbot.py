@@ -163,7 +163,7 @@ class DiscordBot:
         req = urllib.request.Request(self.API + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None, headers={
             "Authorization": f"Bot {self.token}", "Content-Type": "application/json",
-            "User-Agent": "DiscordBot (https://nhllegacy.duckdns.org, 1)"})
+            "User-Agent": "DiscordBot (https://zamboni.gg/rinkside, 1)"})
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.loads(r.read() or b"null")
 

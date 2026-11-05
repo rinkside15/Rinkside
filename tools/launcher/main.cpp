@@ -1190,7 +1190,9 @@ void ProfileTab() {
   if (ImGui::Button("Refresh")) loaded = false;
   ImGui::SameLine();
   if (ImGui::Button("Open leaderboard website")) {
-    ShellExecuteW(nullptr, L"open", Widen(g_cfg.server).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // The default server's website is zamboni.gg/rinkside (it forwards to the server).
+    std::string site = g_cfg.server == launcher::Config{}.server ? "https://zamboni.gg/rinkside" : g_cfg.server;
+    ShellExecuteW(nullptr, L"open", Widen(site).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   }
 }
 
