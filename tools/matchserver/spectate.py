@@ -1,15 +1,13 @@
-"""Spectating (docs/spectating.md): the website's and launcher's Watch button, who is
-watching each game, and the live 2D rink.
+"""Spectating (docs/spectating.md). Players watch inside their own game (the online lobby
+lists matches in progress); the website shows who is watching each game and a live 2D rink.
 
-Observers talks to the Blaze server's observer API (tools/blazeserver):
-    POST <blaze api>/observers {"player"}  (X-Observer-Key) -> {"name", "token", "relay",
-         "gameId", "mode", "delay"}; 404 no relay-hosted game, 409 ended, 403 refused, 429 full
-    GET  <blaze api>/observers             (X-Observer-Key) -> {"<gameId>": ["@Observer1", ...]}
+Observers polls the Blaze server's watcher list (tools/blazeserver):
+    GET  <blaze api>/observers  (X-Observer-Key) -> {"<gameId>": ["@Observer1", ...]}
 <blaze api> is http://<host>:<ApiServerPort>/<ApiServerIdentifier> (zamboni-config.yml).
 
-RinkFeed keeps what observer copies with NHL_RINK_FEED post (POST /api/rink/<gameId>, a
-batch a second, src/online/rink_feed.cpp) and hands it to browsers as server-sent events,
-each batch held back by the game's spectator delay.
+RinkFeed keeps what the operator's rink copies post (NHL_RINK_FEED: POST /api/rink/<gameId>,
+a batch a second, src/online/rink_feed.cpp) and hands it to browsers as server-sent events,
+each batch held back by RINK_DELAY.
 """
 
 from __future__ import annotations
@@ -23,18 +21,16 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 log = logging.getLogger("matchserver")
 
 WATCHERS_POLL = 5            # seconds between watcher list polls
 WATCHERS_TTL = 20            # a watcher list this old is dropped (Blaze went quiet)
-DEFAULT_DELAY = 30           # a game whose delay no mint told us: the longer one (ranked, club)
+# The rink's delay for every game: the longer spectator delay (ranked and club games, 30 s).
+# ponytail: one delay; a per-game 5 s needs the game's delay from the Blaze server.
+RINK_DELAY = 30
 GAME_ID_RE = re.compile(r"^\d{1,20}$")
-OBSERVER_NAME_RE = re.compile(r"^@[A-Za-z0-9_]{1,31}$")
-RELAY_RE = re.compile(r"^[A-Za-z0-9.\-]{1,253}:\d{1,5}$")
-MODES = ("teamplay", "versus", "hut")
 
 RINK_MAX_BODY = 64 * 1024    # a second of samples is ~4 KB
 RINK_KEEP = 90               # batches kept per game: the 30 s delay plus a minute
@@ -52,17 +48,8 @@ class SpectateError(Exception):
         self.status, self.message = status, message
 
 
-# What a viewer reads for each answer of the mint.
-MINT_ERRORS = {
-    404: "that game can't be watched: only games hosted on the RinkSide server's relay can",
-    409: "that game has ended",
-    403: "the players turned spectators off for this game",
-    429: "that game has as many spectators as it allows; try again in a while",
-}
-
-
 class Observers:
-    """The Blaze server's observer API: mints for Watch buttons, and the watcher lists."""
+    """Who is watching each game: the Blaze server's watcher lists, polled."""
 
     def __init__(self, blaze_api: str | None, key: str | None):
         self.base = (blaze_api or "").rstrip("/")
@@ -70,16 +57,13 @@ class Observers:
         self._lock = threading.Lock()
         self._watchers: dict[str, list[str]] = {}
         self._watchers_at = 0.0
-        self._delays: dict[str, int] = {}  # game id -> its delay, from mints
 
     @property
     def enabled(self) -> bool:
         return bool(self.base and self.key)
 
-    def _call(self, method: str, body: dict | None = None) -> tuple[int, object]:
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + "/observers", data=data, method=method,
-                                     headers={"X-Observer-Key": self.key, "Content-Type": "application/json"})
+    def _call(self, method: str) -> tuple[int, object]:
+        req = urllib.request.Request(self.base + "/observers", method=method, headers={"X-Observer-Key": self.key})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read() or b"null")
@@ -88,45 +72,6 @@ class Observers:
         except (urllib.error.URLError, OSError, ValueError) as e:
             log.warning("observers: %s %s/observers: %s", method, self.base, e)
             return 0, None
-
-    def mint(self, player: str) -> dict:
-        """An observer for the game `player` is in: {"name", "token", "relay", "gameId",
-        "mode", "delay"}, checked. SpectateError with a viewer's message otherwise."""
-        if not self.enabled:
-            raise SpectateError(503, "watching isn't switched on on this server")
-        status, out = self._call("POST", {"player": player})
-        if status in MINT_ERRORS:
-            if status == 403:
-                log.info("observers: mint for %s refused (403: spectators off, or a wrong observer key)", player)
-            raise SpectateError(status, MINT_ERRORS[status])
-        if status != 200 or not isinstance(out, dict):
-            raise SpectateError(503, "watching isn't available right now; try again in a minute")
-        mint = {"name": str(out.get("name", "")), "token": str(out.get("token", "")),
-                "relay": str(out.get("relay", "")), "gameId": str(out.get("gameId", "")),
-                "mode": str(out.get("mode", "")), "delay": out.get("delay")}
-        if not (OBSERVER_NAME_RE.match(mint["name"]) and 0 < len(mint["token"]) <= 512
-                and mint["token"].isprintable() and " " not in mint["token"]
-                and RELAY_RE.match(mint["relay"]) and GAME_ID_RE.match(mint["gameId"])
-                and mint["mode"] in MODES and isinstance(mint["delay"], int) and 0 <= mint["delay"] <= 600):
-            log.warning("observers: mint for %s answered something unexpected", player)
-            raise SpectateError(503, "watching isn't available right now; try again in a minute")
-        with self._lock:
-            self._delays[mint["gameId"]] = mint["delay"]
-            if len(self._delays) > 1000:
-                del self._delays[next(iter(self._delays))]
-        return mint
-
-    @staticmethod
-    def link(mint: dict) -> str:
-        """The launcher link (rinkside://watch, docs/spectating.md)."""
-        return "rinkside://watch?" + urllib.parse.urlencode(
-            {"name": mint["name"], "token": mint["token"], "stream": mint["relay"], "mode": mint["mode"]},
-            quote_via=urllib.parse.quote)
-
-    def delay(self, game_id: str) -> int:
-        with self._lock:
-            return self._delays.get(game_id, DEFAULT_DELAY)
-
     def poll(self) -> None:
         status, out = self._call("GET")
         if status != 200 or not isinstance(out, dict):

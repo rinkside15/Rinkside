@@ -112,10 +112,8 @@ production - passwords and tokens travel in request bodies/headers):
            game host's relay tick log, streamed by rinkside-node as it is written and appended to
            --ticklog-dir/<uuid>.jsonl (ticklogs.py has the MAC and offset rules); only with --node-keys
 
-    POST   /api/watch  {"player"}                         -> {"link", "delay", "gameId"}: an observer for
-           the game that player is in (the Blaze server's mint, spectate.py) as a rinkside://watch
-           link for the launcher; WATCHES_PER_IP every WATCH_WINDOW seconds per address. Only with
-           --blaze-api and an observer key. /api/lobbies then adds "watchers" (names) to each game
+           With --blaze-api and an observer key, /api/lobbies adds "watchers" to each game: the
+           names of its in-game spectators, from the Blaze server's watcher list (spectate.py)
     POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a second of an observer
            copy's 2D rink (src/online/rink_feed.cpp); only with a rink key
     GET    /api/rink/<gameId>/stream                     -> server-sent events, one per batch, each
@@ -177,7 +175,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import Observers, RinkFeed, SpectateError, RINK_MAX_BODY
+from spectate import Observers, RinkFeed, SpectateError, RINK_DELAY, RINK_MAX_BODY
 
 log = logging.getLogger("matchserver")
 
@@ -267,8 +265,6 @@ MAX_NETSTATS = 64 * 1024
 # Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
 # at each match end, so this leaves room for many matches ending at once.
 TELEMETRY_POSTS_PER_MIN = 600
-# Watch presses per address: each one makes the Blaze server hold an observer ticket.
-WATCHES_PER_IP, WATCH_WINDOW = 6, 300
 MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
 
 RELAY_MAGIC = b"NHLR"
@@ -2865,7 +2861,6 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     chat = chat or GlobalChat()
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
-    watches = RateLimit(WATCHES_PER_IP, WATCH_WINDOW)
     observers = observers or Observers(None, None)
     rink = rink or RinkFeed(None)
     discord = discord or DiscordAuth(accounts, None, None, None)
@@ -3188,25 +3183,6 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(out)
 
-        def _watch(self, b: dict) -> dict:
-            """Watch: an observer for the game a player is in, as the launcher's link."""
-            player = str(b.get("player", ""))
-            ip = self._ip()
-            wait = watches.wait(ip)
-            if wait:
-                raise _too_many(wait)
-            # Only players the Blaze server says are in a game: the mint is never asked about
-            # arbitrary names.
-            if not any(p.lower() == player.lower() for g in presence.games() for p in g["players"]):
-                raise ApiError(404, "that player isn't in a game right now")
-            watches.add(ip)
-            try:
-                mint = observers.mint(player)
-            except SpectateError as e:
-                raise ApiError(e.status, e.message)
-            log.info("watch: %s for %s's game %s", mint["name"], player, mint["gameId"])
-            return {"link": Observers.link(mint), "delay": mint["delay"], "gameId": mint["gameId"]}
-
         def _rink_stream(self, game_id: str) -> None:
             """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
             if not rink.live(game_id):
@@ -3225,7 +3201,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self.wfile.write(data)
                     self.wfile.flush()
                 try:
-                    rink.stream(game_id, observers.delay(game_id), write)
+                    rink.stream(game_id, RINK_DELAY, write)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     pass  # the viewer left
             finally:
@@ -3407,8 +3383,6 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
                     self._send(200, lobby_listing())
-                elif method == "POST" and path == "/api/watch":
-                    self._send(200, self._watch(self._body()))
                 elif method == "POST" and (m := re.fullmatch(r"/api/rink/([^/]+)", path)) and rink.enabled:
                     raw = self._raw_body(RINK_MAX_BODY)  # read first: a reply before the body resets the connection
                     if not rink.check_key(self.headers.get("X-Rink-Key", "")):
@@ -3582,7 +3556,7 @@ class MatchServer:
                  ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
                  rink_key: str | None = None):
         self.accounts = Accounts(db)
-        self.observers = Observers(blaze_api, observer_key)  # Watch buttons, watcher lists
+        self.observers = Observers(blaze_api, observer_key)  # who is watching each game
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3693,9 +3667,9 @@ def main() -> None:
                     help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
     ap.add_argument("--blaze-api", default=os.environ.get("RINKSIDE_BLAZE_API"),
                     help="the Blaze server's API, http://<host>:<ApiServerPort>/<ApiServerIdentifier> "
-                    "(env RINKSIDE_BLAZE_API): Watch buttons and watcher lists, with an observer key")
+                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key")
     ap.add_argument("--observer-key-file", help="file holding the Blaze server's ObserverKey "
-                    "(else env RINKSIDE_OBSERVER_KEY); watching is off without one")
+                    "(else env RINKSIDE_OBSERVER_KEY); no watcher lists without one")
     ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
                     "(their NHL_RINK_FEED_KEY; else env RINKSIDE_RINK_KEY); the rink is off without one")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -3740,7 +3714,7 @@ def main() -> None:
                          secret(args.observer_key_file, "RINKSIDE_OBSERVER_KEY"),
                          secret(args.rink_key_file, "RINKSIDE_RINK_KEY"))
     if not server.observers.enabled:
-        log.info("watching is off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
+        log.info("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
     if not server.rink.enabled:
         log.info("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)")
     if not server.discord.enabled:

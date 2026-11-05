@@ -2,7 +2,6 @@
 
 import json
 import unittest
-import urllib.parse
 
 import spectate
 from spectate import Observers, RinkFeed, SpectateError, clean_batch
@@ -20,47 +19,25 @@ class FakeObservers(Observers):
         super().__init__("http://192.0.2.1:8082/nhl14", "YOUR_OBSERVER_KEY_HERE")
         self.answers = answers
 
-    def _call(self, method, body=None):
+    def _call(self, method):
         return self.answers.pop(0)
 
 
-GOOD = {"name": "@Observer1", "token": "42:1900000000:cce8e2818def94c061161900bf40dd46:@Observer1",
-        "relay": "192.0.2.1:47800", "gameId": "42", "mode": "teamplay", "delay": 30}
-
-
-class MintTest(unittest.TestCase):
-    def test_mint_and_link(self):
-        o = FakeObservers([(200, dict(GOOD))])
-        m = o.mint("user_1")
-        link = Observers.link(m)
-        self.assertTrue(link.startswith("rinkside://watch?"))
-        q = dict(urllib.parse.parse_qsl(link.split("?", 1)[1]))
-        self.assertEqual(q, {"name": "@Observer1", "token": GOOD["token"], "stream": "192.0.2.1:47800",
-                             "mode": "teamplay"})
-        self.assertIn("%40Observer1", link)  # '@' and ':' are encoded
-        self.assertEqual(o.delay("42"), 30)
-        self.assertEqual(o.delay("43"), spectate.DEFAULT_DELAY)
-
-    def test_mint_errors(self):
-        for status in (403, 404, 409, 429):
-            with self.assertRaises(SpectateError) as e:
-                FakeObservers([(status, None)]).mint("user_1")
-            self.assertEqual(e.exception.status, status)
-        with self.assertRaises(SpectateError) as e:
-            FakeObservers([(0, None)]).mint("user_1")
-        self.assertEqual(e.exception.status, 503)
-
-    def test_mint_refuses_odd_answers(self):
-        for bad in ({"name": "Observer1"}, {"relay": "192.0.2.1"}, {"mode": "eashl"}, {"token": "a b"},
-                    {"gameId": "x"}, {"delay": "30"}):
-            with self.assertRaises(SpectateError):
-                FakeObservers([(200, dict(GOOD, **bad))]).mint("user_1")
-
+class WatchersTest(unittest.TestCase):
     def test_watchers(self):
         o = FakeObservers([(200, {"42": ["@Observer1", "@Observer2"], "bad": ["x"]})])
         o.poll()
         self.assertEqual(o.watchers("42"), ["@Observer1", "@Observer2"])
         self.assertEqual(o.watchers("7"), [])
+
+    def test_failed_poll_keeps_the_last_list(self):
+        o = FakeObservers([(200, {"42": ["@Observer1"]}), (0, None)])
+        o.poll()
+        o.poll()
+        self.assertEqual(o.watchers("42"), ["@Observer1"])
+
+    def test_off_without_key(self):
+        self.assertFalse(Observers("http://192.0.2.1:8082/nhl14", None).enabled)
 
 
 class BatchTest(unittest.TestCase):
@@ -82,14 +59,14 @@ class BatchTest(unittest.TestCase):
 
 
 class FeedTest(unittest.TestCase):
-    def test_delay_and_stream(self):
+    def test_delay_and_ingest(self):
         f = RinkFeed("YOUR_RINK_KEY_HERE")
         self.assertTrue(f.check_key("YOUR_RINK_KEY_HERE"))
         self.assertFalse(f.check_key("wrong"))
         raw = json.dumps({"t": 5, "hz": 10, "samples": [sample()]}).encode()
         self.assertEqual(f.ingest("42", raw), 1)
         self.assertTrue(f.live("42"))
-        self.assertEqual(f.due("42", 0, 30), [])               # held back by the delay
+        self.assertEqual(f.due("42", 0, spectate.RINK_DELAY), [])  # held back by the delay
         self.assertEqual(len(f.due("42", 0, 0)), 1)
         with self.assertRaises(SpectateError):
             f.ingest("42", b"{}")
