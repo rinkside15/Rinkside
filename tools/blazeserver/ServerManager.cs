@@ -65,7 +65,7 @@ public static class ServerManager
         if (QueuedPlayers.TryGetValue(id, out var queued) && ReferenceEquals(queued.ServerPlayer, player))
             QueuedPlayers.TryRemove(id, out _);
         GetServerGame(player)?.RemoveGameParticipant(player, reason);
-        if (player.Observer is { } ticket) GetServerGame(ticket.GameId)?.Observers.TryRemove(id, out _);
+        Observers.Leave(player);
         Components.Blaze.PlaygroupsComponent.PlayerLeft(player);
         Components.Blaze.RoomsComponent.PlayerLeft(player);
         Components.Blaze.GameManager.PlayerLeft(player);

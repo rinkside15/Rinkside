@@ -34,7 +34,6 @@ public class Api
             var path = "/" + config.ApiServerIdentifier + "/observers";
             bool KeyOk(HttpRequest request) => System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                 System.Text.Encoding.UTF8.GetBytes(request.Headers["X-Observer-Key"].ToString()), System.Text.Encoding.UTF8.GetBytes(observerKey));
-            var mintLock = new object();
             app.MapPost(path, async (HttpRequest request) =>
             {
                 if (!KeyOk(request)) return Results.StatusCode(403);
@@ -47,7 +46,7 @@ public class Api
                 var gameId = game.ReplicatedGameData.mGameId;
                 ObserverTicket ticket;
                 // One at a time, so concurrent mints cannot pass the cap together.
-                lock (mintLock)
+                lock (Observers.MintLock)
                 {
                     var now = DateTimeOffset.UtcNow;
                     if (Observers.Refusal(game, config.MaxObserversPerGame, config.ObserverAliasSlot, now) is { } status)

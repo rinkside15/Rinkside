@@ -281,6 +281,13 @@ internal class GameManager : GameManagerBase.Server
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
 
+        // C8: a player joining a match in progress that takes spectators watches it instead.
+        var joiner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (joiner != null && ServerManager.GetServerGame(joiner) == null &&
+            request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
+            Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
+            return Spectate(serverGame, joiner);
+
         // Joining a match in progress changes a relay game's roster mid-match, re-sends Ready and
         // restarts everyone's lag grace, yet the relay admits such a joiner on purpose (1448ff3).
         // Until the logged attempts show whether these joins happen and work, only
@@ -470,8 +477,10 @@ internal class GameManager : GameManagerBase.Server
             var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
             return game.ServerPlayers.Keys.Any(members.Contains);
         }
-        if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
-        if (!game.HasSpaceForPlayer()) return false;
+        // C8: a match in progress that takes spectators is listed too; joining it watches it.
+        bool watchable = data.mGameState == GameState.IN_GAME && Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow);
+        if (!watchable && (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING || !game.HasSpaceForPlayer()))
+            return false;
         var request = list.Request;
         if (!string.IsNullOrEmpty(request.mGameProtocolVersionString) &&
             request.mGameProtocolVersionString != data.mGameProtocolVersionString) return false;
@@ -674,7 +683,7 @@ internal class GameManager : GameManagerBase.Server
         {
             // It may only leave, and only it hears that it did.
             if (request.mPlayerId != sender.UserIdentification.mBlazeId) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
-            if (ServerManager.GetServerGame(ticket.GameId)?.Observers.TryRemove(sender.UserIdentification.mAccountId, out _) == true)
+            if (Observers.Leave(sender))
                 NotifyPlayerRemovedAsync(sender.BlazeServerConnection, new NotifyPlayerRemoved
                 {
                     mPlayerRemovedTitleContext = 0,
@@ -753,6 +762,42 @@ internal class GameManager : GameManagerBase.Server
             });
         UpdateGameLobbies();
         return Task.FromResult(new NullStruct());
+    }
+
+    // C8: the player watches the match from its own game as an observer: '@'+gamertag in its own
+    // setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
+    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player)
+    {
+        var config = Program.ZamboniConfig;
+        var gameId = game.ReplicatedGameData.mGameId;
+        ObserverTicket ticket;
+        lock (Observers.MintLock)
+        {
+            if (Observers.Refusal(game, config.MaxObserversPerGame, config.ObserverAliasSlot, DateTimeOffset.UtcNow) != null)
+                throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+            ticket = Observers.Mint(config.ObserverKey, gameId, DateTimeOffset.UtcNow, "@" + player.UserIdentification.mName, spectator: true);
+        }
+        game.ObserverRelay(out var relay);
+        var delay = Observers.DelaySeconds(game);
+        ZamboniDedicated.ObserverStream.SetDelay(gameId, delay);
+        player.Observer = ticket;
+        try
+        {
+            game.AddObserver(player, config.ObserverAliasSlot, new Dictionary<string, string>
+            {
+                ["RSOBS"] = ticket.Token,
+                ["RSREL"] = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}",
+                ["RSDLY"] = delay.ToString(),
+                ["RSMODE"] = Observers.Mode(game)
+            });
+        }
+        catch (BlazeRpcException)
+        {
+            player.Observer = null;
+            throw;
+        }
+        Logger.Info($"{player.UserIdentification.mName}: spectating game {gameId} ({delay} s behind)");
+        return new JoinGameResponse { mGameId = gameId, mJoinState = JoinState.JOINED_GAME };
     }
 
     // Observers (Observers.cs; observer-spec.md 4.4) change nothing about a game and are never

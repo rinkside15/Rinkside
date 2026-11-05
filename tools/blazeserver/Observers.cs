@@ -17,6 +17,8 @@ public sealed class ObserverTicket(string name, string token, ulong gameId, Date
     public DateTimeOffset Minted { get; } = minted;
     public DateTimeOffset Expires { get; } = expires;
     public bool Used { get; set; }
+    // An in-game spectator (C8): a signed-in player's own session, watching under '@'+gamertag.
+    public bool Spectator { get; init; }
     // Addresses whose relay hello carried this ticket's token (ObserverStream.Hello).
     public ConcurrentDictionary<IPAddress, bool> Hellos { get; } = new();
     // A mid-match joiner's state changes, sent once its own join completes (ServerGame.AddObserver).
@@ -30,13 +32,17 @@ public static class Observers
     public static readonly TimeSpan PendingWindow = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<string, ObserverTicket> Tickets = new(StringComparer.OrdinalIgnoreCase);
     private static int _next;
+    // Held around a cap check and the mint it allows, so concurrent mints cannot pass the cap together.
+    public static readonly object MintLock = new();
 
-    // A new name and the token the relay of gameId takes (ObserverToken, the shared key).
-    public static ObserverTicket Mint(string key, ulong gameId, DateTimeOffset now)
+    // A new name (or the one given) and the token the relay of gameId takes (ObserverToken, the
+    // shared key). A spectator's ticket is used from the start: its session is already signed in.
+    public static ObserverTicket Mint(string key, ulong gameId, DateTimeOffset now, string? name = null, bool spectator = false)
     {
-        var name = "@Observer" + Interlocked.Increment(ref _next);
+        name ??= "@Observer" + Interlocked.Increment(ref _next);
         var expires = now + Lifetime;
-        var ticket = new ObserverTicket(name, ObserverToken.Make(key, gameId, expires.ToUnixTimeSeconds(), name), gameId, now, expires);
+        var ticket = new ObserverTicket(name, ObserverToken.Make(key, gameId, expires.ToUnixTimeSeconds(), name), gameId, now, expires)
+            { Spectator = spectator, Used = spectator };
         foreach (var old in Tickets.Values.Where(t => t.Expires <= now).ToList()) Tickets.TryRemove(old.Name, out _);
         Tickets[name] = ticket;
         return ticket;
@@ -92,6 +98,23 @@ public static class Observers
         if (!aliasSlot && game.Observers.IsEmpty && game.ReplicatedGamePlayers.Values.Any(p => p.mSlotId == game.ObserverSlot(false))) return 403;
         if (Taken(game, now) >= cap) return 429;
         return null;
+    }
+
+    // A match a signed-in player may watch from their own game (C8): in play, on a relay with an
+    // input stream, observers on, and the game takes one now.
+    public static bool Spectatable(ServerGame game, ZamboniConfig config, DateTimeOffset now) =>
+        !string.IsNullOrEmpty(config.ObserverKey) && game.ReplicatedGameData.mGameState == GameState.IN_GAME &&
+        game.ObserverRelay(out _) && Refusal(game, config.MaxObserversPerGame, config.ObserverAliasSlot, now) == null;
+
+    // The observer leaves its game: out of the observers, its relay stream closed, and an in-game
+    // spectator's session a player's again. False when it was in no game.
+    public static bool Leave(ServerPlayer observer)
+    {
+        if (observer.Observer is not { } ticket) return false;
+        bool was = ServerManager.GetServerGame(ticket.GameId)?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
+        ObserverStream.Revoke(ticket.GameId, ticket.Name);
+        if (ticket.Spectator) observer.Observer = null;
+        return was;
     }
 
     // What the observer's copy walks to reach the match (C4's NHL_OBSERVER_MODE), from the

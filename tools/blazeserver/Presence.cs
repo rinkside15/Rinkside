@@ -176,7 +176,7 @@ public static class Presence
             var players = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var player in ServerManager.GetServerPlayers().Values)
                 // Observers are no players: who watches is C2's list (Api).
-                if (!string.IsNullOrEmpty(player.UserIdentification.mName) && player.Observer == null)
+                if (!string.IsNullOrEmpty(player.UserIdentification.mName) && !BlazePolicy.IsReservedName(player.UserIdentification.mName))
                     players[player.UserIdentification.mName] = StatusOf(player);
             // With the lobby rooms and their members and the games going on, for the website.
             var rooms = Components.Blaze.RoomsComponent.Snapshot();

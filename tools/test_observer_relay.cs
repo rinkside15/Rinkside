@@ -60,6 +60,22 @@ internal static class ObserverRelayTests
         Check(Convert.ToHexString(frame) == "120000000107000000000202000202" + "00AABB01010000", "TICK vector: " + Convert.ToHexString(frame));
         Check(Convert.ToHexString(ObserverStream.LiveFrame(7)) == "050000000207000000", "LIVE vector");
         Check(Convert.ToHexString(ObserverStream.LobbyFrame(7, 1, [0xAA, 0xBB])) == "0A00000003070000000102" + "00AABB", "LOBBY vector");
+
+        // C3b payload: the header before "gamedata" goes, from the first fragment and as many
+        // bytes from each later one; a message ends with a fragment shorter than a full one.
+        byte[] Bytes(string ascii, params byte[] tail) => Encoding.ASCII.GetBytes(ascii).Concat(tail).ToArray();
+        var head = new byte[] { 0x6F, 0x73, 0x64, 0x6B, 0, 0, 0, 1, 0, 0, 0, 0x20 };
+        var whole = new LobbyAssembler(0).Add(1, head.Concat(Bytes("gamedata", 2, 9)).ToArray());
+        Check(whole.Count == 1 && Encoding.ASCII.GetString(whole[0], 0, 8) == "gamedata" && whole[0].Length == 10,
+              "LOBBY payload: one fragment, header stripped");
+        var asm = new LobbyAssembler(24);
+        var first = asm.Add(1, head.Concat(Bytes("gamedata", 2, 1, 2, 3)).ToArray());   // 24 bytes: full
+        Check(first.Count == 0, "a full fragment leaves its message open");
+        var last = asm.Add(1, head.Concat(new byte[] { 4, 5 }).ToArray());
+        Check(last.Count == 1 && Convert.ToHexString(last[0]) == Convert.ToHexString(Bytes("gamedata", 2, 1, 2, 3, 4, 5)),
+              "a short fragment ends it; its header goes too: " + (last.Count == 1 ? Convert.ToHexString(last[0]) : "none"));
+        var stray = new LobbyAssembler(0).Add(2, [1, 2, 3]);
+        Check(stray.Count == 1 && stray[0].Length == 3, "a fragment with no message goes out as it came");
     }
 
     private sealed record Result(List<SynthClient> Players, List<Frame>? Early, List<Frame>? Late, List<JsonElement> TickLog, long KillAtTick,
@@ -304,6 +320,21 @@ internal static class ObserverRelayTests
         reader.Join(3000);
         lock (got) Check(got.Any(f => f.Type == ObserverStream.TickType && f.N == 4 && f.Ms - stopAt < 1500),
                          "at the stop the held frame goes out at once");
+
+        // C8: Blaze takes a spectator out; its stream ends and its token opens no other.
+        port = FreePort();
+        var again = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "", delaySeconds: 0)!;
+        again.Start();
+        var watched = Open(port, "@Observer2", out var ok2);
+        ObserverStream.Revoke(Game, "@Observer2");
+        Thread.Sleep(300);
+        int eof;
+        try { watched.ReadTimeout = 2000; var sink = new byte[64]; while ((eof = watched.Read(sink)) > 0) { } }
+        catch (IOException) { eof = 0; }
+        Check(ok2 == "OK" && eof == 0, "a revoked observer's stream ends");
+        Open(port, "@Observer2", out var reopen);
+        Check(reopen == "NO expired", "and its token is refused after (" + reopen + ")");
+        again.Close();
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
     }
 

@@ -369,7 +369,9 @@ public class ServerGame
     // side pinned to the first (_GI "1"). Only it hears of it: one NotifyGameSetup with the players
     // by slot, then itself. Joining a match in progress, it is set up as the lobby was; the state
     // changes since follow once its own join completes (GameManager.ObserverMesh).
-    public void AddObserver(ServerPlayer observer, bool aliasSlot)
+    // An in-game spectator's setup (C8) also carries `connection`, its relay stream details, in
+    // the game attributes it alone gets.
+    public void AddObserver(ServerPlayer observer, bool aliasSlot, IDictionary<string, string>? connection = null)
     {
         if (!ObserverRelay(out _)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
         var slot = ObserverSlot(aliasSlot);
@@ -378,7 +380,14 @@ public class ServerGame
         // Security fix 11: no addresses (a dedicated game's entries carry none).
         var entry = observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, true);
         entry.mPlayerAttribs = new SortedDictionary<string, string> { ["_GI"] = "1" };
+        // The name its game's '@' filter takes for the hidden member; its session keeps its own.
+        entry.mPlayerName = observer.Observer!.Name;
         var data = ReplicatedGameData;
+        if (connection != null)
+        {
+            data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new());
+            foreach (var (k, v) in connection) data.mGameAttribs[k] = v;
+        }
         var replay = SinceLobby(data.mGameState);
         if (replay.Count > 0) data.mGameState = replay[0].From;
         observer.Observer!.Replay = replay;

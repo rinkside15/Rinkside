@@ -73,6 +73,7 @@ public class ZamboniConfig
     // Observers (Observers.cs; docs/netcode-research/observer-spec.md): the key the API's
     // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
     // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
+    // Unset in the file: NHL_DEDICATED_OBSERVER_KEY from the environment (Program.InitConfig).
     public string ObserverKey { get; set; } = "";
     // Observers in one game at once: the mint answers 429 past it. A ticket not yet signed in
     // holds a place for Observers.PendingWindow.
