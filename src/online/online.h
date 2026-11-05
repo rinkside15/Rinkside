@@ -85,9 +85,7 @@ bool TeamPlayGame();
 
 // Create Game Session's Ejections setting (src/online/session_settings.cpp), around each
 // online setting's registration (sub_831ECC80's hook in online.cpp).
-void BeforeSettingRegistered(uint8_t *base);
-void AfterSettingRegistered(PPCContext &ctx, uint8_t *base, uint32_t settings, uint32_t id, uint32_t values,
-                            uint32_t labels);
+void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base);
 
 // Round trip to the RinkSide server in milliseconds, measured every couple of
 // seconds on the game tunnel. -1: not online through the tunnel; -2: the server

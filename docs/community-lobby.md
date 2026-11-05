@@ -20,10 +20,15 @@ own and no second matchmaking system.
    shows that game's players and open slots; A on them offers
    **Join Game Session**. X **Create Session** opens the game's Create Game
    Session screen (the host's settings: mode, players, DNF, private, co-op /
-   club rules, period length, rules). OTP Club Rules are on by default and an
-   Ejections row (off by default) follows Penalties
-   (`src/online/session_settings.cpp`). A Private (invite-only) session is in no
+   club rules, period length, rules). A Private (invite-only) session is in no
    room's game list (`GameManager.Matches`): its players invite friends to it.
+   NOT WORKING YET (2026-11-04): OTP Club Rules on by default and an Ejections row
+   after Penalties (`src/online/session_settings.cpp`). The game's native view
+   `OCS` gets both (NHL_SESSION_TRACE=1 dumps its rows: Ejections visible, Club
+   Rules default 1, and the screen then offers Restore Default Settings), but the
+   Create Game Session screen still lists the old rows with Club Rules off, so the
+   screen's rows come from somewhere else (the OSDK settings adaptor behind
+   `online.core.settings.SettingManager`, not traced yet).
 3. **The session** is the mode's normal game setup: Versus goes to Select
    Teams (sides, Ready) and Select Jerseys; Team Play to Side Select (sides,
    the countdown) and Starting Lineups, on a dedicated game server. Leaving,

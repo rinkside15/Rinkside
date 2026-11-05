@@ -246,15 +246,30 @@ DROPPED_CLUB_ITEMS = tuple(bytes.fromhex(h) for h in (
 # The item and the menu callback both name it by the constant TXT_EASHL_RANKED_QUICKMATCH,
 # which now holds "OSDK_LOBBY" (so it reads "Lobby"). The callback's search,
 # `new online.core.matchmaking.QuickMatch().Search(VIEWID_QUICKMATCH_OTP_RANKED, ...)`, becomes
-# what the main menu does for Lobby:
-#   _global.gLoginMenuAction(_global.EA_ZONE.gControllerIDCurrentScreen,
-#                            _global.gLoadRoomListCb, {selectedFilterId: "default"})
-# (r2 is _global there; the club house's inputs are already handed over, as for the search).
+# what the main menu's Lobby does once signed in (EASHL is):
+#   _global.gLoadRoomListCb({selectedFilterId: "default"})
+# (zoneonlinemain: the lobby's default view, then EA_ZONE.gSM.changeMainScreen(ONLINE_ROOMS_LIST);
+# r2 is _global there; the club house's inputs are already handed over, as for the search).
+# The main menu's way, gLoginMenuAction(controller, gLoadRoomListCb, ...), leaves a blank
+# screen from the club house.
+# Code reaches constants through its block's constant pool (ConstantPool: a list of constant
+# file items), which a new string is not in: the strings come from constants only the search
+# used (QuickMatch, ONLINE_SIDESELECT, MatchmakingScreenCustomization), their pool slots being
+# their numbers.
 CLUB_DROP_IN_NAME = 0x2F
 CLUB_DROP_IN_SEARCH = bytes.fromhex("59ae0eaf0fafe6a2e753870000000717aee8aee9b902af48afeaaeebafcaafecafedb504b907b2ee")
-CLUB_EA_ZONE = 0x1F
-CLUB_LOBBY_STRINGS = ("OSDK_LOBBY", "selectedFilterId", "default", "gLoadRoomListCb",
-                      "gControllerIDCurrentScreen", "gLoginMenuAction")
+CLUB_LOBBY_STRINGS = (  # (constant, what it held, what it holds)
+    (0xE7, "QuickMatch", "gLoadRoomListCb"),
+    (0xEA, "ONLINE_SIDESELECT", "selectedFilterId"),
+    (0xEC, "MatchmakingScreenCustomization", "default"),
+)
+
+
+def const_string(const, index):
+    """The string constant `index` of a constant file (None when it is not a string)."""
+    items = struct.unpack_from(">I", const, 0x1C)[0]
+    kind, at = struct.unpack_from(">II", const, items + 8 * index)
+    return const[at:const.index(b"\0", at)].decode("latin1") if kind == 1 else None
 
 
 def set_string(const, index, text):
@@ -270,17 +285,16 @@ def set_string(const, index, text):
 
 def club_lobby(script, const):
     """(script, constant file) with EASHL's Drop-In Game opening the lobby."""
-    if script.count(CLUB_DROP_IN_SEARCH) != 1:
+    if script.count(CLUB_DROP_IN_SEARCH) != 1 or const_string(const, CLUB_DROP_IN_NAME) != "TXT_EASHL_RANKED_QUICKMATCH"             or any(const_string(const, i) != was for i, was, _ in CLUB_LOBBY_STRINGS):
         raise ValueError("EASHL's Drop-In search was not found (unexpected game version?)")
-    const = set_string(const, CLUB_DROP_IN_NAME, CLUB_LOBBY_STRINGS[0])
+    const = set_string(const, CLUB_DROP_IN_NAME, "OSDK_LOBBY")
     ids = {}
-    for text in CLUB_LOBBY_STRINGS[1:]:
-        const, ids[text] = add_string(const, text)
-    get_member = bytes((0x4E,))
+    for index, _, text in CLUB_LOBBY_STRINGS:
+        const = set_string(const, index, text)
+        ids[text] = index
+    # {selectedFilterId: "default"}, 1 argument, _global, "gLoadRoomListCb", call method and pop.
     code = (push_const(ids["selectedFilterId"]) + push_const(ids["default"]) + bytes.fromhex("5a43") +
-            push_reg(2) + push_const(ids["gLoadRoomListCb"]) + get_member +
-            push_reg(2) + bytes((0xAF, CLUB_EA_ZONE)) + push_const(ids["gControllerIDCurrentScreen"]) + get_member +
-            push_byte(3) + push_reg(2) + push_const(ids["gLoginMenuAction"]) + bytes((0x5D,)))
+            bytes.fromhex("5a") + push_reg(2) + push_const(ids["gLoadRoomListCb"]) + bytes((0x5D,)))
     if len(code) > len(CLUB_DROP_IN_SEARCH):
         raise ValueError("the lobby call does not fit")
     code += no_op(len(CLUB_DROP_IN_SEARCH) - len(code))
