@@ -35,7 +35,9 @@ GAME_ID_RE = re.compile(r"^\d{1,20}$")
 
 # Watch on the website (contract C10): a request for the account's running game.
 SPECTATE_TTL = 60            # a request the game hasn't taken by then is dropped
-CLIENT_TTL = 15              # a game that polled within this is "open"
+CLIENT_TTL = 15              # a game that polled within this (or is holding a poll) is "open"
+SPECTATE_HOLD = 25           # longest a game's poll is held (it times out just after)
+SPECTATE_MAX_HELD = 400      # polls held at once, server-wide (each a sleeping server thread)
 SPECTATE_RESULTS = ("joined", "busy", "not_online", "failed")
 
 RINK_MAX_BODY = 64 * 1024    # a second of samples is ~4 KB
@@ -58,9 +60,11 @@ class Observers:
     """The games the in-game lobby lists as watchable, with their delay, mode and spectators:
     the Blaze server's spectatable list, polled."""
 
-    def __init__(self, blaze_api: str | None, key: str | None):
+    def __init__(self, blaze_api: str | None, key: str | None, active=None):
         self.base = (blaze_api or "").rstrip("/")
         self.key = key or ""
+        # Whether any game is going on (the presence report, in memory): no poll otherwise.
+        self.active = active or (lambda: True)
         self._lock = threading.Lock()
         self._games: dict[str, dict] = {}  # game id -> {"delay", "mode", "watchers"}
         self._games_at = 0.0
@@ -117,7 +121,9 @@ class Observers:
     def run(self) -> None:
         while True:
             try:
-                self.poll()
+                # No game going on: no HTTP call to Blaze (the old list expires by WATCHERS_TTL).
+                if self.active():
+                    self.poll()
             except Exception:
                 log.exception("observers: watcher poll")
             time.sleep(WATCHERS_POLL)
@@ -129,38 +135,75 @@ class Observers:
 
 class RemoteSpectate:
     """Website Watch -> the account's running game (contract C10). One request per account;
-    the game takes it once (GET /api/spectate/pending), then acks the outcome. In memory."""
+    the game takes it once (GET /api/spectate/pending), then acks the outcome. In memory.
+
+    The game long-polls: pending() holds its request up to `wait` seconds on a per-account
+    Condition and answers as soon as request() is made for that account. An open game then
+    costs ~2 requests a minute; a held one is a thread asleep in wait(), no CPU."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._pending: dict[int, dict] = {}   # account -> {id, gameId, mode, created, taken}
         self._results: dict[int, tuple[str, str]] = {}  # account -> (request id, result)
-        self._seen: dict[int, float] = {}     # account -> its game's last poll
+        self._seen: dict[int, float] = {}     # account -> its game's last poll (start or end)
+        self._held: dict[int, int] = {}       # account -> long-polls being held now
+        self._wake: dict[int, threading.Condition] = {}  # account -> its wake-up (shares _lock)
+        self._held_total = 0
+
+    def _client_open_locked(self, uid: int, now: float) -> bool:
+        # A held long-poll is an open game, however long ago it started.
+        return self._held.get(uid, 0) > 0 or now - self._seen.get(uid, 0) <= CLIENT_TTL
 
     def client_open(self, uid: int, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         with self._lock:
-            return now - self._seen.get(uid, 0) <= CLIENT_TTL
+            return self._client_open_locked(uid, now)
 
     def request(self, uid: int, game_id: str, mode: str, now: float | None = None) -> dict:
-        """Stores the request (replacing an earlier one); {"status": "sent"|"no_client", "id"}."""
+        """Stores the request (replacing an earlier one) and wakes that account's held poll;
+        {"status": "sent"|"no_client", "id"}."""
         now = time.time() if now is None else now
         rid = f"{int(now * 1000):x}-{uid}"
         with self._lock:
             self._pending[uid] = {"id": rid, "gameId": game_id, "mode": mode, "created": now, "taken": False}
             self._results.pop(uid, None)
-        return {"status": "sent" if self.client_open(uid, now) else "no_client", "id": rid}
+            if uid in self._wake:
+                self._wake[uid].notify_all()
+            sent = self._client_open_locked(uid, now)
+        return {"status": "sent" if sent else "no_client", "id": rid}
 
-    def pending(self, uid: int, now: float | None = None) -> dict | None:
-        """The game's poll: marks its client open; the request once, then None."""
+    def _take_locked(self, uid: int, now: float) -> dict | None:
+        p = self._pending.get(uid)
+        if not p or p["taken"] or now - p["created"] > SPECTATE_TTL:
+            return None
+        p["taken"] = True
+        return {"id": p["id"], "gameId": p["gameId"], "mode": p["mode"]}
+
+    def pending(self, uid: int, now: float | None = None, wait: float = 0) -> dict | None:
+        """The game's poll: marks its client open; the request once, then None. With `wait`,
+        held until a request comes or `wait` seconds pass (no more than SPECTATE_MAX_HELD at
+        once server-wide: past that it answers at once)."""
         now = time.time() if now is None else now
         with self._lock:
             self._seen[uid] = now
-            p = self._pending.get(uid)
-            if not p or p["taken"] or now - p["created"] > SPECTATE_TTL:
-                return None
-            p["taken"] = True
-            return {"id": p["id"], "gameId": p["gameId"], "mode": p["mode"]}
+            taken = self._take_locked(uid, now)
+            if taken or wait <= 0 or self._held_total >= SPECTATE_MAX_HELD:
+                return taken
+            cond = self._wake.setdefault(uid, threading.Condition(self._lock))
+            self._held[uid] = self._held.get(uid, 0) + 1
+            self._held_total += 1
+            try:
+                end = time.monotonic() + wait
+                while taken is None and (left := end - time.monotonic()) > 0:
+                    cond.wait(left)
+                    taken = self._take_locked(uid, time.time())
+            finally:
+                self._held[uid] -= 1
+                self._held_total -= 1
+                if not self._held[uid]:
+                    del self._held[uid], self._wake[uid]
+                self._seen[uid] = time.time()
+            return taken
 
     def ack(self, uid: int, rid: str, result: str) -> bool:
         with self._lock:
@@ -231,13 +274,18 @@ def clean_batch(b) -> dict | None:
 
 
 class RinkFeed:
-    """The live rink: batches observer copies post, kept a little while, served delayed."""
+    """The live rink: batches observer copies post, kept a little while, served delayed.
+
+    Each batch is encoded once, as its whole server-sent event, and every viewer is written
+    those same bytes. A viewer's thread sleeps on its game's Condition between batches and
+    heartbeats: an idle stream costs nothing, and a batch wakes only that game's viewers."""
 
     def __init__(self, key: str | None):
         self.key = key or ""
         self._lock = threading.Lock()
-        self._games: dict[str, collections.deque] = {}  # game id -> (received, seq, json)
+        self._games: dict[str, collections.deque] = {}  # game id -> (received, seq, event bytes)
         self._last: dict[str, float] = {}
+        self._wake: dict[str, threading.Condition] = {}  # game id -> its viewers' wake-up
         self._seq = 0
         self._streams = 0
 
@@ -247,6 +295,9 @@ class RinkFeed:
 
     def check_key(self, given: str) -> bool:
         return self.enabled and hmac.compare_digest(given.encode(), self.key.encode())
+
+    def _cond(self, game_id: str) -> threading.Condition:
+        return self._wake.setdefault(game_id, threading.Condition(self._lock))
 
     def ingest(self, game_id: str, raw: bytes) -> int:
         """Keeps a batch; returns how many samples it held."""
@@ -258,27 +309,46 @@ class RinkFeed:
             batch = None
         if batch is None:
             raise SpectateError(400, "that isn't a rink batch")
+        data = json.dumps(batch, separators=(",", ":"))
         now = time.time()
         with self._lock:
             for g in [g for g, at in self._last.items() if now - at > RINK_IDLE]:
                 self._games.pop(g, None), self._last.pop(g, None)
+                if g in self._wake:
+                    self._wake.pop(g).notify_all()  # its viewers see it gone and end
             if game_id not in self._games and len(self._games) >= RINK_MAX_GAMES:
                 raise SpectateError(503, "too many rinks")
             self._seq += 1
             self._games.setdefault(game_id, collections.deque(maxlen=RINK_KEEP)).append(
-                (now, self._seq, json.dumps(batch, separators=(",", ":"))))
+                (now, self._seq, f"id: {self._seq}\ndata: {data}\n\n".encode()))
             self._last[game_id] = now
+            if game_id in self._wake:
+                self._wake[game_id].notify_all()
         return len(batch["samples"])
+
+    def _live_locked(self, game_id: str, now: float) -> bool:
+        return game_id in self._games and now - self._last[game_id] <= RINK_IDLE
 
     def live(self, game_id: str) -> bool:
         with self._lock:
-            return game_id in self._games and time.time() - self._last[game_id] <= RINK_IDLE
+            return self._live_locked(game_id, time.time())
 
-    def due(self, game_id: str, after: int, delay: float, now: float | None = None) -> list[tuple[int, str]]:
+    def _due_locked(self, game_id: str, after: int, delay: float, now: float):
+        """(due batches newer than seq `after`, when the next one falls due or None)."""
+        out, next_at = [], None
+        for at, seq, event in self._games.get(game_id, ()):
+            if seq <= after:
+                continue
+            if at <= now - delay:
+                out.append((seq, event))
+            elif next_at is None:
+                next_at = at + delay
+        return out, next_at
+
+    def due(self, game_id: str, after: int, delay: float, now: float | None = None) -> list[tuple[int, bytes]]:
         """Batches newer than seq `after` that are at least `delay` seconds old."""
-        now = time.time() if now is None else now
         with self._lock:
-            return [(seq, data) for at, seq, data in self._games.get(game_id, ()) if seq > after and at <= now - delay]
+            return self._due_locked(game_id, after, delay, time.time() if now is None else now)[0]
 
     def open_stream(self) -> bool:
         with self._lock:
@@ -293,22 +363,35 @@ class RinkFeed:
 
     def stream(self, game_id: str, delay: float, write) -> None:
         """Writes the game's batches as server-sent events until it goes quiet or `write`
-        fails. Starts at the newest due batch: a viewer joins live, not a minute of backlog."""
-        # ponytail: a server thread per viewer, polled; RINK_MAX_STREAMS caps it. An async
-        # server or a CDN fan-out if the rink draws hundreds of viewers.
+        fails. Starts at the newest due batch: a viewer joins live, not a minute of backlog.
+        Writes happen outside the lock, so a slow viewer never holds up the others."""
+        # ponytail: a server thread per viewer (ThreadingHTTPServer), asleep between batches;
+        # RINK_MAX_STREAMS caps them. An async server or a CDN fan-out for hundreds of viewers.
         due = self.due(game_id, 0, delay)
         last = due[-1][0] - 1 if due else 0
-        started = beat = time.time()
+        started = beat = time.monotonic()
         write(b"retry: 5000\n\n")
-        while time.time() - started < RINK_STREAM_MAX:
-            now = time.time()
-            for seq, data in self.due(game_id, last, delay, now):
-                write(f"id: {seq}\ndata: {data}\n\n".encode())
-                last, beat = seq, now
-            if not self.live(game_id) and not self.due(game_id, last, delay):
+        while time.monotonic() - started < RINK_STREAM_MAX:
+            with self._lock:
+                now = time.time()
+                out, next_at = self._due_locked(game_id, last, delay, now)
+                live = self._live_locked(game_id, now)
+                if not out and (live or next_at is not None):
+                    # Asleep until a batch comes, one falls due, or the heartbeat is due.
+                    left = beat + RINK_HEARTBEAT - time.monotonic()
+                    if next_at is not None:
+                        left = min(left, next_at - now)
+                    if left > 0:
+                        self._cond(game_id).wait(left)
+                    now = time.time()
+                    out, next_at = self._due_locked(game_id, last, delay, now)
+                    live = self._live_locked(game_id, now)
+            if out:
+                write(b"".join(event for _, event in out))
+                last, beat = out[-1][0], time.monotonic()
+            elif not live and next_at is None:
                 write(b"event: end\ndata: {}\n\n")
                 return
-            if now - beat >= RINK_HEARTBEAT:
+            elif time.monotonic() - beat >= RINK_HEARTBEAT:
                 write(b": keepalive\n\n")
-                beat = now
-            time.sleep(0.25)
+                beat = time.monotonic()

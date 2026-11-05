@@ -1,6 +1,8 @@
 """Checks for spectate.py: python -m unittest test_spectate (from tools/matchserver)."""
 
 import json
+import threading
+import time
 import unittest
 
 import spectate
@@ -91,6 +93,37 @@ class RemoteSpectateTest(unittest.TestCase):
         self.assertEqual(r.pending(1, now=102)["gameId"], "43")
         self.assertFalse(r.ack(1, first["id"], "joined"))
 
+    def test_long_poll_wakes_on_request(self):
+        r = RemoteSpectate()
+        got = {}
+
+        def poll():
+            started = time.monotonic()
+            got["ask"], got["took"] = r.pending(1, wait=10), time.monotonic() - started
+        t = threading.Thread(target=poll)
+        t.start()
+        time.sleep(0.2)
+        self.assertTrue(r.client_open(1, now=time.time() + 3600))  # held: open however old
+        sent = r.request(1, "42", "teamplay")
+        t.join(5)
+        self.assertEqual(sent["status"], "sent")
+        self.assertEqual(got["ask"]["id"], sent["id"])
+        self.assertLess(got["took"], 2)
+
+    def test_long_poll_times_out(self):
+        r = RemoteSpectate()
+        started = time.monotonic()
+        self.assertIsNone(r.pending(1, wait=0.3))
+        self.assertGreaterEqual(time.monotonic() - started, 0.25)
+        self.assertEqual(r._held, {})  # nothing left behind
+
+    def test_long_poll_cap(self):
+        r = RemoteSpectate()
+        r._held_total = spectate.SPECTATE_MAX_HELD
+        started = time.monotonic()
+        self.assertIsNone(r.pending(1, wait=10))  # over the cap: answered at once
+        self.assertLess(time.monotonic() - started, 1)
+
     def test_accounts_apart(self):
         r = RemoteSpectate()
         r.request(1, "42", "teamplay", now=100)
@@ -152,6 +185,21 @@ class SpectateRoutesTest(unittest.TestCase):
         self.assertEqual((s["state"], s["client"]), ("busy", True))
         self.assertEqual(self.call("POST", "/api/spectate", {"gameId": "42"}, token)[1]["status"], "sent")
 
+    def test_long_poll_route_and_cached_sign_in(self):
+        _, b = self.call("POST", "/api/register", {"username": "user_3", "password": "correct horse"})
+        token = b["token"]
+        got = {}
+        t = threading.Thread(target=lambda: got.update(r=self.call("GET", "/api/spectate/pending?wait=10", token=token)))
+        t.start()
+        time.sleep(0.3)
+        self.assertEqual(self.call("POST", "/api/spectate", {"gameId": "42"}, token)[1]["status"], "sent")
+        t.join(5)
+        self.assertEqual(got["r"][0], 200)
+        self.assertEqual(got["r"][1]["gameId"], "42")
+        # Signing out ends the cached sign-in at once.
+        self.call("POST", "/api/logout", {}, token)
+        self.assertEqual(self.call("GET", "/api/spectate/status", token=token)[0], 401)
+
     def test_rate_limit(self):
         import matchserver
         _, b = self.call("POST", "/api/register", {"username": "user_2", "password": "correct horse"})
@@ -197,6 +245,35 @@ class FeedTest(unittest.TestCase):
             f.ingest("42", b"{}")
         with self.assertRaises(SpectateError):
             f.ingest("../x", raw)
+
+    def test_stream_wakes_on_ingest(self):
+        f = RinkFeed("k")
+        raw = json.dumps({"t": 5, "hz": 10, "samples": [sample()]}).encode()
+        f.ingest("42", raw)
+        got = []
+
+        class Done(Exception):
+            pass
+
+        def write(data):
+            got.append((time.monotonic(), data))
+            if len(got) == 3:  # retry, the first batch, then the one ingested later
+                raise Done
+
+        def view():
+            try:
+                f.stream("42", 0, write)
+            except Done:
+                pass
+        t = threading.Thread(target=view)
+        t.start()
+        time.sleep(0.3)
+        sent = time.monotonic()
+        f.ingest("42", raw)
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertTrue(got[2][1].startswith(b"id: 2\ndata: {"))
+        self.assertLess(got[2][0] - sent, 1)  # woken by the batch, not a poll interval
 
     def test_stream_ends_when_quiet(self):
         f = RinkFeed("k")

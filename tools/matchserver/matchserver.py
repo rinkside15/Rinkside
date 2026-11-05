@@ -119,8 +119,10 @@ production - passwords and tokens travel in request bodies/headers):
            website's Watch: the account's running game joins that game as a spectator. One request
            per account, kept SPECTATE_TTL; "no_client" when its game hasn't polled lately (it is kept
            anyway). 404 for a game that can't be watched; SPECTATES_PER_ACCOUNT every SPECTATE_WINDOW
-    GET    /api/spectate/pending  (auth: the game's)      -> {"id", "gameId", "mode"} once, else 204;
-           every call marks the account's game as open (src/online/spectate_remote.cpp)
+    GET    /api/spectate/pending?wait=N  (auth: the game's) -> {"id", "gameId", "mode"} once, else 204;
+           a long-poll: held up to N (at most SPECTATE_HOLD) seconds, answered at once when a Watch
+           comes for the account. A held or recent call marks its game as open
+           (src/online/spectate_remote.cpp)
     POST   /api/spectate/ack  (auth) {"id", "result": "joined"|"busy"|"not_online"|"failed"} -> {}
     GET    /api/spectate/status  (auth)                  -> {"id", "gameId", "state": "none" | "waiting" |
            "joining" | "expired" | a result, "client": the game polled lately}
@@ -186,7 +188,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_RESULTS
+from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
+                      SPECTATE_RESULTS)
 
 log = logging.getLogger("matchserver")
 
@@ -195,6 +198,13 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
+# A sign-in is looked up in the database at most this often per token (logout, a password
+# change and a rename drop it at once); the cache is emptied past AUTH_CACHE_MAX tokens.
+AUTH_CACHE_TTL, AUTH_CACHE_MAX = 60, 10000
+LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every visitor polls it)
+# Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
+# The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
+LOBBIES_INPUTS = ("/api/server/presence", "/api/live", "/api/server/telemetry")
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
@@ -343,6 +353,9 @@ class Accounts:
         self.login_by_user = RateLimit(LOGIN_FAILS_PER_USER, LOGIN_WINDOW)
         self.register_by_ip = RateLimit(REGISTERS_PER_IP, REGISTER_WINDOW)
         self._seen: dict[int, tuple[str, float]] = {}  # user id -> (username, last signed-in request)
+        # Recent sign-ins: token hash -> (user id, username, session expiry, cached at), so a
+        # signed-in request (the game's Watch long-poll, the website) skips the database.
+        self._auth_cache: dict[bytes, tuple[int, str, float, float]] = {}
         # Renamed accounts: lower-cased username -> the name their XUID is built from.
         self._id_names: dict[str, str] = {}
         with self._lock, self._db:
@@ -524,6 +537,7 @@ class Accounts:
                                  (user_id, old, now))
             self._id_names.pop(old.lower(), None)
             self._id_names[new_name.lower()] = id_name
+            self._forget_sessions_locked(user_id)  # cached sign-ins carry the old name
         log.info("account %s is now %s", old, new_name)
         return {"username": new_name, **self.name_info(user_id)}
 
@@ -543,6 +557,12 @@ class Accounts:
     def logout(self, token: str) -> None:
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (self._hash_token(token),))
+            self._auth_cache.pop(self._hash_token(token), None)
+
+    def _forget_sessions_locked(self, user_id: int) -> None:
+        """Drops an account's cached sign-ins (its sessions ended, or its name changed)."""
+        for h in [h for h, v in self._auth_cache.items() if v[0] == user_id]:
+            del self._auth_cache[h]
 
     def change_password(self, user_id: int, password: str, new_password: str, reset: bool = False) -> str:
         """A new password (the current one must be right, unless `reset`: a forgotten password,
@@ -565,6 +585,7 @@ class Accounts:
                              (salt, self._hash_password(new_password, salt), user_id))
             self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
+            self._forget_sessions_locked(user_id)
         return self._new_session(user_id)
 
     def _new_session(self, user_id: int) -> str:
@@ -720,15 +741,23 @@ class Accounts:
         return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
 
     def authenticate(self, token: str) -> tuple[int, str]:
+        h = self._hash_token(token)
+        now = time.time()
         with self._lock:
-            row = self._db.execute(
-                "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
-                "WHERE s.token_hash = ?",
-                (self._hash_token(token),),
-            ).fetchone()
-        if not row or row[2] < time.time():
+            hit = self._auth_cache.get(h)
+            if hit and now - hit[3] <= AUTH_CACHE_TTL:
+                row = hit[:3]
+            else:
+                row = self._db.execute(
+                    "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
+                    "WHERE s.token_hash = ?", (h,)).fetchone()
+                if row:
+                    if len(self._auth_cache) >= AUTH_CACHE_MAX:
+                        self._auth_cache.clear()
+                    self._auth_cache[h] = (row[0], row[1], row[2], now)
+        if not row or row[2] < now:
             raise ApiError(401, "not logged in")
-        self._seen[row[0]] = (row[1], time.time())
+        self._seen[row[0]] = (row[1], now)
         return row[0], row[1]
 
     def avatars(self, names) -> dict[str, str]:
@@ -1788,6 +1817,11 @@ class Presence:
             if games is not None:
                 self._games = live[:100]
         return len(statuses)
+
+    def any_games(self) -> bool:
+        """Whether the Blaze server lists any game now (no copying)."""
+        with self._lock:
+            return bool(self._games) and time.time() - self._at <= PRESENCE_TTL
 
     def games(self) -> list[dict]:
         """The games going on; none once the Blaze server goes quiet."""
@@ -2883,6 +2917,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
+    # /api/lobbies, built at most once per LOBBIES_CACHE_TTL and sent as the same bytes to
+    # every visitor. A post to one of LOBBIES_INPUTS starts a new build, so a caller never
+    # misses its own change. [built at (monotonic), writes seen, JSON bytes]
+    writes = [0]
+    lobbies_cache: list = [0.0, -1, b""]
+    lobbies_lock = threading.Lock()
+
+    def lobbies_raw() -> bytes:
+        with lobbies_lock:  # concurrent visitors wait for one build instead of each building
+            at, seen, raw = lobbies_cache
+            if seen == writes[0] and time.monotonic() - at < LOBBIES_CACHE_TTL:
+                return raw
+            lobbies_cache[:] = [time.monotonic(), writes[0], json.dumps(lobby_listing()).encode()]
+            return lobbies_cache[2]
 
     def online_listing() -> dict:
         """Who is online: signed in recently (RinkSide or the game's menus) or in a game
@@ -2954,7 +3002,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             log.debug("%s %s", self.address_string(), fmt % args)
 
         def _send(self, status: int, body: dict) -> None:
-            raw = json.dumps(body).encode()
+            self._send_raw(status, json.dumps(body).encode())
+
+        def _send_raw(self, status: int, raw: bytes) -> None:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
@@ -3242,6 +3292,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _dispatch(self, method: str) -> None:
             self._unread = method == "POST"
+            if method == "POST" and self.path.split("?", 1)[0].rstrip("/") in LOBBIES_INPUTS:
+                writes[0] += 1  # what /api/lobbies shows changed: its cached answer is rebuilt
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if gmc is not None and path.startswith("/nhl16_hm/"):
@@ -3401,7 +3453,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         telemetry.board(name, board)
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
-                    self._send(200, lobby_listing())
+                    self._send_raw(200, lobbies_raw())
                 elif method == "POST" and path == "/api/spectate":
                     b = self._body()
                     uid, name = self._user()
@@ -3418,7 +3470,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, out)
                 elif method == "GET" and path == "/api/spectate/pending":
                     uid, _ = self._user()
-                    p = remote.pending(uid)
+                    # ?wait=N: held up to N (<= SPECTATE_HOLD) seconds until a Watch comes.
+                    wait = self._query().get("wait", "0")
+                    p = remote.pending(uid, wait=min(int(wait), SPECTATE_HOLD) if wait.isdigit() else 0)
                     if p is None:
                         self.send_response(204)
                         self.end_headers()
@@ -3608,7 +3662,8 @@ class MatchServer:
                  ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
                  rink_key: str | None = None):
         self.accounts = Accounts(db)
-        self.observers = Observers(blaze_api, observer_key)  # who is watching each game
+        # The watchable games; asked of Blaze only while its presence report lists any game.
+        self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)

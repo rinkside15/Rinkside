@@ -577,6 +577,9 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
     def test_lobbies(self):
+        # This test changes the server's state behind its back (scores, presence age): no cached answer.
+        self.addCleanup(setattr, matchserver, "LOBBIES_CACHE_TTL", matchserver.LOBBIES_CACHE_TTL)
+        matchserver.LOBBIES_CACHE_TTL = 0
         self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "games": [], "queues": [], "players": 0})
         self.register("Alice")
         db = self.server.accounts._db
