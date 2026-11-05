@@ -126,6 +126,23 @@ Server processes (Blaze with its relays, the match server, and a node's relays) 
 | 9.4 | Match server: 3 open games idle 5 minutes, 1 website tab hidden, 20 SSE viewers (`curl.exe -N` x20) on a rink game | match server near idle between batches; hidden tab sends nothing | spectating.md "Load on a small server" |
 | 9.5 | Website Watch storm: 10 presses in 5 minutes on one account, then an 11th | the 11th refused (`SPECTATES_PER_ACCOUNT`) | the rate limit |
 
+## 10. Server performance (exp/server-perf)
+
+Four behaviour-preserving changes on the servers: the relay's per-tick and per-packet allocations, Blaze lookup indexes, coalesced game-list passes, and a presence club cache. Run 10.1-10.2 with the unit tests in section 1, and 10.3-10.5 before section 3: the observer runs assume the players' path is unchanged.
+
+| # | Command | Look for | Settles |
+|---|---|---|---|
+| 10.1 | `powershell -File tools\test_server_perf.ps1` | prints `all passed` | the relay's pooled tick and packet paths and the tick log writer |
+| 10.2 | `powershell -File tools\test_observers.ps1`; `powershell -File tools\test_observer_relay.ps1` | both exit 0 on the merged servers | the perf changes keep the observer paths |
+| 10.3 | `$env:NHL_DEDICATED_TICKLOG = "<r>\ticklog-<branch>"`; `otp_match.ps1 -Out <r>\perf-base-<branch> -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`, once on master and once on integrate/spectating | p1/p2 digests equal from kickoff in both runs; relay catch-up ticks and per-slot starved ticks within section 7's limits of master; "Play started (N ms...)" within ±5 s; the tick-log lines have the same shape (keys and order) on both | the relay changes preserve timing and the tick log |
+| 10.4 | As 10.3 with `-Versus` and `-Env "NHL_PROBE=1,NHL_VERSUS_REPEAT=1"` | the same comparisons | the same for Versus on the relay |
+| 10.5 | Manual Blaze checks, each compared with master on the website's `/api/online` and `/api/lobbies`: sign in, then again from a restarted game; join, leave and rejoin; matchmake twice in a row; sign out while in a lobby; the rig's lobby walk screenshots (`p_05_room`, `p_06_sides`); EASHL club and practice rooms still list their club's game; the browser head count updates within about 1 s; an EASHL club game card shows both clubs correctly, and its grouping updates with the next push after a player leaves | the same answers as master, apart from the differences below | the lookup indexes, the coalesced lists and the club cache |
+
+Known behaviour differences (not failures):
+- Game lists update up to 100 ms later, with one notification per burst.
+- Club grouping on the website can lag up to 60 s.
+- Blaze's indexes return the latest match where the old scan returned an arbitrary one. This only happens in states the code already treats as broken: two sessions on one connection id, duplicate names, or a player in two games.
+
 ## Open hypotheses
 
 Each is listed once; the step that settles it is in brackets.
