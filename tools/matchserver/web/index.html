@@ -1015,12 +1015,15 @@
     } else {
       who = chips(g.players);
     }
-    // Watching happens inside the game: its online lobby lists matches in progress. Only on a
-    // server with watching on (it then sends "watchers"), and only for a match being played.
-    const watching = Array.isArray(g.watchers) ? g.watchers.length : -1;
-    const watch = watching >= 0 && g.playing ? `<p class="watch-how">Watch it in your game: Online &gt; Lobby &gt; ${esc(g.mode)} lobby, then pick this match.</p>
+    // Watching happens inside the game: its online lobby lists the matches it can watch, and
+    // Watch here sends the viewer's running game to one. Only for a game the server marks
+    // watchable; the count and the rink show wherever the server sends them.
+    const watching = Array.isArray(g.watchers) ? g.watchers.length : 0;
+    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Live rink</button>` : "";
+    const watch = g.watchable || rinkBtn || watching ? `${g.watchable ? `<p class="watch-how">${howTo(g.mode)}</p>` : ""}
       <div class="watch-row">
-        ${g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Live rink</button>` : ""}
+        ${g.watchable ? `<button type="button" class="pill" data-spectate="${esc(g.id)}" data-mode="${esc(g.mode)}">Watch</button>` : ""}
+        ${rinkBtn}
         ${watching ? `<span class="count">${num(watching)} watching</span>` : ""}</div>` : "";
     return `<article class="card room game${sc ? " has-board" : ""}">
       <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
@@ -1052,9 +1055,55 @@
   loadLobbies();
   setInterval(loadLobbies, 15000);
 
-  // --- The live rink -----------------------------------------------------------------
+  // --- Watch: the viewer's running game joins the match (contract C10) ----------------
   const watchNote = $("#watchNote");
   function note(html) { watchNote.innerHTML = html; watchNote.hidden = !html; }
+  function howTo(mode) { return `Watch it in your game: Online &gt; Lobby &gt; ${esc(mode)} lobby, then pick this match.`; }
+  // The request is stored on the server; the game polls for it, joins, and answers. This page
+  // asks how it went every 2 s for up to a minute.
+  let spectating = null; // {id, timer, until}
+  const SPECTATE_SAYS = {
+    joined: "Joined: enjoy the match.",
+    busy: "You're in a match: finish it first.",
+    not_online: "Couldn't join: go online in your game, then press Watch again.",
+    failed: "Couldn't join.",
+    expired: "Couldn't join.",
+  };
+  function stopSpectating() {
+    if (spectating) clearTimeout(spectating.timer);
+    spectating = null;
+  }
+  function spectateTick() {
+    if (!spectating) return;
+    const mine = spectating;
+    call("GET", "/api/spectate/status").then((s) => {
+      if (spectating !== mine || s.id !== mine.id) return;
+      if (SPECTATE_SAYS[s.state]) { note(SPECTATE_SAYS[s.state]); stopSpectating(); return; }
+      if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
+      note(s.client || s.state === "joining" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
+      mine.timer = setTimeout(spectateTick, 2000);
+    }).catch(() => {
+      if (spectating !== mine) return;
+      if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
+      mine.timer = setTimeout(spectateTick, 2000);
+    });
+  }
+  function spectate(btn) {
+    if (!me) {
+      note(`<a href="#signin">Sign in</a> and Watch sends your open game straight to this match. Or: ${howTo(btn.dataset.mode)}`);
+      return;
+    }
+    stopSpectating();
+    btn.disabled = true;
+    call("POST", "/api/spectate", { gameId: btn.dataset.spectate }).then((d) => {
+      note(d.status === "sent" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
+      spectating = { id: d.id, until: Date.now() + 60000 };
+      spectating.timer = setTimeout(spectateTick, 2000);
+    }).catch((e) => note(e.status === 401 ? `<a href="#signin">Sign in</a> again to watch from here.` : esc(e.message)))
+      .finally(() => { btn.disabled = false; });
+  }
+
+  // --- The live rink -----------------------------------------------------------------
   // The live rink: one game at a time, fed by the server's event stream. A batch is a second
   // of samples; they are drawn one per 100 ms, so the rink moves rather than jumps.
   let rink = null; // {es, timer, queue, away, home}
@@ -1097,7 +1146,7 @@
     const es = new EventSource(`/api/rink/${encodeURIComponent(btn.dataset.rink)}/stream`);
     rink = { es, queue: [], away: btn.dataset.away, home: btn.dataset.home, timer: setInterval(rinkTick, 100) };
     $("#rinkTitle").textContent = `Live rink: ${btn.dataset.mode}`;
-    $("#rinkLine").textContent = "Connecting. The rink runs a little behind the game.";
+    $("#rinkLine").textContent = "Connecting.";
     lastLine = "";
     $("#rinkPanel").hidden = false;
     es.onmessage = (e) => {
@@ -1116,6 +1165,8 @@
   }
   $("#rinkClose").addEventListener("click", closeRink);
   $("#games").addEventListener("click", (e) => {
+    const w = e.target.closest("button[data-spectate]");
+    if (w) return spectate(w);
     const r = e.target.closest("button[data-rink]");
     if (r) openRink(r);
   });
