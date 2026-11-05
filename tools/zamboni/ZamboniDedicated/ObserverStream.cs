@@ -86,13 +86,18 @@ public sealed class ObserverStream
     // The streams of this process's relays by game id, for Revoke.
     private static readonly ConcurrentDictionary<ulong, ObserverStream> Streams = new();
 
-    // Blaze took this observer out of the game (an in-game spectator left, C8): its stream ends
-    // and its token opens no other on this relay. Relays in this process only.
+    // Blaze took this observer out of the game (C8, C11): its stream ends and its token opens no
+    // other on this relay. By game id for relays in Blaze's process; a managed relay gets the
+    // node's stdin command (Dedicated.RevokeObserver).
     public static void Revoke(ulong gameId, string name)
     {
-        if (!Streams.TryGetValue(gameId, out var stream)) return;
-        lock (stream._lock) stream._revoked.Add(name);
-        foreach (var o in stream.Live().Where(o => o.Name == name)) stream.Drop(o, "Blaze took it out of the game");
+        if (Streams.TryGetValue(gameId, out var stream)) stream.Revoke(name);
+    }
+
+    public void Revoke(string name)
+    {
+        lock (_lock) _revoked.Add(name);
+        foreach (var o in Live().Where(o => o.Name == name)) Drop(o, "Blaze took it out of the game");
     }
 
     private readonly string _key;

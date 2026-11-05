@@ -116,6 +116,9 @@ public static class Observers
         bool was = game?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
         if (was) game!.WatchCountChanged();
         ObserverStream.Revoke(ticket.GameId, ticket.Name);
+        // C11: a relay on a node hears it over the node link.
+        if (game != null && GameServerCommunicator.Link is NodeLinkProvider nodes && Guid.TryParse(game.ReplicatedGameData.mUUID, out var uuid))
+            _ = nodes.Server.Revoke(uuid, ticket.Name);
         if (ticket.Spectator) observer.Observer = null;
         return was;
     }

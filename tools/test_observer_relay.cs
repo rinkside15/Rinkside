@@ -59,6 +59,11 @@ internal static class ObserverRelayTests
         ]);
         Check(Convert.ToHexString(frame) == "120000000107000000000202000202" + "00AABB01010000", "TICK vector: " + Convert.ToHexString(frame));
         Check(Convert.ToHexString(ObserverStream.LiveFrame(7)) == "050000000207000000", "LIVE vector");
+        var revoke = ManagedCommand.Parse("""{"cmd":"revoke","name":"@Observer1"}""");
+        Check(revoke.Kind == ManagedCommandKind.Revoke && revoke.Name == "@Observer1" &&
+              ManagedCommand.Parse("""{"cmd":"revoke"}""").Kind == ManagedCommandKind.Invalid &&
+              ManagedEvent.Revoked("@Observer1") == """{"ev":"revoked","name":"@Observer1"}""",
+              "managed revoke command and its reply (C11)");
         Check(Convert.ToHexString(ObserverStream.LobbyFrame(7, 1, [0xAA, 0xBB])) == "0A00000003070000000102" + "00AABB", "LOBBY vector");
 
         // C3b payload: the header before "gamedata" goes, from the first fragment and as many

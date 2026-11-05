@@ -42,9 +42,9 @@ public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, i
     }
 }
 
-public enum ManagedCommandKind { Join, Stop, Invalid }
+public enum ManagedCommandKind { Join, Stop, Revoke, Invalid }
 
-public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte Slot = 0, string Ip = "", string Error = "")
+public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte Slot = 0, string Ip = "", string Error = "", string Name = "")
 {
     public static ManagedCommand Parse(string line)
     {
@@ -59,6 +59,11 @@ public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte S
             {
                 case "stop":
                     return new ManagedCommand(ManagedCommandKind.Stop);
+                // C11: Blaze took this observer out of the game.
+                case "revoke":
+                    if (root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } nameValue)
+                        return new ManagedCommand(ManagedCommandKind.Revoke, Name: nameValue);
+                    return Invalid("revoke needs name (string)");
                 case "join":
                     if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetUInt32(out var idValue) &&
                         root.TryGetProperty("slot", out var slot) && slot.ValueKind == JsonValueKind.Number && slot.TryGetByte(out var slotValue) &&
@@ -84,6 +89,7 @@ public static class ManagedEvent
     public static string JoinResult(uint id, bool ok) => $"{{\"ev\":\"join_result\",\"id\":{id},\"ok\":{(ok ? "true" : "false")}}}";
     public static string PlayerLeaving(byte slot) => $"{{\"ev\":\"player_leaving\",\"slot\":{slot}}}";
     public const string PlayStarted = "{\"ev\":\"play_started\"}";
+    public static string Revoked(string name) => $"{{\"ev\":\"revoked\",\"name\":{JsonSerializer.Serialize(name)}}}";
     public const string Stopped = "{\"ev\":\"stopped\"}";
     // A good observer hello: Blaze takes that observer's sign-in only from this address.
     public static string ObserverHello(string name, string ip) =>

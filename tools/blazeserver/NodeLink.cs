@@ -338,6 +338,15 @@ public sealed class NodeLinkServer
         return Status(await Request(node, new Dictionary<string, object> { ["t"] = "destroy", ["uuid"] = uuid }));
     }
 
+    // C11: the node's relay for this game closes that observer's stream. No id, no reply, as
+    // the in-process ObserverStream.Revoke.
+    public async Task Revoke(Guid uuid, string name)
+    {
+        if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
+        try { await Send(node, new { t = "revoke", uuid, name }); }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+    }
+
     public async Task Reset(string[] protocols)
     {
         foreach (var node in _nodes.Values)

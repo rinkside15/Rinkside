@@ -976,6 +976,9 @@ public sealed class Dedicated
         return IPAddress.IsLoopback(ip) ? "loopback" : ip.ToString();
     }
 
+    // C11: the node's revoke command (managed relays).
+    public void RevokeObserver(string name) => _observerStream?.Revoke(name);
+
     private bool HasJoiningSlot(IPAddress sender)
     {
         lock (_joiningPlayers) return _joiningPlayers.TryGetValue(JoinKey(sender), out var slots) && slots.Count > 0;

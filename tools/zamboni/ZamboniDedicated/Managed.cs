@@ -84,6 +84,10 @@ internal static class Managed
                 case ManagedCommandKind.Stop:
                     stopRequested.Set();
                     return;
+                case ManagedCommandKind.Revoke:
+                    server.RevokeObserver(command.Name);
+                    Emit(ManagedEvent.Revoked(command.Name));
+                    break;
                 default:
                     Emit(ManagedEvent.Error(command.Error));
                     break;
