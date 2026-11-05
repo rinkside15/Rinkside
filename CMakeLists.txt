@@ -133,6 +133,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.
     target_sources(nhllegacy PRIVATE src/fast_boot.cpp)
+    # One match per seed for CPU benchmarks (NHL_DEV_BENCHSEED, src/dev_bench_seed.cpp).
+    target_sources(nhllegacy PRIVATE src/dev_bench_seed.cpp)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)

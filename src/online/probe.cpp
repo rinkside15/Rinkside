@@ -48,6 +48,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "src/account.h"
 #include "src/online/probe.h"
+#include "src/sim_pass.h"
 
 REX_EXTERN(__imp__sub_8360E5B0);
 REX_EXTERN(__imp__sub_83371880);
@@ -227,7 +228,8 @@ void EndATick(uint8_t* base) {
   const uint32_t game = REX_LOAD_U32(kCurrentGame);
   g_in_play.store(game && REX_LOAD_U32(game + 0x2C) == 1);
   const uint32_t input = REX_LOAD_U32(kInputSystem);
-  nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0);
+  const bool live = ReadPlayState(base).live();
+  nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0, a, live);
   if (!g_watching.exchange(true)) std::thread(Watch).detach();
 }
 
@@ -296,6 +298,7 @@ extern "C" REX_FUNC(sub_83371880) {
 extern "C" REX_FUNC(sub_83438728) {
   if (!g_on) return __imp__sub_83438728(ctx, base);
   const uint32_t vtable = REX_LOAD_U32(ctx.r3.u32);
+  if (vtable == kAiModule0) nhl::dev::BenchSeedBeforeATick(base);
   const int64_t start = Now();
   __imp__sub_83438728(ctx, base);
   const float ms = float((Now() - start) / 1e6);
