@@ -428,3 +428,24 @@ fn tick_log_ships_through_a_store_outage() {
     assert!(!dir.join(&g).exists(), "the instance directory goes once shipped");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn observer_hello_goes_up_and_revoke_goes_down() {
+    let node = Node::start("observer", (47730, 47732));
+    let (mut b, _) = node.accept(&KEY);
+    b.send(welcome(&[]));
+    let g = guid(1);
+    b.send(reserve(1, &g));
+    assert_eq!(b.recv("result")["status"], "ok");
+    // The relay got Blaze's game id (the reserve's 7), and NHL_DEDICATED_OBSERVER_KEY only if the node has it.
+    node.expect("relay_log", |v| v["line"].as_str().is_some_and(|l| l.contains(r#""ev":"observer_args","game_id":7"#)));
+
+    udp(47730, "observer @Observer1 192.0.2.10");
+    assert_eq!(b.recv("observer_hello"), json!({"t": "observer_hello", "uuid": g, "name": "@Observer1", "ip": "192.0.2.10"}));
+    node.expect("observer_hello", |v| v["delivered"] == true);
+
+    b.send(json!({"t": "revoke", "uuid": g, "name": "@Observer1"}));
+    node.expect("relay_log", |v| v["line"].as_str().is_some_and(|l| l.contains(r#""ev":"revoked","name":"@Observer1""#)));
+    // An unknown game is ignored, not answered.
+    b.send(json!({"t": "revoke", "uuid": guid(9), "name": "@Observer1"}));
+}

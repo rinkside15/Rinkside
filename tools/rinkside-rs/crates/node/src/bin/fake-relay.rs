@@ -48,6 +48,12 @@ fn main() {
         linger();
     }
     say(&format!(r#"{{"ev":"ready","port":{port}}}"#));
+    // Reports the observer arguments so a test can see what the node passed.
+    say(&format!(
+        r#"{{"ev":"observer_args","game_id":{},"key":{}}}"#,
+        args.iter().position(|a| a == "--game-id").and_then(|i| args.get(i + 1)).map_or("null".into(), |g| g.clone()),
+        std::env::var("NHL_DEDICATED_OBSERVER_KEY").is_ok()
+    ));
 
     thread::spawn(move || {
         let mut buf = [0u8; 512];
@@ -55,6 +61,7 @@ fn main() {
             let msg = String::from_utf8_lossy(&buf[..n]).to_string();
             match msg.split_whitespace().collect::<Vec<_>>().as_slice() {
                 ["leave", slot] => say(&format!(r#"{{"ev":"player_leaving","slot":{slot}}}"#)),
+                ["observer", name, ip] => say(&format!(r#"{{"ev":"observer_hello","name":"{name}","ip":"{ip}"}}"#)),
                 ["play"] => say(r#"{"ev":"play_started"}"#),
                 ["ticks", n] => (0..n.parse().unwrap_or(0)).for_each(|i: u32| ticklog(&format!(r#"{{"k":"tick","n":{i}}}"#))),
                 ["end"] => {
@@ -75,6 +82,7 @@ fn main() {
                 let ok = v["slot"].as_u64().is_some_and(|s| s < max_players as u64);
                 say(&format!(r#"{{"ev":"join_result","id":{},"ok":{ok}}}"#, v["id"]));
             }
+            Some("revoke") => say(&format!(r#"{{"ev":"revoked","name":{}}}"#, v["name"])),
             Some("stop") => break,
             _ => say(r#"{"ev":"error","msg":"bad command"}"#),
         }

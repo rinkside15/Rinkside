@@ -30,10 +30,14 @@ pub struct Relay {
 }
 
 /// `tick_dir`: the relay writes its tick log there (NHL_DEDICATED_TICKLOG), for the node to ship.
+/// `game_id`: Blaze's game id, which the relay needs to match observer tokens (`--game-id`).
+/// NHL_DEDICATED_OBSERVER_KEY is not set here: the relay inherits the node's environment, and
+/// `relay.env` overrides it, so it is the same value Blaze signs tokens with when set on the node.
 pub fn spawn(
     cfg: &config::Relay,
     port: u16,
     max_players: i32,
+    game_id: u64,
     tick_dir: Option<&Path>,
 ) -> io::Result<(Arc<Ctl>, ChildStdout, ChildStderr, u32)> {
     let mut cmd = Command::new(&cfg.command);
@@ -43,6 +47,10 @@ pub fn spawn(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // The relay rejects --game-id 0, and a game without an id has no observers anyway.
+    if game_id > 0 {
+        cmd.args(["--game-id", &game_id.to_string()]);
+    }
     if let Some(dir) = &cfg.work_dir {
         cmd.current_dir(dir);
     }
@@ -81,6 +89,11 @@ pub fn watch(node: Arc<Node>, port: u16, tags: Value, out: ChildStdout, err: Chi
                     }
                 }
                 Some("play_started") => node.on_play_started(port),
+                Some("observer_hello") => {
+                    if let (Some(name), Some(ip)) = (v["name"].as_str(), v["ip"].as_str()) {
+                        node.on_observer_hello(port, name, ip);
+                    }
+                }
                 Some("stopped") => {}
                 _ => {
                     let mut ev = tags.clone();

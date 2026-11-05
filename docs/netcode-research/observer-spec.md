@@ -392,4 +392,8 @@ Four agents built against this in parallel. Changes are recorded here.
   - It lists every game the in-game lists offer as watchable (C8's test), watched or not.
   - `watchers` holds C8 spectators only, by gamertag. Minted copies (C1) have no gamertag; C2 still lists them.
   - C1 and C2 are unchanged.
+- **C10. Node path (rinkside-node, branch exp/spectate-node).**
+  - The node starts each relay with `--game-id <reserve game_id>` (left out when 0), and the relay inherits `NHL_DEDICATED_OBSERVER_KEY` from the node's environment (`relay.env` overrides). It must equal Blaze's ObserverKey.
+  - Relay stdout `{"ev":"observer_hello","name","ip"}` goes up the link as `{"t":"observer_hello","uuid","name","ip"}` (matches NodeLink.cs). Dropped when the link is down.
+  - NEW, needs the C# side: Blaze sends `{"t":"revoke","uuid","name"}` on the link (no id, no reply) and the node writes `{"cmd":"revoke","name"}` to that game's relay stdin. ManagedCommand.cs has no `revoke` yet, and Blaze sends none.
 - **Not in the contract:** NHL_VERSUS_REPEAT. It is each copy's own env, and Blaze never sees it, so the mint answer cannot carry it. Whoever starts the observer copy must give it the same value as the players' copies (the rig passes one `-Env` to all three).
