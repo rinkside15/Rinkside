@@ -11,12 +11,14 @@ WEB = pathlib.Path(__file__).resolve().parent / "matchserver" / "web"
 W, H = 1472, 320
 GREEN, YELLOW, BLUE, GREY = (110, 190, 60), (235, 190, 40), (60, 130, 220), (200, 200, 200)
 PICTURES = {
-    # The room list (EASHL > Lobby).
-    "l.png": (40, (
-        ("A", GREEN, "Join a room to see its players and game sessions."),
-        ("", None, "In a room, X creates a game session (Public or Invite Only)."),
-        ("Y", YELLOW, "Create a room, with a password if you want it private."),
-        ("RS", GREY, "In your game session: invite friends."),
+    # The room list (EASHL > Lobby). Drop-In Game and Play > Online Team Play are gone from the
+    # menus: their games are made and joined here, which the first line says.
+    "l.png": (30, (
+        ("", None, "Drop-In and Online Team Play games are now played here, in the Lobby."),
+        ("A", GREEN, "Join the Team Play Lobby to meet players and join their game sessions."),
+        ("Y", YELLOW, "Or create your own room: open to everyone, or locked with a password."),
+        ("X", BLUE, "In a room, create a game session. Y lists the sessions you can join."),
+        ("RS", GREY, "In your game session, invite your friends."),
     )),
     # A room's screen: a smaller picture, so fewer and bigger lines.
     "r.png": (56, (
@@ -28,20 +30,30 @@ PICTURES = {
 
 
 def draw(name, size, lines):
+    """Lines of `size` px text, each after its button (a line with none, the first, is a bold
+    heading), as a block in the middle across and in the picture's top 80% (the room list's band ends in a
+    divider just under the picture)."""
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     text = ImageFont.truetype(str(WEB / "fonts" / "Archivo-Medium.ttf"), size)
-    button = ImageFont.truetype(str(WEB / "fonts" / "Archivo-ExtraBold.ttf"), int(size * 0.75))
-    # The room list's band ends in a divider just under the picture: the lines keep to its top 80%.
-    top, step = int(H * 0.04), int(H * 0.8) // len(lines)
-    r = int(size * 0.65)
-    left = 2 * r + 110
+    heading = ImageFont.truetype(str(WEB / "fonts" / "Archivo-Bold.ttf"), size)
+    button = ImageFont.truetype(str(WEB / "fonts" / "Archivo-ExtraBold.ttf"), int(size * 0.7))
+    step, r = int(size * 1.6), int(size * 0.6)
+    top = (int(H * 0.8) - step * len(lines)) // 2 + int(H * 0.02)
+    # The block in the middle across, too.
+    indent = 2 * r + 30
+    width = max(d.textlength(line, font=heading if not label else text) + (0 if not label else indent)
+                for label, _, line in lines)
+    margin = int((W - width) // 2)
+    left = margin + indent
     for i, (label, color, line) in enumerate(lines):
         cy = top + step * i + step // 2
-        if label:
-            cx, wide = left - r - 30, 8 if len(label) > 1 else 0
-            d.ellipse([cx - r - wide, cy - r, cx + r + wide, cy + r], fill=color + (255,))
-            d.text((cx, cy), label, font=button, fill=(20, 20, 20, 255), anchor="mm")
+        if not label:
+            d.text((margin, cy), line, font=heading, fill=(120, 200, 255, 255), anchor="lm")
+            continue
+        cx, wide = margin + r, int(r * 0.35) if len(label) > 1 else 0
+        d.ellipse([cx - r - wide, cy - r, cx + r + wide, cy + r], fill=color + (255,))
+        d.text((cx, cy), label, font=button, fill=(20, 20, 20, 255), anchor="mm")
         d.text((left, cy), line, font=text, fill=(235, 240, 245, 255), anchor="lm")
     out = WEB / name
     im.save(out, optimize=True)
