@@ -244,6 +244,15 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("POST", "tradeblock/1/add", {"tradeblock": [{"consoleKey": 1, "teamId": 1}, {"consoleKey": 2, "teamId": 0}]})
         self.assertEqual([d["consoleKey"] for d in self.league_call("GET", "tradeblock/1/list")[1]["tradeblock"]], [1])
 
+    def test_new_league_has_its_first_period(self):
+        # the hub shows the period's dates and games: 2 weeks from 2015-09-26 (months and days from 0)
+        info = next(c for c in self.call("GET", "global/competition/list?memberOnly=true")[1]["competition"]
+                    if c["competitionId"] == self.league)
+        self.assertEqual((info["tickStartYear"], info["tickStartMonth"], info["tickStartDay"]), (2015, 8, 25))
+        self.assertEqual((info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"]), (2015, 9, 8))
+        today = self.league_call("POST", "states/list", {"states": [{"type": 0, "tier": 0}]})[1]["states"][0]
+        self.assertEqual(today["value"], gmconnected.LEAGUE_START_DAY)
+
     def test_new_league_has_the_game_states(self):
         st = self.league_call("POST", "states/list", {"states": [{"type": 79, "tier": 0}, {"type": 19, "tier": 0}]})[1]
         self.assertEqual([s["value"] for s in st["states"]], [1, 71400000])
