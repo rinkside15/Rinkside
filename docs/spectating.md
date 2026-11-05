@@ -38,7 +38,7 @@ Not signed in, Watch offers sign-in and shows the in-game way instead.
 How it works:
 
 1. The website calls `POST /api/spectate {"gameId"}` with your website session. The match server keeps one request per account for 60 s.
-2. Your game asks the match server every 3 s (`GET /api/spectate/pending`, with the account token the launcher gave it; `src/online/spectate_remote.cpp`).
+2. Your game waits on the match server for it with a long-poll (`GET /api/spectate/pending?wait=25`, with the account token the launcher gave it; `src/online/spectate_remote.cpp`). The server holds the request up to 25 s and answers the moment a Watch comes, so an open game costs about 2 requests a minute. After a failure the game waits 5 s, doubling up to 2 minutes.
 3. It hands a request to the in-game join (`nhl::observer::RequestSpectate`, contract C9) and reports back with `POST /api/spectate/ack`.
 4. The website asks `GET /api/spectate/status` every 2 s, for up to a minute.
 
@@ -59,7 +59,7 @@ Above it are the score, period and clock. Only games an operator runs a rink cop
 | Setting | Environment fallback | What it does |
 |---|---|---|
 | `--blaze-api http://<host>:<ApiServerPort>/<ApiServerIdentifier>` | `RINKSIDE_BLAZE_API` | The Blaze server's API, e.g. `http://127.0.0.1:8082/nhl14`. |
-| `--observer-key-file <file>` | `RINKSIDE_OBSERVER_KEY` | The Blaze server's `ObserverKey`. With this key and `--blaze-api`, the match server reads the watchable games every 5 s (`GET <blaze api>/spectatable`), with their mode and spectators. The website's Watch needs it. |
+| `--observer-key-file <file>` | `RINKSIDE_OBSERVER_KEY` | The Blaze server's `ObserverKey`. With this key and `--blaze-api`, the match server reads the watchable games every 5 s (`GET <blaze api>/spectatable`), with their mode and spectators, but only while Blaze's presence report lists a game. The website's Watch needs it. |
 | `--rink-key-file <file>` | `RINKSIDE_RINK_KEY` | The key rink copies post with. The live rink is on only with it. |
 
 Routes (the module docstring has the full list):
@@ -68,6 +68,7 @@ Routes (the module docstring has the full list):
 - `POST /api/spectate`, `GET /api/spectate/pending`, `POST /api/spectate/ack` and `GET /api/spectate/status`: the website's Watch, above.
   - All four take the account's sign-in token.
   - At most 10 presses per account every 5 minutes (`SPECTATES_PER_ACCOUNT`, `SPECTATE_WINDOW`).
+  - `pending?wait=N` is held up to 25 s (`SPECTATE_HOLD`). At most 400 polls are held at once (`SPECTATE_MAX_HELD`); past that the server answers 204 at once and the game waits 5 s before asking again.
   - Requests live in memory, so a restart drops them.
 - `POST /api/rink/<gameId>` (header `X-Rink-Key`) takes one batch a second.
   - The server keeps the last 90 batches per game and checks every field.
@@ -77,8 +78,22 @@ Routes (the module docstring has the full list):
   - A `: keepalive` comment every 15 s.
   - An `end` event once the game has gone quiet for 90 s.
   - At most 200 streams at once, each on its own server thread.
+  - The server encodes each batch once and writes the same bytes to every viewer. Between batches and heartbeats a stream's thread sleeps on its game's wake-up, so an idle viewer costs no CPU.
 
-Behind Caddy, the SSE route needs no extra setting: Caddy flushes `text/event-stream` responses at once.
+Behind Caddy, neither route needs an extra setting. Caddy flushes `text/event-stream` responses at once, and by default has no read timeout that would cut a 25 s long-poll.
+
+### Load on a small server
+
+The match server shares a 2-core host with Blaze, the website and the relays, so the spectating paths keep their work small:
+
+| Path | What it costs |
+|---|---|
+| An open, online game waiting for a Watch | One held request every 25 s, about 2 a minute, instead of 20 with a 3 s poll. A held request is a sleeping thread: no CPU. |
+| Signed-in requests (the long-poll, the website) | The sign-in is looked up in the database at most once a minute per token (`AUTH_CACHE_TTL`); otherwise a SHA-256 and a dictionary lookup. Signing out, a password change and a rename drop it at once. |
+| `GET /api/lobbies` (every visitor, every 15 s) | Built at most once a second and sent to everyone as the same bytes (`LOBBIES_CACHE_TTL`). A presence, live-score or telemetry post rebuilds it at once. |
+| Live rink viewers | One JSON encoding per batch however many watch; a viewer's thread wakes only for its own game's batches and heartbeats, instead of 4 times a second. |
+| The spectatable poll | Every 5 s while Blaze lists a game; nothing when no game is on. |
+| A website tab | No timers while hidden: the lobby and who's-online refreshes, the Watch status checks and the rink all pause, and resume when the tab is shown. The Watch status checks run only while a request is pending, and stop on a final answer. |
 
 ### Blaze server
 
@@ -94,7 +109,7 @@ Each copy:
 - watches one match;
 - posts the positions it sees (`src/online/rink_feed.cpp`).
 
-Run the script on a Windows PC that has the game installed and a GPU. Every copy renders; there is no headless observer yet.
+Run the script on a Windows PC that has the game installed and a GPU. Every copy renders the game; there is no headless observer yet. The copies can't run on the 2-core server that hosts the match server, Blaze and the relays: run them on a separate gaming PC. Only their once-a-second posts reach the server.
 
 ```powershell
 $env:RINKSIDE_OBSERVER_KEY = "<ObserverKey>"
