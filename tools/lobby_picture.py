@@ -1,9 +1,8 @@
 """The EASHL > Lobby pictures: how the lobby works, drawn where the game shows a lobby view's and
 a room's picture. The Blaze server names them (RoomsComponent.PictureUrl: the view's
 OSDK.image0 is l.png, each room's r.png) and the match server serves them from
-tools/matchserver/web/. The room list's band is 920 x 200 (tools/ui_patch.py widens it) and a
-room screen's picture has about the same shape, so both are drawn at 1472 x 320, see-through
-around the text. Run it again after changing the text: python tools/lobby_picture.py"""
+tools/matchserver/web/. The room list's band is 920 x 200 (tools/ui_patch.py widens it), so it
+is drawn at 1472 x 320, see-through around the text; a room's screen gets an empty picture. Run it again after changing the text: python tools/lobby_picture.py"""
 import pathlib
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,12 +19,8 @@ PICTURES = {
         ("X", BLUE, "In a room, create a game session. Y lists the sessions you can join."),
         ("RS", GREY, "In your game session, invite your friends."),
     )),
-    # A room's screen: a smaller picture, so fewer and bigger lines.
-    "r.png": (56, (
-        ("X", BLUE, "Create a game session"),
-        ("Y", YELLOW, "See this room's sessions, join one"),
-        ("A", GREEN, "On a player: join or invite them"),
-    )),
+    # A room's screen: nothing (a room with no picture of its own would show the room list's).
+    "r.png": (56, ()),
 }
 
 
@@ -34,6 +29,8 @@ def draw(name, size, lines):
     heading), as a block in the middle across and in the picture's top 80% (the room list's band ends in a
     divider just under the picture)."""
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if not lines:
+        return save(im, name)
     d = ImageDraw.Draw(im)
     text = ImageFont.truetype(str(WEB / "fonts" / "Archivo-Medium.ttf"), size)
     heading = ImageFont.truetype(str(WEB / "fonts" / "Archivo-Bold.ttf"), size)
@@ -55,6 +52,10 @@ def draw(name, size, lines):
         d.ellipse([cx - r - wide, cy - r, cx + r + wide, cy + r], fill=color + (255,))
         d.text((cx, cy), label, font=button, fill=(20, 20, 20, 255), anchor="mm")
         d.text((left, cy), line, font=text, fill=(235, 240, 245, 255), anchor="lm")
+    save(im, name)
+
+
+def save(im, name):
     out = WEB / name
     im.save(out, optimize=True)
     print(out, out.stat().st_size, "bytes")

@@ -17,8 +17,8 @@ own and no second matchmaking system.
    password if its maker gives one: it shows a lock and asks for the password. A player room is always
    Team Play (the server sets its OSDK mode, whatever Create Room's Game Mode says).
    The band over the list (the view carousel's tile, widened by `ui_patch.patch_room_list`)
-   shows the view's picture `l.png`, and a room's screen the room's `r.png`: how the lobby
-   works (`tools/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
+   shows the view's picture `l.png`: how the lobby works (a room's screen gets the room's
+   `r.png`, empty: without it, it would show the room list's) (`tools/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
    them with ProtoHttp from `RoomsComponent.PictureUrl`: plain HTTP to the match server's port
    at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
    the extension check fails), `.png`/`.gif`/`.jpg`.
