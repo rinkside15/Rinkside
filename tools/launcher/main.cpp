@@ -44,7 +44,6 @@
 #include "renderer/core/rinkside_style.h"
 #include "tools/launcher/rosterpack.h"
 #include "tools/launcher/updater.h"
-#include "tools/launcher/watch.h"
 
 namespace fs = std::filesystem;
 using namespace launcher;
@@ -153,24 +152,6 @@ std::string ServerHost() {
   std::wstring url = Widen(g_cfg.server);
   if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return {};
   return Narrow(host);
-}
-
-// Whether `host` (a name or an IPv4 address) is the server's host or one of its addresses.
-bool IsServerHost(const std::string& host) {
-  const std::string server = ServerHost();
-  if (host.empty() || server.empty()) return false;
-  if (_stricmp(host.c_str(), server.c_str()) == 0) return true;
-  addrinfo hints{}, *found = nullptr;
-  hints.ai_family = AF_INET;
-  if (getaddrinfo(server.c_str(), nullptr, &hints, &found) != 0) return false;
-  bool same = false;
-  for (addrinfo* a = found; a && !same; a = a->ai_next) {
-    char ip[INET_ADDRSTRLEN] = {};
-    inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(a->ai_addr)->sin_addr, ip, sizeof(ip));
-    same = host == ip;
-  }
-  freeaddrinfo(found);
-  return same;
 }
 
 // Launches exe with extra environment variables; returns the process handle.
@@ -431,12 +412,10 @@ void ReportProblemButton() {
 // starts with these extra environment variables.
 Job g_launch_job;
 std::map<std::wstring, std::wstring> g_launch_env;
-std::wstring g_launch_args;
 bool g_launch_online = false;
 
-void StartGame(std::map<std::wstring, std::wstring> env, bool online, std::wstring args = {}) {
+void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
   g_launch_env = std::move(env);
-  g_launch_args = args.empty() ? GameArgs() : std::move(args);
   g_launch_online = online;
   const fs::path install = Widen(g_cfg.install_dir);
   const std::string server = g_cfg.server;
@@ -473,7 +452,7 @@ void FinishGameStart() {
   if (!r->error.empty()) note = " (rosters not updated: " + r->error + ")";
   else if (r->body.value("updated", false)) note = " with the latest rosters";
   std::string err;
-  HANDLE h = Launch(GamePath(), g_launch_args, g_launch_env, &err);
+  HANDLE h = Launch(GamePath(), GameArgs(), g_launch_env, &err);
   if (!h) {
     Toast(err);
     return;
@@ -488,29 +467,6 @@ void FinishGameStart() {
   }
 }
 
-// Watching (watch.h): a copy of the game that loads the match by itself and only watches.
-// It runs beside a game you play (its own save folder), signs in under the observer's name,
-// and gets no session or game ticket: it never acts as your account.
-// HYPOTHESIS: an observer copy needs neither the game tunnel nor a ticket; the Blaze server
-// admits its '@' name by the minted token, and it reaches the relay directly.
-void StartWatch(const WatchLink& w) {
-  if (!Installed()) {
-    Toast("Install the game first, then press Watch again");
-    g_page = "Install";
-    return;
-  }
-  if (g_launch_job.Busy()) return;
-  auto env = GameEnv();
-  env.erase(L"NHL_ACCOUNT_TOKEN");
-  env[L"NHL_ONLINE"] = L"1";
-  env[L"NHL_ONLINE_SERVER"] = Widen(ServerHost());
-  AddWatchEnv(w, env);
-  const fs::path saves = Config::Dir() / L"saves" / L"observer";
-  fs::create_directories(saves);
-  StartGame(std::move(env), false, L"--user_data_root \"" + saves.wstring() + L"\"");
-  Toast("Starting the game to watch: it finds the match by itself");
-}
-
 // Stats.
 Job g_stats_job;
 json g_stats;
@@ -522,53 +478,6 @@ void Section(const char* title) { rinkside::Section(title, g_font_semibold); }
 using rinkside::EloRankColor;
 using rinkside::EloRankIndex;
 using rinkside::EloRankName;
-
-std::string JsonScoreOrDash(const json& object, const char* key);
-
-// Live games with a Watch button (GET /api/lobbies, POST /api/watch), refreshed while shown.
-Job g_games_job, g_watch_job;
-json g_games;
-Clock::time_point g_games_at;
-
-void WatchSection() {
-  if (Clock::now() - g_games_at > std::chrono::seconds(15) && !g_games_job.Busy()) {
-    g_games_at = Clock::now();
-    g_games_job.Run([] { return Api("GET", "/api/lobbies"); });
-  }
-  if (auto r = g_games_job.Take(); r && r->ok()) g_games = r->body.value("games", json::array());
-  if (auto r = g_watch_job.Take()) {
-    const auto link = r->ok() ? ParseWatchLink(r->body.value("link", "")) : std::nullopt;
-    if (link) StartWatch(*link);
-    else Toast(r->ok() ? "The server sent an unexpected link" : r->error);
-  }
-  int shown = 0;
-  for (const json& g : g_games) {
-    // Watching is on only on a server that lists who is watching.
-    if (!g.is_object() || !g.contains("watchers") || !g.value("playing", false)) continue;
-    const json players = g.value("players", json::array());
-    const std::string first = players.empty() || !players[0].is_object() ? "" : players[0].value("username", "");
-    if (first.empty()) continue;
-    if (!shown++) Section("WATCH A GAME");
-    ImGui::PushID(shown);
-    std::string line = g.value("mode", "Game");
-    if (const json sc = g.value("score", json()); sc.is_object())
-      line += "   " + sc.value("away", "") + " " + JsonScoreOrDash(sc, "away_score") + " - " +
-              JsonScoreOrDash(sc, "home_score") + " " + sc.value("home", "");
-    const size_t watching = g["watchers"].is_array() ? g["watchers"].size() : 0;
-    if (watching) line += "   (" + std::to_string(watching) + " watching)";
-    ImGui::BeginDisabled(g_watch_job.Busy() || g_launch_job.Busy());
-    if (ImGui::Button("Watch", ImVec2(UI(110), UI(36)))) {
-      const json body = {{"player", first}};
-      g_watch_job.Run([body] { return Api("POST", "/api/watch", &body); });
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(line.c_str());
-    ImGui::PopID();
-  }
-  if (shown) ImGui::TextDisabled("Watching opens a second copy of the game, a little behind live.");
-}
 
 int JsonIntOr(const json& object, const char* key, int fallback = 0) {
   if (!object.is_object()) return fallback;
@@ -803,11 +712,10 @@ void PlayPage() {
     }
     ImGui::EndDisabled();
     if (g_launch_job.Busy()) ImGui::TextDisabled("Checking for roster updates...");
+    FinishGameStart();
     ImGui::TextDisabled(running ? "The game is running." : "Server: %s", ServerHost().c_str());
   }
   ImGui::EndChild();
-
-  WatchSection();
 
   Section("IN THE GAME");
   ImGui::TextWrapped("Choose Online Versus, then use Ranked Quick Match or create/browse a game. "
@@ -1559,26 +1467,6 @@ int main(int argc, char** argv) {
   std::snprintf(g_iso, sizeof(g_iso), "%s", g_cfg.last_iso.c_str());
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
-  // rinkside://watch links (the website's Watch button) open this launcher.
-  RegisterScheme(SelfPath().wstring());
-  if (argc >= 2 && std::strncmp(argv[1], "rinkside:", 9) == 0) {
-    const auto link = ParseWatchLink(argv[1]);
-    const std::string host = link ? link->stream.substr(0, link->stream.rfind(':')) : "";
-    // A link from any page could name any host: ask before watching one that isn't this
-    // launcher's server.
-    const std::string ask = "This link watches a game streamed from " + host + ", not from your RinkSide server (" +
-                            ServerHost() + ").\n\nWatch it?";
-    const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Watch"},
-                                                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"}};
-    const SDL_MessageBoxData box{SDL_MESSAGEBOX_WARNING, nullptr, "Watch a game", ask.c_str(), 2, buttons, nullptr};
-    int answer = 1;
-    if (!link) {
-      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Watch a game", "That watch link isn't valid.", nullptr);
-    } else if (IsServerHost(host) || (SDL_ShowMessageBox(&box, &answer) && answer == 1)) {
-      StartWatch(*link);
-      if (g_page != "Install") g_page = "Play";
-    }
-  }
   // The launcher a self-update replaced; it may still be closing for a moment.
   std::thread([] {
     for (int i = 0; i < 10; ++i, Sleep(1000)) CleanOldFiles(g_exe_dir);
@@ -1661,7 +1549,6 @@ int main(int argc, char** argv) {
     }
     if (FinishUpdate()) quit = true;
     FinishArtSync();
-    FinishGameStart();  // any page: a Watch link can start the game while signed out
     if (g_update_job.Busy()) {
       ImGui::TextColored(ImVec4(0.31f, 0.82f, 0.86f, 1), "Updating... %d%%", int(g_update_progress * 100));
     } else if (g_art_job.Busy() && g_art_total > 0) {
