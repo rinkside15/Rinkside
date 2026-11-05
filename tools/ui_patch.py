@@ -156,6 +156,12 @@ ROOM_LIST = "fe/ion/online/screens/rooms/roomlistscreen.big"
 ROOM_LIST_ARROW_ARG = bytes.fromhex("ae01af03af04af05a301334e")
 ROOM_LIST_ARROW_CALL = bytes.fromhex("5ab901af58a301345d")
 ROOM_LIST_ARROW_OFFSCREEN = bytes.fromhex("b6d8f0")  # push short -10000
+# The view's tile is its name over a picture (the view's OSDK.image0, from the Blaze server: how
+# the lobby works), fitted in CAROUSEL_ASSET_WIDTH x _HEIGHT (199 x 160) on a 250-wide panel, a
+# thumbnail in the middle of the empty band. Panel and picture get the band's width instead
+# (RoomListScreen's statics: push register 1, push constant, push short <value>, set member).
+ROOM_LIST_SIZES = bytes.fromhex("b901a30126b600fa4f" "b901a30124b600e34f" "b901a3013bb600c74f" "b901a3013ab600a04f")
+ROOM_LIST_SIZES_WIDE = bytes.fromhex("b901a30126b603c04f" "b901a30124b600e34f" "b901a3013bb603984f" "b901a3013ab600c84f")
 
 ZONE_ONLINE_MAIN = "fe/ion/external/ion_online/main/zoneonlinemain.big"
 # PlayerHubModule, which every online screen asks before it offers the Player Hub (R3, the
@@ -731,8 +737,11 @@ def patch_room_list(raw):
         raise ValueError("the room list's carousel arrows were not found (unexpected game version?)")
     pad = len(ROOM_LIST_ARROW_ARG) - len(ROOM_LIST_ARROW_OFFSCREEN)
     new = no_op(pad) + ROOM_LIST_ARROW_OFFSCREEN + ROOM_LIST_ARROW_CALL
-    out, how = replace_entry(raw, "0", script.replace(old, new))
-    return out, 1, how
+    if script.count(ROOM_LIST_SIZES) != 1:
+        raise ValueError("the room list's carousel sizes were not found (unexpected game version?)")
+    script = script.replace(old, new).replace(ROOM_LIST_SIZES, ROOM_LIST_SIZES_WIDE)
+    out, how = replace_entry(raw, "0", script)
+    return out, 2, how
 
 
 def patch_fut_menu(raw):
@@ -839,7 +848,7 @@ PATCHES = (
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
-    (ROOM_LIST, patch_room_list, "Community > Lobby's room list without the view carousel's arrows"),
+    (ROOM_LIST, patch_room_list, "EASHL > Lobby's room list without the view carousel's arrows, its picture as wide as the panel"),
     (ZONE_ONLINE_MAIN, patch_zone_online_main,"no Player Hub anywhere (R3, View Player HUB)"),
 )
 

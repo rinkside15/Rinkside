@@ -89,6 +89,20 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         ["OSDK.allowRoomInvites"] = "true"
     };
 
+    // The lobby's pictures: how it works (tools/lobby_picture.py). The room list's view tile
+    // shows the view's OSDK.image0 under its name, a room's screen the room's OSDK.image0 (a
+    // room list row would show its category's as a thumbnail: categories have none). The game
+    // loads them over plain HTTP (ProtoHttp; .png/.gif/.jpg) from an address of at most 31
+    // characters (it cuts a longer one): the match server's web/<name> on its own port at this
+    // machine's public address (CoreServerIp). None without a match server.
+    private static string PictureUrl(string name)
+    {
+        if (!Uri.TryCreate(Program.ZamboniConfig.MatchServerUrl, UriKind.Absolute, out var match) ||
+            match.Scheme != "http" || string.IsNullOrEmpty(Program.GameServerIp)) return "";
+        var url = $"http://{Program.GameServerIp}:{match.Port}/{name}";
+        return url.Length <= 31 ? url : "";
+    }
+
     private static RoomViewData View() => new()
     {
         mViewId = ViewId,
@@ -103,7 +117,9 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             ["OSDK.defaultView"] = "true",
             ["OSDK.createrooms"] = "true",
             ["OSDK.createmaxpop"] = UserRoomCapacity.ToString(),
-            ["OSDK.lounge"] = "false"
+            ["OSDK.lounge"] = "false",
+            // The tile's picture: how the lobby works (tools/lobby_picture.py).
+            ["OSDK.image0"] = PictureUrl("l.png")
         },
         mGameMetaData = new SortedDictionary<string, string>(),
         mMaxUserRooms = MaxUserRooms,
@@ -256,7 +272,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     {
         var data = room.Data;
         data.mPopulation = Population(room);
-        data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes);
+        data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes) { ["OSDK.image0"] = PictureUrl("r.png") };
         return data;
     }
 

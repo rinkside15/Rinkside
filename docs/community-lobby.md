@@ -16,6 +16,12 @@ own and no second matchmaking system.
    details; Y makes a player room (Player Rooms category, Team Play too), with a
    password if its maker gives one: it shows a lock and asks for the password. A player room is always
    Team Play (the server sets its OSDK mode, whatever Create Room's Game Mode says).
+   The band over the list (the view carousel's tile, widened by `ui_patch.patch_room_list`)
+   shows the view's picture `l.png`, and a room's screen the room's `r.png`: how the lobby
+   works (`tools/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
+   them with ProtoHttp from `RoomsComponent.PictureUrl`: plain HTTP to the match server's port
+   at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
+   the extension check fails), `.png`/`.gif`/`.jpg`.
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
    room (RB). A player who is in a game has a controller icon; selecting them
    shows that game's players and open slots; A on them offers
@@ -23,6 +29,12 @@ own and no second matchmaking system.
    Session screen (the host's settings: mode, players, DNF, private, co-op /
    club rules, period length, rules). A Private (invite-only) session is in no
    room's game list (`GameManager.Matches`): its players invite friends to it.
+   **Invite to Game** on a player makes a session and sends them an invite, and
+   RS **Invite Friends** in a session opens the overlay's friends list (`XamShowFriendsUI`,
+   `src/online/online.cpp`). Both go through the match server's game tunnel, which
+   delivers invites between friends, GM Connected league mates and players in one lobby
+   room (the Blaze server's presence: `Presence.room_mates`). Without the tunnel (a test
+   rig without `-Tunnel`) the game's own Xbox Live invite fails with a server error.
    OTP Club Rules start on and an Ejections row (off) follows Penalties; the session
    carries `Ejections` and `src/online/match_rules.cpp` decides by it
    (`src/online/session_settings.cpp`; the lobby's sessions use the room view
@@ -133,6 +145,11 @@ What the game itself does not offer here:
   (`ui_patch.player_hub_off`), so they do nothing.
 - One view and two permanent rooms; more (per mode, per region) are a list
   in `RoomsComponent`'s static constructor.
+
+Tested 2026-11-05 (rig with `-Tunnel`): the room list's and a room's pictures; Invite to
+Game from a room to a player who isn't a friend (delivered, accepted, both in Side Select);
+RS Invite Friends opening the friends list (its list is the overlay's, driven by a real
+controller, not the test pad).
 
 Tested 2026-11-05 (rig, `menu-revamp`): EASHL > Lobby, Team Play Lobby count (0, 1, 2), a
 lobby session (Club Rules on, Ejections off/on, both copies deciding the same rules), the

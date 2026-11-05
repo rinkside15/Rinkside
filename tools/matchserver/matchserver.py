@@ -1419,7 +1419,8 @@ class Matchmaker:
 #               (u64 xuid, u8 flags (1 = in the game now), char name[16])
 #   7 INVITE    out: u32 id, u64 to xuid, u8 n, session info[n]
 #               in (8): u32 id, u64 from xuid, char from name[16], u8 n, session info[n]
-#               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends)
+#               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends);
+#               friends, GM Connected league mates and players in one lobby room may invite
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
@@ -1447,6 +1448,7 @@ class Tunnel(threading.Thread):
         self._release = {}      # endpoint -> (launcher version, platform), from its game ticket
         self.gate: ReleaseGate | None = None  # online only on the newest release
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
+        self.presence: Presence | None = None  # players in one lobby room may too
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1528,6 +1530,8 @@ class Tunnel(threading.Thread):
         target = self.friends.user_for_xuid(to_xuid) if self.friends else None
         status = 2
         mates = self.gmc is not None and from_xuid and self.gmc.league_mates(from_xuid, to_xuid)
+        if sender and target and not mates and self.presence is not None:
+            mates = self.presence.room_mates(sender[1], target[1])
         if sender and target and (mates or self.friends.are_friends(sender[0], target[0])):
             status = 1
             if self.online(to_xuid):
@@ -1755,6 +1759,16 @@ class Presence:
                 if status.startswith("Queue: "):
                     counts[status[7:]] = counts.get(status[7:], 0) + 1
             return counts
+
+    def room_mates(self, a: str, b: str) -> bool:
+        """Both players are in one lobby room now (a room's members may invite each other to a
+        game session, friends or not: EASHL > Lobby's Invite to Game)."""
+        a, b = a.lower(), b.lower()
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return False
+            return any(a in names and b in names
+                       for names in ({m.lower() for m in r["members"]} for r in self._rooms))
 
     def rooms(self) -> list[dict]:
         """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
@@ -3367,6 +3381,7 @@ class MatchServer:
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
+        self.tunnel.presence = self.presence
         self.releases = ReleaseGate(updates)
         self.tunnel.gate = self.releases if updates else None
         self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
