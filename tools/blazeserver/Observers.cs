@@ -1,23 +1,33 @@
 #nullable enable
 using System.Collections.Concurrent;
+using System.Net;
+using Blaze3SDK.Blaze.GameManager;
 using ZamboniDedicated;
 
 namespace Zamboni3;
 
 // A pass for one observer (a hidden copy that plays a relay-hosted match from the relay's input
-// stream; docs/netcode-research/observer-spec.md, section 4). Its name signs in once.
-public sealed class ObserverTicket(string name, string token, ulong gameId, DateTimeOffset expires)
+// stream; docs/netcode-research/observer-spec.md, sections 4 and 12). Its name signs in once,
+// and only from an address that said its relay hello.
+public sealed class ObserverTicket(string name, string token, ulong gameId, DateTimeOffset minted, DateTimeOffset expires)
 {
     public string Name { get; } = name;
     public string Token { get; } = token;
     public ulong GameId { get; } = gameId;
+    public DateTimeOffset Minted { get; } = minted;
     public DateTimeOffset Expires { get; } = expires;
     public bool Used { get; set; }
+    // Addresses whose relay hello carried this ticket's token (ObserverStream.Hello).
+    public ConcurrentDictionary<IPAddress, bool> Hellos { get; } = new();
+    // A mid-match joiner's state changes, sent once its own join completes (ServerGame.AddObserver).
+    public List<(GameState From, GameState To)>? Replay { get; set; }
 }
 
 public static class Observers
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(6);
+    // An unused ticket holds a place in its game's cap this long: the copy starts and walks its menus.
+    public static readonly TimeSpan PendingWindow = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<string, ObserverTicket> Tickets = new(StringComparer.OrdinalIgnoreCase);
     private static int _next;
 
@@ -26,16 +36,36 @@ public static class Observers
     {
         var name = "@Observer" + Interlocked.Increment(ref _next);
         var expires = now + Lifetime;
-        var ticket = new ObserverTicket(name, ObserverToken.Make(key, gameId, expires.ToUnixTimeSeconds(), name), gameId, expires);
+        var ticket = new ObserverTicket(name, ObserverToken.Make(key, gameId, expires.ToUnixTimeSeconds(), name), gameId, now, expires);
         foreach (var old in Tickets.Values.Where(t => t.Expires <= now).ToList()) Tickets.TryRemove(old.Name, out _);
         Tickets[name] = ticket;
         return ticket;
     }
 
-    // The ticket of a pending, unused, unexpired name, now used; else null.
-    public static ObserverTicket? TryLogin(string name, DateTimeOffset now)
+    // A relay of gameId took a hello for this name from this address.
+    public static void NoteHello(ulong gameId, string name, IPAddress from)
     {
-        if (!Tickets.TryGetValue(name, out var ticket) || ticket.Expires <= now) return null;
+        if (Tickets.TryGetValue(name, out var ticket) && ticket.GameId == gameId) ticket.Hellos[Normal(from)] = true;
+    }
+
+    public static bool HelloFrom(string name, IPAddress from) =>
+        Tickets.TryGetValue(name, out var ticket) && Said(ticket, from);
+
+    // One machine's loopback addresses are one sender: a same-PC game signs in to Blaze from
+    // 127.0.0.1 while its stream comes from the address it binds (NHL_ONLINE_IP).
+    private static bool Said(ObserverTicket ticket, IPAddress from)
+    {
+        from = Normal(from);
+        return ticket.Hellos.ContainsKey(from) || IPAddress.IsLoopback(from) && ticket.Hellos.Keys.Any(IPAddress.IsLoopback);
+    }
+
+    private static IPAddress Normal(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+
+    // The ticket of a pending, unused, unexpired name whose relay hello came from this address,
+    // now used; else null.
+    public static ObserverTicket? TryLogin(string name, DateTimeOffset now, IPAddress from)
+    {
+        if (!Tickets.TryGetValue(name, out var ticket) || ticket.Expires <= now || !Said(ticket, from)) return null;
         lock (ticket)
         {
             if (ticket.Used) return null;
@@ -43,6 +73,40 @@ public static class Observers
         }
         return ticket;
     }
+
+    // Observers in the game plus tickets for it minted lately and not yet signed in.
+    public static int Taken(ServerGame game, DateTimeOffset now) =>
+        game.Observers.Count + Tickets.Values.Count(t => t.GameId == game.ReplicatedGameData.mGameId && !t.Used && now - t.Minted < PendingWindow);
+
+    // Why a game takes no new observer (the mint's HTTP status), or null when it takes one.
+    // The game is relay-hosted (ServerGame.ObserverRelay); 404 is the caller's.
+    public static int? Refusal(ServerGame game, int cap, bool aliasSlot, DateTimeOffset now)
+    {
+        var data = game.ReplicatedGameData;
+        if (data.mGameState is not (GameState.INITIALIZING or GameState.PRE_GAME or GameState.IN_GAME)) return 409;
+        // Private or invite-only: open to none of browsing, matchmaking or joining by player.
+        // HYPOTHESIS: that is how the game marks a private friend game.
+        if ((data.mGameSettings & (GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking | GameSettings.OpenToJoinByPlayer)) == 0)
+            return 403;
+        // Without the alias index the observer needs the last slot, which a full lobby's player holds.
+        if (!aliasSlot && game.Observers.IsEmpty && game.ReplicatedGamePlayers.Values.Any(p => p.mSlotId == game.ObserverSlot(false))) return 403;
+        if (Taken(game, now) >= cap) return 429;
+        return null;
+    }
+
+    // What the observer's copy walks to reach the match (C4's NHL_OBSERVER_MODE), from the
+    // game's OSDK_gameMode: 1 Versus, 6 HUT, anything else (Team Play 3, club 5) team play.
+    public static string Mode(ServerGame game) =>
+        game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") switch
+        {
+            "1" => "versus",
+            "6" => "hut",
+            _ => "teamplay"
+        };
+
+    // Seconds the relay holds every frame back: 30 for ranked and club games (no ghosting), else 5.
+    public static int DelaySeconds(ServerGame game) =>
+        ResultForwarder.IsRanked(game) || game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") == "5" ? 30 : 5;
 
     // The roster an observer's NotifyGameSetup carries: the players by slot, then its own entry.
     public static List<T> Roster<T>(IEnumerable<T> players, Func<T, int> slot, T observer) =>

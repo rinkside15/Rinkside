@@ -52,6 +52,8 @@ internal class Program
         if (ZamboniConfig.StartLocalGameServerProvider)
         {
             GameServerProvider.PlayStarted += GameServerEvents.PlayStarted;
+            // Relays in this process say which address an observer's hello came from.
+            ZamboniDedicated.ObserverStream.Hello += Observers.NoteHello;
             var gameServerProvider = new GameServerProvider();
             tasks.Add(gameServerProvider.Start());
         }

@@ -176,7 +176,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
                 locked = !string.IsNullOrEmpty(r.Data.mPassword),
                 capacity = r.Data.mCapacity,
                 host = r.Data.mHostPersonaName,
-                members = r.Members.Select(m => m.Player.UserIdentification.mName)
+                members = r.Members.Where(m => m.Player.Observer == null).Select(m => m.Player.UserIdentification.mName)
                                    .Where(n => !string.IsNullOrEmpty(n)).ToList()
             }).ToList();
     }
@@ -240,6 +240,17 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     private static IEnumerable<ServerPlayer> Watchers() =>
         ServerManager.GetServerPlayers().Values.Where(p => ViewWatchers.Contains(Id(p)));
 
+    // Who a member list shows whom: nobody sees an observer (an '@' session) but itself, and an
+    // observer sees only the players of its ticket's game (C4: the first member is its game's).
+    private static bool Sees(ServerPlayer viewer, ServerPlayer member) =>
+        Id(viewer) == Id(member) ||
+        member.Observer == null &&
+        (viewer.Observer is not { } ticket ||
+         ServerManager.GetServerGame(ticket.GameId)?.ServerPlayers.ContainsKey(member.UserIdentification.mAccountId) == true);
+
+    // A room's head count as players see it.
+    private static uint Population(Room room) => (uint)room.Members.Count(m => m.Player.Observer == null);
+
     private static Room? RoomOf(ServerPlayer player) =>
         Rooms.Values.FirstOrDefault(r => r.Members.Any(m => Id(m.Player) == Id(player)));
 
@@ -254,7 +265,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     private static RoomData Snapshot(Room room)
     {
         var data = room.Data;
-        data.mPopulation = (uint)room.Members.Count;
+        data.mPopulation = Population(room);
         data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes);
         return data;
     }
@@ -263,7 +274,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     {
         var update = new RoomsPopulationUpdate
         {
-            mPopulation = new SortedDictionary<uint, uint>(Rooms.Values.ToDictionary(r => r.Data.mRoomId, r => (uint)r.Members.Count)),
+            mPopulation = new SortedDictionary<uint, uint>(Rooms.Values.ToDictionary(r => r.Data.mRoomId, Population)),
             mPopulationAttributes = new SortedDictionary<uint, RoomsPopulationUpdate.RoomAttributes>()
         };
         Later(Watchers().Concat(Rooms.Values.SelectMany(r => r.Players)).DistinctBy(Id),
@@ -283,7 +294,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         var id = room.Data.mRoomId;
         Logger.Info($"room {id} \"{room.Data.mName}\": {player.UserIdentification.mName} {(kicked ? "kicked" : "left")} ({room.Members.Count})");
         var removed = new RoomMemberRemoved { mRoomId = id, mUserId = Id(player) };
-        Later(room.Players.Append(player), RoomsComponentNotification.RoomMemberLeft, removed);
+        Later(room.Players.Append(player).Where(p => Sees(p, player)), RoomsComponentNotification.RoomMemberLeft, removed);
 
         if (room.Data.mIsUserCreated && room.Members.Count == 0)
         {
@@ -293,7 +304,8 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         }
         else if (room.Data.mHostUserId == Id(player) && room.Members.Count > 0)
         {
-            var host = room.Members[0].Player;
+            // A player, if any: an observer's name would show as the host.
+            var host = room.Members.Select(m => m.Player).FirstOrDefault(p => p.Observer == null) ?? room.Members[0].Player;
             room.Data.mHostUserId = Id(host);
             room.Data.mHostPersonaName = host.UserIdentification.mName;
             Logger.Info($"room {id}: {host.UserIdentification.mName} is the host now");
@@ -320,9 +332,9 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         // only a Blaze id: the game shows them once it knows the user (UserSessions UserAdded,
         // as Blaze sends before a member it replicates), so that goes first.
         var member = MemberData(room, me);
-        foreach (var (player, data) in room.Members.Where(m => Id(m.Player) != Id(me)).ToList())
+        foreach (var (player, data) in room.Members.Where(m => Id(m.Player) != Id(me) && Sees(me, m.Player)).ToList())
             MemberJoinedLater(me, player, data);
-        foreach (var other in others) MemberJoinedLater(other, me, member);
+        foreach (var other in others.Where(o => Sees(o, me))) MemberJoinedLater(other, me, member);
         PopulationChanged();
         return (new JoinRoomResponse
         {

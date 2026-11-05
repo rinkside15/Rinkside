@@ -23,6 +23,9 @@ public sealed class NodeLinkServer
 
     public Action<Guid, byte>? PlayerLeaving;
     public Action<Guid>? PlayStarted;
+    // An observer's relay hello (game, observer name, its address): Blaze takes that observer's
+    // sign-in only from there. The node forwards the relay's observer_hello event.
+    public Action<Guid, string, string>? ObserverHello;
     public Action<Guid, string>? ServerFailure;
     public Action<string> Log = _ => { };
 
@@ -230,6 +233,10 @@ public sealed class NodeLinkServer
                     break;
                 case "play_started":
                     if (Owns(node, frame, out var started)) PlayStarted?.Invoke(started);
+                    break;
+                case "observer_hello":
+                    if (Owns(node, frame, out var watched))
+                        ObserverHello?.Invoke(watched, frame.GetProperty("name").GetString()!, frame.GetProperty("ip").GetString()!);
                     break;
                 case "instance_ended":
                     // Still mapped: the node holds the crashed instance's port until Blaze destroys it.

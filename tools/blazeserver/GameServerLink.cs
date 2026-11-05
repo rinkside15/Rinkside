@@ -46,6 +46,13 @@ public static class GameServerEvents
         Logger.Info($"game {game.ReplicatedGameData.mGameId}: play started");
     }
 
+    // An observer's relay hello, from a node (the in-process relays raise ObserverStream.Hello).
+    public static void ObserverHello(Guid uuid, string name, string ip)
+    {
+        if (Game(uuid) is { } game && System.Net.IPAddress.TryParse(ip, out var address))
+            Observers.NoteHello(game.ReplicatedGameData.mGameId, name, address);
+    }
+
     // The game's relay, or the host it ran on, failed (plan 7.6 rule 1): void, no forfeit.
     public static void ServerFailure(Guid uuid, string why)
     {
@@ -67,6 +74,7 @@ public sealed class NodeLinkProvider : IGameServerLink
         {
             PlayerLeaving = (uuid, slot) => GameServerEvents.PlayerLeaving(uuid, slot),
             PlayStarted = GameServerEvents.PlayStarted,
+            ObserverHello = GameServerEvents.ObserverHello,
             ServerFailure = GameServerEvents.ServerFailure,
             Log = message => Logger.Info(message)
         };

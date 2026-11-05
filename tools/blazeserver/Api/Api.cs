@@ -24,27 +24,55 @@ public class Api
             activeGames = ServerManager.GetServerGames().Count
         }));
 
-        // Observers (Observers.cs): a name and relay token for a hidden copy that plays the game a
-        // player is in. Only with ObserverKey set, and only for a caller that has it.
-        var observerKey = Program.ZamboniConfig.ObserverKey;
+        // Observers (Observers.cs; observer-spec section 12, C1 and C2): a name and relay token for
+        // a hidden copy that plays the game a player is in, and who watches which game. Only with
+        // ObserverKey set, and only for a caller that has it.
+        var config = Program.ZamboniConfig;
+        var observerKey = config.ObserverKey;
         if (!string.IsNullOrEmpty(observerKey))
-            app.MapPost("/" + Program.ZamboniConfig.ApiServerIdentifier + "/observers", async (HttpRequest request) =>
+        {
+            var path = "/" + config.ApiServerIdentifier + "/observers";
+            bool KeyOk(HttpRequest request) => System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(request.Headers["X-Observer-Key"].ToString()), System.Text.Encoding.UTF8.GetBytes(observerKey));
+            var mintLock = new object();
+            app.MapPost(path, async (HttpRequest request) =>
             {
-                var given = System.Text.Encoding.UTF8.GetBytes(request.Headers["X-Observer-Key"].ToString());
-                if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(given, System.Text.Encoding.UTF8.GetBytes(observerKey)))
-                    return Results.StatusCode(403);
+                if (!KeyOk(request)) return Results.StatusCode(403);
                 string? name;
                 try { name = (await System.Text.Json.JsonSerializer.DeserializeAsync<System.Text.Json.JsonElement>(request.Body)).GetProperty("player").GetString(); }
                 catch (Exception) { return Results.BadRequest(); }
                 var player = string.IsNullOrEmpty(name) ? null : ServerManager.GetServerPlayerByName(name);
                 var game = player == null ? null : ServerManager.GetServerGame(player);
-                if (game?.Instance is not { } relay) return Results.NotFound();
-                if (game.ReplicatedGameData.mGameState is not (Blaze3SDK.Blaze.GameManager.GameState.INITIALIZING or Blaze3SDK.Blaze.GameManager.GameState.PRE_GAME))
-                    return Results.Conflict();
-                var ticket = Observers.Mint(observerKey, game.ReplicatedGameData.mGameId, DateTimeOffset.UtcNow);
-                Logger.Info($"observer {ticket.Name} minted for game {ticket.GameId}");
-                return Results.Json(new { name = ticket.Name, token = ticket.Token, relay = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}" });
+                if (game == null || !game.ObserverRelay(out var relay)) return Results.NotFound();
+                var gameId = game.ReplicatedGameData.mGameId;
+                ObserverTicket ticket;
+                // One at a time, so concurrent mints cannot pass the cap together.
+                lock (mintLock)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    if (Observers.Refusal(game, config.MaxObserversPerGame, config.ObserverAliasSlot, now) is { } status)
+                    {
+                        Logger.Info($"observer for game {gameId} refused: {status}");
+                        return Results.StatusCode(status);
+                    }
+                    ticket = Observers.Mint(observerKey, gameId, now);
+                }
+                var delay = Observers.DelaySeconds(game);
+                ZamboniDedicated.ObserverStream.SetDelay(gameId, delay);
+                var mode = Observers.Mode(game);
+                Logger.Info($"observer {ticket.Name} minted for game {gameId} ({mode}, {delay} s behind, {game.ReplicatedGameData.mGameState})");
+                return Results.Json(new
+                {
+                    name = ticket.Name, token = ticket.Token, relay = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}",
+                    gameId, mode, delay
+                });
             });
+            app.MapGet(path, (HttpRequest request) => !KeyOk(request)
+                ? Results.StatusCode(403)
+                : Results.Json(ServerManager.GetServerGames().Values.Where(g => !g.Observers.IsEmpty).ToDictionary(
+                    g => g.ReplicatedGameData.mGameId.ToString(),
+                    g => g.Observers.Values.Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList())));
+        }
 
         await app.RunAsync(_address);
     }

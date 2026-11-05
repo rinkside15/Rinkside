@@ -74,6 +74,13 @@ public class ZamboniConfig
     // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
     // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
     public string ObserverKey { get; set; } = "";
+    // Observers in one game at once: the mint answers 429 past it. A ticket not yet signed in
+    // holds a place for Observers.PendingWindow.
+    public int MaxObserversPerGame { get; set; } = 50;
+    // A2-12: an observer takes game index 12, which no player can have, instead of the game's
+    // last slot, so a full lobby (Versus, HUT, 12 players) can be watched. The observer's game
+    // needs the alias hooks for this.
+    public bool ObserverAliasSlot { get; set; }
 
     // Game changes (settings, state, the Xbox session, removing a player, connection reports)
     // only from the game's members, and those kept for its host or admins only from them.

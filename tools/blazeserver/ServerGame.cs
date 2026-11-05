@@ -24,6 +24,29 @@ public class ServerGame
     // Who hears about the game and its players: the players and the observers. (Game chat and
     // everything about an observer goes to players only, or to that observer only.)
     public IEnumerable<ServerPlayer> Watchers() => ServerPlayers.Values.Concat(Observers.Values.Select(o => o.Player));
+
+    // The game's state changes (AdvanceGameState), oldest first: an observer joining mid-match is
+    // set up as the lobby was, then hears the changes the players heard since (AddObserver).
+    private readonly List<(GameState From, GameState To)> _states = new();
+    public void NoteState(GameState from, GameState to)
+    {
+        lock (_states) _states.Add((from, to));
+    }
+
+    // A relay with an input stream (a dedicated game server): only its games take observers. A
+    // relayed game's relay only forwards packets.
+    public bool ObserverRelay(out IpAddress relay)
+    {
+        relay = Instance ?? default;
+        return ZamboniTopology == ZamboniTopology.Dedicated && Instance != null;
+    }
+
+    // The game index an observer gets: the last slot, or with the alias (A2-12) 12, which no
+    // player can have.
+    public byte ObserverSlot(bool alias) => alias ? (byte)12 : (byte)(ReplicatedGameData.mSlotCapacities.Sum(x => x) - 1);
+
+    // Slots players may take: never one an observer is in (C7).
+    private HashSet<byte> ObserverSlots() => Observers.Values.Select(o => o.Entry.mSlotId).ToHashSet();
     private ZamboniTopology ZamboniTopology { get; set; }
     // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
     public IpAddress? Instance { get; private set; }
@@ -342,32 +365,50 @@ public class ServerGame
         GameManager.UpdateGameLobbies();
     }
 
-    // An observer joins the game its ticket names, in the last slot, its side pinned to the first
-    // (_GI "1"). Only it hears of it: one NotifyGameSetup with the players by slot, then itself.
-    public void AddObserver(ServerPlayer observer)
+    // An observer joins the game its ticket names, in the last slot (or the alias index 12), its
+    // side pinned to the first (_GI "1"). Only it hears of it: one NotifyGameSetup with the players
+    // by slot, then itself. Joining a match in progress, it is set up as the lobby was; the state
+    // changes since follow once its own join completes (GameManager.ObserverMesh).
+    public void AddObserver(ServerPlayer observer, bool aliasSlot)
     {
-        if (Instance is not { } relay) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
-        var slot = (byte)(ReplicatedGameData.mSlotCapacities.Sum(x => x) - 1);
-        // A player there would share the observer's game index (A2-12, left for later).
+        if (!ObserverRelay(out _)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+        var slot = ObserverSlot(aliasSlot);
+        // A player there would share the observer's game index.
         if (ReplicatedGamePlayers.Values.Any(p => p.mSlotId == slot)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
-        var entry = ZamboniTopology == ZamboniTopology.Relayed
-            ? observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, false,
-                new NetworkAddress { IpAddress = new IpAddress { mIp = relay.mIp, mPort = relay.mPort } })
-            : observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, true);
+        // Security fix 11: no addresses (a dedicated game's entries carry none).
+        var entry = observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, true);
         entry.mPlayerAttribs = new SortedDictionary<string, string> { ["_GI"] = "1" };
+        var data = ReplicatedGameData;
+        var replay = SinceLobby(data.mGameState);
+        if (replay.Count > 0) data.mGameState = replay[0].From;
+        observer.Observer!.Replay = replay;
         Observers[observer.UserIdentification.mAccountId] = (observer, entry);
-        Logger.Info($"game {ReplicatedGameData.mGameId}: observer {observer.UserIdentification.mName} joined in slot {slot}");
+        Logger.Info($"game {data.mGameId}: observer {observer.UserIdentification.mName} joined in slot {slot}" +
+                    (replay.Count > 0 ? $", set up as {data.mGameState} with {replay.Count} state changes to follow" : ""));
         GameManagerBase.Server.NotifyGameSetupAsync(observer.BlazeServerConnection, new NotifyGameSetup
         {
-            mGameData = ReplicatedGameData,
+            mGameData = data,
             mGameRoster = Zamboni3.Observers.Roster(ReplicatedGamePlayers.Values, p => p.mSlotId, entry),
             mGameSetupReason = JoinedReason()
         }, true);
     }
 
+    // The state changes since the game last left its lobby (INITIALIZING or PRE_GAME); none
+    // while it is in its lobby.
+    public List<(GameState From, GameState To)> SinceLobby(GameState now)
+    {
+        static bool Lobby(GameState s) => s is GameState.INITIALIZING or GameState.PRE_GAME;
+        if (Lobby(now)) return new();
+        lock (_states)
+        {
+            int i = _states.FindLastIndex(s => Lobby(s.From) && !Lobby(s.To));
+            return i < 0 ? new() : _states.Skip(i).ToList();
+        }
+    }
+
     private byte FirstFreeSlotId()
     {
-        var usedSlots = ReplicatedGamePlayers.Values.Select(p => p.mSlotId).ToHashSet();
+        var usedSlots = ReplicatedGamePlayers.Values.Select(p => p.mSlotId).Concat(ObserverSlots()).ToHashSet();
         int capacity = ReplicatedGameData.mSlotCapacities.Sum(x => x);
 
         for (int i = 0; i < capacity; i++)
@@ -383,7 +424,14 @@ public class ServerGame
 
     public bool HasSpaceForPlayer()
     {
-        return ReplicatedGameData.mSlotCapacities.Sum(x => x) > ReplicatedGamePlayers.Count;
+        return PlayerCapacity() > ReplicatedGamePlayers.Count;
+    }
+
+    // Places for players: the slots less any an observer is in.
+    public int PlayerCapacity()
+    {
+        int capacity = ReplicatedGameData.mSlotCapacities.Sum(x => x);
+        return capacity - ObserverSlots().Count(s => s < capacity);
     }
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)

@@ -110,8 +110,7 @@ internal class GameManager : GameManagerBase.Server
         if (data.mGameAttribs == null ||
             MatchRules.Any(r => Normal(r, data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
-        var capacity = data.mSlotCapacities.Sum(c => (int)c);
-        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= capacity;
+        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= game.PlayerCapacity();
     }
 
     private static async Task JoinOpenGame(ServerGame game, QueuedPlayer queued)
@@ -274,7 +273,7 @@ internal class GameManager : GameManagerBase.Server
         {
             var observed = ServerManager.GetServerGame(observer.Observer!.GameId) ??
                            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
-            observed.AddObserver(observer);
+            observed.AddObserver(observer, Program.ZamboniConfig.ObserverAliasSlot);
             return new JoinGameResponse { mGameId = observed.ReplicatedGameData.mGameId, mJoinState = JoinState.JOINED_GAME };
         }
         var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
@@ -463,6 +462,9 @@ internal class GameManager : GameManagerBase.Server
     private static bool Matches(GameList list, ServerGame game)
     {
         var data = game.ReplicatedGameData;
+        // An observer's lists hold its ticket's game only, in any state (C4: the first entry is
+        // the game it walks to).
+        if (list.Player.Observer is { } ticket) return data.mGameId == ticket.GameId;
         if (list.RoomId != 0)
         {
             var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
@@ -535,6 +537,7 @@ internal class GameManager : GameManagerBase.Server
         CheckHostOnly("AdvanceGameState", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
+        serverGame.NoteState(replicatedGameData.mGameState, request.mNewGameState);
         replicatedGameData.mGameState = request.mNewGameState;
 
         serverGame.ReplicatedGameData = replicatedGameData;
@@ -798,6 +801,14 @@ internal class GameManager : GameManagerBase.Server
                 mGameId = gameId, mPlayerId = self, mPlayerState = PlayerState.ACTIVE_CONNECTED
             });
             NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = self });
+            // Joined mid-match: the state changes the players heard after their lobby, in order,
+            // as they came after the players' own joins completed. HYPOTHESIS: its game then
+            // walks setup and loads as theirs did.
+            var ticket = observer.Observer!;
+            List<(GameState From, GameState To)>? replay;
+            lock (ticket) (replay, ticket.Replay) = (ticket.Replay, null);
+            foreach (var (_, to) in replay ?? new())
+                NotifyGameStateChangeAsync(observer.BlazeServerConnection, new NotifyGameStateChange { mGameId = gameId, mNewGameState = to }, true);
         }
     }
 

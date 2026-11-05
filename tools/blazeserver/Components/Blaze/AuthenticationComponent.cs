@@ -30,7 +30,13 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
                 Logger.Warn("observer sign-in refused: its account id is a player's");
                 throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_PERSONA);
             }
-            observer = Observers.TryLogin(name, DateTimeOffset.UtcNow);
+            // Only from the address that said the relay hello with this name's token (the
+            // pending-name gap): a name alone is no credential. The copy says its hello at start;
+            // give it up to 10 s in case it signs in first.
+            var from = (context.Connection.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address ?? System.Net.IPAddress.None;
+            for (int i = 0; i < 40 && !Observers.HelloFrom(name, from); i++) await Task.Delay(250);
+            observer = Observers.TryLogin(name, DateTimeOffset.UtcNow, from);
+            if (observer == null) Logger.Warn($"observer sign-in as {name} refused: no pending ticket with a relay hello from that address");
         }
         if (observer == null && config.RequireVerifiedPlayers && !string.IsNullOrEmpty(config.MatchServerUrl))
         {
