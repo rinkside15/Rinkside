@@ -510,8 +510,11 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             if (Rooms.Values.Count(r => r.Data.mIsUserCreated) >= MaxUserRooms) throw Error(Blaze3RpcError.ROOMS_ERR_CREATE_MAX_ROOMS);
             var category = Categories.TryGetValue(request.mCategoryId, out var c) && c.mIsUserCreated ? c.mCategoryId : UserCategory;
             var capacity = Math.Clamp(request.mCapacity <= 0 ? UserRoomCapacity : request.mCapacity, 2, UserRoomCapacity);
-            var room = AddRoom(category, name, capacity, me, request.mPassword ?? "",
-                new SortedDictionary<string, string>(request.mRoomAttributes ?? new()));
+            // Every player room is a Team Play room (the lobby is Team Play's; Online Versus has its
+            // own matchmaking), whatever game mode Create Room was left on.
+            var attributes = new SortedDictionary<string, string>(request.mRoomAttributes ?? new());
+            foreach (var (key, value) in RoomMeta("3")) attributes[key] = value;
+            var room = AddRoom(category, name, capacity, me, request.mPassword ?? "", attributes);
             Logger.Info($"room {room.Data.mRoomId} \"{name}\" made by {me.UserIdentification.mName}");
             Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room));
             var (joined, _) = Join(room, me);

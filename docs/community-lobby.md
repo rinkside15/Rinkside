@@ -14,7 +14,8 @@ own and no second matchmaking system.
    (searching, in a session's lobby or playing: `RoomsComponent.Population`,
    refreshed every 5 s by Presence), with skill / DNF / type (Unranked) / mode
    details; Y makes a player room (Player Rooms category, Team Play too), with a
-   password if its maker gives one: it shows a lock and asks for the password.
+   password if its maker gives one: it shows a lock and asks for the password. A player room is always
+   Team Play (the server sets its OSDK mode, whatever Create Room's Game Mode says).
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
    room (RB). A player who is in a game has a controller icon; selecting them
    shows that game's players and open slots; A on them offers
@@ -132,3 +133,8 @@ What the game itself does not offer here:
   (`ui_patch.player_hub_off`), so they do nothing.
 - One view and two permanent rooms; more (per mode, per region) are a list
   in `RoomsComponent`'s static constructor.
+
+Tested 2026-11-05 (rig, `menu-revamp`): EASHL > Lobby, Team Play Lobby count (0, 1, 2), a
+lobby session (Club Rules on, Ejections off/on, both copies deciding the same rules), the
+second copy joining it, an invite-only session hidden (no Join Game Session), and a password
+room (lock, wrong password refused, right one admits, its session is Team Play and joinable).
