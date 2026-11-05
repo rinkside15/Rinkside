@@ -319,7 +319,11 @@ internal static class ObserverRelayTests
         }
         var late = Open(port, "@Observer9", out var lateAnswer, game: Game + 7);
         var lateGot = Collect(late, clock);
-        for (int i = 0; i < 100 && lateGot.Count(f => f.Type == ObserverStream.TickType) < 700; i++) Thread.Sleep(100);
+        for (int i = 0; i < 100; i++)
+        {
+            lock (lateGot) if (lateGot.Count(f => f.Type == ObserverStream.TickType) >= 700) break;
+            Thread.Sleep(100);
+        }
         lock (lateGot)
             Check(lateAnswer == "OK" && lateGot.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual(Enumerable.Range(1, 700).Select(i => (uint)i)),
                   $"42 MB of match, partly spilled to disk, reaches a late joiner whole and in order ({lateGot.Count(f => f.Type == ObserverStream.TickType)}/700)");
@@ -387,12 +391,23 @@ internal static class ObserverRelayTests
 
     private static long Unix() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+    // The relay's UDP port is also its observer TCP port, so both must be free: a UDP-only
+    // probe sometimes picked a port an earlier test's TCP connection still held.
     private static int FreePort()
     {
-        var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        int port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
-        probe.Close();
-        return port;
+        while (true)
+        {
+            var tcp = new TcpListener(IPAddress.Any, 0);
+            tcp.Start();
+            int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            try
+            {
+                new UdpClient(new IPEndPoint(IPAddress.Any, port)).Close();
+                return port;
+            }
+            catch (SocketException) { }
+            finally { tcp.Stop(); }
+        }
     }
 
     private static string Hello(int port, string line)
