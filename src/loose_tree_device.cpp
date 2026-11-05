@@ -17,7 +17,9 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -31,6 +33,7 @@
 #endif
 
 #include "branding.h"
+#include "fast_boot.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
 
@@ -155,6 +158,22 @@ class LooseTreeEntry final : public fs::Entry {
   void Populate() {
     std::error_code ec;
     std::unordered_set<std::string> names;  // lower case, to find what only _mods has
+    // Each overlay's copy of this folder, listed once: a stat per game file and
+    // overlay cost ~1 s at startup over the ~45,000 files of _compiled. Keys are
+    // lower case, as Windows matches names. No listing for the folder itself.
+    const auto roots = static_cast<LooseTreeDevice*>(device_)->overlay_roots();
+    std::vector<std::optional<std::unordered_map<std::string, std::filesystem::directory_entry>>>
+        overlays(roots.size());
+    for (size_t i = 0; i < roots.size(); ++i) {
+      const auto dir = roots[i] / std::filesystem::path(path()).make_preferred();
+      if (dir == host_) continue;
+      auto& files = overlays[i].emplace();
+      std::error_code lec;
+      for (const auto& oe : std::filesystem::directory_iterator(dir, lec)) {
+        std::error_code rec;
+        if (oe.is_regular_file(rec)) files.emplace(Lower(oe.path().filename().string()), oe);
+      }
+    }
     for (const auto& de : std::filesystem::directory_iterator(host_, ec)) {
       if (ec) break;
       const bool dir = de.is_directory(ec);
@@ -171,15 +190,16 @@ class LooseTreeEntry final : public fs::Entry {
       }
       std::filesystem::path host = de.path();
       if (!dir) {
-        for (const auto& root : static_cast<LooseTreeDevice*>(device_)->overlay_roots()) {
+        const std::string key = Lower(leaf);
+        for (const auto& files : overlays) {
+          if (!files) break;  // this entry is already an overlay's
+          const auto it = files->find(key);
+          if (it == files->end()) continue;
           std::error_code mec;
-          auto mod = root / std::filesystem::path(child_rel).make_preferred();
-          if (mod == host) break;  // this entry is already an overlay's
-          if (!std::filesystem::is_regular_file(mod, mec)) continue;
-          const auto msz = std::filesystem::file_size(mod, mec);
+          const auto msz = it->second.file_size(mec);
           if (mec) continue;
           ++g_mods_replaced;
-          host = mod;
+          host = it->second.path();
           sz = static_cast<size_t>(msz);
           break;
         }
@@ -232,6 +252,7 @@ class LooseTreeEntry final : public fs::Entry {
     // stickN.big, so the set of N logged == the selectable catalog. Grep the log
     // for the asset family of interest (createplayer\sticks, \brands, ...).
     // Env-gated (checked once); the default path logs nothing.
+    nhl::fast_boot::OnAssetOpen(path());
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
     if (log_asset_opens) {
