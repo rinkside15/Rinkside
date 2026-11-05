@@ -267,11 +267,14 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         mMemberAttributes = new SortedDictionary<string, string>()
     };
 
-    // The room as everyone sees it now (its population: Population).
-    private static RoomData Snapshot(Room room)
+    // The room as everyone sees it now. In the room list (listed) its population is Population;
+    // a room's own data (lookupRoomData, joinRoom) gives its members: the game won't enter a
+    // room whose population is more than its members (the Team Play Lobby while its players
+    // are in a game: "The room you attempted to enter is no longer available").
+    private static RoomData Snapshot(Room room, bool listed = false)
     {
         var data = room.Data;
-        data.mPopulation = Population(room);
+        data.mPopulation = listed ? Population(room) : (uint)room.Members.Count;
         data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes) { ["OSDK.image0"] = PictureUrl("r.png") };
         return data;
     }
@@ -459,7 +462,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             ViewWatchers.Add(Id(me));
             var list = new List<(RoomsComponentNotification, object)>();
             list.AddRange(Categories.Values.Select(c => (RoomsComponentNotification.RoomCategoryAddedNotification, (object)c)));
-            list.AddRange(Rooms.Values.Select(r => (RoomsComponentNotification.RoomAddedNotification, (object)Snapshot(r))));
+            list.AddRange(Rooms.Values.Select(r => (RoomsComponentNotification.RoomAddedNotification, (object)Snapshot(r, listed: true))));
             LaterInOrder(me, list);
         }
         return Task.FromResult(new SelectCategoryUpdatesResponse { mViewId = ViewId });
@@ -532,7 +535,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             foreach (var (key, value) in RoomMeta("3")) attributes[key] = value;
             var room = AddRoom(category, name, capacity, me, request.mPassword ?? "", attributes);
             Logger.Info($"room {room.Data.mRoomId} \"{name}\" made by {me.UserIdentification.mName}");
-            Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room));
+            Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room, listed: true));
             var (joined, _) = Join(room, me);
             return Task.FromResult(new CreateRoomResponse
             {
