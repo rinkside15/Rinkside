@@ -201,6 +201,13 @@
       </div>
     </div>
     <div class="card">
+      <div class="card-head"><div><h2>Server restart warning</h2><p class="sub" id="restartSub">Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.</p></div></div>
+      <div class="editor"><input class="field" type="number" min="1" max="1440" id="restartMinutes" value="15" aria-label="Minutes until the restart">
+        <span class="muted">minutes</span>
+        <button type="button" class="btn" id="restartWarn">Warn players</button>
+        <button type="button" class="btn line" id="restartCancel" hidden>Take it back</button></div>
+    </div>
+    <div class="card">
       <div class="card-head"><div><h2>Games on now</h2><p class="sub">From the Blaze server, with the live score once a player's game sends it.</p></div></div>
       <div class="table-wrap" id="liveTable"></div>
     </div>
@@ -463,11 +470,28 @@
           return `<tr><td>${esc(g.mode)}</td><td>${g.playing ? '<span class="state confirmed">Playing</span>' : '<span class="state voided">Setting up</span>'}</td>
             <td>${g.playing ? score : ""}</td><td class="num">${num(g.minutes)}</td><td>${who}</td></tr>`;
         }).join("")}</tbody></table>` : `<p class="muted">No games right now.</p>`;
+      showRestart(d.restart_at);
       $("#updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
     }).catch((e) => { $("#updated").textContent = e.message; });
     loadHistory();
     overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 20000);
   }
+  function showRestart(at) {
+    $("#restartCancel").hidden = !at;
+    $("#restartSub").textContent = at
+      ? `Players are warned: the servers restart at ${new Date(at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${at * 1000 < Date.now() ? " (passed: games say they are restarting now)" : ""}.`
+      : 'Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.';
+  }
+  function setRestart(minutes) {
+    call("POST", "/api/admin/restart", { minutes }).then((d) => showRestart(d.restart_at))
+      .catch((e) => { $("#restartSub").textContent = e.message; });
+  }
+  $("#restartWarn").addEventListener("click", () => {
+    const m = Number($("#restartMinutes").value);
+    if (!(m >= 1 && m <= 1440)) { $("#restartSub").textContent = "Give 1 to 1440 minutes."; return; }
+    setRestart(m);
+  });
+  $("#restartCancel").addEventListener("click", () => setRestart(0));
   function loadHistory() {
     call("GET", "/api/admin/history?days=" + days).then((d) => {
       onlineChart($("#onlineChart"), d);

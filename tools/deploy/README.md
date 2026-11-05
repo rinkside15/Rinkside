@@ -73,6 +73,23 @@ On start it registers its commands with Discord (the log says which). It reads t
 match server's public API and, read-only, its database; a change that needs new data
 from the match server needs a match server update too.
 
+## Warning players before a restart
+
+Before a deploy that restarts the servers, warn the games first: every running game
+shows "The servers restart in N minutes" in its top-right corner (counting down, once
+a minute), and the menus' chat says it once. Either on the admin dashboard's Overview
+("Server restart warning"), or on the server:
+
+```
+sudo -u nhl python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --announce-restart 15
+```
+
+`--announce-restart 0` takes it back. The match server starting again (the deploy)
+clears it. With a new release published as well, the notice says both: update
+RinkSide, and the servers restart in N minutes. Game builds from before the
+notice had titles show a restart-only warning under "New update available", newer ones
+under "Server restart".
+
 ## Updating the match server alone
 
 `setup.sh` stops and starts both servers. When only the match server (or its website)

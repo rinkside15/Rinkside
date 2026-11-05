@@ -774,7 +774,16 @@ class MatchServerTest(unittest.TestCase):
         invite_id, from_xuid = struct.unpack_from("<IQ", data, 8)
         self.assertEqual((invite_id, from_xuid, data[20:36].rstrip(b"\0")), (5, xa, b"Alice"))
         self.assertEqual(data[37:37 + data[36]], info)
+        self.assertEqual(data[37 + len(info)], 0)  # Alice's game mode isn't known: no "what"
         self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 5, 0))
+        # From a Versus lobby: the invite says so.
+        self.server.presence.update({"Alice": "Lobby: Versus", "Bob": "In menus"})
+        a.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 15, xb, len(info)) + info, ("127.0.0.1", port))
+        data = b.recvfrom(4096)[0]
+        at = 37 + len(info)
+        self.assertEqual(data[at + 1:at + 1 + data[at]], b"a Versus game")
+        self.assertEqual(a.recvfrom(64)[0][8:13], struct.pack("<IB", 15, 0))
+        self.server.presence.update({"Alice": "In menus", "Bob": "In menus"})
         # Not friends: refused.
         c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 6, xa, 0), ("127.0.0.1", port))
         self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 6, 2))
@@ -801,6 +810,68 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 9, 2))
         for s in (a, b, c):
             s.close()
+
+    def test_invite_what(self):
+        self.assertEqual(matchserver.invite_what("Lobby: Team Play"), "a Team Play lobby")
+        self.assertEqual(matchserver.invite_what("Playing EASHL Club"), "an EASHL Club game")
+        self.assertEqual(matchserver.invite_what("Lobby: Versus"), "a Versus game")
+        self.assertEqual(matchserver.invite_what("In menus"), "")
+        self.assertEqual(matchserver.invite_what("Lobby: Online"), "")
+        self.assertEqual(matchserver.invite_what(None), "")
+
+    def test_restart_warning(self):
+        def release(version=""):
+            return self.call("GET", f"/api/release?version={version}&platform=windows")[1]
+
+        self.assertEqual((release()["notice"], release()["title"], release()["restart_at"]), ("", "", None))
+        restart = self.server.restart
+        at = restart.set(10)
+        body = release()
+        self.assertEqual(body["title"], "Server restart")
+        self.assertEqual(body["notice"], "The servers restart in 10 minutes. Finish your games before then.")
+        self.assertAlmostEqual(body["restart_at"], at, delta=1)
+        # Said once in the menus' chat, on the Blaze server's next presence push.
+        token = self.register("Alice")
+        key = {"X-Server-Key": "blaze-key"}
+        for _ in range(2):
+            self.assertEqual(self.call("POST", "/api/server/presence", {"players": {}}, headers=key)[0], 200)
+        lines = self.call("GET", "/api/chat?after=0", token=token)[1]["messages"]
+        self.assertEqual([l["text"] for l in lines],
+                         ["The servers restart in 10 minutes. Finish your games before then."])
+        # A minute out, then past the time, then long past it (shown no more).
+        restart.set(1 / 60)
+        self.assertIn("in 1 minute.", release()["notice"])
+        restart.path.write_text(str(time.time() - 60))
+        self.assertTrue(release()["notice"].startswith("The servers are restarting now."))
+        restart.path.write_text(str(time.time() - restart.SHOWN_AFTER - 5))
+        self.assertEqual(release()["notice"], "")
+        # Taken back; a bad number is refused.
+        restart.set(5)
+        self.assertEqual(restart.set(0), None)
+        self.assertEqual(release()["notice"], "")
+        with self.assertRaises(matchserver.ApiError):
+            restart.set("soon")
+        with self.assertRaises(matchserver.ApiError):
+            restart.set(-1)
+
+    def test_restart_warning_with_update(self):
+        warning = matchserver.RestartWarning(os.path.join(self.tmp.name, "w.restart"))
+        warning.set(15)
+        title, text = warning.notice("0.22.0")
+        self.assertEqual(title, "New update available")
+        self.assertEqual(text, "RinkSide 0.22.0 is out. Close the game and restart RinkSide to update and keep "
+                               "playing online. The servers restart in 15 minutes.")
+        self.assertEqual(matchserver.RestartWarning(None).notice(None), ("", ""))
+        # A match server starting clears it: the restart happened.
+        db = os.path.join(self.tmp.name, "r.db")
+        matchserver.RestartWarning(db + ".restart").set(5)
+        started = matchserver.MatchServer(db, "127.0.0.1", 0, 0, tunnel_port=0)
+        try:
+            self.assertIsNone(started.restart.at())
+            self.assertFalse(os.path.exists(db + ".restart"))
+        finally:
+            started.http.server_close()
+            started.accounts._db.close()
 
     def test_server_result_chunked(self):
         """The Blaze server's HttpClient may send the body chunked (no Content-Length)."""

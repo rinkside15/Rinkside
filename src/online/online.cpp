@@ -1269,6 +1269,7 @@ struct Invite {
   uint64_t from = 0;
   std::string name;
   std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
+  std::string what;           // "a Team Play lobby" (the server: the inviter's mode), or ""
 };
 
 std::mutex g_live_mutex;
@@ -1338,9 +1339,17 @@ void OnTunnelLive(const char* p, int n) {
     inv.name.assign(p + 20, strnlen(p + 20, 16));
     const int len = std::min(uint8_t(p[36]), uint8_t(n - 37));
     inv.info.assign(p + 37, p + 37 + len);
+    // Then what it's to (servers before that send nothing more).
+    if (const int at = 37 + len; at < n) {
+      const int what = std::min(uint8_t(p[at]), uint8_t(n - at - 1));
+      for (int i = 0; i < what; ++i) {
+        const char ch = p[at + 1 + i];
+        if (ch >= 32 && ch < 127) inv.what += ch;
+      }
+    }
     // The sender repeats an invite until it hears back; show it once.
     if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
-      REXLOG_INFO("[online] {} invited you", inv.name);
+      REXLOG_INFO("[online] {} invited you{}{}", inv.name, inv.what.empty() ? "" : " to ", inv.what);
       g_invites.push_back(std::move(inv));
     }
   } else if (kind == 9 && n >= 13) {
@@ -1636,10 +1645,11 @@ REX_HOOK_RAW(__imp__XamShowFriendsUI) {
 
 namespace nhl::online {
 
-bool PendingInvite(std::string* from) {
+bool PendingInvite(std::string* from, std::string* what) {
   std::lock_guard lock(g_live_mutex);
   if (g_invites.empty()) return false;
   if (from) *from = g_invites.front().name;
+  if (what) *what = g_invites.front().what;
   return true;
 }
 
