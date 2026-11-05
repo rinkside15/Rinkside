@@ -12,6 +12,7 @@
 #include "favorite_schedule.h"
 #include "src/dev_pad.h"
 #include "src/dev_watch.h"
+#include "src/fast_boot.h"
 #include "src/frame_pacing.h"
 #include "src/shader_seed.h"
 #include "modern_teams.h"
@@ -570,6 +571,7 @@ class NhllegacyApp : public rex::ReXApp {
     if (auto* gs = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system());
         gs && gs->memory())
       nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
+    nhl::fast_boot::Start();
   }
 
   void OnPostSetup() override {

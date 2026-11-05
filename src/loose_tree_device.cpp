@@ -33,6 +33,7 @@
 #endif
 
 #include "branding.h"
+#include "fast_boot.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
 
@@ -251,6 +252,7 @@ class LooseTreeEntry final : public fs::Entry {
     // stickN.big, so the set of N logged == the selectable catalog. Grep the log
     // for the asset family of interest (createplayer\sticks, \brands, ...).
     // Env-gated (checked once); the default path logs nothing.
+    nhl::fast_boot::OnAssetOpen(path());
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
     if (log_asset_opens) {
