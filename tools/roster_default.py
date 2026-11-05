@@ -19,8 +19,11 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game ... --puckpeak <repo> --link-hut-cards
       (only links the HUT card players into the roster already in _mods)
 
-The players' equipment then comes from tools/data/player_gear.SYS-DATA (a
-community roster with every player's real gear; tools/roster_gear.py).
+The players then come from tools/data/player_gear.SYS-DATA (a community roster): its
+teams' players and lines, ratings, potential and growth, contracts, draft picks and free
+agents, with the Puck Peak roster's game ids, faces and photos (tools/roster_sysdata.py;
+--no-players keeps Puck Peak's). Their equipment comes from the same roster
+(tools/roster_gear.py).
 """
 import argparse
 import re
@@ -329,6 +332,9 @@ def main():
     ap.add_argument("--gear", help="give the players this roster save's equipment (tools/roster_gear.py; "
                                    "default tools/data/player_gear.SYS-DATA)")
     ap.add_argument("--no-gear", action="store_true", help="keep the roster's own equipment")
+    ap.add_argument("--players", help="take the players of this community roster save (tools/roster_sysdata.py; "
+                                      "default tools/data/player_gear.SYS-DATA)")
+    ap.add_argument("--no-players", action="store_true", help="keep the Puck Peak roster's players")
     ap.add_argument("--link-hut-cards", action="store_true",
                     help="only give the HUT card players links in the roster already in _mods (link_card_players)")
     args = ap.parse_args()
@@ -356,6 +362,13 @@ def main():
         roster = pathlib.Path(args.roster).read_bytes()
     else:
         roster, names, art, builder = build_roster(pp, db, args.photos)
+        if not args.no_players:
+            import roster_sysdata
+            from legacy_roster import stock
+            disc = stock.save_from_database(db)
+            disc = pp[3].RosterFile(data=disc if isinstance(disc, (bytes, bytearray)) else disc.build())
+            players = pathlib.Path(args.players or roster_sysdata.PLAYERS).read_bytes()
+            roster = roster_sysdata.merge(pp[3], roster, players, disc=disc)
     if not args.no_gear:
         import roster_gear
         roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)
