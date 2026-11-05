@@ -4,13 +4,17 @@ import os
 import tempfile
 import unittest
 
-from bench_pair import ci95, load, paired, window
+from bench_pair import compare, load, window
 
 HEADER = "index,sub,frame,all,puck,home,away,goalies,state,ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats,a_us,live\n"
 
 
 def row(sub, h, a_us, live):
     return f"0,{sub},0,{h},0,0,0,0,0,0,0,0,0,0,0,0,{a_us},{int(live)}\n"
+
+
+def run(ms, n=60, other_from=None):
+    return [(str(i) if other_from is None or i < other_from else "other", ms, True) for i in range(n)]
 
 
 class BenchPairTest(unittest.TestCase):
@@ -22,18 +26,18 @@ class BenchPairTest(unittest.TestCase):
             rows = window(load(p), 2)
         self.assertEqual(rows, [("y", 9.0, True), ("z", 1.0, False)])
 
-    def test_batch_interval(self):
-        m, h = ci95([1.0, 3.0] * 30, 2)  # every batch mean is 2
-        self.assertEqual((m, h), (2.0, 0.0))
-
-    def test_pairs_only_same_state(self):
-        a = [(str(i), 10.0, True) for i in range(120)]
-        b = [(str(i) if i < 90 else "other", 11.0, True) for i in range(120)]
+    def test_compares_only_ticks_in_the_same_state(self):
+        # B's last 20 ticks are in another state at 100 ms; they must not count.
+        b2 = run(11.0, other_from=40)
+        b2 = b2[:40] + [(h, 100.0, live) for h, _, live in b2[40:]]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            paired(a, b, 30)
-        self.assertIn("90 of 120 ticks in the same state (first different at tick 90", out.getvalue())
-        self.assertIn("+10.00%", out.getvalue())
+            compare([run(10.0), run(10.2)], [run(11.0), b2])
+        text = out.getvalue()
+        self.assertIn("same state in every run: 40 of 60 ticks (first different at tick 40", text)
+        # A 10.1, B 11.0: +8.91%; t95(df 1) * sqrt(0.02 / 2) = 12.706 * 0.1.
+        self.assertIn("B - A = +0.900 ms +- 1.271", text)
+        self.assertIn("+8.91%", text)
 
 
 if __name__ == "__main__":

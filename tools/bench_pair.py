@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
 """Sim CPU per live-play tick from the probe's digest CSVs (NHL_PROBE=1, probe_digest_<pid>.csv).
 
-    python tools/bench_pair.py run.csv                    one run's mean
-    python tools/bench_pair.py a.csv b.csv                both, then b against a tick by tick
-    python tools/bench_pair.py r1.csv r2.csv r3.csv ...   each, then the spread between runs
+    python tools/bench_pair.py run.csv                             one run's mean
+    python tools/bench_pair.py r1.csv r2.csv ...                   same-state check, spread of runs
+    python tools/bench_pair.py a1.csv a2.csv ... --vs b1.csv ...   build B against build A
 
-Each row is one A tick: its A time (a_us: AI0 + AI1 + Physics) and whether it was live play
-(sim_pass.h). Every run's window starts at its first live tick (the opening faceoff) and
+Each row is one A tick: its A time (a_us: AI0 + AI1 + Physics, wall) and whether it was live
+play (sim_pass.h). Every run's window starts at its first live tick (the opening faceoff) and
 holds --ticks A ticks (live and stoppage); only live ticks count.
 
-Paired: the two runs are lined up from their first live tick, and a tick is paired when its
-full state hash (the digest's "all") is the same in both, i.e. the two builds did the same
-work on the same game state. The difference b - a is then free of the match-content noise
-an unpaired comparison carries. Confidence intervals use batch means (batches of --batch
-live ticks), since neighbouring ticks' times are correlated.
+With several runs, only the live ticks whose full state hash (the digest's "all") is the same
+in every run count, so every run is timed on the same game states and the match's content
+drops out (scripts/bench_playnow.ps1 pins the match). What is left is the PC's run-to-run
+noise, which drifts over seconds and does not average out inside one run, so the interval for
+B - A comes from the spread of the run means (Welch t), not from the ticks
+(docs/test-speed-bench.md).
 """
 from __future__ import annotations
 
 import argparse
 import math
 import statistics
+
+# Two-sided 95% t quantiles for 1-20 degrees of freedom; 2.04 past that (df 30 is 2.042).
+T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+       2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086]
+
+
+def t95(df):
+    return T95[max(1, int(df)) - 1] if df < 21 else 2.04
 
 
 def load(path):
@@ -44,70 +53,68 @@ def window(rows, ticks):
     return rows[first:first + ticks] if ticks else rows[first:]
 
 
-def ci95(values, batch):
-    """Mean and 95% half-width from batch means."""
-    m = statistics.fmean(values)
-    means = [statistics.fmean(values[i:i + batch]) for i in range(0, len(values) - batch + 1, batch)]
-    if len(means) < 2:
-        return m, float("nan")
-    return m, 1.96 * statistics.stdev(means) / math.sqrt(len(means))
-
-
-def summary(name, rows, batch):
+def summary(name, rows):
     a = [r[1] for r in rows if r[2]]
-    m, h = ci95(a, batch)
-    print(f"{name}: {len(a)} live of {len(rows)} ticks; A mean {m:.3f} ms +- {h:.3f} ({100 * h / m:.1f}%, 95%, "
-          f"within the run); p50 {statistics.median(a):.3f}")
-    return m
+    print(f"{name}: {len(a)} live of {len(rows)} ticks; A mean {statistics.fmean(a):.3f} ms; "
+          f"p50 {statistics.median(a):.3f}")
 
 
-def paired(a, b, batch):
-    n = min(len(a), len(b))
-    same = [i for i in range(n) if a[i][0] == b[i][0]]
-    first_diff = next((i for i in range(n) if a[i][0] != b[i][0]), None)
-    both = [i for i in same if a[i][2] and b[i][2]]
-    print(f"paired: {len(same)} of {n} ticks in the same state"
+def common(runs):
+    """Indices of the live ticks in the same state in every run."""
+    n = min(len(r) for r in runs)
+    same = [len({r[i][0] for r in runs}) == 1 for i in range(n)]
+    first_diff = same.index(False) if False in same else None
+    print(f"same state in every run: {sum(same)} of {n} ticks"
           + (f" (first different at tick {first_diff}, {first_diff / 30:.1f} s)" if first_diff is not None else ""))
-    if len(both) < 2 * batch:
-        print("paired: too few live ticks in the same state")
+    ticks = [i for i in range(n) if same[i] and runs[0][i][2]]
+    if len(ticks) < 30:
+        raise SystemExit("too few live ticks in the same state")
+    return ticks
+
+
+def means_on(runs, ticks):
+    return [statistics.fmean(r[i][1] for i in ticks) for r in runs]
+
+
+def spread(runs):
+    ticks = common(runs)
+    means = means_on(runs, ticks)
+    m, sd = statistics.fmean(means), statistics.stdev(means)
+    print(f"{len(ticks)} live ticks: run means {' '.join(f'{x:.3f}' for x in means)}; "
+          f"mean {m:.3f} ms, sd {100 * sd / m:.2f}% of it")
+
+
+def compare(a_runs, b_runs):
+    ticks = common(a_runs + b_runs)
+    ma, mb = means_on(a_runs, ticks), means_on(b_runs, ticks)
+    print(f"{len(ticks)} live ticks; A runs {' '.join(f'{x:.3f}' for x in ma)}; "
+          f"B runs {' '.join(f'{x:.3f}' for x in mb)}")
+    a = statistics.fmean(ma)
+    d = statistics.fmean(mb) - a
+    if len(ma) < 2 or len(mb) < 2:
+        print(f"B - A = {d:+.3f} ms = {100 * d / a:+.2f}% of A's {a:.3f} ms (no interval: two runs a side needed)")
         return
-    d = [b[i][1] - a[i][1] for i in both]
-    ma = statistics.fmean(a[i][1] for i in both)
-    md, h = ci95(d, batch)
-    print(f"paired: {len(both)} live ticks; b - a = {md:+.3f} ms +- {h:.3f} (95%) = {100 * md / ma:+.2f}% "
-          f"+- {100 * h / ma:.2f}% of a's {ma:.3f} ms")
-    print("paired precision by window (95% half-width, % of a):")
-    for w in (300, 600, 900, 1200, 1800, 2700, 3600):
-        if w <= len(d):
-            _, hw = ci95(d[:w], batch)
-            print(f"  {w:5d} live ticks ({w / 30:4.0f} s live): +-{100 * hw / ma:.2f}%")
-
-
-def spread(runs, batch):
-    print("between runs (sd of the run means, % of their mean) by window:")
-    shortest = min(sum(r[2] for r in rows) for rows in runs)
-    for w in (300, 600, 900, 1200, 1800, 2700, 3600):
-        if w > shortest:
-            break
-        means = [statistics.fmean([r[1] for r in rows if r[2]][:w]) for rows in runs]
-        m = statistics.fmean(means)
-        sd = statistics.stdev(means)
-        print(f"  {w:5d} live ticks: means {' '.join(f'{x:.3f}' for x in means)}; sd {100 * sd / m:.2f}%")
+    va, vb = statistics.variance(ma) / len(ma), statistics.variance(mb) / len(mb)
+    df = (va + vb) ** 2 / (va ** 2 / (len(ma) - 1) + vb ** 2 / (len(mb) - 1)) if va + vb else 1e9
+    h = t95(df) * math.sqrt(va + vb)
+    print(f"B - A = {d:+.3f} ms +- {h:.3f} (95%, Welch t, df {df:.1f}) = {100 * d / a:+.2f}% +- {100 * h / a:.2f}% "
+          f"of A's {a:.3f} ms")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("csv", nargs="+")
+    ap.add_argument("csv", nargs="+", help="runs (of build A with --vs)")
+    ap.add_argument("--vs", nargs="+", default=[], help="runs of build B")
     ap.add_argument("--ticks", type=int, default=0, help="A ticks from the first live tick (default: all)")
-    ap.add_argument("--batch", type=int, default=30, help="live ticks per batch for the intervals")
     args = ap.parse_args(argv)
-    runs = [window(load(p), args.ticks) for p in args.csv]
-    for p, rows in zip(args.csv, runs):
-        summary(p, rows, args.batch)
-    if len(runs) == 2:
-        paired(runs[0], runs[1], args.batch)
-    if len(runs) >= 3:
-        spread(runs, args.batch)
+    a_runs = [window(load(p), args.ticks) for p in args.csv]
+    b_runs = [window(load(p), args.ticks) for p in args.vs]
+    for p, rows in zip(args.csv + args.vs, a_runs + b_runs):
+        summary(p, rows)
+    if b_runs:
+        compare(a_runs, b_runs)
+    elif len(a_runs) >= 2:
+        spread(a_runs)
 
 
 if __name__ == "__main__":
