@@ -19,6 +19,7 @@ if "%1"=="configure" (
     -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -fprofile-generate" ^
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -fprofile-generate -DNHL_PGO_INSTRUMENT" ^
     -DCMAKE_EXE_LINKER_FLAGS="-fprofile-generate" ^
+    %CCACHE_ARGS% ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=OFF -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
