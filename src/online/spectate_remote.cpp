@@ -22,19 +22,8 @@
 #include <rex/logging.h>
 
 #include "src/account.h"
-#include "src/online/online.h"
-
-// C9's RequestSpectate comes with src/online/observer.h on exp/observer-game. Until that branch
-// is merged here, this declares it per contract C10 and answers Failed, so this file builds on
-// its own. MERGE: once observer.h (with RequestSpectate) is in, the #else part goes unused.
-#if __has_include("src/online/observer.h")
 #include "src/online/observer.h"
-#else
-namespace nhl::observer {
-enum class SpectateRequest { Started, Busy, NotOnline, Failed };
-SpectateRequest RequestSpectate(uint64_t) { return SpectateRequest::Failed; }
-}  // namespace nhl::observer
-#endif
+#include "src/online/online.h"
 
 namespace {
 
