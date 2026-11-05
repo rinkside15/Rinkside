@@ -365,7 +365,7 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
 - **Lobby fan-out.** The tick thread only appends pre-match lobby messages to the stream (`PreMatchLobby`). The fan-out thread sends them over each observer's game's DirtySDK connection, from the first, once that connection is admitted (after ConnectionAccept and the roster). Every use of an observer's connection, on either thread, holds `lock (observer)`. The fan-out never holds the stream lock while taking it.
 
 Gaps left:
-- **Node path.** The C# side is done: `--game-id`, `observer_hello`, and C11 revoke. The node side is on exp/spectate-node. With remote ZProtocol providers (no node link), '@' sign-ins are always refused (fail closed), and a revoke reaches no relay.
+- **Node path.** The C# side is done: `--game-id`, `observer_hello`, and C11 revoke. The node side (exp/spectate-node) is merged on integrate/spectating. With remote ZProtocol providers (no node link), '@' sign-ins are always refused (fail closed), and a revoke reaches no relay.
 
 ## 12. Spectating contract
 
