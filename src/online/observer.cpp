@@ -173,6 +173,9 @@ void ResetRole() {
   g_held.clear();
   g_held_total = 0;
   g_draining = false;
+  // G2 state is per game too: the full-lobby alias and the Versus/HUT pair rules.
+  SetAliased(false);
+  ResetPair();
 }
 
 }  // namespace nhl::observer

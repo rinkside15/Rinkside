@@ -54,6 +54,10 @@ std::atomic<int> g_delay{-1}, g_watchers{0};
 std::atomic<uint32_t> g_behind{0};
 std::mutex g_mutex;
 nhl::observer::SpectateSession g_session{g_env};
+std::string g_mode = [] {  // under g_mutex
+  const char* v = g_env ? std::getenv("NHL_OBSERVER_MODE") : nullptr;
+  return std::string(v ? v : "");
+}();
 
 // The stream should be up before this copy's DirtySDK link reaches the relay, which admits
 // it only after the hello.
@@ -122,6 +126,7 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
         return;
       }
       ResetRole();
+      g_mode = mode;
       g_leave.store(false);
       g_delay.store(Number(attribute("RSDLY"), -1));
       g_active.store(true);
@@ -138,6 +143,11 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
     case SpectateSession::kNothing:
       break;
   }
+}
+
+std::string Mode() {
+  std::lock_guard lock(g_mutex);
+  return g_mode;
 }
 
 bool LeaveRequested() { return g_leave.load(std::memory_order_relaxed); }

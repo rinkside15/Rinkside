@@ -11,7 +11,9 @@
 // players' type-9 chunks until its own state 5, zeroes both blobs and files each sender's
 // transfer under that sender's side (spec 6.5).
 // The mode comes from the game (OSDK mode at 0x83C172E0 + 4, the value sub_8313D450 tests).
-// NHL_OBSERVER_MODE (teamplay|versus|hut, from Blaze's mint answer) is only checked against it.
+// The named mode (teamplay|versus|hut: NHL_OBSERVER_MODE from Blaze's mint answer, or RSMODE on
+// a C8 spectate join; nhl::observer::Mode()) is only checked against it.
+// NHL_VERSUS_REPEAT is read once: like versus_repeat.cpp, it is this copy's setting, not the game's.
 
 #include <cstdint>
 #include <cstdlib>
@@ -50,16 +52,15 @@ bool TeamMode(uint32_t mode) {
 
 // Logs the game's mode once per match and warns when Blaze's mint answer named another kind.
 void CheckMode(uint32_t mode, bool pair) {
-  const char* env = std::getenv("NHL_OBSERVER_MODE");
-  const std::string named = env ? env : "";
+  const std::string named = nhl::observer::Mode();
   REXLOG_INFO("[observer] OSDK mode {}: {} comm{}", mode, pair ? "2-player" : "multi",
               pair ? (RepeatWanted() ? ", Empty repeats (NHL_VERSUS_REPEAT=1)" : ", Empty waits") : "");
   if (named.empty()) return;
   const bool named_pair = named == "versus" || named == "hut";
   if (named != "teamplay" && !named_pair)
-    REXLOG_WARN("[observer] NHL_OBSERVER_MODE={} is not teamplay, versus or hut", named);
+    REXLOG_WARN("[observer] mode '{}' is not teamplay, versus or hut", named);
   else if (named_pair != pair)
-    REXLOG_WARN("[observer] NHL_OBSERVER_MODE={} but the game runs mode {}: following the game", named, mode);
+    REXLOG_WARN("[observer] mode '{}' named but the game runs mode {}: following the game", named, mode);
 }
 
 }  // namespace

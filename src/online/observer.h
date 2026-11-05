@@ -69,6 +69,9 @@ void Abort(const char* why);
 // The network pump's current Blaze game (0: none), and a reader of its attributes
 // (src/online/match_rules.cpp): C8's RSOBS, RSREL, RSDLY, RSMODE, and RSWCH.
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute);
+// The kind of game the role follows: RSMODE on a C8 spectate join, NHL_OBSERVER_MODE with
+// NHL_OBSERVER=1 ("" when not given). Only checked against the game's own mode.
+std::string Mode();
 // RequestLeave was called for the current game: setup stops waiting (observer.cpp) and the
 // feeder drops every player (observer_feed.cpp).
 bool LeaveRequested();
