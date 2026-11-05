@@ -276,19 +276,77 @@ internal static class ObserverRelayTests
     // still held goes out at once.
     private static void DelayAndLive()
     {
-        Console.WriteLine("-- delay and LIVE");
+        Console.WriteLine("-- LIVE, order, spill");
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", Key);
         int port = FreePort();
         var clock = Stopwatch.StartNew();
-        var stream = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "", delaySeconds: 2)!;
+        var stream = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "")!;
         stream.Start();
         PlayerInputSubPacket Input(byte b) => new(InputPayloadKind.Guaranteed, [b]);
         for (uint n = 1; n <= 3; n++) stream.Tick(n, false, 1, [(0, Input((byte)n))]);
         stream.Lobby(3, 1, [0xEE]);
         var tcp = Open(port, "@Observer1", out var answer);
         Check(answer == "OK", "OK");
+        var got = Collect(tcp, clock);
+        Thread.Sleep(300);
+        stream.Tick(4, false, 1, [(0, Input(4))]);
+        stream.Kick();
+        Thread.Sleep(300);
+        lock (got)
+        {
+            Check(got.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual([1u, 2u, 3u, 4u]),
+                  "a joiner gets every frame so far, then each new one: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
+            Check(got.Count > 0 && got[0].Type == ObserverStream.LiveType && got[0].N == 3,
+                  "LIVE first: how far the joiner must fast-forward (3)");
+            Check(string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "1:1,1:2,1:3,3:3,1:4",
+                  "a lobby message forwarded in the match follows its round's TICK (C3b)");
+        }
+        stream.Tick(5, false, 1, [(0, Input(5))]);
+        stream.Close();
+        Thread.Sleep(300);
+        lock (got) Check(got.Any(f => f.Type == ObserverStream.TickType && f.N == 5), "at the stop what is left still goes out");
+
+        // Past the memory cap (32 MB) the oldest blocks go to the spill file; a late joiner still
+        // gets the whole match, read back in order.
+        port = FreePort();
+        var big = ObserverStream.Open(IPAddress.Loopback, port, Game + 7, clock, null, "")!;
+        big.Start();
+        var payload = new byte[60000];
+        for (uint n = 1; n <= 700; n++)
+        {
+            payload[0] = (byte)n;
+            big.Tick(n, false, 1, [(0, new PlayerInputSubPacket(InputPayloadKind.Guaranteed, payload))]);
+        }
+        var late = Open(port, "@Observer9", out var lateAnswer, game: Game + 7);
+        var lateGot = Collect(late, clock);
+        for (int i = 0; i < 100 && lateGot.Count(f => f.Type == ObserverStream.TickType) < 700; i++) Thread.Sleep(100);
+        lock (lateGot)
+            Check(lateAnswer == "OK" && lateGot.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual(Enumerable.Range(1, 700).Select(i => (uint)i)),
+                  $"42 MB of match, partly spilled to disk, reaches a late joiner whole and in order ({lateGot.Count(f => f.Type == ObserverStream.TickType)}/700)");
+        big.Close();
+
+        // C8: Blaze takes a spectator out; its stream ends and its token opens no other.
+        port = FreePort();
+        var again = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "")!;
+        again.Start();
+        var watched = Open(port, "@Observer2", out var ok2);
+        ObserverStream.Revoke(Game, "@Observer2");
+        Thread.Sleep(300);
+        int eof;
+        try { watched.ReadTimeout = 2000; var sink = new byte[64]; while ((eof = watched.Read(sink)) > 0) { } }
+        catch (IOException) { eof = 0; }
+        Check(ok2 == "OK" && eof == 0, "a revoked observer's stream ends");
+        Open(port, "@Observer2", out var reopen);
+        Check(reopen == "NO expired", "and its token is refused after (" + reopen + ")");
+        again.Close();
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+    }
+
+    // Every frame a stream sends: its type, its tick and when it came.
+    private static List<(byte Type, uint N, long Ms)> Collect(Stream tcp, Stopwatch clock)
+    {
         var got = new List<(byte Type, uint N, long Ms)>();
-        var reader = new Thread(() =>
+        new Thread(() =>
         {
             try
             {
@@ -302,43 +360,8 @@ internal static class ObserverRelayTests
                 }
             }
             catch (Exception) { }
-        }) { IsBackground = true };
-        reader.Start();
-        Thread.Sleep(1000);
-        lock (got) Check(got.Count == 0, $"nothing before the delay ({got.Count} frames)");
-        Thread.Sleep(1500);
-        stream.Tick(4, false, 1, [(0, Input(4))]);
-        Thread.Sleep(300);
-        lock (got)
-        {
-            Check(got.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual([1u, 2u, 3u]),
-                  "after the delay, every frame so far, in order: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
-            Check(got.Any(f => f.Type == ObserverStream.LiveType && f.N == 3) && got.All(f => f.Type != ObserverStream.LiveType || f.N <= 3),
-                  "LIVE names the newest frame the delay lets out (3, not 4)");
-            Check(string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "1:1,1:2,1:3,3:3",
-                  "a lobby message forwarded in the match follows its round's TICK (C3b)");
-        }
-        long stopAt = clock.ElapsedMilliseconds;
-        stream.Close();
-        reader.Join(3000);
-        lock (got) Check(got.Any(f => f.Type == ObserverStream.TickType && f.N == 4 && f.Ms - stopAt < 1500),
-                         "at the stop the held frame goes out at once");
-
-        // C8: Blaze takes a spectator out; its stream ends and its token opens no other.
-        port = FreePort();
-        var again = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "", delaySeconds: 0)!;
-        again.Start();
-        var watched = Open(port, "@Observer2", out var ok2);
-        ObserverStream.Revoke(Game, "@Observer2");
-        Thread.Sleep(300);
-        int eof;
-        try { watched.ReadTimeout = 2000; var sink = new byte[64]; while ((eof = watched.Read(sink)) > 0) { } }
-        catch (IOException) { eof = 0; }
-        Check(ok2 == "OK" && eof == 0, "a revoked observer's stream ends");
-        Open(port, "@Observer2", out var reopen);
-        Check(reopen == "NO expired", "and its token is refused after (" + reopen + ")");
-        again.Close();
-        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+        }) { IsBackground = true }.Start();
+        return got;
     }
 
     private static bool OneEntry(byte[] combined) => combined.Length >= 3 && combined[2] >> 4 == 0 && (combined[2] & 0xF) is >= 1 and <= 4;
@@ -382,12 +405,12 @@ internal static class ObserverRelayTests
         return ReadLine(stream);
     }
 
-    private static Stream Open(int port, string name, out string answer, IPAddress? from = null)
+    private static Stream Open(int port, string name, out string answer, IPAddress? from = null, ulong game = Game)
     {
         var tcp = new TcpClient(new IPEndPoint(from ?? IPAddress.Parse("127.0.0.4"), 0));
         tcp.Connect(IPAddress.Loopback, port);
         var stream = tcp.GetStream();
-        stream.Write(Encoding.ASCII.GetBytes($"RSOBS 1 {ObserverToken.Make(Key, Game, Unix() + 600, name)}\n"));
+        stream.Write(Encoding.ASCII.GetBytes($"RSOBS 1 {ObserverToken.Make(Key, game, Unix() + 600, name)}\n"));
         stream.ReadTimeout = 3000;
         answer = ReadLine(stream);
         stream.ReadTimeout = Timeout.Infinite;

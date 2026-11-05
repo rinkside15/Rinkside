@@ -29,41 +29,47 @@ public sealed class Observer
     public long PacketSecond { get; set; } = -1;
     public int PacketsThisSecond { get; set; }
 
-    internal readonly TcpClient Tcp;
+    internal readonly Socket Socket;
     internal readonly long JoinedMs;
-    internal readonly int DelayMs;
-    // Frames written to it so far.
-    internal int Sent;
-    // Pre-match lobby messages its game's connection has had (writer thread only).
-    internal int LobbySent;
-    // When the write in progress began (0: none): a write blocked past the limit drops it.
-    internal long WriteSinceMs;
-    // Set when a frame is appended, so its writer sends it at once.
-    internal readonly SemaphoreSlim Wake = new(0, 1);
     internal volatile string? GoneWhy;
+    // The fan-out thread's alone:
+    internal long Cursor;                        // bytes of the log sent
+    internal long ChunkEnd;                      // the frame boundary the send under way stops at
+    internal long BehindSinceMs = -1;
+    internal bool CaughtUp;
+    internal readonly byte[] LiveBuffer = new byte[9];
+    internal int LiveLeft;                       // bytes of LiveBuffer not sent yet
+    internal long LiveAtMs = long.MinValue / 2;
+    internal int LobbySent;                      // pre-match lobby messages its game has had
 
-    internal Observer(IPAddress address, string name, TcpClient tcp, long joinedMs, int delayMs)
+    internal Observer(IPAddress address, string name, Socket socket, long joinedMs)
     {
         Address = address;
         Name = name;
-        Tcp = tcp;
+        Socket = socket;
         JoinedMs = joinedMs;
-        DelayMs = delayMs;
     }
 
     public override string ToString() => $"[{Name}][{Endpoint?.ToString() ?? Address.ToString()}]";
 }
 
 // The observers' input stream: TCP on the relay's UDP port number. The observer opens with
-// "RSOBS 1 <token>\n" and gets "OK\n" (or "NO <why>\n" and a close), then every TICK frame of
-// the match from its first round, as soon as it is built (the delay is 0: the user wants
-// spectating as close to live as possible), and once a second a LIVE frame. Frames: u32 length (of what follows), u8 type, body; little-endian.
+// "RSOBS 1 <token>\n" and gets "OK\n" (or "NO <why>\n" and a close), then every frame of the
+// match from its first round, as soon as it is built (no delay: the user wants spectating as close
+// to live as possible), and about once a second a LIVE frame. Frames: u32 length (of what follows),
+// u8 type, body; little-endian.
 //   TICK (1): u32 relay tick, u8 flags (bit 0: catch-up), u8 roster version, u8 count, then per
 //             connected player in slot order u8 slot, u8 input kind, u16 length, the input.
 //   LIVE (2): u32 the newest relay tick the stream may send now.
 //   LOBBY (3): u32 relay tick when forwarded, u8 sender slot, u16 length, the lobby message as
 //             the players got it. Only messages forwarded once the match's TICK rounds began;
 //             earlier ones reach the observer's game over its DirtySDK connection (C3b).
+//
+// Cost (the host has 2 cores): the tick thread writes each frame once into a shared log of
+// pooled 64 KB blocks, with no allocation or lock, and wakes one fan-out thread at most once a
+// tick (Kick). That thread sends each observer everything new in one non-blocking gather send
+// straight from the blocks; a socket that is full just waits for the next wake, and an observer
+// that stays behind is dropped, so nothing blocks and no observer has a queue of its own.
 public sealed class ObserverStream
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -75,7 +81,13 @@ public sealed class ObserverStream
     private const int BacklogMs = 300000;
     // Hellos per address per minute (security fix 11: rate-limited).
     private const int HellosPerMinute = 20;
-    private const int ChunkBytes = 64 * 1024;
+    private const int BlockShift = 16;
+    private const int BlockSize = 1 << BlockShift;
+    // Kept in memory; older blocks go to a file a late joiner's catch-up reads back.
+    private const int MemoryBlocks = (32 << 20) / BlockSize;
+    // At most this much of one observer's log per send, so one joiner's catch-up cannot hold the others.
+    private const int SendChunk = 256 * 1024;
+    private const int SocketBuffer = 256 * 1024;
     public const byte TickType = 1;
     public const byte LiveType = 2;
     public const byte LobbyType = 3;
@@ -97,91 +109,99 @@ public sealed class ObserverStream
     public void Revoke(string name)
     {
         lock (_lock) _revoked.Add(name);
-        foreach (var o in Live().Where(o => o.Name == name)) Drop(o, "Blaze took it out of the game");
+        foreach (var o in _live)
+            if (o.Name == name) Drop(o, "Blaze took it out of the game");
     }
 
     private readonly string _key;
     private readonly ulong _gameId;
     private readonly int _maxObservers;
-    private readonly int _delayMs;
     private readonly TcpListener _listener;
     private readonly Stopwatch _clock;
     private readonly TickLog? _tickLog;
     private readonly string _logScope;
+    private readonly string _spillPath;
     private readonly object _lock = new();
-    // Every frame of the match, appended to a file that goes when the stream closes, so a late
-    // joiner can fast-forward from the first round however long the match runs; only the index
-    // (24 bytes a frame) stays in memory.
-    private readonly SafeFileHandle _log;
-    private long _logLength;
-    private readonly List<(long Offset, int Length, long Ms, uint N)> _index = new();
-    private readonly List<Observer> _observers = new();
+
+    // The log: every frame of the match, back to back, in 64 KB blocks (a null block is in the
+    // spill file at the same offset). The tick thread alone writes it; _published is how much the
+    // fan-out may read, always a frame boundary. _boundary[b] is the end of the last frame that
+    // ends in block b, so sends can stop on a boundary, where a LIVE frame may go.
+    private volatile byte[]?[] _blocks = new byte[]?[64];
+    private volatile long[] _boundary = new long[64];
+    private readonly object _blockLock = new();
+    private readonly ConcurrentQueue<byte[]> _pool = new();
+    private long _length;
+    private long _published;
+    private uint _lastTick;
+    private int _dirty;
+    private byte[] _scratch = new byte[2048];      // tick thread: the frame being built
+
+    // The fan-out thread's alone.
+    private SafeFileHandle? _spill;
+    private bool _spillFailed;
+    private int _firstInMemory;
+    private readonly byte[] _fileChunk = new byte[BlockSize];
+    private readonly List<ArraySegment<byte>> _segments = new(8);
+    private readonly List<LobbyMessageSubPacket> _lobbyCopy = new();
+
+    private readonly List<Observer> _observers = new();              // under _lock
+    private volatile Observer[] _live = [];                          // rebuilt when _observers changes
+    private readonly ConcurrentQueue<Observer> _gone = new();
     private readonly Dictionary<IPAddress, (long WindowMs, int Count)> _hellos = new();
     private readonly HashSet<string> _revoked = new();
-    // Lobby messages forwarded before the match's first round (C3b): each observer's writer sends
-    // them over its game's DirtySDK connection, from the first, once that connects.
-    private readonly List<LobbyMessageSubPacket> _preMatchLobby = new();
+    // Lobby messages forwarded before the match's first round (C3b): the fan-out sends them over
+    // each observer's game's DirtySDK connection, from the first, once that connects.
+    private readonly List<LobbyMessageSubPacket> _preMatchLobby = new();   // under _lock
+    private int _preMatchCount;
+    private readonly AutoResetEvent _wake = new(false);
+    private Thread? _fanOut;
     private volatile bool _closed, _closing;
 
     // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers, at most
     // NHL_DEDICATED_OBSERVER_MAX at once (default 64: Blaze holds each game to its own cap).
-    // delaySeconds: how far frames are held back; 0 in play (tests use more).
-    public static ObserverStream? Open(IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope,
-                                       int delaySeconds = 0)
+    public static ObserverStream? Open(IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope)
     {
         var key = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY");
         if (string.IsNullOrEmpty(key)) return null;
         int max = int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_MAX"), out var m) && m > 0 ? m : 64;
-        // A taken TCP port or no room for the log costs the observers, never the match.
-        try { return new ObserverStream(key, bind, port, gameId, max, delaySeconds, clock, tickLog, logScope); }
-        catch (Exception e) when (e is SocketException or IOException or UnauthorizedAccessException)
+        // A taken TCP port costs the observers, never the match.
+        try { return new ObserverStream(key, bind, port, gameId, max, clock, tickLog, logScope); }
+        catch (SocketException e)
         {
             Logger.Warn($"{logScope}Observers off: {e.Message}");
             return null;
         }
     }
 
-    private ObserverStream(string key, IPAddress bind, int port, ulong gameId, int maxObservers, int delaySeconds, Stopwatch clock,
+    private ObserverStream(string key, IPAddress bind, int port, ulong gameId, int maxObservers, Stopwatch clock,
                            TickLog? tickLog, string logScope)
     {
         _key = key;
         _gameId = gameId;
         _maxObservers = maxObservers;
-        _delayMs = delaySeconds * 1000;
         _clock = clock;
         _tickLog = tickLog;
         _logScope = logScope;
-        _log = File.OpenHandle(Path.Combine(Path.GetTempPath(), $"rinkside-observers-{gameId}-{port}-{Guid.NewGuid():N}.bin"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
+        _spillPath = Path.Combine(Path.GetTempPath(), $"rinkside-observers-{gameId}-{port}-{Guid.NewGuid():N}.bin");
         _listener = new TcpListener(bind, port);
-        try { _listener.Start(); }
-        catch (SocketException)
-        {
-            _log.Dispose();
-            throw;
-        }
+        _listener.Start();
         if (gameId != 0) Streams[gameId] = this;
     }
 
-    public void Start() => new Thread(AcceptLoop) { IsBackground = true, Name = "ObserverAccept" }.Start();
-
-    // The observers that said a good hello and are still here.
-    public List<Observer> Live()
+    public void Start()
     {
-        lock (_lock) return _observers.Where(o => o.GoneWhy is null).ToList();
+        new Thread(AcceptLoop) { IsBackground = true, Name = "ObserverAccept" }.Start();
+        _fanOut = new Thread(FanOut) { IsBackground = true, Name = "ObserverFanOut" };
+        _fanOut.Start();
     }
 
-    // Takes out the observers dropped since the last call (by Drop, a write error or the
-    // observer's own close) for the relay to forget their connections.
-    public List<Observer> Reap()
-    {
-        lock (_lock)
-        {
-            var gone = _observers.Where(o => o.GoneWhy is not null).ToList();
-            _observers.RemoveAll(gone.Contains);
-            return gone;
-        }
-    }
+    // The observers that said a good hello and are still here (the same array until one comes or goes).
+    public Observer[] Live() => _live;
+
+    // One observer dropped since the last call (by Drop, a send error or its own close), for the
+    // relay to forget its game's connection.
+    public bool TryTakeGone(out Observer observer) => _gone.TryDequeue(out observer!);
 
     public void Drop(Observer observer, string why)
     {
@@ -189,19 +209,56 @@ public sealed class ObserverStream
         {
             if (observer.GoneWhy is not null) return;
             observer.GoneWhy = why;
+            _observers.Remove(observer);
+            _live = _observers.ToArray();
         }
         Logger.Info($"Observer {observer} left: {why} (it sent {observer.Ignored} messages, dropped)");
         _tickLog?.Write(new { k = "observer", ev = "leave", name = observer.Name, why });
-        try { observer.Tcp.Close(); } catch (Exception) { }
+        try { observer.Socket.Close(); } catch (Exception) { }
+        _gone.Enqueue(observer);
     }
 
-    // One input round, as built for the players' CombinedInputs (tick thread: one positional
-    // file write, then the writers pick it up).
-    public void Tick(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries) =>
-        Append(TickFrame(n, catchUp, rosterVersion, entries), n);
+    // Tick thread, once per tick after the round's frames: wakes the fan-out if anything is new.
+    public void Kick()
+    {
+        if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
+    }
+
+    // An observer's game connected: its pre-match lobby can go.
+    public void Wake() => _wake.Set();
+
+    // One input round, as built for the players' CombinedInputs (tick thread).
+    internal void Tick(uint n, bool catchUp, byte rosterVersion, List<Player> players, Dictionary<Player, PlayerInputSubPacket> inputs)
+    {
+        if (_closed) return;
+        int size = 12;
+        for (int i = 0; i < players.Count; i++) size += 4 + inputs[players[i]].Payload.Length;
+        var frame = Scratch(size);
+        WriteTickHead(frame, n, catchUp, rosterVersion, players.Count);
+        int at = 12;
+        for (int i = 0; i < players.Count; i++) at = WriteEntry(frame, at, players[i].Slot, inputs[players[i]]);
+        Append(frame);
+        Volatile.Write(ref _lastTick, n);
+    }
+
+    // The same from slot and input pairs (tests).
+    public void Tick(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
+    {
+        if (_closed) return;
+        var frame = Scratch(TickSize(entries));
+        WriteTick(frame, n, catchUp, rosterVersion, entries);
+        Append(frame);
+        Volatile.Write(ref _lastTick, n);
+    }
 
     // A lobby message forwarded during the match (tick thread), in order with the TICK frames.
-    public void Lobby(uint n, byte sender, byte[] payload) => Append(LobbyFrame(n, sender, payload), n);
+    public void Lobby(uint n, byte sender, byte[] payload)
+    {
+        if (_closed) return;
+        var frame = Scratch(12 + payload.Length);
+        WriteLobby(frame, n, sender, payload);
+        Append(frame);
+    }
 
     // A lobby message forwarded before the match (tick thread: only appends).
     public void PreMatchLobby(LobbyMessageSubPacket fragment)
@@ -209,115 +266,145 @@ public sealed class ObserverStream
         lock (_lock)
         {
             _preMatchLobby.Add(fragment);
-            WakeAll();
+            Volatile.Write(ref _preMatchCount, _preMatchLobby.Count);
         }
-    }
-
-    // Under _lock.
-    private void WakeAll()
-    {
-        foreach (var o in _observers)
-            if (o.Wake.CurrentCount == 0)
-                try { o.Wake.Release(); } catch (SemaphoreFullException) { }
+        _dirty = 1;
     }
 
     // True once the match's first TICK round is in the log.
-    public bool Ticking
+    public bool Ticking => Volatile.Read(ref _published) > 0;
+
+    private Span<byte> Scratch(int size)
     {
-        get { lock (_lock) return _index.Count > 0; }
+        if (_scratch.Length < size) _scratch = new byte[Math.Max(size, _scratch.Length * 2)];
+        return _scratch.AsSpan(0, size);
     }
 
-    private void Append(byte[] frame, uint n)
+    // Tick thread: copies the frame onto the end of the log and publishes it.
+    private void Append(ReadOnlySpan<byte> frame)
     {
-        long now = _clock.ElapsedMilliseconds;
-        List<Observer> stuck;
-        lock (_lock)
+        long at = _length;
+        int done = 0;
+        while (done < frame.Length)
         {
-            if (_closed) return;
-            try { RandomAccess.Write(_log, frame, _logLength); }
-            catch (Exception e) when (e is IOException or ObjectDisposedException)
-            {
-                // The match goes on without its log; every observer goes (they would miss rounds).
-                Logger.Warn($"Observers off: the frame log failed ({e.Message})");
-                _closed = true;
-                foreach (var o in _observers.ToList()) _ = Task.Run(() => Drop(o, "the relay's frame log failed"));
-                return;
-            }
-            _index.Add((_logLength, frame.Length, now, n));
-            _logLength += frame.Length;
-            WakeAll();
-            stuck = _observers.Where(o => o.GoneWhy is null && Interlocked.Read(ref o.WriteSinceMs) is var since && since > 0 &&
-                                          now - since > QueueLimitMs).ToList();
+            int b = (int)(at >> BlockShift), offset = (int)(at & (BlockSize - 1));
+            var blocks = _blocks;
+            if (b >= blocks.Length || blocks[b] is null) blocks = NewBlock(b);
+            int n = Math.Min(frame.Length - done, BlockSize - offset);
+            frame.Slice(done, n).CopyTo(blocks[b].AsSpan(offset, n));
+            done += n;
+            at += n;
         }
-        foreach (var o in stuck) Drop(o, $"a write to it blocked for {QueueLimitMs / 1000} s");
+        _boundary[(int)((at - 1) >> BlockShift)] = at;
+        _length = at;
+        Volatile.Write(ref _published, at);
+        _dirty = 1;
+    }
+
+    // Tick thread, once per 64 KB: the block at the write head (from the pool when one is free).
+    private byte[]?[] NewBlock(int b)
+    {
+        lock (_blockLock)
+        {
+            var blocks = _blocks;
+            if (b >= blocks.Length)
+            {
+                var bigger = new byte[]?[blocks.Length * 2];
+                var bounds = new long[bigger.Length];
+                Array.Copy(blocks, bigger, blocks.Length);
+                Array.Copy(_boundary, bounds, blocks.Length);
+                // Boundaries first: a reader that sees the bigger block array finds them.
+                _boundary = bounds;
+                _blocks = bigger;
+                blocks = bigger;
+            }
+            blocks[b] ??= _pool.TryDequeue(out var reused) ? reused : new byte[BlockSize];
+            return blocks;
+        }
     }
 
     public static byte[] TickFrame(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
     {
-        var frame = new byte[4 + 1 + 4 + 3 + entries.Sum(e => 4 + e.Input.Payload.Length)];
-        var span = frame.AsSpan();
-        BinaryPrimitives.WriteUInt32LittleEndian(span, (uint)(frame.Length - 4));
-        span[4] = TickType;
-        BinaryPrimitives.WriteUInt32LittleEndian(span[5..], n);
-        span[9] = (byte)(catchUp ? 1 : 0);
-        span[10] = rosterVersion;
-        span[11] = (byte)entries.Count;
-        int at = 12;
-        foreach (var (slot, input) in entries)
-        {
-            span[at] = slot;
-            span[at + 1] = (byte)input.InputKind;
-            BinaryPrimitives.WriteUInt16LittleEndian(span[(at + 2)..], (ushort)input.Payload.Length);
-            input.Payload.CopyTo(span[(at + 4)..]);
-            at += 4 + input.Payload.Length;
-        }
+        var frame = new byte[TickSize(entries)];
+        WriteTick(frame, n, catchUp, rosterVersion, entries);
         return frame;
+    }
+
+    private static int TickSize(IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
+    {
+        int size = 12;
+        for (int i = 0; i < entries.Count; i++) size += 4 + entries[i].Input.Payload.Length;
+        return size;
+    }
+
+    private static void WriteTick(Span<byte> frame, uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
+    {
+        WriteTickHead(frame, n, catchUp, rosterVersion, entries.Count);
+        int at = 12;
+        for (int i = 0; i < entries.Count; i++) at = WriteEntry(frame, at, entries[i].Slot, entries[i].Input);
+    }
+
+    private static void WriteTickHead(Span<byte> frame, uint n, bool catchUp, byte rosterVersion, int count)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)(frame.Length - 4));
+        frame[4] = TickType;
+        BinaryPrimitives.WriteUInt32LittleEndian(frame[5..], n);
+        frame[9] = (byte)(catchUp ? 1 : 0);
+        frame[10] = rosterVersion;
+        frame[11] = (byte)count;
+    }
+
+    private static int WriteEntry(Span<byte> frame, int at, byte slot, PlayerInputSubPacket input)
+    {
+        frame[at] = slot;
+        frame[at + 1] = (byte)input.InputKind;
+        BinaryPrimitives.WriteUInt16LittleEndian(frame[(at + 2)..], (ushort)input.Payload.Length);
+        input.Payload.CopyTo(frame[(at + 4)..]);
+        return at + 4 + input.Payload.Length;
     }
 
     public static byte[] LobbyFrame(uint n, byte sender, byte[] payload)
     {
-        var frame = new byte[4 + 1 + 4 + 1 + 2 + payload.Length];
+        var frame = new byte[12 + payload.Length];
+        WriteLobby(frame, n, sender, payload);
+        return frame;
+    }
+
+    private static void WriteLobby(Span<byte> frame, uint n, byte sender, byte[] payload)
+    {
         BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)(frame.Length - 4));
         frame[4] = LobbyType;
-        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(5), n);
+        BinaryPrimitives.WriteUInt32LittleEndian(frame[5..], n);
         frame[9] = sender;
-        BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(10), (ushort)payload.Length);
-        payload.CopyTo(frame, 12);
-        return frame;
+        BinaryPrimitives.WriteUInt16LittleEndian(frame[10..], (ushort)payload.Length);
+        payload.CopyTo(frame[12..]);
     }
 
     public static byte[] LiveFrame(uint n)
     {
         var frame = new byte[9];
-        BinaryPrimitives.WriteUInt32LittleEndian(frame, 5);
-        frame[4] = LiveType;
-        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(5), n);
+        WriteLive(frame, n);
         return frame;
     }
 
-    // At the relay's end the match is over, so the delay no longer protects anything: what is
-    // left goes out at once (up to 2 s), then every stream closes.
+    private static void WriteLive(Span<byte> frame, uint n)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, 5);
+        frame[4] = LiveType;
+        BinaryPrimitives.WriteUInt32LittleEndian(frame[5..], n);
+    }
+
+    // At the relay's end: what is not sent yet gets up to 2 s, then every stream closes.
     public void Close()
     {
         _closing = true;
-        _listener.Stop();
+        try { _listener.Stop(); } catch (SocketException) { }
         Streams.TryRemove(new KeyValuePair<ulong, ObserverStream>(_gameId, this));
-        var deadline = _clock.ElapsedMilliseconds + 2000;
-        foreach (var o in Live())
-        {
-            while (o.GoneWhy is null && Volatile.Read(ref o.Sent) < FrameCount() && _clock.ElapsedMilliseconds < deadline) Thread.Sleep(10);
-            Drop(o, "the relay stopped");
-        }
-        lock (_lock)
-        {
-            _closed = true;
-            _log.Dispose();
-        }
-    }
-
-    private int FrameCount()
-    {
-        lock (_lock) return _index.Count;
+        _wake.Set();
+        _fanOut?.Join(3000);
+        _closed = true;
+        foreach (var o in _live) Drop(o, "the relay stopped");
+        _spill?.Dispose();
     }
 
     private void AcceptLoop()
@@ -379,30 +466,33 @@ public sealed class ObserverStream
             string name = "";
             var why = !hello.StartsWith("RSOBS 1 ") ? "bad-token"
                 : ObserverToken.Check(_key, hello["RSOBS 1 ".Length..], _gameId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out name);
-            int delayMs = _delayMs;
             lock (_lock)
             {
                 if (why is null && _revoked.Contains(name)) why = "expired";
-                if (why is null && _observers.Count(o => o.GoneWhy is null) >= _maxObservers) why = "full";
-                if (why is null && !_closing)
-                {
-                    observer = new Observer(peer, name, tcp, _clock.ElapsedMilliseconds, delayMs);
-                    _observers.Add(observer);
-                }
+                // ponytail: two hellos at once may both pass this by one; Blaze holds the real cap.
+                if (why is null && (_observers.Count >= _maxObservers || _closing)) why = "full";
             }
-            if (observer is null) { await Refuse(tcp, peer, why ?? "full"); return; }
-            // OK goes out before the writer starts, so it is the first thing on the stream.
+            if (why is not null) { await Refuse(tcp, peer, why); return; }
+            // OK goes out before the fan-out knows it, so it is the first thing on the stream.
             await stream.WriteAsync("OK\n"u8.ToArray());
-            Logger.Info($"Observer {observer} joined ({FrameCount()} frames to catch up, {delayMs / 1000} s behind live)");
+            var socket = tcp.Client;
+            socket.SendBufferSize = SocketBuffer;
+            socket.Blocking = false;   // the fan-out never waits on a full socket
+            observer = new Observer(peer, name, socket, _clock.ElapsedMilliseconds);
+            lock (_lock)
+            {
+                _observers.Add(observer);
+                _live = _observers.ToArray();
+            }
+            Logger.Info($"Observer {observer} joined ({Volatile.Read(ref _published)} bytes to catch up)");
             _tickLog?.Write(new { k = "observer", ev = "join", name });
             try { Hello?.Invoke(_gameId, name, peer); }
             catch (Exception e) { Logger.Warn($"observer hello handler: {e.Message}"); }
-            new Thread(() => WriteLoop(observer)) { IsBackground = true, Name = "ObserverWriter" }.Start();
+            _wake.Set();
 
             // It sends nothing after the hello: a byte or its close ends it.
             if (length > end + 1) { Drop(observer, "sent bytes after its hello"); return; }
-            var one = new byte[1];
-            int more = await stream.ReadAsync(one);
+            int more = await socket.ReceiveAsync(new Memory<byte>(new byte[1]), SocketFlags.None);
             Drop(observer, more == 0 ? "closed its stream" : "sent bytes after its hello");
         }
         catch (OperationCanceledException)
@@ -424,80 +514,165 @@ public sealed class ObserverStream
         tcp.Close();
     }
 
-    // One per observer: sends the frames its delay has released, from the first round of the
-    // match on, in chunks read back from the log, and a LIVE frame each second.
-    private void WriteLoop(Observer observer)
+    // One thread for every observer of this relay. It sleeps until the tick thread has something
+    // new (at most once a tick), and otherwise once a second (LIVE, the lateness rule); with no
+    // observers it sleeps until one comes.
+    private void FanOut()
     {
         using var logScope = ScopeContext.PushProperty("relay", _logScope);
-        var buffer = new byte[ChunkBytes];
-        int sent = 0, released = 0;
-        long liveAt = 0;
-        try
+        long closeBy = 0;
+        while (true)
         {
-            var stream = observer.Tcp.GetStream();
-            while (observer.GoneWhy is null)
+            _wake.WaitOne(_closing ? 50 : _live.Length == 0 ? Timeout.Infinite : 1000);
+            long now = _clock.ElapsedMilliseconds;
+            if (_closing && closeBy == 0) closeBy = now + 2000;
+            long end = Volatile.Read(ref _published);
+            bool again = false, done = true;
+            var live = _live;
+            for (int i = 0; i < live.Length; i++)
             {
-                // The lobby so far to its game, once that connected (never under _lock: the tick
-                // thread holds lock (observer) and then takes _lock).
-                List<LobbyMessageSubPacket>? lobby = null;
-                lock (_lock)
-                    if (observer.Connection is not null && observer.LobbySent < _preMatchLobby.Count)
-                        lobby = _preMatchLobby.GetRange(observer.LobbySent, _preMatchLobby.Count - observer.LobbySent);
-                foreach (var fragment in lobby ?? [])
+                var o = live[i];
+                if (o.GoneWhy is not null) continue;
+                try
                 {
-                    lock (observer) observer.Connection!.Send([fragment]);
-                    observer.LobbySent++;
+                    SendLobby(o);
+                    again |= Pump(o, end, now);
                 }
-
-                long now = _clock.ElapsedMilliseconds;
-                int count = 0;
-                long from = 0, to = 0, due = 0;
-                uint newest = 0;
-                lock (_lock)
+                catch (Exception e) when (e is SocketException or ObjectDisposedException or IOException or InvalidOperationException)
                 {
-                    if (_closed) return;
-                    long cutoff = _closing ? long.MaxValue : now - observer.DelayMs;
-                    while (released < _index.Count && _index[released].Ms <= cutoff) released++;
-                    if (released > 0) newest = _index[released - 1].N;
-                    // The next chunk: whole frames from `sent`, up to ChunkBytes (at least one).
-                    if (sent < released)
-                    {
-                        from = _index[sent].Offset;
-                        to = from;
-                        while (sent + count < released && (count == 0 || to + _index[sent + count].Length - from <= ChunkBytes))
-                            to += _index[sent + count++].Length;
-                        var release = _index[sent].Ms + observer.DelayMs;
-                        due = release < observer.JoinedMs ? observer.JoinedMs + BacklogMs : release;
-                    }
-                }
-                // Also during a joiner's catch-up: it tells the joiner how far it must fast-forward.
-                if (released > 0 && now - liveAt >= 1000)
-                {
-                    liveAt = now;
-                    stream.Write(LiveFrame(newest));
-                }
-                if (count > 0)
-                {
-                    if (!_closing && now - due > QueueLimitMs)
-                    {
-                        Drop(observer, $"its stream fell {QueueLimitMs / 1000} s behind");
-                        return;
-                    }
-                    var chunk = to - from <= buffer.Length ? buffer.AsSpan(0, (int)(to - from)) : new byte[to - from];
-                    RandomAccess.Read(_log, chunk, from);
-                    Interlocked.Exchange(ref observer.WriteSinceMs, Math.Max(1, now));
-                    stream.Write(chunk);
-                    Interlocked.Exchange(ref observer.WriteSinceMs, 0);
-                    sent += count;
-                    Volatile.Write(ref observer.Sent, sent);
+                    Drop(o, "send failed: " + e.Message);
                     continue;
                 }
-                observer.Wake.Wait(20);
+                if (o.Cursor < end || o.LiveLeft > 0) done = false;
+                Late(o, end, now);
             }
+            Spill(end);
+            if (_closing && (done || now >= closeBy)) return;
+            if (again) _wake.Set();
         }
-        catch (Exception e)
+    }
+
+    // Sends what it can of the log from the observer's cursor (LIVE frames on frame boundaries,
+    // about once a second). True when it read the spill file and wants another turn at once.
+    private bool Pump(Observer o, long end, long now)
+    {
+        if (o.LiveLeft > 0 && !SendLive(o)) return false;
+        while (true)
         {
-            Drop(observer, "write failed: " + e.Message);
+            if (o.Cursor >= o.ChunkEnd)
+            {
+                // On a frame boundary. Also during a joiner's catch-up: LIVE tells it how far to go.
+                if (end > 0 && now - o.LiveAtMs >= 1000)
+                {
+                    o.LiveAtMs = now;
+                    WriteLive(o.LiveBuffer, Volatile.Read(ref _lastTick));
+                    o.LiveLeft = o.LiveBuffer.Length;
+                    if (!SendLive(o)) return false;
+                }
+                if (o.Cursor >= end) return false;
+                long stop = end, want = o.Cursor + SendChunk;
+                if (want < end)
+                {
+                    var bounds = _boundary;
+                    int b = (int)(want >> BlockShift);
+                    long e = b < bounds.Length ? bounds[b] : 0;
+                    if (e > o.Cursor && e < end) stop = e;
+                }
+                o.ChunkEnd = stop;
+            }
+            // Straight from the blocks; a block already in the spill file is read back first.
+            _segments.Clear();
+            var blocks = _blocks;
+            long at = o.Cursor;
+            bool fromFile = false;
+            while (at < o.ChunkEnd)
+            {
+                int b = (int)(at >> BlockShift), offset = (int)(at & (BlockSize - 1));
+                int n = (int)Math.Min(BlockSize - offset, o.ChunkEnd - at);
+                var block = blocks[b];
+                if (block is null)
+                {
+                    if (_segments.Count > 0) break;
+                    RandomAccess.Read(_spill!, _fileChunk.AsSpan(0, n), ((long)b << BlockShift) + offset);
+                    _segments.Add(new ArraySegment<byte>(_fileChunk, 0, n));
+                    at += n;
+                    fromFile = true;
+                    break;
+                }
+                _segments.Add(new ArraySegment<byte>(block, offset, n));
+                at += n;
+            }
+            int sent = o.Socket.Send(_segments, SocketFlags.None, out var error);
+            if (error is not (SocketError.Success or SocketError.WouldBlock)) throw new SocketException((int)error);
+            o.Cursor += sent;
+            if (o.Cursor < at) return false;    // its socket is full: the next wake goes on
+            if (fromFile) return true;          // more from the file, after the others had a turn
+        }
+    }
+
+    private static bool SendLive(Observer o)
+    {
+        int sent = o.Socket.Send(o.LiveBuffer, o.LiveBuffer.Length - o.LiveLeft, o.LiveLeft, SocketFlags.None, out var error);
+        if (error is not (SocketError.Success or SocketError.WouldBlock)) throw new SocketException((int)error);
+        o.LiveLeft -= sent;
+        return o.LiveLeft == 0;
+    }
+
+    // An observer that stays behind is dropped: 30 s once it has caught up, 5 min for a joiner's
+    // first catch-up (the match so far).
+    private void Late(Observer o, long end, long now)
+    {
+        if (o.Cursor >= end && o.LiveLeft == 0)
+        {
+            o.BehindSinceMs = -1;
+            o.CaughtUp = true;
+            return;
+        }
+        if (o.BehindSinceMs < 0) o.BehindSinceMs = now;
+        if (_closing) return;
+        if (o.CaughtUp ? now - o.BehindSinceMs > QueueLimitMs : now - o.JoinedMs > BacklogMs)
+            Drop(o, o.CaughtUp ? $"its stream fell {QueueLimitMs / 1000} s behind" : "its catch-up took too long");
+    }
+
+    // The lobby so far to the observer's game, once that connected (C3b). Never under _lock while
+    // sending: the tick thread holds lock (observer) and then takes _lock.
+    private void SendLobby(Observer o)
+    {
+        if (o.Connection is null || o.LobbySent >= Volatile.Read(ref _preMatchCount)) return;
+        _lobbyCopy.Clear();
+        lock (_lock)
+            for (int i = o.LobbySent; i < _preMatchLobby.Count; i++) _lobbyCopy.Add(_preMatchLobby[i]);
+        foreach (var fragment in _lobbyCopy)
+        {
+            lock (o) o.Connection!.Send([fragment]);
+            o.LobbySent++;
+        }
+    }
+
+    // Past MemoryBlocks, the oldest whole blocks go to the spill file (one positional 64 KB write
+    // each, from this thread) and back to the pool for the tick thread.
+    private void Spill(long end)
+    {
+        int head = (int)(end >> BlockShift);
+        while (!_spillFailed && head - _firstInMemory >= MemoryBlocks)
+        {
+            int b = _firstInMemory;
+            var block = _blocks[b]!;
+            try
+            {
+                _spill ??= File.OpenHandle(_spillPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);
+                RandomAccess.Write(_spill, block, (long)b << BlockShift);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The log then stays in memory; the match goes on either way.
+                Logger.Warn($"Observers: spill file failed ({e.Message}); the frame log stays in memory");
+                _spillFailed = true;
+                return;
+            }
+            lock (_blockLock) _blocks[b] = null;
+            _pool.Enqueue(block);
+            _firstInMemory++;
         }
     }
 }

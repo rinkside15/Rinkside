@@ -263,6 +263,8 @@ public sealed class Dedicated
         CheckSyncVote();
         if (_lobbyGrouper is not null) ForwardLobbyFragments(_lobbyGrouper.Expire(_clock.ElapsedMilliseconds));
         LogConnectionStats();
+        // One wake of the observers' fan-out for everything this tick added.
+        _observerStream?.Kick();
     }
 
     private void CheckLaggingPlayers()
@@ -806,10 +808,12 @@ public sealed class Dedicated
     // A packet from an observer's game (its DirtySDK connection), or a connection request from an
     // observer's address: false when it is neither. Its game hears the lobby and the players'
     // roster and readiness; what it sends is acknowledged and otherwise dropped.
-    private bool ObserverPacket(List<Observer> observers, IPEndPoint sender, Packet packet, double receivedMs)
+    private bool ObserverPacket(Observer[] observers, IPEndPoint sender, Packet packet, double receivedMs)
     {
         long now = _clock.ElapsedMilliseconds;
-        var observer = observers.FirstOrDefault(o => sender.Equals(o.Endpoint));
+        Observer? observer = null;
+        foreach (var o in observers)
+            if (sender.Equals(o.Endpoint)) { observer = o; break; }
         if (observer is null)
         {
             var address = sender.Address.IsIPv4MappedToIPv6 ? sender.Address.MapToIPv4() : sender.Address;
@@ -820,9 +824,15 @@ public sealed class Dedicated
             // a player's game connects within seconds of its reservation while an observer's
             // walks its menus first (HYPOTHESIS: no identifier in the request tells them apart).
             bool playerFirst = !IPAddress.IsLoopback(address) && HasJoiningSlot(address);
-            observer = observers.FirstOrDefault(o => o.Connection is null && o.Address.Equals(address));
+            bool observerAddress = false;
+            foreach (var o in observers)
+            {
+                if (!o.Address.Equals(address)) continue;
+                observerAddress = true;
+                if (o.Connection is null) { observer = o; break; }
+            }
             if (observer is null || playerFirst)
-                return !playerFirst && (_observerAddresses.Contains(address) || observers.Any(o => o.Address.Equals(address)));
+                return !playerFirst && (observerAddress || _observerAddresses.Contains(address));
             if (!packet.Header.IsSignalPacket || packet.Header.SignalType != SignalType.ConnectionRequest) return true;
             observer.Endpoint = sender;
             _observerAddresses.Add(address);
@@ -834,6 +844,7 @@ public sealed class Dedicated
                 accepted.Send([new RosterUpdateSubPacket(_roster)]);
                 observer.Connection = accepted;
             }
+            _observerStream!.Wake();   // its pre-match lobby goes out from the fan-out thread
             Logger.Info($"Observer {observer} connected (roster v{_roster.Version})");
             _tickLog?.Write(new { k = "observer", ev = "connect", name = observer.Name });
             return true;
@@ -928,7 +939,7 @@ public sealed class Dedicated
                 if (now - connection.LastReceiveMs >= ObserverSilenceMs)
                     _observerStream.Drop(observer, $"its game was silent for {now - connection.LastReceiveMs} ms");
             }
-        foreach (var gone in _observerStream.Reap())
+        while (_observerStream.TryTakeGone(out var gone))
             lock (gone) gone.Connection?.SendSignalPacket(new DisconnectPacket());
     }
 
@@ -1017,7 +1028,7 @@ public sealed class Dedicated
 
         var inputs = connected.ToDictionary(p => p, p => p.TakeInputForTick());
         _tickLog?.Tick(_ticksRun, false, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
-        _observerStream?.Tick((uint)_ticksRun, false, _roster.Version, connected.Select(p => (p.Slot, inputs[p])).ToList());
+        _observerStream?.Tick((uint)_ticksRun, false, _roster.Version, connected, inputs);
 
         foreach (var recipient in connected)
         {
@@ -1054,7 +1065,7 @@ public sealed class Dedicated
             ? p.TakeInputForTick()
             : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>()));
         _tickLog?.Tick(_ticksRun, true, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
-        _observerStream?.Tick((uint)_ticksRun, true, _roster.Version, connected.Select(p => (p.Slot, inputs[p])).ToList());
+        _observerStream?.Tick((uint)_ticksRun, true, _roster.Version, connected, inputs);
         _catchUpTicks++;
         foreach (var recipient in connected)
         {
