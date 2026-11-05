@@ -131,6 +131,8 @@ public sealed class Dedicated
     // observer joining late gets every lobby message forwarded before the match (_lobbyLog).
     private readonly ObserverStream? _observerStream;
     private readonly List<LobbyMessageSubPacket> _lobbyLog = new();
+    private readonly LobbyAssembler _lobbyAssembler =
+        new(int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_LOBBY_GROUP"), out var full) && full > 0 ? full : 0);
     private readonly HashSet<IPAddress> _observerAddresses = new();
     private const int ObserverSilenceMs = 30000;
     private const int ObserverPacketsPerSecond = 300;
@@ -691,7 +693,9 @@ public sealed class Dedicated
         // order (and behind the delay); a mid-match joiner would get them before its setup ends.
         if (_observerStream.Ticking)
         {
-            foreach (var (from, fragment) in fragments) _observerStream.Lobby((uint)_ticksRun, from, fragment.Payload);
+            foreach (var (from, fragment) in fragments)
+                foreach (var message in _lobbyAssembler.Add(from, fragment.Payload))
+                    _observerStream.Lobby((uint)_ticksRun, from, message);
             return;
         }
         _lobbyLog.AddRange(fragments.Select(f => f.Fragment));

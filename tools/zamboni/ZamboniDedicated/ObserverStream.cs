@@ -88,6 +88,18 @@ public sealed class ObserverStream
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
 
+    // The streams of this process's relays by game id, for Revoke.
+    private static readonly ConcurrentDictionary<ulong, ObserverStream> Streams = new();
+
+    // Blaze took this observer out of the game (an in-game spectator left, C8): its stream ends
+    // and its token opens no other on this relay. Relays in this process only.
+    public static void Revoke(ulong gameId, string name)
+    {
+        if (!Streams.TryGetValue(gameId, out var stream)) return;
+        lock (stream._lock) stream._revoked.Add(name);
+        foreach (var o in stream.Live().Where(o => o.Name == name)) stream.Drop(o, "Blaze took it out of the game");
+    }
+
     private readonly string _key;
     private readonly ulong _gameId;
     private readonly int _maxObservers;
@@ -105,6 +117,7 @@ public sealed class ObserverStream
     private readonly List<(long Offset, int Length, long Ms, uint N)> _index = new();
     private readonly List<Observer> _observers = new();
     private readonly Dictionary<IPAddress, (long WindowMs, int Count)> _hellos = new();
+    private readonly HashSet<string> _revoked = new();
     private volatile bool _closed, _closing;
 
     // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers, at most
@@ -144,6 +157,7 @@ public sealed class ObserverStream
             _log.Dispose();
             throw;
         }
+        if (gameId != 0) Streams[gameId] = this;
     }
 
     public void Start() => new Thread(AcceptLoop) { IsBackground = true, Name = "ObserverAccept" }.Start();
@@ -265,6 +279,7 @@ public sealed class ObserverStream
     {
         _closing = true;
         _listener.Stop();
+        Streams.TryRemove(new KeyValuePair<ulong, ObserverStream>(_gameId, this));
         var deadline = _clock.ElapsedMilliseconds + 2000;
         foreach (var o in Live())
         {
@@ -345,6 +360,7 @@ public sealed class ObserverStream
             int delayMs = _fixedDelayMs >= 0 ? _fixedDelayMs : Delays.GetValueOrDefault(_gameId, DefaultDelaySeconds) * 1000;
             lock (_lock)
             {
+                if (why is null && _revoked.Contains(name)) why = "expired";
                 if (why is null && _observers.Count(o => o.GoneWhy is null) >= _maxObservers) why = "full";
                 if (why is null && !_closing)
                 {
@@ -449,5 +465,40 @@ public sealed class ObserverStream
         {
             Drop(observer, "write failed: " + e.Message);
         }
+    }
+}
+
+// C3b: what a LOBBY frame carries is the buffer the game's 'osdk' receive (sub_8320F290) takes:
+// "gamedata", the router type, the body. The relay's LobbyMessage is a NetGameLink stream
+// fragment with its own header in front. HYPOTHESIS (the fragment layout is unproven, D3): the
+// header is everything before "gamedata" in a message's first fragment (12 bytes expected:
+// stream ident 'osdk', kind, size), and each later fragment of that message starts with a header
+// as long. A message ends with a fragment shorter than fullSize (NHL_DEDICATED_LOBBY_GROUP, as
+// the grouper judges it); without fullSize every fragment is a whole message.
+public sealed class LobbyAssembler(int fullSize)
+{
+    private static readonly byte[] Magic = "gamedata"u8.ToArray();
+    private readonly Dictionary<byte, (int Header, List<byte> Body)> _open = new();
+
+    // The whole messages this fragment completes (none while one is open); a fragment that
+    // neither starts nor continues one goes out as it came.
+    public List<byte[]> Add(byte sender, byte[] fragment)
+    {
+        int start = fragment.AsSpan().IndexOf(Magic);
+        List<byte> body;
+        if (start >= 0)
+        {
+            body = new List<byte>(fragment[start..]);
+            _open[sender] = (start, body);
+        }
+        else if (_open.TryGetValue(sender, out var open))
+        {
+            body = open.Body;
+            body.AddRange(fragment.Skip(Math.Min(open.Header, fragment.Length)));
+        }
+        else return [fragment];
+        if (fullSize > 0 && fragment.Length >= fullSize) return [];
+        _open.Remove(sender);
+        return [body.ToArray()];
     }
 }
