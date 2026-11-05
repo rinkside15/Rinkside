@@ -48,6 +48,9 @@ public sealed class SynthClient
     public int ResendRequestsReceived { get; private set; }
     public int Retransmits { get; private set; }
     public int Duplicates { get; private set; }
+    // Set to a list to keep every CombinedInputs payload (tests: tools/test_observer_relay.cs).
+    public List<byte[]>? CombinedLog { get; set; }
+    public int RosterUpdates { get; private set; }
 
     public SynthClient(int match, int slot, int players, IPEndPoint relay, int localPort, Stopwatch clock, bool desync)
     {
@@ -210,12 +213,14 @@ public sealed class SynthClient
         {
             case SubPacketType.RosterUpdate when data.Length >= 8 + 5:
                 _rosterCount = System.Numerics.BitOperations.PopCount(BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(9)));
+                RosterUpdates++;
                 break;
             case SubPacketType.Readiness when data[8] != 0:
                 MatchStarted = true;
                 break;
             case SubPacketType.CombinedInputs:
                 Ticks++;
+                CombinedLog?.Add(data[8..^1]);
                 if (_lastTickTicks >= 0) TickIntervalsMs.Add(Stopwatch.GetElapsedTime(_lastTickTicks, arrival).TotalMilliseconds);
                 _lastTickTicks = arrival;
                 break;
