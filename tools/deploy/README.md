@@ -57,6 +57,30 @@ Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
 Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then
 `sudo systemctl restart nhl-blaze`.
 
+## Updating only the Discord bot
+
+The bot (`/leaderboard`, `/stats`, `/lobbies`) is a service of its own, `nhl-bot`
+(`tools/matchserver/discordbot.py`): Caddy sends `/api/discord/interactions` to it and
+everything else to the match server. A bot change goes out without touching the match
+server, the Blaze server or anyone's game:
+
+```
+scp tools/matchserver/discordbot.py root@<name>:/opt/nhl/match/discordbot.py
+ssh root@<name> "systemctl restart nhl-bot && journalctl -u nhl-bot -n 5 --no-pager"
+```
+
+On start it registers its commands with Discord (the log says which). It reads the
+match server's public API and, read-only, its database; a change that needs new data
+from the match server needs a match server update too.
+
+## Updating the match server alone
+
+`setup.sh` stops and starts both servers. When only the match server (or its website)
+changed, copy `tools/matchserver/matchserver.py` and `tools/matchserver/web/` to
+`/opt/nhl/match/` and `systemctl restart nhl-match`. The Blaze server keeps running,
+but the game tunnel is in the match server: do it when no one is playing
+(`https://<name>/api/lobbies`). Pages in `web/` alone need no restart at all.
+
 ## Releasing an update (players update automatically)
 
 Launchers from 0.8.5 on update themselves on every start: they read

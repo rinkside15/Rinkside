@@ -59,6 +59,12 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
+    GET    /admin                                        -> the admin dashboard (web/admin.html); its
+           /api/admin/... answers only accounts whose linked Discord id is in --admins-file:
+           overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
+           {"action": "score", "host_score", "guest_score"} | {"action": "void"} (ratings are
+           then counted again from the whole history), club-games, players?q=&sort=, POST
+           players/<name>/role {"role"}, log (what admins changed)
     POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
            seconds; /api/lobbies shows the newest one on a game being played as its "score"
@@ -1052,11 +1058,57 @@ class Records:
 
     def _apply_locked(self, m) -> None:
         match_id, mode, host_id, guest_id, _, hs, gs = m
-        if mode not in RANKED_MODES:
-            # Casual Versus and Team Play: in the history, not on anyone's record.
-            self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
-                             (time.time(), match_id))
-            return
+        if mode in RANKED_MODES:
+            self._count_locked(match_id, host_id, guest_id, hs, gs)
+        # Casual Versus and Team Play: in the history, not on anyone's record.
+        self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
+                         (time.time(), match_id))
+
+    def _recount_locked(self) -> None:
+        """Every rating and record counted again from the confirmed ranked matches, in the
+        order they were settled (after an admin changes or voids one)."""
+        self._db.execute("UPDATE stats SET rating = ?, games = 0, wins = 0, losses = 0, draws = 0, "
+                         "goals_for = 0, goals_against = 0, ranked_games = 0", (START_RATING,))
+        self._db.execute("UPDATE matches SET host_elo_change = NULL, guest_elo_change = NULL, "
+                         "host_elo_after = NULL, guest_elo_after = NULL")
+        marks = ",".join("?" * len(RANKED_MODES))
+        for match_id, host_id, guest_id, hs, gs in self._db.execute(
+                "SELECT id, host_id, guest_id, host_score, guest_score FROM matches WHERE status = 'confirmed' "
+                f"AND mode IN ({marks}) AND host_score IS NOT NULL AND guest_score IS NOT NULL "
+                "ORDER BY COALESCE(resolved_at, created), created", RANKED_MODES).fetchall():
+            self._count_locked(match_id, host_id, guest_id, hs, gs)
+
+    def admin_match(self, match_id: str) -> dict:
+        with self._lock:
+            row = self._db.execute(MATCH_SELECT + " WHERE m.id = ?", (match_id,)).fetchone()
+        if not row:
+            raise ApiError(404, "no such match")
+        return dict(zip(MATCH_COLS, row))
+
+    def admin_edit(self, match_id: str, action, host_score=None, guest_score=None) -> dict:
+        """An admin's change to a match: "score" (any match: these scores, confirmed) or
+        "void" (on no one's record). Ratings and records are counted again."""
+        if action not in ("score", "void"):
+            raise ApiError(400, "action must be score or void")
+        if action == "score" and not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 99
+                                         for v in (host_score, guest_score)):
+            raise ApiError(400, "scores must be whole numbers 0-99")
+        now = time.time()
+        with self._lock, self._db:
+            if not self._db.execute("SELECT 1 FROM matches WHERE id = ?", (match_id,)).fetchone():
+                raise ApiError(404, "no such match")
+            if action == "void":
+                self._db.execute("UPDATE matches SET status = 'voided', resolved_at = COALESCE(resolved_at, ?) "
+                                 "WHERE id = ?", (now, match_id))
+            else:
+                self._db.execute("UPDATE matches SET host_score = ?, guest_score = ?, status = 'confirmed', "
+                                 "reported_at = COALESCE(reported_at, ?), resolved_at = COALESCE(resolved_at, ?) "
+                                 "WHERE id = ?", (host_score, guest_score, now, now, match_id))
+            self._recount_locked()
+        return self.admin_match(match_id)
+
+    def _count_locked(self, match_id: str, host_id: int, guest_id: int, hs: int, gs: int) -> None:
+        """A ranked result on both players' ratings and records."""
         rh, rg = self._rating_locked(host_id), self._rating_locked(guest_id)
         score_h = 1.0 if hs > gs else 0.0 if hs < gs else 0.5
         expect_h = 1.0 / (1.0 + 10 ** ((rg - rh) / 400.0))
@@ -1073,8 +1125,6 @@ class Records:
             "UPDATE matches SET host_elo_change=?, guest_elo_change=?, host_elo_after=?, "
             "guest_elo_after=? WHERE id=?",
             (delta, -delta, rh + delta, rg - delta, match_id))
-        self._db.execute("UPDATE matches SET status='confirmed', resolved_at=? WHERE id=?",
-                         (time.time(), match_id))
 
     def match_info(self, match_id: str) -> dict:
         with self._lock, self._db:
@@ -2035,274 +2085,38 @@ class DiscordPictures(threading.Thread):
 
 
 # --------------------------------------------------------------------------
-# Ed25519 signature checks (RFC 8032), for Discord's slash-command requests.
-# Python's standard library has no Ed25519; only verifying is needed here.
+# The Discord bot (discordbot.py: also a service of its own) and its Ed25519 checks
 # --------------------------------------------------------------------------
 
-_ED_P = 2 ** 255 - 19
-_ED_L = 2 ** 252 + 27742317777372353535851937790883648493
-_ED_D = -121665 * pow(121666, _ED_P - 2, _ED_P) % _ED_P
-_ED_SQRT_M1 = pow(2, (_ED_P - 1) // 4, _ED_P)
+from discordbot import (BOT_BLURPLE, BOT_COMMANDS, BOT_GREY, BOT_RED, RANK_COLORS,  # noqa: E402,F401
+                        DiscordBot, _ED_G, _ED_L, _ed_bytes, _ed_mul, ed25519_verify)
 
 
-def _ed_add(a: tuple, b: tuple) -> tuple:
-    """Adds two points in extended coordinates (X, Y, Z, T)."""
-    p = _ED_P
-    x = (a[1] - a[0]) * (b[1] - b[0]) % p
-    y = (a[1] + a[0]) * (b[1] + b[0]) % p
-    c = 2 * a[3] * b[3] * _ED_D % p
-    d = 2 * a[2] * b[2] % p
-    e, f, g, h = y - x, d - c, d + c, y + x
-    return (e * f % p, g * h % p, f * g % p, e * h % p)
+class LocalBotData:
+    """The Discord bot's answers from the match server's own records (DiscordBot's `data`)."""
 
+    def __init__(self, records: "Records", accounts: "Accounts", presence: "Presence"):
+        self.records, self.accounts, self.presence = records, accounts, presence
 
-def _ed_mul(k: int, point: tuple) -> tuple:
-    out = (0, 1, 1, 0)
-    while k:
-        if k & 1:
-            out = _ed_add(out, point)
-        point = _ed_add(point, point)
-        k >>= 1
-    return out
+    def leaderboard(self, limit: int) -> dict:
+        return {"players": self.records.leaderboard("ranked_versus", limit), "placement_games": PLACEMENT_GAMES}
 
-
-def _ed_same(a: tuple, b: tuple) -> bool:
-    p = _ED_P
-    return (a[0] * b[2] - b[0] * a[2]) % p == 0 and (a[1] * b[2] - b[1] * a[2]) % p == 0
-
-
-def _ed_x(y: int, sign: int) -> int | None:
-    p = _ED_P
-    if y >= p:
-        return None
-    x2 = (y * y - 1) * pow(_ED_D * y * y + 1, p - 2, p) % p
-    if x2 == 0:
-        return None if sign else 0
-    x = pow(x2, (p + 3) // 8, p)
-    if (x * x - x2) % p:
-        x = x * _ED_SQRT_M1 % p
-    if (x * x - x2) % p:
-        return None
-    return p - x if (x & 1) != sign else x
-
-
-def _ed_point(raw: bytes) -> tuple | None:
-    """A compressed point (32 bytes), or None when it isn't one."""
-    if len(raw) != 32:
-        return None
-    y = int.from_bytes(raw, "little")
-    sign, y = y >> 255, y & ((1 << 255) - 1)
-    x = _ed_x(y, sign)
-    return None if x is None else (x, y, 1, x * y % _ED_P)
-
-
-def _ed_bytes(point: tuple) -> bytes:
-    zi = pow(point[2], _ED_P - 2, _ED_P)
-    x, y = point[0] * zi % _ED_P, point[1] * zi % _ED_P
-    return (y | ((x & 1) << 255)).to_bytes(32, "little")
-
-
-_ED_GY = 4 * pow(5, _ED_P - 2, _ED_P) % _ED_P
-_ED_G = (_ed_x(_ED_GY, 0), _ED_GY, 1, _ed_x(_ED_GY, 0) * _ED_GY % _ED_P)
-
-
-def ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
-    """Whether `signature` is `public_key`'s signature of `message`."""
-    if len(public_key) != 32 or len(signature) != 64:
-        return False
-    a, r = _ed_point(public_key), _ed_point(signature[:32])
-    s = int.from_bytes(signature[32:], "little")
-    if a is None or r is None or s >= _ED_L:
-        return False
-    h = int.from_bytes(hashlib.sha512(signature[:32] + public_key + message).digest(), "little") % _ED_L
-    return _ed_same(_ed_mul(s, _ED_G), _ed_add(r, _ed_mul(h, a)))
-
-
-# --------------------------------------------------------------------------
-# The Discord bot: /leaderboard and /stats, answered with embeds
-# --------------------------------------------------------------------------
-
-RANK_COLORS = {"Rookie": 0x5B6B7C, "Prospect": 0x127A55, "Starter": 0x0B5FC4, "All-Star": 0x7A3FC0,
-               "Hall of Fame": 0xA07000}
-BOT_RED, BOT_BLURPLE, BOT_GREY = 0xC8102E, 0x5865F2, 0x77776F
-BOT_COMMANDS = [
-    {"name": "leaderboard", "type": 1, "description": "The top 5 RinkSide players by rating"},
-    {"name": "stats", "type": 1, "description": "A RinkSide player's rating and record (yours, without a name)",
-     "options": [{"type": 3, "name": "player", "description": "Their RinkSide username", "required": False,
-                  "max_length": 40}]},
-]
-
-
-class DiscordBot:
-    """RinkSide's Discord bot, with no connection of its own to keep open: Discord sends each
-    slash command to /api/discord/interactions, signed with the application's key, and the
-    answer goes back as the reply. Every reply is an embed. Needs the application's bot
-    token (to register the commands and learn the key)."""
-
-    API = "https://discord.com/api/v10"
-    MAX_AGE = 5 * 60  # a signed request older than this is refused (a replay)
-
-    def __init__(self, records: "Records", accounts: Accounts, app_id: str | None, token: str | None,
-                 public_url: str | None, public_key: str | None = None):
-        self.records, self.accounts = records, accounts
-        self.app_id, self.token = app_id, token
-        self.site = (public_url or "").rstrip("/")
-        self.public_key = bytes.fromhex(public_key) if public_key else None
-
-    @property
-    def enabled(self) -> bool:
-        return bool(self.app_id and self.token)
-
-    def _discord(self, method: str, path: str, body=None):
-        req = urllib.request.Request(self.API + path, method=method,
-                                     data=json.dumps(body).encode() if body is not None else None, headers={
-            "Authorization": f"Bot {self.token}", "Content-Type": "application/json",
-            "User-Agent": "DiscordBot (https://nhllegacy.duckdns.org, 1)"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.loads(r.read() or b"null")
-
-    def setup(self) -> None:
-        """Learns the application's public key and registers the slash commands."""
+    def player(self, name: str):
         try:
-            if not self.public_key:
-                self.public_key = bytes.fromhex(self._discord("GET", "/applications/@me")["verify_key"])
-            self._discord("PUT", f"/applications/{self.app_id}/commands", BOT_COMMANDS)
-            log.info("discord bot: /leaderboard and /stats registered")
-        except Exception as e:
-            log.error("discord bot: setup failed: %s", e)
-
-    # --- requests ------------------------------------------------------------------------
-
-    def handle(self, signature: str, timestamp: str, raw: bytes) -> tuple[int, dict]:
-        """A request from Discord: (HTTP status, the answer)."""
-        try:
-            sig = bytes.fromhex(signature)
-            age = abs(time.time() - int(timestamp))
-        except ValueError:
-            return 401, {"error": "invalid request signature"}
-        if not self.public_key or age > self.MAX_AGE or not ed25519_verify(self.public_key, timestamp.encode() + raw, sig):
-            return 401, {"error": "invalid request signature"}
-        try:
-            body = json.loads(raw)
-        except json.JSONDecodeError:
-            return 400, {"error": "invalid JSON"}
-        if body.get("type") == 1:  # Discord checking the address
-            return 200, {"type": 1}
-        if body.get("type") != 2:
-            return 400, {"error": "unsupported interaction"}
-        data = body.get("data") or {}
-        options = {o.get("name"): o.get("value") for o in data.get("options") or []}
-        user = (body.get("member") or {}).get("user") or body.get("user") or {}
-        try:
-            if data.get("name") == "leaderboard":
-                embed, private = self.leaderboard(), False
-            elif data.get("name") == "stats":
-                embed, private = self.stats(str(options.get("player") or "").strip(), str(user.get("id", "")))
-            else:
-                embed, private = self.note("Unknown command", "Try /leaderboard or /stats.", BOT_GREY), True
-        except Exception as e:  # an answer even when something broke
-            log.exception("discord bot: %s", e)
-            embed, private = self.note("Something went wrong", "RinkSide couldn't answer that. Try again soon.", BOT_RED), True
-        return 200, {"type": 4, "data": {"embeds": [embed], "flags": 64 if private else 0,
-                                         "allowed_mentions": {"parse": []}}}
-
-    # --- embeds --------------------------------------------------------------------------
-
-    def _profile_url(self, name: str) -> str:
-        return f"{self.site}/player/{urllib.parse.quote(name, safe='')}" if self.site else ""
-
-    def _rank_image(self, rank: str) -> str:
-        return f"{self.site}/ranks/{rank.lower().replace(' ', '-')}.png" if self.site and rank in RANK_COLORS else ""
-
-    @staticmethod
-    def _record(p: dict) -> str:
-        return f"{p['wins']}-{p['losses']}" + (f"-{p['draws']}" if p.get("draws") else "")
-
-    @staticmethod
-    def _md(text: str) -> str:
-        """Usernames shown as written, not as Discord formatting."""
-        return re.sub(r"([\\*_`~|>\[\]()])", r"\\\1", text)
-
-    def note(self, title: str, text: str, color: int, url: str = "") -> dict:
-        embed = {"title": title, "description": text, "color": color}
-        if url:
-            embed["url"] = url
-        return embed
-
-    def leaderboard(self) -> dict:
-        top = self.records.leaderboard("ranked_versus", 5)
-        embed = {"title": "RinkSide leaderboard", "color": BOT_RED,
-                 "footer": {"text": f"Ranked games only. Players place after {PLACEMENT_GAMES} ranked games."}}
-        if self.site:
-            embed["url"] = f"{self.site}/#standings"
-        if not top:
-            embed["description"] = f"No one has placed yet. Play {PLACEMENT_GAMES} ranked games to get on the board."
-            return embed
-        avatars = self.accounts.avatars([p["username"] for p in top])
-        lines = []
-        for i, p in enumerate(top, 1):
-            name = self._md(p["username"])
-            shown = f"[{name}]({self._profile_url(p['username'])})" if self.site else name
-            lines.append(f"**{i}.** {shown}  **{p['rating']}**  {p['rank']}  ({self._record(p)})")
-        embed["description"] = "\n".join(lines)
-        leader = top[0]
-        thumb = avatars.get(leader["username"].lower()) or self._rank_image(leader["rank"])
-        if thumb:
-            embed["thumbnail"] = {"url": thumb}
-        return embed
-
-    def stats(self, name: str, discord_id: str) -> tuple[dict, bool]:
-        """(the embed, whether only the asker sees it)."""
-        if not name:
-            found = self.accounts.user_for_discord(discord_id) if discord_id else None
-            if not found:
-                where = (f"\n**On the website:** [sign in]({self.site}/#signin), open your profile, then **Link Discord**."
-                         if self.site else "")
-                return self.note(
-                    "Your Discord isn't linked to RinkSide",
-                    "Link it once and `/stats` shows your rating and record.\n\n"
-                    "**In the RinkSide launcher:** Settings, then **Link Discord**." + where +
-                    "\n\nOr look anyone up with `/stats player:<name>`.",
-                    BOT_BLURPLE, f"{self.site}/#signin" if self.site else ""), True
-            name = found[1]
-        try:
-            p = self.records.player(name)
+            return self.records.player(name)
         except ApiError:
-            return self.note("No player by that name", f"There's no RinkSide player named **{self._md(name)}**.",
-                             BOT_GREY), True
-        placed = p["rank"] != UNRANKED
-        played = p["placement"]["played"] if p.get("placement") else 0
-        rate = round(100 * p["wins"] / p["games"]) if p["games"] else 0
-        me = p["username"].lower()
-        form = []
-        for m in p["recent"][:5]:
-            home = m["host"].lower() == me
-            a, b = (m["host_score"], m["guest_score"]) if home else (m["guest_score"], m["host_score"])
-            if a is not None and b is not None:
-                form.append("W" if a > b else "L" if a < b else "D")
-        since = time.strftime("%B %Y", time.gmtime(p["joined"])) if p.get("joined") else ""
-        embed = {
-            "title": p["username"], "color": RANK_COLORS.get(p["rank"], BOT_GREY),
-            "fields": [
-                {"name": "Rating" if placed else "Placement", "inline": True,
-                 "value": str(p["rating"]) if placed else f"{played}/{PLACEMENT_GAMES} games"},
-                {"name": "Rank", "value": p["rank"] if placed else "Not placed yet", "inline": True},
-                {"name": "Record", "value": self._record(p), "inline": True},
-                {"name": "Games", "value": str(p["games"]), "inline": True},
-                {"name": "Win rate", "value": f"{rate}%", "inline": True},
-                {"name": "Goals", "value": f"{p['goals_for']} for, {p['goals_against']} against", "inline": True},
-            ],
-        }
-        if form:
-            embed["fields"].append({"name": "Last ranked games", "value": " ".join(form), "inline": False})
-        if since:
-            embed["footer"] = {"text": f"On RinkSide since {since}"}
-        if self.site:
-            embed["url"] = self._profile_url(p["username"])
-        thumb = p.get("avatar") or self._rank_image(p["rank"])
-        if thumb:
-            embed["thumbnail"] = {"url": thumb}
-        return embed, False
+            return None
+
+    def name_for_discord(self, discord_id: str):
+        found = self.accounts.user_for_discord(discord_id)
+        return found[1] if found else None
+
+    def lobbies(self) -> dict:
+        games = [dict(g, score=self.presence.score_of(g["players"]) if g["playing"] else None)
+                 for g in self.presence.games()]
+        games.sort(key=lambda g: (not g["playing"], -g["minutes"]))
+        queues = [{"mode": m, "players": n} for m, n in sorted(self.presence.queues().items(), key=lambda kv: -kv[1])]
+        return {"games": games, "queues": queues, "players": sum(len(r["members"]) for r in self.presence.rooms())}
 
 
 DISCORD_RESET_TTL = 15 * 60  # after a "forgot password" Discord sign-in, a new password within this
@@ -2827,13 +2641,287 @@ class PlayerCards:
         return out.getvalue()
 
 
+# --------------------------------------------------------------------------
+# Admin dashboard (/admin on the website)
+# --------------------------------------------------------------------------
+
+SAMPLE_EVERY = 60                # seconds between samples of who's online
+SAMPLES_KEPT = 90 * 24 * 3600    # how long the samples are kept
+MATCH_STATUSES = ("playing", "reported", "confirmed", "disputed", "voided")
+ADMIN_MATCH_COLS = MATCH_COLS + ("resolved_at", "host_elo_change", "guest_elo_change", "forfeit_by")
+
+
+class AdminList:
+    """The Discord ids allowed into the admin dashboard: a file, one id per line ('#' starts
+    a comment), read again whenever it changes, so admins are added or removed without a
+    restart. No file, no admins."""
+
+    def __init__(self, path: str | None):
+        self.path = pathlib.Path(path) if path else None
+        self._ids: frozenset[str] = frozenset()
+        self._stamp: float | None = None
+        self._lock = threading.Lock()
+
+    def ids(self) -> frozenset[str]:
+        if not self.path:
+            return frozenset()
+        try:
+            stamp = self.path.stat().st_mtime
+        except OSError:
+            return frozenset()
+        with self._lock:
+            if stamp != self._stamp:
+                ids = set()
+                for line in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.split("#", 1)[0].strip()
+                    if line.isdigit():
+                        ids.add(line)
+                self._ids, self._stamp = frozenset(ids), stamp
+            return self._ids
+
+
+class AdminDashboard:
+    """What the admin dashboard reads and changes: who's online now and over time, the
+    accounts, every match (scores can be changed, matches voided; ratings are then counted
+    again from the whole history), and a log of what admins changed. Only accounts whose
+    linked Discord id is in the admins file get in."""
+
+    def __init__(self, accounts: "Accounts", records: "Records", presence: "Presence",
+                 tunnel: "Tunnel | None", admins_file: str | None):
+        self.accounts, self.records, self.presence, self.tunnel = accounts, records, presence, tunnel
+        self.admins = AdminList(admins_file)
+        self._db, self._lock = accounts._db, accounts._lock
+        self._pruned = 0.0
+        with self._lock, self._db:
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS online_samples (
+                    t REAL PRIMARY KEY,
+                    online INTEGER NOT NULL,
+                    in_game INTEGER NOT NULL,
+                    games INTEGER NOT NULL,
+                    searching INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS admin_log (
+                    id INTEGER PRIMARY KEY,
+                    t REAL NOT NULL,
+                    admin TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    detail TEXT NOT NULL DEFAULT ''
+                );
+                """
+            )
+
+    # -- who may ----------------------------------------------------------------------------
+    def is_admin(self, user_id: int) -> bool:
+        with self._lock:
+            row = self._db.execute("SELECT discord_id FROM users WHERE id = ?", (user_id,)).fetchone()
+        return bool(row and row[0] and row[0] in self.admins.ids())
+
+    # -- right now -------------------------------------------------------------------------
+    def now(self) -> dict:
+        in_game = set(n.lower() for n in self.tunnel.online_users()) if self.tunnel else set()
+        online = in_game | set(n.lower() for n in self.accounts.seen_recently())
+        games = self.presence.games()
+        return {"online": len(online), "in_game": len(in_game),
+                "games": sum(1 for g in games if g["playing"]),
+                "setting_up": sum(1 for g in games if not g["playing"]),
+                "searching": sum(self.presence.queues().values())}
+
+    def sample(self) -> None:
+        """One sample of who's online (every SAMPLE_EVERY seconds, from MatchServer)."""
+        n = self.now()
+        t = time.time()
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO online_samples VALUES (?, ?, ?, ?, ?)",
+                             (t, n["online"], n["in_game"], n["games"], n["searching"]))
+            if t - self._pruned > 3600:
+                self._db.execute("DELETE FROM online_samples WHERE t < ?", (t - SAMPLES_KEPT,))
+                self._pruned = t
+
+    def history(self, days: float) -> dict:
+        """The samples of the last `days`, at most ~720 points (each the busiest minute of
+        its stretch), and the peaks."""
+        days = min(max(days, 1 / 24), 90)
+        since = time.time() - days * 86400
+        with self._lock:
+            rows = self._db.execute("SELECT t, online, in_game, games FROM online_samples WHERE t >= ? "
+                                    "ORDER BY t", (since,)).fetchall()
+        step = max(1, len(rows) // 720)
+        points = []
+        for i in range(0, len(rows), step):
+            chunk = rows[i:i + step]
+            busiest = max(chunk, key=lambda r: r[1])
+            points.append({"t": busiest[0], "online": busiest[1], "in_game": max(r[2] for r in chunk),
+                           "games": max(r[3] for r in chunk)})
+        peak = max(rows, key=lambda r: r[1]) if rows else None
+        return {"days": days, "every": SAMPLE_EVERY * step, "points": points,
+                "peak": {"online": peak[1], "t": peak[0]} if peak else None,
+                "peak_in_game": max((r[2] for r in rows), default=0)}
+
+    def overview(self) -> dict:
+        now = time.time()
+        day, week = now - 86400, now - 7 * 86400
+        with self._lock:
+            one = lambda sql, *a: self._db.execute(sql, a).fetchone()[0]  # noqa: E731
+            totals = {
+                "accounts": one("SELECT COUNT(*) FROM users"),
+                "new_24h": one("SELECT COUNT(*) FROM users WHERE created >= ?", day),
+                "new_7d": one("SELECT COUNT(*) FROM users WHERE created >= ?", week),
+                "discord_linked": one("SELECT COUNT(*) FROM users WHERE discord_id IS NOT NULL"),
+                "ranked_placed": one("SELECT COUNT(*) FROM stats WHERE ranked_games >= ?", PLACEMENT_GAMES),
+                "matches": one("SELECT COUNT(*) FROM matches WHERE status = 'confirmed'"),
+                "matches_24h": one("SELECT COUNT(*) FROM matches WHERE status = 'confirmed' AND created >= ?", day),
+                "matches_7d": one("SELECT COUNT(*) FROM matches WHERE status = 'confirmed' AND created >= ?", week),
+                "reported": one("SELECT COUNT(*) FROM matches WHERE status = 'reported'"),
+                "disputed": one("SELECT COUNT(*) FROM matches WHERE status = 'disputed'"),
+                "voided_7d": one("SELECT COUNT(*) FROM matches WHERE status = 'voided' AND created >= ?", week),
+                "club_games_7d": one("SELECT COUNT(*) FROM eashl_games WHERE created >= ?", week),
+            }
+            modes = self._db.execute("SELECT mode, COUNT(*) FROM matches WHERE status = 'confirmed' AND created >= ? "
+                                     "GROUP BY mode ORDER BY COUNT(*) DESC", (week,)).fetchall()
+            per_day = self._db.execute(
+                "SELECT date(created, 'unixepoch') AS d, COUNT(*) FROM matches WHERE status = 'confirmed' "
+                "AND created >= ? GROUP BY d ORDER BY d", (now - 30 * 86400,)).fetchall()
+            club_day = dict(self._db.execute(
+                "SELECT date(created, 'unixepoch') AS d, COUNT(*) FROM eashl_games WHERE created >= ? GROUP BY d",
+                (now - 30 * 86400,)).fetchall())
+        days = [time.strftime("%Y-%m-%d", time.gmtime(now - i * 86400)) for i in range(29, -1, -1)]
+        counted = dict(per_day)
+        games = [{"day": d, "matches": counted.get(d, 0), "club_games": club_day.get(d, 0)} for d in days]
+        live = []
+        for g in self.presence.games():
+            live.append(dict(g, score=self.presence.score_of(g["players"]) if g["playing"] else None))
+        return {"now": self.now(), "totals": totals, "modes_7d": [{"mode": m, "matches": n} for m, n in modes],
+                "per_day": games, "games_on": live, "queues": self.presence.queues()}
+
+    # -- matches ---------------------------------------------------------------------------
+    def matches(self, q: dict) -> dict:
+        where, args = [], []
+        if q.get("status") in MATCH_STATUSES:
+            where.append("m.status = ?")
+            args.append(q["status"])
+        if q.get("mode"):
+            where.append("m.mode = ?")
+            args.append(q["mode"][:32])
+        if q.get("player"):
+            where.append("(h.username = ? COLLATE NOCASE OR g.username = ? COLLATE NOCASE)")
+            args += [q["player"][:32]] * 2
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        limit = min(max(int(q.get("limit") or 50), 1), 200)
+        offset = max(int(q.get("offset") or 0), 0)
+        sql = ("SELECT m.id, m.mode, h.username, g.username, m.status, m.host_score, m.guest_score, m.created, "
+               "m.resolved_at, m.host_elo_change, m.guest_elo_change, f.username FROM matches m "
+               "JOIN users h ON h.id = m.host_id JOIN users g ON g.id = m.guest_id "
+               "LEFT JOIN users f ON f.id = m.forfeit_by")
+        with self._lock:
+            total = self._db.execute("SELECT COUNT(*) FROM matches m JOIN users h ON h.id = m.host_id "
+                                     "JOIN users g ON g.id = m.guest_id" + clause, args).fetchone()[0]
+            rows = self._db.execute(sql + clause + " ORDER BY m.created DESC LIMIT ? OFFSET ?",
+                                    args + [limit, offset]).fetchall()
+        return {"total": total, "matches": [dict(zip(ADMIN_MATCH_COLS, r)) for r in rows]}
+
+    def club_games(self, limit: int = 100) -> dict:
+        with self._lock:
+            rows = self._db.execute("SELECT id, home_name, home_score, away_name, away_score, overtime, created "
+                                    "FROM eashl_games ORDER BY created DESC LIMIT ?", (min(limit, 500),)).fetchall()
+        keys = ("id", "home", "home_score", "away", "away_score", "overtime", "created")
+        return {"games": [dict(zip(keys, r)) for r in rows]}
+
+    # -- players ---------------------------------------------------------------------------
+    def players(self, q: dict) -> dict:
+        search = (q.get("q") or "").strip()[:32]
+        order = {"rating": "COALESCE(s.rating, ?) DESC", "joined": "u.created DESC",
+                 "games": "COALESCE(s.ranked_games, 0) DESC"}.get(q.get("sort") or "", "u.created DESC")
+        args: list = [START_RATING, PLACEMENT_GAMES]
+        where = ""
+        if search:
+            where = " WHERE u.username LIKE ? ESCAPE '\\' OR u.discord_name LIKE ? ESCAPE '\\'"
+            like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            args += [like, like]
+        if order.startswith("COALESCE(s.rating"):
+            args.append(START_RATING)
+        limit = min(max(int(q.get("limit") or 100), 1), 500)
+        with self._lock:
+            total = self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            rows = self._db.execute(
+                "SELECT u.username, u.created, COALESCE(s.rating, ?), COALESCE(s.ranked_games, 0), "
+                "COALESCE(s.wins, 0), COALESCE(s.losses, 0), COALESCE(s.draws, 0), u.role, u.discord_name, "
+                "u.discord_avatar, COALESCE(s.ranked_games, 0) >= ? FROM users u "
+                "LEFT JOIN stats s ON s.user_id = u.id" + where + f" ORDER BY {order} LIMIT ?",
+                args + [limit]).fetchall()
+        in_game = set(n.lower() for n in self.tunnel.online_users()) if self.tunnel else set()
+        seen = set(n.lower() for n in self.accounts.seen_recently())
+        keys = ("username", "joined", "rating", "ranked_games", "wins", "losses", "draws", "role",
+                "discord", "avatar", "placed")
+        out = []
+        for r in rows:
+            p = dict(zip(keys, r))
+            p["rating"] = round(p["rating"])
+            p["placed"] = bool(p["placed"])
+            p["online"] = "game" if p["username"].lower() in in_game else "launcher" if p["username"].lower() in seen else ""
+            out.append(p)
+        return {"total": total, "players": out}
+
+    # -- the log ---------------------------------------------------------------------------
+    def log(self, admin: str, action: str, target: str, detail: str = "") -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO admin_log (t, admin, action, target, detail) VALUES (?, ?, ?, ?, ?)",
+                             (time.time(), admin, action, target, detail[:500]))
+
+    def entries(self, limit: int = 200) -> dict:
+        with self._lock:
+            rows = self._db.execute("SELECT t, admin, action, target, detail FROM admin_log ORDER BY id DESC LIMIT ?",
+                                    (min(limit, 1000),)).fetchall()
+        return {"entries": [dict(zip(("t", "admin", "action", "target", "detail"), r)) for r in rows]}
+
+    # -- the routes ------------------------------------------------------------------------
+    def route(self, method: str, path: str, q: dict, body: dict, admin: str):
+        """(status, reply) for /api/admin/<path>; the caller checked is_admin."""
+        if method == "GET" and path == "me":
+            return 200, {"admin": True, "username": admin}
+        if method == "GET" and path == "overview":
+            return 200, self.overview()
+        if method == "GET" and path == "history":
+            try:
+                days = float(q.get("days") or 1)
+            except ValueError:
+                raise ApiError(400, "days must be a number")
+            return 200, self.history(days)
+        if method == "GET" and path == "matches":
+            return 200, self.matches(q)
+        if method == "GET" and path == "club-games":
+            return 200, self.club_games()
+        if method == "GET" and path == "players":
+            return 200, self.players(q)
+        if method == "GET" and path == "log":
+            return 200, self.entries()
+        m = re.fullmatch(r"matches/([A-Za-z0-9_-]{1,64})", path)
+        if method == "POST" and m:
+            action = body.get("action")
+            before = self.records.admin_match(m.group(1))
+            after = self.records.admin_edit(m.group(1), action, body.get("host_score"), body.get("guest_score"))
+            was = f"{before['host']} {before['host_score']}-{before['guest_score']} {before['guest']} ({before['status']})"
+            now = f"{after['host_score']}-{after['guest_score']} ({after['status']})"
+            self.log(admin, "void match" if action == "void" else "set score", m.group(1), f"{was} -> {now}")
+            return 200, {"match": after}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/role", path)
+        if method == "POST" and m:
+            role = str(body.get("role") or "")
+            name = self.accounts.set_role(m.group(1), role)
+            self.log(admin, "set role", name, role or "none")
+            return 200, {"username": name, "role": role}
+        raise ApiError(404, "not found")
+
+
 def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None, gmc=None):
+                 cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -3153,7 +3241,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     if pictures:
                         pictures.poke(uid)  # RinkSide opened: keep the Discord picture current
                     self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid),
-                                     **accounts.name_info(uid)})
+                                     **accounts.name_info(uid), "admin": bool(admin and admin.is_admin(uid))})
                 elif method == "POST" and path == "/api/account/username":
                     uid, _ = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
@@ -3222,7 +3310,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         limit = int(q.get("limit", "50"))
                     except ValueError:
                         raise ApiError(400, "limit must be a number")
-                    self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit)})
+                    self._send(200, {"mode": mode, "players": records.leaderboard(mode, limit),
+                                     "placement_games": PLACEMENT_GAMES})
                 elif method == "GET" and path == "/api/eashl":
                     self._send(200, records.eashl())
                 elif method == "POST" and path == "/api/server/club-game":
@@ -3340,6 +3429,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     pass
                 elif method == "GET" and path == "/rosters/latest.nhlpack" and self._rosters():
                     pass
+                elif path.startswith("/api/admin/") and admin:
+                    uid, name = self._user()
+                    if not admin.is_admin(uid):
+                        raise ApiError(403, "admins only")
+                    body = self._body() if method == "POST" else {}
+                    self._send(*admin.route(method, path[len("/api/admin/"):], self._query(), body, name))
+                elif method == "GET" and path == "/admin" and self._static("/admin.html"):
+                    pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
                     pass
                 else:
@@ -3370,16 +3467,18 @@ class MatchServer:
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
-                 discord_public_key: str | None = None, gmc_template: str | None = None):
+                 discord_public_key: str | None = None, gmc_template: str | None = None,
+                 admins_file: str | None = None, discord_bot: bool = True):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
-        self.bot = DiscordBot(self.records, self.accounts, discord_client_id, discord_bot_token, public_url,
-                              discord_public_key)
+        self.presence = Presence()  # what players are doing and the lobby rooms (the Blaze server's)
+        # The bot here unless it runs as a service of its own (discordbot.py, discord_bot=False).
+        self.bot = DiscordBot(LocalBotData(self.records, self.accounts, self.presence), discord_client_id,
+                              discord_bot_token if discord_bot else None, public_url, discord_public_key)
         self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
-        self.presence = Presence()  # what players are doing and the lobby rooms (the Blaze server's)
         self.matchmaker = Matchmaker(relay_port, self.records)
         self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
@@ -3400,11 +3499,12 @@ class MatchServer:
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             self.tunnel.gmc = self.gmc
+        self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file)
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
@@ -3415,6 +3515,16 @@ class MatchServer:
         if self.bot.enabled:
             threading.Thread(target=self.bot.setup, daemon=True, name="discord-bot").start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
+        threading.Thread(target=self._sample_online, daemon=True, name="online-samples").start()
+
+    def _sample_online(self) -> None:
+        """Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts."""
+        while True:
+            time.sleep(SAMPLE_EVERY)
+            try:
+                self.admin.sample()
+            except Exception:  # noqa: BLE001 - a bad sample must not stop the next
+                log.exception("online sample")
 
     def stop(self) -> None:
         self.http.shutdown()
@@ -3441,6 +3551,11 @@ def main() -> None:
                     help="give an account a temporary password in --db (printed), then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
+    ap.add_argument("--no-discord-bot", action="store_true",
+                    help="the Discord bot runs as a service of its own (discordbot.py): don't register or "
+                    "answer its commands here")
+    ap.add_argument("--admins-file", help="the Discord ids (one a line) allowed into the admin dashboard "
+                    "(/admin); read again when it changes. No file, no admins")
     ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
                     ".json or .json.gz); the league service is off without it")
     ap.add_argument("--public-url", help="the address players reach this server at "
@@ -3481,7 +3596,8 @@ def main() -> None:
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
-                         args.discord_public_key, args.gmc_template)
+                         args.discord_public_key, args.gmc_template, args.admins_file,
+                         discord_bot=not args.no_discord_bot)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

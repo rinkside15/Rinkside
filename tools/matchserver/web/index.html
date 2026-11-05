@@ -200,7 +200,7 @@
   @media (prefers-reduced-motion: reduce) { .queue .dot { animation: none; } }
   .game .room-count { font-size: 14px; font-weight: 700; }
   .game .live { color: var(--good); }
-  .board { display: grid; gap: 4px; margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+  .scoreboard { display: grid; gap: 4px; margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
   .b-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
   .b-row .abbr { font-size: 15px; font-weight: 800; letter-spacing: .04em; }
   .b-row .team { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -258,6 +258,7 @@
   .field input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font-size: 16px; font-weight: 500; color: var(--ink); caret-color: var(--red); }
   .field input::placeholder { color: var(--ink-3); }
   .find .pill { min-height: 50px; padding: 0 22px; }
+  .find .field { min-width: 0; }
 
   .feed { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 20px; font-variant-numeric: tabular-nums; }
   .feed li { padding: 14px 18px; border-radius: var(--r-l); background: var(--ground-2); }
@@ -417,7 +418,15 @@
   /* Phones: the top bar keeps the theme switch and your account; the page has its own Download. */
   @media (max-width: 480px) {
     .nav .pill.dl { display: none; }
+    .nav .wrap { padding-inline: 16px; }
+    .seg button { width: 32px; }
   }
+  @media (max-width: 380px) {
+    .brand-name { display: none; }
+  }
+  /* Something too wide would make a phone lay the whole page out wider than its screen
+     (the top bar's Sign in then sat past the edge): it's cut off instead. */
+  body { overflow-x: clip; }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
@@ -428,7 +437,7 @@
 <body>
 <nav class="nav" id="nav" aria-label="Main">
   <div class="wrap">
-    <a class="brand" href="#top" data-home><img src="logo.svg" alt="" width="32" height="32">RinkSide</a>
+    <a class="brand" href="#top" data-home><img src="logo.svg" alt="" width="32" height="32"><span class="brand-name">RinkSide</span></a>
     <ul class="links">
       <li><a href="#online" data-home>Online</a></li>
       <li><a href="#lobbies" data-home>Lobbies</a></li>
@@ -436,6 +445,7 @@
       <li><a href="#clubs" data-home>Clubs</a></li>
       <li><a href="#results" data-home>Results</a></li>
       <li><a href="#start" data-home>Get started</a></li>
+      <li id="navAdmin" hidden><a href="/admin">Admin</a></li>
     </ul>
     <span class="grow"></span>
     <div class="seg" id="theme" role="radiogroup" aria-label="Theme">
@@ -702,6 +712,7 @@
   }
   function renderNav() {
     $("#navSignIn").hidden = !!me;
+    $("#navAdmin").hidden = !(me && me.admin);
     const chip = $("#navMe");
     chip.hidden = !me;
     if (me) {
@@ -713,7 +724,8 @@
   function refreshMe() {
     if (!me) { renderNav(); return Promise.resolve(); }
     return call("GET", "/api/me").then((d) => {
-      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0 };
+      me = { ...me, username: d.username, discord: d.discord, has_password: d.has_password, next_rename: d.next_rename || 0,
+             admin: !!d.admin };
       saveSession();
       renderNav();
       if (!friends) loadFriends();
@@ -853,7 +865,10 @@
       const on = b.dataset.v === pref;
       b.classList.toggle("on", on);
       b.setAttribute("aria-checked", String(on));
-      if (on) seg.firstElementChild.style.transform = `translateX(${b.offsetLeft - 4}px)`;
+      if (on) {
+        seg.firstElementChild.style.width = b.offsetWidth + "px";
+        seg.firstElementChild.style.transform = `translateX(${b.offsetLeft}px)`;
+      }
     });
   }
   function setTheme(next, from) {
@@ -940,12 +955,14 @@
     const open = g.capacity > g.players.length && !g.playing ? g.capacity - g.players.length : 0;
     const sc = g.playing ? g.score : null;
     // Live: the period and clock from the scoreboard; else how long it's been on.
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ") : g.minutes ? `${num(g.minutes)} min` : "";
+    // The period and clock from the scoreboard; without one, how long ago it started (real time).
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+      : g.minutes ? `Started ${num(g.minutes)} min ago` : "Started just now";
     const state = g.playing ? `<span class="live"><span class="dot" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && g.mode.startsWith("EASHL Drop") ? `<span class="live">${num(open)} ${open === 1 ? "spot" : "spots"} open</span>`
       : "Setting up";
     // The scoreboard: away on top, home below, the side that leads in full ink.
-    const board = sc ? `<div class="board" role="group" aria-label="Score">${[["away", sc.away, sc.away_score, sc.home_score],
+    const board = sc ? `<div class="scoreboard" role="group" aria-label="Score">${[["away", sc.away, sc.away_score, sc.home_score],
       ["home", sc.home, sc.home_score, sc.away_score]].map(([side, abbr, goals, other]) =>
         `<div class="b-row${goals < other ? " trail" : ""}"><span class="abbr">${esc(abbr)}</span>
           <span class="team">${esc(NHL_TEAMS[abbr] || (side === "away" ? "Away" : "Home"))}</span>
