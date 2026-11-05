@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from bench_pair import compare, load, window
+from bench_pair import compare, load, same_match, window
 
 HEADER = "index,sub,frame,all,puck,home,away,goalies,state,ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats,a_us,live\n"
 
@@ -38,6 +38,13 @@ class BenchPairTest(unittest.TestCase):
         # A 10.1, B 11.0: +8.91%; t95(df 1) * sqrt(0.02 / 2) = 12.706 * 0.1.
         self.assertIn("B - A = +0.900 ms +- 1.271", text)
         self.assertIn("+8.91%", text)
+
+    def test_leaves_out_a_run_in_another_match(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            keep = same_match(["a", "b", "c"], [run(10.0), run(10.0, other_from=5), run(10.0)])
+        self.assertEqual(keep, [0, 2])
+        self.assertIn("left out, a different match from the others: b", out.getvalue())
 
 
 if __name__ == "__main__":

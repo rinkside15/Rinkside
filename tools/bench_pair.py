@@ -59,6 +59,24 @@ def summary(name, rows):
           f"p50 {statistics.median(a):.3f}")
 
 
+def same_match(names, runs):
+    """The largest group of runs in the same state on every tick of the window, if it has two
+    runs or more; else all of them. Now and then a run parts from the others by a tick at a
+    milestone restore (docs/test-speed-bench.md); comparing all runs would then keep only the
+    ticks before it."""
+    n = min(len(r) for r in runs)
+    groups = {}
+    for i, r in enumerate(runs):
+        groups.setdefault(tuple(t[0] for t in r[:n]), []).append(i)
+    best = max(groups.values(), key=len)
+    if len(best) < 2 or len(best) == len(runs):
+        return list(range(len(runs)))
+    for i in range(len(runs)):
+        if i not in best:
+            print(f"left out, a different match from the others: {names[i]}")
+    return best
+
+
 def common(runs):
     """Indices of the live ticks in the same state in every run."""
     n = min(len(r) for r in runs)
@@ -107,11 +125,19 @@ def main(argv=None):
     ap.add_argument("--vs", nargs="+", default=[], help="runs of build B")
     ap.add_argument("--ticks", type=int, default=0, help="A ticks from the first live tick (default: all)")
     args = ap.parse_args(argv)
-    a_runs = [window(load(p), args.ticks) for p in args.csv]
-    b_runs = [window(load(p), args.ticks) for p in args.vs]
-    for p, rows in zip(args.csv + args.vs, a_runs + b_runs):
+    names = args.csv + args.vs
+    runs = [window(load(p), args.ticks) for p in names]
+    for p, rows in zip(names, runs):
         summary(p, rows)
-    if b_runs:
+    if len(runs) >= 2:
+        keep = same_match(names, runs)
+        a_runs = [runs[i] for i in keep if i < len(args.csv)]
+        b_runs = [runs[i] for i in keep if i >= len(args.csv)]
+    else:
+        a_runs, b_runs = runs, []
+    if args.vs:
+        if not a_runs or not b_runs:
+            raise SystemExit("no A and B runs in the same match")
         compare(a_runs, b_runs)
     elif len(a_runs) >= 2:
         spread(a_runs)
