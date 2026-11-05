@@ -33,6 +33,7 @@
 #include "branding.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
+#include "src/online/observer.h"
 
 namespace nhllegacy {
 
@@ -231,6 +232,7 @@ class LooseTreeEntry final : public fs::Entry {
     // picker emits one open per requested fe\ion\artassets\createplayer\sticks\
     // stickN.big, so the set of N logged == the selectable catalog. Grep the log
     // for the asset family of interest (createplayer\sticks, \brands, ...).
+    nhl::observer::OnAssetOpen(path());  // the observer's menu walk
     // Env-gated (checked once); the default path logs nothing.
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
