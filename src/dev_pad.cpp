@@ -12,8 +12,11 @@
 //   LX | LY | RX | RY <v> [ms]
 //                       hold a stick axis at v (-32768..32767), 500 ms default
 //   wait <ms>           do nothing for ms
-//   tick <n>            wait until the match's A tick n has started (NHL_DEV_BENCHSEED on), so
-//                       the next command lands on the same game state in every run
+//   tick <n> [button [ticks]]
+//                       wait until the match's A tick n has started (NHL_DEV_BENCHSEED on);
+//                       with a button, hold it from A tick n for ticks A ticks (default 4),
+//                       timed by the sim rather than by this thread, so the game sees the
+//                       press on the same game state in every run
 //   shot <name>         write the game's presented image to <name>.png beside
 //                       the command file
 //   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
@@ -65,6 +68,9 @@ struct Scripted {
   std::atomic<uint8_t> lt{0}, rt{0};
   std::atomic<int16_t> lx{0}, ly{0}, rx{0}, ry{0};
   std::atomic<uint32_t> packet{0};
+  // tick <n> <button>: held while the A tick count is in [tick_from, tick_to).
+  std::atomic<uint16_t> tick_button{0};
+  std::atomic<uint32_t> tick_from{0}, tick_to{0};
 };
 Scripted g_pad;
 
@@ -134,9 +140,21 @@ void Run(const std::string& line) {
     in >> ms;
     Hold(ms);
   } else if (cmd == "tick") {
-    uint32_t n = 0;
-    in >> n;
+    uint32_t n = 0, len = 4;
+    std::string button;
+    in >> n >> button >> len;
+    const uint16_t bit = ButtonBit(button);
+    if (bit) {
+      g_pad.tick_from = n;
+      g_pad.tick_to = n + len;
+      g_pad.tick_button = bit;
+      n += len;
+    }
     while (nhl::dev::BenchATicks() < n) Hold(1);
+    if (bit) {
+      g_pad.tick_button = 0;
+      g_pad.packet.fetch_add(2, std::memory_order_relaxed);  // differs from both held and before
+    }
   } else if (cmd == "shot") {
     std::string name;
     in >> name;
@@ -242,8 +260,13 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
   if (!merge_real || !focused || is->GetState(0, &real) != kXErrorSuccess)
     std::memset(&real, 0, sizeof(real));
   std::memset(out, 0, sizeof(*out));
-  out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed);
-  out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load());
+  uint16_t tick_button = g_pad.tick_button.load();
+  if (tick_button) {
+    const uint32_t t = nhl::dev::BenchATicks();
+    if (t < g_pad.tick_from.load() || t >= g_pad.tick_to.load()) tick_button = 0;
+  }
+  out->packet_number = real.packet_number + g_pad.packet.load(std::memory_order_relaxed) + (tick_button ? 1 : 0);
+  out->gamepad.buttons = uint16_t(real.gamepad.buttons | g_pad.buttons.load() | tick_button);
   nhl::probe::OnPadSampled(out->gamepad.buttons);
   out->gamepad.left_trigger = std::max(real.gamepad.left_trigger, g_pad.lt.load());
   out->gamepad.right_trigger = std::max(real.gamepad.right_trigger, g_pad.rt.load());
