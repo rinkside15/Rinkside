@@ -69,18 +69,6 @@ constexpr uint32_t kPresentationReady = 0x01000000;
 constexpr int64_t kSetupWindowMs = 180'000;
 constexpr uint32_t kMaxHeld = 0x10000;
 
-const bool g_env = [] {
-  const char* v = std::getenv("NHL_OBSERVER");
-  return v && std::strcmp(v, "1") == 0;
-}();
-std::atomic<bool> g_aborted{false};
-
-// The stream should be up before this copy's DirtySDK link reaches the relay, which admits
-// it only after the hello. The thread waits a few seconds for logging to start.
-const bool g_stream = [] {
-  if (g_env) nhl::observer::StartStream();
-  return g_env;
-}();
 
 bool Logs() { return nhl::observer::On() || nhl::probe::g_on; }
 
@@ -93,7 +81,8 @@ int64_t SteadyMs() {
 std::atomic<int64_t> g_setup_start{0};
 bool InSetupWindow() {
   const int64_t start = g_setup_start.load();
-  return start && SteadyMs() - start < kSetupWindowMs;
+  // RequestLeave before the match: stop waiting, so the stock timeouts fail setup and it leaves.
+  return start && SteadyMs() - start < kSetupWindowMs && !nhl::observer::LeaveRequested();
 }
 
 std::atomic<int32_t> g_filtered{-1};  // members the last '@'-filtered list kept
@@ -172,12 +161,17 @@ void Deliver(PPCContext& ctx, uint8_t* base, const std::vector<uint8_t>& msg) {
 
 namespace nhl::observer {
 
-bool On() { return g_env && !g_aborted.load(std::memory_order_relaxed); }
-
-void Abort(const char* why) {
-  if (g_aborted.exchange(true)) return;
-  REXLOG_ERROR("[observer] off for the rest of the run: {}", why);
-  NormalSpeed();
+// A new game for the role (observer_session.cpp, at its start): nothing of the last one stays.
+void ResetRole() {
+  g_setup_start.store(0);
+  g_filtered.store(-1);
+  g_setups.clear();
+  g_player_setups.clear();
+  g_magnum_ran = false;
+  g_camera_logged.store(false);
+  g_held.clear();
+  g_held_total = 0;
+  g_draining = false;
 }
 
 }  // namespace nhl::observer

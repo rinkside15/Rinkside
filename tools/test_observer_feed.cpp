@@ -83,6 +83,26 @@ int main() {
   assert(m.size() == 1 && m[0].mine.tag == 2 && sync.Compared() == 3);
   assert(sync.Player(0, {2, 0xCC, 300}).empty() && sync.Compared() == 3);
 
+  // Session (C8): a token starts it, leaving stops it, the same game never restarts it.
+  SpectateSession in_game(false);
+  assert(in_game.Update(0, false) == SpectateSession::kNothing);
+  assert(in_game.Update(7, false) == SpectateSession::kNothing && !in_game.Active());  // a normal game
+  assert(in_game.Update(0, false) == SpectateSession::kNothing);
+  assert(in_game.Update(9, true) == SpectateSession::kStart && in_game.Active());
+  assert(in_game.Update(9, true) == SpectateSession::kNothing);
+  assert(in_game.Update(0, false) == SpectateSession::kStop && !in_game.Active());
+  assert(in_game.Update(9, true) == SpectateSession::kNothing);  // the game it left
+  assert(in_game.Update(11, true) == SpectateSession::kStart);
+  assert(in_game.Update(12, true) == SpectateSession::kStop);    // straight into another game
+  assert(in_game.Update(12, true) == SpectateSession::kStart);
+  in_game.Stopped();                                              // an abort
+  assert(!in_game.Active() && in_game.Update(12, true) == SpectateSession::kNothing);
+  // NHL_OBSERVER=1: on from the start, the first game is its own, with or without a token.
+  SpectateSession launcher(true);
+  assert(launcher.Update(0, false) == SpectateSession::kNothing && launcher.Active());
+  assert(launcher.Update(5, false) == SpectateSession::kNothing && launcher.Active());
+  assert(launcher.Update(0, false) == SpectateSession::kStop && !launcher.Active());
+
   std::puts("test_observer_feed: ok");
   return 0;
 }

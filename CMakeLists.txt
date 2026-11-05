@@ -157,7 +157,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
     # menus and shows the match with a spectator camera.
     target_sources(nhllegacy PRIVATE src/online/observer.cpp src/online/observer_feed.cpp
-      src/online/observer_walk.cpp src/online/observer_camera.cpp)
+      src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
     target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.

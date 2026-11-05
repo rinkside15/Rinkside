@@ -1,6 +1,6 @@
 // Observer spectator camera (spec 9 S3; a8 findings 11, 13 and 22). Three presets, cycled
-// with the pad's shoulder buttons (LB/RB) or Q/E on the keyboard; Y or Tab picks the next
-// player in "follow a player".
+// through the C9 API (the front end), or with the fallbacks: LB/RB or Q/E on the keyboard,
+// and Y or Tab for the next player in "follow a player".
 //   broadcast      requested id 2 with the TV override: the factory builds
 //                  Camera_GameplayBroadcastTV, the class of TrueBroadcast (0xB)
 //   follow puck    requested id 1 (Action)
@@ -60,6 +60,9 @@ constexpr const char* kName[kPresets] = {"broadcast", "follow puck", "follow pla
 
 std::atomic<int> g_preset{kBroadcast};
 std::atomic<int> g_target{-1};  // -1: take the game's own target when "follow player" starts
+// The requested id the game had before the first override (-1: none), put back when the role
+// stops so the next match as a player keeps the profile camera.
+std::atomic<int64_t> g_saved{-1};
 
 bool Focused() {
   DWORD pid = 0;
@@ -82,17 +85,10 @@ void InputThread() {
     const bool prev = (b & rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER) || (focused && Key('Q'));
     const bool next = (b & rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER) || (focused && Key('E'));
     const bool player = (b & rex::input::X_INPUT_GAMEPAD_Y) || (focused && Key(VK_TAB));
-    if ((prev && !was_prev) || (next && !was_next)) {
-      const int p = (g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets;
-      g_preset.store(p);
-      if (p == kPlayer) g_target.store(-1);
-      REXLOG_INFO("[observer] camera: {}", kName[p]);
-    }
-    if (player && !was_player && g_preset.load() == kPlayer) {
-      const int t = (std::max(g_target.load(), 0) + 1) % kPlayers;
-      g_target.store(t);
-      REXLOG_INFO("[observer] camera: following player {}", t);
-    }
+    const bool on = nhl::observer::On();
+    if (on && ((prev && !was_prev) || (next && !was_next)))
+      nhl::observer::SetCameraPreset((g_preset.load() + (next && !was_next ? 1 : kPresets - 1)) % kPresets);
+    if (on && player && !was_player) nhl::observer::NextFollowPlayer(1);
     was_prev = prev;
     was_next = next;
     was_player = player;
@@ -101,11 +97,44 @@ void InputThread() {
 
 }  // namespace
 
+namespace nhl::observer {
+
+// The role stopped: the next role starts from broadcast; the hook puts the saved id back.
+void ResetCamera() {
+  g_preset.store(kBroadcast);
+  g_target.store(-1);
+}
+
+int CameraPreset() { return g_preset.load(); }
+
+void SetCameraPreset(int preset) {
+  if (preset < 0 || preset >= kPresets || g_preset.exchange(preset) == preset) return;
+  if (preset == kPlayer) g_target.store(-1);
+  REXLOG_INFO("[observer] camera: {}", kName[preset]);
+}
+
+void NextFollowPlayer(int dir) {
+  if (g_preset.load() != kPlayer) return;
+  const int t = ((std::max(g_target.load(), 0) + (dir < 0 ? -1 : 1)) % kPlayers + kPlayers) % kPlayers;
+  g_target.store(t);
+  REXLOG_INFO("[observer] camera: following player {}", t);
+}
+
+}  // namespace nhl::observer
+
 // Camera state refresh (render thread each frame, and the sim thread from vfn 0xC4/0x34).
 extern "C" REX_FUNC(sub_834665C0) {
   const uint32_t state = ctx.r3.u32;
   __imp__sub_834665C0(ctx, base);
-  if (!nhl::observer::On()) return;
+  if (!nhl::observer::On()) {
+    if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
+      if (const uint32_t cams = REX_LOAD_U32(kCameras)) {
+        REX_STORE_U32(cams + kRequested, uint32_t(saved));
+        REX_STORE_U8(cams + kSetMain, 1);
+        REXLOG_INFO("[observer] camera: back to the profile's id {}", saved);
+      }
+    return;
+  }
   static std::once_flag input;
   std::call_once(input, [] { std::thread(InputThread).detach(); });
 
@@ -118,6 +147,8 @@ extern "C" REX_FUNC(sub_834665C0) {
     const bool profile = current != last_current.exchange(current) && current >= 1 &&
                          current <= kLastGameplay && current != kId[p];
     if (REX_LOAD_U32(cams + kRequested) != kId[p] || profile) {
+      int64_t none = -1;
+      g_saved.compare_exchange_strong(none, int64_t(REX_LOAD_U32(cams + kRequested)));
       REX_STORE_U32(cams + kRequested, kId[p]);
       REX_STORE_U8(cams + kSetMain, 1);
     }

@@ -5,16 +5,22 @@
 //   NHL_OBSERVER_TOKEN=<token>     from Blaze's mint call
 //   NHL_OBSERVER_STREAM=<ip:port>  the relay's observer TCP port
 //   NHL_OBSERVER_MODE=teamplay|versus|hut  the menu path the copy walks (default teamplay)
-// observer.cpp holds the role hooks, observer_feed.cpp the stream client, the feeder, the
-// catch-up and the self-check, observer_walk.cpp the menu walk, observer_camera.cpp the
-// spectator camera. The frame parsers, the per-slot input rules and the sync self-check are
-// here, free of guest state, so tools/test_observer_feed.cpp can check them.
+// Or, in a game already running (contract C8): joining a live relay game whose NotifyGameSetup
+// carries the attributes RSOBS (token), RSREL (stream address) and RSMODE turns the role on for
+// that game, with no menu walk; leaving the game turns it off (observer_session.cpp).
+// observer_session.cpp holds the on/off switch, observer.cpp the role hooks, observer_feed.cpp
+// the stream client, the feeder, the catch-up and the self-check, observer_walk.cpp the menu
+// walk, observer_camera.cpp the spectator camera. The frame parsers, the per-slot input rules,
+// the sync self-check and the session rule are here, free of guest state, so
+// tools/test_observer_feed.cpp can check them.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -22,12 +28,52 @@ struct PPCContext;
 
 namespace nhl::observer {
 
+// ---- Contract C9: the spectator API for the front end (exp/spectate-ui). Any thread. ----
+// Spectating this game, by either path (NHL_OBSERVER=1 or a C8 spectate join).
+bool Active();
+// The guest clock runs x8 to reach live (mid-match join); how far behind live the shown play
+// is, in seconds (0 when unknown); the game's spectator delay from RSDLY (-1 when unknown,
+// as on the NHL_OBSERVER=1 path).
+bool CatchingUp();
+int SecondsBehindLive();
+int DelaySeconds();
+// Leaves the game by a stock path, then the role resets (observer_session.cpp).
+void RequestLeave();
+// Camera presets (observer_camera.cpp): 0 broadcast, 1 follow puck, 2 follow player. The
+// followed player moves by `dir` (+1 / -1) over the 40 player slots.
+// Fallback bindings while spectating: Q/E or LB/RB (previous/next preset), Tab or Y (next player).
+int CameraPreset();
+void SetCameraPreset(int preset);
+void NextFollowPlayer(int dir);
+// Spectators on the current game (attribute RSWCH, set by Blaze for players too); 0 when none
+// or not in a game.
+int WatchersOnThisGame();
+// Where the live-games list comes from, or nullptr when not found (see observer-spec.md 6.6).
+const char* LiveGamesHint();
+// ---- end of C9 ----
+
+// The role is on: every hook tests this, never the startup environment.
 bool On();
-// Stops the observer role for the rest of the run (logged); every hook then calls through.
+// Stops the role for the current game (logged); every hook then calls through. A later game
+// whose setup carries RSOBS turns it on again.
 void Abort(const char* why);
+// The network pump's current Blaze game (0: none), and a reader of its attributes
+// (src/online/match_rules.cpp): C8's RSOBS, RSREL, RSDLY, RSMODE, and RSWCH.
+void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute);
+// RequestLeave was called for the current game: setup stops waiting (observer.cpp) and the
+// feeder drops every player (observer_feed.cpp).
+bool LeaveRequested();
+// For the feeder: how far the sim is behind LIVE, in relay ticks.
+void NoteBehind(uint32_t ticks);
+// Role and camera state that must not outlive a game (observer.cpp, observer_camera.cpp).
+void ResetRole();
+void ResetCamera();
 
 // Feeder (observer_feed.cpp).
-void StartStream();
+// Connects to the relay's stream with this token; replaces any earlier stream. `wait`: the
+// start-up path, which lets logging start first.
+void StartStream(const std::string& token, const std::string& relay, bool wait);
+void StopStream();
 // StartMatch prep: forget every slot's state and queued record.
 void ResetFeed();
 // Relay slot -> game index (-1: none), from the multi comm's ConnApi table.
@@ -50,6 +96,42 @@ void NoteCamera(uint32_t id, bool camgate);
 // and the StartMatch prep.
 void OnAssetOpen(std::string_view path);
 void OnStartMatch();
+
+// Which game the role belongs to (C8). It is on from start-up with NHL_OBSERVER=1 and then
+// takes the first game joined; otherwise a game whose setup carries a token starts it. Leaving
+// that game (none, or another one) stops it, and a stopped game never restarts it.
+class SpectateSession {
+ public:
+  enum Action { kNothing, kStart, kStop };
+  explicit SpectateSession(bool active) : active_(active) {}
+  Action Update(uint32_t game, bool token) {
+    if (active_) {
+      if (game_ == 0) {
+        game_ = game;
+        return kNothing;
+      }
+      if (game == game_) return kNothing;
+      Stopped();
+      return kStop;
+    }
+    if (!game || !token || game == done_) return kNothing;
+    active_ = true;
+    game_ = game;
+    return kStart;
+  }
+  // Also after an abort, so the same game does not start it again.
+  void Stopped() {
+    if (!active_) return;
+    active_ = false;
+    done_ = game_;
+    game_ = 0;
+  }
+  bool Active() const { return active_; }
+
+ private:
+  bool active_;
+  uint32_t game_ = 0, done_ = 0;
+};
 
 // LIVE frame (type 2, contract C3): the newest relay tick the stream may send.
 inline bool ParseLive(const uint8_t* p, size_t size, uint32_t& n) {

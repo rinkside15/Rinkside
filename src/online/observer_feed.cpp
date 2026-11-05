@@ -135,25 +135,43 @@ bool ReadExact(SOCKET s, uint8_t* p, size_t n) {
   return true;
 }
 
+// The current stream: a new one (or a stop) bumps the generation, closes the socket, and the
+// old thread drops whatever it still reads.
+std::atomic<uint32_t> g_gen{0};
+std::mutex g_socket_mutex;
+SOCKET g_socket = INVALID_SOCKET;
+
+bool Current(uint32_t gen) { return g_gen.load() == gen; }
+
+// Keeps `s` as the stream's socket unless a stop came first.
+bool Own(uint32_t gen, SOCKET s) {
+  std::lock_guard lock(g_socket_mutex);
+  if (!Current(gen)) return false;
+  g_socket = s;
+  return true;
+}
+
 // Connects and sends the hello until the relay answers OK; then reads frames until EOF.
-void StreamThread() {
-  std::this_thread::sleep_for(std::chrono::seconds(5));  // started at static init: let logging start
+void StreamThread(uint32_t gen, std::string target, std::string token, bool wait) {
+  if (wait) std::this_thread::sleep_for(std::chrono::seconds(5));  // started at static init: let logging start
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
-  const char* target = std::getenv("NHL_OBSERVER_STREAM");
-  const char* token = std::getenv("NHL_OBSERVER_TOKEN");
   sockaddr_in relay{}, local{};
-  if (!ParseAddress(target, relay) || !token || !*token) {
-    REXLOG_ERROR("[observer] NHL_OBSERVER_STREAM (ip:port) and NHL_OBSERVER_TOKEN are needed: no input stream");
+  if (!ParseAddress(target.c_str(), relay) || token.empty()) {
+    REXLOG_ERROR("[observer] a stream address (ip:port) and a token are needed: no input stream");
     return;
   }
   const char* local_ip = std::getenv("NHL_ONLINE_IP");
   const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
   local.sin_family = AF_INET;
-  const std::string hello = std::string("RSOBS 1 ") + token + "\n";
+  const std::string hello = "RSOBS 1 " + token + "\n";
 
-  for (;;) {
+  while (Current(gen)) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (!Own(gen, s)) {
+      closesocket(s);
+      return;
+    }
     const DWORD hello_timeout_ms = 5000;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&hello_timeout_ms), sizeof hello_timeout_ms);
     std::string answer;
@@ -166,8 +184,8 @@ void StreamThread() {
       ok = answer == "OK";
     }
     if (!ok) {
-      REXLOG_WARN("[observer] stream {}: {}", target, answer.empty() ? "no answer" : answer);
-      closesocket(s);
+      if (Current(gen)) REXLOG_WARN("[observer] stream {}: {}", target, answer.empty() ? "no answer" : answer);
+      if (Own(gen, INVALID_SOCKET)) closesocket(s);
       std::this_thread::sleep_for(std::chrono::seconds(2));
       continue;
     }
@@ -185,32 +203,27 @@ void StreamThread() {
       buf.resize(len);
       if (!ReadExact(s, buf.data(), len)) break;
       uint32_t live = 0;
+      nhl::observer::LobbyFrame lobby;
+      TickFrame f;
+      std::lock_guard lock(g_mutex);
+      if (!Current(gen)) break;
       if (nhl::observer::ParseLive(buf.data(), len, live)) {
         g_live.store(live, std::memory_order_relaxed);
-        continue;
-      }
-      nhl::observer::LobbyFrame lobby;
-      if (nhl::observer::ParseLobby(buf.data(), len, lobby)) {
-        std::lock_guard lock(g_mutex);
+      } else if (nhl::observer::ParseLobby(buf.data(), len, lobby)) {
         g_lobby.push_back(std::move(lobby));
-        continue;
+      } else if (nhl::observer::ParseTick(buf.data(), len, f)) {
+        ++frames;
+        g_frames.push_back(std::move(f));
+      } else if (buf[0] <= 3) {
+        REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
-      TickFrame f;
-      if (!nhl::observer::ParseTick(buf.data(), len, f)) {
-        if (buf[0] <= 3) REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
-        continue;  // an unknown frame type
-      }
-      ++frames;
-      std::lock_guard lock(g_mutex);
-      g_frames.push_back(std::move(f));
     }
     // A reconnect would replay the match from its start, so the stream ends here.
-    REXLOG_WARN("[observer] stream closed after {} frames: no more input", frames);
-    closesocket(s);
+    REXLOG_WARN("[observer] stream closed after {} frames{}", frames, Current(gen) ? ": no more input" : " (stopped)");
+    if (Own(gen, INVALID_SOCKET)) closesocket(s);
     return;
   }
 }
-
 // Calls a guest function with its own frame below the caller's stack.
 PPCContext GuestCall(PPCContext& ctx, uint8_t* base) {
   PPCContext c = ctx;
@@ -334,15 +347,58 @@ void SetFast(bool fast) {
               g_live.load(std::memory_order_relaxed));
 }
 
+// RequestLeave in the match: one record that drops every QueueManager slot, as if every player
+// had disconnected (r8 findings 13 and 15). The peek's drop handler then finds no humans, stops
+// the merge and shuts the comm; FeedIdle keeps the sim ticking to the stock end.
+bool g_leave_sent = false;
+void PushLeave(PPCContext& ctx, uint8_t* base, uint32_t ocuq, const std::vector<uint32_t>& slots) {
+  SetFast(false);
+  if (g_leave_sent) return;
+  uint32_t mask = 0;
+  for (uint32_t i : slots) mask |= 1u << i;
+  const uint32_t r = g_mem + kMerge;
+  std::memset(REX_RAW_ADDR(r), 0, kRecord);
+  REX_STORE_U8(r, 0xFC);
+  REX_STORE_U8(r + 3, 2);
+  REX_STORE_U16(r + 0xA, uint16_t(mask));
+  PPCContext c = GuestCall(ctx, base);
+  c.r3.u64 = ocuq;
+  c.r4.u64 = r;
+  sub_8313DA90(c, base);
+  if (!(c.r3.u32 & 0xFF)) return;  // full: next time
+  g_leave_sent = true;
+  REXLOG_INFO("[observer] leaving: every player dropped locally (mask {:#x})", mask);
+}
+
 }  // namespace
 
 namespace nhl::observer {
 
-void StartStream() { std::thread(StreamThread).detach(); }
+void StopStream() {
+  std::lock_guard lock(g_socket_mutex);
+  g_gen.fetch_add(1);
+  if (g_socket != INVALID_SOCKET) closesocket(g_socket);  // unblocks the thread's recv
+  g_socket = INVALID_SOCKET;
+}
+
+void StartStream(const std::string& token, const std::string& relay, bool wait) {
+  StopStream();
+  // The start-up path runs at static init, before this file's queues are built; they are empty then.
+  if (!wait) {
+    std::lock_guard lock(g_mutex);
+    g_frames.clear();
+    g_lobby.clear();
+    g_live.store(0);
+  }
+  g_started = g_over = g_leave_sent = false;  // HYPOTHESIS: called on the thread that runs the feeder (the net pump's)
+  std::thread(StreamThread, g_gen.load(), relay, token, wait).detach();
+}
 
 void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
 
 void NormalSpeed() { SetFast(false); }
+
+bool CatchingUp() { return g_fast.load(std::memory_order_relaxed); }
 
 void ResetFeed() {
   g_rules.Reset();
@@ -374,6 +430,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   for (uint32_t i = 0; i < count; ++i)
     if (int32_t(REX_LOAD_U32(qm + kQmSlots + 4 * i)) != -1) slots.push_back(i);
   if (slots.empty() || !ocuq) return;
+  if (LeaveRequested()) return PushLeave(ctx, base, ocuq, slots);
   auto shortest = [&] {
     size_t n = SIZE_MAX;
     for (uint32_t i : slots) n = std::min(n, g_queue[i].size());
@@ -424,6 +481,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
   const uint32_t queued = QueuedRecords(base, ocuq);
   const uint32_t sim = g_pushed_n > queued ? g_pushed_n - queued : 0;
   if (g_pushed_n) ReleaseLobby(sim, false);
+  NoteBehind(g_live.load(std::memory_order_relaxed) > sim ? g_live.load(std::memory_order_relaxed) - sim : 0);
   SetFast(!g_over && FastForward(g_fast.load(), g_live.load(std::memory_order_relaxed), sim));
 }
 
