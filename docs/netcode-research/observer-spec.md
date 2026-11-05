@@ -340,6 +340,11 @@ Four agents built against this in parallel. Changes are recorded here.
   - LOBBY frames travel in send order with the TICK frames, after the TICK frame of the round in which they were forwarded. They are held back by the delay like TICKs, and included in the from-the-start replay.
   - LOBBY body: `u32 n` (the relay tick `_ticksRun` when forwarded) | `u8 senderSlot` (relay slot = Blaze `mSlotId`) | `u16 len` | the LobbyMessage payload exactly as forwarded to players.
   - Vector: n = 7, sender 1, payload `AA BB` → `0A 00 00 00 03 07 00 00 00 01 02 00 AA BB`.
+  - **Payload (amended):** exactly the buffer the game's 'osdk' receive sub_8320F290 takes: "gamedata", the router type at byte 8, then the body.
+    - The relay strips the NetGameLink stream fragment header: every byte before "gamedata" in a message's first fragment, and as many bytes from each later fragment of that message.
+    - A message ends with a fragment shorter than `NHL_DEDICATED_LOBBY_GROUP`. When that is unset, every fragment is a whole message.
+    - HYPOTHESIS: the header is 12 bytes (stream ident 'osdk', kind, size), and later fragments carry one as long. The fragment layout is unproven (D3).
+    - A fragment with no open message and no "gamedata" goes out unchanged.
 - **C4. Game env for an observer copy.**
   - `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>`, `NHL_OBSERVER_MODE=<mode>`.
   - The copy reaches the match with no user input: it walks its own menus.
@@ -352,4 +357,25 @@ Four agents built against this in parallel. Changes are recorded here.
 - **C7. Observer slot.**
   - Blaze gives an observer `mSlotId` = capacity−1, or 12 with `ObserverAliasSlot: true` (A2-12).
   - A player is never given an observer's index. While an observer holds capacity−1, the game has one place fewer for players.
+- **C8. In-game spectating** (a player watches from the game they already have open).
+  - **Spectate join.** A signed-in player who is in no game and sends JoinGame (same protocol version) for an IN_GAME game gets a spectate join, when that game takes observers (relay with an input stream, observers on, and C1's checks pass).
+    - The session goes into the game's observer collection, under the cap, with every exclusion an '@' observer has (fences, hidden from rooms, presence and players, messages go nowhere).
+    - Blaze answers JOINED_GAME and sends C1's IN_GAME sequence: setup as the lobby was, then the state changes once its CONNECTED completes its join.
+    - Its own roster entry is named '@'+gamertag. Its session and account stay the player's.
+    - If the game stops taking observers between the check and the join, the answer is GAMEMANAGER_ERR_GAME_FULL.
+  - **Connection details.** That NotifyGameSetup alone carries these extra game attributes:
+    - `RSOBS`: a token in C1's format for the name '@'+gamertag, minted inside Blaze;
+    - `RSREL`: the relay stream address;
+    - `RSDLY`: the delay in seconds;
+    - `RSMODE`: teamplay, versus or hut.
+
+    The relay admits that hello as any other. Blaze does not check its address, since the session is already signed in.
+  - **Finding live games.**
+    - A lobby room's game list already shows its members' games in any state.
+    - Criteria game lists now also list IN_GAME games that take spectators, while full or started games stay out otherwise.
+    - Whether the client hides IN_GAME entries itself was not traced on the server side (left to the game agent: GameBrowserGameData.mGameState is IN_GAME for these).
+  - **Leaving.** RemovePlayer of its own session takes it out of the observers. NotifyPlayerRemoved goes to it alone.
+    - The relay drops its stream and refuses its token after that (`NO expired`), through `ObserverStream.Revoke`, which works for relays in Blaze's process only.
+    - The session is a normal player's again. A disconnect does the same.
+  - **Watchers.** C2 lists such spectators by gamertag, without the '@', since their session name is the gamertag.
 - **Not in the contract:** NHL_VERSUS_REPEAT. It is each copy's own env, and Blaze never sees it, so the mint answer cannot carry it. Whoever starts the observer copy must give it the same value as the players' copies (the rig passes one `-Env` to all three).
