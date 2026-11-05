@@ -104,7 +104,10 @@ ROSTER_SIZE = 40
 
 
 def year(v):
-    return 1900 + v if 0 < v < 1000 else v
+    """A year as the game's league records keep it: years since 1900, as the tables do (the game adds
+    1900 when it reads a player and takes it off when it writes one; a full year here came out as
+    1900 years too many: ages in the millions, draft picks in 3916)."""
+    return v - 1900 if v >= 1900 else v
 
 
 def bio_of(b, index, ai):
@@ -413,7 +416,6 @@ def build_league(L, E=None):
             roster["x2"] = next((roster[s] for s in ("l1rw", "l1lw", "l2rw", "l2lw") if roster[s] not in (-1, roster["x1"])), -1)
         teams.append(team_of(t, roster))
 
-    year = lambda v: 1900 + v if 0 <= v < 1000 else v
     schedule = [{"league": 0, "homeTeamId": g["home"], "awayTeamId": g["away"], "month": g["month"],
                  "day": g["day"], "round": g["round"]} for g in L["leaguescheduletable"]
                 if g["league"] == 0 and g["round"] != PRESEASON_ROUND]

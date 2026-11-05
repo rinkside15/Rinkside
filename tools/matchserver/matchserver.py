@@ -157,7 +157,9 @@ RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the nex
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
-TICKET_TTL_GAME = 24 * 3600   # a game ticket lasts a day of play
+# A game ticket lasts three days of play: a game left running past a day lost its league
+# service (GM Connected answered "not signed in": "server not available" until a restart).
+TICKET_TTL_GAME = 3 * 24 * 3600
 TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
 MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
 RESULT_CONFIRM_TTL = 10 * 60  # unanswered host reports count after this long

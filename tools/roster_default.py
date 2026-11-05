@@ -19,8 +19,11 @@ same updater version gets the same file and online roster version.
   python tools/roster_default.py --game ... --puckpeak <repo> --link-hut-cards
       (only links the HUT card players into the roster already in _mods)
 
-The players' equipment then comes from tools/data/player_gear.SYS-DATA (a
-community roster with every player's real gear; tools/roster_gear.py).
+The players then come from tools/data/player_gear.SYS-DATA (a community roster): its
+teams' players and lines, ratings, potential and growth, contracts, draft picks and free
+agents, with the Puck Peak roster's game ids, faces and photos (tools/roster_sysdata.py;
+--no-players keeps Puck Peak's). Their equipment comes from the same roster
+(tools/roster_gear.py).
 """
 import argparse
 import re
@@ -189,6 +192,35 @@ def menu_texts(text):
     return added
 
 
+# GM Connected's server errors (sub_8316D6B8 shows one of them) all read "This RinkSide
+# server is currently not available": each gets its cause after it, in English, so a
+# player's screenshot says which went wrong (a sign-in, a reply the game could not read,
+# the connection, its cache).
+SERVER_ERROR_CAUSES = {
+    "TXT_MUD_SERVER_ERROR_NOT_AUTHORIZED": "sign-in",
+    "TXT_MUD_SERVER_ERROR_PARSING_PROBLEM": "reply",
+    "TXT_MUD_SERVER_ERROR_FORMATTING_PROBLEM": "request",
+    "TXT_MUD_SERVER_ERROR_COMMUNICATION_PROBLEM": "connection",
+    "TXT_MUD_SERVER_ERROR_CACHING_PROBLEM": "cache",
+}
+
+
+def server_error_texts(text):
+    """Each GM Connected server error with its cause: " (error: sign-in)". Texts needing a
+    byte the file cannot encode stay. The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        cause = SERVER_ERROR_CAUSES.get(e[1])
+        if not cause or not e[2] or "(error:" in e[2]:
+            continue
+        new = f"{e[2]} (error: {cause})"
+        if all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 # The Online Versus queue's player counts: the game's own server counted them, ours
 # doesn't (the website shows who is online), so they always said 0. They become a
 # single space: the census lines then show nothing. An empty text crashes the game
@@ -261,7 +293,7 @@ def write_names(game, names):
         limits = text.limits()
         named = loc.apply_names(text, names)
         if not (overtime_texts(text) + menu_texts(text) + queue_counts(text)
-                + rinkside_texts(text, servers)) and not named:
+                + rinkside_texts(text, servers) + server_error_texts(text)) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
@@ -345,6 +377,9 @@ def main():
     ap.add_argument("--gear", help="give the players this roster save's equipment (tools/roster_gear.py; "
                                    "default tools/data/player_gear.SYS-DATA)")
     ap.add_argument("--no-gear", action="store_true", help="keep the roster's own equipment")
+    ap.add_argument("--players", help="take the players of this community roster save (tools/roster_sysdata.py; "
+                                      "default tools/data/player_gear.SYS-DATA)")
+    ap.add_argument("--no-players", action="store_true", help="keep the Puck Peak roster's players")
     ap.add_argument("--link-hut-cards", action="store_true",
                     help="only give the HUT card players links in the roster already in _mods (link_card_players)")
     args = ap.parse_args()
@@ -372,6 +407,13 @@ def main():
         roster = pathlib.Path(args.roster).read_bytes()
     else:
         roster, names, art, builder = build_roster(pp, db, args.photos)
+        if not args.no_players:
+            import roster_sysdata
+            from legacy_roster import stock
+            disc = stock.save_from_database(db)
+            disc = pp[3].RosterFile(data=disc if isinstance(disc, (bytes, bytearray)) else disc.build())
+            players = pathlib.Path(args.players or roster_sysdata.PLAYERS).read_bytes()
+            roster = roster_sysdata.merge(pp[3], roster, players, disc=disc)
     if not args.no_gear:
         import roster_gear
         roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)

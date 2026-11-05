@@ -67,24 +67,55 @@ class GmConnectedTest(unittest.TestCase):
         self.svc.store.db.close()
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, who=7, raw=False):
+    def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1"):
         data = json.dumps(body).encode() if body is not None else b""
         headers = {"X-Who": str(who)}
         if raw:  # as the game sends it
             data, headers["Content-Encoding"] = zlib.compress(data), "deflate"
-        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, "127.0.0.1")
+        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, ip)
 
     def league_call(self, method, rest, body=None, **kw):
         return self.call(method, API.format(self.league) + rest, body, **kw)
 
     def test_needs_a_player(self):
-        self.assertEqual(self.call("GET", "global/competition/list", who=0)[0], 401)
+        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.9")[0], 401)
+
+    def test_ticketless_request_on_a_kept_connection(self):
+        # the game sends its ticket on a connection's first request only: a later one from that
+        # address is the same player's
+        self.call("GET", "global/competition/list", who=8, ip="10.0.0.5")
+        self.call("POST", "protected/global/competition/add", {"name": "Mine", "teamid": 1}, who=0, ip="10.0.0.5")
+        mine = self.call("GET", "global/competition/list?memberOnly=true", who=8, ip="10.0.0.6")[1]["competition"]
+        self.assertEqual([c["name"] for c in mine], ["Mine"])
+        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
+
+    def test_league_length_choices(self):
+        reply = self.call("GET", "protected/global/yeartunable")[1]
+        self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
+        self.assertLessEqual(len(reply["values"]), 10)
+        self.assertIn(reply["defaultvalue"], reply["values"])
+
+    def test_years_as_the_game_reads_them(self):
+        # a record's years count from 1900 (the game adds it); the template's full years are served so
+        players = self.league_call("GET", "team/0/players")[1]["players"]
+        self.assertTrue(players and all(p["bio"]["birthYear"] < 1000 for p in players))
+        picks = self.league_call("POST", "draftpick/list", {})[1]
+        picks = next(iter(picks.values())) if isinstance(picks, dict) else picks
+        self.assertTrue(picks and all(d["year"] < 1000 for d in picks))
 
     def test_team_select_and_league_list(self):
         meta = self.call("POST", "protected/global/TemplateTeamMetaInfo", {"teamid": 0})[1]["templateteammetadata"]
         self.assertEqual([m["teamId"] for m in meta], [0, 1])
         self.assertEqual(meta[0]["affiliatename"], "Team 2")
         self.assertEqual(meta[0]["numGoalies"], 1)
+        for key in ("ratingOffense", "ratingDefense", "ratingGoalTending"):  # half stars
+            self.assertTrue(0 <= meta[0][key] <= 10, (key, meta[0][key]))
+
+    def test_team_stars_are_half_stars(self):
+        self.assertEqual(gmconnected.half_stars(0), 0)
+        self.assertEqual(gmconnected.half_stars(80.6), 8)    # 4 stars
+        self.assertEqual(gmconnected.half_stars(75), 5)      # 2.5 stars
+        self.assertEqual(gmconnected.half_stars(90), 10)     # 5 at most
         mine = self.call("GET", "global/competition/list?memberOnly=true")[1]["competition"]
         self.assertEqual([c["competitionId"] for c in mine], [self.league])
         self.assertEqual(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"], [])

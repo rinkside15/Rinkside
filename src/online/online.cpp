@@ -637,11 +637,25 @@ NHL_TRACE_IMPORT(XamUserGetOnlineCountryFromXUID, 1)
 NHL_TRACE_IMPORT(XexCheckExecutablePrivilege, 1)
 
 // GM Connected's league service: the game talks plain HTTP to the server (port 80, the
-// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). The first request
-// on each such connection gets the player's launcher ticket and XUID as headers, which the
-// server's league service checks (tools/matchserver/gmconnected.py).
+// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). Every request on
+// such a connection gets the player's launcher ticket and XUID as headers, which the
+// server's league service checks (tools/matchserver/gmconnected.py). Only the first one
+// did: the game keeps a connection for its next requests, and those went without a ticket,
+// were refused, and the game said the RinkSide server was not available.
 std::mutex g_league_mutex;
-std::unordered_set<uint32_t> g_league_sockets;  // connected, no request sent yet (guest handles)
+std::unordered_set<uint32_t> g_league_sockets;  // connected to the league service (guest handles)
+
+// Whether `data` begins an HTTP request ("GET /... HTTP/1.1"), not more of one's body.
+bool IsRequestStart(std::string_view data) {
+  static constexpr std::string_view kMethods[] = {"GET /", "POST /", "PUT /", "DELETE /", "HEAD /"};
+  const size_t eol = data.find("\r\n");
+  if (eol == std::string_view::npos) return false;
+  const std::string_view line = data.substr(0, eol);
+  if (line.find(" HTTP/1.") == std::string_view::npos) return false;
+  for (const auto m : kMethods)
+    if (line.substr(0, m.size()) == m) return true;
+  return false;
+}
 
 bool IsLeagueService(const uint8_t* sa) {
   uint32_t ip;
@@ -660,17 +674,17 @@ REX_HOOK_RAW(__imp__NetDll_send) {
   NHL_SDK(NetDll_send);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   const uint32_t sock = ctx.r4.u32, buf = ctx.r5.u32, len = ctx.r6.u32;
-  bool first = false;
+  bool league = false;
   if (Cfg().enabled && buf && len) {
     std::lock_guard lock(g_league_mutex);
-    first = g_league_sockets.erase(sock) > 0;
+    league = g_league_sockets.count(sock) > 0;
   }
   uint32_t extra = 0, copy = 0;
-  if (first) {
+  if (league) {
     const char* data = reinterpret_cast<const char*>(base + buf);
     const std::string_view request(data, len);
     const size_t eol = request.find("\r\n");
-    if (eol != std::string_view::npos) {
+    if (eol != std::string_view::npos && IsRequestStart(request)) {
       const std::string headers = LeagueHeaders();
       const uint32_t at = uint32_t(eol + 2);
       copy = GuestAlloc(len + uint32_t(headers.size()));
@@ -703,9 +717,11 @@ REX_HOOK_RAW(__imp__NetDll_send) {
 REX_HOOK_RAW(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
-  if (Cfg().enabled && name && IsLeagueService(base + name)) {
+  if (Cfg().enabled && name) {
+    // A socket handle is used again after a close: one connected elsewhere is no longer the service's.
     std::lock_guard lock(g_league_mutex);
-    g_league_sockets.insert(sock);
+    if (IsLeagueService(base + name)) g_league_sockets.insert(sock);
+    else g_league_sockets.erase(sock);
   }
   WSASetLastError(0);
   CallSdk();
