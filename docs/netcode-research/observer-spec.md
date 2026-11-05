@@ -298,7 +298,7 @@ Two items of section 9, done. Nothing here has run.
 - **Versus/HUT observers:** done in 6.7.
 - **Full lobbies (A2-12):** done in 6.7.
 - **Online pause menu, match end** (r8 open question 9), and **drops** beyond the v1 rule.
-- **Production:** spectator relay fan-out, the 30 s / 5 s delay, the observer cap, hiding '@' members from room lists, a replay-log cap, the spectator NAT case (observer and player behind one IP), and security fix 11.
+- **Production:** spectator relay fan-out, a spectator delay (since dropped: delay is 0, see section 12), the observer cap, hiding '@' members from room lists, a replay-log cap, the spectator NAT case (observer and player behind one IP), and security fix 11.
 
 ## 10. Assumptions
 
@@ -404,7 +404,7 @@ Four agents built against this in parallel. Changes are recorded here.
   - `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>`, `NHL_OBSERVER_MODE=<mode>`.
   - The copy reaches the match with no user input: it walks its own menus.
   - Blaze shows an observer session only its ticket's game, in every game list and room member list.
-- **C5. Launcher URL.** `rinkside://watch?name=&token=&stream=&mode=` (URL-encoded). The launcher starts the game with C4's env. No merged branch implements it: players watch in the game (C8) or by website Watch (C10).
+- **C5. Launcher URL: withdrawn.** The user ruled out starting a separate game copy to watch. Players watch in the game (C8) or by website Watch (C10), which joins their running game.
 - **C6. Rink feed.**
   - An observer copy with `NHL_RINK_FEED=<match server URL>` and `NHL_RINK_FEED_KEY` posts `POST /api/rink/<gameId>` once a second, header `X-Rink-Key`.
   - Body: `{"t":<relay tick of the first sample>,"hz":10,"samples":[{"puck":[x,y,z],"players":[[side,num,x,y],...],"score":[h,a],"period":p,"clock":s},...]}`.

@@ -62,7 +62,7 @@ Start: `$env:NHL_DEDICATED_OBSERVER_KEY = "k1"; powershell -File scripts\online_
 | 4.3 | P3 watches 2 minutes | no `sync mismatch`; P1/P2 timing unchanged (probe lines) | H6, H7 |
 | 4.4 | P3 stops spectating (spectator menu > Stop Spectating > Yes, or leave the game) | P3 log: `[observer] leave requested`, `leaving: every player dropped locally`, then `off: left the game`; P3 back in the menus; Blaze: RemovePlayer, relay `NO expired` on the old token; RSWCH back to 0 | H27 |
 | 4.5 | P1/P2 start a second match; P3 spectates it from the list | the role starts again (`spectating game ...`) and plays; no alias or Versus state from the first game | the per-game reset (ResetRole) |
-| 4.5b | P3 rejoins the match it left in 4.4 | KNOWN BUG, expected to fail: `SpectateSession` keeps the left game in `done_` after the pump shows no game, so the same game id never starts the role again and P3 sits in a spectator slot as a player. Fix: clear `done_` when `Update` sees game 0 | records the bug |
+| 4.5b | P3 rejoins the match it left in 4.4 | `[observer] spectating game …` again for the same game id, then catch-up and LIVE. `SpectateSession` now clears the left game once the pump shows no game (it used to block that game id for good) | the rejoin fix |
 | 4.6 | P3 plays a normal match afterwards | no `[observer]` lines except probe ones; P3 sends inputs normally | the role is fully off between games |
 | 4.7 | Repeat 4.1-4.4 with P1/P2 in a relay Versus match (rig started with `-VersusRelay` and `NHL_VERSUS_REPEAT=1` on every copy) | P3: `OSDK mode 1 ...`, mode named by RSMODE agrees | H13, H18 on the C8 path |
 
