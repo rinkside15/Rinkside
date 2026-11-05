@@ -163,14 +163,30 @@ def overtime_texts(text):
     return changed
 
 
+# Create Game Session's Ejections row (src/online/session_settings.cpp), in English in every
+# language (a text needing a byte the language's Huffman tree lacks is left out).
+EJECTION_TEXTS = {
+    "TXT_EJECTIONS": "Ejections",
+    "TXT_EJECTIONS_HELP": "Game misconducts. Off: a player who gets a major serves his 5 minutes and "
+                          "comes back. On: a game misconduct sends him off for the rest of the game.",
+}
+
+
 def menu_texts(text):
-    """Texts the menu patches (tools/ui_patch.py) add: the 3 minute online period, "3MIN",
-    written as the language writes "5MIN". The number of texts added."""
+    """Texts the menu patches (tools/ui_patch.py) and the game's own additions need: the 3
+    minute online period, "3MIN", written as the language writes "5MIN", and the Ejections
+    row's texts. The number of texts added."""
+    added = 0
     five = text.get("5MIN")
-    if not five or "5" not in five or text.get("3MIN"):
-        return 0
-    text.set("3MIN", five.replace("5", "3"))
-    return 1
+    if five and "5" in five and not text.get("3MIN"):
+        text.set("3MIN", five.replace("5", "3"))
+        added += 1
+    codes = text._codes(text.tree)
+    for key, value in EJECTION_TEXTS.items():
+        if text.get(key) is None and all(c in codes for c in value.encode("utf-8")):
+            text.set(key, value)
+            added += 1
+    return added
 
 
 # The Online Versus queue's player counts: the game's own server counted them, ours

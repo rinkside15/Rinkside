@@ -705,6 +705,16 @@ class MatchServerTest(unittest.TestCase):
             self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 7, 0))
         finally:
             self.server.tunnel.gmc = None
+        # Players in one lobby room (the Blaze server's presence): delivered, friends or not;
+        # once they're in different rooms, refused again.
+        room = {"name": "Team Play Lobby", "kind": "team_play", "members": ["Alice", "Cara"]}
+        self.server.presence.update({"Alice": "In menus", "Cara": "In menus"}, [room])
+        c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 8, xa, 0), ("127.0.0.1", port))
+        self.assertEqual(struct.unpack_from("<IQ", a.recvfrom(4096)[0], 8), (8, xc))
+        self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 8, 0))
+        self.server.presence.update({"Alice": "In menus", "Cara": "In menus"}, [dict(room, members=["Alice"])])
+        c.sendto(b"NHLT" + bytes((7, 0, 0, 0)) + struct.pack("<IQB", 9, xa, 0), ("127.0.0.1", port))
+        self.assertEqual(c.recvfrom(64)[0][8:13], struct.pack("<IB", 9, 2))
         for s in (a, b, c):
             s.close()
 
