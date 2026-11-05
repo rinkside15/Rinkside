@@ -91,7 +91,7 @@ class GmConnectedTest(unittest.TestCase):
 
     def test_league_length_choices(self):
         reply = self.call("GET", "protected/global/yeartunable")[1]
-        self.assertEqual(max(reply["values"]), 25)
+        self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
         self.assertLessEqual(len(reply["values"]), 10)
         self.assertIn(reply["defaultvalue"], reply["values"])
 

@@ -176,6 +176,35 @@ def menu_texts(text):
     return 1
 
 
+# GM Connected's server errors (sub_8316D6B8 shows one of them) all read "This RinkSide
+# server is currently not available": each gets its cause after it, in English, so a
+# player's screenshot says which went wrong (a sign-in, a reply the game could not read,
+# the connection, its cache).
+SERVER_ERROR_CAUSES = {
+    "TXT_MUD_SERVER_ERROR_NOT_AUTHORIZED": "sign-in",
+    "TXT_MUD_SERVER_ERROR_PARSING_PROBLEM": "reply",
+    "TXT_MUD_SERVER_ERROR_FORMATTING_PROBLEM": "request",
+    "TXT_MUD_SERVER_ERROR_COMMUNICATION_PROBLEM": "connection",
+    "TXT_MUD_SERVER_ERROR_CACHING_PROBLEM": "cache",
+}
+
+
+def server_error_texts(text):
+    """Each GM Connected server error with its cause: " (error: sign-in)". Texts needing a
+    byte the file cannot encode stay. The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        cause = SERVER_ERROR_CAUSES.get(e[1])
+        if not cause or not e[2] or "(error:" in e[2]:
+            continue
+        new = f"{e[2]} (error: {cause})"
+        if all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 # The Online Versus queue's player counts: the game's own server counted them, ours
 # doesn't (the website shows who is online), so they always said 0. They become a
 # single space: the census lines then show nothing. An empty text crashes the game
@@ -248,7 +277,7 @@ def write_names(game, names):
         limits = text.limits()
         named = loc.apply_names(text, names)
         if not (overtime_texts(text) + menu_texts(text) + queue_counts(text)
-                + rinkside_texts(text, servers)) and not named:
+                + rinkside_texts(text, servers) + server_error_texts(text)) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold

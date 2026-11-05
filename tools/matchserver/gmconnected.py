@@ -1075,10 +1075,11 @@ GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it
 # when it reads a player (sub_831D0FF8) and takes it off when it writes one (sub_831E0800); a template made
 # with full years had every age past two million and every pick in the year 3916.
 BIO_YEARS = ("birthYear", "ufaYear", "draftYear", "wiYearFirstSigned", "wiYearProDebut", "wiYearWaiverEligible")
-# The years a league's seasons can be: Create League's GM Connected Length (protected/global/yeartunable:
-# {values: up to 10 numbers, defaultvalue}).
-LEAGUE_LENGTHS = [1, 2, 3, 4, 5, 10, 15, 20, 25]
-DEFAULT_LEAGUE_LENGTH = 25
+# Create League's GM Connected Length (protected/global/yeartunable: {values: up to 10 numbers, defaultvalue}).
+# A value is the game's length choice, shown as label value - 4 of its settings text list (rig-read 2026-11-05):
+# 0 "25", 1 "5", 2 "10", 3 "15", 4 "20" seasons (5-11 are "1".."7", then season phases). {} showed "undefined".
+LEAGUE_LENGTHS = [1, 2, 3, 4, 0]   # 5, 10, 15, 20, 25 seasons
+DEFAULT_LEAGUE_LENGTH = 0          # 25 seasons
 
 
 def record_year(v):

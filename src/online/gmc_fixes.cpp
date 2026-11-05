@@ -182,3 +182,12 @@ extern "C" REX_FUNC(sub_831D0FF8) {
   }
   __imp__sub_831D0FF8(ctx, base);
 }
+
+// sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is
+// currently not available": the game words them all alike; tools/roster_default.py adds the
+// cause). Logged with its caller, so a player's log says which request failed and why.
+REX_EXTERN(__imp__sub_8316D6B8);
+extern "C" REX_FUNC(sub_8316D6B8) {
+  REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
+  __imp__sub_8316D6B8(ctx, base);
+}
