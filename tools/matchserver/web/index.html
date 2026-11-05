@@ -944,6 +944,19 @@
     $("#colover").textContent = `RinkSide ${m.version}`;
   }).catch(() => {});
 
+  // A refresh that runs only while the tab is shown: hidden, its timer stops; shown again, it
+  // refreshes at once and the timer restarts.
+  function whileShown(fn, ms) {
+    let timer = null;
+    const sync = () => {
+      clearInterval(timer);
+      timer = null;
+      if (!document.hidden) { fn(); timer = setInterval(fn, ms); }
+    };
+    document.addEventListener("visibilitychange", sync);
+    sync();
+  }
+
   // --- Who's online (refreshed) ------------------------------------------------------
   let totals = "";
   function loadOnline() {
@@ -958,8 +971,7 @@
       $("#counts").textContent = fail("who's online");
     });
   }
-  loadOnline();
-  setInterval(loadOnline, 30000);
+  whileShown(loadOnline, 30000);
 
   // --- Lobbies (refreshed) -------------------------------------------------------------
   const LOCK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
@@ -1052,8 +1064,7 @@
       }).join("") : `<p class="muted">The lobbies show here when the game server is up.</p>`;
     }).catch(() => { $("#rooms").innerHTML = `<p class="muted">${fail("the lobbies")}</p>`; });
   }
-  loadLobbies();
-  setInterval(loadLobbies, 15000);
+  whileShown(loadLobbies, 15000);
 
   // --- Watch: the viewer's running game joins the match (contract C10) ----------------
   const watchNote = $("#watchNote");
@@ -1073,19 +1084,25 @@
     if (spectating) clearTimeout(spectating.timer);
     spectating = null;
   }
+  // The next status check in 2 s; none while the tab is hidden (it resumes when shown).
+  function nextCheck(mine) { mine.timer = document.hidden ? null : setTimeout(spectateTick, 2000); }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && spectating && !spectating.timer) spectateTick();
+  });
   function spectateTick() {
     if (!spectating) return;
     const mine = spectating;
+    mine.timer = -1;  // a check in flight: a tab shown now doesn't start a second one
     call("GET", "/api/spectate/status").then((s) => {
       if (spectating !== mine || s.id !== mine.id) return;
       if (SPECTATE_SAYS[s.state]) { note(SPECTATE_SAYS[s.state]); stopSpectating(); return; }
       if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
       note(s.client || s.state === "joining" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
-      mine.timer = setTimeout(spectateTick, 2000);
+      nextCheck(mine);
     }).catch(() => {
       if (spectating !== mine) return;
       if (Date.now() > mine.until) { note("Couldn't join."); stopSpectating(); return; }
-      mine.timer = setTimeout(spectateTick, 2000);
+      nextCheck(mine);
     });
   }
   function spectate(btn) {
@@ -1098,7 +1115,7 @@
     call("POST", "/api/spectate", { gameId: btn.dataset.spectate }).then((d) => {
       note(d.status === "sent" ? "Your game is joining…" : "Open RinkSide to watch: it will join within a minute.");
       spectating = { id: d.id, until: Date.now() + 60000 };
-      spectating.timer = setTimeout(spectateTick, 2000);
+      nextCheck(spectating);
     }).catch((e) => note(e.status === 401 ? `<a href="#signin">Sign in</a> again to watch from here.` : esc(e.message)))
       .finally(() => { btn.disabled = false; });
   }
@@ -1126,8 +1143,10 @@
     $("#rinkDots").innerHTML = dots.join("");
   }
   let lastLine = "";
+  // Draws one queued sample; the 100 ms timer runs only while samples wait.
   function rinkTick() {
-    if (!rink || !rink.queue.length) return;
+    if (!rink) return;
+    if (!rink.queue.length) { clearInterval(rink.timer); rink.timer = null; return; }
     const s = rink.queue.shift();
     drawRink(s);
     const line = rinkLine(s);
@@ -1141,10 +1160,21 @@
     $("#rinkPanel").hidden = true;
     $("#rinkDots").innerHTML = "";
   }
-  function openRink(btn) {
+  // A hidden tab drops its stream and timer; shown again, it reconnects at the live edge.
+  document.addEventListener("visibilitychange", () => {
+    if (!rink) return;
+    if (document.hidden) {
+      rink.es.close();
+      clearInterval(rink.timer);
+      Object.assign(rink, { timer: null, queue: [], paused: true });
+    } else if (rink.paused) {
+      openRink(rink.btn, true);
+    }
+  });
+  function openRink(btn, resume) {
     closeRink();
     const es = new EventSource(`/api/rink/${encodeURIComponent(btn.dataset.rink)}/stream`);
-    rink = { es, queue: [], away: btn.dataset.away, home: btn.dataset.home, timer: setInterval(rinkTick, 100) };
+    rink = { es, btn, queue: [], away: btn.dataset.away, home: btn.dataset.home, timer: null };
     $("#rinkTitle").textContent = `Live rink: ${btn.dataset.mode}`;
     $("#rinkLine").textContent = "Connecting.";
     lastLine = "";
@@ -1152,16 +1182,17 @@
     es.onmessage = (e) => {
       let b;
       try { b = JSON.parse(e.data); } catch (err) { return; }
-      if (!rink || !Array.isArray(b.samples)) return;
+      if (!rink || rink.es !== es || !Array.isArray(b.samples)) return;
       rink.queue.push(...b.samples);
-      // Fallen behind (a background tab): keep the last second.
+      // Fallen behind: keep the last second.
       if (rink.queue.length > 30) rink.queue.splice(0, rink.queue.length - 10);
+      if (!rink.timer) rink.timer = setInterval(rinkTick, 100);
     };
     es.addEventListener("end", () => { closeRink(); note("That game's rink has ended."); });
     es.onerror = () => {
       if (rink && es.readyState === EventSource.CLOSED) { closeRink(); note("The rink isn't available for that game."); }
     };
-    $("#rinkPanel").scrollIntoView({ behavior: reduce.matches ? "auto" : "smooth", block: "nearest" });
+    if (!resume) $("#rinkPanel").scrollIntoView({ behavior: reduce.matches ? "auto" : "smooth", block: "nearest" });
   }
   $("#rinkClose").addEventListener("click", closeRink);
   $("#games").addEventListener("click", (e) => {
