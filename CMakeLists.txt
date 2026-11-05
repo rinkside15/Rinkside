@@ -139,6 +139,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
+    # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
+    target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).

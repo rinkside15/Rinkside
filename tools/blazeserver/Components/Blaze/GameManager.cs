@@ -419,12 +419,16 @@ internal class GameManager : GameManagerBase.Server
 
     // An open game a list takes: same protocol, joinable, and for every rule the list asks to
     // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
-    // A lobby room's list (RoomId) takes every game one of the room's members is in.
+    // A lobby room's list (RoomId) takes every game one of the room's members is in, but an
+    // invite-only one (Create Game Session's Private: not open to browsing), which only the
+    // players invited to it see.
     private static bool Matches(GameList list, ServerGame game)
     {
         var data = game.ReplicatedGameData;
         if (list.RoomId != 0)
         {
+            if (!data.mGameSettings.HasFlag(GameSettings.OpenToBrowsing) &&
+                !game.ServerPlayers.ContainsKey(list.Player.UserIdentification.mAccountId)) return false;
             var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
             return game.ServerPlayers.Keys.Any(members.Contains);
         }

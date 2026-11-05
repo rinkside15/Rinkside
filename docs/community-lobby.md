@@ -1,6 +1,7 @@
-# Community > Lobby
+# EASHL > Lobby
 
-The game still ships EA's OSDK lobby (NHL 360-era "Community > Lobby"): a room
+The game still ships EA's OSDK lobby (NHL 360-era "Community > Lobby"; on RinkSide it is
+EA SPORTS Hockey League > Lobby, where Drop-In Game was, and the main menu has no Community): a room
 list, rooms with their members, chat and the games made from them, and the
 game's own Create Game Session / side select / lineup screens. RinkSide
 re-enables it and serves it from the Blaze server; there is no lobby UI of our
@@ -8,16 +9,21 @@ own and no second matchmaking system.
 
 ## What a player sees
 
-1. **Community > Lobby**: the room list. A view ("RinkSide") with two
-   permanent rooms, *Versus Lobby* and *Team Play Lobby*, each with its
-   population, skill / DNF / type (Unranked) / mode details; Y makes a player
-   room (Player Rooms category).
+1. **EASHL > Lobby**: the room list. A view ("RinkSide") with one permanent
+   room, *Team Play Lobby*, whose population is everyone in Team Play now
+   (searching, in a session's lobby or playing: `RoomsComponent.Population`,
+   refreshed every 5 s by Presence), with skill / DNF / type (Unranked) / mode
+   details; Y makes a player room (Player Rooms category, Team Play too), with a
+   password if its maker gives one: it shows a lock and asks for the password.
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
    room (RB). A player who is in a game has a controller icon; selecting them
    shows that game's players and open slots; A on them offers
    **Join Game Session**. X **Create Session** opens the game's Create Game
    Session screen (the host's settings: mode, players, DNF, private, co-op /
-   club rules, period length, rules).
+   club rules, period length, rules). OTP Club Rules are on by default and an
+   Ejections row (off by default) follows Penalties
+   (`src/online/session_settings.cpp`). A Private (invite-only) session is in no
+   room's game list (`GameManager.Matches`): its players invite friends to it.
 3. **The session** is the mode's normal game setup: Versus goes to Select
    Teams (sides, Ready) and Select Jerseys; Team Play to Side Select (sides,
    the countdown) and Starting Lineups, on a dedicated game server. Leaving,
@@ -28,7 +34,7 @@ own and no second matchmaking system.
 
 | Piece | Where |
 |---|---|
-| Menu: Community kept (Lobby, Leaderboards; Player Hub and My Highlights dropped) | `tools/ui_patch.py` (`DROPPED_MENU_ITEMS`), test `tools/test_ui_patch_community.py` |
+| Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/ui_patch.py` (`club_lobby`, `root_menu_items`), test `tools/test_ui_patch_community.py` |
 | Rooms (component 21): views, categories, rooms, members | `tools/blazeserver/Components/Blaze/RoomsComponent.cs` |
 | Room chat (Messaging to component 21) | `MessagingComponent.cs` |
 | A room's games: `getUserSetGameListSubscription` | `GameManager.SubscribeUserSet`, answered in `ZamboniCoreServer.cs` |

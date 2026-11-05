@@ -23,7 +23,12 @@ public static class Presence
     static Presence()
     {
         Timer = new Timer(5000);
-        Timer.Elapsed += (_, _) => _ = Push();
+        Timer.Elapsed += (_, _) =>
+        {
+            try { Components.Blaze.RoomsComponent.RefreshPopulation(); }
+            catch (Exception e) { Logger.Warn($"presence: room populations: {e.Message}"); }
+            _ = Push();
+        };
         Timer.AutoReset = true;
     }
 

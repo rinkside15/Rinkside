@@ -15,6 +15,9 @@
 //   OSDK_gameMode: 5 = EASHL Club; 3 = Online Team Play, whose EASHL Drop-In searches set
 //   ClubRules (Online Team Play's leave it "abstain"); tools/blazeserver/Presence.cs.
 // Online Team Play itself plays by the standard rules, as the user asked (2026-10-31).
+// A session made in the lobby (Create Game Session) says so itself: its Ejections attribute
+// (src/online/session_settings.cpp) is "0" (off, the default: no game misconducts, whatever
+// the club rules) or "1" (on: the standard rules, misconducts eject).
 // The game's attributes (the SDK game, src/chat_hooks.cpp CurrentGame): a sorted list of
 // 24-byte entries {char* name, u32 length, u32, char* value, u32 length, u32} from u32[game +
 // 0xD8] to u32[game + 0xDC] (found on the test rig: OSDK_gameMode "3" in a Team Play lobby).
@@ -70,19 +73,21 @@ namespace nhl::online {
 
 void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   (void)ctx;
-  std::string mode, club_rules;
+  std::string mode, club_rules, ejections;
   if (game) {
     mode = Attribute(base, game, "OSDK_gameMode");
     club_rules = Attribute(base, game, "ClubRules");
+    ejections = Attribute(base, game, "Ejections");
   }
   const int32_t m = Number(mode);
   // As the server tells them apart (tools/blazeserver/ResultForwarder.cs IsEashl).
-  const bool eashl = m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain");
+  bool eashl = m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain");
+  if (m == kModeTeamPlay && (ejections == "0" || ejections == "1")) eashl = ejections == "0";
   static std::string logged = "?";
-  const std::string now = mode + "/" + club_rules;
+  const std::string now = mode + "/" + club_rules + "/" + ejections;
   if (now != logged) {
-    REXLOG_INFO("[match-rules] game {:08X}: OSDK_gameMode '{}', ClubRules '{}' -> {}", game, mode, club_rules,
-                eashl ? "EASHL (majors without game misconducts)" : "standard rules");
+    REXLOG_INFO("[match-rules] game {:08X}: OSDK_gameMode '{}', ClubRules '{}', Ejections '{}' -> {}", game, mode,
+                club_rules, ejections, eashl ? "majors without game misconducts" : "standard rules");
     logged = now;
   }
   g_eashl.store(eashl, std::memory_order_relaxed);

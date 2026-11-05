@@ -71,7 +71,7 @@ public class ZamboniConfig
     // The ticker along the bottom of the menus (Components/Blaze/TickerComponent.cs).
     public List<string> TickerMessages { get; set; } = new()
     {
-        "Join the RinkSide Discord: discord.gg/cWepfJU5ZM",
+        "Join the RinkSide Discord: discord.gg/Zamboni.gg",
         "Stats and leaderboard: nhllegacy.duckdns.org"
     };
 }

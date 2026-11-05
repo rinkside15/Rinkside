@@ -2170,9 +2170,12 @@ extern "C" REX_FUNC(sub_831E74F8) {
 // with 5/10/15/20 minutes. 3 minutes is added in front, labelled by the text
 // key "3MIN" that tools/roster_default.py adds to the text databases.
 REX_EXTERN(__imp__sub_831ECC80);
+// (Also: setting 12 becomes Create Game Session's Ejections, src/online/session_settings.cpp.)
 extern "C" REX_FUNC(sub_831ECC80) {
   constexpr uint32_t kPeriodLength = 1, kShort = 3;
   const uint32_t id = ctx.r4.u32, count = ctx.r5.u32, minutes = ctx.r6.u32, labels = ctx.r7.u32;
+  const uint32_t settings = ctx.r3.u32;
+  nhl::online::BeforeSettingRegistered(base);
   if (id == kPeriodLength && count == 4 && minutes && labels && LoadBE32(base + minutes) == 5) {
     // The list outlives the call: one copy, made once.
     static const uint32_t list = [&] {
@@ -2192,6 +2195,7 @@ extern "C" REX_FUNC(sub_831ECC80) {
     }
   }
   __imp__sub_831ECC80(ctx, base);
+  nhl::online::AfterSettingRegistered(ctx, base, settings, id, minutes, labels);
 }
 
 // --- Tuner set check -----------------------------------------------------------
