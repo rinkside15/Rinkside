@@ -1122,6 +1122,25 @@ def average(ps, best=None):
     return round(sum(vals) / len(vals)) if vals else 0
 
 
+# Team Select's OFF / DEF / GOA stars: the game reads ratingOffense / ratingDefense / ratingGoalTending
+# as half stars (0..10, 5 stars at 10; rig-checked). A team's mean overall (12 best forwards, 6 best
+# defensemen, its best goalie) makes them: a star every 4 points above 65, so 85+ is 5 stars and
+# today's NHL teams come out at 3 to 5.
+STARS_FROM = 65
+OVERALL_PER_HALF_STAR = 2
+
+
+def half_stars(mean_overall):
+    """A team's mean overall as Team Select's half stars (0..10)."""
+    return max(0, min(10, round((mean_overall - STARS_FROM) / OVERALL_PER_HALF_STAR)))
+
+
+def mean_overall(ps, best=None):
+    """The mean overall of the best `best` players (all when None); 0 for nobody."""
+    vals = sorted((overall(p) for p in ps), reverse=True)[:best]
+    return sum(vals) / len(vals) if vals else 0
+
+
 def team_summary(t, players, affiliate=None, affiliate_players=()):
     """TemplateTeamMetaInfo's record of a team (Team Select's panel)."""
     signed = [p for p in players if p["bio"].get("contCurrVal", 0) > 0]
@@ -1142,8 +1161,9 @@ def team_summary(t, players, affiliate=None, affiliate_players=()):
         "ratingOverall": average(sorted(forwards, key=overall, reverse=True)[:12]
                                  + sorted(defense, key=overall, reverse=True)[:6]
                                  + sorted(goalies, key=overall, reverse=True)[:1]),
-        "ratingOffense": average(forwards, 12), "ratingDefense": average(defense, 6),
-        "ratingGoalTending": average(goalies, 1),
+        "ratingOffense": half_stars(mean_overall(forwards, 12)),
+        "ratingDefense": half_stars(mean_overall(defense, 6)),
+        "ratingGoalTending": half_stars(mean_overall(goalies, 1)),
         "playersUnderContract": len(signed), "salarySpace": max(0, SALARY_CAP - payroll), "capValue": payroll,
         "numForwards": len(forwards), "numDefense": len(defense), "numGoalies": len(goalies),
         "affiliateAssetId": affiliate["artID"] if affiliate else -1,

@@ -108,6 +108,14 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual([m["teamId"] for m in meta], [0, 1])
         self.assertEqual(meta[0]["affiliatename"], "Team 2")
         self.assertEqual(meta[0]["numGoalies"], 1)
+        for key in ("ratingOffense", "ratingDefense", "ratingGoalTending"):  # half stars
+            self.assertTrue(0 <= meta[0][key] <= 10, (key, meta[0][key]))
+
+    def test_team_stars_are_half_stars(self):
+        self.assertEqual(gmconnected.half_stars(0), 0)
+        self.assertEqual(gmconnected.half_stars(80.6), 8)    # 4 stars
+        self.assertEqual(gmconnected.half_stars(75), 5)      # 2.5 stars
+        self.assertEqual(gmconnected.half_stars(90), 10)     # 5 at most
         mine = self.call("GET", "global/competition/list?memberOnly=true")[1]["competition"]
         self.assertEqual([c["competitionId"] for c in mine], [self.league])
         self.assertEqual(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"], [])

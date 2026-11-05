@@ -317,8 +317,16 @@ def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
         if 0 < OP.get(r, "proteam") <= CLUB_SLOTS:
             OP.set(r, "proteam", 0)    # nobody's rights
         off += 1
+    # NHL rights (bio proteam) are the community roster's: a player it does not carry keeps none. The
+    # Puck Peak roster kept the disc's 2014 rights of players now in Europe (Hudon and De La Rose held
+    # Montreal's), and Be a GM / GM Connected put such a player in that club's organisation.
+    rights = 0
+    for r in range(OP.cur_rec):
+        if OP.get(r, "game_id") not in updated and 0 < OP.get(r, "proteam") <= CLUB_SLOTS:
+            OP.set(r, "proteam", 0)
+            rights += 1
     log(f"NHL and AHL: {entries} roster entries from the community roster; {off} players who are no longer "
-        f"on those clubs left them")
+        f"on those clubs left them; {rights} others' old NHL rights dropped")
 
     overalls(out, ref, log, only=updated)
     data = out.build()
