@@ -72,6 +72,6 @@ public class ZamboniConfig
     public List<string> TickerMessages { get; set; } = new()
     {
         "Join the RinkSide Discord: discord.gg/Zamboni.gg",
-        "Stats and leaderboard: nhllegacy.duckdns.org"
+        "Stats and leaderboard: zamboni.gg/rinkside"
     };
 }

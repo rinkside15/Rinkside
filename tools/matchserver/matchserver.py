@@ -2022,7 +2022,7 @@ class DiscordPictures(threading.Thread):
         """{"name", "avatar"} for a Discord account, None when it no longer exists. Tests
         replace this."""
         req = urllib.request.Request(self.API + urllib.parse.quote(discord_id), headers={
-            "Authorization": f"Bot {self.token}", "User-Agent": "DiscordBot (https://nhllegacy.duckdns.org, 1)"})
+            "Authorization": f"Bot {self.token}", "User-Agent": "DiscordBot (https://zamboni.gg/rinkside, 1)"})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 user = json.loads(r.read())
