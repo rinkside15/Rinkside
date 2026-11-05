@@ -403,6 +403,7 @@ def main():
         return
     db = original.read_bytes()
     names = art = builder = None
+    new_photos = {}
     if args.roster:
         roster = pathlib.Path(args.roster).read_bytes()
     else:
@@ -413,7 +414,15 @@ def main():
             disc = stock.save_from_database(db)
             disc = pp[3].RosterFile(data=disc if isinstance(disc, (bytes, bytearray)) else disc.build())
             players = pathlib.Path(args.players or roster_sysdata.PLAYERS).read_bytes()
-            roster = roster_sysdata.merge(pp[3], roster, players, disc=disc)
+            added = set()
+            roster = roster_sysdata.merge(pp[3], roster, players, disc=disc, added_ids=added)
+            if art and added:  # the players new to the game: their photos, drawn with the others
+                from legacy_roster.art import portraits as art_portraits
+                registry = art_portraits.Registry(str(PORTRAIT_IDS))
+                roster, new_photos = roster_sysdata.give_photos(pp[3], roster, added, pp[0].load_pack(None, True),
+                                                                registry)
+                registry.save()
+                art[0].update(new_photos)
     if not args.no_gear:
         import roster_gear
         roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)
@@ -428,6 +437,14 @@ def main():
         import looks_x360
         art_x360.write(game, art)
         looks_x360.write(game, roster, builder)
+        if new_photos:
+            import roster_sysdata
+            kept = roster_sysdata.drop_missing_photos(pp[3], roster, game, new_photos)
+            if kept is not roster:
+                roster = kept
+                out = link_card_players(pp[3], merge(pp[3], db, roster))
+                target.write_bytes(out)
+                print(f"wrote {target} again ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
     # The menu patches travel in the same pack.
     import ui_patch
     for path, patch, _ in ui_patch.PATCHES:

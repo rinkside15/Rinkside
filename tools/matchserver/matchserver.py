@@ -3468,7 +3468,7 @@ class MatchServer:
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
-                 admins_file: str | None = None, discord_bot: bool = True):
+                 admins_file: str | None = None, discord_bot: bool = True, league_port: int = 0):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3506,6 +3506,10 @@ class MatchServer:
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin))
         self.http_port = self.http.server_address[1]
+        # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
+        # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
+        self.league_http = (ThreadingHTTPServer((host, league_port), self.http.RequestHandlerClass)
+                            if league_port else None)
 
     def start(self) -> None:
         self.relay.start()
@@ -3515,6 +3519,8 @@ class MatchServer:
         if self.bot.enabled:
             threading.Thread(target=self.bot.setup, daemon=True, name="discord-bot").start()
         threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
+        if self.league_http:
+            threading.Thread(target=self.league_http.serve_forever, daemon=True, name="league-http").start()
         threading.Thread(target=self._sample_online, daemon=True, name="online-samples").start()
 
     def _sample_online(self) -> None:
@@ -3529,6 +3535,9 @@ class MatchServer:
     def stop(self) -> None:
         self.http.shutdown()
         self.http.server_close()
+        if self.league_http:
+            self.league_http.shutdown()
+            self.league_http.server_close()
         self.relay.sock.close()
         self.tunnel.sock.close()
 
@@ -3556,6 +3565,9 @@ def main() -> None:
                     "answer its commands here")
     ap.add_argument("--admins-file", help="the Discord ids (one a line) allowed into the admin dashboard "
                     "(/admin); read again when it changes. No file, no admins")
+    ap.add_argument("--league-port", type=int, default=0,
+                    help="also serve HTTP on this port: GM Connected asks for its league service on port 80 "
+                    "of the server (production has Caddy there; a local test needs --league-port 80)")
     ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
                     ".json or .json.gz); the league service is off without it")
     ap.add_argument("--public-url", help="the address players reach this server at "
@@ -3597,7 +3609,7 @@ def main() -> None:
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.admins_file,
-                         discord_bot=not args.no_discord_bot)
+                         discord_bot=not args.no_discord_bot, league_port=args.league_port)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

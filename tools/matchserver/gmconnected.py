@@ -338,6 +338,7 @@ class GmConnected:
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
+        log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])  # matchserver.py -v
         try:
             return self.route(method, p, q, b, me)
         except Exception:  # noqa: BLE001 - one bad request must not stop the service

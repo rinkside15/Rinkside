@@ -34,6 +34,7 @@ player of his position (UltimateTeamHost.cs).
 """
 import argparse
 import collections
+import difflib
 import pathlib
 import sys
 
@@ -137,10 +138,66 @@ def _keep_rows(T, keep):
     T.cur_rec = len(rows)
 
 
-def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
+# First names that are one person's: a short form (Matt / Matthew), a spelling (Yegor / Egor) or these.
+NICKNAMES = {frozenset(p) for p in (("mike", "michael"), ("mikey", "michael"), ("tony", "anthony"),
+                                     ("bo", "benoit-olivier"), ("joe", "joseph"), ("zach", "zachary"),
+                                     ("alexei", "aliaksei"))}
+
+
+def same_first(a, b):
+    """Whether two first names (roster_gear.plain) can be one person's."""
+    a, b = a.replace(" ", "-"), b.replace(" ", "-")
+    words = lambda n: {w for w in n.split("-") if len(w) >= 4}  # noqa: E731
+    return (a == b or a.startswith(b) or b.startswith(a) or frozenset((a, b)) in NICKNAMES
+            or bool(words(a) & words(b)) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6)
+
+
+def match_people(mine, theirs, order, current=None):
+    """Community players (roster_gear.people, the ids in `order`, first come first served) -> Puck
+    Peak players, one to one. The full name decides first (with the birthday, else alone when only
+    one has it); then the last name and birthday, with a first name that can be his (roster_gear's
+    gear match took a namesake born the same day: Wyatt Johnston was Dermot Johnston, Matt Roy
+    Marc-Olivier Roy); then a last name spelt differently with his first name and birthday. The name
+    alone (the birthdays differ: the community roster has some wrong) finds only a player of
+    `current` (Puck Peak's players on a team), not a namesake left from an older roster."""
+    keys = (lambda v: (v[0], v[1], v[2], v[3]), lambda v: (v[0], v[1], v[4]), lambda v: (v[1], v[2], v[3], v[4]))
+    index = []
+    for key in keys + (lambda v: (v[2], v[3], v[4]),):
+        found = collections.defaultdict(list)
+        for gid, v in theirs.items():
+            if v[1] and not v[1].startswith("zz"):
+                found[key(v)].append(gid)
+        index.append(found)
+    out, taken = {}, set()
+
+    def pick(gid, hits, only=None):
+        hits = [h for h in hits if h not in taken and same_first(mine[gid][0], theirs[h][0])
+                and (only is None or h in only)]
+        if len(hits) == 1:
+            out[gid] = hits[0]
+            taken.add(hits[0])
+            return True
+        return False
+
+    left = [g for g in order if g in mine and mine[g][1] and g not in CREATE_PLAYER]
+    for n, key in enumerate(keys):
+        for gid in left:
+            if gid not in out:
+                no_birthday = mine[gid][2:4] == (0, 0)  # none known: nothing says he is someone else
+                pick(gid, index[n].get(key(mine[gid]), []), current if n == 1 and not no_birthday else None)
+    for gid in left:
+        if gid not in out:
+            v = mine[gid]
+            pick(gid, [h for h in index[-1].get((v[2], v[3], v[4]), [])
+                       if difflib.SequenceMatcher(None, v[1], theirs[h][1]).ratio() >= 0.85])
+    return out
+
+
+def merge(tdb, base_bytes, players_bytes, log=print, disc=None, added_ids=None):
     """The Puck Peak roster `base_bytes` with the NHL, AHL and free agents of the community roster
     `players_bytes` (see the module text). `disc`: the game's own roster (RosterFile) for the photo and
-    audio numbers the game has. Returns the new SYS-DATA bytes."""
+    audio numbers the game has. `added_ids` (a set): gets the game ids of the players new to the game.
+    Returns the new SYS-DATA bytes."""
     import roster_gear
     out, com = tdb.RosterFile(data=base_bytes), tdb.RosterFile(data=players_bytes)
     ref = tdb.RosterFile(data=base_bytes)  # the Puck Peak roster as it was: the overall fit learns from it
@@ -149,14 +206,6 @@ def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
             raise SystemExit(f"table {tag}: the two rosters' fields differ")
     OP, CP = out["cPbu"], com["cPbu"]
     OU, CU, OC, CC, OQ, CQ = out["ulGe"], com["ulGe"], out["caBZ"], com["caBZ"], out["QEoV"], com["QEoV"]
-
-    # who is who: community player (stored id) -> Puck Peak player (stored id), one to one
-    pairs = roster_gear.match(roster_gear.people(com), roster_gear.people(out))
-    same, taken = {}, set()
-    for a, b in sorted(pairs.items()):
-        if a not in CREATE_PLAYER and b not in taken:
-            same[a] = b
-            taken.add(b)
 
     c_link = {CC.get(i, "qEfv"): CC.get(i, "qFky") for i in range(CC.cur_rec)}
     c_link_row = {CC.get(i, "qEfv"): i for i in range(CC.cur_rec)}
@@ -167,7 +216,11 @@ def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
     # the players the community roster keeps up: on any of its rosters (its prospect pools, juniors and
     # national teams too) or a free agent; the others are left over from older rosters
     placed = {c_link[CU.get(i, "TWSX")] for i in range(CU.cur_rec) if CU.get(i, "TWSX") in c_link} | free_agents
-    same = {a: b for a, b in same.items() if a in placed}
+    # who is who: community player (stored id) -> Puck Peak player (stored id), one to one; the NHL
+    # and AHL players and free agents choose first
+    same = match_people(roster_gear.people(com), roster_gear.people(out),
+                        sorted(wanted) + sorted(placed - wanted),
+                        current={OP.get(i, "game_id") for i in range(OP.cur_rec) if OP.get(i, "team") > 0})
     log(f"community roster: {len(on_club)} NHL and AHL players, {len(free_agents)} free agents; "
         f"{len(same)} of its players on a roster are in both rosters")
 
@@ -201,6 +254,8 @@ def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
             orow = _append(OP, CP, cr)
             o_row[og] = orow
             added += 1
+            if added_ids is not None:
+                added_ids.add(og)
         else:
             orow = o_row[og]
             look = {f: OP.get(orow, f) for f in LOOK + PLACE + CONTRACT}
@@ -332,6 +387,103 @@ def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
     data = out.build()
     tdb.RosterFile(data=data)  # re-read: every CRC must hold
     return data
+
+
+# --- photos for the players new to the game ----------------------------------------------------
+# Puck Peak gives its own players their photo (NHL.com, the leagues' sites) and a portrait number;
+# a player only the community roster has came without one. His photo link comes from Puck Peak's
+# data pack: its NHL rosters' headshots, its leagues' photos, or NHL.com's headshot of a player it
+# knows from last season (nhl_last: NHL id and team; Larkin, Terry, Jarvis were left off the NHL
+# rosters it read).
+NHL_HEADSHOT = "https://assets.nhle.com/mugs/nhl/{season}{next}/{team}/{nhl_id}.png"
+
+
+def photo_links(pack):
+    """[(first, last, (month, day) or None, link)] (roster_gear.plain names) of Puck Peak's data pack."""
+    import roster_gear
+    out = []
+
+    def add(first, last, birth, link):
+        if link and last:
+            out.append((roster_gear.plain(first), roster_gear.plain(last),
+                        (int(birth[1]), int(birth[2])) if birth else None, link))
+    for t in (pack.get("nhl") or {}).values():
+        for kind in ("forwards", "defensemen", "goalies"):
+            for p in t.get(kind, []):
+                born = p.get("birthDate")
+                add((p.get("firstName") or {}).get("default"), (p.get("lastName") or {}).get("default"),
+                    born.split("-") if born else None, p.get("headshot"))
+    for league in (pack.get("leagues") or {}).values():
+        for t in league.get("teams", []):
+            for p in t.get("players", []):
+                add(p.get("first"), p.get("last"), p.get("birth"), p.get("photo"))
+    season = int(pack.get("season") or 0)
+    for p in pack.get("nhl_last") or []:
+        link = p.get("photo") or (season and p.get("nhl_id") and p.get("team") and NHL_HEADSHOT.format(
+            season=season, next=season + 1, team=p["team"], nhl_id=p["nhl_id"]))
+        add(p.get("first"), p.get("last"), p.get("birth"), link)
+    return out
+
+
+def give_photos(tdb, data, ids, pack, registry, log=print):
+    """The players `ids` (game ids) without a photo get one: a link from Puck Peak's data pack (his
+    name, his birthday when two have the name) and a portrait number from Puck Peak's registry
+    (`registry`: art.portraits.Registry, the numbers every build gives a person). Returns (SYS-DATA
+    bytes, {portrait number: link}) for tools/art_x360.py to draw."""
+    from legacy_roster.art import portraits as pp_portraits
+    import roster_gear
+    R = tdb.RosterFile(data=data)
+    P = R["cPbu"]
+    by_last = collections.defaultdict(list)
+    for first, last, birth, link in photo_links(pack):
+        by_last[last].append((first, birth, link))
+    taken = {P.get(i, "artid") for i in range(P.cur_rec)}
+    here = {}
+    for i in range(P.cur_rec):
+        if P.get(i, "hasportrait"):
+            key = pp_portraits.person_key(P.get(i, "firstname"), P.get(i, "lastname"), pp_portraits.birth_of(P, i))
+            here.setdefault(P.get(i, "artid"), set()).add(pp_portraits.loose_key(key))
+    links, missing = {}, 0
+    for i in range(P.cur_rec):
+        if P.get(i, "game_id") not in ids or P.get(i, "hasportrait"):
+            continue
+        first, last = roster_gear.plain(P.get(i, "firstname")), roster_gear.plain(P.get(i, "lastname"))
+        birth = pp_portraits.birth_of(P, i)
+        named = [c for c in by_last.get(last, []) if same_first(first, c[0])]
+        born = [c for c in named if c[1] == (birth[1], birth[2])]
+        found = born or (named if len({c[2] for c in named}) == 1 else [])
+        if not found:
+            missing += 1
+            continue
+        key = pp_portraits.person_key(P.get(i, "firstname"), P.get(i, "lastname"), birth)
+        aid = registry.id_for(key, P.get(i, "artid"), taken, None, here)
+        taken.add(aid)
+        here.setdefault(aid, set()).add(pp_portraits.loose_key(key))
+        P.set(i, "artid", aid)
+        P.set(i, "hasportrait", 1)
+        links[aid] = found[0][2]
+    log(f"photos: {len(links)} players new to the game get one ({missing} have no photo link)")
+    data = R.build()
+    tdb.RosterFile(data=data)
+    return data, links
+
+
+def drop_missing_photos(tdb, data, game, links, log=print):
+    """Players of `links` (portrait number -> link) whose picture could not be made (tools/art_x360.py
+    skips a link without a face) go without one again: none beats a blank frame. Returns the bytes."""
+    import pathlib as _pl
+    from legacy_roster.art import lab
+    gone = {aid for aid in links if not (_pl.Path(game) / "_mods" / "fe" / "ion" / "artassets" / "playerheadssmall"
+                                          / lab.portrait_folder(aid) / f"p{aid}.big").is_file()}
+    if not gone:
+        return data
+    R = tdb.RosterFile(data=data)
+    P = R["cPbu"]
+    for i in range(P.cur_rec):
+        if P.get(i, "hasportrait") and P.get(i, "artid") in gone:
+            P.set(i, "hasportrait", 0)
+    log(f"photos: {len(gone)} could not be made; those players go without one")
+    return R.build()
 
 
 def main():
