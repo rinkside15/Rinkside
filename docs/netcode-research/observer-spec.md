@@ -378,4 +378,18 @@ Four agents built against this in parallel. Changes are recorded here.
     - The relay drops its stream and refuses its token after that (`NO expired`), through `ObserverStream.Revoke`, which works for relays in Blaze's process only.
     - The session is a normal player's again. A disconnect does the same.
   - **Watchers.** C2 lists such spectators by gamertag, without the '@', since their session name is the gamertag.
+- **C9. Spectating in the game's own menus.**
+  - `RSWCH` (a game attribute) is the number of observers in the game, minted copies included.
+    - Blaze sets it whenever an observer joins or leaves, and every member's client hears it as a NotifyGameAttribChange.
+    - It is absent until a game's first observer.
+    - HYPOTHESIS: stock clients ignore attributes they do not know.
+  - In players' game lists (criteria lists and lobby room lists), a match in progress that takes spectators carries these extra attributes in its list entry only. The game's name and its own attributes are unchanged.
+    - `RSLIVE` = "1";
+    - `RSMODE`;
+    - `RSWCH`.
+  - Team names are not sent: Blaze has none. A club game's club names are in its database, and could be added if wanted.
+- **C2b. Spectatable games.** `GET /<ApiServerIdentifier>/spectatable` with C2's header returns `{"<gameId>": {"delay": <s>, "mode": "teamplay|versus|hut", "watchers": ["gamertag", ...]}}`.
+  - It lists every game the in-game lists offer as watchable (C8's test), watched or not.
+  - `watchers` holds C8 spectators only, by gamertag. Minted copies (C1) have no gamertag; C2 still lists them.
+  - C1 and C2 are unchanged.
 - **Not in the contract:** NHL_VERSUS_REPEAT. It is each copy's own env, and Blaze never sees it, so the mint answer cannot carry it. Whoever starts the observer copy must give it the same value as the players' copies (the rig passes one `-Env` to all three).
