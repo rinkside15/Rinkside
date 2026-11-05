@@ -1,0 +1,184 @@
+diff --git a/include/rex/ui/vulkan/presenter.h b/include/rex/ui/vulkan/presenter.h
+index 113a621..5fcdda8 100644
+--- a/include/rex/ui/vulkan/presenter.h
++++ b/include/rex/ui/vulkan/presenter.h
+@@ -368,7 +368,7 @@ class VulkanPresenter final : public Presenter {
+         VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out,
+         VkFormat& image_format_out, VkExtent2D& image_extent_out, bool& is_fifo_out,
+         bool& ui_surface_unusable_out,
+-        bool exclusive = false, void* hwnd = nullptr);
++        bool exclusive = false, void* hwnd = nullptr, bool* exclusive_acquired_out = nullptr);
+ 
+     // Destroys the swapchain and its derivatives, nulls `swapchain` and returns
+     // the original swapchain object, if it existed, for use as oldSwapchain if
+@@ -429,8 +429,9 @@ class VulkanPresenter final : public Presenter {
+     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+     VkExtent2D swapchain_extent = {};
+     bool swapchain_is_fifo = false;
+-    // Exclusive fullscreen: what the swapchain was made for, and the window
+-    // (Win32 HWND) of the surface, whose monitor it takes.
++    // Exclusive fullscreen: whether the swapchain holds exclusive mode (it is
++    // released before the swapchain is retired), and the window (Win32 HWND)
++    // of the surface, whose monitor it takes.
+     bool swapchain_exclusive = false;
+     void* surface_hwnd = nullptr;
+     std::vector<VkImage> swapchain_images;
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 7becbdc..f7f15f4 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -79,6 +79,26 @@ bool FullscreenExclusiveToTry() {
+   return g_fullscreen_exclusive_wanted.load(std::memory_order_relaxed) &&
+          !g_fullscreen_exclusive_refused.load(std::memory_order_relaxed);
+ }
++
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++// Whether the window is in front and not minimized right now. The app's wish
++// (SetFullscreenExclusive) is polled from another thread and lags an alt-tab;
++// the driver revokes exclusive mode first (FULL_SCREEN_EXCLUSIVE_MODE_LOST),
++// and asking for it again from a window in the background is refused, and a
++// refused swapchain was seen to lose the device (a crash) a moment later.
++bool WindowInFront(void* hwnd) {
++  return hwnd && ::GetForegroundWindow() == HWND(hwnd) && !::IsIconic(HWND(hwnd));
++}
++#endif
++
++// Whether a swapchain made now for the window should be exclusive.
++bool FullscreenExclusiveToTryFor([[maybe_unused]] void* hwnd) {
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  return FullscreenExclusiveToTry() && WindowInFront(hwnd);
++#else
++  return FullscreenExclusiveToTry();
++#endif
++}
+ }  // namespace
+ 
+ void SetFullscreenExclusive(bool want) {
+@@ -787,15 +807,23 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+   // awaiting completion of the usage of the swapchain and the surface on the
+   // GPU.
+   if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
++    const bool old_exclusive = paint_context_.swapchain_exclusive;
++    // Releases exclusive mode if the old swapchain holds it.
+     VkSwapchainKHR old_swapchain = paint_context_.PrepareForSwapchainRetirement();
+     bool surface_unusable;
+-    const bool exclusive_wanted = FullscreenExclusiveToTry();
+-    paint_context_.swapchain_exclusive = exclusive_wanted;
++    const bool exclusive_wanted = FullscreenExclusiveToTryFor(paint_context_.surface_hwnd);
++    // Don't hand a swapchain over to or from an exclusive one as oldSwapchain
++    // (one that held exclusive mode, or one that will ask for it): destroy the
++    // old one first, so the display is not owned by two swapchains at once.
++    if (old_swapchain != VK_NULL_HANDLE && (old_exclusive || exclusive_wanted)) {
++      dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
++      old_swapchain = VK_NULL_HANDLE;
++    }
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
+         old_swapchain, paint_context_.present_queue_family, new_swapchain_format,
+         paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable,
+-        exclusive_wanted, paint_context_.surface_hwnd);
++        exclusive_wanted, paint_context_.surface_hwnd, &paint_context_.swapchain_exclusive);
+     // Destroy the old swapchain that may be retired now.
+     if (old_swapchain != VK_NULL_HANDLE) {
+       dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
+@@ -874,13 +902,12 @@ VulkanPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(Surface& new_su
+       return SurfacePaintConnectResult::kFailure;
+     }
+     bool surface_unusable;
+-    const bool exclusive_wanted = FullscreenExclusiveToTry();
+-    paint_context_.swapchain_exclusive = exclusive_wanted;
++    const bool exclusive_wanted = FullscreenExclusiveToTryFor(paint_context_.surface_hwnd);
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
+         VK_NULL_HANDLE, paint_context_.present_queue_family, new_swapchain_format,
+         paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable,
+-        exclusive_wanted, paint_context_.surface_hwnd);
++        exclusive_wanted, paint_context_.surface_hwnd, &paint_context_.swapchain_exclusive);
+     if (paint_context_.swapchain == VK_NULL_HANDLE) {
+       // Failed to create the swapchain for the new Vulkan surface - destroy the
+       // Vulkan surface.
+@@ -1166,8 +1193,11 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+     const VulkanDevice* vulkan_device, VkSurfaceKHR surface, uint32_t width, uint32_t height,
+     VkSwapchainKHR old_swapchain, uint32_t& present_queue_family_out, VkFormat& image_format_out,
+     VkExtent2D& image_extent_out, bool& is_fifo_out, bool& ui_surface_unusable_out, bool exclusive,
+-    void* hwnd) {
++    void* hwnd, bool* exclusive_acquired_out) {
+   ui_surface_unusable_out = false;
++  if (exclusive_acquired_out) {
++    *exclusive_acquired_out = false;
++  }
+ 
+   const VulkanInstance::Functions& ifn = vulkan_device->vulkan_instance()->functions();
+   const VkPhysicalDevice physical_device = vulkan_device->physical_device();
+@@ -1557,13 +1587,37 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+     if (acquired) {
+       REXLOG_INFO("VulkanPresenter: exclusive fullscreen on");
+     } else {
+-      // Recreated as a borderless (DISALLOWED) swapchain on the next paint.
+-      g_fullscreen_exclusive_refused.store(true, std::memory_order_relaxed);
+-      REXLOG_INFO("VulkanPresenter: exclusive fullscreen not granted ({}), borderless for this session",
+-                  int(r));
++      // Never present with a refused APPLICATION_CONTROLLED swapchain (it was
++      // seen to lose the device a moment later): replace it with a borderless
++      // (DISALLOWED) one right here. The old swapchain, if any, was retired by
++      // the first vkCreateSwapchainKHR and must not be passed again.
++      dfn.vkDestroySwapchainKHR(device, swapchain, nullptr);
++      swapchain = VK_NULL_HANDLE;
++      // Refused while still in front: exclusive mode doesn't work here, stay
++      // borderless for the session (until RetryFullscreenExclusive). Refused
++      // because the window just left the front (alt-tab racing the paint): try
++      // again when it is back.
++      const bool in_front = WindowInFront(hwnd);
++      if (in_front) {
++        g_fullscreen_exclusive_refused.store(true, std::memory_order_relaxed);
++      }
++      REXLOG_INFO("VulkanPresenter: exclusive fullscreen not granted ({}), borderless {}", int(r),
++                  in_front ? "for this session" : "while in the background");
++      exclusive_info.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
++      exclusive_info.pNext = nullptr;
++      swapchain_create_info.oldSwapchain = VK_NULL_HANDLE;
++      if (dfn.vkCreateSwapchainKHR(device, &swapchain_create_info, nullptr, &swapchain) !=
++          VK_SUCCESS) {
++        REXLOG_ERROR("VulkanPresenter: Failed to create a borderless swapchain");
++        g_fullscreen_exclusive_active.store(false, std::memory_order_relaxed);
++        return VK_NULL_HANDLE;
++      }
+     }
+   }
+   g_fullscreen_exclusive_active.store(acquired, std::memory_order_relaxed);
++  if (exclusive_acquired_out) {
++    *exclusive_acquired_out = acquired;
++  }
+ #endif
+ 
+   present_queue_family_out = queue_family_index_present;
+@@ -1580,6 +1634,15 @@ VkSwapchainKHR VulkanPresenter::PaintContext::PrepareForSwapchainRetirement() {
+   }
+   const VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++  // Give the display back before the swapchain is retired or destroyed (the
++  // result doesn't matter: the driver may have revoked it already, alt-tab).
++  if (swapchain != VK_NULL_HANDLE && swapchain_exclusive) {
++    dfn.vkReleaseFullScreenExclusiveModeEXT(device, swapchain);
++    g_fullscreen_exclusive_active.store(false, std::memory_order_relaxed);
++  }
++#endif
++  swapchain_exclusive = false;
+   for (const SwapchainFramebuffer& framebuffer : swapchain_framebuffers) {
+     dfn.vkDestroyFramebuffer(device, framebuffer.framebuffer, nullptr);
+     dfn.vkDestroyImageView(device, framebuffer.image_view, nullptr);
+@@ -1717,9 +1780,11 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+   // safe to return early from this function in case of an error.
+ 
+ #ifdef VK_USE_PLATFORM_WIN32_KHR
+-  // The app changed between exclusive fullscreen and not: a new swapchain.
++  // The app changed between exclusive fullscreen and not, or the window went
++  // to or came back from the background: a new swapchain.
+   if (vulkan_device_->extensions().ext_EXT_full_screen_exclusive &&
+-      FullscreenExclusiveToTry() != paint_context_.swapchain_exclusive) {
++      FullscreenExclusiveToTryFor(paint_context_.surface_hwnd) !=
++          paint_context_.swapchain_exclusive) {
+     return PaintResult::kNotPresentedConnectionOutdated;
+   }
+ #endif
