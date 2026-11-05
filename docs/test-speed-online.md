@@ -49,11 +49,16 @@ launch. The first run in a new checkout has to build them.
   7 s after loading. Before, the skip came 25 s later, and play started 32 s
   after loading.
 - **60 s of play by default** (see "What the checks need").
-- **Versus: P2 joins 9 s after the session is created.** A Versus session joined
-  only 9 s after creation (run vs1 below) told P2 "This game session is no longer
-  available", and the run stopped at Position Lock. The old pauses joined after
-  16 s. P2 now waits 9 s before its presses start, so it joins about 17 s after
-  creation. Team Play joins 2 s after creation, and that worked in 3 of 3 runs.
+- **Versus: P2 waits 9 s before its join presses**, so it joins about 16 s after
+  the session is created, as the old script did. Team Play joins 2 s after
+  creation. This does not prevent the Versus failure below.
+- **Known Versus failure (not caused by this script).** Some Versus runs stop at
+  Position Lock: right after joining, P2 shows "This game session is no longer
+  available" and leaves. It happened with P2 joining 9 s after creation (vs1) and
+  16 s after (v-vs1, v-vs2), and with the old, unchanged script on the same build
+  (v-old-vs1). The old script's four E3 Versus runs (an earlier build) all passed.
+  P2's game log and the Blaze and relay traffic match a passing run up to the dialog.
+  The cause is not known. Re-run when it happens.
 
 ## Numbers
 
@@ -67,7 +72,7 @@ They include starting the servers and both copies, and stopping them.
 | new-tp1 | Team Play | 60 s | **236 s** | 15 % | identical from index 51 |
 | new-tp2 | Team Play | 60 s | **233 s** | 59 % (see note) | identical from index 50 |
 | tick-tp1 (an experiment build, see below) | Team Play | 60 s | 235 s | 19 % | identical on every tick |
-| new-vs1 | Versus, repeat on | | failed at 191 s | 38 % | none: P2 lost the session (fixed above) |
+| new-vs1 | Versus, repeat on | | failed at 191 s | 38 % | none: P2 lost the session (known failure above) |
 | new-vs2 | Versus, repeat on | 60 s | **239 s** | 32 % | identical from index 50 |
 | new-vs3 | Versus, repeat on | 60 s | **238 s** | 46 % | identical from index 52 |
 
