@@ -56,6 +56,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
+#include "src/online/observer_modes.h"  // G2
 
 REX_EXTERN(__imp__sub_83367988);
 
@@ -314,7 +315,9 @@ bool ApplyFrame(PPCContext& ctx, uint8_t* base) {
     g_frames.pop_front();
   }
   ++g_frames_done;
-  for (const Contribution& c : g_rules.Apply(f)) Queue(ctx, base, c, f.n);
+  // G2: Versus/HUT take the 2-player comm's rules (observer_versus.cpp).
+  const bool pair = nhl::observer::PairComm(base);
+  for (const Contribution& c : pair ? nhl::observer::ApplyPair(f) : g_rules.Apply(f)) Queue(ctx, base, c, f.n);
   return true;
 }
 
@@ -402,6 +405,7 @@ bool CatchingUp() { return g_fast.load(std::memory_order_relaxed); }
 
 void ResetFeed() {
   g_rules.Reset();
+  ResetPair();  // G2: Versus/HUT rules (observer_versus.cpp)
   for (auto& q : g_queue) q.clear();
   g_records = g_frames_done = 0;
   g_pushed_n = 0;

@@ -158,6 +158,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # menus and shows the match with a spectator camera.
     target_sources(nhllegacy PRIVATE src/online/observer.cpp src/online/observer_feed.cpp
       src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
+    # Observers of Versus/HUT matches and of full 12-player lobbies (src/online/observer_modes.h).
+    target_sources(nhllegacy PRIVATE src/online/observer_versus.cpp src/online/observer_alias.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (docs/spectate-ui.md).
     target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
