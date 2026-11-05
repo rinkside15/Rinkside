@@ -1,12 +1,16 @@
-// NHL_DEV_BENCHSEED=<u32>: CPU benchmarks play the same match on every run (scripts\bench_playnow.ps1).
+// NHL_DEV_BENCHSEED=<u32>: CPU benchmarks play the same match on every run (scriptsench_playnow.ps1).
 //
-// NHL_DET_RNGSEED pins the boot seed, but the menus and the intro draw from the main RNG a
-// wall-clock-dependent number of times (how fast the pad got through them), so each run
-// still reaches the opening faceoff with its own RNG and gameplay seed. This re-seeds both
-// at the end of every A tick that enters live play (sim_pass.h): the main RNG from the seed
-// and the gameplay seed (AD+0xAC, which a faceoff's milestone restore draws from it) to the
-// seed itself. Off: one load and a branch per A tick, with the probe on (it calls this).
+// NHL_DET_RNGSEED pins the boot seed, but the menus draw from the main RNG a wall-clock-
+// dependent number of times (how fast the pad got through them), and so do B ticks, whose
+// count per A tick follows the frame rate. Two runs then part at the first faceoff's
+// milestone restore, which draws the gameplay seed (AD+0xAC) from the main RNG. So at the
+// start of every A tick (AI0) this re-seeds the main RNG from the seed and the A tick's
+// number since the match's first A tick, and at the first one also sets the gameplay seed to
+// the seed: what an A tick draws then depends on nothing a B tick or another thread did.
+// The draws cost the same; only their values are pinned. Off: one load and a branch per A
+// tick, with the probe on (it calls this).
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -43,18 +47,21 @@ const Seed& BenchSeed() {
   return s;
 }
 
-bool g_was_live = false;  // sim thread only
+std::atomic<uint32_t> g_ticks{0};  // A ticks since the first; written by the sim thread only
 
 }  // namespace
 
-void nhl::dev::BenchSeedOnATick(uint8_t* base, bool live) {
+void nhl::dev::BenchSeedBeforeATick(uint8_t* base) {
   const Seed& seed = BenchSeed();
   if (!seed.on) return;
-  if (live && !g_was_live) {
-    nhl::netplay::ReseedRngs(seed.value);
+  const uint32_t n = g_ticks.load(std::memory_order_relaxed);
+  nhl::netplay::ReseedRngs(seed.value + n * 0x9E3779B9u, false);
+  g_ticks.store(n + 1);
+  if (n == 0) {
     const uint32_t be = _byteswap_ulong(seed.value);
     std::memcpy(base + kGameplaySeed, &be, 4);
-    REXLOG_INFO("[dev-bench] live play: RNG and gameplay seed set to {:08X}", seed.value);
+    REXLOG_INFO("[dev-bench] first A tick: gameplay seed {:08X}, main RNG re-seeded every A tick", seed.value);
   }
-  g_was_live = live;
 }
+
+uint32_t nhl::dev::BenchATicks() { return g_ticks.load(); }

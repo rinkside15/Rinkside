@@ -35,6 +35,8 @@ DigestSummary TakeDigestSummary();
 }  // namespace nhl::probe
 
 namespace nhl::dev {
-// End of an A tick with the probe on (src/dev_bench_seed.cpp, NHL_DEV_BENCHSEED).
-void BenchSeedOnATick(uint8_t* base, bool live);
+// Start of an A tick with the probe on (src/dev_bench_seed.cpp, NHL_DEV_BENCHSEED).
+void BenchSeedBeforeATick(uint8_t* base);
+// A ticks started since the match's first, with NHL_DEV_BENCHSEED on (else 0).
+uint32_t BenchATicks();
 }  // namespace nhl::dev

@@ -12,6 +12,8 @@
 //   LX | LY | RX | RY <v> [ms]
 //                       hold a stick axis at v (-32768..32767), 500 ms default
 //   wait <ms>           do nothing for ms
+//   tick <n>            wait until the match's A tick n has started (NHL_DEV_BENCHSEED on), so
+//                       the next command lands on the same game state in every run
 //   shot <name>         write the game's presented image to <name>.png beside
 //                       the command file
 //   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
@@ -131,6 +133,10 @@ void Run(const std::string& line) {
     uint32_t ms = 0;
     in >> ms;
     Hold(ms);
+  } else if (cmd == "tick") {
+    uint32_t n = 0;
+    in >> n;
+    while (nhl::dev::BenchATicks() < n) Hold(1);
   } else if (cmd == "shot") {
     std::string name;
     in >> name;

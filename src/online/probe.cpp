@@ -230,7 +230,6 @@ void EndATick(uint8_t* base) {
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   const bool live = ReadPlayState(base).live();
   nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0, a, live);
-  nhl::dev::BenchSeedOnATick(base, live);
   if (!g_watching.exchange(true)) std::thread(Watch).detach();
 }
 
@@ -299,6 +298,7 @@ extern "C" REX_FUNC(sub_83371880) {
 extern "C" REX_FUNC(sub_83438728) {
   if (!g_on) return __imp__sub_83438728(ctx, base);
   const uint32_t vtable = REX_LOAD_U32(ctx.r3.u32);
+  if (vtable == kAiModule0) nhl::dev::BenchSeedBeforeATick(base);
   const int64_t start = Now();
   __imp__sub_83438728(ctx, base);
   const float ms = float((Now() - start) / 1e6);

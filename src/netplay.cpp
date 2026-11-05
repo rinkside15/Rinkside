@@ -579,14 +579,14 @@ constexpr GuestRng kGuestRngs[] = {
      {0xF22D0E56, 0x883126E9, 0xC624DD2F, 0x0702C49C, 0x9E353F7D, 0x6FDF3B64}},
 };
 
-void ReseedGuestRngs(uint32_t seed) {
+void ReseedGuestRngs(uint32_t seed, bool log = true) {
   uint8_t* base = REX_KERNEL_STATE()->memory()->virtual_membase();
   for (const GuestRng& rng : kGuestRngs) {
     for (uint32_t i = 0; i < 6; ++i) {
       uint32_t be = std::byteswap(seed + rng.seed_offsets[i]);
       std::memcpy(base + rng.state + i * 4, &be, 4);
     }
-    REXLOG_INFO("[netplay] re-seeded guest RNG '{}' at {:08X}", rng.name, rng.state);
+    if (log) REXLOG_INFO("[netplay] re-seeded guest RNG '{}' at {:08X}", rng.name, rng.state);
   }
 }
 
@@ -741,7 +741,7 @@ void Init() { std::call_once(g_init_once, InitImpl); }
 
 bool Active() { return g.role != Role::kOff; }
 
-void ReseedRngs(uint32_t seed) { ReseedGuestRngs(seed); }
+void ReseedRngs(uint32_t seed, bool log) { ReseedGuestRngs(seed, log); }
 
 bool SharedRngSeed(uint32_t* seed) {
   if (!g.synced.load(std::memory_order_acquire)) return false;
