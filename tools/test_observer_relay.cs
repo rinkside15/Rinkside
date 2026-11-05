@@ -1,0 +1,428 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using ZamboniDedicated;
+using ZamboniDedicated.Protocol;
+using ZamboniDedicated.Protocol.Packets;
+using ZamboniDedicated.Protocol.Packets.Signaling;
+using ZamboniDedicated.Protocol.Packets.SubPackets;
+using ZamboniSynth;
+
+// The relay's observers (docs/netcode-research/observer-spec.md, section 5): the token and TICK
+// test vectors, then relays on loopback. Two ZamboniSynth players play once with observers off
+// and once with an observer that joins before the start, never says Ready until after it, and is
+// killed halfway; a second observer joins late. The observers get every round the tick log
+// holds; the players get the same inputs, roster and timing as without them.
+internal static class ObserverRelayTests
+{
+    private const string Key = "test-key";
+    private const ulong Game = 42;
+    private static int _failures;
+
+    private static void Check(bool ok, string what)
+    {
+        if (!ok) { _failures++; Console.WriteLine("FAIL " + what); }
+        else Console.WriteLine("ok   " + what);
+    }
+
+    private static int Main()
+    {
+        Vectors();
+        var baseline = Run(observers: false, clientPort: 41000);
+        var observed = Run(observers: true, clientPort: 41100);
+        Compare(baseline, observed);
+        LobbyAndLimits();
+        Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Vectors()
+    {
+        Check(ObserverToken.Mac(Key, 42, 1900000000, "@Observer1") == "cce8e2818def94c061161900bf40dd46", "token vector: mac");
+        var token = ObserverToken.Make(Key, 42, 1900000000, "@Observer1");
+        Check(token == "42:1900000000:cce8e2818def94c061161900bf40dd46:@Observer1", "token vector: token");
+        Check(ObserverToken.Check(Key, token, 42, 1800000000, out var name) == null && name == "@Observer1", "a good token passes");
+        Check(ObserverToken.Check(Key, token, 43, 1800000000, out _) == "wrong-game", "another game's token: wrong-game");
+        Check(ObserverToken.Check(Key, token, 42, 1900000000, out _) == "expired", "at its expiry: expired");
+        Check(ObserverToken.Check(Key, token.Replace("@Observer1", "@Observer2"), 42, 1800000000, out _) == "bad-token", "another name: bad-token");
+        Check(ObserverToken.Check(Key, token.Replace(":42", ":43").Replace("42:", "43:"), 43, 1800000000, out _) == "bad-token", "another game id: bad-token");
+        Check(ObserverToken.Check("other-key", token, 42, 1800000000, out _) == "bad-token", "another key: bad-token");
+        Check(ObserverToken.Check(Key, "garbage", 42, 1800000000, out _) == "bad-token", "garbage: bad-token");
+
+        var frame = ObserverStream.TickFrame(7, false, 2, [
+            (0, new PlayerInputSubPacket(InputPayloadKind.Guaranteed, [0xAA, 0xBB])),
+            (1, new PlayerInputSubPacket(InputPayloadKind.Empty, [])),
+        ]);
+        Check(Convert.ToHexString(frame) == "120000000107000000000202000202" + "00AABB01010000", "TICK vector: " + Convert.ToHexString(frame));
+    }
+
+    private sealed record Result(List<SynthClient> Players, List<Frame>? Early, List<Frame>? Late, List<JsonElement> TickLog, long KillAtTick,
+                                 bool StartedWithoutObserver, uint ObserverMask, int ObserverRosters, bool ObserverReadyEarly, bool ObserverReadyLate);
+
+    private sealed record Frame(uint N, bool CatchUp, byte Rv, List<(byte Slot, byte Kind, byte[] P)> Entries);
+
+    private static Result Run(bool observers, int clientPort)
+    {
+        Console.WriteLine($"-- relay, observers {(observers ? "on" : "off")}");
+        var dir = Path.Combine(Path.GetTempPath(), "rinkside-observer-test-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_TICKLOG", dir);
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", observers ? Key : null);
+        int port = FreePort();
+        // As under Blaze: players are let in by reservation, which every loopback address shares.
+        var relay = new Dedicated(30, 4, port, standalone: false, gameId: Game);
+        relay.PlayerLeavingAction += _ => { };
+        relay.AddJoiningPlayer(0, "127.0.0.1");
+        relay.AddJoiningPlayer(1, "127.0.0.1");
+        var stopped = new ManualResetEventSlim();
+        relay.Stopped += _ => stopped.Set();
+        relay.Start();
+        var server = new IPEndPoint(IPAddress.Loopback, port);
+        var clock = Stopwatch.StartNew();
+        var players = Enumerable.Range(0, 2).Select(k => new SynthClient(0, k, 2, server, clientPort + k, clock, false) { CombinedLog = new() }).ToList();
+
+        Stream? early = null;
+        RawGame? earlyGame = null;
+        if (observers)
+        {
+            // Refused hellos first: each gets NO and a close.
+            Check(Hello(port, "RSOBS 1 " + ObserverToken.Make("other-key", Game, Unix() + 600, "@Observer1")) == "NO bad-token", "a token of another key is refused");
+            Check(Hello(port, "RSOBS 1 " + ObserverToken.Make(Key, Game + 1, Unix() + 600, "@Observer1")) == "NO wrong-game", "another game's token is refused");
+            Check(Hello(port, "RSOBS 1 " + ObserverToken.Make(Key, Game, Unix() - 1, "@Observer1")) == "NO expired", "an expired token is refused");
+            Check(Hello(port, "HELLO") == "NO bad-token", "a malformed hello is refused");
+            early = Open(port, "@Observer1", out var answer);
+            Check(answer == "OK", "a good token gets OK");
+            // Its game connects before the players, while their reservations wait: it must not take one.
+            earlyGame = new RawGame(IPAddress.Parse("127.0.0.4"), server);
+            earlyGame.Connect();
+            Thread.Sleep(300);
+            earlyGame.Pump();
+            Check(earlyGame.Accepted, "the observer's game is accepted from the observer's address");
+        }
+
+        // Play: the players join, get ready and send inputs at 30 Hz for 6 s of match.
+        Stream? late = null;
+        Thread? lateReader = null;
+        List<Frame>? earlyFrames = observers ? new() : null, lateFrames = null;
+        Thread? earlyReader = early is null ? null : Reader(early, earlyFrames!);
+        long startedAt = -1, killAt = -1;
+        bool startedWithoutObserver = false, readyEarly = false;
+        double deadline = clock.Elapsed.TotalMilliseconds;
+        while (startedAt < 0 ? clock.ElapsedMilliseconds < 20000 : clock.ElapsedMilliseconds - startedAt < 6000)
+        {
+            foreach (var p in players) p.Step();
+            earlyGame?.Pump();
+            long now = clock.ElapsedMilliseconds;
+            if (startedAt < 0 && players.All(p => p.MatchStarted))
+            {
+                startedAt = now;
+                startedWithoutObserver = earlyGame is null || !earlyGame.ReadySent;
+                readyEarly = earlyGame?.MatchStarted ?? false;
+                earlyGame?.Ready();
+            }
+            if (observers && startedAt >= 0 && late is null && now - startedAt > 2000)
+            {
+                late = Open(port, "@Observer2", out var answer);
+                Check(answer == "OK", "a second observer joins late");
+                lateFrames = new();
+                lateReader = Reader(late, lateFrames);
+                // Its game also sends an input and a lobby message: acknowledged, never forwarded.
+                earlyGame!.Send(new PlayerInputSubPacket(InputPayloadKind.Guaranteed, [9, 9, 9]));
+                earlyGame.Send(LobbyMessage([7, 7]));
+            }
+            if (observers && startedAt >= 0 && killAt < 0 && now - startedAt > 3000)
+            {
+                // Killed: no disconnect, its stream and its game's socket just go.
+                killAt = earlyFrames!.Count > 0 ? earlyFrames[^1].N : 0;
+                early!.Close();
+                earlyGame!.Close();
+            }
+            deadline += 1000.0 / 30;
+            if (clock.Elapsed.TotalMilliseconds > deadline) deadline = clock.Elapsed.TotalMilliseconds;
+            while (deadline - clock.Elapsed.TotalMilliseconds > 16) Thread.Sleep(1);
+            while (clock.Elapsed.TotalMilliseconds < deadline) Thread.SpinWait(50);
+        }
+        Check(startedAt >= 0, "the players' match started");
+        foreach (var p in players) p.Close();
+        relay.Stop();
+        Check(stopped.Wait(5000), "the relay stops");
+        earlyReader?.Join(2000);
+        lateReader?.Join(3000);
+        late?.Close();
+
+        var tickLog = WaitForEnd(Directory.GetFiles(dir, $"tick-{Game}-*.jsonl").Single());
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_TICKLOG", null);
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+        Directory.Delete(dir, true);
+        return new Result(players, earlyFrames, lateFrames, tickLog, killAt, startedWithoutObserver,
+            earlyGame?.Mask ?? 0, earlyGame?.Rosters ?? 0, readyEarly, earlyGame?.MatchStarted ?? false);
+    }
+
+    private static void Compare(Result baseline, Result observed)
+    {
+        var ticks = observed.TickLog.Where(l => l.GetProperty("k").GetString() == "tick").Select(FromLog).ToList();
+        string Text(Frame f) => $"{f.N}/{f.CatchUp}/{f.Rv}/" + string.Join(",", f.Entries.Select(e => $"{e.Slot}:{e.Kind}:{Convert.ToHexString(e.P)}"));
+        Check(ticks.Count > 100, $"the tick log has the match ({ticks.Count} rounds)");
+        Check(observed.Early!.Count > 30 && observed.Early.Select(Text).SequenceEqual(ticks.Take(observed.Early.Count).Select(Text)),
+              $"the observer's TICK frames are the tick log's rounds, in order, until it was killed ({observed.Early.Count})");
+        Check(observed.Late!.Count == ticks.Count && observed.Late.Select(Text).SequenceEqual(ticks.Select(Text)),
+              $"a late observer gets every round from the first, then live ({observed.Late.Count}/{ticks.Count})");
+        Check(ticks.All(t => t.Entries.Count == 2 && t.Entries[0].Slot == 0 && t.Entries[1].Slot == 1), "every frame has both players, in slot order");
+        Check(observed.StartedWithoutObserver, "the match started while the observer was not ready");
+        Check(!observed.ObserverReadyEarly && observed.ObserverReadyLate, "the observer's game is told to start only after it is ready");
+        Check(observed.ObserverMask == 0b11 && observed.ObserverRosters >= 1, $"the observer hears the players' roster (mask {observed.ObserverMask:X})");
+
+        var kinds = observed.TickLog.Select(l => l.GetProperty("k").GetString()).ToList();
+        var obsLines = observed.TickLog.Where(l => l.GetProperty("k").GetString() == "observer").Select(l => l.GetProperty("ev").GetString() + ":" + l.GetProperty("name").GetString()).ToList();
+        Check(obsLines.Contains("join:@Observer1") && obsLines.Contains("connect:@Observer1") && obsLines.Contains("leave:@Observer1") && obsLines.Contains("join:@Observer2"),
+              "tick log: observer join, connect and leave lines (" + string.Join(" ", obsLines) + ")");
+        Check(kinds.Count(k => k == "join") == 2, "tick log: two players joined, the observer never did");
+        Check(observed.TickLog.Where(l => l.GetProperty("k").GetString() == "roster").All(l => l.GetProperty("mask").GetUInt32() <= 0b11),
+              "tick log: the roster mask never names a third slot");
+
+        foreach (var (b, o) in baseline.Players.Zip(observed.Players))
+        {
+            Check(o.CombinedLog!.All(OneEntry) && b.CombinedLog!.All(OneEntry), $"slot {o.Slot}: every CombinedInputs holds one entry (the other player)");
+            Check(o.RosterUpdates == b.RosterUpdates, $"slot {o.Slot}: as many roster updates as without observers ({o.RosterUpdates})");
+            var bg = Guaranteed(b.CombinedLog!);
+            var og = Guaranteed(o.CombinedLog!);
+            int common = Math.Min(bg.Count, og.Count);
+            Check(common > 20 && bg.Take(common).SequenceEqual(og.Take(common)) && Math.Abs(bg.Count - og.Count) <= 5,
+                  $"slot {o.Slot}: the same records as without observers ({og.Count} vs {bg.Count})");
+            var other = (byte)(1 - o.Slot);
+            var fromLog = ticks.SelectMany(t => t.Entries.Where(e => e.Slot == other && e.Kind == 2).Select(e => Convert.ToHexString(e.P))).ToList();
+            Check(fromLog.Take(og.Count).SequenceEqual(og) && fromLog.Count - og.Count <= 3, $"slot {o.Slot}: its records are the tick log's");
+            double bp = Pct(b.TickIntervalsMs, 0.5), op = Pct(o.TickIntervalsMs, 0.5);
+            Check(Math.Abs(bp - op) < 3 && o.TickIntervalsMs.Max() < 250,
+                  $"slot {o.Slot}: tick timing as without observers (p50 {op:F1} vs {bp:F1} ms, max {o.TickIntervalsMs.Max():F0} ms)");
+        }
+        // After the kill: rounds every tick on, no gap.
+        var after = ticks.Where(t => t.N > observed.KillAtTick).Select(t => t.N).ToList();
+        Check(after.Count > 50 && after.Zip(after.Skip(1)).All(p => p.Second - p.First <= 2), $"killing the observer changes nothing for the players ({after.Count} rounds after)");
+    }
+
+    // A relay with observers on, driven by raw games: the lobby replay, what an observer sends,
+    // and the limit of four.
+    private static void LobbyAndLimits()
+    {
+        Console.WriteLine("-- lobby replay and limits");
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", Key);
+        int port = FreePort();
+        var relay = new Dedicated(30, 4, port, standalone: true, gameId: Game);
+        relay.Start();
+        var server = new IPEndPoint(IPAddress.Loopback, port);
+        var a = new RawGame(IPAddress.Parse("127.0.0.1"), server);
+        var b = new RawGame(IPAddress.Parse("127.0.0.2"), server);
+        a.Connect();
+        Thread.Sleep(100);
+        b.Connect();
+        Thread.Sleep(200);
+        a.Send(LobbyMessage([0xAB, 0xCD]));
+        Thread.Sleep(200);
+        var stream = Open(port, "@Observer1", out _, IPAddress.Parse("127.0.0.4"));
+        var obs = new RawGame(IPAddress.Parse("127.0.0.4"), server);
+        obs.Connect();
+        Thread.Sleep(300);
+        foreach (var g in new[] { a, b, obs }) g.Pump();
+        b.Send(LobbyMessage([0xEF]));
+        obs.Send(LobbyMessage([0x11]));
+        Thread.Sleep(300);
+        foreach (var g in new[] { a, b, obs }) g.Pump();
+        Check(obs.Accepted && obs.Lobby.SequenceEqual(["ABCD", "EF"]), "the observer gets the lobby so far, then each new message (" + string.Join(",", obs.Lobby) + ")");
+        Check(obs.Mask == 0b11, "the observer's roster is the players'");
+        Check(!a.Lobby.Contains("11") && !b.Lobby.Contains("11") && a.Rosters == 2 && b.Rosters == 1, "nothing from the observer reaches a player");
+        var more = Enumerable.Range(2, 3).Select(k => Open(port, "@Observer" + k, out var ok) is var s && ok == "OK" ? s : null).ToList();
+        Check(more.All(s => s is not null), "four observers at once");
+        Check(Hello(port, "RSOBS 1 " + ObserverToken.Make(Key, Game, Unix() + 600, "@Observer5")) == "NO full", "a fifth is refused: full");
+        // A byte after the hello ends that observer's stream; a new one then fits.
+        stream.WriteByte(1);
+        Thread.Sleep(300);
+        Check(Open(port, "@Observer6", out var sixth) is not null && sixth == "OK", "a byte after the hello drops that observer");
+        relay.Stop();
+        foreach (var g in new[] { a, b, obs }) g.Close();
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+    }
+
+    private static bool OneEntry(byte[] combined) => combined.Length >= 3 && combined[2] >> 4 == 0 && (combined[2] & 0xF) is >= 1 and <= 4;
+
+    private static List<string> Guaranteed(List<byte[]> combined) =>
+        combined.Where(c => (c[2] & 0xF) == 2).Select(c => Convert.ToHexString(c, 3, c.Length - 3)).ToList();
+
+    private static double Pct(List<double> values, double p)
+    {
+        var sorted = values.Order().ToList();
+        return sorted[Math.Max(0, (int)Math.Ceiling(p * sorted.Count) - 1)];
+    }
+
+    private static Frame FromLog(JsonElement l) => new(l.GetProperty("n").GetUInt32(), l.GetProperty("cu").GetInt32() == 1, l.GetProperty("rv").GetByte(),
+        l.GetProperty("e").EnumerateArray().Select(e => (e.GetProperty("s").GetByte(), e.GetProperty("k").GetByte(), Convert.FromBase64String(e.GetProperty("p").GetString()!))).ToList());
+
+    private static LobbyMessageSubPacket LobbyMessage(byte[] bytes)
+    {
+        var lobby = new LobbyMessageSubPacket();
+        lobby.Decode(bytes);
+        return lobby;
+    }
+
+    private static long Unix() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    private static int FreePort()
+    {
+        var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+        probe.Close();
+        return port;
+    }
+
+    private static string Hello(int port, string line)
+    {
+        using var tcp = new TcpClient(new IPEndPoint(IPAddress.Parse("127.0.0.5"), 0));
+        tcp.Connect(IPAddress.Loopback, port);
+        var stream = tcp.GetStream();
+        stream.Write(Encoding.ASCII.GetBytes(line + "\n"));
+        stream.ReadTimeout = 3000;
+        return ReadLine(stream);
+    }
+
+    private static Stream Open(int port, string name, out string answer, IPAddress? from = null)
+    {
+        var tcp = new TcpClient(new IPEndPoint(from ?? IPAddress.Parse("127.0.0.4"), 0));
+        tcp.Connect(IPAddress.Loopback, port);
+        var stream = tcp.GetStream();
+        stream.Write(Encoding.ASCII.GetBytes($"RSOBS 1 {ObserverToken.Make(Key, Game, Unix() + 600, name)}\n"));
+        stream.ReadTimeout = 3000;
+        answer = ReadLine(stream);
+        stream.ReadTimeout = Timeout.Infinite;
+        return stream;
+    }
+
+    private static string ReadLine(Stream stream)
+    {
+        var line = new StringBuilder();
+        try
+        {
+            int c;
+            while ((c = stream.ReadByte()) >= 0 && c != '\n') line.Append((char)c);
+        }
+        catch (IOException) { }
+        return line.ToString();
+    }
+
+    private static Thread Reader(Stream stream, List<Frame> frames)
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var head = new byte[4];
+                while (true)
+                {
+                    stream.ReadExactly(head);
+                    var body = new byte[BinaryPrimitives.ReadUInt32LittleEndian(head)];
+                    stream.ReadExactly(body);
+                    if (body[0] != ObserverStream.TickType) continue;
+                    var entries = new List<(byte, byte, byte[])>();
+                    int at = 8;
+                    for (int i = 0; i < body[7]; i++)
+                    {
+                        int len = BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(at + 2));
+                        entries.Add((body[at], body[at + 1], body[(at + 4)..(at + 4 + len)]));
+                        at += 4 + len;
+                    }
+                    lock (frames) frames.Add(new Frame(BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1)), (body[5] & 1) != 0, body[6], entries));
+                }
+            }
+            catch (Exception) { }
+        }) { IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+
+    private static List<JsonElement> WaitForEnd(string path)
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            try
+            {
+                var lines = File.ReadAllLines(path).Select(l => JsonDocument.Parse(l).RootElement).ToList();
+                if (lines.Count > 0 && lines[^1].GetProperty("k").GetString() == "end") return lines;
+            }
+            catch (IOException) { }
+            Thread.Sleep(100);
+        }
+        throw new Exception("tick log never ended: " + path);
+    }
+
+    // A game's DirtySDK connection reduced to what these tests need: connect, send reliably,
+    // and note what the relay sends (one sub-packet per packet, the kind in the last byte).
+    private sealed class RawGame
+    {
+        private readonly UdpClient _udp;
+        private readonly IPEndPoint _server;
+        private uint _seq = 256;
+        private readonly HashSet<uint> _seen = new();
+        public bool Accepted, ReadySent, MatchStarted;
+        public uint Mask;
+        public int Rosters;
+        public List<string> Lobby { get; } = new();
+
+        public RawGame(IPAddress from, IPEndPoint server)
+        {
+            _udp = new UdpClient(new IPEndPoint(from, 0));
+            _server = server;
+        }
+
+        public void Connect() => Raw(PacketEncoder.Encode(new ConnectPacket(1).ToPacket()));
+
+        public void Ready()
+        {
+            ReadySent = true;
+            Send(new ReadinessSubPacket(true));
+        }
+
+        public void Send(ISubPacket sub) =>
+            Raw(PacketEncoder.Encode(new Packet { Header = new PacketHeader(0, 0, _seq++, ReliableConnection.SequenceMax), SubPackets = [sub] }));
+
+        private void Raw(byte[] bytes)
+        {
+            try { _udp.Send(bytes, bytes.Length, _server); } catch (Exception) { }
+        }
+
+        public void Close() => _udp.Close();
+
+        public void Pump()
+        {
+            try
+            {
+                while (_udp.Available > 0)
+                {
+                    var any = new IPEndPoint(IPAddress.Any, 0);
+                    var data = _udp.Receive(ref any);
+                    var header = PacketHeader.FromRaw(BinaryPrimitives.ReadUInt32BigEndian(data), BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4)));
+                    if (header.IsSignalPacket)
+                    {
+                        if (header.SignalType == SignalType.ConnectionAccept) Accepted = true;
+                        continue;
+                    }
+                    if (!header.IsReliablePacket || !_seen.Add(header.SequenceNumber)) continue;
+                    switch ((SubPacketType)(data[^1] & ~SyncBlock.SyncFlag))
+                    {
+                        case SubPacketType.RosterUpdate:
+                            Mask = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(9));
+                            Rosters++;
+                            break;
+                        case SubPacketType.Readiness when data[8] != 0:
+                            MatchStarted = true;
+                            break;
+                        case SubPacketType.LobbyMessage:
+                            Lobby.Add(Convert.ToHexString(data, 8, data.Length - 9));
+                            break;
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+    }
+}
