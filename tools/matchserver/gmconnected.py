@@ -84,6 +84,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS gmc_tick_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
                 tier INTEGER NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (league, type, tier));
             CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL);
+            -- Leagues whose records have had a one-time fix (name: e.g. 'years').
+            CREATE TABLE IF NOT EXISTS gmc_fixes (league INTEGER NOT NULL, name TEXT NOT NULL,
+                PRIMARY KEY (league, name));
         """)
 
     def tx(self):
@@ -293,12 +296,18 @@ class GmConnected:
         self.template_path = template_path
         self._template = None
         self.identify = identify
+        self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
 
     def template(self):
         if self._template is None:
             opener = gzip.open if str(self.template_path).endswith(".gz") else open
             with opener(self.template_path, "rt", encoding="utf-8") as f:
-                self._template = json.load(f)
+                tpl = json.load(f)
+            for p in tpl.get("players", []):
+                player_years(p)
+            for d in tpl.get("draftpicks", []):
+                pick_years(d)
+            self._template = tpl
         return self._template
 
     def league_mates(self, a, b):
@@ -322,8 +331,9 @@ class GmConnected:
             b = json.loads(body) if body else {}
         except ValueError:
             b = {}
-        me = self.identify(headers, ip)
+        me = self.identify_request(headers, ip)
         if me is None:
+            log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
             return 401, {"error": "not signed in"}
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
@@ -334,10 +344,26 @@ class GmConnected:
             log.exception("gmc %s %s", method, path)
             return 500, {"error": "server"}
 
+    def identify_request(self, headers, ip):
+        """The request's player. The game sends its ticket on the first request of each connection only
+        (src/online/online.cpp adds it as it goes out), and the proxy in front keeps a connection open, so
+        a later request on it carries none: that is the player whose ticket last came from that address.
+        Answering it "not signed in" made the game say the RinkSide server is not available, until a
+        restart gave it new connections."""
+        me = self.identify(headers, ip)
+        now = time.time()
+        if me is not None:
+            self._by_ip[ip] = (me, now)
+            return me
+        seen = self._by_ip.get(ip)
+        if seen and now - seen[1] < IP_IDENTITY_SECONDS:
+            return seen[0]
+        return None
+
     # --- the endpoints ---------------------------------------------------------------------------
     def route(self, method, p, q, b, me):
         if p == "protected/global/yeartunable":
-            return 200, {}
+            return 200, {"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}
         if p == "protected/global/TemplateTeamMetaInfo":
             # Every reply's records sit under the descriptor's root container (here an array).
             return 200, {"templateteammetadata": self.team_meta(b)}
@@ -397,6 +423,7 @@ class GmConnected:
                         for i, d in enumerate(records)]
                 db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
                 self.store.cache.pop((league, coll), None)
+            db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
         log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
         return league
 
@@ -530,10 +557,32 @@ class GmConnected:
                        [(league, coll, doc_key(coll, d, n + i), json.dumps(d, ensure_ascii=False))
                         for i, d in enumerate(items)])
 
+    def fix_years(self, db, league):
+        """A league made before the years were fixed: its players' and draft picks' years as the game reads
+        them (YEAR_FIXES), once."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'years'", (league,)).fetchone():
+            return
+        n = 0
+        for table in ("gmc_docs", "gmc_tick_docs"):
+            for coll, fix in YEAR_FIXES.items():
+                rows = db.execute(f"SELECT key, doc FROM {table} WHERE league = ? AND coll = ?", (league, coll)).fetchall()
+                out = []
+                for key, doc in rows:
+                    d = json.loads(doc)
+                    if fix(d):
+                        out.append((json.dumps(d, ensure_ascii=False), league, coll, key))
+                db.executemany(f"UPDATE {table} SET doc = ? WHERE league = ? AND coll = ? AND key = ?", out)
+                n += len(out)
+                self.store.cache.pop((league, coll), None)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
+        if n:
+            log.info("gmc: league %d: years of %d records fixed", league, n)
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
             return 404, {"error": "no such league"}
+        self.fix_years(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -1020,6 +1069,45 @@ MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.p
 SALARY_CAP = 71_400_000     # the game's own cap
 GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
+IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
+GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
+# A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
+# when it reads a player (sub_831D0FF8) and takes it off when it writes one (sub_831E0800); a template made
+# with full years had every age past two million and every pick in the year 3916.
+BIO_YEARS = ("birthYear", "ufaYear", "draftYear", "wiYearFirstSigned", "wiYearProDebut", "wiYearWaiverEligible")
+# The years a league's seasons can be: Create League's GM Connected Length (protected/global/yeartunable:
+# {values: up to 10 numbers, defaultvalue}).
+LEAGUE_LENGTHS = [1, 2, 3, 4, 5, 10, 15, 20, 25]
+DEFAULT_LEAGUE_LENGTH = 25
+
+
+def record_year(v):
+    """A year as a record keeps it: a full year (1900 on) less 1900; -1 and years since 1900 stay."""
+    return v - GAME_YEAR_BASE if isinstance(v, int) and v >= GAME_YEAR_BASE else v
+
+
+def player_years(p):
+    """`p` (a player record) with its years as the game reads them; True when one changed."""
+    bio = p.get("bio") or {}
+    changed = False
+    for k in BIO_YEARS:
+        v = bio.get(k)
+        if isinstance(v, int) and v >= GAME_YEAR_BASE:
+            bio[k] = v - GAME_YEAR_BASE
+            changed = True
+    return changed
+
+
+def pick_years(d):
+    """A draft pick with its year as the game reads it (the game shows year + 1900); True when it changed."""
+    v = d.get("year")
+    if isinstance(v, int) and v >= GAME_YEAR_BASE:
+        d["year"] = v - GAME_YEAR_BASE
+        return True
+    return False
+
+
+YEAR_FIXES = {"players": player_years, "draftPick": pick_years}
 
 
 def overall(p):
@@ -1042,7 +1130,7 @@ def team_summary(t, players, affiliate=None, affiliate_players=()):
     top = sorted(players, key=overall, reverse=True)[:3]
     names = [f"{p['bio']['firstname'][:1]}. {p['bio']['lastname']}" for p in top] + ["", "", ""]
     payroll = sum(p["bio"].get("contCurrVal", 0) for p in signed) * MONEY_UNIT
-    ages = [SEASON_YEAR - p["bio"]["birthYear"] for p in players]
+    ages = [SEASON_YEAR - GAME_YEAR_BASE - record_year(p["bio"]["birthYear"]) for p in players]
     # The dressed lineup decides the ratings: 12 forwards, 6 defensemen, the starting goalie.
     return {
         "teamfullname": t["fullname"], "teamshortname": t["cityname"], "teamabbreviatedname": t["artabbr"],
