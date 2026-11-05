@@ -28,6 +28,8 @@ import hashlib
 import pathlib
 import sys
 
+from spectate_texts import spectate_texts
+
 
 def load_puckpeak(repo):
     sys.path.insert(0, str(repo))
@@ -244,7 +246,7 @@ def write_names(game, names):
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
-        if not (overtime_texts(text) + menu_texts(text) + queue_counts(text)
+        if not (overtime_texts(text) + menu_texts(text) + spectate_texts(text) + queue_counts(text)
                 + rinkside_texts(text, servers)) and not named:
             continue
         over = text.over_limit(limits)
