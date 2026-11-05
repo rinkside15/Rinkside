@@ -400,6 +400,24 @@ public class ServerGame
             mGameRoster = Zamboni3.Observers.Roster(ReplicatedGamePlayers.Values, p => p.mSlotId, entry),
             mGameSetupReason = JoinedReason()
         }, true);
+        WatchCountChanged();
+    }
+
+    // C9: RSWCH, how many watch, as a game attribute; every member hears the change as any
+    // attribute change. HYPOTHESIS: stock clients ignore attributes they do not know.
+    public void WatchCountChanged()
+    {
+        var data = ReplicatedGameData;
+        var count = Observers.Count.ToString();
+        if (data.mGameAttribs?.GetValueOrDefault("RSWCH") == count) return;
+        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new()) { ["RSWCH"] = count };
+        ReplicatedGameData = data;
+        foreach (var member in Watchers().ToList())
+            GameManagerBase.Server.NotifyGameAttribChangeAsync(member.BlazeServerConnection, new NotifyGameAttribChange
+            {
+                mGameId = (uint)data.mGameId,
+                mGameAttribs = new SortedDictionary<string, string> { ["RSWCH"] = count }
+            });
     }
 
     // The state changes since the game last left its lobby (INITIALIZING or PRE_GAME); none

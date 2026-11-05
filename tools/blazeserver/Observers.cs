@@ -111,7 +111,9 @@ public static class Observers
     public static bool Leave(ServerPlayer observer)
     {
         if (observer.Observer is not { } ticket) return false;
-        bool was = ServerManager.GetServerGame(ticket.GameId)?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
+        var game = ServerManager.GetServerGame(ticket.GameId);
+        bool was = game?.Observers.TryRemove(observer.UserIdentification.mAccountId, out _) == true;
+        if (was) game!.WatchCountChanged();
         ObserverStream.Revoke(ticket.GameId, ticket.Name);
         if (ticket.Spectator) observer.Observer = null;
         return was;

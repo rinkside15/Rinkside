@@ -71,6 +71,19 @@ public class Api
                 : Results.Json(ServerManager.GetServerGames().Values.Where(g => !g.Observers.IsEmpty).ToDictionary(
                     g => g.ReplicatedGameData.mGameId.ToString(),
                     g => g.Observers.Values.Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList())));
+            // C2b: every game a player can watch from their own game now (C8), watched or not, with
+            // its delay, mode and the players watching it (minted copies are no one's gamertag).
+            app.MapGet("/" + config.ApiServerIdentifier + "/spectatable", (HttpRequest request) => !KeyOk(request)
+                ? Results.StatusCode(403)
+                : Results.Json(ServerManager.GetServerGames().Values
+                    .Where(g => Observers.Spectatable(g, config, DateTimeOffset.UtcNow))
+                    .ToDictionary(g => g.ReplicatedGameData.mGameId.ToString(), g => new
+                    {
+                        delay = Observers.DelaySeconds(g),
+                        mode = Observers.Mode(g),
+                        watchers = g.Observers.Values.Where(o => o.Player.Observer?.Spectator == true)
+                            .Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList()
+                    })));
         }
 
         await app.RunAsync(_address);

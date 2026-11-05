@@ -929,6 +929,21 @@ internal class GameManager : GameManagerBase.Server
         }
     }
 
+    // C9: a match in progress that takes spectators is marked for the game's menus: RSLIVE "1",
+    // RSMODE, RSWCH (team names: Blaze has none to give).
+    private static SortedDictionary<string, string>? ListedAttributes(ServerGame game)
+    {
+        var attributes = game.ReplicatedGameData.mGameAttribs;
+        if (game.ReplicatedGameData.mGameState != GameState.IN_GAME ||
+            !Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow)) return attributes;
+        return new SortedDictionary<string, string>(attributes ?? new())
+        {
+            ["RSLIVE"] = "1",
+            ["RSMODE"] = Observers.Mode(game),
+            ["RSWCH"] = game.Observers.Count.ToString()
+        };
+    }
+
     private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher)
     {
         var participants = new List<GameBrowserPlayerData>();
@@ -951,7 +966,7 @@ internal class GameManager : GameManagerBase.Server
             {
                 mAdminPlayerList = serverGame.ReplicatedGameData.mAdminPlayerList,
                 mEntryCriteriaMap = serverGame.ReplicatedGameData.mEntryCriteriaMap,
-                mGameAttribs = serverGame.ReplicatedGameData.mGameAttribs,
+                mGameAttribs = ListedAttributes(serverGame),
                 mGameId = serverGame.ReplicatedGameData.mGameId,
                 mGameName = serverGame.ReplicatedGameData.mGameName,
                 mGameProtocolVersionString = serverGame.ReplicatedGameData.mGameProtocolVersionString,
