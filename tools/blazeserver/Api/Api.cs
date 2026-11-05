@@ -54,7 +54,7 @@ public class Api
                         Logger.Info($"observer for game {gameId} refused: {status}");
                         return Results.StatusCode(status);
                     }
-                    ticket = Observers.Mint(observerKey, gameId, now);
+                    ticket = Observers.Mint(observerKey, gameId, now, game: game);
                 }
                 var delay = Observers.DelaySeconds;
                 var mode = Observers.Mode(game);
@@ -74,7 +74,7 @@ public class Api
             // its delay, mode and the players watching it (minted copies are no one's gamertag).
             app.MapGet("/" + config.ApiServerIdentifier + "/spectatable", (HttpRequest request) => !KeyOk(request)
                 ? Results.StatusCode(403)
-                : Results.Json(ServerManager.GetServerGames().Values
+                : Results.Json(Observers.InPlay.Values
                     .Where(g => Observers.Spectatable(g, config, DateTimeOffset.UtcNow))
                     .ToDictionary(g => g.ReplicatedGameData.mGameId.ToString(), g => new
                     {

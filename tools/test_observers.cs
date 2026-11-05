@@ -82,6 +82,8 @@ internal static class ObserverTests
         var game = (ServerGame)RuntimeHelpers.GetUninitializedObject(typeof(ServerGame));
         Set(game, "ServerPlayers", new System.Collections.Concurrent.ConcurrentDictionary<long, ServerPlayer>());
         Set(game, "Observers", new System.Collections.Concurrent.ConcurrentDictionary<long, (ServerPlayer, ReplicatedGamePlayer)>());
+        Set(game, "PendingObservers", new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>());
+        typeof(ServerGame).GetField("_events", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(game, new List<ServerGame.GameEvent>());
         game.ReplicatedGamePlayers = new();
         game.ReplicatedGameData = new ReplicatedGameData { mGameId = 7, mSlotCapacities = new List<ushort> { 0, 3 } };
         Set(game, "ZamboniTopology", ZamboniTopology.Dedicated);
@@ -118,7 +120,7 @@ internal static class ObserverTests
         data.mGameState = GameState.IN_GAME;
         game.ReplicatedGameData = data;
         Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a match in progress takes one");
-        Observers.Mint("test-key", 7, t0);
+        Observers.Mint("test-key", 7, t0, game: game);
         Check(Observers.Refusal(game, 1, false, t0) == 429 && Observers.Refusal(game, 1, false, t0 + Observers.PendingWindow) == null,
               "mint: a pending ticket holds a place for a while (429 at the cap)");
         game.NoteState(GameState.PRE_GAME, GameState.IN_GAME);

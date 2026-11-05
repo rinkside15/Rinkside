@@ -785,6 +785,7 @@ internal class GameManager : GameManagerBase.Server
         game.ObserverRelay(out var relay);
         var delay = Observers.DelaySeconds;
         player.Observer = ticket;
+        Observers.Sessions[player.BlazeServerConnection.ProtoFireConnection.ID] = player;
         try
         {
             game.AddObserver(player, config.ObserverAliasSlot, new Dictionary<string, string>
@@ -798,6 +799,7 @@ internal class GameManager : GameManagerBase.Server
         catch (BlazeRpcException)
         {
             player.Observer = null;
+            Observers.Forget(player);
             throw;
         }
         Logger.Info($"{player.UserIdentification.mName}: spectating game {gameId} ({delay} s behind)");
@@ -807,7 +809,7 @@ internal class GameManager : GameManagerBase.Server
     // Observers (Observers.cs; observer-spec.md 4.4) change nothing about a game and are never
     // named to its players.
     private static ServerPlayer? ObserverCaller(BlazeRpcContext context) =>
-        ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) is { Observer: not null } observer ? observer : null;
+        Observers.Sessions.TryGetValue(context.Connection.ID, out var observer) && observer.Observer != null ? observer : null;
 
     private static void RefuseObserver(ServerPlayer? caller)
     {

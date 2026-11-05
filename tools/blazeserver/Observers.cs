@@ -21,6 +21,8 @@ public sealed class ObserverTicket(string name, string token, ulong gameId, Date
     public bool Spectator { get; init; }
     // Addresses whose relay hello carried this ticket's token (ObserverStream.Hello).
     public ConcurrentDictionary<IPAddress, bool> Hellos { get; } = new();
+    // Done at the first hello (a sign-in waiting for it wakes then, no polling).
+    public TaskCompletionSource HelloSeen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     // A mid-match joiner's events since the match began, sent once its own join completes
     // (ServerGame.AddObserver, GameManager.ObserverMesh).
     public List<ServerGame.GameEvent>? Replay { get; set; }
@@ -33,26 +35,50 @@ public static class Observers
     public static readonly TimeSpan PendingWindow = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<string, ObserverTicket> Tickets = new(StringComparer.OrdinalIgnoreCase);
     private static int _next;
+    private static long _sweptAt;
+    // Observer sessions by Blaze connection id: every GameManager RPC asks whether its caller is
+    // one, in O(1) (ServerManager.GetServerPlayerByConnectionId scans every player).
+    public static readonly ConcurrentDictionary<long, ServerPlayer> Sessions = new();
+    // Relay games in play by id (ServerGame.NoteState): the C2b endpoint reads these, not every game.
+    public static readonly ConcurrentDictionary<ulong, ServerGame> InPlay = new();
     // Held around a cap check and the mint it allows, so concurrent mints cannot pass the cap together.
     public static readonly object MintLock = new();
 
     // A new name (or the one given) and the token the relay of gameId takes (ObserverToken, the
     // shared key). A spectator's ticket is used from the start: its session is already signed in.
-    public static ObserverTicket Mint(string key, ulong gameId, DateTimeOffset now, string? name = null, bool spectator = false)
+    // A minted copy's ticket holds a place in `game` until it signs in (ServerGame.PendingObservers).
+    public static ObserverTicket Mint(string key, ulong gameId, DateTimeOffset now, string? name = null, bool spectator = false,
+                                      ServerGame? game = null)
     {
         name ??= "@Observer" + Interlocked.Increment(ref _next);
         var expires = now + Lifetime;
         var ticket = new ObserverTicket(name, ObserverToken.Make(key, gameId, expires.ToUnixTimeSeconds(), name), gameId, now, expires)
             { Spectator = spectator, Used = spectator };
-        foreach (var old in Tickets.Values.Where(t => t.Expires <= now).ToList()) Tickets.TryRemove(old.Name, out _);
+        // Expired tickets go at most once a minute, not on every mint.
+        if (now.UtcTicks - Interlocked.Read(ref _sweptAt) >= TimeSpan.TicksPerMinute)
+        {
+            Interlocked.Exchange(ref _sweptAt, now.UtcTicks);
+            foreach (var (old, t) in Tickets)
+                if (t.Expires <= now) Tickets.TryRemove(old, out _);
+        }
         Tickets[name] = ticket;
+        if (game != null && !spectator) game.PendingObservers[name] = now;
         return ticket;
     }
 
     // A relay of gameId took a hello for this name from this address.
     public static void NoteHello(ulong gameId, string name, IPAddress from)
     {
-        if (Tickets.TryGetValue(name, out var ticket) && ticket.GameId == gameId) ticket.Hellos[Normal(from)] = true;
+        if (!Tickets.TryGetValue(name, out var ticket) || ticket.GameId != gameId) return;
+        ticket.Hellos[Normal(from)] = true;
+        ticket.HelloSeen.TrySetResult();
+    }
+
+    // Until this name's relay hello came from this address, or the limit.
+    public static async Task WaitHello(string name, IPAddress from, TimeSpan limit)
+    {
+        if (!Tickets.TryGetValue(name, out var ticket) || Said(ticket, from)) return;
+        await Task.WhenAny(ticket.HelloSeen.Task, Task.Delay(limit));
     }
 
     public static bool HelloFrom(string name, IPAddress from) =>
@@ -78,12 +104,18 @@ public static class Observers
             if (ticket.Used) return null;
             ticket.Used = true;
         }
+        ServerManager.GetServerGame(ticket.GameId)?.PendingObservers.TryRemove(name, out _);
         return ticket;
     }
 
-    // Observers in the game plus tickets for it minted lately and not yet signed in.
-    public static int Taken(ServerGame game, DateTimeOffset now) =>
-        game.Observers.Count + Tickets.Values.Count(t => t.GameId == game.ReplicatedGameData.mGameId && !t.Used && now - t.Minted < PendingWindow);
+    // Observers in the game plus tickets for it minted lately and not yet signed in (its own few
+    // pending names, not every ticket).
+    public static int Taken(ServerGame game, DateTimeOffset now)
+    {
+        foreach (var (name, minted) in game.PendingObservers)
+            if (now - minted >= PendingWindow) game.PendingObservers.TryRemove(name, out _);
+        return game.Observers.Count + game.PendingObservers.Count;
+    }
 
     // Why a game takes no new observer (the mint's HTTP status), or null when it takes one.
     // The game is relay-hosted (ServerGame.ObserverRelay); 404 is the caller's.
@@ -119,9 +151,17 @@ public static class Observers
         // C11: a relay on a node hears it over the node link.
         if (game != null && GameServerCommunicator.Link is NodeLinkProvider nodes && Guid.TryParse(game.ReplicatedGameData.mUUID, out var uuid))
             _ = nodes.Server.Revoke(uuid, ticket.Name);
-        if (ticket.Spectator) observer.Observer = null;
+        if (ticket.Spectator)
+        {
+            observer.Observer = null;
+            Forget(observer);
+        }
         return was;
     }
+
+    // Its session is no observer's any more (a spectator left, or the connection closed).
+    public static void Forget(ServerPlayer player) =>
+        Sessions.TryRemove(new KeyValuePair<long, ServerPlayer>(player.BlazeServerConnection.ProtoFireConnection.ID, player));
 
     // What the observer's copy walks to reach the match (C4's NHL_OBSERVER_MODE), from the
     // game's OSDK_gameMode: 1 Versus, 6 HUT, anything else (Team Play 3, club 5) team play.

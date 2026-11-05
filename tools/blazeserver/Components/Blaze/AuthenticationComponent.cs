@@ -34,7 +34,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
             // pending-name gap): a name alone is no credential. The copy says its hello at start;
             // give it up to 10 s in case it signs in first.
             var from = (context.Connection.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address ?? System.Net.IPAddress.None;
-            for (int i = 0; i < 40 && !Observers.HelloFrom(name, from); i++) await Task.Delay(250);
+            await Observers.WaitHello(name, from, TimeSpan.FromSeconds(10));
             observer = Observers.TryLogin(name, DateTimeOffset.UtcNow, from);
             if (observer == null) Logger.Warn($"observer sign-in as {name} refused: no pending ticket with a relay hello from that address");
         }
@@ -85,7 +85,8 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
             mUserId = id
         };
 
-        new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo) { Observer = observer };
+        var signedIn = new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo) { Observer = observer };
+        if (observer != null) Observers.Sessions[context.Connection.ID] = signedIn;
         UserSessionsComponent.Remember(userIdentification);
         Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
         Clubs.Renamed(id, name);

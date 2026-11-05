@@ -35,20 +35,41 @@ public class ServerGame
     public sealed record StateChanged(GameState From, GameState To, List<ReplicatedGamePlayer>? Roster = null) : GameEvent;
     public sealed record PlayerJoined(ReplicatedGamePlayer Player) : GameEvent;
     public sealed record PlayerLeft(long PlayerId, PlayerRemovedReason Reason) : GameEvent;
+    // Bounded: only the events since the match began are ever replayed, so leaving the lobby
+    // starts the log afresh, and at most MaxEvents are kept.
     private readonly List<GameEvent> _events = new();
+    private const int MaxEvents = 256;
 
     private static bool Lobby(GameState s) => s is GameState.INITIALIZING or GameState.PRE_GAME;
 
     public void NoteState(GameState from, GameState to)
     {
-        var roster = Lobby(from) && !Lobby(to) ? ReplicatedGamePlayers.Values.ToList() : null;
-        lock (_events) _events.Add(new StateChanged(from, to, roster));
+        bool start = Lobby(from) && !Lobby(to);
+        var roster = start ? ReplicatedGamePlayers.Values.ToList() : null;
+        lock (_events)
+        {
+            if (start) _events.Clear();
+            Add(new StateChanged(from, to, roster));
+        }
+        var id = ReplicatedGameData.mGameId;
+        if (to == GameState.IN_GAME && ObserverRelay(out _)) Zamboni3.Observers.InPlay[id] = this;
+        else Zamboni3.Observers.InPlay.TryRemove(id, out _);
     }
 
     private void Note(GameEvent e)
     {
-        lock (_events) _events.Add(e);
+        lock (_events) Add(e);
     }
+
+    // Under lock (_events).
+    private void Add(GameEvent e)
+    {
+        if (_events.Count >= MaxEvents) _events.RemoveAt(0);
+        _events.Add(e);
+    }
+
+    // Minted copies' names not signed in yet, with when they were minted (Observers.Taken).
+    public ConcurrentDictionary<string, DateTimeOffset> PendingObservers { get; } = new();
 
     // A relay with an input stream (a dedicated game server): only its games take observers. A
     // relayed game's relay only forwards packets.
@@ -427,8 +448,21 @@ public class ServerGame
     }
 
     // C9: RSWCH, how many watch, as a game attribute; every member hears the change as any
-    // attribute change. HYPOTHESIS: stock clients ignore attributes they do not know.
+    // attribute change, at most once a second per game (changes within the second go together).
+    // HYPOTHESIS: stock clients ignore attributes they do not know.
+    private int _watchPushPending;
+
     public void WatchCountChanged()
+    {
+        if (Interlocked.Exchange(ref _watchPushPending, 1) == 1) return;
+        _ = Task.Delay(1000).ContinueWith(_ =>
+        {
+            Volatile.Write(ref _watchPushPending, 0);
+            if (ServerManager.GetServerGame(ReplicatedGameData.mGameId) == this) PushWatchCount();
+        });
+    }
+
+    private void PushWatchCount()
     {
         var data = ReplicatedGameData;
         var count = Observers.Count.ToString();
@@ -597,6 +631,7 @@ public class ServerGame
         }));
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
+        Zamboni3.Observers.InPlay.TryRemove(ReplicatedGameData.mGameId, out _);
         foreach (var participant in ServerPlayers.Values.ToList())
             ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
         GameManager.UpdateGameLobbies();

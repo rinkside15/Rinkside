@@ -66,6 +66,7 @@ public static class ServerManager
             QueuedPlayers.TryRemove(id, out _);
         GetServerGame(player)?.RemoveGameParticipant(player, reason);
         Observers.Leave(player);
+        Observers.Forget(player);
         Components.Blaze.PlaygroupsComponent.PlayerLeft(player);
         Components.Blaze.RoomsComponent.PlayerLeft(player);
         Components.Blaze.GameManager.PlayerLeft(player);
