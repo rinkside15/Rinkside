@@ -128,7 +128,7 @@ public sealed class Dedicated
 
     // Observers (ObserverStream; docs/netcode-research/observer-spec.md, section 5): null unless
     // NHL_DEDICATED_OBSERVER_KEY is set. Never in _players: no slot, mask bit, vote or kick. An
-    // observer joining late gets every lobby message forwarded so far (_lobbyLog).
+    // observer joining late gets every lobby message forwarded before the match (_lobbyLog).
     private readonly ObserverStream? _observerStream;
     private readonly List<LobbyMessageSubPacket> _lobbyLog = new();
     private readonly HashSet<IPAddress> _observerAddresses = new();
@@ -687,6 +687,13 @@ public sealed class Dedicated
             foreach (var peer in _players)
                 if (peer is not null && peer.Slot != from) peer.ReliableConnection.Send([fragment]);
         if (_observerStream is null) return;
+        // C3b: once the match's rounds began, lobby messages ride the observers' stream in tick
+        // order (and behind the delay); a mid-match joiner would get them before its setup ends.
+        if (_observerStream.Ticking)
+        {
+            foreach (var (from, fragment) in fragments) _observerStream.Lobby((uint)_ticksRun, from, fragment.Payload);
+            return;
+        }
         _lobbyLog.AddRange(fragments.Select(f => f.Fragment));
         foreach (var observer in _observerStream.Live())
             foreach (var (_, fragment) in fragments)

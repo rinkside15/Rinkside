@@ -57,6 +57,9 @@ public sealed class Observer
 //   TICK (1): u32 relay tick, u8 flags (bit 0: catch-up), u8 roster version, u8 count, then per
 //             connected player in slot order u8 slot, u8 input kind, u16 length, the input.
 //   LIVE (2): u32 the newest relay tick the stream may send now.
+//   LOBBY (3): u32 relay tick when forwarded, u8 sender slot, u16 length, the lobby message as
+//             the players got it. Only messages forwarded once the match's TICK rounds began;
+//             earlier ones reach the observer's game over its DirtySDK connection (C3b).
 public sealed class ObserverStream
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
@@ -71,6 +74,7 @@ public sealed class ObserverStream
     private const int ChunkBytes = 64 * 1024;
     public const byte TickType = 1;
     public const byte LiveType = 2;
+    public const byte LobbyType = 3;
     // The delay when Blaze named none for the game (SetDelay): the longest, so never too short.
     public const int DefaultDelaySeconds = 30;
 
@@ -176,9 +180,20 @@ public sealed class ObserverStream
 
     // One input round, as built for the players' CombinedInputs (tick thread: one positional
     // file write, then the writers pick it up).
-    public void Tick(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries)
+    public void Tick(uint n, bool catchUp, byte rosterVersion, IReadOnlyList<(byte Slot, PlayerInputSubPacket Input)> entries) =>
+        Append(TickFrame(n, catchUp, rosterVersion, entries), n);
+
+    // A lobby message forwarded during the match (tick thread), in order with the TICK frames.
+    public void Lobby(uint n, byte sender, byte[] payload) => Append(LobbyFrame(n, sender, payload), n);
+
+    // True once the match's first TICK round is in the log.
+    public bool Ticking
     {
-        var frame = TickFrame(n, catchUp, rosterVersion, entries);
+        get { lock (_lock) return _index.Count > 0; }
+    }
+
+    private void Append(byte[] frame, uint n)
+    {
         long now = _clock.ElapsedMilliseconds;
         List<Observer> stuck;
         lock (_lock)
@@ -220,6 +235,18 @@ public sealed class ObserverStream
             input.Payload.CopyTo(span[(at + 4)..]);
             at += 4 + input.Payload.Length;
         }
+        return frame;
+    }
+
+    public static byte[] LobbyFrame(uint n, byte sender, byte[] payload)
+    {
+        var frame = new byte[4 + 1 + 4 + 1 + 2 + payload.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)(frame.Length - 4));
+        frame[4] = LobbyType;
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(5), n);
+        frame[9] = sender;
+        BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(10), (ushort)payload.Length);
+        payload.CopyTo(frame, 12);
         return frame;
     }
 

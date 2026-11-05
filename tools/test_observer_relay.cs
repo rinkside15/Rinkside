@@ -59,6 +59,7 @@ internal static class ObserverRelayTests
         ]);
         Check(Convert.ToHexString(frame) == "120000000107000000000202000202" + "00AABB01010000", "TICK vector: " + Convert.ToHexString(frame));
         Check(Convert.ToHexString(ObserverStream.LiveFrame(7)) == "050000000207000000", "LIVE vector");
+        Check(Convert.ToHexString(ObserverStream.LobbyFrame(7, 1, [0xAA, 0xBB])) == "0A00000003070000000102" + "00AABB", "LOBBY vector");
     }
 
     private sealed record Result(List<SynthClient> Players, List<Frame>? Early, List<Frame>? Late, List<JsonElement> TickLog, long KillAtTick,
@@ -264,6 +265,7 @@ internal static class ObserverRelayTests
         stream.Start();
         PlayerInputSubPacket Input(byte b) => new(InputPayloadKind.Guaranteed, [b]);
         for (uint n = 1; n <= 3; n++) stream.Tick(n, false, 1, [(0, Input((byte)n))]);
+        stream.Lobby(3, 1, [0xEE]);
         var tcp = Open(port, "@Observer1", out var answer);
         Check(answer == "OK", "OK");
         var got = new List<(byte Type, uint N, long Ms)>();
@@ -294,6 +296,8 @@ internal static class ObserverRelayTests
                   "after the delay, every frame so far, in order: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
             Check(got.Any(f => f.Type == ObserverStream.LiveType && f.N == 3) && got.All(f => f.Type != ObserverStream.LiveType || f.N <= 3),
                   "LIVE names the newest frame the delay lets out (3, not 4)");
+            Check(string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "1:1,1:2,1:3,3:3",
+                  "a lobby message forwarded in the match follows its round's TICK (C3b)");
         }
         long stopAt = clock.ElapsedMilliseconds;
         stream.Close();
