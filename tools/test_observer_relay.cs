@@ -35,6 +35,7 @@ internal static class ObserverRelayTests
         var observed = Run(observers: true, clientPort: 41100);
         Compare(baseline, observed);
         LobbyAndLimits();
+        DelayAndLive();
         Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -57,6 +58,7 @@ internal static class ObserverRelayTests
             (1, new PlayerInputSubPacket(InputPayloadKind.Empty, [])),
         ]);
         Check(Convert.ToHexString(frame) == "120000000107000000000202000202" + "00AABB01010000", "TICK vector: " + Convert.ToHexString(frame));
+        Check(Convert.ToHexString(ObserverStream.LiveFrame(7)) == "050000000207000000", "LIVE vector");
     }
 
     private sealed record Result(List<SynthClient> Players, List<Frame>? Early, List<Frame>? Late, List<JsonElement> TickLog, long KillAtTick,
@@ -71,6 +73,8 @@ internal static class ObserverRelayTests
         Environment.SetEnvironmentVariable("NHL_DEDICATED_TICKLOG", dir);
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", observers ? Key : null);
         int port = FreePort();
+        // These runs watch live: no delay (DelayAndLive checks it).
+        ObserverStream.SetDelay(Game, 0);
         // As under Blaze: players are let in by reservation, which every loopback address shares.
         var relay = new Dedicated(30, 4, port, standalone: false, gameId: Game);
         relay.PlayerLeavingAction += _ => { };
@@ -209,6 +213,7 @@ internal static class ObserverRelayTests
     {
         Console.WriteLine("-- lobby replay and limits");
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", Key);
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_MAX", "4");
         int port = FreePort();
         var relay = new Dedicated(30, 4, port, standalone: true, gameId: Game);
         relay.Start();
@@ -242,6 +247,59 @@ internal static class ObserverRelayTests
         Check(Open(port, "@Observer6", out var sixth) is not null && sixth == "OK", "a byte after the hello drops that observer");
         relay.Stop();
         foreach (var g in new[] { a, b, obs }) g.Close();
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_MAX", null);
+    }
+
+    // The stream alone, fed by hand: a frame goes out only once the delay has passed, a joiner
+    // gets every frame so far, LIVE names the newest frame it may have, and at the stop what is
+    // still held goes out at once.
+    private static void DelayAndLive()
+    {
+        Console.WriteLine("-- delay and LIVE");
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", Key);
+        int port = FreePort();
+        var clock = Stopwatch.StartNew();
+        var stream = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "", delaySeconds: 2)!;
+        stream.Start();
+        PlayerInputSubPacket Input(byte b) => new(InputPayloadKind.Guaranteed, [b]);
+        for (uint n = 1; n <= 3; n++) stream.Tick(n, false, 1, [(0, Input((byte)n))]);
+        var tcp = Open(port, "@Observer1", out var answer);
+        Check(answer == "OK", "OK");
+        var got = new List<(byte Type, uint N, long Ms)>();
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                var head = new byte[4];
+                while (true)
+                {
+                    tcp.ReadExactly(head);
+                    var body = new byte[BinaryPrimitives.ReadUInt32LittleEndian(head)];
+                    tcp.ReadExactly(body);
+                    lock (got) got.Add((body[0], BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1)), clock.ElapsedMilliseconds));
+                }
+            }
+            catch (Exception) { }
+        }) { IsBackground = true };
+        reader.Start();
+        Thread.Sleep(1000);
+        lock (got) Check(got.Count == 0, $"nothing before the delay ({got.Count} frames)");
+        Thread.Sleep(1500);
+        stream.Tick(4, false, 1, [(0, Input(4))]);
+        Thread.Sleep(300);
+        lock (got)
+        {
+            Check(got.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual([1u, 2u, 3u]),
+                  "after the delay, every frame so far, in order: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
+            Check(got.Any(f => f.Type == ObserverStream.LiveType && f.N == 3) && got.All(f => f.Type != ObserverStream.LiveType || f.N <= 3),
+                  "LIVE names the newest frame the delay lets out (3, not 4)");
+        }
+        long stopAt = clock.ElapsedMilliseconds;
+        stream.Close();
+        reader.Join(3000);
+        lock (got) Check(got.Any(f => f.Type == ObserverStream.TickType && f.N == 4 && f.Ms - stopAt < 1500),
+                         "at the stop the held frame goes out at once");
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
     }
 

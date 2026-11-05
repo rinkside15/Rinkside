@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Blaze3SDK;
@@ -46,10 +47,19 @@ internal static class ObserverTests
         Check(other.Name != ticket.Name, "every ticket has its own name");
         Check(ObserverToken.Check("test-key", ticket.Token.Replace(ticket.Name, other.Name), 42, now.ToUnixTimeSeconds(), out _) == "bad-token",
               "a token under another name is refused");
-        Check(Observers.TryLogin("@Observer999", now) == null, "an unknown name does not sign in");
-        Check(Observers.TryLogin(ticket.Name.ToUpperInvariant(), now) == ticket, "the minted name signs in");
-        Check(Observers.TryLogin(ticket.Name, now) == null, "once");
-        Check(Observers.TryLogin(other.Name, now + TimeSpan.FromHours(6)) == null, "not at or after its expiry");
+        var home = IPAddress.Parse("192.0.2.1");
+        var elsewhere = IPAddress.Parse("198.51.100.7");
+        Check(Observers.TryLogin("@Observer999", now, home) == null, "an unknown name does not sign in");
+        Check(Observers.TryLogin(ticket.Name, now, home) == null, "a minted name does not sign in before its relay hello");
+        Observers.NoteHello(43, ticket.Name, home);
+        Check(Observers.TryLogin(ticket.Name, now, home) == null, "a hello at another game's relay does not count");
+        Observers.NoteHello(42, ticket.Name, home);
+        Check(Observers.TryLogin(ticket.Name, now, elsewhere) == null, "nor does a sign-in from another address than the hello's");
+        Check(Observers.TryLogin(ticket.Name.ToUpperInvariant(), now, home) == ticket, "the minted name signs in from its hello's address");
+        Check(Observers.TryLogin(ticket.Name, now, home) == null, "once");
+        Observers.NoteHello(42, other.Name, IPAddress.Parse("127.0.0.4"));
+        Check(Observers.HelloFrom(other.Name, IPAddress.Loopback), "loopback addresses are one machine (the rig signs in from 127.0.0.1)");
+        Check(Observers.TryLogin(other.Name, now + TimeSpan.FromHours(6), IPAddress.Loopback) == null, "not at or after its expiry");
 
         var roster = Observers.Roster(new[] { (Name: "c", Slot: 2), ("a", 0), ("b", 1) }, p => p.Item2, ("obs", 11));
         Check(string.Join(",", roster.Select(r => r.Item1)) == "a,b,c,obs", "the observer's roster: players by slot, then itself");
@@ -84,15 +94,43 @@ internal static class ObserverTests
         }
         var observer = Player(9, "@Observer1");
 
-        Check(Refused(() => game.AddObserver(observer)) == Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED, "a peer-hosted game (no relay) takes no observer");
+        Check(Refused(() => game.AddObserver(observer, false)) == Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED, "a peer-hosted game (no relay) takes no observer");
         Set(game, "Instance", new IpAddress { mIp = 0x7F000001, mPort = 17600 });
         var third = Player(3, "user_3");
         game.ReplicatedGamePlayers[3] = third.ToReplicatedGamePlayer(2, 7, true);
-        Check(Refused(() => game.AddObserver(observer)) == Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL, "a player in the last slot leaves no room for an observer");
+        Check(Refused(() => game.AddObserver(observer, false)) == Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL, "a player in the last slot leaves no room for an observer");
+        var t0 = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var data = game.ReplicatedGameData;
+        data.mGameSettings = GameSettings.OpenToBrowsing | GameSettings.OpenToJoinByPlayer;
+        data.mGameState = GameState.PRE_GAME;
+        game.ReplicatedGameData = data;
+        Check(Observers.Refusal(game, 50, false, t0) == 403, "mint: a full lobby needs the alias index (403)");
+        Check(Observers.Refusal(game, 50, true, t0) == null, "mint: with the alias index it takes one");
         game.ReplicatedGamePlayers.TryRemove(3, out _);
+        Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a lobby with its last slot free takes one");
+        data.mGameSettings = GameSettings.OpenToInvites;
+        game.ReplicatedGameData = data;
+        Check(Observers.Refusal(game, 50, false, t0) == 403, "mint: an invite-only game refuses spectators (403)");
+        data.mGameSettings = GameSettings.OpenToJoinByPlayer;
+        data.mGameState = GameState.POST_GAME;
+        game.ReplicatedGameData = data;
+        Check(Observers.Refusal(game, 50, false, t0) == 409, "mint: an ended game (409)");
+        data.mGameState = GameState.IN_GAME;
+        game.ReplicatedGameData = data;
+        Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a match in progress takes one");
+        Observers.Mint("test-key", 7, t0);
+        Check(Observers.Refusal(game, 1, false, t0) == 429 && Observers.Refusal(game, 1, false, t0 + Observers.PendingWindow) == null,
+              "mint: a pending ticket holds a place for a while (429 at the cap)");
+        game.NoteState(GameState.PRE_GAME, GameState.IN_GAME);
+        data.mGameState = GameState.PRE_GAME;
+        game.ReplicatedGameData = data;
+        Check(Observers.Mode(game) == "teamplay", "mode: a game without OSDK_gameMode is team play");
 
         bool spaceBefore = game.HasSpaceForPlayer();
-        try { game.AddObserver(observer); }
+        observer.Observer = new ObserverTicket("@Observer1", "", 7, t0, t0 + Observers.Lifetime);
+        data.mGameState = GameState.IN_GAME;
+        game.ReplicatedGameData = data;
+        try { game.AddObserver(observer, false); }
         catch (NullReferenceException) { }  // its setup notification has no live connection here
         Check(game.Observers.TryGetValue(9, out var entry), "the observer joins the game's observers");
         Check(entry.Entry.mSlotId == 2 && entry.Entry.mPlayerAttribs["_GI"] == "1" && entry.Entry.mPlayerAttribs.Count == 1,
@@ -100,9 +138,20 @@ internal static class ObserverTests
         Check(game.Watchers().Select(w => w.UserIdentification.mAccountId).OrderBy(i => i).SequenceEqual(new long[] { 1, 2, 9 }),
               "the watchers are the players and the observer");
         Check(!game.ServerPlayers.ContainsKey(9) && !game.ReplicatedGamePlayers.ContainsKey(9), "the observer is no player and has no roster entry");
-        Check(game.HasSpaceForPlayer() == spaceBefore && spaceBefore, "it takes no player's place");
+        Check(observer.Observer.Replay is { Count: 1 } r && r[0].From == GameState.PRE_GAME && r[0].To == GameState.IN_GAME,
+              "joining mid-match, it is set up as the lobby was and the change to IN_GAME follows");
+        Check(game.Watchers().Count() == 3 && game.ReplicatedGamePlayers.Count == 2, "it is no player");
+        Check(spaceBefore && !game.HasSpaceForPlayer() && game.PlayerCapacity() == 2, "its slot is no player's place (C7)");
         var free = typeof(ServerGame).GetMethod("FirstFreeSlotId", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Check((byte)free.Invoke(game, null)! == 2, "its slot stays open to a joining player (a full lobby is A2-12, left for later)");
+        Check(Refused(() => { try { free.Invoke(game, null); } catch (TargetInvocationException e) { throw e.InnerException!; } }) ==
+              Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL, "a joining player is never given the observer's index");
+        game.Observers.Clear();
+        var aliased = Player(10, "@Observer2");
+        aliased.Observer = new ObserverTicket("@Observer2", "", 7, t0, t0 + Observers.Lifetime);
+        try { game.AddObserver(aliased, true); }
+        catch (NullReferenceException) { }
+        Check(game.Observers.TryGetValue(10, out var alias) && alias.Entry.mSlotId == 12 && game.PlayerCapacity() == 3,
+              "with the alias the observer is index 12 and every slot stays the players'");
     }
 
     private static Blaze3RpcError? Refused(Action action)
