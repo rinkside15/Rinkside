@@ -471,7 +471,8 @@ internal class GameManager : GameManagerBase.Server
     // An open game a list takes: same protocol, joinable, and for every rule the list asks to
     // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
     // A lobby room's list (RoomId) takes every game one of the room's members is in.
-    private static bool Matches(GameList list, ServerGame game)
+    // roomMembers: the room's members' account ids, read once per list (a room list's filter).
+    private static bool Matches(GameList list, ServerGame game, HashSet<long>? roomMembers)
     {
         var data = game.ReplicatedGameData;
         // An observer's lists hold its ticket's game only, in any state (C4: the first entry is
@@ -479,8 +480,10 @@ internal class GameManager : GameManagerBase.Server
         if (list.Player.Observer is { } ticket) return data.mGameId == ticket.GameId;
         if (list.RoomId != 0)
         {
-            var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
-            return game.ServerPlayers.Keys.Any(members.Contains);
+            var members = roomMembers ?? RoomMembers(list.RoomId);
+            foreach (var id in game.ServerPlayers.Keys)
+                if (members.Contains(id)) return true;
+            return false;
         }
         // C8: a match in progress that takes spectators is listed too; joining it watches it.
         bool watchable = data.mGameState == GameState.IN_GAME && Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow);
@@ -498,10 +501,17 @@ internal class GameManager : GameManagerBase.Server
         return true;
     }
 
-    private static IEnumerable<ServerGame> Matching(GameList list) =>
-        ServerManager.GetServerGames().Values.Where(g => Matches(list, g));
+    private static HashSet<long> RoomMembers(ulong roomId) =>
+        RoomsComponent.PlayersOf(roomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
 
-    private static void SendList(GameList list, List<ServerGame> games)
+    private static IEnumerable<ServerGame> Matching(GameList list)
+    {
+        var members = list.RoomId != 0 && list.Player.Observer == null ? RoomMembers(list.RoomId) : null;
+        return ServerManager.GetServerGames().Values.Where(g => Matches(list, g, members));
+    }
+
+    // cache: one pass's entries by game and fit score, shared by every list that shows the game.
+    private static void SendList(GameList list, List<ServerGame> games, Dictionary<(ulong, uint), GameBrowserMatchData>? cache = null)
     {
         List<ulong> removed;
         lock (ListLock)
@@ -515,7 +525,7 @@ internal class GameManager : GameManagerBase.Server
             mIsFinalUpdate = 1,
             mListId = list.Id,
             mRemovedGameList = removed,
-            mUpdatedGames = games.Select(g => BrowserData(g, list.Player)).ToList()
+            mUpdatedGames = games.Select(g => BrowserData(g, list.Player, cache)).ToList()
         }, true);
     }
 
@@ -937,8 +947,26 @@ internal class GameManager : GameManagerBase.Server
     }
 
     // Every open list hears of the games that now match it and of those that no longer do.
+    // Calls within LobbyPassDelayMs share one pass (a join, a room change and a state change
+    // often come together), so a list may update up to that much later than the change.
+    public const int LobbyPassDelayMs = 100;
+    private static int _lobbyPassPending;
+
     public static void UpdateGameLobbies()
     {
+        if (Interlocked.Exchange(ref _lobbyPassPending, 1) == 1) return;
+        _ = Task.Delay(LobbyPassDelayMs).ContinueWith(_ =>
+        {
+            // Cleared first: a change during the pass gets a pass of its own after it.
+            Volatile.Write(ref _lobbyPassPending, 0);
+            try { UpdateGameLobbiesNow(); }
+            catch (Exception e) { Logger.Warn($"game lists: {e.Message}"); }
+        });
+    }
+
+    private static void UpdateGameLobbiesNow()
+    {
+        var cache = new Dictionary<(ulong, uint), GameBrowserMatchData>();
         List<GameList> lists;
         lock (ListLock)
         {
@@ -948,7 +976,7 @@ internal class GameManager : GameManagerBase.Server
         }
         foreach (var list in lists)
         {
-            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList()); }
+            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList(), cache); }
             catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
         }
     }
@@ -968,7 +996,18 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
-    private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher)
+    private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher,
+                                                    Dictionary<(ulong, uint), GameBrowserMatchData>? cache)
+    {
+        uint fit = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1);
+        var key = (serverGame.ReplicatedGameData.mGameId, fit);
+        if (cache != null && cache.TryGetValue(key, out var built)) return built;
+        built = BuildBrowserData(serverGame, fit);
+        if (cache != null) cache[key] = built;
+        return built;
+    }
+
+    private static GameBrowserMatchData BuildBrowserData(ServerGame serverGame, uint fit)
     {
         var participants = new List<GameBrowserPlayerData>();
         foreach (var gamePlayer in serverGame.ReplicatedGamePlayers.Values)
@@ -985,7 +1024,7 @@ internal class GameManager : GameManagerBase.Server
 
         return new GameBrowserMatchData
         {
-            mFitScore = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1),
+            mFitScore = fit,
             mGameData = new GameBrowserGameData
             {
                 mAdminPlayerList = serverGame.ReplicatedGameData.mAdminPlayerList,

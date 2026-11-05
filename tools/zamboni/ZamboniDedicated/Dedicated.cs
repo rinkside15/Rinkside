@@ -497,7 +497,7 @@ public sealed class Dedicated
 
                 var sender = tuple.Sender;
                 var packet = tuple.Packet;
-                var player = _players.FirstOrDefault(player => player != null && player.IpEndpoint.Equals(sender));
+                var player = PlayerAt(sender);
                 if (player is null && observers is not null && ObserverPacket(observers, sender, packet, tuple.ReceivedMs)) continue;
 
                 if (player is not null) player.ReliableConnection.LastReceiveMs = _clock.ElapsedMilliseconds;
@@ -1008,13 +1008,64 @@ public sealed class Dedicated
         return true;
     }
     
+    // The player whose endpoint this is, the first in slot order as before (per packet: no
+    // closure, no allocation).
+    private Player? PlayerAt(IPEndPoint sender)
+    {
+        foreach (var p in _players)
+            if (p != null && p.IpEndpoint.Equals(sender)) return p;
+        return null;
+    }
+
+    // Per tick, reused (cleared and refilled): the connected players in slot order and their
+    // inputs this round. Never kept past the round: what is sent gets its own lists, which a
+    // retransmit re-encodes (ReliableConnection keeps the packet).
+    private readonly List<Player> _connected = new();
+    private readonly Dictionary<Player, PlayerInputSubPacket> _inputs = new();
+
+    private List<Player> Connected()
+    {
+        _connected.Clear();
+        foreach (var p in _players)
+            if (p is not null) _connected.Add(p);
+        return _connected;
+    }
+
+    // The round as the tick log keeps it (only when the log is on: a pooled line).
+    private void LogRound(bool catchUp, List<Player> connected)
+    {
+        if (_tickLog is not { } log) return;
+        var line = log.Rent(_ticksRun, catchUp, _roster.Version);
+        foreach (var p in connected)
+        {
+            var input = _inputs[p];
+            line.Add(new TickLog.Entry(p.Slot, (byte)input.InputKind, p.InputsConsumedSinceLastTick, input.Payload));
+        }
+        log.Tick(line);
+    }
+
+    // The inputs of every other connected player, in slot order: a new list per packet.
+    private List<PlayerInputSubPacket> Others(List<Player> connected, Player recipient)
+    {
+        var others = new List<PlayerInputSubPacket>(connected.Count);
+        foreach (var p in connected)
+            if (p != recipient) others.Add(_inputs[p]);
+        return others;
+    }
+
     private void BuildAndSendCombinedInputs()
     {
         if (_headToHeadOver) return;
-        var connected = _players.Where(p => p is not null).Cast<Player>().ToList();
-        if (connected.Count == 0 || !connected.Any(p => p.HasEverSentInput)) return;
+        var connected = Connected();
+        if (connected.Count == 0) return;
+        bool everSent = false, anyInputThisTick = false;
+        foreach (var p in connected)
+        {
+            everSent |= p.HasEverSentInput;
+            anyInputThisTick |= p.HasPendingInput;
+        }
+        if (!everSent) return;
 
-        bool anyInputThisTick = connected.Any(p => p.HasPendingInput);
         _consecutiveEmptyTicks = anyInputThisTick ? 0 : _consecutiveEmptyTicks + 1;
         if (_consecutiveEmptyTicks >= SendConsecutiveEmptyTicksAmount)
         {
@@ -1026,9 +1077,10 @@ public sealed class Dedicated
             return;
         }
 
-        var inputs = connected.ToDictionary(p => p, p => p.TakeInputForTick());
-        _tickLog?.Tick(_ticksRun, false, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
-        _observerStream?.Tick((uint)_ticksRun, false, _roster.Version, connected, inputs);
+        _inputs.Clear();
+        foreach (var p in connected) _inputs[p] = p.TakeInputForTick();
+        LogRound(false, connected);
+        _observerStream?.Tick((uint)_ticksRun, false, _roster.Version, connected, _inputs);
 
         foreach (var recipient in connected)
         {
@@ -1036,7 +1088,7 @@ public sealed class Dedicated
             // left a Versus game), none: the game reads as many entries as its roster names
             // other players, and the made-up Disconnected entry it was sent instead crashed the
             // remaining player's game (a copy of garbage lengths) seconds after the other left.
-            var others = connected.Where(p => p != recipient).Select(p => inputs[p]).ToList();
+            var others = Others(connected, recipient);
 
             var combined = new CombinedInputSubPacket
             {
@@ -1057,15 +1109,20 @@ public sealed class Dedicated
     private void BuildAndSendCatchUpTick()
     {
         if (_headToHeadOver) return;
-        var connected = _players.Where(p => p is not null).Cast<Player>().ToList();
-        if (connected.Count < 2 || !connected.Any(p => p.PendingInputCount > CatchUpBacklog)) return;
+        var connected = Connected();
+        if (connected.Count < 2) return;
+        bool backlog = false;
+        foreach (var p in connected) backlog |= p.PendingInputCount > CatchUpBacklog;
+        if (!backlog) return;
 
         foreach (var p in connected) if (p.PendingInputCount > CatchUpBacklog) _telemetry?.Player(p.Slot).CatchUp();
-        var inputs = connected.ToDictionary(p => p, p => p.PendingInputCount > CatchUpBacklog
-            ? p.TakeInputForTick()
-            : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>()));
-        _tickLog?.Tick(_ticksRun, true, _roster.Version, connected.Select(p => new TickLog.Entry(p.Slot, (byte)inputs[p].InputKind, p.InputsConsumedSinceLastTick, inputs[p].Payload)));
-        _observerStream?.Tick((uint)_ticksRun, true, _roster.Version, connected, inputs);
+        _inputs.Clear();
+        foreach (var p in connected)
+            _inputs[p] = p.PendingInputCount > CatchUpBacklog
+                ? p.TakeInputForTick()
+                : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>());
+        LogRound(true, connected);
+        _observerStream?.Tick((uint)_ticksRun, true, _roster.Version, connected, _inputs);
         _catchUpTicks++;
         foreach (var recipient in connected)
         {
@@ -1074,7 +1131,7 @@ public sealed class Dedicated
                 RecipientInputsConsumedSinceLastTick = recipient.InputsConsumedSinceLastTick,
                 RosterVersion = _roster.Version,
                 PlayerCount = Math.Max(2, connected.Count),
-                OtherPlayers = connected.Where(p => p != recipient).Select(p => inputs[p]).ToList(),
+                OtherPlayers = Others(connected, recipient),
             };
             recipient.ReliableConnection.Send([combined]);
             recipient.ResetConsumedCount();

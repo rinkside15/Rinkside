@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -26,6 +27,27 @@ namespace ZamboniDedicated.Telemetry;
 public sealed class TickLog
 {
     public readonly record struct Entry(byte S, byte K, byte C, byte[] P);
+
+    // One round's line: the tick thread fills a pooled one (no allocation once warm), the writer
+    // thread formats it exactly as JsonSerializer formatted the anonymous object it replaces
+    // ({k, n, cu, rv, e: [{s, k, c, p}]}, same writer, same encoder) and gives it back.
+    public sealed class TickLine
+    {
+        public long N;
+        public bool CatchUp;
+        public byte Rv;
+        public int Count;
+        public Entry[] E = new Entry[12];
+
+        public void Add(Entry entry)
+        {
+            if (Count == E.Length) Array.Resize(ref E, E.Length * 2);
+            E[Count++] = entry;
+        }
+    }
+
+    private readonly ConcurrentQueue<TickLine> _pool = new();
+    private readonly ArrayBufferWriter<byte> _buffer = new(4096);
 
     public const int MaxQueued = 8192;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -67,12 +89,59 @@ public sealed class TickLog
     // Any line: an object with "k" and its fields.
     public void Write(object line)
     {
-        if (_closing || _failed || _queue.Count >= MaxQueued) Interlocked.Increment(ref _dropped);
+        if (_closing || _failed || _queue.Count >= MaxQueued)
+        {
+            Interlocked.Increment(ref _dropped);
+            if (line is TickLine dropped) _pool.Enqueue(dropped);
+        }
         else _queue.Enqueue((Math.Round(_clock.Elapsed.TotalMilliseconds, 1), line));
     }
 
-    public void Tick(long n, bool catchUp, byte rosterVersion, IEnumerable<Entry> entries) =>
-        Write(new { k = "tick", n, cu = catchUp ? 1 : 0, rv = rosterVersion, e = entries.ToArray() });
+    public TickLine Rent(long n, bool catchUp, byte rosterVersion)
+    {
+        var line = _pool.TryDequeue(out var reused) ? reused : new TickLine();
+        line.N = n;
+        line.CatchUp = catchUp;
+        line.Rv = rosterVersion;
+        line.Count = 0;
+        return line;
+    }
+
+    public void Tick(TickLine line) => Write(line);
+
+    // The line's JSON, byte for byte what JsonSerializer.Serialize(new { k = "tick", n, cu, rv,
+    // e = entries }, Json) wrote (tools/test_server_perf.cs checks it).
+    public static string Format(TickLine line, ArrayBufferWriter<byte> buffer)
+    {
+        buffer.Clear();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("k", "tick");
+            json.WriteNumber("n", line.N);
+            json.WriteNumber("cu", line.CatchUp ? 1 : 0);
+            json.WriteNumber("rv", line.Rv);
+            json.WriteStartArray("e");
+            for (int i = 0; i < line.Count; i++)
+            {
+                var e = line.E[i];
+                json.WriteStartObject();
+                json.WriteNumber("s", e.S);
+                json.WriteNumber("k", e.K);
+                json.WriteNumber("c", e.C);
+                if (e.P is null) json.WriteNull("p");
+                else json.WriteBase64String("p", e.P);
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    // What the line of the old Tick(n, catchUp, rv, entries) serialized to (the test's reference).
+    public static string Reference(long n, bool catchUp, byte rosterVersion, Entry[] entries) =>
+        JsonSerializer.Serialize(new { k = "tick", n, cu = catchUp ? 1 : 0, rv = rosterVersion, e = entries }, Json);
 
     public static byte[] Bytes(ISubPacket subPacket)
     {
@@ -104,7 +173,13 @@ public sealed class TickLog
                 bool closing = _closing;
                 while (_queue.TryDequeue(out var item))
                 {
-                    var json = JsonSerializer.Serialize(item.Line, Json);
+                    string json;
+                    if (item.Line is TickLine tick)
+                    {
+                        json = Format(tick, _buffer);
+                        _pool.Enqueue(tick);
+                    }
+                    else json = JsonSerializer.Serialize(item.Line, Json);
                     writer.Write("{\"t\":");
                     writer.Write(item.T.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     writer.Write(',');
