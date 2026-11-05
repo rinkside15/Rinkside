@@ -45,8 +45,9 @@ std::string ProfileIdName();
 
 namespace nhl::online {
 
-// A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it.
-bool PendingInvite(std::string* from);
+// A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it,
+// and what to, when the server knows the sender's mode ("a Versus game"; else "").
+bool PendingInvite(std::string* from, std::string* what = nullptr);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
 

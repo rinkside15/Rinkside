@@ -413,13 +413,13 @@ std::optional<ChatPage> FetchGlobalChat(uint64_t after) {
   return page;
 }
 
-std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform) {
+std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const std::string& platform) {
   Client& c = TheClient();
   if (!c.Available()) return {};
   Reply r = Request(c.Endpoint(), "", L"GET",
                     L"/api/release?version=" + Escaped(version) + L"&platform=" + Escaped(platform));
   if (r.status != 200 || !r.body.is_object()) return {};
-  return StringOr(r.body, "notice");
+  return UpdateNotice{StringOr(r.body, "title"), StringOr(r.body, "notice")};
 }
 
 std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures() {

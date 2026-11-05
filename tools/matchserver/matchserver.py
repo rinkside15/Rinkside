@@ -19,8 +19,9 @@ production - passwords and tokens travel in request bodies/headers):
                                                             from that address (Blaze sign-in)
     POST   /api/password      {"password", "new_password"} (auth) -> {"token"}: every other
                                                             sign-in ends
-    GET    /api/release?version=&platform=               -> {"latest", "notice"}: what a running game
-                                                            on that release shows ("" when current)
+    GET    /api/release?version=&platform=               -> {"latest", "notice", "title", "restart_at"}:
+                                                            what a running game on that release shows
+                                                            ("" when current and no restart is coming)
     GET    /api/me                                       -> {"username", "user_id", "discord", "has_password",
                                                             "id_name", "next_rename"}
     POST   /api/account/username {"username"}  (auth)    -> {"username", "id_name", "next_rename"}: a new
@@ -64,7 +65,8 @@ production - passwords and tokens travel in request bodies/headers):
            overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
            {"action": "score", "host_score", "guest_score"} | {"action": "void"} (ratings are
            then counted again from the whole history), club-games, players?q=&sort=, POST
-           players/<name>/role {"role"}, log (what admins changed)
+           players/<name>/role {"role"}, POST restart {"minutes"} (warn the games of a server
+           restart, 0 takes it back; also --announce-restart), log (what admins changed)
     POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
            seconds; /api/lobbies shows the newest one on a game being played as its "score"
@@ -1470,13 +1472,32 @@ class Matchmaker:
 #   5 FRIENDS?  u32 nonce                  -> 6 FRIENDS u32 nonce, u8 count, count x
 #               (u64 xuid, u8 flags (1 = in the game now), char name[16])
 #   7 INVITE    out: u32 id, u64 to xuid, u8 n, session info[n]
-#               in (8): u32 id, u64 from xuid, char from name[16], u8 n, session info[n]
+#               in (8): u32 id, u64 from xuid, char from name[16], u8 n, session info[n],
+#                       u8 m, what[m] (UTF-8, "a Versus game"; m 0 when the sender's game mode
+#                       isn't known: invite_what)
 #               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends);
 #               friends, GM Connected league mates and players in one lobby room may invite
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
 TUNNEL_MAGIC = b"NHLT"
+
+# What an invite is to, from the sender's status (tools/blazeserver/Presence.cs ModeName),
+# for the invited game's prompt: "1emil invited you to a Team Play lobby".
+INVITE_WHAT = {"Versus": "a Versus game", "Ranked": "a Ranked game", "Team Play": "a Team Play lobby",
+               "EASHL Drop-In": "an EASHL Drop-In game", "EASHL Club": "an EASHL Club game",
+               "HUT": "a HUT game"}
+
+
+def invite_what(status: str | None) -> str:
+    """The game mode an invite is to ("a Versus game"), from the sender's presence status
+    ("Lobby: Versus", "Playing Team Play"); "" when it says no mode ("In menus")."""
+    if not status:
+        return ""
+    for prefix in ("Lobby: ", "Playing ", "Queue: "):
+        if status.startswith(prefix):
+            return INVITE_WHAT.get(status[len(prefix):], "")
+    return ""
 TUNNEL_IDLE_TTL = 60.0
 TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
 
@@ -1587,10 +1608,13 @@ class Tunnel(threading.Thread):
         if sender and target and (mates or self.friends.are_friends(sender[0], target[0])):
             status = 1
             if self.online(to_xuid):
+                what = invite_what(self.presence.get(sender[1]) if self.presence is not None else None)
+                what_bytes = what.encode()[:255]
                 self._send(8, struct.pack("<IQ", invite_id, from_xuid) + _name16(sender[1])
-                           + bytes((len(info),)) + info, self._endpoint_of[to_xuid])
+                           + bytes((len(info),)) + info + bytes((len(what_bytes),)) + what_bytes,
+                           self._endpoint_of[to_xuid])
                 status = 0
-                log.info("tunnel: %s invited %s", sender[1], target[1])
+                log.info("tunnel: %s invited %s%s", sender[1], target[1], f" to {what}" if what else "")
         self._send(9, struct.pack("<IB", invite_id, status), endpoint)
 
     def _address_for(self, xuid: int, endpoint) -> bytes:
@@ -1958,6 +1982,88 @@ class ReleaseGate:
         if seen is not None and text != seen:
             return f"RinkSide {text} is out. Close the game and restart RinkSide to update and play online."
         return None
+
+
+class RestartWarning:
+    """A server restart announced ahead (--announce-restart, or the admin dashboard's
+    Overview), for a deploy: the games' corner notice (/api/release) counts down to it, and
+    the menus' chat says it once. Kept as a Unix time in <db>.restart, so a command run next
+    to the running server sets it; a match server starting clears it (the restart happened)."""
+
+    # Past the time, "restarting now" for this long (the deploy may run late), then nothing.
+    SHOWN_AFTER = 15 * 60
+    MAX_MINUTES = 24 * 60
+
+    def __init__(self, path: str | pathlib.Path | None):
+        self.path = pathlib.Path(path) if path else None  # None: nothing announced, ever
+        self._announced: float | None = None
+        self._lock = threading.Lock()
+
+    def clear(self) -> None:
+        if self.path:
+            self.path.unlink(missing_ok=True)
+
+    def set(self, minutes) -> float | None:
+        """Restart in `minutes` (0 cancels); the time, or None when cancelled."""
+        try:
+            minutes = float(minutes)
+        except (TypeError, ValueError):
+            raise ApiError(400, "minutes must be a number")
+        if minutes != minutes or minutes < 0 or minutes > self.MAX_MINUTES:
+            raise ApiError(400, f"minutes must be 0 to {self.MAX_MINUTES}")
+        if not self.path:
+            raise ApiError(404, "no restart file on this server")
+        if minutes == 0:
+            self.clear()
+            return None
+        at = time.time() + minutes * 60
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(f"{at:.0f}\n", encoding="utf-8")
+        tmp.replace(self.path)
+        return at
+
+    def at(self) -> float | None:
+        """When the announced restart is (still shown), else None."""
+        if not self.path:
+            return None
+        try:
+            at = float(self.path.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            return None
+        return at if time.time() <= at + self.SHOWN_AFTER else None
+
+    def text(self) -> str:
+        """The countdown's sentence, "" with no restart announced."""
+        at = self.at()
+        if at is None:
+            return ""
+        left = at - time.time()
+        if left <= 0:
+            return "The servers are restarting now. Online play is back in a few minutes."
+        minutes = max(1, round(left / 60))
+        return f"The servers restart in {minutes} minute{'' if minutes == 1 else 's'}."
+
+    def announcement(self) -> str | None:
+        """Once per newly announced restart: the line the menus' chat tells everyone with."""
+        at = self.at()
+        with self._lock:
+            new = at is not None and at != self._announced and at > time.time()
+            self._announced = at
+        if not new:
+            return None
+        return self.text()[:-1] + ". Finish your games before then."
+
+    def notice(self, required: str | None) -> tuple[str, str]:
+        """(title, text) of the games' corner notice: a release to update to, a restart
+        coming, or both; ("", "") for neither."""
+        restart = self.text()
+        if required:
+            text = (f"RinkSide {required} is out. Close the game and restart RinkSide to update "
+                    "and keep playing online.")
+            return "New update available", text + (" " + restart if restart else "")
+        if restart:
+            return "Server restart", restart + (" Finish your games before then." if "restart in" in restart else "")
+        return "", ""
 
 
 class ApiError(Exception):
@@ -2687,8 +2793,9 @@ class AdminDashboard:
     linked Discord id is in the admins file get in."""
 
     def __init__(self, accounts: "Accounts", records: "Records", presence: "Presence",
-                 tunnel: "Tunnel | None", admins_file: str | None):
+                 tunnel: "Tunnel | None", admins_file: str | None, restart: "RestartWarning | None" = None):
         self.accounts, self.records, self.presence, self.tunnel = accounts, records, presence, tunnel
+        self.restart = restart or RestartWarning(None)
         self.admins = AdminList(admins_file)
         self._db, self._lock = accounts._db, accounts._lock
         self._pruned = 0.0
@@ -2793,7 +2900,7 @@ class AdminDashboard:
         live = []
         for g in self.presence.games():
             live.append(dict(g, score=self.presence.score_of(g["players"]) if g["playing"] else None))
-        return {"now": self.now(), "totals": totals, "modes_7d": [{"mode": m, "matches": n} for m, n in modes],
+        return {"now": self.now(), "restart_at": self.restart.at(), "totals": totals, "modes_7d": [{"mode": m, "matches": n} for m, n in modes],
                 "per_day": games, "games_on": live, "queues": self.presence.queues()}
 
     # -- matches ---------------------------------------------------------------------------
@@ -2897,6 +3004,12 @@ class AdminDashboard:
             return 200, self.players(q)
         if method == "GET" and path == "log":
             return 200, self.entries()
+        if method == "POST" and path == "restart":
+            # Warn the games of a server restart in `minutes` (0 takes the warning back).
+            at = self.restart.set(body.get("minutes"))
+            self.log(admin, "restart warning", "servers",
+                     time.strftime("%H:%M UTC", time.gmtime(at)) if at else "cancelled")
+            return 200, {"restart_at": at}
         m = re.fullmatch(r"matches/([A-Za-z0-9_-]{1,64})", path)
         if method == "POST" and m:
             action = body.get("action")
@@ -2921,10 +3034,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None):
+                 cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None,
+                 restart: RestartWarning | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
+    restart = restart or RestartWarning(None)
     presence = presence or Presence()
 
     def online_listing() -> dict:
@@ -3198,9 +3313,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     q = self._query()
                     platform = "linux" if q.get("platform") == "linux" else "windows"
                     required = releases.required(q.get("version", ""), platform)
-                    notice = (f"RinkSide {required} is out. Close the game and restart RinkSide to update "
-                              "and keep playing online.") if required else ""
-                    self._send(200, {"latest": releases.latest(platform)[1], "notice": notice})
+                    # Games before "title" show any notice under "New update available".
+                    title, notice = restart.notice(required)
+                    self._send(200, {"latest": releases.latest(platform)[1], "notice": notice, "title": title,
+                                     "restart_at": restart.at()})
                 elif method == "POST" and path == "/api/game-ticket":
                     b = self._body()
                     uid, name = self._user()
@@ -3408,9 +3524,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
                     count = presence.update(b.get("players"), b.get("rooms"), b.get("games"))
-                    notice = releases.announcement()
-                    if notice:
-                        chat.announce(notice)
+                    for notice in (releases.announcement(), restart.announcement()):
+                        if notice:
+                            chat.announce(notice)
                     self._send(200, {"players": count,
                                      "outdated": tunnel.outdated_users() if tunnel else []})
                 elif method == "POST" and path == "/api/server/forfeit":
@@ -3499,12 +3615,16 @@ class MatchServer:
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             self.tunnel.gmc = self.gmc
-        self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file)
+        # A restart announced before this one started has happened now.
+        self.restart = RestartWarning(str(pathlib.Path(db).resolve()) + ".restart")
+        self.restart.clear()
+        self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
+                                    self.restart)
         self.http = ThreadingHTTPServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin, restart=self.restart))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
@@ -3558,6 +3678,9 @@ def main() -> None:
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--reset-password", metavar="USERNAME",
                     help="give an account a temporary password in --db (printed), then exit")
+    ap.add_argument("--announce-restart", type=float, metavar="MINUTES",
+                    help="warn the games that the servers restart in MINUTES (0 takes it back): the running "
+                    "match server of this --db shows it, counting down, in every game's corner, then exit")
     ap.add_argument("--updates", help="the launcher update folder (/opt/nhl/updates): game tickets "
                     "only for launchers on the newest release published there")
     ap.add_argument("--no-discord-bot", action="store_true",
@@ -3589,6 +3712,13 @@ def main() -> None:
         except ApiError as e:
             ap.error(e.message)
         print(f"{name}: {role}")
+        return
+    if args.announce_restart is not None:
+        try:
+            at = RestartWarning(str(pathlib.Path(args.db).resolve()) + ".restart").set(args.announce_restart)
+        except ApiError as e:
+            ap.error(e.message)
+        print(time.strftime("servers restart at %H:%M:%S UTC", time.gmtime(at)) if at else "restart warning taken back")
         return
     if args.reset_password:
         try:
