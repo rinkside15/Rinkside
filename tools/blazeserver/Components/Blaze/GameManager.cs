@@ -778,8 +778,7 @@ internal class GameManager : GameManagerBase.Server
             ticket = Observers.Mint(config.ObserverKey, gameId, DateTimeOffset.UtcNow, "@" + player.UserIdentification.mName, spectator: true);
         }
         game.ObserverRelay(out var relay);
-        var delay = Observers.DelaySeconds(game);
-        ZamboniDedicated.ObserverStream.SetDelay(gameId, delay);
+        var delay = Observers.DelaySeconds;
         player.Observer = ticket;
         try
         {

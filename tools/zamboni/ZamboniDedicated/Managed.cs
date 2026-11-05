@@ -33,7 +33,7 @@ internal static class Managed
         Dedicated server;
         try
         {
-            server = new Dedicated(parsed.TicksPerSecond, parsed.MaxPlayers, parsed.Port, standalone: false, parsed.GameId, parsed.ObserverDelay);
+            server = new Dedicated(parsed.TicksPerSecond, parsed.MaxPlayers, parsed.Port, standalone: false, parsed.GameId);
         }
         catch (SocketException e)
         {

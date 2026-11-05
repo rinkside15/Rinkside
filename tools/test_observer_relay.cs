@@ -90,8 +90,6 @@ internal static class ObserverRelayTests
         Environment.SetEnvironmentVariable("NHL_DEDICATED_TICKLOG", dir);
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", observers ? Key : null);
         int port = FreePort();
-        // These runs watch live: no delay (DelayAndLive checks it).
-        ObserverStream.SetDelay(Game, 0);
         // As under Blaze: players are let in by reservation, which every loopback address shares.
         var relay = new Dedicated(30, 4, port, standalone: false, gameId: Game);
         relay.PlayerLeavingAction += _ => { };

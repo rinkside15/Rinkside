@@ -36,6 +36,8 @@ public sealed class Observer
     internal int Sent;
     // When the write in progress began (0: none): a write blocked past the limit drops it.
     internal long WriteSinceMs;
+    // Set when a frame is appended, so its writer sends it at once.
+    internal readonly SemaphoreSlim Wake = new(0, 1);
     internal volatile string? GoneWhy;
 
     internal Observer(IPAddress address, string name, TcpClient tcp, long joinedMs, int delayMs)
@@ -52,8 +54,8 @@ public sealed class Observer
 
 // The observers' input stream: TCP on the relay's UDP port number. The observer opens with
 // "RSOBS 1 <token>\n" and gets "OK\n" (or "NO <why>\n" and a close), then every TICK frame of
-// the match from its first round, each held back by the game's delay, and once a second a LIVE
-// frame. Frames: u32 length (of what follows), u8 type, body; little-endian.
+// the match from its first round, as soon as it is built (the delay is 0: the user wants
+// spectating as close to live as possible), and once a second a LIVE frame. Frames: u32 length (of what follows), u8 type, body; little-endian.
 //   TICK (1): u32 relay tick, u8 flags (bit 0: catch-up), u8 roster version, u8 count, then per
 //             connected player in slot order u8 slot, u8 input kind, u16 length, the input.
 //   LIVE (2): u32 the newest relay tick the stream may send now.
@@ -75,15 +77,6 @@ public sealed class ObserverStream
     public const byte TickType = 1;
     public const byte LiveType = 2;
     public const byte LobbyType = 3;
-    // The delay when Blaze named none for the game (SetDelay): the longest, so never too short.
-    public const int DefaultDelaySeconds = 30;
-
-    // Per game id, how far (seconds) every frame is held back: 30 for ranked and club games, 5
-    // otherwise (Blaze decides at mint). In-process relays read it here; a managed relay gets it
-    // on its command line.
-    private static readonly ConcurrentDictionary<ulong, int> Delays = new();
-    public static void SetDelay(ulong gameId, int seconds) => Delays[gameId] = seconds;
-
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
@@ -103,7 +96,7 @@ public sealed class ObserverStream
     private readonly string _key;
     private readonly ulong _gameId;
     private readonly int _maxObservers;
-    private readonly int _fixedDelayMs;
+    private readonly int _delayMs;
     private readonly TcpListener _listener;
     private readonly Stopwatch _clock;
     private readonly TickLog? _tickLog;
@@ -122,9 +115,9 @@ public sealed class ObserverStream
 
     // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers, at most
     // NHL_DEDICATED_OBSERVER_MAX at once (default 64: Blaze holds each game to its own cap).
-    // delaySeconds < 0: the delay Blaze set for the game (SetDelay), else DefaultDelaySeconds.
+    // delaySeconds: how far frames are held back; 0 in play (tests use more).
     public static ObserverStream? Open(IPAddress bind, int port, ulong gameId, Stopwatch clock, TickLog? tickLog, string logScope,
-                                       int delaySeconds = -1)
+                                       int delaySeconds = 0)
     {
         var key = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY");
         if (string.IsNullOrEmpty(key)) return null;
@@ -144,7 +137,7 @@ public sealed class ObserverStream
         _key = key;
         _gameId = gameId;
         _maxObservers = maxObservers;
-        _fixedDelayMs = delaySeconds < 0 ? -1 : delaySeconds * 1000;
+        _delayMs = delaySeconds * 1000;
         _clock = clock;
         _tickLog = tickLog;
         _logScope = logScope;
@@ -224,6 +217,9 @@ public sealed class ObserverStream
             }
             _index.Add((_logLength, frame.Length, now, n));
             _logLength += frame.Length;
+            foreach (var o in _observers)
+                if (o.Wake.CurrentCount == 0)
+                    try { o.Wake.Release(); } catch (SemaphoreFullException) { }
             stuck = _observers.Where(o => o.GoneWhy is null && Interlocked.Read(ref o.WriteSinceMs) is var since && since > 0 &&
                                           now - since > QueueLimitMs).ToList();
         }
@@ -357,7 +353,7 @@ public sealed class ObserverStream
             string name = "";
             var why = !hello.StartsWith("RSOBS 1 ") ? "bad-token"
                 : ObserverToken.Check(_key, hello["RSOBS 1 ".Length..], _gameId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out name);
-            int delayMs = _fixedDelayMs >= 0 ? _fixedDelayMs : Delays.GetValueOrDefault(_gameId, DefaultDelaySeconds) * 1000;
+            int delayMs = _delayMs;
             lock (_lock)
             {
                 if (why is null && _revoked.Contains(name)) why = "expired";
@@ -458,7 +454,7 @@ public sealed class ObserverStream
                     Volatile.Write(ref observer.Sent, sent);
                     continue;
                 }
-                Thread.Sleep(20);
+                observer.Wake.Wait(20);
             }
         }
         catch (Exception e)

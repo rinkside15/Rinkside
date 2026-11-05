@@ -56,8 +56,7 @@ public class Api
                     }
                     ticket = Observers.Mint(observerKey, gameId, now);
                 }
-                var delay = Observers.DelaySeconds(game);
-                ZamboniDedicated.ObserverStream.SetDelay(gameId, delay);
+                var delay = Observers.DelaySeconds;
                 var mode = Observers.Mode(game);
                 Logger.Info($"observer {ticket.Name} minted for game {gameId} ({mode}, {delay} s behind, {game.ReplicatedGameData.mGameState})");
                 return Results.Json(new
@@ -79,7 +78,7 @@ public class Api
                     .Where(g => Observers.Spectatable(g, config, DateTimeOffset.UtcNow))
                     .ToDictionary(g => g.ReplicatedGameData.mGameId.ToString(), g => new
                     {
-                        delay = Observers.DelaySeconds(g),
+                        delay = Observers.DelaySeconds,
                         mode = Observers.Mode(g),
                         watchers = g.Observers.Values.Where(o => o.Player.Observer?.Spectator == true)
                             .Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList()

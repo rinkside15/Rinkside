@@ -129,9 +129,9 @@ public static class Observers
             _ => "teamplay"
         };
 
-    // Seconds the relay holds every frame back: 30 for ranked and club games (no ghosting), else 5.
-    public static int DelaySeconds(ServerGame game) =>
-        ResultForwarder.IsRanked(game) || game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") == "5" ? 30 : 5;
+    // Seconds the relay holds frames back: none, for every game (spectating as close to live as
+    // possible, the user's call; it was 30 s ranked and club, 5 s otherwise).
+    public const int DelaySeconds = 0;
 
     // The roster an observer's NotifyGameSetup carries: the players by slot, then its own entry.
     public static List<T> Roster<T>(IEnumerable<T> players, Func<T, int> slot, T observer) =>

@@ -137,9 +137,7 @@ public sealed class Dedicated
     private const int ObserverSilenceMs = 30000;
     private const int ObserverPacketsPerSecond = 300;
 
-    // observerDelaySeconds: how far observers' frames are held back; < 0 for the delay Blaze set
-    // for the game in this process (ObserverStream.SetDelay).
-    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0, int observerDelaySeconds = -1)
+    public Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0)
     {
         _maxClients = maxClients;
 
@@ -161,7 +159,7 @@ public sealed class Dedicated
         if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
         _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
-        _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope, observerDelaySeconds);
+        _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope);
     }
 
     public void Start()
