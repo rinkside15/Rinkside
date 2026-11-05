@@ -3,29 +3,31 @@
 The roster Puck Peak builds (tools/roster_default.py) has the current NHL rosters, but it keeps
 the disc's potential, growth and traits for players it knew and gives the editor's defaults to
 new ones, and it leaves the AHL as the disc had it (players long gone from the league stay there).
-The community roster carries all of it as its makers set it: every team's players and lines,
-ratings, potential and growth (the "star potential" of Be a GM and GM Connected), contracts,
-draft picks and free agents.
+The community roster carries the NHL and the AHL as its makers keep them up: every club's players
+and lines, ratings, potential and growth (the "star potential" of Be a GM and GM Connected),
+contracts, draft picks and free agents. It is made for those leagues only: it uses the European
+clubs' slots for its own prospect pools ("2026 Prospects 1", "Canadiens System"...) and leaves most
+European clubs and national teams empty.
 
-This keeps the Puck Peak roster for everything else and takes the community roster's player
-tables in full:
+So this keeps the Puck Peak roster and takes from the community roster:
 
-  * players, their links, the team rosters and lines, free agents, draft picks, ratings, equipment
-    and the Create Player looks come from the community roster;
-  * the teams (names, colours, jerseys, arenas, strategies, logos...), the schedules and every
-    other table stay the Puck Peak roster's, so the team slots, menu names and pictures are as before;
-  * a player both rosters have keeps the Puck Peak roster's game id (Hockey Ultimate Team cards,
-    GM Connected leagues and the photo numbers know him by it) and his face, menu photo and name
-    audio (the community roster numbers those for its own picture and audio files, which the game
-    here does not have); a player only the community roster has gets a free id, and a photo or name
-    audio number the game does not have is switched off;
-  * every overall is worked out from the player's ratings (overalls), since the community roster's
-    stored ones are stale.
+  * the NHL and AHL clubs' rosters and lines (slots 0-61), the free agents and the draft picks;
+  * every player it has on a roster or as a free agent: his bio, contract, ratings, potential,
+    growth and traits. One who is not on an NHL / AHL club there stays where the Puck Peak roster
+    has him (European club, juniors, national team); one on a club there whose deal it left empty
+    keeps the Puck Peak deal;
+  * a player of those it has that the game did not: added (a free id; photo and name audio numbers
+    the game has no file for are switched off).
 
-A player the community roster lacks is gone, unless a HUT Legacy card names him (he stays on no team,
-as the Puck Peak roster keeps its retired players); the HUT card set is made again from the new roster
-(tools/hut_cards.py) and the Blaze server gives a club's card of a gone player another player of
-his position (UltimateTeamHost.cs).
+A player both rosters have keeps the Puck Peak game id (Hockey Ultimate Team cards, GM Connected
+leagues and the photo numbers know him by it), face, menu photo and name audio (the community
+roster numbers those for its own picture and audio files). The teams (names, colours, jerseys,
+arenas, logos), every other league's rosters and every other table stay the Puck Peak roster's.
+Puck Peak's NHL / AHL players the community roster does not have there leave those clubs (no team,
+no rights). Overalls of the players taken are worked out from their ratings (overalls): the
+community roster's stored ones are stale. The HUT card set is made again from the new roster
+(tools/hut_cards.py); the Blaze server gives a club's card of a player no longer carded another
+player of his position (UltimateTeamHost.cs).
 
   python tools/roster_sysdata.py --puckpeak <repo> --roster <Puck Peak SYS-DATA> --players <community SYS-DATA>
       --out <SYS-DATA>
@@ -45,6 +47,12 @@ ID_FIELDS = {"cPbu": "zIBw", "yvSd": "zIBw", "yuHm": "zIBw", "ajmx": "zIBw", "lV
 LOOK = ("headid", "skincolor", "eyecolorcode", "artid", "hasportrait", "audioid")
 CREATE_PLAYER = range(16000, 16180)  # the game's Create Player records (faces.RESERVED): never renumbered
 LINK_LIMIT = 16000                   # links from here up are the game's own (Puck Peak's builder.LINK_LIMIT)
+CLUB_SLOTS = 62                      # roster slots 0-61: the NHL (Utah in Arizona's, Seattle, Vegas) and the AHL
+AI_TABLES = ("yvSd", "yuHm")         # ratings, potential, growth, traits
+GEAR_TABLES = ("ajmx", "lVMf")
+PLACE = ("team", "juniorteam", "juniorleague")  # where a player plays (bio): kept for one off the NHL / AHL
+CONTRACT = ("contractdollars", "contractis2way", "contractismultiyear", "contractlength", "contractneedsentrylevel",
+            "contractstatus", "extensiondollars", "extensionis2way", "extensionlength", "yearufa")
 
 
 def load(repo):
@@ -53,7 +61,7 @@ def load(repo):
     return tdb
 
 
-def overalls(new, base, log):
+def overalls(new, base, log, only=None):
     """Every player's overall worked out from his ratings. The community roster's stored overalls are
     stale (its ratings were edited, its overalls mostly not: Hutson rated as a 90 is stored as a 63).
     The Puck Peak roster's follow the game's formula closely, so its overalls are fitted to its ratings
@@ -91,6 +99,8 @@ def overalls(new, base, log):
         for i in range(T.cur_rec):
             if not any(T.get(i, T.alias[n]) for n in names):
                 continue  # a spare record
+            if only is not None and T.get(i, "game_id") not in only:
+                continue
             p = npos.get(T.get(i, "game_id"))
             w = next(fits[k] for k in ((p, T.get(i, "playerstyle")), (p, None), (None, None)) if k in fits)
             v = int(min(max(round(float(np.array(vec(T, i), float) @ w)), 0), 63))
@@ -101,143 +111,219 @@ def overalls(new, base, log):
             f"{max(err):.1f} on the Puck Peak roster)")
 
 
-def hut_card_players():
-    """The players HUT's Legacy and legend cards name (a card over 2^24 is a variant of the player its low 24
-    bits name, tools/roster_default.py link_card_players): retired players a community roster drops."""
-    import roster_default
-    import hut_cards
-    return {card & 0xFFFFFF for card in hut_cards.read_dump(roster_default.HUT_CARDS) if card >= 1 << 24}
+def _copy(T, i, S, j):
+    """Record `j` of table `S` into record `i` of `T` (same fields)."""
+    T.records[i * T.rec_len:(i + 1) * T.rec_len] = S.record_bytes(j)
 
 
-def keep_players(new, base, keep, log):
-    """The Puck Peak roster's players `keep` (game ids) added to `new` on no team and with a link, as the
-    Puck Peak roster has its retired players: a HUT card of theirs then still finds them."""
-    rows = {tag: {base[tag].get(i, ID_FIELDS[tag]): i for i in range(base[tag].cur_rec)}
-            for tag in ("cPbu", "yvSd", "yuHm", "ajmx", "lVMf")}
-    links = new["caBZ"]
-    used_links = {links.get(i, "qEfv") for i in range(links.cur_rec)}
-    free_links = (n for n in range(LINK_LIMIT) if n not in used_links)
-    for g in keep:
-        for tag, by_id in rows.items():
-            r = by_id.get(g)
-            if r is None:
-                continue
-            T = new[tag]
-            if T.cur_rec >= T.max_rec:
-                raise SystemExit(f"{tag}: no room for the players HUT cards name")
-            i = T.add_record()
-            T.records[i * T.rec_len:(i + 1) * T.rec_len] = base[tag].record_bytes(r)
-            if tag == "cPbu":
-                T.set(i, "team", 0)      # stored value - 1: no team
-                T.set(i, "proteam", 0)   # no team's rights
-        if links.cur_rec >= links.max_rec:
-            raise SystemExit("caBZ: no room for the links of the players HUT cards name")
-        links.add_record({"BERR": 0, "qEfv": next(free_links), "qFky": g})
-    log(f"{len(keep)} retired players kept on no team (HUT Legacy cards name them)")
+def _append(T, S, j):
+    """Record `j` of `S` added to `T`; its index."""
+    if T.cur_rec >= T.max_rec:
+        raise SystemExit(f"{T.name}: table full ({T.max_rec})")
+    i = T.add_record()
+    _copy(T, i, S, j)
+    return i
 
 
-def merge(tdb, base_bytes, players_bytes, log=print, disc=None, keep_ids=None):
-    """The Puck Peak roster `base_bytes` with the player tables of `players_bytes` (see the module text).
-    `keep_ids`: game ids to keep from the Puck Peak roster when the community roster lacks them (default the
-    players HUT's Legacy and legend cards name, hut_card_players). `disc`: the game's
-    own roster (RosterFile) for the photo and audio numbers the game has. Returns the new SYS-DATA bytes."""
+def OC_pid(C):
+    """link -> player id of a links table."""
+    return {C.get(i, "qEfv"): C.get(i, "qFky") for i in range(C.cur_rec)}
+
+
+def _keep_rows(T, keep):
+    """`T` left with only the records `keep(i)` says to keep, in order."""
+    rows = [T.record_bytes(i) for i in range(T.cur_rec) if keep(i)]
+    T.records[:] = b"".join(rows) + bytes(len(T.records) - len(rows) * T.rec_len)
+    T.cur_rec = len(rows)
+
+
+def merge(tdb, base_bytes, players_bytes, log=print, disc=None):
+    """The Puck Peak roster `base_bytes` with the NHL, AHL and free agents of the community roster
+    `players_bytes` (see the module text). `disc`: the game's own roster (RosterFile) for the photo and
+    audio numbers the game has. Returns the new SYS-DATA bytes."""
     import roster_gear
-    base, new = tdb.RosterFile(data=base_bytes), tdb.RosterFile(data=players_bytes)
-    for tag in base.order:
-        if tag in new.tables and base[tag].field_defs != new[tag].field_defs:
+    out, com = tdb.RosterFile(data=base_bytes), tdb.RosterFile(data=players_bytes)
+    ref = tdb.RosterFile(data=base_bytes)  # the Puck Peak roster as it was: the overall fit learns from it
+    for tag in PLAYER_TABLES:
+        if out[tag].field_defs != com[tag].field_defs:
             raise SystemExit(f"table {tag}: the two rosters' fields differ")
+    OP, CP = out["cPbu"], com["cPbu"]
+    OU, CU, OC, CC, OQ, CQ = out["ulGe"], com["ulGe"], out["caBZ"], com["caBZ"], out["QEoV"], com["QEoV"]
 
-    P, B = new["cPbu"], base["cPbu"]
-    gid = P.alias["game_id"]
-    # who is who: community player (stored id) -> Puck Peak player (stored id)
-    theirs, mine = roster_gear.people(new), roster_gear.people(base)
-    pairs = roster_gear.match(theirs, mine)
-    seen, same = {}, {}
+    # who is who: community player (stored id) -> Puck Peak player (stored id), one to one
+    pairs = roster_gear.match(roster_gear.people(com), roster_gear.people(out))
+    same, taken = {}, set()
     for a, b in sorted(pairs.items()):
-        if a in CREATE_PLAYER or b in seen:
-            continue
-        seen[b] = a
-        same[a] = b
-    log(f"{len(same)} players are in both rosters ({len(theirs)} community, {len(mine)} Puck Peak)")
+        if a not in CREATE_PLAYER and b not in taken:
+            same[a] = b
+            taken.add(b)
 
-    # the ids: a player both have keeps the Puck Peak id; the others theirs, unless taken
-    base_rows = {B.get(i, gid): i for i in range(B.cur_rec)}
-    remap = {}
-    for i in range(P.cur_rec):
-        old = P.get(i, gid)
-        if old in same:
-            remap[old] = same[old]
-    if keep_ids is None:
-        keep_ids = hut_card_players()
-    keep = sorted(g for g in keep_ids if g in base_rows and g not in seen)
-    used = set(remap.values()) | set(keep)
-    all_ids = [P.get(i, gid) for i in range(P.cur_rec)]
-    # an id a Puck Peak player keeps, or another community player's, is not free
-    busy = used | set(all_ids) | set(base_rows)
-    free = (n for n in range(1, LINK_LIMIT) if n not in busy)
-    for old in all_ids:
-        if old in remap:
-            continue
-        if old in CREATE_PLAYER or (old not in used and old not in base_rows):
-            remap[old] = old
-        else:
-            remap[old] = next(free)
-        used.add(remap[old])
-    moved = sum(1 for a, b in remap.items() if a != b)
-    log(f"{moved} community players renumbered ({len(remap) - moved} keep their id)")
+    c_link = {CC.get(i, "qEfv"): CC.get(i, "qFky") for i in range(CC.cur_rec)}
+    c_link_row = {CC.get(i, "qEfv"): i for i in range(CC.cur_rec)}
+    on_club = {c_link[CU.get(i, "TWSX")] for i in range(CU.cur_rec)
+               if CU.get(i, "BSXd") < CLUB_SLOTS and CU.get(i, "TWSX") in c_link}
+    free_agents = {c_link[CQ.get(i, "TWSX")] for i in range(CQ.cur_rec) if CQ.get(i, "TWSX") in c_link}
+    wanted = on_club | free_agents
+    # the players the community roster keeps up: on any of its rosters (its prospect pools, juniors and
+    # national teams too) or a free agent; the others are left over from older rosters
+    placed = {c_link[CU.get(i, "TWSX")] for i in range(CU.cur_rec) if CU.get(i, "TWSX") in c_link} | free_agents
+    same = {a: b for a, b in same.items() if a in placed}
+    log(f"community roster: {len(on_club)} NHL and AHL players, {len(free_agents)} free agents; "
+        f"{len(same)} of its players on a roster are in both rosters")
 
-    for tag, field in ID_FIELDS.items():
-        T = new[tag]
-        for i in range(T.cur_rec):
-            v = T.get(i, field)
-            if v in remap:
-                T.set(i, field, remap[v])
-    # looks: kept from the Puck Peak roster; numbers the game has no file for switched off
+    # ids: a player both have keeps the Puck Peak id; a new one gets the lowest free id
+    o_row = {OP.get(i, "game_id"): i for i in range(OP.cur_rec)}
+    c_row = {CP.get(i, "game_id"): i for i in range(CP.cur_rec)}
+    busy = set(o_row)
+    free_ids = (n for n in range(1, LINK_LIMIT) if n not in busy)
+    final = dict(same)
+    for g in sorted(wanted - set(same)):
+        final[g] = next(free_ids)
+
+    # looks the game has files for (a new player's other numbers are switched off)
     art_ok = audio_ok = None
     if disc is not None:
         D = disc["cPbu"]
-        art_ok = {D.get(i, "artid") for i in range(D.cur_rec)} | {B.get(i, "artid") for i in range(B.cur_rec)}
-        audio_ok = {D.get(i, "audioid") for i in range(D.cur_rec)} | {B.get(i, "audioid") for i in range(B.cur_rec)}
-    heads = {base["vuqu"].get(i, "headid") for i in range(base["vuqu"].cur_rec)} if "vuqu" in base.tables else None
-    kept = off = 0
-    for i in range(P.cur_rec):
-        g = P.get(i, gid)
-        row = base_rows.get(g) if g in seen else None
-        if row is not None:
+        art_ok = {D.get(i, "artid") for i in range(D.cur_rec)} | {OP.get(i, "artid") for i in range(OP.cur_rec)}
+        audio_ok = {D.get(i, "audioid") for i in range(D.cur_rec)} | {OP.get(i, "audioid") for i in range(OP.cur_rec)}
+    heads = {out["vuqu"].get(i, "headid") for i in range(out["vuqu"].cur_rec)} if "vuqu" in out.tables else None
+
+    # bio and ratings: every player both have, and every new NHL / AHL player and free agent
+    ai_rows = {tag: ({com[tag].get(i, "game_id"): i for i in range(com[tag].cur_rec)},
+                     {out[tag].get(i, "game_id"): i for i in range(out[tag].cur_rec)}) for tag in AI_TABLES}
+    updated, added = set(), 0
+    for cg, og in final.items():
+        cr = c_row.get(cg)
+        if cr is None:
+            continue
+        new_player = og not in o_row
+        if new_player:
+            orow = _append(OP, CP, cr)
+            o_row[og] = orow
+            added += 1
+        else:
+            orow = o_row[og]
+            look = {f: OP.get(orow, f) for f in LOOK + PLACE + CONTRACT}
+            _copy(OP, orow, CP, cr)
             for f in LOOK:
-                P.set(i, f, B.get(row, f))
-            kept += 1
-            continue
-        if art_ok is not None and P.get(i, "artid") not in art_ok:
-            P.set(i, "hasportrait", 0)
-            off += 1
-        if audio_ok is not None and P.get(i, "audioid") not in audio_ok:
-            P.set(i, "audioid", 0)
-        if heads and P.get(i, "headid") not in heads:
-            P.set(i, "headid", 60000)
-    log(f"{kept} players keep their face, photo and name audio; {off} new players' photo numbers switched off")
+                OP.set(orow, f, look[f])
+            # an NHL / AHL player the community roster left without a deal keeps the Puck Peak one
+            # (an unsigned player on a club breaks a league's salary cap)
+            if cg in on_club and not (OP.get(orow, "contractdollars") and OP.get(orow, "contractlength")) \
+                    and look["contractdollars"] and look["contractlength"]:
+                for f in CONTRACT:
+                    OP.set(orow, f, look[f])
+            if cg not in on_club:  # not on an NHL / AHL club there: he stays where the Puck Peak roster has him
+                for f in PLACE:
+                    OP.set(orow, f, look[f])
+        OP.set(orow, "game_id", og)
+        if new_player:
+            if art_ok is not None and OP.get(orow, "artid") not in art_ok:
+                OP.set(orow, "hasportrait", 0)
+            if audio_ok is not None and OP.get(orow, "audioid") not in audio_ok:
+                OP.set(orow, "audioid", 0)
+            if heads and OP.get(orow, "headid") not in heads:
+                OP.set(orow, "headid", 60000)
+        for tag in AI_TABLES:
+            by_c, by_o = ai_rows[tag]
+            if cg not in by_c:
+                continue
+            T = out[tag]
+            if og in by_o:
+                _copy(T, by_o[og], com[tag], by_c[cg])
+                T.set(by_o[og], "game_id", og)
+            else:
+                i = _append(T, com[tag], by_c[cg])
+                T.set(i, "game_id", og)
+                by_o[og] = i
+        if new_player:  # a new player's gear (the gear pass gives the others theirs)
+            for tag in GEAR_TABLES:
+                S = com[tag]
+                for j in range(S.cur_rec):
+                    if S.get(j, "game_id") == cg:
+                        out[tag].set(_append(out[tag], S, j), "game_id", og)
+        updated.add(og)
+    log(f"{len(updated)} players take the community roster's ratings, potential, growth and contract "
+        f"({added} new to the game)")
 
-    if keep:
-        keep_players(new, base, keep, log)
-    overalls(new, base, log)
+    # links: every community NHL / AHL player and free agent needs one
+    o_links = {}
+    for i in range(OC.cur_rec):
+        o_links.setdefault(OC.get(i, "qFky"), OC.get(i, "qEfv"))
+    used_links = {OC.get(i, "qEfv") for i in range(OC.cur_rec)}
+    free_links = (n for n in range(LINK_LIMIT) if n not in used_links)
 
-    # everything that is not a player table stays the Puck Peak roster's
-    for tag in base.order:
-        if tag in PLAYER_TABLES:
-            continue
-        S = base[tag]
-        if tag not in new.tables:
-            continue
-        T = new[tag]
-        if S.cur_rec > T.max_rec:
-            T.grow(S.max_rec)
-        used_bytes = S.cur_rec * S.rec_len
-        T.records[:] = S.records[:used_bytes] + bytes(len(T.records) - used_bytes)
-        T.cur_rec = S.cur_rec
+    def link_of(c_link_id):
+        og = final.get(c_link.get(c_link_id))
+        if og is None:
+            return None
+        if og not in o_links:
+            n = next(free_links)
+            i = _append(OC, CC, c_link_row[c_link_id])
+            OC.set(i, "qEfv", n)
+            OC.set(i, "qFky", og)
+            o_links[og] = n
+        return o_links[og]
 
-    out = new.build()
-    tdb.RosterFile(data=out)  # re-read: every CRC must hold
-    return out
+    # the NHL and AHL clubs' rosters and lines: the community roster's
+    before = {OU.get(i, "TWSX") for i in range(OU.cur_rec) if OU.get(i, "BSXd") < CLUB_SLOTS}
+    _keep_rows(OU, lambda i: OU.get(i, "BSXd") >= CLUB_SLOTS)
+    entries = 0  # an entry keeps its key (team * 40 + its place on the team: verify.structure)
+    for j in range(CU.cur_rec):
+        if CU.get(j, "BSXd") >= CLUB_SLOTS:
+            continue
+        lk = link_of(CU.get(j, "TWSX"))
+        if lk is None:
+            continue
+        i = _append(OU, CU, j)
+        OU.set(i, "TWSX", lk)
+        entries += 1
+    # an NHL / AHL player's club (bio team, stored + 1) is the one he is on: the community roster has a few
+    # on their national team there (Suzuki: Canada), which HUT took as his card's team
+    club, pid_of = {}, OC_pid(OC)
+    for i in range(OU.cur_rec):
+        t = OU.get(i, "BSXd")
+        if t < CLUB_SLOTS:
+            pid = pid_of.get(OU.get(i, "TWSX"))
+            club[pid] = min(club.get(pid, t), t)
+    for pid, t in club.items():
+        if pid in o_row:
+            OP.set(o_row[pid], "team", t + 1)
+    # free agents: the community roster's
+    _keep_rows(OQ, lambda i: False)
+    for j in range(CQ.cur_rec):
+        lk = link_of(CQ.get(j, "TWSX"))
+        if lk is not None:
+            OQ.set(_append(OQ, CQ, j), "TWSX", lk)
+    # draft picks: the community roster's (none names a player)
+    VO, VC = out["vaHq"], com["vaHq"]
+    if VC.cur_rec > VO.max_rec:
+        VO.grow(VC.max_rec)
+    _keep_rows(VO, lambda i: False)
+    for j in range(VC.cur_rec):
+        _append(VO, VC, j)
+
+    # Puck Peak's NHL / AHL players the community roster does not have there: off those clubs
+    link_pid = {OC.get(i, "qEfv"): OC.get(i, "qFky") for i in range(OC.cur_rec)}
+    now = {OU.get(i, "TWSX") for i in range(OU.cur_rec) if OU.get(i, "BSXd") < CLUB_SLOTS}
+    off = 0
+    for lk in before - now:
+        og = link_pid.get(lk)
+        r = o_row.get(og)
+        if r is None or og in updated:
+            continue
+        if 0 < OP.get(r, "team") <= CLUB_SLOTS:
+            OP.set(r, "team", 0)       # stored value - 1: no team
+        if 0 < OP.get(r, "proteam") <= CLUB_SLOTS:
+            OP.set(r, "proteam", 0)    # nobody's rights
+        off += 1
+    log(f"NHL and AHL: {entries} roster entries from the community roster; {off} players who are no longer "
+        f"on those clubs left them")
+
+    overalls(out, ref, log, only=updated)
+    data = out.build()
+    tdb.RosterFile(data=data)  # re-read: every CRC must hold
+    return data
 
 
 def main():
