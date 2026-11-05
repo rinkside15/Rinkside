@@ -21,7 +21,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Decision (user, 2026-11-04):** keep client-side prediction and make the sim fast enough. The no-prediction fallback is off.
 
 ## In progress (worktrees under `D:\rinkside-wt`)
-- **Test and launch speed** (`exp/launch-speed`, `exp/test-speed-bench`, `exp/test-speed-online`): halve start → main menu on a warm cache; a bench run in ≤2 min; a two-copy match in ≤4 min with matching digests. Paused while build speed finished; resuming.
+- **Test and launch speed** (`integrate/test-speed`, `docs/test-speed.md`; builds and its Python tests pass; not merged here yet): launch to the first menu 24.5 → 21.9 s (~10.4 s with the optional `NHL_FAST_BOOT=4`); CPU bench run 364 → ~110 s; two-copy match 430 → 343 s at equal play, 229-239 s at the new 60 s default. Pending: timing the merged build on a quiet PC and an independent check of the bench track.
 - **Sim tick profile:** ~25% of the ~10 ms tick waits on the recompiler's global lock (`REX_ENTER_GLOBAL_LOCK`, one recursive mutex taken for every `mtmsrd`). It is hottest in the game allocator's lwarx/stwcx. free lists: 5 functions hold 47% of the lock time. The fix is deferred until the workflows finish.
 - **Paused:** perf wave 1 (`exp/perf`, `exp/perf-codegen`: register-as-local A/B, PGO, pinning), R9 arena counts, the versus G1+G2 fix, relay input checks, observer/spectating.
 
@@ -32,6 +32,9 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 ## Known bugs
 - **Versus on the relay, after a 4 s outage:** the game's send clock has no floor and ignores a full send ring. It bursts ~600 inputs, so both screens run at 2x for ~10 s, then the held player goes silent for 5-10 s. Fix: clamp the clock and honour the full ring (G1+G2 in the note); not built yet.
 - **Versus/HUT:** the client sends every 34 ms against the relay's 33.3 ms tick, so ~2% of ticks miss an input.
+- **Versus two-copy match:** player 2 often gets "This game session is no longer available" right after joining (5 of 7 runs on 2026-11-04, the old script too). Cause unknown.
+- **Online sign-in** waits 20 s at "Connecting to the RinkSide servers" on every launch; cause not found.
+- **Fast boot** (`NHL_FAST_BOOT`, off by default) never resets the clock for a profile that hasn't finished the first-run prompts. A fix is uncommitted in the `ts-launch` worktree, untested.
 - **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Build view:** `ninja` or `cmake --build` run by hand builds whichever checkout the view points at; script arguments containing spaces break; a checkout on C: can't create the default lock file at the drive root.
 - **Rig tools:**
@@ -40,7 +43,7 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Pre-existing:** the tunable editor reads record+8 (the type code); a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
 
 ## Next
-1. Finish test and launch speed, then decide on the global-lock fix.
+1. On a quiet PC: time the merged test-speed build, make the bench and match scripts press A at the language picker (~30 s per launch), then merge. User decisions: fast boot by default, remembering the language, the match's play length. Then the global-lock fix.
 2. Read the perf roadmap and build the levers that work. Then prototype the sim arena (exact save/restore).
 3. **Needs the user:** a second PC or a Proton machine for cross-PC drift; the blocked V1 note; the other server's CPU (G2); plan decisions (plan section 9).
 
