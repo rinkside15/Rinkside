@@ -219,11 +219,13 @@
   .side.right { text-align: right; } .side.right .people { align-items: flex-end; }
   /* The right side mirrored (name, then picture), so its pictures line up along the edge. */
   .side.right .people a { flex-direction: row-reverse; }
-  /* Watching: a game card's Watch and Live rink buttons, and the rink itself (metres, x along
+  /* Watching: a game card's how-to line, watcher count and Live rink button, and the rink itself (metres, x along
      the length; markings at their NHL distances from centre ice). */
   .watch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: auto; padding-top: 18px; }
   .watch-row .pill { min-height: 44px; }
   .watch-row .count { font-size: 13px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .watch-how { margin-top: auto; padding-top: 18px; font-size: 14px; color: var(--ink-2); }
+  .watch-how + .watch-row { margin-top: 0; padding-top: 10px; }
   .watch-note { margin-top: 14px; max-width: 64ch; font-size: 14px; color: var(--ink-2); }
   .watch-note a { font-weight: 700; color: var(--ink); text-underline-offset: .2em; }
   .rink-panel { margin-top: 16px; }
@@ -1013,11 +1015,11 @@
     } else {
       who = chips(g.players);
     }
-    // Watching: only from a server with it switched on (it then sends "watchers").
+    // Watching happens inside the game: its online lobby lists matches in progress. Only on a
+    // server with watching on (it then sends "watchers"), and only for a match being played.
     const watching = Array.isArray(g.watchers) ? g.watchers.length : -1;
-    const first = g.players[0] && g.players[0].username;
-    const watch = watching >= 0 && first ? `<div class="watch-row">
-        <button type="button" class="pill line" data-watch="${esc(first)}">Watch in game</button>
+    const watch = watching >= 0 && g.playing ? `<p class="watch-how">Watch it in your game: Online &gt; Lobby &gt; ${esc(g.mode)} lobby, then pick this match.</p>
+      <div class="watch-row">
         ${g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Live rink</button>` : ""}
         ${watching ? `<span class="count">${num(watching)} watching</span>` : ""}</div>` : "";
     return `<article class="card room game${sc ? " has-board" : ""}">
@@ -1050,22 +1052,9 @@
   loadLobbies();
   setInterval(loadLobbies, 15000);
 
-  // --- Watching: in the game (through the launcher) or on the live rink ----------------
+  // --- The live rink -----------------------------------------------------------------
   const watchNote = $("#watchNote");
   function note(html) { watchNote.innerHTML = html; watchNote.hidden = !html; }
-  function watchGame(btn) {
-    btn.disabled = true;
-    note("Getting you a seat.");
-    call("POST", "/api/watch", { player: btn.dataset.watch }).then((d) => {
-      if (!String(d.link).startsWith("rinkside://watch?")) throw new Error("The server sent an unexpected link.");
-      // The browser asks before it opens RinkSide; the launcher then starts the game, which
-      // finds the match by itself.
-      location.href = d.link;
-      note(`Opening RinkSide. The game loads the match by itself and shows it ${num(d.delay)} seconds behind live.
-        Nothing opened? Watching needs the RinkSide launcher with the game installed:
-        <a href="#start">get RinkSide</a>, open it once, then <a href="${esc(d.link)}">open the game again</a> or press Watch.`);
-    }).catch((e) => note(esc(e.message))).finally(() => { btn.disabled = false; });
-  }
   // The live rink: one game at a time, fed by the server's event stream. A batch is a second
   // of samples; they are drawn one per 100 ms, so the rink moves rather than jumps.
   let rink = null; // {es, timer, queue, away, home}
@@ -1127,8 +1116,6 @@
   }
   $("#rinkClose").addEventListener("click", closeRink);
   $("#games").addEventListener("click", (e) => {
-    const w = e.target.closest("button[data-watch]");
-    if (w) return watchGame(w);
     const r = e.target.closest("button[data-rink]");
     if (r) openRink(r);
   });
