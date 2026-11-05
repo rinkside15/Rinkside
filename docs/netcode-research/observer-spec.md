@@ -267,3 +267,26 @@ Camera (a8):
 - Team Play setup's 'osdk' messages reach the observer through the relay's forwarding alone. The Apt lobby's MSG_ADVANCE also arrives this way or through Blaze's NotifyGameStateChange (HYPOTHESIS).
 - Players do not send inputs before every copy's StartMatch. The relay starts the match only when all players are Ready, so the observer's feeder may start from the first TICK frame.
 - The relay index equals the Blaze `mSlotId` (CONFIRMED in GameServerCommunicator.cs:93). The ConnApi index equals the relay index on the observer as on players (HYPOTHESIS).
+
+## 11. Server-side implementation choices (branch exp/observer-server)
+
+The Blaze and relay sides follow sections 4 and 5. Where those sections were silent or loose, the implementation made these choices:
+
+- **Relay, admission order.** When the observer's game connects, it gets ConnectionAccept, then the current RosterUpdate, then the lobby replay. Section 5.3 lists the lobby first. This order matches what a player sees on joining: roster, then lobby traffic.
+- **Relay, observer addresses.** Once an address has carried an observer's DirtySDK connection, the relay never makes a player from it. A second endpoint on a live observer's address is ignored. This guards the shared loopback join key. The cost is the NAT case (an observer and a player behind one IP), which is already listed for later in section 9.
+- **Relay, standalone mode.** A standalone relay (tests, ZamboniSynth) admits anyone as a player. On such a relay, a connection request from the observer's address that arrives *before* the hello becomes a player. Under Blaze (not standalone) it is ignored, as section 5.3 says.
+- **Relay, token check order.** The MAC is checked first, so a forged token always reads `bad-token`. Then `wrong-game`, then `expired`.
+- **Relay, silence.** The 30 s silence drop starts only once the observer's game has connected. Before that, its stream may sit idle while the copy walks the lobby screens.
+- **Relay, at stop.** Queued frames get up to 1 s to drain before every stream closes.
+- **Relay, tick log.** It also writes `{"k":"observer","ev":"connect","name":...}` when the observer's DirtySDK connection is admitted. A `leave` line carries `why`.
+- **Blaze, sign-in.** An observer name with a valid ticket skips `RequireVerifiedPlayers`. It is refused if its account id equals a signed-in player's, because `AddServerPlayer` would otherwise drop that player's session.
+- **Blaze, mint endpoint.** The endpoint exists only with `ObserverKey` set, so it answers 404 when observers are off. A body without `player` gets 400.
+- **Blaze, join errors.** Ticket game gone: `GAMEMANAGER_ERR_INVALID_GAME_ID`. No relay (peer-hosted): `GAMEMANAGER_ERR_PERMISSION_DENIED`. A player in slot capacity−1: `GAMEMANAGER_ERR_GAME_FULL`.
+- **Blaze, attributes.** An observer's SetPlayerAttributes replaces its attributes as a player's would, with `_GI` forced back to `"1"`.
+- **Blaze, mesh reports.** Only CONNECTED about itself (or 123) has an effect. ESTABLISHING_CONNECTION is ignored.
+- **Blaze, removal.** NotifyGameRemoved also goes to observers (Watchers), with the GAME_DESTROYED removals.
+- **Blaze, messaging.** No change was needed. A game's chat goes to `ServerPlayers` only, and an observer is in no game's `ServerPlayers`, so its game messages already go nowhere.
+
+Known gaps (v1, not fixed):
+- **A later player can take the observer's slot.** A player who joins after the observer can be given slot capacity−1, the observer's own index. This needs a lobby one short of full (A2-12).
+- **A pending name can be taken by someone else.** The name is the only sign-in credential. Whoever first signs in under a pending `@Observer<k>` name gets that observer's place: watch-only, within the 6 h window. The relay stream still needs the token.
