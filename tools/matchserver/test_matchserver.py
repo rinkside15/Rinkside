@@ -292,14 +292,14 @@ class MatchServerTest(unittest.TestCase):
         self.register("Rookie1")
         self.register("Staffer")
         player = self.call("GET", "/api/players/Rookie1")[1]
-        # A new account has no rank until its placement games: plain white, no glow.
+        # A new account has no rank until its placement games: default dark grey, no glow.
         self.assertEqual((player["rank"], player["role"], player["tag"], player["placement"]),
-                         ("Unranked", "", {"color": 0xFFFFFF, "glow": None},
+                         ("Unranked", "", {"color": 0x2B2F36, "glow": None},
                           {"played": 0, "required": 5}))
         accounts = self.server.accounts
         self.assertEqual(accounts.set_role("staffer", "dev"), "Staffer")
         self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
-                         {"color": 0xFF4848, "glow": 0xFF1A1A})
+                         {"color": 0xA71936, "glow": 0xA71936})
         accounts.set_role("Staffer", "donator")
         self.assertEqual(self.call("GET", "/api/players/Staffer")[1]["tag"],
                          {"color": 0x5CFF7A, "glow": 0x1AFF4A})
@@ -309,13 +309,13 @@ class MatchServerTest(unittest.TestCase):
             accounts.set_role("Staffer", "admin")
         with self.assertRaises(matchserver.ApiError):
             accounts.set_role("Nobody", "dev")
-        # Rank colors are the launcher's (EloRankColor).
-        self.assertEqual(matchserver.name_tag("Rookie"), {"color": 0xA6B8CC, "glow": None})
-        self.assertEqual(matchserver.name_tag("Prospect"), {"color": 0x66D6AD, "glow": None})
-        self.assertEqual(matchserver.name_tag("Starter"), {"color": 0x66B8FF, "glow": None})
-        self.assertEqual(matchserver.name_tag("All-Star"), {"color": 0xC294F5, "glow": 0xC294F5})
-        self.assertEqual(matchserver.name_tag("Hall of Fame"), {"color": 0xF0BF59, "glow": 0xF0BF59})
-        self.assertEqual(matchserver.name_tag("Hall of Fame", "dev"), {"color": 0xFF4848, "glow": 0xFF1A1A})
+        # Rank colors: dark grey, emerald, sapphire, violet, gold; dev is ruby.
+        self.assertEqual(matchserver.name_tag("Rookie"), {"color": 0x2B2F36, "glow": None})
+        self.assertEqual(matchserver.name_tag("Prospect"), {"color": 0x146B4A, "glow": None})
+        self.assertEqual(matchserver.name_tag("Starter"), {"color": 0x0643A3, "glow": None})
+        self.assertEqual(matchserver.name_tag("All-Star"), {"color": 0x6330B5, "glow": 0x6330B5})
+        self.assertEqual(matchserver.name_tag("Hall of Fame"), {"color": 0xA67C24, "glow": 0xA67C24})
+        self.assertEqual(matchserver.name_tag("Hall of Fame", "dev"), {"color": 0xA71936, "glow": 0xA71936})
 
     def server_result(self, match_id, host, guest, hs, gs, mode="ranked_versus"):
         return self.call("POST", "/api/server/results",
