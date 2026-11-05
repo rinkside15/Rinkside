@@ -276,7 +276,12 @@ internal class GameManager : GameManagerBase.Server
             observed.AddObserver(observer, Program.ZamboniConfig.ObserverAliasSlot);
             return new JoinGameResponse { mGameId = observed.ReplicatedGameData.mGameId, mJoinState = JoinState.JOINED_GAME };
         }
-        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
+        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId) ??
+                         // The game's own accepted-invite flow for a website Watch (RequestSpectate) puts the
+                         // game id big-endian in both halves of a made-up XNKID (no online-peer bit, no host
+                         // address) and joins by part of it. HYPOTHESIS: that is this JoinGame, its mGameId one
+                         // half read either way round; read big-endian it is the id itself (found above).
+                         (request.mGameId != 0 ? ServerManager.GetServerGame(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(request.mGameId)) : null);
         Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
