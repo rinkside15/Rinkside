@@ -340,6 +340,10 @@ public class ServerGame
 
         if (Interlocked.Exchange(ref _topologyReported, 1) == 0) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
         ReplicatedGamePlayer replicatedGamePlayer = default;
+        // Before the join: GetServerGame must find the game as soon as it holds the player.
+        serverPlayer.Games[this] = 0;
+        try
+        {
         await GameJoin.AddAsync(ServerPlayers, ReplicatedGamePlayers, serverPlayer.UserIdentification.mAccountId, serverPlayer,
             joined => ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, joined),
             () =>
@@ -378,6 +382,13 @@ public class ServerGame
                 }
             },
             Program.ZamboniConfig.RollBackFailedJoins, RemoveGame);
+        }
+        catch
+        {
+            if (!(ServerPlayers.TryGetValue(serverPlayer.UserIdentification.mAccountId, out var member) && ReferenceEquals(member, serverPlayer)))
+                serverPlayer.Games.TryRemove(this, out _);
+            throw;
+        }
         ReportTrust.Note(ReplicatedGameData.mGameId, serverPlayer.UserIdentification.mAccountId);
 
         // Each player hears why they are in the game as they asked for it: the creator of a
@@ -549,6 +560,7 @@ public class ServerGame
         }));
 
         ServerPlayers.TryRemove(leaver.UserIdentification.mAccountId, out _);
+        leaver.Games.TryRemove(this, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
         ServerManager.SetUserGame(leaver, ReplicatedGameData.mGameId, false);
 
@@ -632,6 +644,7 @@ public class ServerGame
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
         Zamboni3.Observers.InPlay.TryRemove(ReplicatedGameData.mGameId, out _);
+        foreach (var member in ServerPlayers.Values) member.Games.TryRemove(this, out _);
         foreach (var participant in ServerPlayers.Values.ToList())
             ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
         GameManager.UpdateGameLobbies();

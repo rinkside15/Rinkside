@@ -12,6 +12,29 @@ public static class ServerManager
     private static readonly ConcurrentDictionary<long, ServerPlayer> ServerPlayers = new();
     private static readonly ConcurrentDictionary<long, QueuedPlayer> QueuedPlayers = new();
     private static readonly ConcurrentDictionary<ulong, ServerGame> ServerGames = new();
+    // Indexes of ServerPlayers by Blaze connection id and by name (names never change), changed
+    // on every path that changes ServerPlayers. A lookup still checks the player is the one
+    // ServerPlayers holds, so it never answers a player the list no longer has.
+    private static readonly ConcurrentDictionary<long, ServerPlayer> ByConnection = new();
+    private static readonly ConcurrentDictionary<string, ServerPlayer> ByName = new(StringComparer.OrdinalIgnoreCase);
+
+    private static long ConnectionId(ServerPlayer player) => player.BlazeServerConnection.ProtoFireConnection.ID;
+
+    private static void Index(ServerPlayer player)
+    {
+        ByConnection[ConnectionId(player)] = player;
+        if (player.UserIdentification.mName is { } name) ByName[name] = player;
+    }
+
+    private static void Unindex(ServerPlayer player)
+    {
+        ByConnection.TryRemove(new KeyValuePair<long, ServerPlayer>(ConnectionId(player), player));
+        if (player.UserIdentification.mName is { } name) ByName.TryRemove(new KeyValuePair<string, ServerPlayer>(name, player));
+    }
+
+    // The player ServerPlayers holds under its account id is this one.
+    private static bool Listed(ServerPlayer player) =>
+        ServerPlayers.TryGetValue(player.UserIdentification.mAccountId, out var current) && ReferenceEquals(current, player);
 
     public static void AddServerPlayer(long userId, ServerPlayer serverPlayer)
     {
@@ -24,7 +47,10 @@ public static class ServerManager
             Logger.Info($"{existing.UserIdentification.mName}: logged in again, old session dropped");
             ForgetPlayer(existing, PlayerRemovedReason.BLAZESERVER_CONN_LOST);
         }
+        // A different session left under this id (found by name above) is replaced: out of the indexes too.
+        if (ServerPlayers.TryGetValue(userId, out var replaced) && !ReferenceEquals(replaced, serverPlayer)) Unindex(replaced);
         ServerPlayers[userId] = serverPlayer;
+        Index(serverPlayer);
 
         UserSessionsBase.Server.NotifyUserAuthenticated(serverPlayer.BlazeServerConnection, new NotifyUserAuthenticated
         {
@@ -60,6 +86,7 @@ public static class ServerManager
         if (ServerPlayers.TryGetValue(id, out var current) && ReferenceEquals(current, player))
         {
             ServerPlayers.TryRemove(id, out _);
+            Unindex(player);
             Clubs.OnlineClub.TryRemove(player.UserIdentification.mBlazeId, out _);
         }
         if (QueuedPlayers.TryGetValue(id, out var queued) && ReferenceEquals(queued.ServerPlayer, player))
@@ -114,7 +141,9 @@ public static class ServerManager
 
     public static bool RemoveServerPlayerByUserId(long userId)
     {
-        return ServerPlayers.TryRemove(userId, out _);
+        if (!ServerPlayers.TryRemove(userId, out var removed)) return false;
+        Unindex(removed);
+        return true;
     }
 
     public static bool RemoveQueuedPlayerByUserId(long userId)
@@ -144,7 +173,7 @@ public static class ServerManager
 
     public static ServerPlayer? GetServerPlayerByConnectionId(long connectionId)
     {
-        return ServerPlayers.Values.FirstOrDefault(serverPlayer => serverPlayer.BlazeServerConnection.ProtoFireConnection.ID == connectionId);
+        return ByConnection.TryGetValue(connectionId, out var player) && Listed(player) ? player : null;
     }
     
     public static ServerPlayer? GetServerPlayerByUserId(long userId)
@@ -154,7 +183,7 @@ public static class ServerManager
 
     public static ServerPlayer? GetServerPlayerByName(string name)
     {
-        return ServerPlayers.Values.FirstOrDefault(p => p.UserIdentification.mName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return ByName.TryGetValue(name, out var player) && Listed(player) ? player : null;
     }
 
     public static ServerGame? GetServerGame(ulong gameId)
@@ -162,13 +191,25 @@ public static class ServerManager
         return ServerGames.GetValueOrDefault(gameId);
     }
 
+    // The game whose members include this player: of the games the player was put into
+    // (ServerPlayer.Games, set before every join), one still on the server that holds it.
     public static ServerGame? GetServerGame(ServerPlayer serverPlayer)
     {
-        return ServerGames.Values.FirstOrDefault(serverGame => serverGame.ServerPlayers.Values.Contains(serverPlayer));
+        if (serverPlayer.Games is not { } games) return null;
+        long id = serverPlayer.UserIdentification.mAccountId;
+        foreach (var (game, _) in games)
+        {
+            if (ServerGames.TryGetValue(game.ReplicatedGameData.mGameId, out var listed) && ReferenceEquals(listed, game) &&
+                game.ServerPlayers.TryGetValue(id, out var member) && ReferenceEquals(member, serverPlayer))
+                return game;
+        }
+        return null;
     }
 
+    // A queued player is always held under its own account id (QueuedPlayer's constructor).
     public static QueuedPlayer? GetQueuedPlayer(ServerPlayer serverPlayer)
     {
-        return QueuedPlayers.Values.FirstOrDefault(queuedPlayer => queuedPlayer.ServerPlayer.Equals(serverPlayer));
+        return QueuedPlayers.TryGetValue(serverPlayer.UserIdentification.mAccountId, out var queued) &&
+               queued.ServerPlayer.Equals(serverPlayer) ? queued : null;
     }
 }
