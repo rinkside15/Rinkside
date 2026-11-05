@@ -6,6 +6,8 @@ Spectating is part of the running game. Nobody starts a separate copy of the gam
 - **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
 - **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 2D rink.
 
+Spectating is live: there is no delay (Blaze sends 0 s). Team Play, Versus, HUT and full 12-player lobbies can be watched (observer spec 6.7). What the spectator sees in the game's menus and HUD is in [spectate-ui.md](spectate-ui.md); the ordered first-run checks for everything are in [spectating-test-plan.md](spectating-test-plan.md).
+
 Nothing here has been run yet. See "Not verified" at the end.
 
 ## For viewers
@@ -164,7 +166,6 @@ Each copy binds the game's fixed ports, so one PC runs one copy at a time. To ru
 - Benched players stand outside the boards, so the website leaves them out.
 - The rink feed reads guest memory from its own thread, roughly 1,200 `ReadProcessMemory` calls a second. A sample can mix two ticks, which at worst is a display glitch.
 - The in-game join can be started from the poller's worker thread (C9 says its API takes any thread), and RequestSpectate's Started means the join began. The website reports Started as "Joined".
-- Until `src/online/observer.h` with `RequestSpectate` is merged in, `spectate_remote.cpp` answers every request with "failed" (its stand-in behind `__has_include`).
 
 ## Contract changes
 

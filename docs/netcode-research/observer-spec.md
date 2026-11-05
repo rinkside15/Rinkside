@@ -244,6 +244,13 @@ Nothing here has run. HYPOTHESIS items are listed in the branch report.
 - **C9 API** (observer.h): `Active`, `CatchingUp`, `SecondsBehindLive` (LIVE minus the sim's tick, at 30 ticks per second), `DelaySeconds` (RSDLY; -1 on the launcher path), `RequestLeave`, `CameraPreset`/`SetCameraPreset`/`NextFollowPlayer`, `WatchersOnThisGame` (RSWCH, on every copy), `LiveGamesHint` (nullptr), `RequestSpectate`, `RemoteSpectatePending`. Fallback camera keys: Q/E or LB/RB for presets, Tab or Y for the next player.
 - **Website Watch (`RequestSpectate`).** It injects an accepted Xbox invite (src/online/online.cpp `AcceptGameInvite`) whose XSESSION_INFO XNKID holds the game id big-endian in both halves, then broadcasts XN_LIVE_INVITE_ACCEPTED. The game's own invite flow then sends the JoinGame on its own thread. The server finds the game by id directly, or through FindByXnetSession. It returns Busy while a game is in the registry (lobby or match), in an offline match, or while another request is pending. It returns NotOnline when online is off or the Blaze pump has not run for 5 s. HYPOTHESIS: the invite flow names the game by the XNKID's first or second 4 bytes read big-endian, and it accepts an XNKID without the online-peer bit and an empty XNADDR.
 - **Live games in lists.** No client-side filter was found statically. s2-a3 finding 27 says a lobby room's game list shows games in any state (server side, GameManager.cs Matches), and the FE has an in-progress icon (`external/ion_online/artassets/gamesroomcarouselicons/gamesroom_inprogress.big`). So the list's content is decided by the server. Whether the room UI lets a user pick an in-progress entry is unverified.
+
+### 6.7 Versus/HUT and full lobbies (exp/observer-versus)
+
+Two items of section 9, done. Nothing here has run.
+- **Versus/HUT, `observer_versus.cpp`.** Modes other than the team modes 3/5/7/8/9/10 (the test sub_8313D450 makes) run on the 2-player comm, which keeps no ConnApi table and posts nothing for Empty. The feeder then takes `PairRules` (observer_modes.h, tested by tools/test_observer_pair.cpp): relay slots map to game index by rank, Empty waits, and with `NHL_VERSUS_REPEAT=1` (the observer's must equal the players') Empty repeats the last input once both slots have sent one. The 2-player receive sub_83210EE8 is muted. The game's own OSDK mode decides; the named mode (`NHL_OBSERVER_MODE`, or RSMODE on a C8 join) is only checked against it. HYPOTHESIS: relay slot rank = game index (D3).
+- **Full lobbies (A2-12), `observer_alias.cpp`.** With 12 players the local-index preset writes 12 (player 12's) instead of aborting, and aborts only above 12. While aliased, the type-2 receiver, CreatedPlayer apply and the drop handler run with gd+0xA4 = 13, and 29 own-flag tests on the local slot answer 0, so player 12 stays remote on this copy. Blaze gives such an observer mSlotId 12 (C7 `ObserverAliasSlot`).
+- **Per game.** `ResetRole()` clears the alias and the pair rules, so a runtime spectate join starts clean; `ResetFeed()` clears the pair rules at StartMatch.
 ## 7. Rig and test
 
 - **Script changes.**
@@ -288,8 +295,8 @@ Nothing here has run. HYPOTHESIS items are listed in the branch report.
 - **Headless referee** (plan 2.7): a non-FE join (Blaze places it without the lobby walk), a null GPU and audio, and the period-end callback sub_8330D1E0.
 - **Mid-match join (A3, F5):** decode bases or forwarded merged records, plus the forced faceoff join. The relay's full replay already covers late connects before the first faceoff.
 - **Spectator camera (S3):** hook sub_834665C0 for a broadcast look while keeping +0x1BC out of {5, 0xB}.
-- **Versus/HUT observers:** the 2-player comm feeder (r8 finding 3, slot −1 posts) and Magnum on both sides. This needs Versus on the relay (L5) first.
-- **Full lobbies (A2-12):** the aliased index P = 12 and its hooks: sub_832170E0 with gd+0xA4 = 0, sub_8330C9B0, and the local controller blocks.
+- **Versus/HUT observers:** done in 6.7.
+- **Full lobbies (A2-12):** done in 6.7.
 - **Online pause menu, match end** (r8 open question 9), and **drops** beyond the v1 rule.
 - **Production:** spectator relay fan-out, the 30 s / 5 s delay, the observer cap, hiding '@' members from room lists, a replay-log cap, the spectator NAT case (observer and player behind one IP), and security fix 11.
 
@@ -397,7 +404,7 @@ Four agents built against this in parallel. Changes are recorded here.
   - `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>`, `NHL_OBSERVER_MODE=<mode>`.
   - The copy reaches the match with no user input: it walks its own menus.
   - Blaze shows an observer session only its ticket's game, in every game list and room member list.
-- **C5. Launcher URL.** `rinkside://watch?name=&token=&stream=&mode=` (URL-encoded). The launcher starts the game with C4's env.
+- **C5. Launcher URL.** `rinkside://watch?name=&token=&stream=&mode=` (URL-encoded). The launcher starts the game with C4's env. No merged branch implements it: players watch in the game (C8) or by website Watch (C10).
 - **C6. Rink feed.**
   - An observer copy with `NHL_RINK_FEED=<match server URL>` and `NHL_RINK_FEED_KEY` posts `POST /api/rink/<gameId>` once a second, header `X-Rink-Key`.
   - Body: `{"t":<relay tick of the first sample>,"hz":10,"samples":[{"puck":[x,y,z],"players":[[side,num,x,y],...],"score":[h,a],"period":p,"clock":s},...]}`.
@@ -447,8 +454,13 @@ Four agents built against this in parallel. Changes are recorded here.
   - It lists every game the in-game lists offer as watchable (C8's test), watched or not.
   - `watchers` holds C8 spectators only, by gamertag. Minted copies (C1) have no gamertag; C2 still lists them.
   - C1 and C2 are unchanged.
-- **C10. Node path (rinkside-node, branch exp/spectate-node).**
+- **C10. Website Watch** (docs/spectating.md; branch exp/spectate-web).
+  - The website sends `POST /api/spectate {"gameId"}` with the viewer's website session. The match server keeps one request per account for 60 s.
+  - The viewer's open, online game long-polls `GET /api/spectate/pending?wait=25` with its account token (`src/online/spectate_remote.cpp`), hands the request to C9's `nhl::observer::RequestSpectate(gameId)`, and reports `joined|busy|not_online|failed` with `POST /api/spectate/ack`.
+  - The join itself is C8's "Website Watch" path. The website follows the outcome through `GET /api/spectate/status`.
+  - A copy started with `NHL_OBSERVER=1` never polls.
+- **Node path (rinkside-node, branch exp/spectate-node).** Not a numbered contract: the node side of C1-C3 and C11.
   - The node starts each relay with `--game-id <reserve game_id>` (left out when 0), and the relay inherits `NHL_DEDICATED_OBSERVER_KEY` from the node's environment (`relay.env` overrides). It must equal Blaze's ObserverKey.
   - Relay stdout `{"ev":"observer_hello","name","ip"}` goes up the link as `{"t":"observer_hello","uuid","name","ip"}` (matches NodeLink.cs). Dropped when the link is down.
-  - NEW, needs the C# side: Blaze sends `{"t":"revoke","uuid","name"}` on the link (no id, no reply) and the node writes `{"cmd":"revoke","name"}` to that game's relay stdin. ManagedCommand.cs has no `revoke` yet, and Blaze sends none.
+  - Revoke is C11: the node writes the link's `revoke` to that game's relay stdin.
 - **Not in the contract:** NHL_VERSUS_REPEAT. It is each copy's own env, and Blaze never sees it, so the mint answer cannot carry it. Whoever starts the observer copy must give it the same value as the players' copies (the rig passes one `-Env` to all three).

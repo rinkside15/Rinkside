@@ -1,8 +1,11 @@
 # Spectating in the game's own front end
 
 Branch `exp/spectate-ui`. The spectator itself (contract C8/C9, `src/online/observer*`) is
-the core's; this is what the player sees. **Nothing here has run.** Every item marked
-HYPOTHESIS is listed again under "To check".
+the core's; this is what the player sees. Players watch only from inside their running game:
+from the game browser, or by the website's Watch, which makes the open game join by itself
+(contract C10, [spectating.md](spectating.md)). **Nothing here has run.** Every item marked
+HYPOTHESIS is listed again under "To check"; the combined run order is in
+[spectating-test-plan.md](spectating-test-plan.md).
 
 ## What a player sees
 
