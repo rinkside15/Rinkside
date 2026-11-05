@@ -104,4 +104,17 @@ bool UploadDesyncTrace(const std::string& data);
 // POST /api/netstats. Blocks: call it from the probe's own thread.
 bool PostNetstats(const std::string& json);
 
+// The website's Watch (contract C10, src/online/spectate_remote.cpp): a match the player asked
+// to watch from the website, taken once (GET /api/spectate/pending); nothing when there is
+// none or the server can't be reached. Each poll also tells the server this game is open.
+struct SpectateAsk {
+  std::string id;
+  uint64_t game_id = 0;
+  std::string mode;
+};
+std::optional<SpectateAsk> TakeSpectateRequest();
+// What became of it: "joined", "busy", "not_online" or "failed" (POST /api/spectate/ack).
+// Both block: call them from the poller's own thread.
+bool AckSpectate(const std::string& id, const std::string& result);
+
 }  // namespace nhl::account

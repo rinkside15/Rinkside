@@ -462,4 +462,26 @@ bool SendGlobalChat(const std::string& text) {
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump()).status == 200;
 }
 
+std::optional<SpectateAsk> TakeSpectateRequest() {
+  Client& c = TheClient();
+  if (!c.Available()) return {};
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/spectate/pending");
+  if (r.status != 200 || !r.body.is_object()) return {};
+  SpectateAsk ask;
+  ask.id = StringOr(r.body, "id");
+  const std::string game = StringOr(r.body, "gameId");
+  ask.mode = StringOr(r.body, "mode");
+  if (ask.id.empty() || game.empty() || game.size() > 19 || game.find_first_not_of("0123456789") != std::string::npos)
+    return {};
+  ask.game_id = std::strtoull(game.c_str(), nullptr, 10);
+  return ask;
+}
+
+bool AckSpectate(const std::string& id, const std::string& result) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/spectate/ack", Json{{"id", id}, {"result", result}}.dump())
+             .status == 200;
+}
+
 }  // namespace nhl::account
