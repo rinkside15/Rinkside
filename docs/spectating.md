@@ -2,8 +2,9 @@
 
 Spectating is part of the running game. Nobody starts a separate copy of the game to watch.
 
-- **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game, a few seconds behind live. The game and server agents write this part: `src/online/observer*`, the Blaze server and the relay.
-- **On the website.** Each live game shows how many people are watching it, a line saying how to watch in the game and, when an operator runs one, a live 2D rink.
+- **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `src/online/observer*`, the Blaze server and the relay.
+- **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
+- **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 2D rink.
 
 Nothing here has been run yet. See "Not verified" at the end.
 
@@ -15,7 +16,31 @@ Nothing here has been run yet. See "Not verified" at the end.
 2. Open **Online > Lobby**, then the lobby for the game's mode (Team Play, Versus...).
 3. Matches in progress are listed as live. Pick one to watch it.
 
-You see the match 30 seconds behind live in ranked and club games, and 5 seconds behind in other games. The website's game cards say the same thing ("Watch it in your game: Online > Lobby > ... lobby, then pick this match.") and show how many people are watching.
+The website's cards for watchable games say the same thing ("Watch it in your game: Online > Lobby > ... lobby, then pick this match.") and show how many people are watching.
+
+### Watch from the website
+
+1. Sign in on the website, with the same account as in the RinkSide launcher.
+2. Press **Watch** on a live game. Only games the in-game lobby can show have the button.
+3. Your game, open and online, joins the match by itself. Keep the page open and it says how it went:
+
+| The page says | Meaning |
+|---|---|
+| Your game is joining… | Your game took the request and is joining. |
+| Open RinkSide to watch: it will join within a minute. | Your game hasn't checked in lately. Start it from the launcher and go online: it picks the request up if that happens within a minute. |
+| Joined: enjoy the match. | You're watching. |
+| You're in a match: finish it first. | Your game is playing a match, so it didn't leave it. |
+| Couldn't join: go online in your game, then press Watch again. | Your game is open but not online. |
+| Couldn't join. | The join failed, or a minute passed with no answer. |
+
+Not signed in, Watch offers sign-in and shows the in-game way instead.
+
+How it works:
+
+1. The website calls `POST /api/spectate {"gameId"}` with your website session. The match server keeps one request per account for 60 s.
+2. Your game asks the match server every 3 s (`GET /api/spectate/pending`, with the account token the launcher gave it; `src/online/spectate_remote.cpp`).
+3. It hands a request to the in-game join (`nhl::observer::RequestSpectate`, contract C9) and reports back with `POST /api/spectate/ack`.
+4. The website asks `GET /api/spectate/status` every 2 s, for up to a minute.
 
 ### Live rink on the website
 
@@ -25,7 +50,7 @@ Press **Live rink** on a game that has one. A rink drawn from above shows:
 - the away team in red;
 - the puck in black (white in the dark theme).
 
-Above it are the score, period and clock. The rink runs 30 seconds behind live. Only games an operator runs a rink copy for have the button (see below).
+Above it are the score, period and clock. Only games an operator runs a rink copy for have the button (see below).
 
 ## For operators
 
@@ -34,17 +59,21 @@ Above it are the score, period and clock. The rink runs 30 seconds behind live. 
 | Setting | Environment fallback | What it does |
 |---|---|---|
 | `--blaze-api http://<host>:<ApiServerPort>/<ApiServerIdentifier>` | `RINKSIDE_BLAZE_API` | The Blaze server's API, e.g. `http://127.0.0.1:8082/nhl14`. |
-| `--observer-key-file <file>` | `RINKSIDE_OBSERVER_KEY` | The Blaze server's `ObserverKey`. With this key and `--blaze-api`, the match server reads who is watching (C2) every 5 s. |
+| `--observer-key-file <file>` | `RINKSIDE_OBSERVER_KEY` | The Blaze server's `ObserverKey`. With this key and `--blaze-api`, the match server reads the watchable games every 5 s (`GET <blaze api>/spectatable`), with their mode and spectators. The website's Watch needs it. |
 | `--rink-key-file <file>` | `RINKSIDE_RINK_KEY` | The key rink copies post with. The live rink is on only with it. |
 
 Routes (the module docstring has the full list):
 
-- `GET /api/lobbies` gives each game `"watchers": ["@Observer1", ...]` when watcher lists are on. With a rink key it also gives `"rink": true|false`. The website shows the in-game how-to line only on games being played, and only from a server with watcher lists on.
+- `GET /api/lobbies` gives each game `"watchable": true|false` and `"watchers": ["@Observer1", ...]` when the list is on. With a rink key it also gives `"rink": true|false`. The website shows Watch and the in-game how-to line only on watchable games.
+- `POST /api/spectate`, `GET /api/spectate/pending`, `POST /api/spectate/ack` and `GET /api/spectate/status`: the website's Watch, above.
+  - All four take the account's sign-in token.
+  - At most 10 presses per account every 5 minutes (`SPECTATES_PER_ACCOUNT`, `SPECTATE_WINDOW`).
+  - Requests live in memory, so a restart drops them.
 - `POST /api/rink/<gameId>` (header `X-Rink-Key`) takes one batch a second.
   - The server keeps the last 90 batches per game and checks every field.
   - Up to 64 games at once.
 - `GET /api/rink/<gameId>/stream` serves server-sent events.
-  - One event per batch, each held back 30 s (`RINK_DELAY`: the longer spectator delay, used for every game).
+  - One event per batch, sent as soon as it arrives (the batches are a second long).
   - A `: keepalive` comment every 15 s.
   - An `end` event once the game has gone quiet for 90 s.
   - At most 200 streams at once, each on its own server thread.
@@ -119,7 +148,8 @@ Each copy binds the game's fixed ports, so one PC runs one copy at a time. To ru
 - The game's world units are metres, with x along the rink's length. The website draws a 61 x 26 m rink. If the dots crowd the centre or fall off the ice, set `NHL_RINK_FEED_SCALE`.
 - Benched players stand outside the boards, so the website leaves them out.
 - The rink feed reads guest memory from its own thread, roughly 1,200 `ReadProcessMemory` calls a second. A sample can mix two ticks, which at worst is a display glitch.
-- The how-to line shows on every game being played. The website can't tell which games the in-game lobby lists as watchable: peer-hosted games, for example, are not.
+- The in-game join can be started from the poller's worker thread (C9 says its API takes any thread), and RequestSpectate's Started means the join began. The website reports Started as "Joined".
+- Until `src/online/observer.h` with `RequestSpectate` is merged in, `spectate_remote.cpp` answers every request with "failed" (its stand-in behind `__has_include`).
 
 ## Contract changes
 
