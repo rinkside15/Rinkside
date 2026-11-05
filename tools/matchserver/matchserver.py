@@ -112,6 +112,15 @@ production - passwords and tokens travel in request bodies/headers):
            game host's relay tick log, streamed by rinkside-node as it is written and appended to
            --ticklog-dir/<uuid>.jsonl (ticklogs.py has the MAC and offset rules); only with --node-keys
 
+    POST   /api/watch  {"player"}                         -> {"link", "delay", "gameId"}: an observer for
+           the game that player is in (the Blaze server's mint, spectate.py) as a rinkside://watch
+           link for the launcher; WATCHES_PER_IP every WATCH_WINDOW seconds per address. Only with
+           --blaze-api and an observer key. /api/lobbies then adds "watchers" (names) to each game
+    POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a second of an observer
+           copy's 2D rink (src/online/rink_feed.cpp); only with a rink key
+    GET    /api/rink/<gameId>/stream                     -> server-sent events, one per batch, each
+           held back by the game's spectator delay, a comment every 15 s; "end" when it stops
+
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
     POST   /api/friends          {"username"}            -> {"status": "requested" | "friends"}
@@ -153,6 +162,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import pathlib
 import re
 import secrets
@@ -166,6 +176,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from spectate import Observers, RinkFeed, SpectateError, RINK_MAX_BODY
 
 log = logging.getLogger("matchserver")
 
@@ -255,6 +267,8 @@ MAX_NETSTATS = 64 * 1024
 # Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
 # at each match end, so this leaves room for many matches ending at once.
 TELEMETRY_POSTS_PER_MIN = 600
+# Watch presses per address: each one makes the Blaze server hold an observer ticket.
+WATCHES_PER_IP, WATCH_WINDOW = 6, 300
 MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
 
 RELAY_MAGIC = b"NHLR"
@@ -2847,10 +2861,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
                  cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False,
-                 ticklogs=None):
+                 ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None):
     chat = chat or GlobalChat()
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
+    watches = RateLimit(WATCHES_PER_IP, WATCH_WINDOW)
+    observers = observers or Observers(None, None)
+    rink = rink or RinkFeed(None)
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
@@ -2886,6 +2903,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     g["quality"] = quality
                 if events:
                     g["events"] = events
+            # Who is watching it (the Blaze server's observer list, polled every few seconds).
+            if observers.enabled:
+                g["watchers"] = observers.watchers(g["id"])
+            # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
+            if rink.enabled:
+                g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
@@ -3165,6 +3188,49 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(out)
 
+        def _watch(self, b: dict) -> dict:
+            """Watch: an observer for the game a player is in, as the launcher's link."""
+            player = str(b.get("player", ""))
+            ip = self._ip()
+            wait = watches.wait(ip)
+            if wait:
+                raise _too_many(wait)
+            # Only players the Blaze server says are in a game: the mint is never asked about
+            # arbitrary names.
+            if not any(p.lower() == player.lower() for g in presence.games() for p in g["players"]):
+                raise ApiError(404, "that player isn't in a game right now")
+            watches.add(ip)
+            try:
+                mint = observers.mint(player)
+            except SpectateError as e:
+                raise ApiError(e.status, e.message)
+            log.info("watch: %s for %s's game %s", mint["name"], player, mint["gameId"])
+            return {"link": Observers.link(mint), "delay": mint["delay"], "gameId": mint["gameId"]}
+
+        def _rink_stream(self, game_id: str) -> None:
+            """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
+            if not rink.live(game_id):
+                raise ApiError(404, "no rink for that game")
+            if not rink.open_stream():
+                raise ApiError(503, "too many people are watching rinks; try again in a minute")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                self.close_connection = True
+
+                def write(data: bytes) -> None:
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                try:
+                    rink.stream(game_id, observers.delay(game_id), write)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                    pass  # the viewer left
+            finally:
+                rink.close_stream()
+
         def _server_post(self, path: str, run) -> None:
             """Answers a result post from the Blaze server once per Idempotency-Key."""
             key = self.headers.get("Idempotency-Key", "")
@@ -3341,6 +3407,18 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
                     self._send(200, lobby_listing())
+                elif method == "POST" and path == "/api/watch":
+                    self._send(200, self._watch(self._body()))
+                elif method == "POST" and (m := re.fullmatch(r"/api/rink/([^/]+)", path)) and rink.enabled:
+                    raw = self._raw_body(RINK_MAX_BODY)  # read first: a reply before the body resets the connection
+                    if not rink.check_key(self.headers.get("X-Rink-Key", "")):
+                        raise ApiError(403, "bad rink key")
+                    try:
+                        self._send(200, {"samples": rink.ingest(m.group(1), raw)})
+                    except SpectateError as e:
+                        raise ApiError(e.status, e.message)
+                elif method == "GET" and (m := re.fullmatch(r"/api/rink/([^/]+)/stream", path)) and rink.enabled:
+                    self._rink_stream(m.group(1))
                 elif method == "GET" and path == "/api/online":
                     if self._token():  # RinkSide's poll keeps its player online
                         try:
@@ -3501,8 +3579,11 @@ class MatchServer:
                  discord_public_key: str | None = None, gmc_template: str | None = None,
                  telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True,
                  node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
-                 ticklog_max_gb: float = 5):
+                 ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
+                 rink_key: str | None = None):
         self.accounts = Accounts(db)
+        self.observers = Observers(blaze_api, observer_key)  # Watch buttons, watcher lists
+        self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
@@ -3546,12 +3627,13 @@ class MatchServer:
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
-            ticklogs=self.ticklogs))
+            ticklogs=self.ticklogs, observers=self.observers, rink=self.rink))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
         self.relay.start()
         self.tunnel.start()
+        self.observers.start()
         if self.pictures.enabled:
             self.pictures.start()
         if self.bot.enabled:
@@ -3609,6 +3691,13 @@ def main() -> None:
                     default=14, help="days shipped tick logs are kept (default 14)")
     ap.add_argument("--ticklog-max-gb", type=float, default=5,
                     help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
+    ap.add_argument("--blaze-api", default=os.environ.get("RINKSIDE_BLAZE_API"),
+                    help="the Blaze server's API, http://<host>:<ApiServerPort>/<ApiServerIdentifier> "
+                    "(env RINKSIDE_BLAZE_API): Watch buttons and watcher lists, with an observer key")
+    ap.add_argument("--observer-key-file", help="file holding the Blaze server's ObserverKey "
+                    "(else env RINKSIDE_OBSERVER_KEY); watching is off without one")
+    ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
+                    "(their NHL_RINK_FEED_KEY; else env RINKSIDE_RINK_KEY); the rink is off without one")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3633,6 +3722,12 @@ def main() -> None:
     discord_secret = None
     if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
         discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
+    def secret(path: str | None, env: str) -> str | None:
+        """A key from its file, else from the environment."""
+        if path:
+            return pathlib.Path(path).read_text().strip() or None
+        return os.environ.get(env) or None
+
     bot_token = None
     if args.discord_bot_token_file and pathlib.Path(args.discord_bot_token_file).is_file():
         bot_token = pathlib.Path(args.discord_bot_token_file).read_text().strip() or None
@@ -3641,7 +3736,13 @@ def main() -> None:
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
                          args.upload_guard == "on", args.node_keys, args.ticklog_dir, args.ticklog_days,
-                         args.ticklog_max_gb)
+                         args.ticklog_max_gb, args.blaze_api,
+                         secret(args.observer_key_file, "RINKSIDE_OBSERVER_KEY"),
+                         secret(args.rink_key_file, "RINKSIDE_RINK_KEY"))
+    if not server.observers.enabled:
+        log.info("watching is off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
+    if not server.rink.enabled:
+        log.info("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)")
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:
