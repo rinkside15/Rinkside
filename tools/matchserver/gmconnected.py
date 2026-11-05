@@ -338,6 +338,7 @@ class GmConnected:
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
+        log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])  # matchserver.py -v
         try:
             return self.route(method, p, q, b, me)
         except Exception:  # noqa: BLE001 - one bad request must not stop the service
@@ -411,10 +412,6 @@ class GmConnected:
                        (json.dumps(info), json.dumps(settings), league))
             db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
                            [(league, t, tier, v) for (t, tier), v in DEFAULT_STATES.items()])
-            # Its first schedule period, as an advance makes the next ones: the hub shows its dates
-            # and the team's games in it. Without one the hub showed two empty days (26-27 Sep, the
-            # games begin on the 29th) until the first advance.
-            self.set_period(db, league, info, settings, LEAGUE_START_DAY)
             member = {"competitionid": league, "id": 1, "teamid": b.get("teamid", 0), "personaid": me,
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
@@ -1007,9 +1004,6 @@ def game_date(year, month, day):
 
 
 DAY_ZERO = datetime.date(1900, 1, 1)  # the game's day numbers count from it
-# The day a new league begins (2015-09-26; src/online/gmc_fixes.cpp kLeagueStart): its first period
-# starts then, a few days before the template's first games.
-LEAGUE_START_DAY = 42271
 
 
 def day_number(d):
