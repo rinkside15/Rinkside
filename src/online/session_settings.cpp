@@ -26,11 +26,12 @@
 //
 // NHL_SESSION_TRACE=1 logs Team Play's view rows; NHL_SESSION_SETTINGS=0 turns all this off.
 //
-// STATUS (2026-11-04, rig): the OCS view (Team Play's Create Game Session, the lobby's) gets
-// both changes (its rows dumped: Ejections visible after Penalties, Club Rules value and
-// default 1), yet the screen still lists the old rows with Club Rules off; it only offers
-// Restore Default Settings now. The screen's rows come from elsewhere (the OSDK settings
-// adaptor behind online.core.settings.SettingManager): not done.
+// What the Create Game Session screen shows is not the view's rows but the settings group's own
+// settings (the settings adaptor: SetContext sub_8327BD60, GetSettingsArray sub_8327BE20): a
+// setting's bytes +12 (changeable), +13 (shown) and +57 (sent as a game attribute), and its
+// value object at +52 (+52 current value, +56 default). The lobby's sessions use the room view
+// O_V_ROOM. So Ejections gets Penalties' flags when those settings are listed and when the
+// session is made, and Club Rules starts at its default (on) each time they are opened.
 
 #include <atomic>
 #include <cstdint>
@@ -186,6 +187,24 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base) {
 
 }  // namespace nhl::online
 
+// Dumps a view's rows (NHL_SESSION_TRACE).
+void DumpRows(uint8_t *base, uint32_t view) {
+  const uint32_t count = LoadWord(base, view + 32), data = LoadWord(base, view + 28);
+  for (uint32_t i = 0; i < count && i < 64 && data; ++i) {
+    const uint32_t e = LoadWord(base, data + 4 * i);
+    REXLOG_INFO("[session-settings]  {} row {} '{}' flags {:08X} value '{}' default '{}'", Text(base, view + 52), i,
+                Text(base, LoadWord(base, e + 12)), LoadWord(base, e + 20), Text(base, e + 24), Text(base, e + 36));
+  }
+}
+
+// The lobby room's session view, O_V_ROOM: set up (sub_831EBBF0) each time a room's session is.
+void RoomView(PPCContext &ctx, uint8_t *base, uint32_t view) {
+  if (Trace()) {
+    REXLOG_INFO("[session-settings] room view {:08X}", view);
+    DumpRows(base, view);
+  }
+}
+
 extern "C" REX_FUNC(sub_831E99E8) {
   g_otp_views = true;
   __imp__sub_831E99E8(ctx, base);
@@ -196,7 +215,12 @@ extern "C" REX_FUNC(sub_831E76E0) {
   if (Trace() && !g_otp_views)
     REXLOG_INFO("[session-settings] other view {:08X} {} row '{}' (default {})", ctx.r3.u32, Text(base, ctx.r3.u32 + 52),
                 Text(base, ctx.r4.u32), int32_t(ctx.r9.u32));
-  if (!g_otp_views || !Enabled()) return __imp__sub_831E76E0(ctx, base);
+  if (!g_otp_views || !Enabled()) {
+    const uint32_t view = ctx.r3.u32, key = ctx.r4.u32;
+    __imp__sub_831E76E0(ctx, base);
+    if (Enabled() && Text(base, view + 52) == "O_V_ROOM" && IsText(base, key, "SHSKMTCH")) RoomView(ctx, base, view);
+    return;
+  }
   const uint32_t view = ctx.r3.u32, key = ctx.r4.u32, deflt = ctx.r9.u32;
   const uint64_t r5 = ctx.r5.u64, r6 = ctx.r6.u64, r7 = ctx.r7.u64;
   if (Trace())
@@ -227,4 +251,115 @@ extern "C" REX_FUNC(sub_831E76E0) {
       }
     }
   }
+}
+
+// NHL_SESSION_TRACE: the Apt settings adaptor's SetContext(group, view) and GetSettingsArray().
+REX_EXTERN(__imp__sub_8326E018);
+REX_EXTERN(__imp__sub_8326E078);
+extern "C" REX_FUNC(sub_8326E018) {
+  __imp__sub_8326E018(ctx, base);
+  if (Trace()) {
+    const uint32_t adaptor = REX_LOAD_U32(0x83C1AB7C);
+    const uint32_t group = adaptor ? REX_LOAD_U32(adaptor + 96) : 0, vt = group ? REX_LOAD_U32(group) : 0;
+    REXLOG_INFO("[session-settings] adaptor {:08X} SetContext: group object {:08X} vtable {:08X} [28] {:08X} [32] {:08X}",
+                adaptor, group, vt, vt ? REX_LOAD_U32(vt + 28) : 0, vt ? REX_LOAD_U32(vt + 32) : 0);
+  }
+}
+extern "C" REX_FUNC(sub_8326E078) {
+  __imp__sub_8326E078(ctx, base);
+}
+
+// NHL_SESSION_TRACE: the settings adaptor's SetContext(group name, view name) (sub_8327BD60):
+// the group (this+24) and view (this+28) it found.
+REX_EXTERN(__imp__sub_8327BD60);
+
+
+// The settings adaptor's SetContext (sub_8327BD60): a screen opens a group's view. A setting's
+// value object (setting +52) holds its value count (+48), current value (+52) and default
+// (+56). Club Rules' default is 1 (DefineEjections), but a session's settings keep the value
+// of the last one; opening a Team Play session's settings (O_V_ROOM, OCS) starts Club Rules
+// at its default again (on), which the player can still turn off there.
+void StartClubRulesOn(uint8_t *base, uint32_t adaptor_settings) {
+  if (!Enabled() || !adaptor_settings) return;
+  const uint32_t g = REX_LOAD_U32(adaptor_settings + 24), v = REX_LOAD_U32(adaptor_settings + 28);
+  const std::string name = v ? Text(base, v + 52) : "";
+  if (Trace()) REXLOG_INFO("[session-settings] SetContext -> group {:08X} view {:08X} '{}'", g, v, name);
+  if (!g || (name != "O_V_ROOM" && name != "OCS")) return;
+  const uint32_t n = REX_LOAD_U32(g + 36), data = REX_LOAD_U32(g + 32);
+  for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
+    const uint32_t e = REX_LOAD_U32(data + 4 * i);
+    if (!IsText(base, e + 20, "CLBRULE")) continue;
+    const uint32_t value = REX_LOAD_U32(e + 52);
+    if (!value || REX_LOAD_U32(value + 48) != 2 || REX_LOAD_U32(value + 56) != 1) return;
+    REX_STORE_U32(value + 52, 1);
+    if (Trace()) REXLOG_INFO("[session-settings] {}: OTP Club Rules start on", name);
+  }
+}
+
+// The settings adaptor's GetSettingsArray (sub_8327BE20; this+24 the group, this+28 the view)
+// lists the group's settings by their own flags: byte +12 changeable, +13 shown, +57 sent as a
+// game attribute; the game sets them for the settings a screen uses. In a Team Play session's
+// settings (the lobby's room view O_V_ROOM, Create Game Session's OCS) Ejections gets
+// Penalties' flags, so its row follows Penalties and the session carries it.
+void ShowEjections(uint8_t *base, uint32_t adaptor_settings) {
+  if (!Enabled() || !g_ready || !adaptor_settings) return;
+  const uint32_t g = REX_LOAD_U32(adaptor_settings + 24), v = REX_LOAD_U32(adaptor_settings + 28);
+  const std::string name = v ? Text(base, v + 52) : "";
+  if (!g || (name != "O_V_ROOM" && name != "OCS")) return;
+  const uint32_t n = REX_LOAD_U32(g + 36), data = REX_LOAD_U32(g + 32);
+  uint32_t pen = 0, eject = 0;
+  for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
+    const uint32_t e = REX_LOAD_U32(data + 4 * i);
+    if (IsText(base, e + 20, "GPEN")) pen = e;
+    if (IsText(base, e + 20, "godTournyRND")) eject = e;
+  }
+  if (!pen || !eject) return;
+  for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(eject + at, REX_LOAD_U8(pen + at));
+  if (Trace()) REXLOG_INFO("[session-settings] {}: Ejections flagged as Penalties", name);
+}
+
+REX_EXTERN(__imp__sub_8327BE20);
+extern "C" REX_FUNC(sub_8327BE20) {
+  ShowEjections(base, ctx.r3.u32);
+  __imp__sub_8327BE20(ctx, base);
+}
+
+// NHL_SESSION_TRACE: the matchmaking adaptor's CreateSession (sub_8326AAB0).
+REX_EXTERN(__imp__sub_8326AAB0);
+extern "C" REX_FUNC(sub_8326AAB0) {
+  if (Trace()) {
+    const uint32_t adaptor = REX_LOAD_U32(0x83C1A944), mm = adaptor ? REX_LOAD_U32(adaptor + 96) : 0,
+                   vt = mm ? REX_LOAD_U32(mm) : 0;
+    REXLOG_INFO("[session-settings] CreateSession: matchmaker {:08X} vtable {:08X} [44] {:08X}", mm, vt,
+                vt ? REX_LOAD_U32(vt + 44) : 0);
+  }
+  // Right before the session is made, as when its settings were listed.
+  const uint32_t settings_adaptor = REX_LOAD_U32(0x83C1AB7C);
+  ShowEjections(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
+  __imp__sub_8326AAB0(ctx, base);
+}
+
+// NHL_SESSION_TRACE: the game session manager's create (sub_832C19B0: 'gses' manager vtbl[52] fills
+// the session's settings from a view, vtbl[4] makes it).
+REX_EXTERN(__imp__sub_832C19B0);
+extern "C" REX_FUNC(sub_832C19B0) {
+  const uint32_t params = ctx.r1.u32 - 592 + 80;
+  if (Trace()) REXLOG_INFO("[session-settings] create session from view '{}', params {:08X}", Text(base, ctx.r4.u32), params);
+  __imp__sub_832C19B0(ctx, base);
+  if (Trace()) {
+    for (uint32_t o = 0; o < 436; o += 32) {
+      std::string w;
+      for (uint32_t k = 0; k < 32; k += 4) {
+        const uint32_t v = REX_LOAD_U32(params + o + k);
+        w += fmt::format(" {:08X}", v);
+      }
+      REXLOG_INFO("[session-settings]  params +{:03X}:{}", o, w);
+    }
+  }
+}
+
+extern "C" REX_FUNC(sub_8327BD60) {
+  const uint32_t self = ctx.r3.u32;
+  __imp__sub_8327BD60(ctx, base);
+  StartClubRulesOn(base, self);
 }
