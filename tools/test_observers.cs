@@ -138,8 +138,10 @@ internal static class ObserverTests
         Check(game.Watchers().Select(w => w.UserIdentification.mAccountId).OrderBy(i => i).SequenceEqual(new long[] { 1, 2, 9 }),
               "the watchers are the players and the observer");
         Check(!game.ServerPlayers.ContainsKey(9) && !game.ReplicatedGamePlayers.ContainsKey(9), "the observer is no player and has no roster entry");
-        Check(observer.Observer.Replay is { Count: 1 } r && r[0].From == GameState.PRE_GAME && r[0].To == GameState.IN_GAME,
+        Check(observer.Observer.Replay is { Count: 1 } r && r[0] is ServerGame.StateChanged { From: GameState.PRE_GAME, To: GameState.IN_GAME },
               "joining mid-match, it is set up as the lobby was and the change to IN_GAME follows");
+        Check(game.SinceLobby(GameState.IN_GAME) is [ServerGame.StateChanged { Roster.Count: 2 }],
+              "the roster as the match began goes with it (a player who left since is in it, then leaves)");
         Check(game.Watchers().Count() == 3 && game.ReplicatedGamePlayers.Count == 2, "it is no player");
         Check(spaceBefore && !game.HasSpaceForPlayer() && game.PlayerCapacity() == 2, "its slot is no player's place (C7)");
         var free = typeof(ServerGame).GetMethod("FirstFreeSlotId", BindingFlags.Instance | BindingFlags.NonPublic)!;

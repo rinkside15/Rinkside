@@ -845,14 +845,32 @@ internal class GameManager : GameManagerBase.Server
                 mGameId = gameId, mPlayerId = self, mPlayerState = PlayerState.ACTIVE_CONNECTED
             });
             NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = self });
-            // Joined mid-match: the state changes the players heard after their lobby, in order,
-            // as they came after the players' own joins completed. HYPOTHESIS: its game then
-            // walks setup and loads as theirs did.
+            // Joined mid-match: what the players heard after their lobby, in order, as it came
+            // after the players' own joins completed: state changes, and players who left or
+            // joined since. HYPOTHESIS: its game then walks setup and loads as theirs did, and
+            // drops a departed player from its roster where a copy there from the start did.
             var ticket = observer.Observer!;
-            List<(GameState From, GameState To)>? replay;
+            List<ServerGame.GameEvent>? replay;
             lock (ticket) (replay, ticket.Replay) = (ticket.Replay, null);
-            foreach (var (_, to) in replay ?? new())
-                NotifyGameStateChangeAsync(observer.BlazeServerConnection, new NotifyGameStateChange { mGameId = gameId, mNewGameState = to }, true);
+            foreach (var e in replay ?? new())
+                switch (e)
+                {
+                    case ServerGame.StateChanged s:
+                        NotifyGameStateChangeAsync(observer.BlazeServerConnection, new NotifyGameStateChange { mGameId = gameId, mNewGameState = s.To }, true);
+                        break;
+                    case ServerGame.PlayerLeft l:
+                        NotifyPlayerRemovedAsync(observer.BlazeServerConnection, new NotifyPlayerRemoved
+                        {
+                            mPlayerRemovedTitleContext = 0, mGameId = gameId, mPlayerId = l.PlayerId, mPlayerRemovedReason = l.Reason
+                        }, true);
+                        break;
+                    // HYPOTHESIS: joining and its completion back to back stand for what the
+                    // players heard over that player's connect.
+                    case ServerGame.PlayerJoined j:
+                        NotifyPlayerJoiningAsync(observer.BlazeServerConnection, new NotifyPlayerJoining { mGameId = gameId, mJoiningPlayer = j.Player }, true);
+                        NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = j.Player.mPlayerId }, true);
+                        break;
+                }
         }
     }
 

@@ -25,12 +25,29 @@ public class ServerGame
     // everything about an observer goes to players only, or to that observer only.)
     public IEnumerable<ServerPlayer> Watchers() => ServerPlayers.Values.Concat(Observers.Values.Select(o => o.Player));
 
-    // The game's state changes (AdvanceGameState), oldest first: an observer joining mid-match is
-    // set up as the lobby was, then hears the changes the players heard since (AddObserver).
-    private readonly List<(GameState From, GameState To)> _states = new();
+    // What the members heard about the game after their setup, oldest first: state changes
+    // (AdvanceGameState) and players joining and leaving. An observer joining mid-match is set up
+    // as the game was when it last left its lobby, with that roster, then hears every event since
+    // in order, as a copy there from the start did (AddObserver, GameManager.ObserverMesh). The
+    // relay replays every round from the first, so its roster then lines up with the inputs.
+    public abstract record GameEvent;
+    // Roster: the players when the game left its lobby (set on that change only).
+    public sealed record StateChanged(GameState From, GameState To, List<ReplicatedGamePlayer>? Roster = null) : GameEvent;
+    public sealed record PlayerJoined(ReplicatedGamePlayer Player) : GameEvent;
+    public sealed record PlayerLeft(long PlayerId, PlayerRemovedReason Reason) : GameEvent;
+    private readonly List<GameEvent> _events = new();
+
+    private static bool Lobby(GameState s) => s is GameState.INITIALIZING or GameState.PRE_GAME;
+
     public void NoteState(GameState from, GameState to)
     {
-        lock (_states) _states.Add((from, to));
+        var roster = Lobby(from) && !Lobby(to) ? ReplicatedGamePlayers.Values.ToList() : null;
+        lock (_events) _events.Add(new StateChanged(from, to, roster));
+    }
+
+    private void Note(GameEvent e)
+    {
+        lock (_events) _events.Add(e);
     }
 
     // A relay with an input stream (a dedicated game server): only its games take observers. A
@@ -356,6 +373,7 @@ public class ServerGame
         }, true);
         TelemetryForwarder.Joined(this, replicatedGamePlayer.mSlotId, roster);
 
+        Note(new PlayerJoined(replicatedGamePlayer));
         Watchers().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
             mGameId = ReplicatedGameData.mGameId,
@@ -389,15 +407,20 @@ public class ServerGame
             foreach (var (k, v) in connection) data.mGameAttribs[k] = v;
         }
         var replay = SinceLobby(data.mGameState);
-        if (replay.Count > 0) data.mGameState = replay[0].From;
+        var roster = ReplicatedGamePlayers.Values.ToList();
+        if (replay.Count > 0 && replay[0] is StateChanged { Roster: { } atStart } start)
+        {
+            data.mGameState = start.From;
+            roster = atStart;
+        }
         observer.Observer!.Replay = replay;
         Observers[observer.UserIdentification.mAccountId] = (observer, entry);
         Logger.Info($"game {data.mGameId}: observer {observer.UserIdentification.mName} joined in slot {slot}" +
-                    (replay.Count > 0 ? $", set up as {data.mGameState} with {replay.Count} state changes to follow" : ""));
+                    (replay.Count > 0 ? $", set up as {data.mGameState} with {roster.Count} players and {replay.Count} events to follow" : ""));
         GameManagerBase.Server.NotifyGameSetupAsync(observer.BlazeServerConnection, new NotifyGameSetup
         {
             mGameData = data,
-            mGameRoster = Zamboni3.Observers.Roster(ReplicatedGamePlayers.Values, p => p.mSlotId, entry),
+            mGameRoster = Zamboni3.Observers.Roster(roster, p => p.mSlotId, entry),
             mGameSetupReason = JoinedReason()
         }, true);
         WatchCountChanged();
@@ -420,16 +443,15 @@ public class ServerGame
             });
     }
 
-    // The state changes since the game last left its lobby (INITIALIZING or PRE_GAME); none
-    // while it is in its lobby.
-    public List<(GameState From, GameState To)> SinceLobby(GameState now)
+    // The events since the game last left its lobby (INITIALIZING or PRE_GAME), that change
+    // first; none while it is in its lobby.
+    public List<GameEvent> SinceLobby(GameState now)
     {
-        static bool Lobby(GameState s) => s is GameState.INITIALIZING or GameState.PRE_GAME;
         if (Lobby(now)) return new();
-        lock (_states)
+        lock (_events)
         {
-            int i = _states.FindLastIndex(s => Lobby(s.From) && !Lobby(s.To));
-            return i < 0 ? new() : _states.Skip(i).ToList();
+            int i = _events.FindLastIndex(e => e is StateChanged { Roster: not null });
+            return i < 0 ? new() : _events.Skip(i).ToList();
         }
     }
 
@@ -483,6 +505,7 @@ public class ServerGame
             MatchStartedAt = null;
         }
 
+        Note(new PlayerLeft(leaver.UserIdentification.mBlazeId, reason));
         Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mPlayerRemovedTitleContext = 0,

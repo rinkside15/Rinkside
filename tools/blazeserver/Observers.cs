@@ -21,8 +21,9 @@ public sealed class ObserverTicket(string name, string token, ulong gameId, Date
     public bool Spectator { get; init; }
     // Addresses whose relay hello carried this ticket's token (ObserverStream.Hello).
     public ConcurrentDictionary<IPAddress, bool> Hellos { get; } = new();
-    // A mid-match joiner's state changes, sent once its own join completes (ServerGame.AddObserver).
-    public List<(GameState From, GameState To)>? Replay { get; set; }
+    // A mid-match joiner's events since the match began, sent once its own join completes
+    // (ServerGame.AddObserver, GameManager.ObserverMesh).
+    public List<ServerGame.GameEvent>? Replay { get; set; }
 }
 
 public static class Observers
