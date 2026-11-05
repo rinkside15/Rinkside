@@ -89,14 +89,13 @@ void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
 // Glow: the label routine sets constants (sub_836589C8), binds the texture,
 // applies the pass (sub_82E302D0) and draws (sub_82E2CE90). For a label with a
 // glow color, the draw hook first replays constants + texture + pass + draw for
-// two rings of copies around the text in the glow color at low alpha. Every styled
-// label then gets a tight dark outline (light rank colors on white ice were hard to
-// read), drawn after the glow so the halo can't wash it out. Finally the text's
-// constants, texture and pass are restored and the real draw goes on top.
+// two rings of copies around the text in the glow color at low alpha. Finally the
+// text's constants, texture and pass are restored and the real draw goes on top.
+// (No outline: the rank colors are deep enough to read on white ice.)
 constexpr uint32_t kLabelBind = 0x8365FDF4, kLabelApply = 0x8365FE08, kLabelSubmit = 0x8365FE18;
 struct GlowDraw {
-  bool pending = false, have_bind = false, have_apply = false, outline = false;
-  std::optional<uint32_t> glow;
+  bool pending = false, have_bind = false, have_apply = false;
+  uint32_t glow = 0;
   PPCContext setup, bind, apply;
 };
 thread_local GlowDraw g_glow;
@@ -107,9 +106,6 @@ struct Ring {
   float radius, alpha;
 };
 constexpr Ring kRings[] = {{0.016f, 0.05f}, {0.008f, 0.12f}};
-// Outline: one ring ~1.5 px out at 1080p, near-black and near opaque.
-constexpr Ring kOutline = {0.0028f, 0.85f};
-constexpr uint32_t kOutlineColor = 0x101418;
 constexpr float kAspect = 9.0f / 16.0f, kDiagonal = 0.7071f;
 constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
                                {kDiagonal, kDiagonal}, {-kDiagonal, kDiagonal},
@@ -158,19 +154,15 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
     ShotForTesting(tag);
   }
   SetTint(ctx, base, style->color, std::nullopt);
-  // NHL_NAME_TAG_GLOW=0 turns the halo off, NHL_NAME_TAG_OUTLINE=0 the outline.
-  const auto enabled = [](const char *name) {
-    const char *v = std::getenv(name);
+  // NHL_NAME_TAG_GLOW=0 turns the halo off.
+  static const bool glow_on = [] {
+    const char *v = std::getenv("NHL_NAME_TAG_GLOW");
     return !v || std::strcmp(v, "0") != 0;
-  };
-  static const bool glow_on = enabled("NHL_NAME_TAG_GLOW");
-  static const bool outline_on = enabled("NHL_NAME_TAG_OUTLINE");
-  const bool glow = style->glow && glow_on;
-  if (glow || outline_on) {
+  }();
+  if (style->glow && glow_on) {
     g_glow.pending = true;
     g_glow.have_bind = g_glow.have_apply = false;
-    g_glow.glow = glow ? style->glow : std::nullopt;
-    g_glow.outline = outline_on;
+    g_glow.glow = *style->glow;
     g_glow.setup = ctx;
   }
   return true;
@@ -207,9 +199,7 @@ void DrawGlow(const PPCContext &submit, uint8_t *base) {
       __imp__sub_82E2CE90(s, base);
     }
   };
-  if (glow.glow)
-    for (const Ring &ring : kRings) copies(ring, *glow.glow);
-  if (glow.outline) copies(kOutline, kOutlineColor);
+  for (const Ring &ring : kRings) copies(ring, glow.glow);
   for (int i = 0; i < 4; ++i) REX_STORE_U32(tint + 4 * i, saved[i]);
   replay(glow.setup);
 }

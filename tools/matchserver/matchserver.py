@@ -194,16 +194,17 @@ def rank_for_rating(rating: float) -> str:
 
 # Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
 ROLES = ("dev", "donator")
-# In-game gamertag style: text color and an optional glow color (0xRRGGBB). Rank
-# colors are the launcher's (tools/launcher/main.cpp EloRankColor).
+# In-game gamertag style: text color and an optional glow color (0xRRGGBB). Deep
+# gem tones that read on white ice without an outline (unranked and Rookie share
+# the default dark grey).
 NAME_TAGS = {
-    UNRANKED: (0xFFFFFF, None),
-    "Rookie": (0xA6B8CC, None),
-    "Prospect": (0x66D6AD, None),
-    "Starter": (0x66B8FF, None),
-    "All-Star": (0xC294F5, 0xC294F5),
-    "Hall of Fame": (0xF0BF59, 0xF0BF59),
-    "dev": (0xFF4848, 0xFF1A1A),
+    UNRANKED: (0x2B2F36, None),
+    "Rookie": (0x2B2F36, None),
+    "Prospect": (0x146B4A, None),  # dark emerald
+    "Starter": (0x0643A3, None),  # sapphire blue
+    "All-Star": (0x6330B5, 0x6330B5),  # royal violet
+    "Hall of Fame": (0xA67C24, 0xA67C24),  # rich gold
+    "dev": (0xA71936, 0xA71936),  # ruby
     "donator": (0x5CFF7A, 0x1AFF4A),
 }
 
