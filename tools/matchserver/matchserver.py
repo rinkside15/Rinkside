@@ -112,12 +112,23 @@ production - passwords and tokens travel in request bodies/headers):
            game host's relay tick log, streamed by rinkside-node as it is written and appended to
            --ticklog-dir/<uuid>.jsonl (ticklogs.py has the MAC and offset rules); only with --node-keys
 
-           With --blaze-api and an observer key, /api/lobbies adds "watchers" to each game: the
-           names of its in-game spectators, from the Blaze server's watcher list (spectate.py)
+           With --blaze-api and an observer key, /api/lobbies adds to each game "watchable" (the
+           in-game lobby lists it) and "watchers" (its in-game spectators), from the Blaze
+           server's spectatable list (spectate.py)
+    POST   /api/spectate  (auth) {"gameId"}              -> {"status": "sent" | "no_client", "id"}: the
+           website's Watch: the account's running game joins that game as a spectator. One request
+           per account, kept SPECTATE_TTL; "no_client" when its game hasn't polled lately (it is kept
+           anyway). 404 for a game that can't be watched; SPECTATES_PER_ACCOUNT every SPECTATE_WINDOW
+    GET    /api/spectate/pending  (auth: the game's)      -> {"id", "gameId", "mode"} once, else 204;
+           every call marks the account's game as open (src/online/spectate_remote.cpp)
+    POST   /api/spectate/ack  (auth) {"id", "result": "joined"|"busy"|"not_online"|"failed"} -> {}
+    GET    /api/spectate/status  (auth)                  -> {"id", "gameId", "state": "none" | "waiting" |
+           "joining" | "expired" | a result, "client": the game polled lately}
     POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a second of an observer
            copy's 2D rink (src/online/rink_feed.cpp); only with a rink key
     GET    /api/rink/<gameId>/stream                     -> server-sent events, one per batch, each
-           held back by the game's spectator delay, a comment every 15 s; "end" when it stops
+           sent once the game's spectator delay has passed (at once for 0), a comment every 15 s;
+           "end" when it stops
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -175,7 +186,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import Observers, RinkFeed, SpectateError, RINK_DELAY, RINK_MAX_BODY
+from spectate import Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_RESULTS
 
 log = logging.getLogger("matchserver")
 
@@ -265,6 +276,9 @@ MAX_NETSTATS = 64 * 1024
 # Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
 # at each match end, so this leaves room for many matches ending at once.
 TELEMETRY_POSTS_PER_MIN = 600
+# Website Watch presses per account (POST /api/spectate): each one can pull the account's
+# running game out of its menus.
+SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW = 10, 300
 MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
 
 RELAY_MAGIC = b"NHLR"
@@ -2857,12 +2871,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
                  cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False,
-                 ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None):
+                 ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None,
+                 remote: RemoteSpectate | None = None):
     chat = chat or GlobalChat()
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
+    spectate_presses = RateLimit(SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW)
     observers = observers or Observers(None, None)
     rink = rink or RinkFeed(None)
+    remote = remote or RemoteSpectate()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     presence = presence or Presence()
@@ -2898,8 +2915,10 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     g["quality"] = quality
                 if events:
                     g["events"] = events
-            # Who is watching it (the Blaze server's observer list, polled every few seconds).
+            # Whether the in-game lobby lists it as watchable (the website's Watch button), and
+            # who is watching it: the Blaze server's spectatable list, polled every few seconds.
             if observers.enabled:
+                g["watchable"] = observers.watchable(g["id"]) is not None
                 g["watchers"] = observers.watchers(g["id"])
             # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
             if rink.enabled:
@@ -3201,7 +3220,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self.wfile.write(data)
                     self.wfile.flush()
                 try:
-                    rink.stream(game_id, RINK_DELAY, write)
+                    rink.stream(game_id, observers.delay(game_id), write)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     pass  # the viewer left
             finally:
@@ -3383,6 +3402,39 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
                     self._send(200, lobby_listing())
+                elif method == "POST" and path == "/api/spectate":
+                    b = self._body()
+                    uid, name = self._user()
+                    game_id = str(b.get("gameId", ""))
+                    info = observers.watchable(game_id) if game_id.isdigit() else None
+                    if info is None:
+                        raise ApiError(404, "that game can't be watched right now")
+                    wait = spectate_presses.wait(str(uid))
+                    if wait:
+                        raise _too_many(wait)
+                    spectate_presses.add(str(uid))
+                    out = remote.request(uid, game_id, info["mode"])
+                    log.info("spectate: %s asked to watch game %s (%s)", name, game_id, out["status"])
+                    self._send(200, out)
+                elif method == "GET" and path == "/api/spectate/pending":
+                    uid, _ = self._user()
+                    p = remote.pending(uid)
+                    if p is None:
+                        self.send_response(204)
+                        self.end_headers()
+                    else:
+                        self._send(200, p)
+                elif method == "POST" and path == "/api/spectate/ack":
+                    b = self._body()
+                    uid, _ = self._user()
+                    if b.get("result") not in SPECTATE_RESULTS:
+                        raise ApiError(400, "result must be joined, busy, not_online or failed")
+                    if not remote.ack(uid, str(b.get("id", "")), b["result"]):
+                        raise ApiError(404, "no such request")
+                    self._send(200, {})
+                elif method == "GET" and path == "/api/spectate/status":
+                    uid, _ = self._user()
+                    self._send(200, remote.status(uid))
                 elif method == "POST" and (m := re.fullmatch(r"/api/rink/([^/]+)", path)) and rink.enabled:
                     raw = self._raw_body(RINK_MAX_BODY)  # read first: a reply before the body resets the connection
                     if not rink.check_key(self.headers.get("X-Rink-Key", "")):
@@ -3558,6 +3610,7 @@ class MatchServer:
         self.accounts = Accounts(db)
         self.observers = Observers(blaze_api, observer_key)  # who is watching each game
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
+        self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
@@ -3601,7 +3654,7 @@ class MatchServer:
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
-            ticklogs=self.ticklogs, observers=self.observers, rink=self.rink))
+            ticklogs=self.ticklogs, observers=self.observers, rink=self.rink, remote=self.remote))
         self.http_port = self.http.server_address[1]
 
     def start(self) -> None:
