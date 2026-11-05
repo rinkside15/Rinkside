@@ -26,6 +26,7 @@
 // Apt's _LeaveSession would be the direct way; its address was not found statically.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -34,7 +35,9 @@
 
 #include <rex/logging.h>
 
+#include "src/frame_pacing.h"
 #include "src/online/observer.h"
+#include "src/online/online.h"
 
 namespace {
 
@@ -64,6 +67,19 @@ const bool g_stream = [] {
 
 int Number(const std::string& s, int none) { return s.empty() ? none : std::atoi(s.c_str()); }
 
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Remote spectate (RequestSpectate).
+constexpr int64_t kPumpFreshMs = 5000;      // the Blaze pump ran this recently: signed in
+constexpr int64_t kPendingLimitMs = 60000;  // a join that shows nothing by then failed
+std::atomic<uint32_t> g_game{0};            // the pump's current Blaze game
+std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
+std::atomic<bool> g_pending{false};
+std::atomic<int64_t> g_pending_since{0};
+
 // Off for this game; the caller holds g_mutex.
 void TurnOff(const char* why) {
   g_session.Stopped();
@@ -88,8 +104,15 @@ void Abort(const char* why) {
 
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
+  g_game.store(game, std::memory_order_relaxed);
+  g_pump_ms.store(NowMs(), std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
   const std::string token = game ? attribute("RSOBS") : "";
+  if (game && g_pending.load()) {
+    g_pending.store(false);
+    REXLOG_INFO("[observer] remote spectate: game {:08X} joined {}", game,
+                token.empty() ? "as a player's game without RSOBS: not spectating" : "to spectate");
+  }
   switch (g_session.Update(game, !token.empty())) {
     case SpectateSession::kStart: {
       const std::string relay = attribute("RSREL"), mode = attribute("RSMODE");
@@ -127,6 +150,23 @@ int SecondsBehindLive() { return On() ? int(g_behind.load(std::memory_order_rela
 int DelaySeconds() { return On() ? g_delay.load(std::memory_order_relaxed) : -1; }
 int WatchersOnThisGame() { return g_watchers.load(std::memory_order_relaxed); }
 const char* LiveGamesHint() { return nullptr; }
+
+SpectateRequest RequestSpectate(uint64_t gameId) {
+  if (!nhl::online::Enabled() || NowMs() - g_pump_ms.load() > kPumpFreshMs) return SpectateRequest::NotOnline;
+  if (On() || g_game.load() || nhl::frame_pacing::InGameplay() || g_pending.load()) return SpectateRequest::Busy;
+  if (gameId == 0 || gameId > 0xFFFFFFFFull) return SpectateRequest::Failed;  // Blaze 3 game ids are 32-bit
+  g_pending_since.store(NowMs());
+  g_pending.store(true);
+  nhl::online::AcceptGameInvite(uint32_t(gameId));
+  return SpectateRequest::Started;
+}
+
+bool RemoteSpectatePending() {
+  if (!g_pending.load()) return false;
+  if (NowMs() - g_pending_since.load() <= kPendingLimitMs) return true;
+  if (g_pending.exchange(false)) REXLOG_WARN("[observer] remote spectate: no game joined in 60 s");
+  return false;
+}
 
 void RequestLeave() {
   if (!On() || g_leave.exchange(true)) return;

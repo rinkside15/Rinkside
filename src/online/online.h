@@ -49,6 +49,9 @@ namespace nhl::online {
 bool PendingInvite(std::string* from);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
+// The same accepted-invite flow, for Blaze game `game_id` with no inviter: the game's own
+// invite handling sends the JoinGame (src/online/observer_session.cpp, RequestSpectate).
+void AcceptGameInvite(uint32_t game_id);
 
 // The Guide's friends list, which Online Team Play's "Invite Friends" opens
 // (XamShowFriendsUI): the overlay shows it while open and sends the invites.

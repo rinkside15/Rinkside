@@ -50,6 +50,15 @@ void NextFollowPlayer(int dir);
 int WatchersOnThisGame();
 // Where the live-games list comes from, or nullptr when not found (see observer-spec.md 6.6).
 const char* LiveGamesHint();
+// Website "Watch" (src/online/spectate_remote.cpp): joins Blaze game `gameId` from wherever
+// the user is, through the game's own accepted-invite flow, which sends the JoinGame on the
+// game's own thread; Blaze's C8 makes it a spectate join. Busy while in a game (lobby or
+// match, as a player or spectator) or an offline match; it never takes a player out of a game.
+enum class SpectateRequest { Started, Busy, NotOnline, Failed };
+SpectateRequest RequestSpectate(uint64_t gameId);
+// From Started until the spectate setup begins (RSOBS seen) or fails (60 s, or a game joined
+// without RSOBS).
+bool RemoteSpectatePending();
 // ---- end of C9 ----
 
 // The role is on: every hook tests this, never the startup environment.
