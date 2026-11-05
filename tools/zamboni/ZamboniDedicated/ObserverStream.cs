@@ -34,6 +34,8 @@ public sealed class Observer
     internal readonly int DelayMs;
     // Frames written to it so far.
     internal int Sent;
+    // Pre-match lobby messages its game's connection has had (writer thread only).
+    internal int LobbySent;
     // When the write in progress began (0: none): a write blocked past the limit drops it.
     internal long WriteSinceMs;
     // Set when a frame is appended, so its writer sends it at once.
@@ -111,6 +113,9 @@ public sealed class ObserverStream
     private readonly List<Observer> _observers = new();
     private readonly Dictionary<IPAddress, (long WindowMs, int Count)> _hellos = new();
     private readonly HashSet<string> _revoked = new();
+    // Lobby messages forwarded before the match's first round (C3b): each observer's writer sends
+    // them over its game's DirtySDK connection, from the first, once that connects.
+    private readonly List<LobbyMessageSubPacket> _preMatchLobby = new();
     private volatile bool _closed, _closing;
 
     // null unless NHL_DEDICATED_OBSERVER_KEY is set: then the relay takes observers, at most
@@ -193,6 +198,24 @@ public sealed class ObserverStream
     // A lobby message forwarded during the match (tick thread), in order with the TICK frames.
     public void Lobby(uint n, byte sender, byte[] payload) => Append(LobbyFrame(n, sender, payload), n);
 
+    // A lobby message forwarded before the match (tick thread: only appends).
+    public void PreMatchLobby(LobbyMessageSubPacket fragment)
+    {
+        lock (_lock)
+        {
+            _preMatchLobby.Add(fragment);
+            WakeAll();
+        }
+    }
+
+    // Under _lock.
+    private void WakeAll()
+    {
+        foreach (var o in _observers)
+            if (o.Wake.CurrentCount == 0)
+                try { o.Wake.Release(); } catch (SemaphoreFullException) { }
+    }
+
     // True once the match's first TICK round is in the log.
     public bool Ticking
     {
@@ -217,9 +240,7 @@ public sealed class ObserverStream
             }
             _index.Add((_logLength, frame.Length, now, n));
             _logLength += frame.Length;
-            foreach (var o in _observers)
-                if (o.Wake.CurrentCount == 0)
-                    try { o.Wake.Release(); } catch (SemaphoreFullException) { }
+            WakeAll();
             stuck = _observers.Where(o => o.GoneWhy is null && Interlocked.Read(ref o.WriteSinceMs) is var since && since > 0 &&
                                           now - since > QueueLimitMs).ToList();
         }
@@ -411,6 +432,18 @@ public sealed class ObserverStream
             var stream = observer.Tcp.GetStream();
             while (observer.GoneWhy is null)
             {
+                // The lobby so far to its game, once that connected (never under _lock: the tick
+                // thread holds lock (observer) and then takes _lock).
+                List<LobbyMessageSubPacket>? lobby = null;
+                lock (_lock)
+                    if (observer.Connection is not null && observer.LobbySent < _preMatchLobby.Count)
+                        lobby = _preMatchLobby.GetRange(observer.LobbySent, _preMatchLobby.Count - observer.LobbySent);
+                foreach (var fragment in lobby ?? [])
+                {
+                    lock (observer) observer.Connection!.Send([fragment]);
+                    observer.LobbySent++;
+                }
+
                 long now = _clock.ElapsedMilliseconds;
                 int count = 0;
                 long from = 0, to = 0, due = 0;

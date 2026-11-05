@@ -128,9 +128,10 @@ public sealed class Dedicated
 
     // Observers (ObserverStream; docs/netcode-research/observer-spec.md, section 5): null unless
     // NHL_DEDICATED_OBSERVER_KEY is set. Never in _players: no slot, mask bit, vote or kick. An
-    // observer joining late gets every lobby message forwarded before the match (_lobbyLog).
+    // observer joining late gets every lobby message forwarded before the match (from its writer
+    // thread: ObserverStream.PreMatchLobby). Every use of an observer's connection, here or there,
+    // holds lock (observer).
     private readonly ObserverStream? _observerStream;
-    private readonly List<LobbyMessageSubPacket> _lobbyLog = new();
     private readonly LobbyAssembler _lobbyAssembler =
         new(int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_LOBBY_GROUP"), out var full) && full > 0 ? full : 0);
     private readonly HashSet<IPAddress> _observerAddresses = new();
@@ -418,7 +419,8 @@ public sealed class Dedicated
         }
         if (_observerStream is not null)
         {
-            foreach (var observer in _observerStream.Live()) observer.Connection?.SendSignalPacket(new DisconnectPacket());
+            foreach (var observer in _observerStream.Live())
+                lock (observer) observer.Connection?.SendSignalPacket(new DisconnectPacket());
             _observerStream.Close();
         }
 
@@ -696,10 +698,9 @@ public sealed class Dedicated
                     _observerStream.Lobby((uint)_ticksRun, from, message);
             return;
         }
-        _lobbyLog.AddRange(fragments.Select(f => f.Fragment));
-        foreach (var observer in _observerStream.Live())
-            foreach (var (_, fragment) in fragments)
-                observer.Connection?.Send([fragment]);
+        // Before the match: the observers' writer threads send these over their games'
+        // connections; this thread only appends them.
+        foreach (var (_, fragment) in fragments) _observerStream.PreMatchLobby(fragment);
     }
 
     private void BroadcastRosterUpdate()
@@ -712,7 +713,7 @@ public sealed class Dedicated
             player.ReliableConnection.Send([new RosterUpdateSubPacket(_roster)]);
         }
         foreach (var observer in _observerStream?.Live() ?? [])
-            observer.Connection?.Send([new RosterUpdateSubPacket(_roster)]);
+            lock (observer) observer.Connection?.Send([new RosterUpdateSubPacket(_roster)]);
     }
 
     private void KeepaliveConnections()
@@ -825,15 +826,25 @@ public sealed class Dedicated
             if (!packet.Header.IsSignalPacket || packet.Header.SignalType != SignalType.ConnectionRequest) return true;
             observer.Endpoint = sender;
             _observerAddresses.Add(address);
-            observer.Connection = new ReliableConnection(_serverUdpClient, sender, _clock) { LastReceiveMs = now };
-            observer.Connection.SendSignalPacket(new ConnectionAcceptPacket(ConnectPacket.FromHeader(packet.Header).PlayerIdentifier));
-            observer.Connection.Send([new RosterUpdateSubPacket(_roster)]);
-            foreach (var fragment in _lobbyLog) observer.Connection.Send([fragment]);
-            Logger.Info($"Observer {observer} connected (roster v{_roster.Version}, {_lobbyLog.Count} lobby messages replayed)");
+            // Accept and the roster first; its writer thread replays the lobby once it sees the connection.
+            lock (observer)
+            {
+                var accepted = new ReliableConnection(_serverUdpClient, sender, _clock) { LastReceiveMs = now };
+                accepted.SendSignalPacket(new ConnectionAcceptPacket(ConnectPacket.FromHeader(packet.Header).PlayerIdentifier));
+                accepted.Send([new RosterUpdateSubPacket(_roster)]);
+                observer.Connection = accepted;
+            }
+            Logger.Info($"Observer {observer} connected (roster v{_roster.Version})");
             _tickLog?.Write(new { k = "observer", ev = "connect", name = observer.Name });
             return true;
         }
 
+        lock (observer) return ObserverReceive(observer, packet, receivedMs, now);
+    }
+
+    // What an admitted observer's game sent (lock (observer) held).
+    private bool ObserverReceive(Observer observer, Packet packet, double receivedMs, long now)
+    {
         var connection = observer.Connection!;
         connection.LastReceiveMs = now;
         // Security fix 11 (rate-limited): its acks and syncs run well under this; a flood ends it.
@@ -892,9 +903,12 @@ public sealed class Dedicated
     // An observer's game starts its match once the players' has started and it is ready itself.
     private void SendObserverReady(Observer observer)
     {
-        if (_matchStartedMs < 0 || !observer.Ready || observer.ReadySent || observer.Connection is null) return;
-        observer.ReadySent = true;
-        observer.Connection.Send([new ReadinessSubPacket(true)]);
+        lock (observer)
+        {
+            if (_matchStartedMs < 0 || !observer.Ready || observer.ReadySent || observer.Connection is null) return;
+            observer.ReadySent = true;
+            observer.Connection.Send([new ReadinessSubPacket(true)]);
+        }
         Logger.Info($"Observer {observer} starts the match");
     }
 
@@ -905,15 +919,17 @@ public sealed class Dedicated
         if (_observerStream is null) return;
         long now = _clock.ElapsedMilliseconds;
         foreach (var observer in _observerStream.Live())
-        {
-            var connection = observer.Connection;
-            if (connection is null) continue;
-            connection.RetransmitOverdue();
-            if (now - connection.LastAnySendMs > KeepaliveMs) connection.BuildAndSendSyncPing();
-            if (now - connection.LastReceiveMs >= ObserverSilenceMs)
-                _observerStream.Drop(observer, $"its game was silent for {now - connection.LastReceiveMs} ms");
-        }
-        foreach (var gone in _observerStream.Reap()) gone.Connection?.SendSignalPacket(new DisconnectPacket());
+            lock (observer)
+            {
+                var connection = observer.Connection;
+                if (connection is null) continue;
+                connection.RetransmitOverdue();
+                if (now - connection.LastAnySendMs > KeepaliveMs) connection.BuildAndSendSyncPing();
+                if (now - connection.LastReceiveMs >= ObserverSilenceMs)
+                    _observerStream.Drop(observer, $"its game was silent for {now - connection.LastReceiveMs} ms");
+            }
+        foreach (var gone in _observerStream.Reap())
+            lock (gone) gone.Connection?.SendSignalPacket(new DisconnectPacket());
     }
 
     private bool AllPlayersReady()
