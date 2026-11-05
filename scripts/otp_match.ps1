@@ -18,6 +18,15 @@
 #   -Versus            an Online Versus match on the dedicated relay instead (Versus Lobby
 #                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
 #                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
+#   -Observer          also a third copy that watches (docs/netcode-research/observer-spec.md
+#                      section 12): Blaze and the relay get a random observer key
+#                      (NHL_DEDICATED_OBSERVER_KEY), the rig mints an observer for Player1's
+#                      game (C1) and starts copy 3 at 127.0.0.4 (profile out\online-local\p3)
+#                      with C4's env and -Env. It walks its own menus: no pad presses. Its
+#                      probe digests are compared with the players' (digest_p*_p*.txt in -Out).
+#                      Default -Budget 660.
+#   -ObserverJoinAt <s> start the observer this many seconds into play (a mid-match join)
+#                      instead of right after P2 joins the session
 #
 # The menu walk is blind: fixed presses and waits, with a screenshot per step in
 # <Out>\shots\p<N>_*.png to check where each copy was. A profile that has never run
@@ -31,9 +40,13 @@ param(
     [string]$Env = "",
     [string]$Lock = "D:\rinkside-wt\game-run.lock",
     [int]$Budget = 570,
-    [switch]$Versus
+    [switch]$Versus,
+    [switch]$Observer,
+    [int]$ObserverJoinAt = -1
 )
 $ErrorActionPreference = "Stop"
+if ($ObserverJoinAt -ge 0) { $Observer = $true }
+if ($Observer -and -not $PSBoundParameters.ContainsKey("Budget")) { $Budget = 660 }
 $repo = Split-Path -Parent $PSScriptRoot
 $ol = Join-Path $repo "out\online-local"
 if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path (Join-Path $repo $Exe)) "game" }
@@ -57,6 +70,43 @@ function Draws([int]$n) {
     if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
+
+# The observer (-Observer): mint it for Player1's game, then start copy 3 with C4's env (and the
+# -Env already in this session). Its relay is reached on loopback: the answer names the
+# provider's public address, which this PC may not reach itself.
+$obsKey = -join (1..32 | ForEach-Object { "{0:x}" -f (Get-Random -Maximum 16) })
+$obsDelay = 0
+function StartObserver {
+    $answer = $null
+    for ($try = 1; -not $answer; $try++) {
+        try {
+            $answer = Invoke-RestMethod "http://127.0.0.1:8082/nhl14/observers" -Method Post -TimeoutSec 10 `
+                -Headers @{ "X-Observer-Key" = $obsKey } -ContentType "application/json" -Body '{"player":"Player1"}'
+        } catch { if ($try -ge 3) { throw "observer mint failed: $_" }; Pause 3 }
+    }
+    $script:obsDelay = [int]$answer.delay
+    Say "observer $($answer.name) minted: game $($answer.gameId), $($answer.mode), $($answer.delay) s behind"
+    $dir = Join-Path $ol "p3"
+    New-Item -ItemType Directory -Force (Join-Path $dir "user"), (Join-Path $dir "cache") | Out-Null
+    $env:NHL_ONLINE_IP = "127.0.0.4"
+    $env:NHL_PROFILE_NAME = $answer.name
+    $env:NHL_ONLINE_TICKET = ""
+    $env:NHL_ACCOUNT_TOKEN = ""
+    $env:NHL_OBSERVER = "1"
+    $env:NHL_OBSERVER_TOKEN = $answer.token
+    $env:NHL_OBSERVER_STREAM = "127.0.0.1:" + ($answer.relay -split ":")[-1]
+    $env:NHL_OBSERVER_MODE = $answer.mode
+    Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue   # it walks its own menus
+    Start-Process -FilePath (Join-Path $repo $Exe) -WorkingDirectory $dir -ArgumentList @(
+        "--game_data_root", "`"$GameRoot`"",
+        "--user_data_root", "`"$(Join-Path $dir 'user')`"",
+        "--cache_root", "`"$(Join-Path $dir 'cache')`"",
+        "--log_file", "`"$(Join-Path $dir 'nhllegacy_p3.log')`""
+    ) | Out-Null
+    foreach ($k in "NHL_OBSERVER", "NHL_OBSERVER_TOKEN", "NHL_OBSERVER_STREAM", "NHL_OBSERVER_MODE") { Remove-Item "Env:$k" }
+    $script:obsStarted = $true
+}
+$obsStarted = $false
 function Pause([int]$s) { Check; Start-Sleep -Seconds $s }
 
 if ($Lock) {
@@ -69,7 +119,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $ok = $false
 try {
     $fresh = -not (Get-ChildItem (Join-Path $ol "p1\user") -ErrorAction SilentlyContinue)
-    foreach ($n in 1, 2) {
+    foreach ($n in 1, 2, 3) {
         # The game appends to its log: an old one would fool Draws and the "mark done" wait.
         Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_*.*"),
             (Join-Path $ol "p$n\nhllegacy_p$n.log") -ErrorAction SilentlyContinue
@@ -78,6 +128,8 @@ try {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
     }
+    # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
+    if ($Observer) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started (fresh profiles: $fresh)"
 
@@ -110,6 +162,7 @@ try {
     Send 2 @("A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
     Pause 14
     Shot "p_06_sides"
+    if ($Observer -and $ObserverJoinAt -lt 0) { StartObserver }
     Send 1 @("LEFT"); Send 2 @("RIGHT")
     Pause 3
     Both @("A")                                      # Set Ready
@@ -148,12 +201,16 @@ try {
         }
         Send $n ($plan + @("shot p_10_end", "mark done"))
     }
-    $deadline = $clock.Elapsed.TotalSeconds + $Seconds + 30
+    $playStart = $clock.Elapsed.TotalSeconds
+    $deadline = $playStart + $Seconds + 30
     while ($clock.Elapsed.TotalSeconds -lt $deadline) {
         Pause 5
+        if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
         $done = Select-String -Path (Join-Path $ol "p1\nhllegacy_p1.log") -Pattern "\[dev-pad\] mark done" -Quiet
         if ($done) { break }
     }
+    # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.
+    if ($obsStarted) { Pause ([Math]::Min($obsDelay + 20, [Math]::Max(0, $Budget - 30 - [int]$clock.Elapsed.TotalSeconds))) }
     $ok = $true
     Say "done"
 } catch {
@@ -161,7 +218,8 @@ try {
 } finally {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop | Out-Null
     Start-Sleep -Seconds 2
-    foreach ($n in 1, 2) {
+    foreach ($n in 1, 2, 3) {
+        if ($n -eq 3 -and -not $obsStarted) { continue }
         $d = Join-Path $ol "p$n"
         Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
@@ -173,6 +231,21 @@ try {
         }
     }
     Copy-Item (Join-Path $repo "out\online-test\blaze\blaze.log") $Out -ErrorAction SilentlyContinue
+    # The observer's digests against the players' (observer-spec section 7), from p1/p2's kickoff.
+    $digests = 1..3 | ForEach-Object { Get-ChildItem $Out -Filter "p$($_)_probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if ($obsStarted -and @($digests | Where-Object { $_ }).Count -eq 3) {
+        $compare = Join-Path $repo "tools\digest_compare.py"
+        py $compare $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
+        $kick = Select-String -Path (Join-Path $Out "digest_p1_p2.txt") -Pattern "kickoff: (\d+)" | Select-Object -First 1
+        $kickArgs = if ($kick) { @("--kickoff", $kick.Matches[0].Groups[1].Value) } else { @() }
+        foreach ($pair in @(@(0, 2, "p1_p3"), @(1, 2, "p2_p3"))) {
+            py $compare $digests[$pair[0]].FullName $digests[$pair[1]].FullName @kickArgs | Set-Content (Join-Path $Out "digest_$($pair[2]).txt")
+        }
+        foreach ($f in "p1_p2", "p1_p3", "p2_p3") {
+            $first = Select-String -Path (Join-Path $Out "digest_$f.txt") -Pattern "first differing tick|identical on every" | Select-Object -First 1
+            Say "digests $f`: $(if ($first) { $first.Line } else { 'no common ticks' })"
+        }
+    } elseif ($obsStarted) { Say "digests: not all three copies wrote one (run with -Env NHL_PROBE=1)" }
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
     Say "stopped; results in $Out"
 }
