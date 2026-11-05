@@ -293,14 +293,14 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
 
 - **Mid-match join, Blaze.** Every AdvanceGameState is logged per game. An observer joining after the game left its lobby gets NotifyGameSetup with the game data as the lobby had it (the `From` state of the last lobby-to-play change), then, once its own CONNECTED completes its join, a NotifyGameStateChange for each change since, in order. HYPOTHESIS: its game then walks setup and loads as the players' did.
 - **Mid-match join, relay.** No change: the stream replays every frame from the match's first round, and Readiness goes to an observer's game once the match started and it is Ready.
-- **Delay.** Blaze computes the delay at mint and hands it to relays in its own process (`ObserverStream.SetDelay`). A relay without one holds frames 30 s, the longest delay, so it never shows a match too early. A managed relay takes `--observer-delay`.
-- **Relay end.** When the relay stops, the match is over, so the frames still held are sent at once (up to 2 s), then the streams close.
+- **Delay: none** (contract change, the user's call: as close to live as possible). Every TICK, LIVE and LOBBY frame goes to the observers as soon as it is built, and each writer wakes on every append. The 5 s / 30 s rule is gone, ranked and club games included, and there is no knob for it. The stream keeps a delay parameter (default 0) that only its test sets.
+- **Relay end.** When the relay stops, queued frames get up to 2 s to go out, then the streams close.
 - **LIVE** goes out once a second also during a joiner's catch-up, so the joiner knows how far it must fast-forward.
 - **Replay log.** Every frame is appended to a temporary file (deleted on close), and only a 24-byte index entry per frame stays in memory. A joiner's catch-up must be sent within 5 minutes; after that, 30 s of lag drops it, as does one write blocked for 30 s.
 - **Shared IP.** Loopback is unchanged: the exact address decides, and an address that carried an observer never becomes a player. On any other address, a pending player reservation takes the next new endpoint before a pending observer. HYPOTHESIS: a player's game connects within seconds of its reservation, while an observer's walks its menus first. The ConnectionRequest carries nothing that tells the two apart.
 - **Pending-name gap.** The relay reports each good hello (game id, name, address): in-process through `ObserverStream.Hello`, from a managed relay as stdout `{"ev":"observer_hello","name","ip"}`, and over the node link as a `{"t":"observer_hello","uuid","name","ip"}` frame. Blaze takes an '@' sign-in only from an address that said that name's hello. Loopback addresses count as one machine. It waits up to 10 s for the hello.
 - **Security fix 11.**
-  - Feeds are authenticated by ticket and delayed by the server.
+  - Feeds are authenticated by ticket. The plan's server-side delay is dropped: the delay is 0, by the user's decision.
   - Rate limits: 20 hellos per address per minute, and an observer's game sending more than 300 packets in one second is dropped.
   - Feeds carry no addresses: an observer's roster entries have none.
   - Observers are hidden from players' room lists, room counts, the room host, presence and the website's room snapshot.
@@ -308,7 +308,7 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
 - **Lists.** An observer's game lists (criteria and room lists) hold only its ticket's game, in any state. Its room member lists show only that game's players.
 
 Gaps left:
-- **Node path.** rinkside-node (Rust) does not yet pass `--game-id`, `--observer-delay` or `NHL_DEDICATED_OBSERVER_KEY` to managed relays, and does not forward `observer_hello`. Until it does, observers work only with relays in the Blaze process (StartLocalGameServerProvider). With remote ZProtocol providers, '@' sign-ins are always refused (fail closed).
+- **Node path.** rinkside-node (Rust) does not yet pass `--game-id` or `NHL_DEDICATED_OBSERVER_KEY` to managed relays, and does not forward `observer_hello`. Until it does, observers work only with relays in the Blaze process (StartLocalGameServerProvider). With remote ZProtocol providers, '@' sign-ins are always refused (fail closed).
 - **A player who left mid-match** is missing from a late observer's roster, while the relay replays that player's inputs from round 1.
 - **Lobby fan-out** to observers' DirtySDK connections (before the match only, C3b) runs on the relay tick thread.
 
@@ -324,7 +324,7 @@ Four agents built against this in parallel. Changes are recorded here.
     - 409: the game has ended.
     - 403: the game refuses spectators (private or invite-only).
     - 429: the per-game cap (zamboni config `MaxObserversPerGame`, default 50).
-  - delay is 30 s for ranked and club games and 5 s otherwise.
+  - delay is 0 for every game (changed: it was 30 s for ranked and club games and 5 s otherwise).
   - Clarifications (server):
     - A bad key also answers 403, as in v1, and a body without `player` answers 400.
     - "Private or invite-only" means the game is open to none of browsing, matchmaking or joining by player (HYPOTHESIS).
@@ -333,11 +333,11 @@ Four agents built against this in parallel. Changes are recorded here.
 - **C2. Watchers.** `GET /<ApiServerIdentifier>/observers` with the same header returns `{"<gameId>": ["@Observer1", ...]}` for games with at least one admitted observer.
 - **C3. Relay stream.** As in 5.2, plus:
   - Frame type 2 LIVE, sent once a second. Body: `u32 n`, the newest relay tick the stream may send.
-  - The relay holds every frame back by the game's delay.
+  - No delay (changed): the relay sends every frame to observers as soon as it is built.
 - **C3b. In-match lobby messages.**
   - Lobby messages forwarded before the match's first TICK round are replayed over the observer's DirtySDK connection on admission, as before.
   - Lobby messages forwarded after the first TICK round never go to observers over DirtySDK, neither in the admission replay nor live. Each goes into the TCP stream as frame type 3 LOBBY.
-  - LOBBY frames travel in send order with the TICK frames, after the TICK frame of the round in which they were forwarded. They are held back by the delay like TICKs, and included in the from-the-start replay.
+  - LOBBY frames travel in send order with the TICK frames, after the TICK frame of the round in which they were forwarded. Like TICKs, they are sent at once and included in the from-the-start replay.
   - LOBBY body: `u32 n` (the relay tick `_ticksRun` when forwarded) | `u8 senderSlot` (relay slot = Blaze `mSlotId`) | `u16 len` | the LobbyMessage payload exactly as forwarded to players.
   - Vector: n = 7, sender 1, payload `AA BB` → `0A 00 00 00 03 07 00 00 00 01 02 00 AA BB`.
   - **Payload (amended):** exactly the buffer the game's 'osdk' receive sub_8320F290 takes: "gamedata", the router type at byte 8, then the body.
@@ -366,7 +366,7 @@ Four agents built against this in parallel. Changes are recorded here.
   - **Connection details.** That NotifyGameSetup alone carries these extra game attributes:
     - `RSOBS`: a token in C1's format for the name '@'+gamertag, minted inside Blaze;
     - `RSREL`: the relay stream address;
-    - `RSDLY`: the delay in seconds;
+    - `RSDLY`: the delay in seconds (always 0);
     - `RSMODE`: teamplay, versus or hut.
 
     The relay admits that hello as any other. Blaze does not check its address, since the session is already signed in.
@@ -388,7 +388,7 @@ Four agents built against this in parallel. Changes are recorded here.
     - `RSMODE`;
     - `RSWCH`.
   - Team names are not sent: Blaze has none. A club game's club names are in its database, and could be added if wanted.
-- **C2b. Spectatable games.** `GET /<ApiServerIdentifier>/spectatable` with C2's header returns `{"<gameId>": {"delay": <s>, "mode": "teamplay|versus|hut", "watchers": ["gamertag", ...]}}`.
+- **C2b. Spectatable games.** `GET /<ApiServerIdentifier>/spectatable` with C2's header returns `{"<gameId>": {"delay": 0, "mode": "teamplay|versus|hut", "watchers": ["gamertag", ...]}}`.
   - It lists every game the in-game lists offer as watchable (C8's test), watched or not.
   - `watchers` holds C8 spectators only, by gamertag. Minted copies (C1) have no gamertag; C2 still lists them.
   - C1 and C2 are unchanged.
