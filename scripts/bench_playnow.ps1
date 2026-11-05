@@ -1,17 +1,28 @@
 # Unattended gameplay benchmark: boots a build with a fresh profile, drives the
 # menus into a CPU-vs-CPU Play Now game with the scripted pad (NHL_DEV_PAD,
 # src/dev_pad.cpp), lets it play, then prints the frame-rate summary from
-# tools/bench_fps.py.
+# tools/bench_fps.py and the sim CPU per live-play tick (tools/bench_pair.py).
+#
+# By default (docs/test-speed-bench.md) every step waits on the game's state
+# instead of a fixed sleep, the pipeline cache is a warm one kept across runs,
+# measuring starts at the first live-play tick after the opening faceoff, and
+# every run plays the same match (NHL_DET_RNGSEED, NHL_DET_TICKCLOCK,
+# NHL_DET_CAMGATE, NHL_DEV_BENCHSEED, probe on). -Classic runs the old fixed-wait script with a
+# fresh cache, as before.
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\bench_playnow.ps1 -GameRoot "C:\Games\NHL Legacy\game"
 #   -Exe <path>       build to measure (default: the optimized build)
-#   -Seconds <n>      seconds of on-ice play to measure (default 180)
+#   -Seconds <n>      seconds of on-ice play to measure (default 60; -Classic 180)
 #   -FpsCap <n|-1>    NHL_FPS_CAP for the run (default -1 = uncapped)
 #   -Tag <name>       run folder name under out\bench (default: timestamp)
 #   -Env <k=v,...>    extra environment variables for A/B runs
-#   -Cache <dir>      shader/pipeline cache dir to reuse across runs (default: a
-#                     fresh one per run, so every pipeline compiles in play)
+#   -Cache <dir>      shader/pipeline cache dir to reuse across runs (default:
+#                     out\bench\cache-warm; -Classic or -FreshCache: a fresh one
+#                     per run, so every pipeline compiles in play, for stutter tests)
+#   -FreshCache       a fresh pipeline cache on the fast path
+#   -Seed <n>         the match's seed on the fast path (default 1)
+#   -Classic          the old script: fixed waits, fresh cache, 15 s settle
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
@@ -28,28 +39,35 @@
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
-    [int]$Seconds = 180,
+    [int]$Seconds = 0,
     [int]$FpsCap = -1,
     [string]$Tag = "",
     [string]$Env = "",
     [string]$Cache = "",
     [string]$Profile = "",
     [string]$ExtraArgs = "",
-    [int]$Shots = 0
+    [int]$Shots = 0,
+    [switch]$Classic,
+    [switch]$FreshCache,
+    [uint32]$Seed = 1
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = if ([IO.Path]::IsPathRooted($Exe)) { $Exe } else { Join-Path $repo $Exe }
 if (-not (Test-Path $exePath)) { throw "build not found: $exePath" }
+if (-not $Seconds) { $Seconds = if ($Classic) { 180 } else { 60 } }
 if (-not $Tag) { $Tag = Get-Date -Format "yyyyMMdd-HHmmss" }
 $run = Join-Path $repo "out\bench\$Tag"
 if (Test-Path $run) { Remove-Item -Recurse -Force $run }
-$cacheDir = if ($Cache) { [IO.Path]::GetFullPath($Cache) } else { Join-Path $run "cache" }
+$cacheDir = if ($Cache) { [IO.Path]::GetFullPath($Cache) }
+            elseif ($Classic -or $FreshCache) { Join-Path $run "cache" }
+            else { Join-Path $repo "out\bench\cache-warm" }
 New-Item -ItemType Directory -Force (Join-Path $run "user"), $cacheDir | Out-Null
 if (-not $Profile) {
     $tpl = Join-Path $repo "out\bench\profile-template"
     if (Test-Path $tpl) { $Profile = $tpl }
 }
+if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (out\bench\profile-template, docs/test-speed-bench.md)" }
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")
@@ -103,10 +121,18 @@ $firstRun = @(
     "wait 8000"
 )
 
-Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
+# Only this build's copies: other test copies may be running from other builds.
+Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath } | Stop-Process -Force
 $env:NHL_VK_BACKEND = "1"
 $env:NHL_FPS_CAP = "$FpsCap"
 $env:NHL_DEV_PAD = $pad
+if (-not $Classic) {
+    $env:NHL_PROBE = "1"           # per-tick A time and live flag (probe_digest_<pid>.csv)
+    $env:NHL_DET_TICKCLOCK = "1"   # also logs the match load and the first A tick
+    $env:NHL_DET_RNGSEED = "$Seed"
+    $env:NHL_DEV_BENCHSEED = "$Seed"
+    $env:NHL_DET_CAMGATE = "1"     # stoppages end on sim time, not on the render thread's
+}
 foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
     $k, $v = $kv -split "=", 2
     Set-Item -Path "Env:$k" -Value $v
@@ -120,6 +146,48 @@ $gameArgs = @(
 $gameArgs += @($ExtraArgs -split " " | Where-Object { $_ })
 $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -ArgumentList $gameArgs
 Write-Host "[bench] running $Tag (pid $($p.Id))"
+$clock = [Diagnostics.Stopwatch]::StartNew()
+function Seen([string]$text) { (Test-Path $log) -and (Select-String -Path $log -SimpleMatch $text -Quiet) }
+# The probe's digest row of the last A tick ends in ",<live>".
+function Live {
+    $f = Get-ChildItem $run -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $f -and ((Get-Content $f.FullName -Tail 1) -match ",1$")
+}
+# Presses $button every $every s until $done is true, checking every 0.5 s.
+function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptblock]$done, [string]$what) {
+    $end = $clock.Elapsed.TotalSeconds + $timeoutSec
+    $next = 0
+    while (-not (& $done)) {
+        if ($p.HasExited -or $clock.Elapsed.TotalSeconds -gt $end) {
+            Send @("shot 99_stuck"); Start-Sleep -Seconds 2
+            if (-not $p.HasExited) { $p.Kill() }
+            Write-Host "[bench] FAILED: no $what after $timeoutSec s (see 99_stuck.png in $run)"
+            exit 1
+        }
+        if ($button -and $clock.Elapsed.TotalSeconds -ge $next) { Send @($button); $next = $clock.Elapsed.TotalSeconds + $every }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host ("[bench] {0,5:N1} s  {1}" -f $clock.Elapsed.TotalSeconds, $what)
+}
+if (-not $Classic) {
+    # The title shows ~10 s in but takes START only once boot loading ends (~45 s).
+    PressUntil "" 0 120 { (LastDraws) -ge 55 } "title"
+    PressUntil "START" 3 120 { (LastDraws) -ge 85 } "main menu"
+    # Play, Play Now, teams, jerseys, Advance to Gameplay: each takes A when ready.
+    PressUntil "A" 1.5 120 { Seen "tick clock re-based" } "match loading"
+    PressUntil "START" 1.5 120 { Seen "runs from the first A tick" } "past the lineups"
+    # The intro takes A only after a few seconds. Each press waits for an A tick (dev_pad
+    # "tick"), so it lands on the same game state in every run and the runs stay paired.
+    $skip = 90
+    Send @("tick $skip", "A", "mark A at tick $skip sent")
+    PressUntil "" 0 150 {
+        if (Seen "mark A at tick $script:skip sent") {
+            $script:skip += 45
+            Send @("tick $script:skip", "A", "mark A at tick $script:skip sent")
+        }
+        Live
+    } "live play (intro skipped)"
+} else {
 # Boot time varies and the title ignores START until it is ready, so press it
 # every 6 s until the game is past the title: the title draws ~60 per frame,
 # the main menu ~90+ and gameplay 1000+.
@@ -148,6 +216,7 @@ if (-not (WaitGameplay 240)) {
     exit 1
 }
 Start-Sleep -Seconds 15   # past the opening faceoff animation
+}
 # Unfocused windows get throttled presents (and uneven frames), so put the game
 # in front before measuring. Windows only lets a background process take the
 # foreground right after a key event, hence the Alt tap.
@@ -166,7 +235,7 @@ if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
     [BenchFg]::ShowWindow($p.MainWindowHandle, 9) | Out-Null   # SW_RESTORE
     [BenchFg]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 }
-Start-Sleep -Seconds 1
+if ($Classic) { Start-Sleep -Seconds 1 }
 $measure = @("shot 04_gameplay", "mark ingame")
 if ($Shots -gt 0) {
     $step = [int]($Seconds * 1000 / ($Shots + 1))
@@ -192,7 +261,12 @@ if (-not $p.HasExited) {
 Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
 python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
-if ($env:NHL_PROBE -eq "1") { python (Join-Path $repo "tools\probe_ticks.py") $log }
+if ($env:NHL_PROBE -eq "1") {
+    python (Join-Path $repo "tools\probe_ticks.py") $log
+    $digest = Get-ChildItem $run -Filter "probe_digest_*.csv" | Select-Object -First 1
+    if ($digest) { python (Join-Path $repo "tools\bench_pair.py") $digest.FullName --ticks ($Seconds * 30) }
+}
+Write-Host ("[bench] whole run {0:N0} s" -f $clock.Elapsed.TotalSeconds)
 # Seconds in the measured window when the game window was in the background.
 # The fps above counts frames the game rendered; this is what reached the
 # screen (the in-game counter), which is lower when frames are dropped.
