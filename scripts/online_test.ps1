@@ -23,6 +23,8 @@
 #                                   server, and the tickets (-Tunnel) say they are <ver>
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
+#   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
+#                                   full lobby (Versus, HUT, 12 players) can be watched
 #
 # Needs: Python 3 (py), the dev build, and the Blaze server built with the .NET 8
 # SDK (tools\blazeserver\README.md). Everything runs under out\online-test.
@@ -125,7 +127,7 @@ GameServerProviders:
     Ip: auto
     PingSitePort: 17502
     ZProtocolPort: 3737
-"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
+"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
 $blazeProc = Start-Process -FilePath $blaze -WorkingDirectory (Join-Path $run "blaze") -PassThru -WindowStyle Minimized `
     -RedirectStandardOutput (Join-Path $run "blaze\blaze.log") -RedirectStandardError (Join-Path $run "blaze\blaze.err.log")
 $started += $blazeProc.Id
