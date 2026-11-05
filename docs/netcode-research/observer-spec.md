@@ -297,10 +297,15 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
   - This is the sequence a copy there from the start saw, so the roster lines up with the relay's TICK replay from round 1.
   - HYPOTHESIS: its game then walks setup and loads as the players' did, and handles the replayed removals as theirs did (including the join/complete pair standing in for a later joiner's connect).
 - **Mid-match join, relay.** No change: the stream replays every frame from the match's first round, and Readiness goes to an observer's game once the match started and it is Ready.
-- **Delay: none** (contract change, the user's call: as close to live as possible). Every TICK, LIVE and LOBBY frame goes to the observers as soon as it is built, and each writer wakes on every append. The 5 s / 30 s rule is gone, ranked and club games included, and there is no knob for it. The stream keeps a delay parameter (default 0) that only its test sets.
+- **Delay: none** (contract change, the user's call: as close to live as possible). Every TICK, LIVE and LOBBY frame goes to the observers as soon as it is built (the fan-out wakes once per tick). The 5 s / 30 s rule is gone, ranked and club games included, and there is no knob for it.
 - **Relay end.** When the relay stops, queued frames get up to 2 s to go out, then the streams close.
-- **LIVE** goes out once a second also during a joiner's catch-up, so the joiner knows how far it must fast-forward.
-- **Replay log.** Every frame is appended to a temporary file (deleted on close), and only a 24-byte index entry per frame stays in memory. A joiner's catch-up must be sent within 5 minutes; after that, 30 s of lag drops it, as does one write blocked for 30 s.
+- **LIVE** goes out about once a second, also during a joiner's catch-up and first of all right after OK, so the joiner knows how far it must fast-forward. It only ever goes at a frame boundary.
+- **Fan-out (performance pass; the host has 2 cores).**
+  - The tick thread writes each frame once, into a shared log of pooled 64 KB blocks: no allocation, no lock (except once per new block) and no I/O. It wakes one fan-out thread at most once per tick (`Kick`, at the end of `Dedicated.Tick`).
+  - That one thread serves every observer of the relay. It holds a byte cursor per observer and sends everything new in one non-blocking gather send straight from the blocks, at most 256 KB per observer per turn so a joiner's catch-up cannot starve the others. A full socket (256 KB send buffer) just waits for the next wake.
+  - Observers have no queues of their own. One that stays behind is dropped: 30 s once it has caught up, or 5 min for its first catch-up.
+  - With no observers the thread sleeps until one comes; otherwise it wakes once per tick with new data, and once a second.
+- **Replay log.** The log stays in memory up to 32 MB. Older whole blocks are then written to a temporary spill file (one 64 KB positional write each, deleted on close) by the fan-out thread, and a late joiner's catch-up reads them back on that thread. If the spill file fails, the log stays in memory.
 - **Shared IP.** Loopback is unchanged: the exact address decides, and an address that carried an observer never becomes a player. On any other address, a pending player reservation takes the next new endpoint before a pending observer. HYPOTHESIS: a player's game connects within seconds of its reservation, while an observer's walks its menus first. The ConnectionRequest carries nothing that tells the two apart.
 - **Pending-name gap.** The relay reports each good hello (game id, name, address): in-process through `ObserverStream.Hello`, from a managed relay as stdout `{"ev":"observer_hello","name","ip"}`, and over the node link as a `{"t":"observer_hello","uuid","name","ip"}` frame. Blaze takes an '@' sign-in only from an address that said that name's hello. Loopback addresses count as one machine. It waits up to 10 s for the hello.
 - **Security fix 11.**
@@ -309,9 +314,16 @@ Gaps from v1, closed in the production pass (11.1): a later player taking the ob
   - Feeds carry no addresses: an observer's roster entries have none.
   - Observers are hidden from players' room lists, room counts, the room host, presence and the website's room snapshot.
 - **Modes.** Any game on a dedicated game server (Team Play, EASHL, and Versus and HUT with `VersusOnGameServer`) takes observers. A relayed (H2HRelay) game does not: that relay only forwards packets. Its mint answers 404.
+- **Blaze costs.**
+  - Observer sessions are found by connection id in O(1) (`Observers.Sessions`), and a game's pending tickets are its own small set (`ServerGame.PendingObservers`).
+  - C2b reads only the relay games in play (`Observers.InPlay`).
+  - Expired tickets are swept at most once a minute.
+  - The per-game event log restarts when the match begins and holds at most 256 events.
+  - RSWCH goes out at most once a second per game.
+  - Sign-in waits on the hello itself rather than polling.
 - **Lists.** An observer's game lists (criteria and room lists) hold only its ticket's game, in any state. Its room member lists show only that game's players.
 
-- **Lobby fan-out.** The tick thread only appends pre-match lobby messages to the stream (`PreMatchLobby`). Each observer's writer thread sends them over its game's DirtySDK connection, from the first, once that connection is admitted (after ConnectionAccept and the roster). Every use of an observer's connection, on either thread, holds `lock (observer)`. The writer never holds the stream lock while taking it.
+- **Lobby fan-out.** The tick thread only appends pre-match lobby messages to the stream (`PreMatchLobby`). The fan-out thread sends them over each observer's game's DirtySDK connection, from the first, once that connection is admitted (after ConnectionAccept and the roster). Every use of an observer's connection, on either thread, holds `lock (observer)`. The fan-out never holds the stream lock while taking it.
 
 Gaps left:
 - **Node path.** The C# side is done: `--game-id`, `observer_hello`, and C11 revoke. The node side is on exp/spectate-node. With remote ZProtocol providers (no node link), '@' sign-ins are always refused (fail closed), and a revoke reaches no relay.
