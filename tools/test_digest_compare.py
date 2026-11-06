@@ -60,6 +60,13 @@ class DigestCompareTest(unittest.TestCase):
         self.assertEqual(res["common"], 3)
         self.assertIsNone(res["first"])
 
+    def test_repeated_index_keeps_the_last(self):
+        # A live-joined spectator's rows before its restore reuse indices its later rows have.
+        a = HEADER + row(5, "x") + row(6, "x")
+        b = HEADER + row(6, "junk") + row(5, "x") + row(6, "x")
+        res = compare(load(self.write(a)), load(self.write(b)), kickoff=5)
+        self.assertIsNone(res["first"])
+
     def test_identical(self):
         a = HEADER + row(5, "x") + row(5, "z", sub=1) + row(6, "x")
         res = compare(load(self.write(a)), load(self.write(a)), kickoff=5)

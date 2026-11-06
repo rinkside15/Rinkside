@@ -42,7 +42,9 @@ def load(path):
                 p = line.strip().split(",")
                 if len(p) < width:  # a copy stopped mid-write: its last row is cut short
                     continue
-                rows.setdefault((int(p[0]), int(p[1])), p[3:])
+                # The last row for a key wins: a live-joined spectator's rows before its
+                # restore reuse indices its later rows have.
+                rows[(int(p[0]), int(p[1]))] = p[3:]
     return rows
 
 
