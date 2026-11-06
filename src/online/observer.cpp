@@ -394,9 +394,17 @@ extern "C" REX_FUNC(sub_83148310) {
 // clock starts when it arrives, not when the players do. After it, the stock timeout fails
 // setup (state 9) and the observer leaves by the stock path.
 extern "C" REX_FUNC(sub_832169B8) {
-  if (On() && InSetupWindow() && REX_LOAD_U32(ctx.r3.u32 + 0xAC) == 0)
-    REX_STORE_U32(ctx.r3.u32 + 0xB0, GuestNowMs(ctx, base));
+  const uint32_t setup = ctx.r3.u32;
+  if (On() && InSetupWindow() && REX_LOAD_U32(setup + 0xAC) == 0)
+    REX_STORE_U32(setup + 0xB0, GuestNowMs(ctx, base));
   __imp__sub_832169B8(ctx, base);
+  // Setup progress, on change: where a late observer's setup stops.
+  static uint64_t last = ~0ull;
+  const uint64_t now = uint64_t(REX_LOAD_U32(setup + 0xA8)) << 32 | REX_LOAD_U32(setup + 0xAC);
+  if (On() && now != last) {
+    last = now;
+    REXLOG_INFO("[observer] setup state {} inner {}", int32_t(now >> 32), int32_t(now));
+  }
 }
 
 // ParallelSync blocking wait (r3 PS, r4 id): 1 done, 2 timed out (15 s from its own entry).
