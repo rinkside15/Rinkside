@@ -81,6 +81,9 @@ void SetInGame(bool in_game);
 // Blaze game (0 for none); in an EASHL game a major brings no game misconduct.
 void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
 bool EashlRules();
+// EASHL fights (src/online/fight_rules.cpp): a club game or a Team Play game with OTP Club
+// Rules on, where only both players' Y starts a fight.
+bool EashlFights();
 // Online Team Play or EASHL (the dedicated relay's games, 3+ players).
 bool TeamPlayGame();
 

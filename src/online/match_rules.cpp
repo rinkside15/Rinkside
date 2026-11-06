@@ -44,6 +44,7 @@ constexpr int32_t kModeTeamPlay = 3, kModeClub = 5;
 
 std::atomic<bool> g_eashl{false};
 std::atomic<bool> g_relay_game{false};
+std::atomic<bool> g_eashl_fights{false};
 
 std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
   std::string s;
@@ -92,9 +93,15 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   }
   g_eashl.store(eashl, std::memory_order_relaxed);
   g_relay_game.store(m == kModeClub || m == kModeTeamPlay, std::memory_order_relaxed);
+  // Club games and Team Play with OTP Club Rules on (EASHL Drop-In, a lobby session with Club
+  // Rules on: "1"; Online Team Play leaves it "abstain", a lobby session with it off "0").
+  g_eashl_fights.store(m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain" &&
+                                          club_rules != "0"),
+                       std::memory_order_relaxed);
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
+bool EashlFights() { return g_eashl_fights.load(std::memory_order_relaxed); }
 bool TeamPlayGame() { return g_relay_game.load(std::memory_order_relaxed); }
 
 }  // namespace nhl::online
