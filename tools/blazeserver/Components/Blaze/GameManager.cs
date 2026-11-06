@@ -595,6 +595,18 @@ internal class GameManager : GameManagerBase.Server
                 }
                 case PlayerNetConnectionStatus.DISCONNECTED:
                 {
+                    // On a dedicated server a player's links all go through the server, so one
+                    // player's failed link says nothing about the other player: removing that one
+                    // dropped a lobby's host whenever a joiner failed to connect ("connection to
+                    // your opponent lost" in side select). The dedicated server drops players that
+                    // really go silent, and a closed Blaze connection removes its player; a player
+                    // whose own link is down (its report about itself) is still removed.
+                    if (serverGame.ZamboniTopology == ZamboniTopology.Dedicated &&
+                        serverPlayer != null && target != serverPlayer.UserIdentification.mBlazeId)
+                    {
+                        Logger.Info($"game {request.mGameId}: ignored, a dedicated game's players are not linked to each other");
+                        break;
+                    }
                     var lost = ServerManager.GetServerPlayerByUserId(target);
                     if (lost != null) serverGame.RemoveGameParticipant(lost, PlayerRemovedReason.PLAYER_CONN_LOST);
                     break;
