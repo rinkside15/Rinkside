@@ -32,6 +32,8 @@
 #                      seconds into play the rig signs in to the match server as Player3 and
 #                      presses Watch on the game, so the copy spectates through Blaze (C8) with
 #                      no NHL_OBSERVER. Its digests are compared as -Observer's are.
+#   -PeriodMinutes <n> every game's period length (Blaze's NHL_TEST_PERIOD_LENGTH): 1 makes a
+#                      whole match a few minutes, for period ends and the final horn
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -51,7 +53,8 @@ param(
     [switch]$Versus,
     [switch]$Observer,
     [int]$ObserverJoinAt = -1,
-    [int]$WatchAt = -1
+    [int]$WatchAt = -1,
+    [int]$PeriodMinutes = 0
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -193,6 +196,7 @@ try {
     }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
+    if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count $copies.Count -Exe $Exe -GameRoot $GameRoot | Out-Null

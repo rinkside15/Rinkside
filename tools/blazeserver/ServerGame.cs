@@ -694,12 +694,19 @@ public class ServerGame
         ["Penalties"] = "1",
     };
 
+    // NHL_TEST_PERIOD_LENGTH=<minutes> (test rigs only): every game's period length, whatever
+    // was asked, so a whole match fits a short run (1: a period is about a minute of play).
+    private static readonly string? TestPeriodLength =
+        int.TryParse(Environment.GetEnvironmentVariable("NHL_TEST_PERIOD_LENGTH"), out var minutes) && minutes > 0
+            ? minutes.ToString() : null;
+
     private static SortedDictionary<string, string>? WithRuleValues(SortedDictionary<string, string>? attributes)
     {
         if (attributes == null) return null;
         var resolved = new SortedDictionary<string, string>(attributes);
         foreach (var (rule, value) in AbstainedRuleValues)
             if (resolved.TryGetValue(rule, out var asked) && asked == "abstain") resolved[rule] = value;
+        if (TestPeriodLength != null && resolved.ContainsKey("PeriodLength")) resolved["PeriodLength"] = TestPeriodLength;
         return resolved;
     }
 
