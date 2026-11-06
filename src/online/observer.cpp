@@ -35,6 +35,7 @@ REX_EXTERN(__imp__sub_8320FA60);
 REX_EXTERN(__imp__sub_8320FD20);
 REX_EXTERN(__imp__sub_832120B0);
 REX_EXTERN(__imp__sub_83216E30);
+REX_EXTERN(__imp__sub_832148F0);
 REX_EXTERN(__imp__sub_8313A930);
 REX_EXTERN(__imp__sub_83217878);
 REX_EXTERN(__imp__sub_83216400);
@@ -252,6 +253,13 @@ extern "C" REX_FUNC(sub_8320FD20) {
 // GameInterface interceptor: no lineup/GameTeam/settings send or local copy.
 extern "C" REX_FUNC(sub_832120B0) {
   if (!On()) __imp__sub_832120B0(ctx, base);
+}
+
+// Local GameTeam build (setup state 3, inner 2; caller ignores r3): copies this copy's own team
+// out of gd (sub_82C35328: gd+0x7C + 4 x side) into a "GameTeam" buffer and publishes it. An
+// observer has no team: the pointer is null and memcpy faulted reading guest 0x10000.
+extern "C" REX_FUNC(sub_832148F0) {
+  if (!On()) __imp__sub_832148F0(ctx, base);
 }
 
 // CreatedPlayer build (club state 4): no record, no id-3 post.
