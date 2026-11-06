@@ -17,7 +17,7 @@ public class ServerGame
     public ConcurrentDictionary<long, ServerPlayer> ServerPlayers { get; } = new();
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
-    private ZamboniTopology ZamboniTopology { get; set; }
+    public ZamboniTopology ZamboniTopology { get; private set; }
     // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
     public IpAddress? Instance { get; private set; }
 
@@ -271,6 +271,12 @@ public class ServerGame
         ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
         ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
         ReplicatedGamePlayer replicatedGamePlayer;
+        // A slot is picked and taken in one step: two players joining at once both got the first
+        // free slot (live and on the rig, an OTP lobby game session), and the dedicated server keeps
+        // one player per slot, so the second never connected to it. Its game then reported its
+        // connection to the host lost and the host was removed: "connection lost" for everyone.
+        lock (_slotLock)
+        {
         switch (ZamboniTopology)
         {
             case ZamboniTopology.PeerHosted:
@@ -296,6 +302,7 @@ public class ServerGame
         rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
 
         ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
+        }
 
         if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
         {
@@ -323,6 +330,8 @@ public class ServerGame
         // Game browsers (a lobby room's games) show the new head count, or drop a full game.
         GameManager.UpdateGameLobbies();
     }
+
+    private readonly object _slotLock = new();
 
     private byte FirstFreeSlotId()
     {
