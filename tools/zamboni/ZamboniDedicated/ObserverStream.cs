@@ -25,6 +25,8 @@ public sealed class Observer
     public bool ReadySent { get; set; }
     // Lobby messages and inputs it sent, which nobody gets.
     public int Ignored { get; set; }
+    // Its game sent a lobby message, so its lobby streams are up: the pre-match lobby may go.
+    public volatile bool LobbyReady;
     // Packets from its game in the current second (Dedicated's flood rule).
     public long PacketSecond { get; set; } = -1;
     public int PacketsThisSecond { get; set; }
@@ -151,7 +153,7 @@ public sealed class ObserverStream
     private readonly Dictionary<IPAddress, (long WindowMs, int Count)> _hellos = new();
     private readonly HashSet<string> _revoked = new();
     // Lobby messages forwarded before the match's first round (C3b): the fan-out sends them over
-    // each observer's game's DirtySDK connection, from the first, once that connects.
+    // each observer's game's DirtySDK connection, from the first, once that game is ready.
     private readonly List<LobbyMessageSubPacket> _preMatchLobby = new();   // under _lock
     private int _preMatchCount;
     private readonly AutoResetEvent _wake = new(false);
@@ -224,7 +226,7 @@ public sealed class ObserverStream
         if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
     }
 
-    // An observer's game connected: its pre-match lobby can go.
+    // An observer's game is ready for its pre-match lobby.
     public void Wake() => _wake.Set();
 
     // One input round, as built for the players' CombinedInputs (tick thread).
@@ -634,11 +636,12 @@ public sealed class ObserverStream
             Drop(o, o.CaughtUp ? $"its stream fell {QueueLimitMs / 1000} s behind" : "its catch-up took too long");
     }
 
-    // The lobby so far to the observer's game, once that connected (C3b). Never under _lock while
-    // sending: the tick thread holds lock (observer) and then takes _lock.
+    // The lobby so far to the observer's game, once that is ready for it (C3b; LobbyReady). Never
+    // under _lock while sending: the tick thread holds lock (observer) and then takes _lock.
     private void SendLobby(Observer o)
     {
-        if (o.Connection is null || o.LobbySent >= Volatile.Read(ref _preMatchCount)) return;
+        if (o.Connection is null || !o.LobbyReady || o.LobbySent >= Volatile.Read(ref _preMatchCount)) return;
+        bool first = o.LobbySent == 0;
         _lobbyCopy.Clear();
         lock (_lock)
             for (int i = o.LobbySent; i < _preMatchLobby.Count; i++) _lobbyCopy.Add(_preMatchLobby[i]);
@@ -647,6 +650,7 @@ public sealed class ObserverStream
             lock (o) o.Connection!.Send([fragment]);
             o.LobbySent++;
         }
+        if (first) Logger.Info($"Observer {o}: the pre-match lobby so far went to its game ({_lobbyCopy.Count} fragments)");
     }
 
     // Past MemoryBlocks, the oldest whole blocks go to the spill file (one positional 64 KB write

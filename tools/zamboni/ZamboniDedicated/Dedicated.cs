@@ -836,7 +836,7 @@ public sealed class Dedicated
             if (!packet.Header.IsSignalPacket || packet.Header.SignalType != SignalType.ConnectionRequest) return true;
             observer.Endpoint = sender;
             _observerAddresses.Add(address);
-            // Accept and the roster first; its writer thread replays the lobby once it sees the connection.
+            // Accept and the roster first; the fan-out replays the lobby once its game is ready for it.
             lock (observer)
             {
                 var accepted = new ReliableConnection(_serverUdpClient, sender, _clock) { LastReceiveMs = now };
@@ -844,7 +844,6 @@ public sealed class Dedicated
                 accepted.Send([new RosterUpdateSubPacket(_roster)]);
                 observer.Connection = accepted;
             }
-            _observerStream!.Wake();   // its pre-match lobby goes out from the fan-out thread
             Logger.Info($"Observer {observer} connected (roster v{_roster.Version})");
             _tickLog?.Write(new { k = "observer", ev = "connect", name = observer.Name });
             return true;
@@ -903,6 +902,14 @@ public sealed class Dedicated
                     break;
                 case LobbyMessageSubPacket or PlayerInputSubPacket:
                     observer.Ignored++;
+                    // Its game's first lobby message (its first ParallelSync post) says its lobby
+                    // streams are up: the pre-match lobby can go now; sent earlier, it was lost.
+                    if (subPacket is LobbyMessageSubPacket && !observer.LobbyReady)
+                    {
+                        observer.LobbyReady = true;
+                        Logger.Info($"Observer {observer}'s game is ready for the lobby");
+                        _observerStream!.Wake();
+                    }
                     break;
             }
         }

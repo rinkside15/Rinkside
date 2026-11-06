@@ -311,7 +311,7 @@ Two items of section 9, done. Nothing here has run.
 
 The Blaze and relay sides follow sections 4 and 5. Where those sections were silent or loose, the implementation made these choices:
 
-- **Relay, admission order.** When the observer's game connects, it gets ConnectionAccept, then the current RosterUpdate, then the lobby replay. Section 5.3 lists the lobby first. This order matches what a player sees on joining: roster, then lobby traffic.
+- **Relay, admission order.** When the observer's game connects, it gets ConnectionAccept, then the current RosterUpdate. The lobby replay waits for the game's first lobby message (its first ParallelSync post, which the observer lets out for this alone; the relay still drops it). Sent at connect, the replay was lost: the game opens its lobby streams in setup, seconds later (run 3.3-midmatch-i: 124 fragments sent, none received). Section 5.3 lists the lobby first.
 - **Relay, observer addresses.** Once an address has carried an observer's DirtySDK connection, the relay never makes a player from it. A second endpoint on a live observer's address is ignored. This guards the shared loopback join key. The cost is the NAT case (an observer and a player behind one IP), which is already listed for later in section 9.
 - **Relay, standalone mode.** A standalone relay (tests, ZamboniSynth) admits anyone as a player. On such a relay, a connection request from the observer's address that arrives *before* the hello becomes a player. Under Blaze (not standalone) it is ignored, as section 5.3 says.
 - **Relay, token check order.** The MAC is checked first, so a forged token always reads `bad-token`. Then `wrong-game`, then `expired`.
@@ -390,7 +390,7 @@ Four agents built against this in parallel. Changes are recorded here.
   - Frame type 2 LIVE, sent once a second. Body: `u32 n`, the newest relay tick the stream may send.
   - No delay (changed): the relay sends every frame to observers as soon as it is built.
 - **C3b. In-match lobby messages.**
-  - Lobby messages forwarded before the match's first TICK round are replayed over the observer's DirtySDK connection on admission, as before.
+  - Lobby messages forwarded before the match's first TICK round are replayed over the observer's DirtySDK connection once its game sends its first lobby message (see "Relay, admission order"), then forwarded as they come.
   - Lobby messages forwarded after the first TICK round never go to observers over DirtySDK, neither in the admission replay nor live. Each goes into the TCP stream as frame type 3 LOBBY.
   - LOBBY frames travel in send order with the TICK frames, after the TICK frame of the round in which they were forwarded. Like TICKs, they are sent at once and included in the from-the-start replay.
   - LOBBY body: `u32 n` (the relay tick `_ticksRun` when forwarded) | `u8 senderSlot` (relay slot = Blaze `mSlotId`) | `u16 len` | the LobbyMessage payload exactly as forwarded to players.

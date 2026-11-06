@@ -251,11 +251,16 @@ internal static class ObserverRelayTests
         obs.Connect();
         Thread.Sleep(300);
         foreach (var g in new[] { a, b, obs }) g.Pump();
+        Check(obs.Accepted && obs.Lobby.Count == 0, "no lobby before the observer's game sends one (its streams may not be up)");
         b.Send(LobbyMessage([0xEF]));
         obs.Send(LobbyMessage([0x11]));
         Thread.Sleep(300);
         foreach (var g in new[] { a, b, obs }) g.Pump();
-        Check(obs.Accepted && obs.Lobby.SequenceEqual(["ABCD", "EF"]), "the observer gets the lobby so far, then each new message (" + string.Join(",", obs.Lobby) + ")");
+        Check(obs.Lobby.SequenceEqual(["ABCD", "EF"]), "then the lobby so far, in order (" + string.Join(",", obs.Lobby) + ")");
+        a.Send(LobbyMessage([0x22]));
+        Thread.Sleep(300);
+        foreach (var g in new[] { a, b, obs }) g.Pump();
+        Check(obs.Lobby.SequenceEqual(["ABCD", "EF", "22"]), "and each new one (" + string.Join(",", obs.Lobby) + ")");
         Check(obs.Mask == 0b11, "the observer's roster is the players'");
         Check(!a.Lobby.Contains("11") && !b.Lobby.Contains("11") && a.Rosters == 2 && b.Rosters == 1, "nothing from the observer reaches a player");
         var more = Enumerable.Range(2, 3).Select(k => Open(port, "@Observer" + k, out var ok) is var s && ok == "OK" ? s : null).ToList();

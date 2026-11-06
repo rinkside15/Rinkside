@@ -95,6 +95,7 @@ std::vector<uint32_t> g_player_setups;  // non-guest setups, by game index
 
 bool g_magnum_ran = false;
 std::atomic<bool> g_camera_logged{false};
+std::atomic<bool> g_lobby_ready_sent{false};  // the first ParallelSync post went to the relay
 
 // Held 'osdk' messages (game-data payloads), in arrival order (a1 finding 7).
 std::deque<std::vector<uint8_t>> g_held;
@@ -165,6 +166,7 @@ namespace nhl::observer {
 // A new game for the role (observer_session.cpp, at its start): nothing of the last one stays.
 void ResetRole() {
   g_setup_start.store(0);
+  g_lobby_ready_sent.store(false);
   g_filtered.store(-1);
   g_setups.clear();
   g_player_setups.clear();
@@ -218,9 +220,28 @@ extern "C" REX_FUNC(sub_83142DB0) {
   if (!On()) __imp__sub_83142DB0(ctx, base);
 }
 
-// ParallelSync post: no send and no own count.
+// ParallelSync post: no own count, and no send but the first. That one (PS+0x34 router,
+// message type 8, the id) tells the relay this copy's lobby streams are up: the relay drops it
+// and only then replays the pre-match lobby, which arriving any earlier was lost.
 extern "C" REX_FUNC(sub_8320FA60) {
-  if (!On()) __imp__sub_8320FA60(ctx, base);
+  if (!On()) return __imp__sub_8320FA60(ctx, base);
+  if (g_lobby_ready_sent.exchange(true)) return;
+  PPCContext c = ctx;
+  c.r1.u64 = (ctx.r1.u32 - 0x100) & ~0xFu;  // a frame of our own: id at +0x50, message at +0x58
+  const uint32_t sp = c.r1.u32;
+  REX_STORE_U32(sp, ctx.r1.u32);
+  REX_STORE_U8(sp + 0x50, uint8_t(ctx.r4.u32));
+  c.r3.u64 = sp + 0x58;
+  c.r4.u64 = 8;
+  c.r5.u64 = 1;
+  c.r6.u64 = sp + 0x50;
+  sub_831458B0(c, base);
+  c.r3.u64 = REX_LOAD_U32(ctx.r3.u32 + 0x34);
+  c.r4.u64 = sp + 0x58;
+  __imp__sub_83142DB0(c, base);  // past the observer's send hook
+  c.r3.u64 = sp + 0x58;
+  sub_83145990(c, base);
+  REXLOG_INFO("[observer] lobby streams up: told the relay (ParallelSync {} post)", ctx.r4.u32);
 }
 
 // TurnChooser done: no send and no own increment.
@@ -412,9 +433,11 @@ extern "C" REX_FUNC(sub_8320FAD0) {
   const PPCContext entry = ctx;
   __imp__sub_8320FAD0(ctx, base);
   while (On() && ctx.r3.u32 == 2 && InSetupWindow()) {
+    REXLOG_INFO("[observer] ParallelSync {} timed out, waiting again", entry.r4.u32);
     ctx = entry;
     __imp__sub_8320FAD0(ctx, base);
   }
+  if (On()) REXLOG_INFO("[observer] ParallelSync {} wait: {}", entry.r4.u32, ctx.r3.u32);
 }
 
 // ParallelSync poll: 0 waiting, 1 done, 2 timed out (it then restarts its own clock).
