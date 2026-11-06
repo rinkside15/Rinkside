@@ -54,3 +54,38 @@ jobs:
           } else {
             gh release upload "v$v" $setup $zip --clobber
           }
+
+  # The Linux programs (launcher and setup AppImages, the installer), built as in
+  # ci.yml and attached to the same GitHub release as rinkside-linux.tar.gz
+  # (release assets don't use the Actions artifact storage). Publish them with
+  # release/package_linux.ps1 -LinuxBin <unpacked folder> and publish_update.ps1.
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then v="${{ inputs.version }}"; else v="${GITHUB_REF_NAME#v}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config file libfuse2             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+      - name: Rust and the Tauri CLI
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo install tauri-cli --version "^2" --locked
+      - name: Build and test
+        run: bash tools/rinkside-rs/build-linux.sh
+      - name: Attach to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          tar -czf rinkside-linux.tar.gz -C tools/rinkside-rs/target linux
+          # The Windows job makes the release; wait for it (up to 4 hours).
+          for i in $(seq 1 240); do gh release view "v$v" >/dev/null 2>&1 && break; sleep 60; done
+          gh release upload "v$v" rinkside-linux.tar.gz --clobber
