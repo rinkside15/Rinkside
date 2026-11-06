@@ -637,11 +637,25 @@ NHL_TRACE_IMPORT(XamUserGetOnlineCountryFromXUID, 1)
 NHL_TRACE_IMPORT(XexCheckExecutablePrivilege, 1)
 
 // GM Connected's league service: the game talks plain HTTP to the server (port 80, the
-// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). The first request
-// on each such connection gets the player's launcher ticket and XUID as headers, which the
-// server's league service checks (tools/matchserver/gmconnected.py).
+// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). Every request on
+// such a connection gets the player's launcher ticket and XUID as headers, which the
+// server's league service checks (tools/matchserver/gmconnected.py). Only the first one
+// did: the game keeps a connection for its next requests, and those went without a ticket,
+// were refused, and the game said the RinkSide server was not available.
 std::mutex g_league_mutex;
-std::unordered_set<uint32_t> g_league_sockets;  // connected, no request sent yet (guest handles)
+std::unordered_set<uint32_t> g_league_sockets;  // connected to the league service (guest handles)
+
+// Whether `data` begins an HTTP request ("GET /... HTTP/1.1"), not more of one's body.
+bool IsRequestStart(std::string_view data) {
+  static constexpr std::string_view kMethods[] = {"GET /", "POST /", "PUT /", "DELETE /", "HEAD /"};
+  const size_t eol = data.find("\r\n");
+  if (eol == std::string_view::npos) return false;
+  const std::string_view line = data.substr(0, eol);
+  if (line.find(" HTTP/1.") == std::string_view::npos) return false;
+  for (const auto m : kMethods)
+    if (line.substr(0, m.size()) == m) return true;
+  return false;
+}
 
 bool IsLeagueService(const uint8_t* sa) {
   uint32_t ip;
@@ -660,17 +674,17 @@ REX_HOOK_RAW(__imp__NetDll_send) {
   NHL_SDK(NetDll_send);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
   const uint32_t sock = ctx.r4.u32, buf = ctx.r5.u32, len = ctx.r6.u32;
-  bool first = false;
+  bool league = false;
   if (Cfg().enabled && buf && len) {
     std::lock_guard lock(g_league_mutex);
-    first = g_league_sockets.erase(sock) > 0;
+    league = g_league_sockets.count(sock) > 0;
   }
   uint32_t extra = 0, copy = 0;
-  if (first) {
+  if (league) {
     const char* data = reinterpret_cast<const char*>(base + buf);
     const std::string_view request(data, len);
     const size_t eol = request.find("\r\n");
-    if (eol != std::string_view::npos) {
+    if (eol != std::string_view::npos && IsRequestStart(request)) {
       const std::string headers = LeagueHeaders();
       const uint32_t at = uint32_t(eol + 2);
       copy = GuestAlloc(len + uint32_t(headers.size()));
@@ -703,9 +717,11 @@ REX_HOOK_RAW(__imp__NetDll_send) {
 REX_HOOK_RAW(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
-  if (Cfg().enabled && name && IsLeagueService(base + name)) {
+  if (Cfg().enabled && name) {
+    // A socket handle is used again after a close: one connected elsewhere is no longer the service's.
     std::lock_guard lock(g_league_mutex);
-    g_league_sockets.insert(sock);
+    if (IsLeagueService(base + name)) g_league_sockets.insert(sock);
+    else g_league_sockets.erase(sock);
   }
   WSASetLastError(0);
   CallSdk();
@@ -1253,6 +1269,7 @@ struct Invite {
   uint64_t from = 0;
   std::string name;
   std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
+  std::string what;           // "a Team Play lobby" (the server: the inviter's mode), or ""
 };
 
 std::mutex g_live_mutex;
@@ -1322,9 +1339,17 @@ void OnTunnelLive(const char* p, int n) {
     inv.name.assign(p + 20, strnlen(p + 20, 16));
     const int len = std::min(uint8_t(p[36]), uint8_t(n - 37));
     inv.info.assign(p + 37, p + 37 + len);
+    // Then what it's to (servers before that send nothing more).
+    if (const int at = 37 + len; at < n) {
+      const int what = std::min(uint8_t(p[at]), uint8_t(n - at - 1));
+      for (int i = 0; i < what; ++i) {
+        const char ch = p[at + 1 + i];
+        if (ch >= 32 && ch < 127) inv.what += ch;
+      }
+    }
     // The sender repeats an invite until it hears back; show it once.
     if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
-      REXLOG_INFO("[online] {} invited you", inv.name);
+      REXLOG_INFO("[online] {} invited you{}{}", inv.name, inv.what.empty() ? "" : " to ", inv.what);
       g_invites.push_back(std::move(inv));
     }
   } else if (kind == 9 && n >= 13) {
@@ -1620,10 +1645,11 @@ REX_HOOK_RAW(__imp__XamShowFriendsUI) {
 
 namespace nhl::online {
 
-bool PendingInvite(std::string* from) {
+bool PendingInvite(std::string* from, std::string* what) {
   std::lock_guard lock(g_live_mutex);
   if (g_invites.empty()) return false;
   if (from) *from = g_invites.front().name;
+  if (what) *what = g_invites.front().what;
   return true;
 }
 
@@ -2172,9 +2198,140 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // function also compares the local roster with a game's OSDK_rosterVersion
 // when joining it, and that result stands, so players with different rosters
 // (tools/roster_xbox.py) never share a match and desync.
+//
+// The roster version (sub_82A08100) is a checksum of nine roster tables in
+// memory, so any roster change (edited lines, trades, created players, a
+// loaded roster save; the profile can also load one by itself at sign-in)
+// gives a version nobody else has, and the player never finds a match. Online
+// play uses the built-in roster instead (the Puck Peak one the launcher
+// installs, tools/roster_default.py): it is exported at boot, once the game has
+// finished setting it up (sub_82A14F40), and when the online roster check finds
+// another roster in memory, the game's own roster load (sub_82A150B8, what Load
+// Roster runs) puts it back. That load ends with sub_82A14F40 again, which
+// leaves three of the nine tables different on every run, so the export is
+// imported once more (sub_827AE8F8) to give exactly the built-in roster every
+// unchanged player has. Offline changes saved to a roster file can be loaded
+// again afterwards.
+REX_EXTERN(sub_82A07D88);  // -> game database owner (+8 = database)
+REX_EXTERN(sub_82A08100);  // (manager, out, size): roster version string
+REX_EXTERN(sub_82A150B8);  // (manager, data): load a roster
+REX_EXTERN(sub_827AE8F8);  // (owner, data, size): import roster tables
+REX_EXTERN(sub_827B5D48);  // (database, id) -> roster file
+REX_EXTERN(sub_827B5DB0);  // (database, id) -> roster file
+REX_EXTERN(sub_827B8AA8);  // (roster file) -> exported size
+REX_EXTERN(sub_827B8CA8);  // (roster file, out, size*): export
+namespace {
+constexpr uint32_t kRosterManager = 0x82BD72A0;   // made by sub_82A171A8
+constexpr uint32_t kRosterTableIds = 0x82057188;  // +108 export, +112 size
+constexpr uint32_t kGameDatabase = 0x82D93ADC;    // sub_8256F748's database owner
+std::vector<uint8_t> g_builtin_roster;
+std::string g_builtin_roster_version;
+uint32_t g_roster_buffer = 0;  // guest copy handed to the roster load
+
+// A frame for side calls below the hook's own stack.
+void SideFrame(rex::CallFrame& call) { call.ctx.r1.u32 = (call.ctx.r1.u32 & ~15u) - 256; }
+
+uint32_t RosterOwner(rex::CallFrame& call, uint8_t* base) {
+  sub_82A07D88(call.ctx, base);
+  return call.ctx.r3.u32;
+}
+
+std::string RosterVersion(PPCContext& ctx, uint8_t* base) {
+  if (!LoadBE32(base + kGameDatabase)) return "";  // not made yet: asking would make it
+  rex::CallFrame call(ctx);
+  SideFrame(call);
+  const uint32_t text = call.ctx.r1.u32 + 128;
+  std::memset(base + text, 0, 64);
+  call.ctx.r3.u32 = LoadBE32(base + kRosterManager);
+  call.ctx.r4.u32 = text;
+  call.ctx.r5.u32 = 64;
+  sub_82A08100(call.ctx, base);
+  const char* s = reinterpret_cast<const char*>(base + text);
+  return std::string(s, strnlen(s, 63));
+}
+
+// The roster as the game's own export writes it (sub_831E7410's backup).
+void SaveBuiltinRoster(PPCContext& ctx, uint8_t* base) {
+  rex::CallFrame call(ctx);
+  SideFrame(call);
+  const uint32_t owner = RosterOwner(call, base);
+  const uint32_t db = owner ? LoadBE32(base + owner + 8) : 0;
+  uint32_t size = 0;
+  if (db) {
+    call.ctx.r3.u32 = db;
+    call.ctx.r4.u32 = LoadBE32(base + kRosterTableIds + 112);
+    sub_827B5D48(call.ctx, base);
+    if (call.ctx.r3.u32) {
+      sub_827B8AA8(call.ctx, base);
+      size = call.ctx.r3.u32;
+    }
+  }
+  const uint32_t buffer = size && size <= 64u << 20 ? GuestAlloc(size) : 0;
+  if (buffer) {
+    const uint32_t written = call.ctx.r1.u32 + 128;
+    StoreBE32(base + written, size);
+    call.ctx.r3.u32 = db;
+    call.ctx.r4.u32 = LoadBE32(base + kRosterTableIds + 108);
+    sub_827B5DB0(call.ctx, base);
+    if (call.ctx.r3.u32) {
+      call.ctx.r4.u32 = buffer;
+      call.ctx.r5.u32 = written;
+      sub_827B8CA8(call.ctx, base);
+      g_builtin_roster.assign(base + buffer, base + buffer + size);
+      g_roster_buffer = buffer;
+    }
+  }
+  if (g_builtin_roster.empty()) {
+    REXLOG_WARN("[online] roster: built-in roster not saved; a changed roster finds no matches");
+    return;
+  }
+  g_builtin_roster_version = RosterVersion(ctx, base);
+  REXLOG_INFO("[online] roster: built-in roster {} ({} bytes)", g_builtin_roster_version, size);
+}
+
+// Before an online roster check: the built-in roster, if the player changed theirs.
+void UseBuiltinRoster(PPCContext& ctx, uint8_t* base) {
+  if (g_builtin_roster.empty()) return;
+  const std::string current = RosterVersion(ctx, base);
+  if (current.empty() || current == g_builtin_roster_version) return;
+  const uint32_t size = uint32_t(g_builtin_roster.size());
+  rex::CallFrame call(ctx);
+  SideFrame(call);
+  std::memcpy(base + g_roster_buffer, g_builtin_roster.data(), size);
+  call.ctx.r3.u32 = LoadBE32(base + kRosterManager);
+  call.ctx.r4.u32 = g_roster_buffer;
+  sub_82A150B8(call.ctx, base);
+  std::memcpy(base + g_roster_buffer, g_builtin_roster.data(), size);
+  call.ctx.r3.u32 = RosterOwner(call, base);
+  call.ctx.r4.u32 = g_roster_buffer;
+  call.ctx.r5.u32 = size;
+  sub_827AE8F8(call.ctx, base);
+  const std::string now = RosterVersion(ctx, base);
+  if (now == g_builtin_roster_version)
+    REXLOG_INFO("[online] roster: changed roster {} -> built-in roster for online play", current);
+  else
+    REXLOG_WARN("[online] roster: changed roster {} -> {}, not the built-in {}", current, now,
+                g_builtin_roster_version);
+}
+}  // namespace
+
+// The game sets the roster up once at boot (the call returning to 0x829CD73C)
+// and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one
+// leaves the built-in roster before the player can change it.
+REX_EXTERN(__imp__sub_82A14F40);
+extern "C" REX_FUNC(sub_82A14F40) {
+  const uint32_t from = uint32_t(ctx.lr);
+  __imp__sub_82A14F40(ctx, base);
+  static bool saved = false;
+  if (saved || from != 0x829CD73C || !Cfg().enabled) return;
+  saved = true;
+  SaveBuiltinRoster(ctx, base);
+}
+
 REX_EXTERN(__imp__sub_831E74F8);
 extern "C" REX_FUNC(sub_831E74F8) {
   const uint32_t sp = ctx.r1.u32 - 176, ver = ctx.r5.u32;
+  if (Cfg().enabled) UseBuiltinRoster(ctx, base);
   __imp__sub_831E74F8(ctx, base);
   if (!Cfg().enabled) return;
   const char* server = ver ? reinterpret_cast<const char*>(base + ver) : "";
@@ -2190,8 +2347,10 @@ extern "C" REX_FUNC(sub_831E74F8) {
 // with 5/10/15/20 minutes. 3 minutes is added in front, labelled by the text
 // key "3MIN" that tools/roster_default.py adds to the text databases.
 REX_EXTERN(__imp__sub_831ECC80);
+// (Also: setting 21 becomes Create Game Session's Ejections, src/online/session_settings.cpp.)
 extern "C" REX_FUNC(sub_831ECC80) {
   constexpr uint32_t kPeriodLength = 1, kShort = 3;
+  nhl::online::BeforeSettingRegistered(ctx, base);
   const uint32_t id = ctx.r4.u32, count = ctx.r5.u32, minutes = ctx.r6.u32, labels = ctx.r7.u32;
   if (id == kPeriodLength && count == 4 && minutes && labels && LoadBE32(base + minutes) == 5) {
     // The list outlives the call: one copy, made once.

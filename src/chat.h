@@ -71,8 +71,9 @@ bool Connected();
 bool CanSend();
 
 // "New game update available ..." once a newer RinkSide is out than the one that
-// started the game (NHL_RINKSIDE_VERSION, from the launcher), else "". The server is
-// asked every minute on a thread of its own, started by the first call.
-std::string UpdateNotice();
+// started the game (NHL_RINKSIDE_VERSION, from the launcher), and/or "The servers restart
+// in N minutes" before a deploy; else "". `title` gets its heading. The server is asked
+// every minute on a thread of its own, started by the first call.
+std::string UpdateNotice(std::string* title = nullptr);
 
 }  // namespace nhl::chat

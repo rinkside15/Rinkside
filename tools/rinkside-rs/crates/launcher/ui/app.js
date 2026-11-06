@@ -928,7 +928,9 @@
     const cap = +int(g.capacity);
     const open = cap > players.length && !g.playing ? cap - players.length : 0;
     const sc = g.playing ? g.score : null;
-    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ") : +int(g.minutes) ? `${int(g.minutes)} min` : "";
+    // The period and clock from the scoreboard; without one, how long ago it started (real time).
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+      : +int(g.minutes) ? `Started ${int(g.minutes)} min ago` : "Started just now";
     const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
       : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
       : `<span class="lb-state">Setting up</span>`;

@@ -23,20 +23,28 @@ public static class EashlStats
     private const int AllSkaters = 9;
 
     // A stat: its index and name, and how it is counted from the player's OTP club games: the
-    // games, the sum of a report column, or (Last10) its average over the last 10 games at Pos.
-    private enum Kind { Games, Sum, Last10 }
+    // games, the sum of a report column, the games a condition on the report holds in (Column is
+    // the condition), or (Last10) its average over the last 10 games at Pos.
+    private enum Kind { Games, Sum, Where, Last10 }
 
     private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
 
     // Unscoped: asked for by club, not position (the club roster), counted over every skater position.
-    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false);
+    // Ranked: only the ranked (true) or unranked (false) games; null = every game.
+    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false, bool? Ranked = null);
 
     private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
     private static Stat Games(int index, string name) => new(index, name, Kind.Games);
+    private static Stat Where(int index, string name, string condition) => new(index, name, Kind.Where, condition);
+
+    // The game reports a win (swin, gwin, got for a goalie's overtime loss) but never a loss:
+    // slos and glos are always 0. A loss is a counted game the pro did not win.
+    private const string SkaterLoss = "post <> 0 AND COALESCE(swin, 0) = 0";
+    private const string GoalieLoss = "post = 0 AND COALESCE(gwin, 0) = 0 AND COALESCE(got, 0) = 0";
 
     private static readonly Stat[] Tracker =
     {
-        Games(0, "SkaterGamesPlayed"), Sum(5, "SkaterWins", "swin"), Sum(6, "SkaterLosses", "slos"),
+        Games(0, "SkaterGamesPlayed"), Sum(5, "SkaterWins", "swin"), Where(6, "SkaterLosses", SkaterLoss),
         Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"), Sum(9, "GameWinningGoals", "sgwg"),
         Sum(10, "PowerplayGoals", "sppg"), Sum(11, "ShorthandedGoals", "sshg"), Sum(12, "PlusMinus", "splu"),
         Sum(13, "PenaltyMinutes", "spim"), Sum(14, "Offsides", "soff"), Sum(15, "Fights", "sfgt"),
@@ -44,7 +52,7 @@ public static class EashlStats
         Sum(19, "Hits", "shit"), Sum(20, "BlockedShots", "sbs"), Sum(21, "Shots", "ssht"),
         Sum(22, "DekeAttempts", "sdkm"), Sum(23, "SuccessfulDekes", "sdek"), Sum(24, "Turnovers", "sgva"),
         Sum(25, "Takeaways", "stak"), Sum(26, "GoodShots", "sscc"), Sum(27, "GoalsScreeningGoalie", "sscg"),
-        Games(28, "GoalieGamesPlayed"), Sum(33, "GoalieWins", "gwin"), Sum(34, "GoalieLosses", "glos"),
+        Games(28, "GoalieGamesPlayed"), Sum(33, "GoalieWins", "gwin"), Where(34, "GoalieLosses", GoalieLoss),
         Sum(35, "OvertimeLosses", "got"), Sum(36, "ShotsAgainst", "gsht"), Sum(37, "Saves", "gsav"),
         Sum(38, "Shutouts", "gso"), Sum(39, "ShutoutPeriods", "gsop"), Sum(40, "GoalieMinutes", "gmin"),
         Sum(41, "DesperationSaves", "gdsv"), Sum(42, "BreakawayShots", "gbsh"), Sum(43, "BreakawaySaves", "gbsv"),
@@ -76,8 +84,10 @@ public static class EashlStats
 
     private static readonly Dictionary<string, StatGroup> Groups = new()
     {
-        ["StatPerformanceTracker"] = new StatGroup(Positions, Tracker),
-        ["StatPerformanceTrackerRankedOTP"] = new StatGroup(Positions, Tracker),
+        // The Performance Tracker shows these two added together (its career): each game in one of them
+        // (both counting every game showed every stat twice).
+        ["StatPerformanceTracker"] = new StatGroup(Positions, Tracker, Ranked: false),
+        ["StatPerformanceTrackerRankedOTP"] = new StatGroup(Positions, Tracker, Ranked: true),
         ["StatClubRulesPlayer"] = new StatGroup(new[] { AllSkaters }, Ratings()),
         // The club roster's columns: each member's skater career.
         ["ClubMemberStats"] = new StatGroup(new[] { AllSkaters }, new[]
@@ -236,7 +246,7 @@ public static class EashlStats
     // A skater's career line for the club screens' player boards: GP, G, A, PTS, +/-.
     public static async Task<long[]> Career(long userId)
     {
-        var v = await Count(userId, AllSkaters, Groups["StatPerformanceTracker"]);
+        var v = await Count(userId, AllSkaters, Groups["StatPerformanceTracker"] with { Ranked = null });
         return new[] { v[0], v[7], v[8], v[7] + v[8], v[12] };
     }
 
@@ -262,14 +272,36 @@ public static class EashlStats
         // No game has reported these yet: nothing to count.
         if (!columns.Contains("post") || !columns.Contains("swin")) return values;
         string Col(string c) => columns.Contains(c) ? c : "0";
-        // An EASHL game's OTP report counts once it has a position (post) and a result.
-        var played = "game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL AND (" +
-                     string.Join(" + ", new[] { "swin", "slos", "gwin", "glos", "got" }.Select(c => $"COALESCE({Col(c)}, 0)")) + ") >= 1";
+        string Cond(string condition) => System.Text.RegularExpressions.Regex.Replace(condition, "[a-z]+(?=,)", m => Col(m.Value));
+        // An EASHL game's report counts for every pro in it, won or lost (club games, Drop-In and
+        // lobby games with club rules on, ranked or not), once it has the pro's position (post)
+        // and the game has a result: someone in it won, or it was played to the end (gendphase 0,
+        // on the rows of the players who sent the report). A game dropped before anything was
+        // decided counts for no one.
+        var ended = columns.Contains("gendphase") ? " OR gendphase = 0" : "";
+        // A game is ranked by its report (games.rank).
+        var rankedGames = "SELECT game_id FROM games WHERE COALESCE(rank, FALSE)";
+        if (group.Ranked != null)
+        {
+            await using var hasRank = new NpgsqlCommand(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'games' AND column_name = 'rank'", conn);
+            if (Convert.ToInt64(await hasRank.ExecuteScalarAsync() ?? 0L) == 0) rankedGames = "SELECT NULL::numeric WHERE FALSE";
+        }
+        var rankFilter = group.Ranked switch
+        {
+            true => $" AND game_id IN ({rankedGames})",
+            false => $" AND game_id NOT IN ({rankedGames})",
+            _ => ""
+        };
+        var played = "game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL AND game_id IN " +
+                     "(SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND " +
+                     $"(COALESCE({Col("swin")}, 0) + COALESCE({Col("gwin")}, 0) >= 1{ended})){rankFilter}";
 
         var select = group.Stats.Select(s => s.Kind switch
         {
             Kind.Games => "COUNT(*)",
             Kind.Sum => $"COALESCE(SUM({Col(s.Column)}), 0)",
+            Kind.Where => $"COUNT(*) FILTER (WHERE {Cond(s.Column)})",
             _ => $"COALESCE(ROUND((SELECT AVG({Col(s.Column)}) FROM (SELECT {Col(s.Column)} FROM reports_otp " +
                  $"WHERE user_id = @uid AND {played} AND {AtPosition(s.Pos)} ORDER BY created_at DESC LIMIT 10) w)), 0)"
         });

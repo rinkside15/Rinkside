@@ -200,7 +200,7 @@ internal class UtilComponent : UtilComponentBase.Server
     private const string WelcomeText =
         "Welcome to RinkSide! Play Online Versus (ranked), Team Play, EASHL with your club and Hockey " +
         "Ultimate Team with this season's players. Rosters and pictures update by themselves. " +
-        "Join us on Discord: discord.gg/cWepfJU5ZM";
+        "Join us on Discord: discord.gg/Zamboni.gg";
 
     private static readonly Dictionary<string, string> ServerStrings = new()
     {

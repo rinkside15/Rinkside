@@ -21,6 +21,8 @@
 #   -Updates <dir> -Release <ver>   online only on the newest release: the match server reads
 #                                   <dir>\manifest.json (and linux\manifest.json) as on the
 #                                   server, and the tickets (-Tunnel) say they are <ver>
+#   -GmcTemplate <file>             GM Connected's league template (tools/gmc_template.py;
+#                                   default out\gmc-template.json.gz when it is there)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
 #   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
@@ -43,6 +45,7 @@ param(
     [string]$Exe = "",
     [string]$Updates = "",
     [string]$Release = "",
+    [string]$GmcTemplate = "",
     [switch]$Keep,
     [switch]$Stop
 )
@@ -72,6 +75,13 @@ $started = @()
 $matchArgs = @("`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--db", "`"$db`"",
     "--host", "127.0.0.1", "--server-key", $key)
 if ($Updates) { $matchArgs += @("--updates", "`"$Updates`"") }
+# GM Connected: the game asks for its league service on port 80 of the server (Caddy's online).
+if (-not $GmcTemplate) { $GmcTemplate = Join-Path $repo "out\gmc-template.json.gz" }
+if (Test-Path $GmcTemplate) {
+    $matchArgs += @("--gmc-template", "`"$GmcTemplate`"", "--league-port", "80")
+} else {
+    Write-Host "[online-test] no GM Connected template ($GmcTemplate): GM Connected is off"
+}
 $match = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList $matchArgs `
     -RedirectStandardError (Join-Path $run "matchserver.log")
 $started += $match.Id

@@ -132,6 +132,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
         RefuseObserver(host);
+        request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
@@ -470,8 +471,10 @@ internal class GameManager : GameManagerBase.Server
 
     // An open game a list takes: same protocol, joinable, and for every rule the list asks to
     // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
-    // A lobby room's list (RoomId) takes every game one of the room's members is in.
-    // roomMembers: the room's members' account ids, read once per list (a room list's filter).
+    // A lobby room's list (RoomId) takes every game one of the room's members is in, but an
+    // invite-only one (Create Game Session's Private: not open to browsing), which only the
+    // players invited to it see. roomMembers: the room's members' account ids, read once per
+    // list (a room list's filter).
     private static bool Matches(GameList list, ServerGame game, HashSet<long>? roomMembers)
     {
         var data = game.ReplicatedGameData;
@@ -480,6 +483,8 @@ internal class GameManager : GameManagerBase.Server
         if (list.Player.Observer is { } ticket) return data.mGameId == ticket.GameId;
         if (list.RoomId != 0)
         {
+            if (!data.mGameSettings.HasFlag(GameSettings.OpenToBrowsing) &&
+                !game.ServerPlayers.ContainsKey(list.Player.UserIdentification.mAccountId)) return false;
             var members = roomMembers ?? RoomMembers(list.RoomId);
             foreach (var id in game.ServerPlayers.Keys)
                 if (members.Contains(id)) return true;
@@ -765,6 +770,7 @@ internal class GameManager : GameManagerBase.Server
         CheckHostOnly("SetGameSettings", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
+        request.mGameSettings = LobbyDropInSettings(replicatedGameData.mGameAttribs, request.mGameSettings);
         replicatedGameData.mGameSettings = request.mGameSettings;
         if (request.mGameSettings != 0) serverGame.LobbySettings = request.mGameSettings;
 
@@ -926,6 +932,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         RefuseObserver(host);
+        request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&
@@ -941,6 +948,21 @@ internal class GameManager : GameManagerBase.Server
             mGameId = serverGame.ReplicatedGameData.mGameId
         };
     }
+
+    // A Team Play session made in the EASHL lobby with OTP Club Rules on (mode 3, ClubRules
+    // "1") is the lobby's drop-in, so it plays as EASHL's Drop-In did. Drop-In searches were
+    // ranked, and the game only runs the drop-in game setup for a ranked game with club rules
+    // (nhlsideselectscreen: mIsOTPRankedGames = IsClubRulesEnabled() && gameRanked; the
+    // session and arbitrator are then NHLRankedOTPSession / NHLRankedOTPArbitrator): once a
+    // team's players are ready its captain readies the team, and the game moves on when both
+    // captains have. Unranked, it moved on as soon as every player was ready. Nothing here
+    // rates Team Play (ResultForwarder.IsRanked is head-to-head only).
+    private static GameSettings LobbyDropInSettings(IDictionary<string, string>? attribs, GameSettings settings) =>
+        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
+        attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
+        (!attribs.TryGetValue("ClubIDPractice", out var practice) || practice is "" or "0")
+            ? settings | GameSettings.Ranked
+            : settings;
 
     private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)
     {

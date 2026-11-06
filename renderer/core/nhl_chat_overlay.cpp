@@ -173,17 +173,19 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
   }
 }
 
-// Top-right corner, always (menus and play): a newer RinkSide is out, and online
-// services only take the newest. A card with a red dot, as the website flags news.
+// Top-right corner, always (menus and play): a newer RinkSide is out (online services
+// only take the newest), or the servers restart soon. A card with a red dot, as the
+// website flags news.
 void DrawUpdateNotice(ImGuiIO& io) {
-  const std::string notice = nhl::chat::UpdateNotice();
+  std::string heading;
+  const std::string notice = nhl::chat::UpdateNotice(&heading);
   if (notice.empty()) return;
   const rinkside::Palette& p = Pal();
   const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
   const float title_size = 21.0f * scale, body_size = 18.0f * scale;
   const float pad = 18.0f * scale, margin = 24.0f * scale, dot = 10.0f * scale;
   const float wrap = std::min(520.0f * scale, io.DisplaySize.x * 0.42f);
-  const char* title = "New update available";
+  const char* title = heading.c_str();
   const ImVec2 t = Bold()->CalcTextSizeA(title_size, FLT_MAX, 0.0f, title);
   const ImVec2 b = Regular()->CalcTextSizeA(body_size, FLT_MAX, wrap, notice.c_str());
   const float text_x = pad + dot + 10.0f * scale;

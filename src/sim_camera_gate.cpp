@@ -58,21 +58,23 @@ extern "C" REX_FUNC(sub_83462E58) {
   ctx.r3.u64 = cut_in;
 }
 
+// These three are hooked in src/camera_director_lock.cpp, which runs them inside its lock;
+// each calls the original itself.
 // vfn 0xC4(id, target, extra, mode): create (id != 0) or destroy the cut-in.
-extern "C" REX_FUNC(sub_834677A0) {
+void CamGateCutIn(PPCContext& ctx, uint8_t* base) {
   const bool create = ctx.r4.u32 != 0;
   __imp__sub_834677A0(ctx, base);
   if (g_gate && InSimPass()) g_cut_in.store(create, std::memory_order_relaxed);
 }
 
 // vfn 0x34: AI1's per-tick cut-in kill.
-extern "C" REX_FUNC(sub_83467988) {
+void CamGateCutInKill(PPCContext& ctx, uint8_t* base) {
   __imp__sub_83467988(ctx, base);
   if (g_gate && InSimPass() && REX_LOAD_U8(kStoppage) == 0) g_cut_in.store(false, std::memory_order_relaxed);
 }
 
 // Camera reset (construction and re-init): zeroes +0x1A0 and +0x14.
-extern "C" REX_FUNC(sub_83454748) {
+void CamGateReset(PPCContext& ctx, uint8_t* base) {
   __imp__sub_83454748(ctx, base);
   if (g_gate) g_cut_in.store(false, std::memory_order_relaxed);
 }

@@ -1038,8 +1038,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
-  std::string from;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
+  std::string from, what;
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what);
   if (!pending && !answered) {
     prev = 0xFFFF;
     return false;
@@ -1077,7 +1077,7 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   ImGui::TextColored(pal.ink3, "GAME INVITE");
   ImGui::PopFont();
   ImGui::PushFont(g_menu_bold, 34.0f * s);
-  ImGui::Text("%s invited you to play", from.c_str());
+  ImGui::Text("%s invited you to %s", from.c_str(), what.empty() ? "play" : what.c_str());
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(0, 6.0f * s));
   // (A) Accept   (B) Decline, as the pad's buttons.
@@ -1283,15 +1283,15 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
   const rinkside::Palette& pal = rinkside::P();
-  std::string inviter;
-  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter)) {
+  std::string inviter, what;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what)) {
     ImGui::Dummy(ImVec2(0, U(8)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.ground2);
     ImGui::BeginChild("##invite", ImVec2(0, 0),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
                           ImGuiChildFlags_NavFlattened);
     ImGui::PushFont(g_menu_bold, U(26));
-    ImGui::Text("%s invited you to play", inviter.c_str());
+    ImGui::Text("%s invited you to %s", inviter.c_str(), what.empty() ? "play" : what.c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, U(2)));
     if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);

@@ -10,6 +10,7 @@ add_executable(nhl-legacy-builder
     src/errors.cpp
     src/folder_source.cpp
     src/installer.cpp
+    src/input_check.cpp
     src/iso_source.cpp
     src/main.cpp
     src/manifest.cpp

@@ -181,6 +181,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
+    # EASHL: a fight only when both players press Y (no fights offered after big hits).
+    target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
+    # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
+    target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
@@ -191,10 +195,16 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # Online shootouts: the shootout camera follows the shooter, not into the crowd.
     target_sources(nhllegacy PRIVATE src/shootout_camera.cpp)
+    # Dev aid: match camera orientation probe (NHL_CAM_PROBE=1).
+    target_sources(nhllegacy PRIVATE src/camera_probe.cpp)
+    # Match cameras: sim and render threads take turns in the camera director (no mirrored camera).
+    target_sources(nhllegacy PRIVATE src/camera_director_lock.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
+    target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
     target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)

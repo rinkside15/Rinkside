@@ -2,14 +2,15 @@
 written to <game>/_mods like the rosters, so tools/roster_pack.py ships them
 in the roster pack.
 
-Online Versus: the "Invite Xbox Live Party Member" / "Invite Xbox Live Party"
-tile (no Xbox Live parties here; friends are invited from Play a Friend).
-matchmakingscreen's script gives its carousel
+Online Versus: Ranked Quick Match and Play a Friend only (no Custom Match Search, no
+"Invite Xbox Live Party Member" / "Invite Xbox Live Party": friends are invited from Play a
+Friend). matchmakingscreen's script gives its carousel
 
     numAssets = (_global.PLATFORM == "PS3") ? 3 : 4
 
-and the party tile is the last of the four (quick match, custom, friend, party),
-so 3 everywhere drops it, as the PS3 game does. In Apt bytecode:
+and the tiles are quick match, custom, friend, party, so the party tile goes with 3. The
+friend tile changes places with custom (MATCHMAKING_ORDER) and the count becomes 2. In Apt
+bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
 Play > Online: GM Connected (its league service is tools/matchserver/gmconnected.py),
@@ -52,17 +53,78 @@ MATCHMAKING = "fe/ion/online/screens/matchmaking/matchmakingscreen.big"
 PS3_TEST = bytes((0xA2, 0x66, 0x49, 0x12, 0x9D))
 TILE_COUNTS = bytes((0xB5, 0x03, 0x99, 0, 0, 0, 0, 0x02, 0xB5, 0x04, 0x87))
 
+# The carousel's tiles by index: the OPTION_* and BUTTON_INDEX_* numbers, the tile names and
+# help texts (arrays of 4, pushed last first), the search functions (initiateSearchQuick r7,
+# Custom r8, InviteFriend r9, InviteParty r6) and the setting views of each tile. Custom (1)
+# and Play a Friend (2) change places everywhere, so a carousel of 2 is quick match, friend.
+# The tile's picture is matchMakingCarouselIcons/match_<index + 1>: match_2 becomes match_3's
+# (MATCHMAKING_ICON).
+def _swap_pushes(prefix, a, b, rest):
+    return (bytes.fromhex(prefix + a + b + rest), bytes.fromhex(prefix + b + a + rest))
+
+
+MATCHMAKING_ORDER = (
+    # BUTTON_INDEX_SEARCH_SPECIFIC = 1, BUTTON_INDEX_INVITE_FRIEND = 2
+    (bytes.fromhex("b901a301635a4fb901a30164b5024f"), bytes.fromhex("b901a301645a4fb901a30163b5024f")),
+    # OPTION_CUSTOM_MATCH = 1, OPTION_PLAY_FRIEND = 2
+    (bytes.fromhex("b901a2e65a4fb901a2e7b5024f"), bytes.fromhex("b901a2e75a4fb901a2e6b5024f")),
+    _swap_pushes("b901a241a301ca", "a301cb", "a301cc", "a301cdb50442"),  # GAME_MODE_HELP_TEXT
+    _swap_pushes("b901a242a301ce", "a301cf", "a301cc", "a301d0b50442"),  # ..._MULTIPLAYER
+    _swap_pushes("b901a243a301d1", "a301cb", "a301cc", "a301cdb50442"),  # ..._NO_PARTY
+    _swap_pushes("b901a244a301d1", "a301cf", "a301cc", "a301d0b50442"),  # ..._NO_PARTY_MULTIPLAYER
+    _swap_pushes("b901a24da301d2", "a301d3", "a301d4", "a301d5b50442"),  # GAME_MODE_OPTION_NAMES
+    _swap_pushes("b901a24ba301d6", "a301d7", "a301d4", "a301d8b50442"),  # ..._MULTIPLAYER_UNRANKED
+    _swap_pushes("b901a24ca301d6", "a301d7", "a301d4", "a301d5b50442"),  # ..._MULTIPLAYER_RANKED
+    _swap_pushes("a287b906", "b909", "b908", "b907b50442"),            # mArrMatchmakingFunctions
+    _swap_pushes("", "59b901af07a28a52", "59b901af07a28b52", "59b901af07a24552b50442"),  # mArrButtonViews
+)
+MATCHMAKING_TILES = 2
+MATCHMAKING_ICONS = "fe/ion/external/ion_online/artassets/matchmakingcarouselicons/"
+MATCHMAKING_ICON = {MATCHMAKING_ICONS + "match_2.big": MATCHMAKING_ICONS + "match_3.big"}
+
+
 MAIN_MENU = "fe/ion/game/menus/mainmenuitems.big"
-# The menu items to drop: Play > Online's EA SPORTS Arena;
-# Community's Player Hub and My Highlights.
+# The menu items to drop: Play > Online's EA SPORTS Arena and Online Team Play (Team Play
+# sessions are made in Lobby > Team Play Lobby); Community's Player Hub and My Highlights
+# (Community itself is gone, see ROOT_MENU_ITEMS).
 DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
     "a200a244a3019a71af43a302c174b503435aae2ca302c04ea3018c5d",
+    "a200a22aa20ea20fb502435aae2ca302c04ea3018c5d",
     "a200a302cfa20ea20fb502435aae2ca302444ea3018c5d",
     "a200a302b4a20e75a22e73b503435aae2ca302444ea3018c5d",
 ))
-# The main menu's Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) stays, with its
-# Lobby (the game's own OSDK lobby rooms: tools/blazeserver RoomsComponent) and Leaderboards.
+# objMainMenu.arrRootMenu.push(item) of one item object (the object's code, then this).
+ROOT_PUSH = bytes.fromhex("5aae2ca3019d4ea3018c5d")
+# The main menu: Play, Leaderboards, Customize, then the Featured header and its modes.
+# Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) becomes Leaderboards ({name:
+# Leaderboards, screenID: "$online$"}, as Community > Leaderboards was; the menu callback
+# goes by the name). Featured's Hockey Ultimate Team, the rivalry item (only shown while a
+# rivalry is on), Live The Life and NHL 94 Anniversary Mode become Online Versus Play
+# ({name, screenID: "$online$"}), EA SPORTS Hockey League (buildEASHLMenu(), as Play >
+# Online's), Hockey Ultimate Team and GM Connected ({name: TXT_UNICORN_MODE, subMenu:
+# arrMudMenu}), the same items as Play's; the bytes left over are no-ops. Live The Life
+# and NHL 94 stay in Play (Career and Single Game).
 COMMUNITY_ITEM = bytes.fromhex("a200a301c1a201ae2ca302ce4eb50243")
+LEADERBOARDS_ITEM = bytes.fromhex("a200a302d0a20ea20f") + bytes.fromhex("59175917") + bytes.fromhex("b50243")
+HUT_ITEM = bytes.fromhex("a200a301a7a20e75a301bc59ae2ca3021a52b50343") + ROOT_PUSH
+FEATURED_ITEMS = HUT_ITEM + (
+    bytes.fromhex("a200a244a3019a71a302c64eb50243") + ROOT_PUSH +   # rivalry (cbDynamic)
+    bytes.fromhex("a200a301b8a201ae2ca302294eb50243") + ROOT_PUSH +  # TXT_BE_A_PRO_MODE
+    bytes.fromhex("a200a302c7a20e75a22e74b50343") + ROOT_PUSH)       # TXT_CLASSIC_MODE
+NEW_FEATURED_ITEMS = (
+    bytes.fromhex("a200a228a20ea20fb50243") + ROOT_PUSH +     # OnlineVersusPlay
+    bytes.fromhex("59a2423d") + ROOT_PUSH +                   # buildEASHLMenu()
+    HUT_ITEM +
+    bytes.fromhex("a200a231a201ae2caf32b50243") + ROOT_PUSH)  # TXT_UNICORN_MODE (GM Connected)
+
+
+def root_menu_items(script):
+    """The main menu script with Leaderboards for Community and the new Featured modes."""
+    if script.count(COMMUNITY_ITEM + ROOT_PUSH) != 1 or script.count(FEATURED_ITEMS) != 1:
+        raise ValueError("the main menu's items were not found (unexpected game version?)")
+    featured = NEW_FEATURED_ITEMS + no_op(len(FEATURED_ITEMS) - len(NEW_FEATURED_ITEMS))
+    script = script.replace(COMMUNITY_ITEM + ROOT_PUSH, LEADERBOARDS_ITEM + ROOT_PUSH)
+    return script.replace(FEATURED_ITEMS, featured)
 
 LEADERBOARD = "fe/ion/online/screens/stats/leaderboardscreen.big"
 # The leaderboard's input handler: `input == INPUTCODE.SELECT` (a row's player popup,
@@ -94,6 +156,12 @@ ROOM_LIST = "fe/ion/online/screens/rooms/roomlistscreen.big"
 ROOM_LIST_ARROW_ARG = bytes.fromhex("ae01af03af04af05a301334e")
 ROOM_LIST_ARROW_CALL = bytes.fromhex("5ab901af58a301345d")
 ROOM_LIST_ARROW_OFFSCREEN = bytes.fromhex("b6d8f0")  # push short -10000
+# The view's tile is its name over a picture (the view's OSDK.image0, from the Blaze server: how
+# the lobby works), fitted in CAROUSEL_ASSET_WIDTH x _HEIGHT (199 x 160) on a 250-wide panel, a
+# thumbnail in the middle of the empty band. Panel and picture get the band's width instead
+# (RoomListScreen's statics: push register 1, push constant, push short <value>, set member).
+ROOM_LIST_SIZES = bytes.fromhex("b901a30126b600fa4f" "b901a30124b600e34f" "b901a3013bb600c74f" "b901a3013ab600a04f")
+ROOM_LIST_SIZES_WIDE = bytes.fromhex("b901a30126b603c04f" "b901a30124b600e34f" "b901a3013bb603984f" "b901a3013ab600c84f")
 
 ZONE_ONLINE_MAIN = "fe/ion/external/ion_online/main/zoneonlinemain.big"
 # PlayerHubModule, which every online screen asks before it offers the Player Hub (R3, the
@@ -178,6 +246,66 @@ DROPPED_CLUB_ITEMS = tuple(bytes.fromhex(h) for h in (
     "59a23b3da23cb502a23d3d5aae22af23b22a",
     "a202a26da226ae27b502435ab901b22a",
 ))
+
+# EASHL's Drop-In Game becomes Lobby, the main menu's old Community > Lobby (the game's own
+# lobby rooms, where Team Play sessions are made and joined; RinkSide has no Drop-In queue).
+# The item and the menu callback both name it by the constant TXT_EASHL_RANKED_QUICKMATCH,
+# which now holds "OSDK_LOBBY" (so it reads "Lobby"). The callback's search,
+# `new online.core.matchmaking.QuickMatch().Search(VIEWID_QUICKMATCH_OTP_RANKED, ...)`, becomes
+# what the main menu's Lobby does once signed in (EASHL is):
+#   _global.gLoadRoomListCb({selectedFilterId: "default"})
+# (zoneonlinemain: the lobby's default view, then EA_ZONE.gSM.changeMainScreen(ONLINE_ROOMS_LIST);
+# r2 is _global there; the club house's inputs are already handed over, as for the search).
+# The main menu's way, gLoginMenuAction(controller, gLoadRoomListCb, ...), leaves a blank
+# screen from the club house.
+# Code reaches constants through its block's constant pool (ConstantPool: a list of constant
+# file items), which a new string is not in: the strings come from constants only the search
+# used (QuickMatch, ONLINE_SIDESELECT, MatchmakingScreenCustomization), their pool slots being
+# their numbers.
+CLUB_DROP_IN_NAME = 0x2F
+CLUB_DROP_IN_SEARCH = bytes.fromhex("59ae0eaf0fafe6a2e753870000000717aee8aee9b902af48afeaaeebafcaafecafedb504b907b2ee")
+CLUB_LOBBY_STRINGS = (  # (constant, what it held, what it holds)
+    (0xE7, "QuickMatch", "gLoadRoomListCb"),
+    (0xEA, "ONLINE_SIDESELECT", "selectedFilterId"),
+    (0xEC, "MatchmakingScreenCustomization", "default"),
+)
+
+
+def const_string(const, index):
+    """The string constant `index` of a constant file (None when it is not a string)."""
+    items = struct.unpack_from(">I", const, 0x1C)[0]
+    kind, at = struct.unpack_from(">II", const, items + 8 * index)
+    return const[at:const.index(b"\0", at)].decode("latin1") if kind == 1 else None
+
+
+def set_string(const, index, text):
+    """The constant file with item `index` (a string) reading `text` (added as a new string)."""
+    const, item = add_string(const, text)
+    const = bytearray(const)
+    items = struct.unpack_from(">I", const, 0x1C)[0]
+    if struct.unpack_from(">I", const, items + 8 * index)[0] != 1:
+        raise ValueError("constant %d is not a string" % index)
+    struct.pack_into(">II", const, items + 8 * index, *struct.unpack_from(">II", const, items + 8 * item))
+    return bytes(const)
+
+
+def club_lobby(script, const):
+    """(script, constant file) with EASHL's Drop-In Game opening the lobby."""
+    if script.count(CLUB_DROP_IN_SEARCH) != 1 or const_string(const, CLUB_DROP_IN_NAME) != "TXT_EASHL_RANKED_QUICKMATCH"             or any(const_string(const, i) != was for i, was, _ in CLUB_LOBBY_STRINGS):
+        raise ValueError("EASHL's Drop-In search was not found (unexpected game version?)")
+    const = set_string(const, CLUB_DROP_IN_NAME, "OSDK_LOBBY")
+    ids = {}
+    for index, _, text in CLUB_LOBBY_STRINGS:
+        const = set_string(const, index, text)
+        ids[text] = index
+    # {selectedFilterId: "default"}, 1 argument, _global, "gLoadRoomListCb", call method and pop.
+    code = (push_const(ids["selectedFilterId"]) + push_const(ids["default"]) + bytes.fromhex("5a43") +
+            bytes.fromhex("5a") + push_reg(2) + push_const(ids["gLoadRoomListCb"]) + bytes((0x5D,)))
+    if len(code) > len(CLUB_DROP_IN_SEARCH):
+        raise ValueError("the lobby call does not fit")
+    code += no_op(len(CLUB_DROP_IN_SEARCH) - len(code))
+    return script.replace(CLUB_DROP_IN_SEARCH, code), const
+
 
 SIDE_SELECT = "fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big"
 # Team Play / EASHL Drop-In side select: a team's captain readies it by pressing A again
@@ -525,14 +653,20 @@ def big_replace(raw, name, blob):
 
 
 def drop_party_tile(script):
-    """The script with the carousel's tile count 3 on every platform (count of changes)."""
+    """The script with the carousel's tiles quick match and friend on every platform (count
+    of changes; 0 when the carousel was not found)."""
     at = script.find(PS3_TEST)
     tiles = script.find(TILE_COUNTS, at, at + 32) if at >= 0 else -1
     if tiles < 0:
         return script, 0
     out = bytearray(script)
-    out[tiles + 9] = 3
-    return bytes(out), 1
+    out[tiles + 9] = MATCHMAKING_TILES
+    script = bytes(out)
+    for old, new in MATCHMAKING_ORDER:
+        if script.count(old) != 1:
+            return script, 0
+        script = script.replace(old, new)
+    return script, 1 + len(MATCHMAKING_ORDER)
 
 
 def entry_data(raw, name):
@@ -563,10 +697,9 @@ def patch_main_menu(raw):
     script, count = drop_menu_items(entry_data(raw, "0"))
     if count != len(DROPPED_MENU_ITEMS):
         raise ValueError("the menu items to drop were not found (unexpected game version?)")
-    if script.count(COMMUNITY_ITEM) != 1:
-        raise ValueError("the Community menu item was not found (unexpected game version?)")
+    script = root_menu_items(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count, how
+    return out, count + 2, how
 
 
 def patch_leaderboard(raw):
@@ -604,7 +737,71 @@ def patch_room_list(raw):
         raise ValueError("the room list's carousel arrows were not found (unexpected game version?)")
     pad = len(ROOM_LIST_ARROW_ARG) - len(ROOM_LIST_ARROW_OFFSCREEN)
     new = no_op(pad) + ROOM_LIST_ARROW_OFFSCREEN + ROOM_LIST_ARROW_CALL
-    out, how = replace_entry(raw, "0", script.replace(old, new))
+    if script.count(ROOM_LIST_SIZES) != 1:
+        raise ValueError("the room list's carousel sizes were not found (unexpected game version?)")
+    script = script.replace(old, new).replace(ROOM_LIST_SIZES, ROOM_LIST_SIZES_WIDE)
+    out, how = replace_entry(raw, "0", script)
+    return out, 2, how
+
+
+CAROUSEL = "fe/ion/ion/component/branded/carousel.big"
+# The shared carousel (ion.component.branded.Carousel) always lays out 9 slots, the selected
+# item in the middle (slot 4) and the others repeated around it, and _SetAlphaArraysValues
+# picks which slots show by the item count: with 1 or 2 items only the middle one does, so
+# Online Versus' two tiles (Ranked Quick Match, Play a Friend) showed one at a time and Play a
+# Friend went unseen until the player pressed a direction. With 2 items the slot right of the
+# middle (the other item) now shows too, at 75%, so both tiles sit side by side; 1, 3-4, 5-6
+# and 7+ items keep their alphas. The function's body (200 bytes, registers 0 and 1) becomes:
+#
+#   var n = this.m_numAssets;
+#   if (n < 2) a = [0,0,0,0,100,0,0,0,0];   else if (n < 3) a = [0,0,0,0,100,75,0,0,0];
+#   else if (n < 5) a = [0,0,0,75,100,75,0,0,0]; else if (n < 7) a = [0,0,65,85,100,85,65,0,0];
+#   else a = [0,65,75,90,100,90,75,65,0];  this.m_arrAlphaValues = a;
+#
+# (the original tested 1..6 with ===, 0 fell to the 7+ alphas).
+CAROUSEL_ALPHA_HEADER = bytes.fromhex("a21c8e")  # push "_SetAlphaArraysValues", DefineFunction2
+CAROUSEL_ALPHA_BODY_START = bytes.fromhex("b901af1787")  # this.m_numAssets, StoreRegister
+CAROUSEL_ALPHA_SIZE = 200
+
+
+def carousel_alphas():
+    """The new _SetAlphaArraysValues body as an assembly list (see CAROUSEL)."""
+    def alphas(values):  # this.m_arrAlphaValues = [values] (initArray takes the last item first)
+        pushes = b"".join(bytes((0x59,)) if v == 0 else bytes((0xB5, v)) for v in reversed(values))
+        return bytes.fromhex("b901a21e") + pushes + bytes.fromhex("b509424f")
+    items = [bytes.fromhex("b901af17"), ("store", 0)]
+    for count, label in ((2, "one"), (3, "two"), (5, "four"), (7, "six")):
+        items += [bytes.fromhex("b900b5%02x48" % count), ("if", label)]   # n < count
+    return items + [
+        alphas([0, 65, 75, 90, 100, 90, 75, 65, 0]), ("jump", "end"),
+        ("label", "one"), alphas([0, 0, 0, 0, 100, 0, 0, 0, 0]), ("jump", "end"),
+        ("label", "two"), alphas([0, 0, 0, 0, 100, 75, 0, 0, 0]), ("jump", "end"),
+        ("label", "four"), alphas([0, 0, 0, 75, 100, 75, 0, 0, 0]), ("jump", "end"),
+        ("label", "six"), alphas([0, 0, 65, 85, 100, 85, 65, 0, 0]),
+        ("label", "end"),
+    ]
+
+
+def two_item_carousel(script):
+    """The carousel script showing both items of a 2-item carousel (see CAROUSEL)."""
+    if script.count(CAROUSEL_ALPHA_HEADER) != 1:
+        raise ValueError("the carousel's _SetAlphaArraysValues was not found (unexpected game version?)")
+    at = script.index(CAROUSEL_ALPHA_HEADER) + len(CAROUSEL_ALPHA_HEADER)
+    header = at + (-at % 4)
+    size = struct.unpack_from(">I", script, header + 16)[0]
+    body = header + 28
+    if (size, script[body - 4:body]) != (CAROUSEL_ALPHA_SIZE, bytes.fromhex("12345678")) or             not script[body:].startswith(CAROUSEL_ALPHA_BODY_START):
+        raise ValueError("the carousel's _SetAlphaArraysValues is not the expected one (unexpected game version?)")
+    code = assemble(carousel_alphas(), body)
+    if len(code) > size:
+        raise ValueError("the carousel's alphas do not fit")
+    out = bytearray(script)
+    out[body:body + size] = code + no_op(size - len(code))
+    return bytes(out)
+
+
+def patch_carousel(raw):
+    out, how = replace_entry(raw, "0", two_item_carousel(entry_data(raw, "0")))
     return out, 1, how
 
 
@@ -637,10 +834,121 @@ def patch_hut_hub(raw):
     return out, 1, how
 
 
+# A lobby session with OTP Club Rules on is ranked (tools/blazeserver GameManager
+# LobbyDropInSettings: the game runs EASHL Drop-In's game setup only for ranked games, where
+# team captains ready their teams). The side select lets nobody invite into a ranked session
+# (_CanInviteUsers: `if (this.mSession.IsRanked() == true) return false;`), but lobby sessions
+# are made to invite friends into (RS), so that test never holds: `IsRanked() == true` (push
+# true, Equals2, Not, If) becomes `pop, push false, Not, If`, which always jumps past the return.
+SIDE_SELECT_RANKED_INVITES = (bytes.fromhex("59b901af5fa2915273 49 12 9d".replace(" ", "")),
+                              bytes.fromhex("59b901af5fa2915217 74 12 9d".replace(" ", "")))
+
+
+def invites_in_ranked(script):
+    """The side select script inviting into ranked sessions too (see SIDE_SELECT_RANKED_INVITES)."""
+    old, new = SIDE_SELECT_RANKED_INVITES
+    if script.count(old) != 1:
+        raise ValueError("the side select's invite test was not found (unexpected game version?)")
+    return script.replace(old, new)
+
+
+# Drop-In's arbitrator (NHLRankedOTPArbitrator, in the side select script and, the copy the game
+# runs, in the custom library: CUSTOM_LIBRARY) starts the game when every player is ready and
+# _IsTeamsReady: both teams readied by their captains. With every player on one side there is
+# no captain on the other to ready it, and the game never started, though Team Play (and a
+# Club Rules lobby session) can play a side of players against a team of CPUs. A team nobody
+# is on now counts as ready: its body (148 bytes, registers 3 and 4 the two teams, as the
+# game's own) becomes
+#
+#   var left = NHLOTPGroup(this.mSession.GetGroupAtIndex(VersusSession.GROUP_LEFT));
+#   var right = NHLOTPGroup(this.mSession.GetGroupAtIndex(VersusSession.GROUP_RIGHT));
+#   if (!left.IsTeamReady() && 0 < left.GetUserCount()) return false;
+#   if (!right.IsTeamReady() && 0 < right.GetUserCount()) return false;
+#   return true;
+#
+# With players on both sides both captains still ready their teams. GetUserCount is not in
+# the function's constant pool, so its slot 0x39 (the "::_IsTeamsReady" trace text, used by
+# nothing else) now names it.
+TEAMS_READY_BODY = bytes.fromhex(
+    "ae01af03af04af05af06af07af08a239472673870000000217"            # trace, ready = true
+    "ae01af03af04af05af06af35ae04af11af05af25af32af335ab901af1ca236522b870000000003 17"
+    "ae01af03af04af05af06af35ae04af11af05af25af32af345ab901af1ca236522b8700000000 0417"
+    "59b903a23752124c9d0000000000081759b904a2375212129d000000000009748700000000000217b9023e".replace(" ", ""))
+TEAMS_READY_SIZE = 148
+TEAMS_READY_SLOT, TEAMS_READY_POOL, GET_USER_COUNT = 0x39, 60, "GetUserCount"
+
+
+def teams_ready_without_players(script, const):
+    """The side select script where a team without players counts as ready (see TEAMS_READY_BODY)."""
+    if script.count(TEAMS_READY_BODY) != 1:
+        raise ValueError("the side select's _IsTeamsReady was not found (unexpected game version?)")
+    body = script.index(TEAMS_READY_BODY)
+    # The constant pool in force there: the last ConstantPool (0x88, aligned count and table
+    # offset) before the body.
+    pool = script.rindex(b"\x88", 0, body)
+    while True:
+        at = pool + 1 + (-(pool + 1) % 4)
+        count, table = struct.unpack_from(">II", script, at)
+        if count == TEAMS_READY_POOL:
+            break
+        pool = script.rindex(b"\x88", 0, pool)
+    slot = table + 4 * TEAMS_READY_SLOT
+    names = [const_string(const, i) for i in range(struct.unpack_from(">I", const, 0x18)[0])]
+    if const_string(const, struct.unpack_from(">I", script, slot)[0]) != "::_IsTeamsReady" or             GET_USER_COUNT not in names:
+        raise ValueError("the side select's constant pool is not the expected one (unexpected game version?)")
+    group = "ae01af03af04af05af06af35ae04af11af05af25af32af%02x5ab901af1ca236522b"  # NHLOTPGroup(...(side))
+    items = [bytes.fromhex(group % 0x33), ("store", 3), bytes.fromhex(group % 0x34), ("store", 4)]
+    for reg in (3, 4):
+        items += [bytes.fromhex("59b9%02xa23752" % reg), ("if", "ok%d" % reg),                  # .IsTeamReady()
+                  bytes.fromhex("5959b9%02xa2%02x5248" % (reg, TEAMS_READY_SLOT)), ("if", "no"),  # 0 < .GetUserCount()
+                  ("label", "ok%d" % reg)]
+    items += [bytes.fromhex("733e"), ("label", "no"), bytes.fromhex("743e")]  # return true / false
+    code = assemble(items, body)
+    if len(code) > TEAMS_READY_SIZE:
+        raise ValueError("the side select's _IsTeamsReady does not fit")
+    out = bytearray(script)
+    out[body:body + TEAMS_READY_SIZE] = code + no_op(TEAMS_READY_SIZE - len(code))
+    struct.pack_into(">I", out, slot, names.index(GET_USER_COUNT))
+    return bytes(out)
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
+    script = invites_in_ranked(script)
+    script = teams_ready_without_players(script, entry_data(raw, "1"))
     out, how = replace_entry(raw, "0", script)
-    return out, count, how
+    return out, count + 2, how
+
+
+# Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
+# one Drop-In and Club Rules lobby sessions use) want at least one player on each team of a
+# ranked game before it can start (GetMinUsersPerGroup: `return this.IsRanked() == true ? 1 :
+# 0;`, read by Session.IsMinimumUsersInGroups before the arbitrator advances), so a lobby
+# session's players could not play a team of CPUs as Team Play's can. It now returns 0 for both
+# (push 1 becomes push 0); with players on both sides both captains still ready their teams
+# (TEAMS_READY_BODY), and the countdown running out started a game with a team short before.
+CUSTOM_LIBRARY = "fe/ion/game/custom/customlibrary.big"
+MIN_USERS_PER_GROUP = "76870000000000021759b901a2%02x527349129d0000000010%s870000000000021799000000000009598700000000000217b9023e"
+MIN_USERS_IS_RANKED = (0x28, 0x26)  # the IsRanked constant of each class's function
+
+
+def no_minimum_users(script):
+    """The custom library with no minimum of players per team (see CUSTOM_LIBRARY)."""
+    for slot in MIN_USERS_IS_RANKED:
+        old, new = (bytes.fromhex(MIN_USERS_PER_GROUP % (slot, push)) for push in ("5a", "59"))
+        if script.count(old) != 1:
+            raise ValueError("a Team Play session's GetMinUsersPerGroup was not found (unexpected game version?)")
+        script = script.replace(old, new)
+    return script
+
+
+def patch_custom_library(raw):
+    script = no_minimum_users(entry_data(raw, "0"))
+    # The arbitrator the game runs is this library's copy of NHLRankedOTPArbitrator (the side
+    # select script has the same class, patched alike).
+    script = teams_ready_without_players(script, entry_data(raw, "1"))
+    out, how = replace_entry(raw, "0", script)
+    return out, len(MIN_USERS_IS_RANKED) + 1, how
 
 
 def patch_club_campus_menu(raw):
@@ -649,8 +957,10 @@ def patch_club_campus_menu(raw):
         if script.count(item) != 1:
             raise ValueError("an EASHL hub menu item was not found (unexpected game version?)")
         script = script.replace(item, no_op(len(item)))
-    out, how = replace_entry(raw, "0", script)
-    return out, len(DROPPED_CLUB_ITEMS), how
+    script, const = club_lobby(script, entry_data(raw, "1"))
+    raw, how = replace_entry(raw, "0", script)
+    raw, how_const = replace_entry(raw, "1", const)
+    return raw, len(DROPPED_CLUB_ITEMS) + 1, f"{how}, constants {how_const}"
 
 
 def replace_entry(raw, name, patched):
@@ -697,18 +1007,24 @@ def replace_entry(raw, name, patched):
 
 
 PATCHES = (
-    (MATCHMAKING, patch_matchmaking, "Online Versus without the Xbox Live Party tile"),
+    (MATCHMAKING, patch_matchmaking, "Online Versus with Quick Match and Play a Friend only"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "Play > Online without Arena; Community with Lobby and Leaderboards"),
+    (MAIN_MENU, patch_main_menu, "main menu Play, Leaderboards, Customize, Featured: Online Versus, EASHL, HUT, "
+                                "GM Connected; Play > Online without Arena and Online Team Play"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
-    (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games"),
-    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left"),
+    (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
+                                              "Lobby for Drop-In Game"),
+    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
+                                     "a team nobody is on needs no captain"),
+    (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
+                                           "a team nobody is on needs no captain"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
-    (ROOM_LIST, patch_room_list, "Community > Lobby's room list without the view carousel's arrows"),
+    (CAROUSEL, patch_carousel, "Carousels of 2 items (Online Versus' Ranked Quick Match and Play a Friend) show both side by side"),
+    (ROOM_LIST, patch_room_list, "EASHL > Lobby's room list without the view carousel's arrows, its picture as wide as the panel"),
     (ZONE_ONLINE_MAIN, patch_zone_online_main,"no Player Hub anywhere (R3, View Player HUB)"),
 )
 
@@ -724,6 +1040,11 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(out)
         print(f"{path}: {what} ({how}) -> {target}")
+    for path, source in MATCHMAKING_ICON.items():
+        target = game / "_mods" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((game / "_compiled" / source).read_bytes())
+        print(f"{path}: Online Versus' Play a Friend tile picture ({source}) -> {target}")
     for path, source in roster_pack.KIT_CARD_PICTURES.items():
         target = game / "_mods" / path
         target.parent.mkdir(parents=True, exist_ok=True)

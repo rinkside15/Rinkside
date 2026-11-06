@@ -20,6 +20,8 @@ void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cp
 namespace {
 constexpr uint32_t kCalendar = 0x83BDC000;  // the league calendar (sub_82AF8BF0)
 constexpr uint32_t kToday = 16;
+// The day a new GM Connected league begins (tools/matchserver/gmconnected.py: its state 0, 2015-09-26).
+constexpr uint32_t kLeagueStart = 42271;
 
 // Days from 1900-01-01 (the game's day numbers: 2015-09-11 is 42256) to a date.
 int32_t DayNumber(int32_t year, int32_t month0, int32_t day0) {
@@ -34,9 +36,15 @@ int32_t DayNumber(int32_t year, int32_t month0, int32_t day0) {
 }
 }  // namespace
 
+// A new league's date until its first advance (see sub_831D0FF8): a guess, which that advance
+// replaces with the period's start.
+uint32_t g_guessed_today = 0;
+
 extern "C" REX_FUNC(sub_831746E0) {
   const uint32_t calendar = REX_LOAD_U32(kCalendar), info = ctx.r4.u32;
-  if (calendar && info && int32_t(REX_LOAD_U32(calendar + kToday)) == -1) {
+  const int32_t now = calendar ? int32_t(REX_LOAD_U32(calendar + kToday)) : 0;
+  if (calendar && info && (now == -1 || (g_guessed_today && uint32_t(now) == g_guessed_today))) {
+    g_guessed_today = 0;
     const int32_t year = int32_t(REX_LOAD_U32(info + 84)), month = int32_t(REX_LOAD_U32(info + 80)),
                   day = int32_t(REX_LOAD_U32(info + 76));
     if (year > 1900 && month >= 0 && month < 12 && day >= 0 && day < 31) {
@@ -157,4 +165,29 @@ extern "C" REX_FUNC(sub_82B1FAC8) {
   static int logged = 0;
   if (logged++ < 3) REXLOG_INFO("[gmc] overall: computed 0, keeping the league's {}", sent);
   ctx.r3.u64 = sent;
+}
+
+// A player's age is the league's date (the calendar's +16) less his birthday. A league just made
+// has no date until its first advance (it stays -1, see sub_831746E0), so every age the hub
+// showed in the meantime was in the millions. sub_831D0FF8 (r3 = the player a league reply
+// read) runs as each player arrives: a league without a date gets the day a new league begins
+// then, which its first advance puts right.
+REX_EXTERN(__imp__sub_831D0FF8);
+extern "C" REX_FUNC(sub_831D0FF8) {
+  if (const uint32_t calendar = REX_LOAD_U32(kCalendar);
+      calendar && int32_t(REX_LOAD_U32(calendar + kToday)) == -1) {
+    REX_STORE_U32(calendar + kToday, kLeagueStart);
+    g_guessed_today = kLeagueStart;
+    REXLOG_INFO("[gmc] the new league has no date yet: day {} until its first advance", kLeagueStart);
+  }
+  __imp__sub_831D0FF8(ctx, base);
+}
+
+// sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is
+// currently not available": the game words them all alike; tools/roster_default.py adds the
+// cause). Logged with its caller, so a player's log says which request failed and why.
+REX_EXTERN(__imp__sub_8316D6B8);
+extern "C" REX_FUNC(sub_8316D6B8) {
+  REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
+  __imp__sub_8316D6B8(ctx, base);
 }

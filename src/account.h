@@ -85,7 +85,12 @@ bool SendGlobalChat(const std::string& text);
 
 // Online is only for the newest release: what the server says to a game on `version`
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.
-std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform);
+// /api/release: the corner notice for a game on `version` ("" when there's none) and its
+// title ("New update available", "Server restart"; "" from servers before titles).
+struct UpdateNotice {
+  std::string title, text;
+};
+std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const std::string& platform);
 
 // Every active player's Discord picture address (/api/online), by username as
 // spelled ("" without one); nothing when the server can't be reached. Blocks: for

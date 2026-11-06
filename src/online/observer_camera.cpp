@@ -123,7 +123,8 @@ void NextFollowPlayer(int dir) {
 }  // namespace nhl::observer
 
 // Camera state refresh (render thread each frame, and the sim thread from vfn 0xC4/0x34).
-extern "C" REX_FUNC(sub_834665C0) {
+// Hooked in src/camera_director_lock.cpp, which runs this inside its lock.
+void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   const uint32_t state = ctx.r3.u32;
   __imp__sub_834665C0(ctx, base);
   if (!nhl::observer::On()) {

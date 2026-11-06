@@ -438,6 +438,105 @@ void StartGame(std::map<std::wstring, std::wstring> env, bool online) {
   });
 }
 
+// ------------------------------------------------- game start diagnosis --
+// The game shows no window of its own when it can't start (no usable GPU, missing game
+// files...), it only writes the reason to its log. If it exits within a minute of being
+// started, the launcher reads that log and explains known causes.
+struct StartWatch {
+  HANDLE proc = nullptr;
+  Clock::time_point started;
+  fs::file_time_type log_after;
+};
+StartWatch g_start_watch;
+
+struct StartProblem {
+  const char* log_text;  // a line the game logs
+  const char* title;
+  const char* advice;
+};
+constexpr StartProblem kStartProblems[] = {
+    {"Failed to load vulkan-1", "Graphics driver needed",
+     "The game needs Vulkan, which comes with your graphics driver, and Windows couldn't find "
+     "it.\n\nInstall the latest driver for your graphics card from NVIDIA, AMD or Intel's "
+     "website (not Windows Update), restart the PC and try again."},
+    {"No Vulkan physical devices available", "No Vulkan graphics card found",
+     "Windows isn't giving the game any Vulkan graphics card.\n\n"
+     "1. Reinstall the latest driver from your GPU maker's website (NVIDIA: Custom > clean "
+     "installation), then restart.\n"
+     "2. Delete leftover environment variables whose name starts with VK_ (Windows Settings > "
+     "System > About > Advanced system settings > Environment Variables), then restart.\n"
+     "3. Laptops: make sure the dedicated GPU isn't disabled in Device Manager or by an "
+     "'integrated only' / eco GPU mode.\n"
+     "4. Remote Desktop and virtual machines hide the real GPU - play on the PC itself."},
+    {"Failed to create a Vulkan instance", "Graphics driver problem",
+     "Your graphics driver couldn't start Vulkan. Install the latest driver from your GPU "
+     "maker's website (not Windows Update), restart the PC and try again."},
+    {"doesn't support surface types", "Graphics driver problem",
+     "Your graphics driver can't show Vulkan in a window. Install the latest driver from your "
+     "GPU maker's website, restart the PC and try again."},
+    {"Graphics presentation setup failed", "Graphics problem",
+     "The game couldn't set up your graphics card. Install the latest driver from your GPU "
+     "maker's website and restart. If it keeps happening, use Report a problem."},
+    {"Entrypoint XEX not found", "Game files missing",
+     "The game's files aren't in the install folder any more (moved or deleted, or an "
+     "antivirus removed them). Reinstall from your ISO on the Install page."},
+    {"Failed to load XEX", "Game files damaged",
+     "The game's main file couldn't be loaded. Reinstall from your ISO on the Install page."},
+    {"Failed to create window", "Couldn't open the game window",
+     "Windows refused to open the game window. Restart the PC; if it keeps happening, update "
+     "your graphics driver and use Report a problem."},
+};
+
+void WatchGameStart(HANDLE proc) {
+  if (g_start_watch.proc) CloseHandle(g_start_watch.proc);
+  g_start_watch = {};
+  HANDLE dup = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), proc, GetCurrentProcess(), &dup, SYNCHRONIZE |
+                       PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0))
+    return;
+  g_start_watch.proc = dup;
+  g_start_watch.started = Clock::now();
+  g_start_watch.log_after = fs::file_time_type::clock::now() - std::chrono::seconds(5);
+}
+
+// Every frame: once the watched game has exited (or survived its first minute).
+void CheckGameStart() {
+  StartWatch& w = g_start_watch;
+  if (!w.proc) return;
+  const bool exited = WaitForSingleObject(w.proc, 0) == WAIT_OBJECT_0;
+  const bool early = Clock::now() - w.started < std::chrono::seconds(60);
+  if (!exited) {
+    if (!early) {
+      CloseHandle(w.proc);
+      w.proc = nullptr;
+    }
+    return;
+  }
+  DWORD code = 0;
+  GetExitCodeProcess(w.proc, &code);
+  CloseHandle(w.proc);
+  w.proc = nullptr;
+  if (!early) return;
+
+  std::string log;
+  const fs::path path = NewestGameLog();
+  std::error_code ec;
+  if (!path.empty() && fs::last_write_time(path, ec) >= w.log_after && !ec) ReadAll(path, &log);
+  for (const StartProblem& p : kStartProblems) {
+    if (log.find(p.log_text) == std::string::npos) continue;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, p.title, p.advice, g_win);
+    return;
+  }
+  if (code != 0) {
+    char msg[256];
+    std::snprintf(msg, sizeof(msg),
+                  "The game closed right after starting (code %08lX).\n\nUse Report a problem on "
+                  "the Play page to send us its log.",
+                  static_cast<unsigned long>(code));
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The game didn't start", msg, g_win);
+  }
+}
+
 // Polled every frame by the Play page: launches once the roster check is done.
 void FinishGameStart() {
   auto r = g_launch_job.Take();
@@ -457,6 +556,7 @@ void FinishGameStart() {
     Toast(err);
     return;
   }
+  WatchGameStart(h);
   if (g_launch_online) {
     if (g_proc) CloseHandle(g_proc);
     g_proc = h;
@@ -775,7 +875,8 @@ void InstallTab() {
   }
   ImGui::SameLine();
   if (ImGui::Button("Choose ISO...")) {
-    static const SDL_DialogFileFilter filters[] = {{"Disc image", "iso"}};
+    // "All files" too: the installer explains what's wrong with any other pick.
+    static const SDL_DialogFileFilter filters[] = {{"Disc image", "iso;xiso"}, {"All files", "*"}};
     SDL_ShowOpenFileDialog(
         [](void*, const char* const* files, int) {
           if (files && files[0]) {
@@ -783,7 +884,7 @@ void InstallTab() {
             g_dialog_iso = files[0];
           }
         },
-        nullptr, g_win, filters, 1, nullptr, false);
+        nullptr, g_win, filters, 2, nullptr, false);
   }
   ImGui::TextUnformatted("Install location");
   ImGui::SetNextItemWidth(UI(460));
@@ -938,8 +1039,9 @@ void InstallTab() {
   }
   if (!running && !g_install_failure.empty()) {
     ImGui::Spacing();
-    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Install failed: %s",
-                       g_install_failure.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+    ImGui::TextWrapped("Install failed: %s", g_install_failure.c_str());
+    ImGui::PopStyleColor();
     ImGui::TextDisabled("Fix that and click Install again. Details below has the installer's output.");
   }
   {
@@ -1190,7 +1292,9 @@ void ProfileTab() {
   if (ImGui::Button("Refresh")) loaded = false;
   ImGui::SameLine();
   if (ImGui::Button("Open leaderboard website")) {
-    ShellExecuteW(nullptr, L"open", Widen(g_cfg.server).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // The default server's website is zamboni.gg/rinkside (it forwards to the server).
+    std::string site = g_cfg.server == launcher::Config{}.server ? "https://zamboni.gg/rinkside" : g_cfg.server;
+    ShellExecuteW(nullptr, L"open", Widen(site).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   }
 }
 
@@ -1505,6 +1609,7 @@ int main(int argc, char** argv) {
       ImGui_ImplSDL3_ProcessEvent(&e);
       if (e.type == SDL_EVENT_QUIT) quit = true;
     }
+    CheckGameStart();
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();

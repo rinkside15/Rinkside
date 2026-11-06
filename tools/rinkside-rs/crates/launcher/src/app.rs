@@ -974,7 +974,8 @@ impl App {
 
             "refresh_profile" => self.stats_for = None,
             "open_leaderboard" => {
-                open_url(&self.cfg.server);
+                let default = self.cfg.server.trim_end_matches('/') == rinkside_core::config::DEFAULT_SERVER;
+                open_url(if default { rinkside_core::config::WEBSITE } else { &self.cfg.server });
             }
 
             "accept_friend" => self.friend_action("POST", text("name")),
