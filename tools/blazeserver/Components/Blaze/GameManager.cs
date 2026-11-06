@@ -132,6 +132,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
@@ -662,6 +663,7 @@ internal class GameManager : GameManagerBase.Server
         if (serverGame == null) return Task.FromResult(new NullStruct());
 
         var replicatedGameData = serverGame.ReplicatedGameData;
+        request.mGameSettings = LobbyDropInSettings(replicatedGameData.mGameAttribs, request.mGameSettings);
         replicatedGameData.mGameSettings = request.mGameSettings;
 
         serverGame.ReplicatedGameData = replicatedGameData;
@@ -679,6 +681,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&
@@ -694,6 +697,21 @@ internal class GameManager : GameManagerBase.Server
             mGameId = serverGame.ReplicatedGameData.mGameId
         };
     }
+
+    // A Team Play session made in the EASHL lobby with OTP Club Rules on (mode 3, ClubRules
+    // "1") is the lobby's drop-in, so it plays as EASHL's Drop-In did. Drop-In searches were
+    // ranked, and the game only runs the drop-in game setup for a ranked game with club rules
+    // (nhlsideselectscreen: mIsOTPRankedGames = IsClubRulesEnabled() && gameRanked; the
+    // session and arbitrator are then NHLRankedOTPSession / NHLRankedOTPArbitrator): once a
+    // team's players are ready its captain readies the team, and the game moves on when both
+    // captains have. Unranked, it moved on as soon as every player was ready. Nothing here
+    // rates Team Play (ResultForwarder.IsRanked is head-to-head only).
+    private static GameSettings LobbyDropInSettings(IDictionary<string, string>? attribs, GameSettings settings) =>
+        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
+        attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
+        (!attribs.TryGetValue("ClubIDPractice", out var practice) || practice is "" or "0")
+            ? settings | GameSettings.Ranked
+            : settings;
 
     private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)
     {
