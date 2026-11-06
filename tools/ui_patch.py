@@ -773,10 +773,29 @@ def patch_hut_hub(raw):
     return out, 1, how
 
 
+# A lobby session with OTP Club Rules on is ranked (tools/blazeserver GameManager
+# LobbyDropInSettings: the game runs EASHL Drop-In's game setup only for ranked games, where
+# team captains ready their teams). The side select lets nobody invite into a ranked session
+# (_CanInviteUsers: `if (this.mSession.IsRanked() == true) return false;`), but lobby sessions
+# are made to invite friends into (RS), so that test never holds: `IsRanked() == true` (push
+# true, Equals2, Not, If) becomes `pop, push false, Not, If`, which always jumps past the return.
+SIDE_SELECT_RANKED_INVITES = (bytes.fromhex("59b901af5fa2915273 49 12 9d".replace(" ", "")),
+                              bytes.fromhex("59b901af5fa2915217 74 12 9d".replace(" ", "")))
+
+
+def invites_in_ranked(script):
+    """The side select script inviting into ranked sessions too (see SIDE_SELECT_RANKED_INVITES)."""
+    old, new = SIDE_SELECT_RANKED_INVITES
+    if script.count(old) != 1:
+        raise ValueError("the side select's invite test was not found (unexpected game version?)")
+    return script.replace(old, new)
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
+    script = invites_in_ranked(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count, how
+    return out, count + 1, how
 
 
 def patch_club_campus_menu(raw):
@@ -844,7 +863,7 @@ PATCHES = (
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),
-    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left"),
+    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
