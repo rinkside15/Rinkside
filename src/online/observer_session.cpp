@@ -138,9 +138,18 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
       g_leave.store(false);
       g_delay.store(Number(attribute("RSDLY"), -1));
       g_active.store(true);
-      StartStream(token, relay, false);
+      // RSREL's port at the address this copy's game reaches the relay on (XNetServerToInAddr:
+      // the Blaze server's), as its DirtySDK link and players' checkpoints do. RSREL names the
+      // provider's own address, which a copy on the provider's network may not reach (watch-3).
+      const uint32_t server = nhl::online::ServerAddr();  // network order
+      const uint8_t* ip = reinterpret_cast<const uint8_t*>(&server);
+      const std::string stream = server ? std::to_string(ip[0]) + "." + std::to_string(ip[1]) + "." +
+                                              std::to_string(ip[2]) + "." + std::to_string(ip[3]) + ":" +
+                                              std::to_string(RelayPort())
+                                        : relay;
+      StartStream(token, stream, false);
       REXLOG_INFO("[observer] spectating game {:08X} ({}, delay {} s), stream {}", game, mode.empty() ? "?" : mode,
-                  g_delay.load(), relay);
+                  g_delay.load(), stream);
       break;
     }
     case SpectateSession::kStop:
