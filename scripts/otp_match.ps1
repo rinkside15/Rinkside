@@ -27,6 +27,11 @@
 #                      Default -Budget 660.
 #   -ObserverJoinAt <s> start the observer this many seconds into play (a mid-match join)
 #                      instead of right after P2 joins the session
+#   -WatchAt <s>       the website Watch path instead (spectating-test-plan.md 5.1): a third
+#                      player copy (Player3) signs in and waits in the main menu; this many
+#                      seconds into play the rig signs in to the match server as Player3 and
+#                      presses Watch on the game, so the copy spectates through Blaze (C8) with
+#                      no NHL_OBSERVER. Its digests are compared as -Observer's are.
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -45,14 +50,17 @@ param(
     [int]$Budget = 570,
     [switch]$Versus,
     [switch]$Observer,
-    [int]$ObserverJoinAt = -1
+    [int]$ObserverJoinAt = -1,
+    [int]$WatchAt = -1
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
+$watch = $WatchAt -ge 0
+$copies = if ($watch) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
-if ($Observer -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
-if ($Observer -and -not $PSBoundParameters.ContainsKey("Budget")) { $Budget = 660 }
+if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
+if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Budget")) { $Budget = 660 }
 $repo = Split-Path -Parent $PSScriptRoot
 $ol = Join-Path $repo "out\online-local"
 if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path (Join-Path $repo $Exe)) "game" }
@@ -125,6 +133,27 @@ function ObserverShot {
     Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
+# -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
+# welcome message and idles in the main menu, where the game takes an accepted invite.
+$p3MenuAt = -1
+function P3ToMenu {
+    if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
+    Send 3 @("wait 4000", "A", "wait 4000", "shot p_03_main")
+    $script:p3MenuAt = $clock.Elapsed.TotalSeconds
+}
+# Then it presses Watch on the website (the match server's POST /api/spectate).
+function Watch {
+    $line = Select-String -Path (Join-Path $repo "out\online-test\blaze\blaze.log") -Pattern "game (\d+): play started" | Select-Object -First 1
+    $game = $line.Matches[0].Groups[1].Value
+    $api = "http://127.0.0.1:8470/api"
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
+    $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
+    Say "Player3 pressed Watch on game $game ($($answer.status))"
+    $script:obsStarted = $true
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+}
 function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
 # The Blaze server's log says when each copy signs in, joins the room, creates or joins
 # the session, and when the game loads and the puck drops.
@@ -163,16 +192,18 @@ try {
         Set-Item -Path "Env:$k" -Value $v
     }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
-    if ($Observer) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
+    if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
+    # The match server's watcher lists and Watch button use Blaze's API with the same key.
+    if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count $copies.Count -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started"
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
     # the legal screen opens db\nhlng.db (launch_time.ps1). Then the title: START is ignored until
     # the game is ready; the menus draw 85+ a frame, the title ~62.
-    $last = @{ 1 = -9; 2 = -9 }
+    $last = @{ 1 = -9; 2 = -9; 3 = -9 }
     Until "past the title" 150 {
-        foreach ($n in 1, 2) {
+        foreach ($n in $copies) {
             $legal = Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[db-open\] db\\nhlng\.db"
             if (-not $legal) { Send $n @("A 100"); continue }
             $d = Draws $n
@@ -181,14 +212,14 @@ try {
                 Send $n @("START"); $last[$n] = $clock.Elapsed.TotalSeconds
             }
         }
-        (Draws 1) -ge 85 -and (Draws 2) -ge 85
+        @($copies | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
     }
     # A profile that never finished the first-run prompts (gamer type, gameplay style, controller
     # settings, favorite team, tutorial) stops there and never goes online, whether or not its
     # folder exists: answer them for a copy not signed in soon after the title.
     $end = $clock.Elapsed.TotalSeconds + 30
-    while ($clock.Elapsed.TotalSeconds -lt $end -and -not ((Blaze "Player1: logged in") -and (Blaze "Player2: logged in"))) { Pause 0.5 }
-    foreach ($n in 1, 2) {
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @($copies | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -gt 0) { Pause 0.5 }
+    foreach ($n in $copies) {
         if (-not (Blaze "Player$($n): logged in")) {
             Say "Player$n at the first-run prompts"
             Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
@@ -205,6 +236,7 @@ try {
         foreach ($n in 1, 2) {
             if (-not $sent[$n] -and (Blaze "Player$($n): logged in")) { Send $n $toRoom; $sent[$n] = $true }
         }
+        P3ToMenu
         (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom")
     }
     Pause 2   # the room's screen
@@ -262,6 +294,9 @@ try {
     $playStart = $clock.Elapsed.TotalSeconds
     Until "the end of play" ($Seconds + 30) {
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
+        P3ToMenu
+        if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
+            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) { Watch }
         ObserverShot
         Marked 1 "done"
     }
@@ -275,7 +310,7 @@ try {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop | Out-Null
     Start-Sleep -Seconds 2
     foreach ($n in 1, 2, 3) {
-        if ($n -eq 3 -and -not $obsStarted) { continue }
+        if ($n -eq 3 -and -not ($obsStarted -or $watch)) { continue }
         $d = Join-Path $ol "p$n"
         Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
