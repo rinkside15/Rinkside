@@ -85,6 +85,9 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - mfmsr reads the thread's own global-lock depth instead of taking the
 #      lock, so every lwarx/stwcx. free-list operation locks once, not twice
 #      (docs/perf-cpu-notes.md; rerun codegen after applying)
+#    - the timer thread sleeps the last 1.5 ms before a deadline on a
+#      high-resolution timer instead of spinning (the 1 ms KeTimeStampBundle
+#      timer kept it at a full core)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -106,7 +109,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-vk-stencil-bit-transfer.patch"),
              (Join-Path $repo "sdk\rexglue-imgui-texture-access.patch"),
              (Join-Path $repo "sdk\rexglue-codegen-parallel.patch"),
-             (Join-Path $repo "sdk\rexglue-global-lock-depth.patch"))
+             (Join-Path $repo "sdk\rexglue-global-lock-depth.patch"),
+             (Join-Path $repo "sdk\rexglue-timer-queue-hires.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
