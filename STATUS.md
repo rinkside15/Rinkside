@@ -1,6 +1,6 @@
 # STATUS: server-hosted netcode (branch custom-spectating)
 
-Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Only custom-spectating is pushed.
+Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Only custom-spectating is pushed.
 
 ## Done and merged
 - **Phase 0 server work:** Blaze security switches; trusted results with retries; relay tick clock, tick log, loss handling and telemetry; match-server live and admin views; website badges; the LagSim/ZamboniSynth rig.
@@ -21,7 +21,11 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Decision (user, 2026-11-04):** keep client-side prediction and make the sim fast enough. The no-prediction fallback is off.
 
 ## In progress (worktrees under `D:\rinkside-wt`)
-- **Test and launch speed** (`integrate/test-speed`, `docs/test-speed.md`; builds and its Python tests pass; not merged here yet): launch to the first menu 24.5 → 21.9 s (~10.4 s with the optional `NHL_FAST_BOOT=4`); CPU bench run 364 → ~110 s; two-copy match 430 → 343 s at equal play, 229-239 s at the new 60 s default. Pending: timing the merged build on a quiet PC and an independent check of the bench track.
+- **Spectating tests** (branch `integrate/spectating`, plan `docs/spectating-test-plan.md`). Merged here: test speed (369c44c); the two-copy match test is down from 430 s to 173 s.
+  - **Passing:** sections 1-2 (two flaky tests fixed) and 3.1 (players identical from kickoff).
+  - **Fixed:** a boot crash in the menu patches (d2564ee); the 20 s sign-in wait (b4de311); the observer walk (first-run screens, sign-in, join by invite, 500578d); an observer's empty room (071945f).
+  - **Blocked at 3.2:** the observer joins before kickoff, then its own game removes it ~8 s later from the side-select script. Its `OSDK_GameSetupAdaptor.GetGameInfo()` has no game mode from the join on. Observers being told the game is open (uncommitted) didn't help.
+  - **Next:** find why the setup layer doesn't take the invite-joined session. `NHL_APT_TRACE=1` (uncommitted) logs script traces, often only their tails.
 - **Sim tick profile:** ~25% of the ~10 ms tick waits on the recompiler's global lock (`REX_ENTER_GLOBAL_LOCK`, one recursive mutex taken for every `mtmsrd`). It is hottest in the game allocator's lwarx/stwcx. free lists: 5 functions hold 47% of the lock time. The fix is deferred until the workflows finish.
 - **Paused:** perf wave 1 (`exp/perf`, `exp/perf-codegen`: register-as-local A/B, PGO, pinning), R9 arena counts, the versus G1+G2 fix, relay input checks, observer/spectating.
 
