@@ -59,6 +59,10 @@ SpectateRequest RequestSpectate(uint64_t gameId);
 // From Started until the spectate setup begins (RSOBS seen) or fails (60 s, or a game joined
 // without RSOBS).
 bool RemoteSpectatePending();
+// The joined game is a match in progress (Blaze's RSGO "1"): the front end goes straight to its
+// loading screen, as a player's does when the match starts. The lobby screens drop a member who
+// is not ready whenever the game moves on, and an observer never is.
+bool GoToMatch();
 // ---- end of C9 ----
 
 // The role is on: every hook tests this, never the startup environment.

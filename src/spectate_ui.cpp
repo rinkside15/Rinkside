@@ -32,6 +32,7 @@ nhl::branding::SpectateState Current() {
   // Players see their watchers; a spectator's own menu shows none.
   s.watchers = s.on ? 0 : std::max(0, nhl::observer::WatchersOnThisGame());
   s.pending = nhl::observer::RemoteSpectatePending();
+  s.go = nhl::observer::GoToMatch();
   // A Watch join that stopped pending without spectating failed (60 s, or a game joined
   // without RSOBS): shown once.
   if (g_was_pending && !s.pending && !s.on) g_failed = true;
@@ -118,6 +119,8 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
     if (!g_last_movie || !(state == g_last)) {
       auto movie = nhl::branding::SpectateStateMovie(state);
       if (!movie) return nullptr;  // the file on disk: nothing on, nothing pending
+      REXLOG_INFO("[spectate-ui] menus told: on {} go {} catching {} pending {} failed {} watchers {} cam {}",
+                  state.on, state.go, state.catching, state.pending, state.failed, state.watchers, state.camera);
       g_last = state;
       g_last_movie = std::move(movie);
     }

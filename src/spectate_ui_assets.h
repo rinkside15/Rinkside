@@ -10,7 +10,8 @@ namespace nhl::branding {
 
 // What fe/ion/game/rinkside/rsstate.big tells the menus (_global.rsSpec).
 struct SpectateState {
-  bool on = false, catching = false, pending = false, failed = false;
+  // go: load the match now (a spectator that joined it in progress skips the lobby screens).
+  bool on = false, catching = false, pending = false, failed = false, go = false;
   int watchers = 0, camera = 0;
   bool operator==(const SpectateState &) const = default;
 };

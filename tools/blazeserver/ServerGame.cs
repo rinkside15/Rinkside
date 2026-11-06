@@ -447,11 +447,12 @@ public class ServerGame
         entry.mPlayerName = observer.Observer!.Name;
         var data = ReplicatedGameData;
         data.mGameSettings = ObserverSettings(data.mGameSettings);
+        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new());
         if (connection != null)
-        {
-            data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new());
             foreach (var (k, v) in connection) data.mGameAttribs[k] = v;
-        }
+        // A match in progress: its game goes straight to the match's loading screen (RSGO, read by
+        // nhl::observer::GoToMatch). Its lobby screens would drop it, as a member who is not ready.
+        if (data.mGameState == GameState.IN_GAME) data.mGameAttribs["RSGO"] = "1";
         var replay = SinceLobby(data.mGameState);
         var roster = ReplicatedGamePlayers.Values.ToList();
         if (replay.Count > 0 && replay[0] is StateChanged { Roster: { } atStart } start)

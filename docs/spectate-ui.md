@@ -56,9 +56,13 @@ through file opens, which the loose-tree device sees:
   `game/rinkside/rsstate.swf` into a fresh empty clip every second. The device hands the
   open of `fe\ion\game\rinkside\rsstate.big` to `spectate_ui::ServeAsset`, which serves a
   movie whose one action is `_global.rsSpec = {on, catching, watchers, cam, pending,
-  failed}` from the C9 API: `Active()`, `CatchingUp()`, `WatchersOnThisGame()`,
-  `CameraPreset()`, `RemoteSpectatePending()`. `failed` is true once after a pending Watch
-  join ends without spectating. Every state's movie is the same size as the file on disk.
+  failed, go}` from the C9 API: `Active()`, `CatchingUp()`, `WatchersOnThisGame()`,
+  `CameraPreset()`, `RemoteSpectatePending()`, `GoToMatch()`. `failed` is true once after a
+  pending Watch join ends without spectating. `go` is true for a spectator that joined a
+  match in progress (Blaze's `RSGO` attribute): the online zone then calls
+  `NPlayerStrategy.StartGame()` once, as position lock does at kickoff, so it skips the
+  lobby screens for the loading screen. Every state's movie is the same size as the file
+  on disk.
 - **Commands.** The spectator menu loads `game/rinkside/rscmd_<name>.swf`; the open is the
   command: `cam0`..`cam2` → `SetCameraPreset`, `next` / `prev` → `NextFollowPlayer(±1)`,
   `leave` → `RequestLeave()`. Ignored (and logged) when not spectating. The files are

@@ -845,8 +845,15 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
 //     _global.rsZoneClip = t;
 //     if (_global.rsZoneTimer != undefined) return;
 //     _global.rsZoneTimer = setInterval(function () {
-//       _global.rsZoneClip.createEmptyMovieClip("rsLoad", 16002).loadMovie(kStateUrl);
+//       _level0.createEmptyMovieClip("rsLoad", 16002).loadMovie(kStateUrl);
 //       var st = _global.rsSpec, pop = _global.EA_ZONE.gStdPopup;
+//       if (st.go) {       // joined a match in progress: to its loading screen, once
+//         if (!_global.rsGoDone) {
+//           _global.rsGoDone = true;
+//           online.custom.CustomizationProxy.GetCustomization("online.custom.NPlayerInterface")
+//               .StartGame();   // what position lock calls when the match starts
+//         }
+//       } else _global.rsGoDone = false;
 //       if (st.pending) {
 //         if (!_global.rsWaitShown) {
 //           pop.showByObj({strID: "RS_SPECTATE_WAIT", message: "RS_JOINING_SPECTATE",
@@ -877,10 +884,25 @@ Bytes WithWatchRequests(const Bytes &original) {
     {
       const size_t f = a.Begin({}, 6);
       const unsigned idle = a.Label(), check = a.Label(), out = a.Label();
+      const unsigned not_go = a.Label(), go_done = a.Label();
       a.S(kStateUrl);
-      LoadInto(a, "rsLoad", 16002, [&] { a.Reg(2).Mem("rsZoneClip"); });
+      // Into _level0, which outlives the zone's own clip (gone in a game's setup screens).
+      LoadInto(a, "rsLoad", 16002, [&] { a.Var("_level0"); });
       a.Reg(2).Mem("rsSpec").Set(3);
       a.Reg(2).Mem("EA_ZONE").Mem("gStdPopup").Set(4);
+      a.Reg(3).Mem("go").Op({K::kNot});
+      a.Branch(K::kIf, not_go);
+      a.Reg(2).Mem("rsGoDone");
+      a.Branch(K::kIf, go_done);
+      a.Reg(2).S("rsGoDone").Op({K::kTrue, K::kSetMember});
+      a.Int(0);  // StartGame's argument count, under the strategy
+      a.S("online.custom.NPlayerInterface").Int(1);
+      a.Var("online").Mem("custom").Mem("CustomizationProxy").S("GetCustomization").Op({K::kCallMethod});
+      a.CallPop("StartGame");
+      a.Branch(K::kJump, go_done);
+      a.Bind(not_go);
+      a.Reg(2).S("rsGoDone").Op({K::kFalse, K::kSetMember});
+      a.Bind(go_done);
       a.Reg(3).Mem("pending").Op({K::kNot});
       a.Branch(K::kIf, idle);
       a.Reg(2).Mem("rsWaitShown");
@@ -912,7 +934,7 @@ Bytes WithWatchRequests(const Bytes &original) {
 }
 
 // rsstate.big: a movie whose one action is
-//   _global.rsSpec = {on, catching, watchers, cam, pending, failed};
+//   _global.rsSpec = {on, catching, watchers, cam, pending, failed, go};
 // or, with no state, an inert movie (the command files). Built on a small menu movie
 // (`base`, whose own frame items it drops) so it has the 1:7 format the scripts use.
 // Every state gives the same size (the values are 4-byte pushes): the device reports the
@@ -925,8 +947,8 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
     a.Op({K::kGlobal}).S("rsSpec");
     a.S("on").Long(state->on).S("catching").Long(state->catching);
     a.S("watchers").Long(state->watchers).S("cam").Long(state->camera);
-    a.S("pending").Long(state->pending).S("failed").Long(state->failed);
-    a.Int(6).Op({K::kInitObject, K::kSetMember});
+    a.S("pending").Long(state->pending).S("failed").Long(state->failed).S("go").Long(state->go);
+    a.Int(7).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

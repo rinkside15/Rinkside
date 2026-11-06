@@ -83,6 +83,7 @@ std::atomic<uint32_t> g_game{0};            // the pump's current Blaze game
 std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
 std::atomic<bool> g_pending{false};
 std::atomic<int64_t> g_pending_since{0};
+std::atomic<bool> g_go{false};  // the joined game's RSGO
 
 // Off for this game; the caller holds g_mutex.
 void TurnOff(const char* why) {
@@ -108,6 +109,8 @@ void Abort(const char* why) {
 
 void OnGame(uint32_t game, const std::function<std::string(const char*)>& attribute) {
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
+  const bool go = game && attribute("RSGO") == "1";
+  if (g_go.exchange(go, std::memory_order_relaxed) != go) REXLOG_INFO("[observer] RSGO {}", go);
   g_game.store(game, std::memory_order_relaxed);
   g_pump_ms.store(NowMs(), std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
@@ -170,6 +173,8 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
   nhl::online::AcceptGameInvite(uint32_t(gameId));
   return SpectateRequest::Started;
 }
+
+bool GoToMatch() { return On() && g_go.load(std::memory_order_relaxed); }
 
 bool RemoteSpectatePending() {
   if (!g_pending.load()) return false;
