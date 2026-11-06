@@ -207,7 +207,12 @@ try {
     $settle = if ($Versus) { 9000 } else { 2000 }
     Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A")   # Player1 > Join Game Session > OK
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
-    if ($Observer -and $ObserverJoinAt -lt 0) { StartObserver }
+    if ($Observer -and $ObserverJoinAt -lt 0) {
+        StartObserver
+        # It boots and signs in first (~85 s): the players wait at side select so it joins
+        # before the match, as "from the start" means (a join after the start is -ObserverJoinAt).
+        Until "the observer joined" 180 { Blaze "observer @Observer1 joined in slot" }
+    }
     # Sides, Set Ready, then Starting Lineups (Versus: Select Jerseys): Advance.
     $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
         "wait 4000", "mark lineups")
