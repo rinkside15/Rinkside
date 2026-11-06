@@ -26,9 +26,18 @@
 #include "src/frame_pacing.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -141,12 +150,48 @@ REX_HOOK_RAW(sub_827F0D88) {
 // D3D's GPU wait poll (sub_827E2BC8: returns r3=1 while the GPU hasn't caught
 // up). On the console it delays ~512 cycles (4 x 8 db16cyc) before reading the
 // GPU's read pointer; db16cyc compiles to nothing, so the render thread polled
-// in a tight loop, ~45% of a core in GPU-bound gameplay, contending with its
-// hyper-thread sibling and the GPU for a laptop's power budget. Pause between
-// polls instead (~the console's delay; a pause is ~40-140 cycles).
+// in a tight loop. Pauses between polls (~the console's delay) still left the
+// guest render thread at 97% of a core at a 60 fps cap (2026-11-06 profile):
+// it waits for the GPU, which waits for the vblank, for most of each frame.
+// So a wait spins with pauses for its first 50 us (short waits stay exact),
+// then sleeps 100 us between polls on a high-resolution timer.
+// NHL_GPU_POLL_SLEEP=0 keeps the pause-only spin.
+namespace {
+constexpr auto kPollSpin = std::chrono::microseconds(50);
+constexpr LONGLONG kPollSleep = -1000;  // 100 us, relative, in 100 ns units
+
+bool PollSleepOn() {
+  static const bool on = [] {
+    const char* e = std::getenv("NHL_GPU_POLL_SLEEP");
+    return !(e && *e == '0');
+  }();
+  return on;
+}
+
+// Waits kPollSleep on a per-thread high-resolution timer (Windows 10 1803+).
+bool PollSleep() {
+  thread_local HANDLE timer = CreateWaitableTimerExW(
+      nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  LARGE_INTEGER due;
+  due.QuadPart = kPollSleep;
+  return timer && SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0) &&
+         WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
+}
+}  // namespace
+
 REX_HOOK_RAW(sub_827E2BC8) {
   __imp__sub_827E2BC8(ctx, base);
-  if (ctx.r3.u32 != 0) {
-    for (int i = 0; i < 8; ++i) NHL_CPU_PAUSE();
+  thread_local bool waiting = false;
+  thread_local std::chrono::steady_clock::time_point wait_start;
+  if (ctx.r3.u32 == 0) {
+    waiting = false;
+    return;
   }
+  const auto now = std::chrono::steady_clock::now();
+  if (!waiting) {
+    waiting = true;
+    wait_start = now;
+  }
+  if (PollSleepOn() && now - wait_start >= kPollSpin && PollSleep()) return;
+  for (int i = 0; i < 8; ++i) NHL_CPU_PAUSE();
 }
