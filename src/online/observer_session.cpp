@@ -84,6 +84,7 @@ std::atomic<int64_t> g_pump_ms{INT64_MIN / 2};
 std::atomic<bool> g_pending{false};
 std::atomic<int64_t> g_pending_since{0};
 std::atomic<bool> g_go{false};  // the joined game's RSGO
+std::atomic<uint16_t> g_relay_port{0};  // the current game's RSREL port
 
 // Off for this game; the caller holds g_mutex.
 void TurnOff(const char* why) {
@@ -111,6 +112,10 @@ void OnGame(uint32_t game, const std::function<std::string(const char*)>& attrib
   g_watchers.store(game ? Number(attribute("RSWCH"), 0) : 0, std::memory_order_relaxed);
   const bool go = game && attribute("RSGO") == "1";
   if (g_go.exchange(go, std::memory_order_relaxed) != go) REXLOG_INFO("[observer] RSGO {}", go);
+  const std::string rel = game ? attribute("RSREL") : "";
+  const size_t colon = rel.rfind(':');
+  const uint16_t port = colon == std::string::npos ? 0 : uint16_t(std::atoi(rel.c_str() + colon + 1));
+  if (g_relay_port.exchange(port, std::memory_order_relaxed) != port) REXLOG_INFO("[observer] relay port {}", port);
   g_game.store(game, std::memory_order_relaxed);
   g_pump_ms.store(NowMs(), std::memory_order_relaxed);
   std::lock_guard lock(g_mutex);
@@ -175,6 +180,8 @@ SpectateRequest RequestSpectate(uint64_t gameId) {
 }
 
 bool GoToMatch() { return On() && g_go.load(std::memory_order_relaxed); }
+
+uint16_t RelayPort() { return g_relay_port.load(std::memory_order_relaxed); }
 
 bool RemoteSpectatePending() {
   if (!g_pending.load()) return false;

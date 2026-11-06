@@ -161,6 +161,8 @@ public sealed class Dedicated
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
         _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
         _observerStream = ObserverStream.Open(bindAddress, port, gameId, _clock, _tickLog, _logScope);
+        if (_observerStream is not null)
+            _observerStream.IsPlayer = address => Array.Exists(_players, p => p is not null && p.IpEndpoint.Address.Equals(address));
     }
 
     public void Start()

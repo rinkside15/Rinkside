@@ -89,7 +89,13 @@ constexpr auto kThrottle = std::chrono::milliseconds(50);  // per render frame w
 std::mutex g_mutex;
 std::deque<TickFrame> g_frames;
 std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
+std::vector<uint8_t> g_snap;                    // the newest faceoff checkpoint (SNAP), by its X
 std::atomic<uint32_t> g_live{0};
+
+// A checkpoint's X (src/online/c1.h: "RSC1", version, X, ...).
+uint32_t SnapX(const std::vector<uint8_t>& c) {
+  return c.size() < 12 ? 0 : uint32_t(c[8]) | uint32_t(c[9]) << 8 | uint32_t(c[10]) << 16 | uint32_t(c[11]) << 24;
+}
 
 // Game thread only.
 using Record = std::array<uint8_t, kRecord>;
@@ -215,7 +221,14 @@ void StreamThread(uint32_t gen, std::string target, std::string token, bool wait
       } else if (nhl::observer::ParseTick(buf.data(), len, f)) {
         ++frames;
         g_frames.push_back(std::move(f));
-      } else if (buf[0] <= 3) {
+      } else if (buf[0] == 4 && len >= 13) {
+        // The relay sends the newest first, then each again in the log: keep the newest.
+        std::vector<uint8_t> snap(buf.begin() + 1, buf.end());
+        if (g_snap.empty() || SnapX(snap) > SnapX(g_snap)) {
+          REXLOG_INFO("[observer] stream checkpoint for record {} ({} bytes)", SnapX(snap), snap.size());
+          g_snap = std::move(snap);
+        }
+      } else if (buf[0] <= 4) {
         REXLOG_WARN("[observer] malformed frame type {} ({} bytes)", buf[0], len);
       }
     }
@@ -391,6 +404,7 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
     std::lock_guard lock(g_mutex);
     g_frames.clear();
     g_lobby.clear();
+    g_snap.clear();
     g_live.store(0);
   }
   g_started = g_over = g_leave_sent = false;  // HYPOTHESIS: called on the thread that runs the feeder (the net pump's)
@@ -398,6 +412,11 @@ void StartStream(const std::string& token, const std::string& relay, bool wait) 
 }
 
 void SetSlotMap(const std::array<int32_t, 12>& map) { g_map = map; }
+
+std::vector<uint8_t> NewestSnap() {
+  std::lock_guard lock(g_mutex);
+  return g_snap;
+}
 
 void NormalSpeed() { SetFast(false); }
 

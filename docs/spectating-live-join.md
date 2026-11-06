@@ -4,7 +4,9 @@ Design for a spectator ("observer", `NHL_OBSERVER=1`) that joins a match in prog
 
 Names: "C1" here is the faceoff checkpoint (f3/f5), not observer-spec contract C1. X is the barrier-exit record, R the restore record (X+1, or X+2 under the team-mode frame skip), and an "index" is a count of popped records. `mgr` = `*(*0x83C1E89C+0x174)`, `S` = SitcomData 0x83C1D220, `AD` = 0x83C87508, `game` = `*0x83BFE998`, NHLInputSystem = `*0x83D18BE8`.
 
-Status: static design only. Nothing here has run. "(verified here)" marks claims re-checked in the image for this doc with `ppc.py`. Every other claim cites the research note it comes from, and its confidence is the note's.
+Status: built and on by default (`NHL_LIVE_JOIN=0` turns it off). Phases 1 and 2 ran (live-j2: digests equal to the players' on all 628 ticks from the restore). Phase 3's transport is built as "As built" in section 4 describes. Section 3.8's later-faceoff hooks are not built: a spectator that is identical at R simulates later faceoffs itself. "(verified here)" marks claims re-checked in the image for this doc with `ppc.py`. Every other claim cites the research note it comes from, and its confidence is the note's.
+
+The spectator never waits for a faceoff to come: it starts at the latest one already played and fast-forwards (x8) from there to live. It waits only before the opening faceoff, when no checkpoint exists yet.
 
 What already works (runs on 2026-11-05): the observer's mid-match setup and match load, the pre-match lobby replay, the GameTeam skip, and per-tick digests equal to the players' through the pre-game, at a constant index offset (call it Δ).
 
@@ -106,6 +108,12 @@ This replaces the presentation-latch shortcut. The latch hooks in `src/online/ob
 - The receiver thread queues each C1. The tick thread, the log's only writer, appends it as **SNAP (type 4): u32 relay tick at arrival, u8 sender slot, the C1 body**, and keeps a copy as `latestSnap`. Old observers ignore it: the feeder warns only on types ≤ 3, and 22 KB is under its 1 MB frame cap.
 - A new observer gets `latestSnap` first, then the log from offset 0 as today. Later SNAPs arrive inline.
 - With every player sending, the relay logs whether the slots' archive hashes agree (F2 at no cost).
+
+**As built** (simpler than the above, for the same result):
+- Every player's copy in a relay game captures each C1 and sends it (`src/online/c1_capture.cpp`). Blaze gives a relay game's players RSREL; a copy sends to RSREL's port at the address its game reaches the relay on (the Blaze server's, as XNetServerToInAddr answers), from the address it plays from. TCP, its own thread, 5 s limits, no retry. TCP because the 22 KB must arrive whole and nothing waits on it; the players' inputs stay on UDP.
+- The relay (`ObserverStream.cs`) takes `RSC1 1\n`, u32 length, the checkpoint, only from a connected player's address, up to 64 KB, and answers `OK`. The tick thread appends the first checkpoint per X as SNAP (type 4): the checkpoint bytes alone (X is inside). A joiner gets the newest SNAP right after `OK`, then the log.
+- The spectator's stream thread keeps the newest checkpoint by X; `JoinGate` takes it at the hold. `NHL_C1_DIR` still works for the rig (files, then the stream).
+- The record index X is counted with `NHL_PROBE` off too (`probe.cpp`).
 
 **Why the byte stream still starts at record 1.** The sim starts at the latest X, but the spectator needs the history before it:
 - the decode bases: Versus sends changed pads as deltas, and team-mode Empty re-posts saved bytes (r8 2, 4, 5);

@@ -36,6 +36,7 @@ internal static class ObserverRelayTests
         Compare(baseline, observed);
         LobbyAndLimits();
         DelayAndLive();
+        Snapshots();
         Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -351,7 +352,56 @@ internal static class ObserverRelayTests
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
     }
 
-    // Every frame a stream sends: its type, its tick and when it came.
+    // Faceoff checkpoints (docs/spectating-live-join.md section 4): only a player's address may
+    // send one; the first for each faceoff joins the log at the next tick, and a joiner gets the
+    // newest before anything else.
+    private static void Snapshots()
+    {
+        Console.WriteLine("-- faceoff checkpoints");
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", Key);
+        int port = FreePort();
+        var clock = Stopwatch.StartNew();
+        var stream = ObserverStream.Open(IPAddress.Loopback, port, Game, clock, null, "")!;
+        stream.IsPlayer = a => a.Equals(IPAddress.Parse("127.0.0.2"));
+        stream.Start();
+        PlayerInputSubPacket Input(byte b) => new(InputPayloadKind.Guaranteed, [b]);
+        Check(SendSnap(port, "127.0.0.3", 10) == "NO not-a-player", "a checkpoint from an address no player has is refused");
+        Check(SendSnap(port, "127.0.0.2", 10) == "OK", "a player's checkpoint is taken");
+        stream.Tick(1, false, 1, [(0, Input(1))]);
+        stream.Kick();
+        SendSnap(port, "127.0.0.2", 10);   // the other player's copy of that faceoff
+        SendSnap(port, "127.0.0.2", 40);
+        stream.Tick(2, false, 1, [(0, Input(2))]);
+        stream.Kick();
+        var got = Collect(Open(port, "@Observer1", out var answer), clock);
+        Thread.Sleep(300);
+        lock (got)
+            Check(answer == "OK" && string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "4:40,1:1,4:10,1:2,4:40",
+                  "the newest checkpoint first, then the log with one per faceoff: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
+        stream.Close();
+        Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
+    }
+
+    // A player's game sending a checkpoint for record x (only the head matters to the relay).
+    private static string SendSnap(int port, string from, uint x)
+    {
+        using var tcp = new TcpClient(new IPEndPoint(IPAddress.Parse(from), 0));
+        tcp.Connect(IPAddress.Loopback, port);
+        var stream = tcp.GetStream();
+        var checkpoint = new byte[100];
+        "RSC1"u8.CopyTo(checkpoint);
+        BinaryPrimitives.WriteUInt32LittleEndian(checkpoint.AsSpan(4), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(checkpoint.AsSpan(8), x);
+        var head = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(head, (uint)checkpoint.Length);
+        stream.Write(Encoding.ASCII.GetBytes("RSC1 1\n"));
+        stream.Write(head);
+        stream.Write(checkpoint);
+        stream.ReadTimeout = 3000;
+        return ReadLine(stream);
+    }
+
+    // Every frame a stream sends: its type, its tick (a SNAP: its faceoff's record) and when it came.
     private static List<(byte Type, uint N, long Ms)> Collect(Stream tcp, Stopwatch clock)
     {
         var got = new List<(byte Type, uint N, long Ms)>();
@@ -365,7 +415,7 @@ internal static class ObserverRelayTests
                     tcp.ReadExactly(head);
                     var body = new byte[BinaryPrimitives.ReadUInt32LittleEndian(head)];
                     tcp.ReadExactly(body);
-                    lock (got) got.Add((body[0], BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1)), clock.ElapsedMilliseconds));
+                    lock (got) got.Add((body[0], BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(body[0] == ObserverStream.SnapType ? 9 : 1)), clock.ElapsedMilliseconds));
                 }
             }
             catch (Exception) { }

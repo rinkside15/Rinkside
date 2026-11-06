@@ -176,6 +176,12 @@ public class ServerGame
                 };
                 updated.mTopologyHostSessionId = 123;
                 updated.mGameState = GameState.PRE_GAME;
+                // Players' games send faceoff checkpoints to the relay's observer port
+                // (docs/spectating-live-join.md section 4); spectators get RSREL with their token.
+                updated.mGameAttribs = new SortedDictionary<string, string>(updated.mGameAttribs ?? new())
+                {
+                    ["RSREL"] = $"{reserveResponse.GameInstanceInfo.Host}:{reserveResponse.GameInstanceInfo.Port}"
+                };
             }
         }
         else

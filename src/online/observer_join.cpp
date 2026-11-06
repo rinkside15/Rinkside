@@ -1,10 +1,11 @@
-// Live join at a faceoff (docs/spectating-live-join.md section 3), NHL_LIVE_JOIN=1.
+// Live join at the latest faceoff (docs/spectating-live-join.md section 3); NHL_LIVE_JOIN=0
+// turns it off (the spectator then plays the match from kickoff).
 //
 // A spectator that joins a match in progress does not simulate it from kickoff. Its feeder
 // (observer_feed.cpp, JoinGate) feeds the pre-game the match's first record, again and again,
-// until the game-start milestone is taken (mgr+0x15), then holds. With the newest faceoff checkpoint (src/online/c1.h;
-// for now the players' files in NHL_C1_DIR) it drops every record before that faceoff's X and
-// pushes X. Then, on this copy:
+// until the game-start milestone is taken (mgr+0x15), then holds. With the newest faceoff
+// checkpoint (src/online/c1.h; the relay stream's SNAP, or the players' files in NHL_C1_DIR) it
+// drops every record before that faceoff's X and pushes X. Then, on this copy:
 // - X's first frame (the skip check): the frame-skip counter and staged flags are set to the
 //   capturing player's, so this copy skips the same frames and R comes on the same record;
 // - X's A tick: when the milestone driver returns, the clock stops (AD+0xC9 = 1); at the SITCOM
@@ -55,7 +56,7 @@ constexpr uint32_t kSynching = 2;
 
 const bool g_on = [] {
   const char* v = std::getenv("NHL_LIVE_JOIN");
-  return v && *v == '1';
+  return !(v && *v == '0');
 }();
 const std::string g_dir = [] {
   const char* v = std::getenv("NHL_C1_DIR");
@@ -86,8 +87,16 @@ bool AllValidHave(uint8_t* base, uint32_t entries, uint32_t bit) {
   return any;
 }
 
-// The newest checkpoint for a faceoff at or after players' record index `from`, lowest slot first.
+// The newest checkpoint for a faceoff at or after players' record index `from`: the stream's,
+// else NHL_C1_DIR's (lowest slot first).
 std::optional<nhl::c1::Checkpoint> NewestC1(uint32_t from) {
+  if (const auto snap = nhl::observer::NewestSnap(); !snap.empty()) {
+    auto c = nhl::c1::Parse(snap);
+    static bool logged = false;
+    if (!c && !logged) REXLOG_ERROR("[join] the stream's checkpoint does not parse");
+    logged |= !c;
+    if (c && c->x >= from) return c;
+  }
   if (g_dir.empty()) return std::nullopt;
   static const std::regex name(R"(c1_(\d+)_s(\d+)\.bin)");
   std::error_code ec;

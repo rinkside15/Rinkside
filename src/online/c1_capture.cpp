@@ -1,13 +1,19 @@
-// Faceoff checkpoint capture (docs/spectating-live-join.md section 1).
+// Faceoff checkpoint capture (docs/spectating-live-join.md sections 1 and 4).
 //
-// NHL_C1_DIR=<dir>: at every faceoff restore a player's copy writes the checkpoint it is about to
-// load (C1, src/online/c1.h) to <dir>\c1_<X>_s<slot>.bin, X being its record index (NHL_PROBE's)
-// at FACEOFF enter. Players' files for the same X held the same archive (run c1-a, kickoff), so
-// one copy's C1 is the match's. Off unless set; a spectator never captures.
+// At every faceoff restore a player's copy takes the checkpoint it is about to load (C1,
+// src/online/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
+// the same X held the same archive (run c1-a, kickoff), so one copy's C1 is the match's.
+// - In a relay game (Blaze's RSREL): it goes to the relay's observer port over TCP, on its own
+//   thread, for the relay's spectators (ObserverStream.cs SNAP).
+// - NHL_C1_DIR=<dir>: also written to <dir>\c1_<X>_s<slot>.bin.
+// A spectator never captures.
 //
 // Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8,
 // after its archive swap, so r4 there is exactly the archive about to be read. An archive is
 // +4 the buffer and +8 the cursor, which a take or a read leaves at the end: used = +8 - +4.
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
 #include "src/online/c1.h"
 
@@ -24,6 +30,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
+#include "src/online/online.h"
 #include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_8331E8A8);
@@ -54,7 +61,46 @@ struct Entry {
 Entry g_last, g_at_x;
 uint32_t g_x = 0, g_seq_x = 0;
 
-bool Capturing() { return !g_dir.empty() && !nhl::observer::On(); }
+bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl::observer::On(); }
+
+// One checkpoint to the relay's observer port, at the address this copy's game reaches the relay
+// on (XNetServerToInAddr: the Blaze server's), from the address it plays from (the relay takes
+// checkpoints from players' addresses only). Its own thread; 5 s limits; never retried.
+void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  const DWORD timeout_ms = 5000;
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  sockaddr_in relay{}, local{};
+  relay.sin_family = local.sin_family = AF_INET;
+  relay.sin_port = htons(port);
+  relay.sin_addr.s_addr = nhl::online::ServerAddr();
+  const char* local_ip = std::getenv("NHL_ONLINE_IP");
+  const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
+  std::string head = "RSC1 1\n";
+  for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
+  auto send_all = [&](const char* p, size_t n) {
+    for (int k; n; p += k, n -= size_t(k))
+      if ((k = send(s, p, int(n), 0)) <= 0) return false;
+    return true;
+  };
+  std::string answer;
+  if ((!bind_local || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0) &&
+      connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) == 0 && send_all(head.data(), head.size()) &&
+      send_all(reinterpret_cast<const char*>(body.data()), body.size())) {
+    char c;
+    while (answer.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') answer += c;
+  }
+  closesocket(s);
+  WSACleanup();
+  if (answer == "OK")
+    REXLOG_INFO("[c1] checkpoint X {} sent to the relay ({} bytes)", x, body.size());
+  else
+    REXLOG_WARN("[c1] checkpoint X {} not taken by the relay (port {}): {}", x, port,
+                answer.empty() ? "no answer" : answer);
+}
 
 uint64_t Fnv(const uint8_t* p, size_t n) {
   uint64_t h = 0xCBF29CE484222325ull;
@@ -208,16 +254,20 @@ extern "C" REX_FUNC(sub_8341C8C8) {
               "hash {:016x}, {} controllers",
               c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
-  const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
-  std::thread([path, out = nhl::c1::Serialize(c)] {
-    // Written then renamed, so a reader never sees half a file.
-    const std::string tmp = path + ".tmp";
-    if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
-      std::fwrite(out.data(), 1, out.size(), f);
-      std::fclose(f);
-      std::error_code ec;
-      std::filesystem::rename(tmp, path, ec);
-    }
-  }).detach();
+  std::vector<uint8_t> out = nhl::c1::Serialize(c);
+  if (const uint16_t port = nhl::observer::RelayPort()) std::thread(SendToRelay, port, out, c.x).detach();
+  if (!g_dir.empty()) {
+    const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
+    std::thread([path, out = std::move(out)] {
+      // Written then renamed, so a reader never sees half a file.
+      const std::string tmp = path + ".tmp";
+      if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
+        std::fwrite(out.data(), 1, out.size(), f);
+        std::fclose(f);
+        std::error_code ec;
+        std::filesystem::rename(tmp, path, ec);
+      }
+    }).detach();
+  }
   __imp__sub_8341C8C8(ctx, base);
 }

@@ -99,9 +99,16 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm);
 // Guest clock back to x1 (catch-up over, or the role stopped).
 void NormalSpeed();
 
-// Live join at a faceoff (observer_join.cpp, NHL_LIVE_JOIN=1): what the feeder does with the
-// merged record of relay tick n at guest `merged` before pushing it, with `queued` records in
-// the OCUQ.
+// The newest faceoff checkpoint the stream brought (SNAP frames; src/online/c1.h bytes), empty
+// when none yet. Any thread.
+std::vector<uint8_t> NewestSnap();
+// The current game's RSREL port (0: none). Blaze gives a relay game's players RSREL too: their
+// copies send faceoff checkpoints to that port at the address their game reaches the relay on.
+uint16_t RelayPort();
+
+// Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off): what the
+// feeder does with the merged record of relay tick n at guest `merged` before pushing it, with
+// `queued` records in the OCUQ.
 enum class JoinAct { kPush, kDrop, kHold, kPushAgain };  // kPushAgain: push it, keep it queued
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
 void JoinReset();  // at StartMatch

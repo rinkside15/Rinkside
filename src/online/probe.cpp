@@ -352,14 +352,13 @@ void nhl::probe::OnSimFrame() {
 
 // OCUQ pop(queue): byte 3 of the head record counts its frames left; at 1 this pop removes it.
 // The inner CUpdateQueue's head is records(+4)[read index (*(+8))[0]], empty when that equals
-// the write index (+0x18) (sub_8360B3C0).
+// the write index (+0x18) (sub_8360B3C0). Counted with the probe off too: faceoff checkpoints
+// (c1_capture.cpp) are keyed by it.
 extern "C" REX_FUNC(sub_8313A8B8) {
-  bool removes = false;
-  if (g_on) {
-    const uint32_t inner = REX_LOAD_U32(ctx.r3.u32 + 0xC);
-    const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
-    if (read != REX_LOAD_U32(inner + 0x18)) removes = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 3) == 1;
-  }
+  const uint32_t inner = REX_LOAD_U32(ctx.r3.u32 + 0xC);
+  const uint32_t read = inner ? REX_LOAD_U32(REX_LOAD_U32(inner + 8)) : 0;
+  const bool removes = inner && read != REX_LOAD_U32(inner + 0x18) &&
+                       REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 3) == 1;
   __imp__sub_8313A8B8(ctx, base);
   if (removes) g_index.fetch_add(1);
 }
@@ -367,9 +366,7 @@ extern "C" REX_FUNC(sub_8313A8B8) {
 // sub_8360E098(input system, queue): installs the input queue; StartMatch installs the OCUQ
 // (Ready). A match still open ends here.
 extern "C" REX_FUNC(sub_8360E098) {
-  if (g_on) {
-    FinishMatch();
-    g_index.store(0);
-  }
+  if (g_on) FinishMatch();
+  g_index.store(0);
   __imp__sub_8360E098(ctx, base);
 }
