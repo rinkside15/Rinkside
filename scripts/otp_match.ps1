@@ -11,6 +11,7 @@
 #   -GameRoot <dir>    game files (default: the game\ junction beside -Exe)
 #   -Seconds <n>       seconds of play after the intro (default 60; 180 with -Observer)
 #   -Env <k=v,...>     extra environment for both copies, e.g. NHL_PROBE=1,NHL_DET_SYNCJOBS=1
+#                      (every copy runs at NHL_FPS_CAP=60 unless -Env sets it)
 #   -Lock <file>       game window lock, created exclusively before launch and deleted at
 #                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
 #   -Budget <s>        stop everything when the run (from taking the lock) reaches this
@@ -190,6 +191,9 @@ try {
         Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_*.*"),
             (Join-Path $ol "p$n\nhllegacy_p$n.log") -ErrorAction SilentlyContinue
     }
+    # Three copies uncapped want ~5 cores each; 60 fps leaves this PC's CPU to the sims.
+    # The launcher's setting is untouched. -Env NHL_FPS_CAP=-1 runs uncapped.
+    $env:NHL_FPS_CAP = "60"
     foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
