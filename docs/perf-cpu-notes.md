@@ -1,8 +1,7 @@
 # CPU use: levers found from code and existing profiles (exp/perf-cpu)
 
-2026-11-06. Read-and-build pass only: the game was not launched, so every
-gain below is an **estimate** from code and existing measurements. Nothing on
-this branch has been measured or run yet.
+2026-11-06. Written from code and existing profiles; the estimates below were
+then measured (see "Measured").
 
 ## Where the CPU goes (existing data)
 
@@ -70,7 +69,28 @@ Build-tested here with a private copy of `generated/` with that block edited
 by hand to the template's text (the block has no template variables). The
 shared SDK checkout and `D:\rinkside\generated` were not touched.
 
-## Measuring (needs the user's go-ahead; one game at a time, take the run lock)
+## Measured (2026-11-06, i7-8700K)
+
+`bench_playnow.ps1`, 20 s of live play per run, window focused in every run,
+two runs per row in ABAB order (raw: `out\bench\ab3-*`):
+
+| | A ms base | A ms lock | cores base | cores lock |
+|---|---|---|---|---|
+| `-FpsCap 60` | 8.30, 8.11 | 7.22, 6.90 (-14%) | 3.86, 3.77 | 3.68, 3.65 |
+| uncapped | 10.10, 9.94 | 8.71, 8.92 (-12%) | 4.88, 4.83 | 4.80, 4.80 |
+
+- The input+menu build (`src`) alone: A 8.42, 8.24 ms at 60 fps, no gain. The
+  bench's scripted pad may skip the input cache, so the input change is
+  unmeasured, not refuted; it needs a run with a real pad.
+- Menus uncapped (interval-2 seconds in the same logs): base median ~300 fps
+  (peaks ~980), lock ~143. Menu CPU itself was not sampled.
+- Determinism: a full two-copy Team Play match on the lock build (one-minute
+  periods, through the final horn to the box score) was identical on every
+  tick, 49..16636 (`spec-integrate\results\perf-lock-1`).
+- A build copied out of its build dir needs `rexruntime.dll` and
+  `amd_fidelityfx_vk.dll` beside it.
+
+## Measuring (one game at a time, take the run lock)
 
 Builds: `D:\rinkside-wt\perf-cpu\nhllegacy-base.exe` (3115a30),
 `nhllegacy-src.exe` (input and menu changes), `nhllegacy-lock.exe` (all three).
