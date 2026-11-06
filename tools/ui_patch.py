@@ -852,11 +852,103 @@ def invites_in_ranked(script):
     return script.replace(old, new)
 
 
+# Drop-In's arbitrator (NHLRankedOTPArbitrator, in the side select script and, the copy the game
+# runs, in the custom library: CUSTOM_LIBRARY) starts the game when every player is ready and
+# _IsTeamsReady: both teams readied by their captains. With every player on one side there is
+# no captain on the other to ready it, and the game never started, though Team Play (and a
+# Club Rules lobby session) can play a side of players against a team of CPUs. A team nobody
+# is on now counts as ready: its body (148 bytes, registers 3 and 4 the two teams, as the
+# game's own) becomes
+#
+#   var left = NHLOTPGroup(this.mSession.GetGroupAtIndex(VersusSession.GROUP_LEFT));
+#   var right = NHLOTPGroup(this.mSession.GetGroupAtIndex(VersusSession.GROUP_RIGHT));
+#   if (!left.IsTeamReady() && 0 < left.GetUserCount()) return false;
+#   if (!right.IsTeamReady() && 0 < right.GetUserCount()) return false;
+#   return true;
+#
+# With players on both sides both captains still ready their teams. GetUserCount is not in
+# the function's constant pool, so its slot 0x39 (the "::_IsTeamsReady" trace text, used by
+# nothing else) now names it.
+TEAMS_READY_BODY = bytes.fromhex(
+    "ae01af03af04af05af06af07af08a239472673870000000217"            # trace, ready = true
+    "ae01af03af04af05af06af35ae04af11af05af25af32af335ab901af1ca236522b870000000003 17"
+    "ae01af03af04af05af06af35ae04af11af05af25af32af345ab901af1ca236522b8700000000 0417"
+    "59b903a23752124c9d0000000000081759b904a2375212129d000000000009748700000000000217b9023e".replace(" ", ""))
+TEAMS_READY_SIZE = 148
+TEAMS_READY_SLOT, TEAMS_READY_POOL, GET_USER_COUNT = 0x39, 60, "GetUserCount"
+
+
+def teams_ready_without_players(script, const):
+    """The side select script where a team without players counts as ready (see TEAMS_READY_BODY)."""
+    if script.count(TEAMS_READY_BODY) != 1:
+        raise ValueError("the side select's _IsTeamsReady was not found (unexpected game version?)")
+    body = script.index(TEAMS_READY_BODY)
+    # The constant pool in force there: the last ConstantPool (0x88, aligned count and table
+    # offset) before the body.
+    pool = script.rindex(b"\x88", 0, body)
+    while True:
+        at = pool + 1 + (-(pool + 1) % 4)
+        count, table = struct.unpack_from(">II", script, at)
+        if count == TEAMS_READY_POOL:
+            break
+        pool = script.rindex(b"\x88", 0, pool)
+    slot = table + 4 * TEAMS_READY_SLOT
+    names = [const_string(const, i) for i in range(struct.unpack_from(">I", const, 0x18)[0])]
+    if const_string(const, struct.unpack_from(">I", script, slot)[0]) != "::_IsTeamsReady" or             GET_USER_COUNT not in names:
+        raise ValueError("the side select's constant pool is not the expected one (unexpected game version?)")
+    group = "ae01af03af04af05af06af35ae04af11af05af25af32af%02x5ab901af1ca236522b"  # NHLOTPGroup(...(side))
+    items = [bytes.fromhex(group % 0x33), ("store", 3), bytes.fromhex(group % 0x34), ("store", 4)]
+    for reg in (3, 4):
+        items += [bytes.fromhex("59b9%02xa23752" % reg), ("if", "ok%d" % reg),                  # .IsTeamReady()
+                  bytes.fromhex("5959b9%02xa2%02x5248" % (reg, TEAMS_READY_SLOT)), ("if", "no"),  # 0 < .GetUserCount()
+                  ("label", "ok%d" % reg)]
+    items += [bytes.fromhex("733e"), ("label", "no"), bytes.fromhex("743e")]  # return true / false
+    code = assemble(items, body)
+    if len(code) > TEAMS_READY_SIZE:
+        raise ValueError("the side select's _IsTeamsReady does not fit")
+    out = bytearray(script)
+    out[body:body + TEAMS_READY_SIZE] = code + no_op(TEAMS_READY_SIZE - len(code))
+    struct.pack_into(">I", out, slot, names.index(GET_USER_COUNT))
+    return bytes(out)
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
+    script = teams_ready_without_players(script, entry_data(raw, "1"))
     out, how = replace_entry(raw, "0", script)
-    return out, count + 1, how
+    return out, count + 2, how
+
+
+# Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
+# one Drop-In and Club Rules lobby sessions use) want at least one player on each team of a
+# ranked game before it can start (GetMinUsersPerGroup: `return this.IsRanked() == true ? 1 :
+# 0;`, read by Session.IsMinimumUsersInGroups before the arbitrator advances), so a lobby
+# session's players could not play a team of CPUs as Team Play's can. It now returns 0 for both
+# (push 1 becomes push 0); with players on both sides both captains still ready their teams
+# (TEAMS_READY_BODY), and the countdown running out started a game with a team short before.
+CUSTOM_LIBRARY = "fe/ion/game/custom/customlibrary.big"
+MIN_USERS_PER_GROUP = "76870000000000021759b901a2%02x527349129d0000000010%s870000000000021799000000000009598700000000000217b9023e"
+MIN_USERS_IS_RANKED = (0x28, 0x26)  # the IsRanked constant of each class's function
+
+
+def no_minimum_users(script):
+    """The custom library with no minimum of players per team (see CUSTOM_LIBRARY)."""
+    for slot in MIN_USERS_IS_RANKED:
+        old, new = (bytes.fromhex(MIN_USERS_PER_GROUP % (slot, push)) for push in ("5a", "59"))
+        if script.count(old) != 1:
+            raise ValueError("a Team Play session's GetMinUsersPerGroup was not found (unexpected game version?)")
+        script = script.replace(old, new)
+    return script
+
+
+def patch_custom_library(raw):
+    script = no_minimum_users(entry_data(raw, "0"))
+    # The arbitrator the game runs is this library's copy of NHLRankedOTPArbitrator (the side
+    # select script has the same class, patched alike).
+    script = teams_ready_without_players(script, entry_data(raw, "1"))
+    out, how = replace_entry(raw, "0", script)
+    return out, len(MIN_USERS_IS_RANKED) + 1, how
 
 
 def patch_club_campus_menu(raw):
@@ -924,7 +1016,10 @@ PATCHES = (
     (HUT_HUB, patch_hut_hub, "Hockey Ultimate Team's hub without the Getting Started overlay"),
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),
-    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions"),
+    (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
+                                     "a team nobody is on needs no captain"),
+    (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
+                                           "a team nobody is on needs no captain"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
