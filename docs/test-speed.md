@@ -36,12 +36,12 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
   menu. A fix is written in the `ts-launch` worktree, uncommitted and untested.
 - About 1 bench run in 15 parts from the others at tick ~94; `bench_pair.py`
   leaves such runs out.
-- "Connecting to the RinkSide servers" waits 20 s on every online sign-in; the
-  cause is not found (answering the Live ticket request at once did not help).
+- Fixed later (b4de311): "Connecting to the RinkSide servers" waited 20 s on every
+  online sign-in. The cause is in `docs/test-speed-online.md`.
 
 ## Not done
 - The merged build has not been timed: that needs a quiet PC.
 - The bench track had no independent check; the launch check was stopped early.
-- `bench_playnow.ps1` and `otp_match.ps1` still sit out the picker's ~30 s.
+- `bench_playnow.ps1` still sits out the picker's ~30 s (`otp_match.ps1` now presses A).
 - The launch times stop at the first-run screen; the main menu with a finished
   profile has not been timed cleanly.

@@ -33,7 +33,6 @@ Updated 2026-11-04. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Versus on the relay, after a 4 s outage:** the game's send clock has no floor and ignores a full send ring. It bursts ~600 inputs, so both screens run at 2x for ~10 s, then the held player goes silent for 5-10 s. Fix: clamp the clock and honour the full ring (G1+G2 in the note); not built yet.
 - **Versus/HUT:** the client sends every 34 ms against the relay's 33.3 ms tick, so ~2% of ticks miss an input.
 - **Versus two-copy match:** player 2 often gets "This game session is no longer available" right after joining (5 of 7 runs on 2026-11-04, the old script too). Cause unknown.
-- **Online sign-in** waits 20 s at "Connecting to the RinkSide servers" on every launch; cause not found.
 - **Fast boot** (`NHL_FAST_BOOT`, off by default) never resets the clock for a profile that hasn't finished the first-run prompts. A fix is uncommitted in the `ts-launch` worktree, untested.
 - **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Build view:** `ninja` or `cmake --build` run by hand builds whichever checkout the view points at; script arguments containing spaces break; a checkout on C: can't create the default lock file at the drive root.

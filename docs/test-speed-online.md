@@ -132,5 +132,17 @@ the servers and copies about 6 s before that):
     returns already map to the connected state (`sub_82577A40`). The 60 s
     timeout in NetConn is a different timer.
 
-  The timer is probably in the Blaze SDK's login flow. It was not found, so it
-  was not cut. It adds 20 s to every online sign-in, players' included.
+  **Found and fixed (b4de311).** The timer is an OSDK task, `sub_82E6DF78`, that
+  sets the player's country before the Blaze login task runs. It reads the
+  Live locale (`NetConnStatus('locu')`, `'zzZZ'` when unknown). While that is
+  unknown and the Live user-info request is in flight (`'xnfo'` = `'~inp'`), it
+  waits for it with a `now + 20000` deadline, re-checking only the locale.
+  The user-info request is the 0x5000F the SDK fails, so the locale never
+  arrives. Answering the ticket did not help, because the task never looks at
+  the request again. The hook in `src/online/online.cpp` ends the wait once
+  `'xnfo'` stops saying `'~inp'`, and the country stays unknown, as after the
+  timeout. Ticket request to redirector connect: 20.1 s to 0.1 s.
+  - Found with temporary hooks:
+    - a task-runner logger showed it was the only active task during the wait;
+    - stacks at the connect and login points traced back through the Blaze job
+      scheduler to it.

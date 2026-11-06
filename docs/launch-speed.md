@@ -135,16 +135,12 @@ Wall time from process start, in seconds, measured with the new script (batch lo
 
 ## Not done / next
 
-- **Online "connecting to the RinkSide servers" waits 20 s for nothing.** This was found
-  in an existing two-copy run's log (`D:\rinkside-wt\exp\results\e2\a1\nhllegacy_p1.log`),
-  not in a new run. When the player goes online, the game sends
-  `XMsgStartIORequest(app 0xFC, msg 0x0005000F)`. The SDK logs "Unimplemented XLIVEBASE
-  message" and leaves the request pending. The game times out after exactly 20.1 s and
-  then carries on connecting.
-
-  Completing that message at once, in the `[online]` import hooks, should remove the
-  20 s from every online launch. This is unverified: it needs the local Blaze setup
-  (`scripts\online_test.ps1`) to test, which this run did not set up.
+- **Online "connecting to the RinkSide servers" waited 20 s for nothing.** Fixed in
+  b4de311.
+  - The cause was an OSDK country step waiting on the Live locale, not the 0x5000F
+    request itself.
+  - Completing that message, as suggested here, would not have helped.
+  - Details are in `docs/test-speed-online.md`.
 - `bench_playnow.ps1` sleeps a fixed 40 s and `otp_match.ps1` uses fixed pauses. With
   A at the picker and polling for the title, as `launch_time.ps1` now does, each boot
   in those scripts would be ~30 s shorter.
