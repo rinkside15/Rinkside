@@ -65,6 +65,14 @@ int32_t g_interval = -1;
 // measured 150-180 ms per second of its time. NHL_EARLY_VBLANK=0 disables.
 bool g_early_vblank = false;
 
+// Uncapped menus: the game asks for interval 2 (30 fps) in menus, and Uncapped
+// turned that into 220-550 fps of menu frames nobody can see, a full core or
+// more of render work. There Uncapped waits 7 of the 1000 Hz vblanks per frame
+// instead (~143 fps). Gameplay (interval 1) stays uncapped.
+// NHL_MENU_UNCAPPED=1 restores the old behavior.
+constexpr uint32_t kUncappedMenuInterval = 7;
+bool g_uncapped_menus_capped = false;
+
 // The interval the game asked for in its last swap (0 before the first).
 std::atomic<uint32_t> g_guest_interval{0};
 
@@ -102,6 +110,8 @@ void Configure(int32_t fps_cap) {
   if (fps_cap < 0) {
     const char* e = std::getenv("NHL_EARLY_VBLANK");
     g_early_vblank = !(e && *e == '0');
+    const char* m = std::getenv("NHL_MENU_UNCAPPED");
+    g_uncapped_menus_capped = !(m && *m == '1');
   }
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
   REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
@@ -117,12 +127,15 @@ REX_HOOK_RAW(sub_827F0D88) {
   const uint32_t asked = (ctx.r3.u32 & kIntervalMask) >> kIntervalShift;
   if (g_guest_interval.exchange(asked, std::memory_order_relaxed) != asked)
     REXLOG_INFO("[frame-pacing] game present interval {}", asked);
+  const bool capped_menu = g_uncapped_menus_capped && asked > 1;
   if (g_interval >= 0) {
+    const uint32_t interval = capped_menu ? kUncappedMenuInterval : uint32_t(g_interval);
     const uint32_t desc = ctx.r3.u32;
-    ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);
+    ctx.r3.u64 = (desc & ~kIntervalMask) | (interval << kIntervalShift);
   }
   __imp__sub_827F0D88(ctx, base);
-  if (g_early_vblank) rex::graphics::RequestEarlyGuestVblank();
+  // An early vblank would flip a capped menu frame at once.
+  if (g_early_vblank && !capped_menu) rex::graphics::RequestEarlyGuestVblank();
 }
 
 // D3D's GPU wait poll (sub_827E2BC8: returns r3=1 while the GPU hasn't caught
