@@ -336,11 +336,15 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             MemberJoinedLater(me, player, data);
         foreach (var other in others.Where(o => Sees(o, me))) MemberJoinedLater(other, me, member);
         PopulationChanged();
+        // An observer is in no head count but its own: told it joined an empty room, its room
+        // screen never finished loading.
+        var snapshot = Snapshot(room);
+        if (me.Observer != null) snapshot.mPopulation++;
         return (new JoinRoomResponse
         {
             mViewData = View(),
             mCategoryData = Categories[room.Data.mCategoryId],
-            mRoomData = Snapshot(room),
+            mRoomData = snapshot,
             mMemberData = member,
             mFailedCriteria = "",
             mMapVersion = 1
