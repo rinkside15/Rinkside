@@ -15,6 +15,7 @@
 #include "errors.h"
 #include "folder_source.h"
 #include "game_source.h"
+#include "input_check.h"
 #include "iso_source.h"
 #include "manifest.h"
 
@@ -181,33 +182,58 @@ int RunInstall(const InstallOptions& opts) {
     return Fail(err);
   }
 
-  // --- Open and validate the input ---
+  // --- Work out what the player picked, then open and validate it ---
+  // Either flag takes either kind: the launcher always passes --iso, and players
+  // pick folders, default.xex, archives... (input_check.cpp).
+  ResolvedInput input;
+  if (!ResolveInput(opts.input, input, err)) return Fail(err);
+  if (!input.note.empty()) fprintf(stdout, "%s\n", input.note.c_str());
+
   std::unique_ptr<GameSource> source;
-  if (opts.input_is_folder) {
+  if (input.is_folder) {
     source = std::make_unique<FolderSource>();
   } else {
     source = std::make_unique<IsoSource>();
   }
-  fprintf(stdout, "Opening %s ...\n", opts.input.string().c_str());
-  if (!source->Open(opts.input, err)) return Fail(err);
+  fprintf(stdout, "Opening %s ...\n", PathText(input.path).c_str());
+  if (!source->Open(input.path, err)) {
+    if (err.code == ErrorCode::kNotXdvdfs) err = DiagnoseImage(input.path);
+    return Fail(err);
+  }
   fprintf(stdout, "  Detected: %s\n", source->Describe().c_str());
 
   fprintf(stdout, "Checking default.xex against the supported build ...\n");
   std::string xex_hash;
   uint64_t xex_size = 0;
-  if (!source->HashDefaultXex(xex_hash, xex_size, err)) return Fail(err);
-
-  if (manifest.xex_size_bytes && xex_size != manifest.xex_size_bytes) {
-    err = {ErrorCode::kHashMismatch,
-           "default.xex size " + std::to_string(xex_size) +
-               " differs from the supported build's " +
-               std::to_string(manifest.xex_size_bytes)};
+  if (!source->HashDefaultXex(xex_hash, xex_size, err)) {
+    if (err.code == ErrorCode::kNoDefaultXex && source->HasRootFile("default.xbe"))
+      err = {ErrorCode::kOriginalXboxDump};
     return Fail(err);
   }
+
+  // Not the supported build: say whether it is another game or another version.
+  const auto mismatch = [&](std::string detail) {
+    std::string head;
+    const XexIdentity id = source->ReadDefaultXexHead(head, kXexHeadBytes)
+                               ? ReadXexIdentity(head)
+                               : XexIdentity{};
+    char ident[96] = "";
+    if (id.ok) {
+      std::snprintf(ident, sizeof(ident), "title ID %08X, version %u.%u.%u.%u; ", id.title_id,
+                    id.version >> 28, (id.version >> 24) & 0xF, (id.version >> 8) & 0xFFFF,
+                    id.version & 0xFF);
+    }
+    ErrorCode code = ErrorCode::kHashMismatch;
+    if (id.ok) code = id.title_id == kNhlLegacyTitleId ? ErrorCode::kWrongVersion : ErrorCode::kWrongGame;
+    return Fail({code, ident + detail});
+  };
+  if (manifest.xex_size_bytes && xex_size != manifest.xex_size_bytes) {
+    return mismatch("default.xex size " + std::to_string(xex_size) +
+                    " differs from the supported build's " +
+                    std::to_string(manifest.xex_size_bytes));
+  }
   if (xex_hash != manifest.xex_sha256) {
-    err = {ErrorCode::kHashMismatch,
-           "expected SHA-256 " + manifest.xex_sha256 + ", got " + xex_hash};
-    return Fail(err);
+    return mismatch("expected SHA-256 " + manifest.xex_sha256 + ", got " + xex_hash);
   }
   fprintf(stdout, "  OK: default.xex matches %s (SHA-256 %s)\n",
           manifest.xex_title.empty() ? "the supported build"
@@ -223,7 +249,7 @@ int RunInstall(const InstallOptions& opts) {
 
   // --- Preflight the destination ---
   const fs::path game_dir = opts.out_dir / "game";
-  if (opts.input_is_folder && IsInsideOf(game_dir, opts.input)) {
+  if (input.is_folder && IsInsideOf(game_dir, input.path)) {
     err = {ErrorCode::kOutDirUnwritable,
            "the install destination is inside the input folder"};
     return Fail(err);
