@@ -313,6 +313,15 @@ public class ServerGame
     // lineups, so a match in progress is never open now; this keeps the last ones before that.
     public GameSettings LobbySettings { get; set; }
 
+    // A settings change (SetGameSettings): the lobby's, unless it closes the game. A close is no
+    // OpenTo* flag, not always 0: a lobby Drop-In keeps Ranked in it (LobbyDropInSettings).
+    public void NoteSettings(GameSettings settings)
+    {
+        const GameSettings open = GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking |
+                                  GameSettings.OpenToInvites | GameSettings.OpenToJoinByPlayer;
+        if ((settings & open) != 0) LobbySettings = settings;
+    }
+
     // How a player came to the game, which the client checks against what it
     // asked for: a matchmaking result only completes a matchmaking session, and
     // a game made with createGame/joinGame needs the matching dataless context.

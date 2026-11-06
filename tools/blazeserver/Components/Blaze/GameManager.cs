@@ -772,7 +772,7 @@ internal class GameManager : GameManagerBase.Server
         var replicatedGameData = serverGame.ReplicatedGameData;
         request.mGameSettings = LobbyDropInSettings(replicatedGameData.mGameAttribs, request.mGameSettings);
         replicatedGameData.mGameSettings = request.mGameSettings;
-        if (request.mGameSettings != 0) serverGame.LobbySettings = request.mGameSettings;
+        serverGame.NoteSettings(request.mGameSettings);
 
         serverGame.ReplicatedGameData = replicatedGameData;
 

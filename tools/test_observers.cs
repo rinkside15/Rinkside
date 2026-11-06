@@ -124,6 +124,14 @@ internal static class ObserverTests
         data.mGameSettings = 0;  // the host closes the game for the match
         game.ReplicatedGameData = data;
         Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a match in progress takes one, closed for the match as it is");
+        // A lobby Drop-In (Club Rules on) carries Ranked into every settings change, its match's
+        // close too: that close is not the lobby's settings.
+        game.NoteSettings(GameSettings.OpenToBrowsing | GameSettings.OpenToJoinByPlayer | GameSettings.Ranked);
+        game.NoteSettings(GameSettings.Ranked);
+        Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a Drop-In match, closed with Ranked kept, takes one");
+        game.NoteSettings(GameSettings.OpenToInvites | GameSettings.Ranked);
+        Check(Observers.Refusal(game, 50, false, t0) == 403, "mint: an invite-only Drop-In refuses spectators (403)");
+        game.NoteSettings(GameSettings.OpenToBrowsing | GameSettings.OpenToJoinByPlayer);
         Observers.Mint("test-key", 7, t0, game: game);
         Check(Observers.Refusal(game, 1, false, t0) == 429 && Observers.Refusal(game, 1, false, t0 + Observers.PendingWindow) == null,
               "mint: a pending ticket holds a place for a while (429 at the cap)");
