@@ -24,8 +24,12 @@ Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Spectating tests** (branch `integrate/spectating`, plan `docs/spectating-test-plan.md`). Merged here: test speed (369c44c); the two-copy match test is down from 430 s to 173 s.
   - **Passing:** sections 1-2 (two flaky tests fixed) and 3.1 (players identical from kickoff).
   - **Fixed:** a boot crash in the menu patches (d2564ee); the 20 s sign-in wait (b4de311); the observer walk (first-run screens, sign-in, join by invite, 500578d); an observer's empty room (071945f).
-  - **Blocked at 3.2:** the observer joins before kickoff, then its own game removes it ~8 s later from the side-select script. Its `OSDK_GameSetupAdaptor.GetGameInfo()` has no game mode from the join on. Observers being told the game is open (uncommitted) didn't help.
-  - **Next:** find why the setup layer doesn't take the invite-joined session. `NHL_APT_TRACE=1` (uncommitted) logs script traces, often only their tails.
+  - **Also fixed:** the mint for matches in progress (5aa3469; every live match was refused as private).
+  - **Blocked, a design gap:** the front end's pre-game flow ejects a member who isn't ready when the game moves on, and a hidden, silent observer can never be ready.
+    - Before kickoff: when the host leaves side select, its own game shows "Your opponent has left the match" and removes it.
+    - Mid-match: it lands on side select and hangs on "Loading". With IN_GAME delayed, it removes itself instead.
+    - Same with the room join or the invite join, and with a side picked.
+  - **Next (a decision for the user):** either fake readiness in the observer's own front end, or skip the pre-game screens for spectators and start the match load natively. `NHL_APT_TRACE=1` (uncommitted) logs script traces, often only their tails.
 - **Sim tick profile:** ~25% of the ~10 ms tick waits on the recompiler's global lock (`REX_ENTER_GLOBAL_LOCK`, one recursive mutex taken for every `mtmsrd`). It is hottest in the game allocator's lwarx/stwcx. free lists: 5 functions hold 47% of the lock time. The fix is deferred until the workflows finish.
 - **Paused:** perf wave 1 (`exp/perf`, `exp/perf-codegen`: register-as-local A/B, PGO, pinning), R9 arena counts, the versus G1+G2 fix, relay input checks, observer/spectating.
 
