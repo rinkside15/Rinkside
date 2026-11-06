@@ -1,6 +1,6 @@
 # STATUS: server-hosted netcode (branch custom-spectating)
 
-Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Work is pushed to custom-spectating as it goes; CI runs only for master.
+Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Work is pushed to custom-spectating as it goes; CI runs only for master. Master merged in on 2026-11-06 (95a58b7: menu revamp, camera lock).
 
 ## Done and merged
 - **Phase 0 server work:** Blaze security switches; trusted results with retries; relay tick clock, tick log, loss handling and telemetry; match-server live and admin views; website badges; the LagSim/ZamboniSynth rig.
@@ -24,9 +24,10 @@ Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Spectating tests** (branch `integrate/spectating`, plan `docs/spectating-test-plan.md`). Merged here: test speed (369c44c); the two-copy match test is down from 430 s to 173 s. Passing: sections 1-2 (two flaky tests fixed) and 3.1 (players identical from kickoff).
   - **Fixed:** a boot crash in the menu patches (d2564ee); the 20 s sign-in wait (b4de311); the observer walk (first-run, sign-in, join by invite, 500578d); an observer's empty room (071945f); the mint for matches in progress (5aa3469); Apt's movie cache, which kept the menus from ever seeing a state change or a repeated command (1f19b82).
   - **Mid-match join loads the match (verified):** `RSGO` + `StartGame()` skip side select (7ccb653); the relay replays the pre-match lobby once the spectator's game asks (1ced475); the spectator skips the local GameTeam build that crashed it (e78ac73); no "Dynamic Ratings" prompt (c6bf64b).
-  - **Live join at a faceoff (user's call: live, no replay; `docs/spectating-live-join.md`, 2bab7b5):** players write faceoff checkpoints (`NHL_C1_DIR`); a spectator with `NHL_LIVE_JOIN=1` drops every record before the latest faceoff, forces itself into it and loads the checkpoint. Run live-j2: digests equal to the players' on all 628 ticks from the restore. Untested: later faceoffs (the rig's pads never draw a whistle), relay transport of checkpoints (still files), catch-up speed on a PC not running 3 copies.
-  - **Next:** whistles in the rig; checkpoints over the relay (design phase 3); live join on by default. Still blocked: an observer joined before kickoff (3.2) is ejected as not ready.
+  - **Live join (on by default, `NHL_LIVE_JOIN=0` off; `docs/spectating-live-join.md`):** players' copies send each faceoff checkpoint to the relay (d6f2b8a); a spectator starts at the latest faceoff and fast-forwards to live, and after each period end parks and joins again at the next faceoff (aaf9b64). Website Watch works end to end (ab68a3a, 4415b60, f2946d4, 04735b5). Run watch-11: the Watch spectator's digests equal both players' on all 14,809 ticks, across a period break. Rig: `otp_match.ps1 -WatchAt <s>` / `-ObserverJoinAt <s>`.
+  - **Untested:** a full match to the final horn (the park may hold for good there), overtime and shootouts, Versus/HUT, the in-game spectate list, other PCs, catch-up on a PC not running 3 copies. 3.2 (an observer joined before kickoff) is still ejected; only the rig's mint reaches it. Cosmetic: "Number of Pauses Remaining" shows on spectators; the rig's game root lacks the spectate texts (raw `RS_` keys).
 - **Sim tick profile:** ~25% of the ~10 ms tick waits on the recompiler's global lock (`REX_ENTER_GLOBAL_LOCK`, one recursive mutex taken for every `mtmsrd`). It is hottest in the game allocator's lwarx/stwcx. free lists: 5 functions hold 47% of the lock time. The fix is deferred until the workflows finish.
+- **CPU (`exp/perf-cpu`, code only, untested; `docs/perf-cpu-notes.md` there):** pad answers reused 4 ms, menus capped ~143 fps, the free lists take the global lock once. Tests wait for the user's go; a 60 fps match cap is the user's call.
 - **Paused:** perf wave 1 (`exp/perf`, `exp/perf-codegen`: register-as-local A/B, PGO, pinning), R9 arena counts, the versus G1+G2 fix, relay input checks.
 
 ## Untested
@@ -38,10 +39,11 @@ Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Versus/HUT:** the client sends every 34 ms against the relay's 33.3 ms tick, so ~2% of ticks miss an input.
 - **Versus two-copy match:** player 2 often gets "This game session is no longer available" right after joining (5 of 7 runs on 2026-11-04, the old script too). Cause unknown.
 - **Fast boot** (`NHL_FAST_BOOT`, off by default) never resets the clock for a profile that hasn't finished the first-run prompts. A fix is uncommitted in the `ts-launch` worktree, untested.
+- **Players diverged once** at +6 min (relay-7, record 11114, under heavy CPU load from builds); not seen in 8 other runs today.
 - **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Build view:** `ninja` or `cmake --build` run by hand builds whichever checkout the view points at; script arguments containing spaces break; a checkout on C: can't create the default lock file at the drive root.
 - **Rig tools:**
-  - `digest_compare.py` doesn't flag rows only one copy has, keeps the first duplicate key, and its kickoff guess misfires on long intros;
+  - `digest_compare.py` doesn't flag rows only one copy has, and its kickoff guess misfires on long intros;
   - `hold_rate.py` can't see stalls under 1 s; `probe_ticks.py` mixes stoppages in.
 - **Pre-existing:** the tunable editor reads record+8 (the type code); a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
 
