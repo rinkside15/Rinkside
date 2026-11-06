@@ -71,8 +71,10 @@ function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
 function Shot([string]$name) { Both @("shot $name") }
 # Draw calls per frame from [nhl-vk-fps]: title ~63, menus ~90-180, on the ice 1000+.
 function Draws([int]$n) {
-    $m = Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "draws/frame=(\d+)" -ErrorAction SilentlyContinue |
-        Select-Object -Last 1
+    $m = try {
+        Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "draws/frame=(\d+)" -ErrorAction Stop |
+            Select-Object -Last 1
+    } catch { $null }
     if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
@@ -116,12 +118,12 @@ $obsStarted = $false
 function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
 # The Blaze server's log says when each copy signs in, joins the room, creates or joins
 # the session, and when the game loads and the puck drops.
-function Blaze([string]$pattern) {
-    Select-String -Path (Join-Path $repo "out\online-test\blaze\blaze.log") -Pattern $pattern -Quiet -ErrorAction SilentlyContinue
+# A log being written can fail a read ("Stream was not readable"): that poll counts as not yet.
+function Has([string]$path, [string]$pattern) {
+    try { Select-String -Path $path -Pattern $pattern -Quiet -ErrorAction Stop } catch { $false }
 }
-function Marked([int]$n, [string]$text) {
-    Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "\[dev-pad\] mark $text" -Quiet -ErrorAction SilentlyContinue
-}
+function Blaze([string]$pattern) { Has (Join-Path $repo "out\online-test\blaze\blaze.log") $pattern }
+function Marked([int]$n, [string]$text) { Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[dev-pad\] mark $text" }
 # Polls $cond every 0.5 s; after $max seconds takes a screenshot and fails the run.
 function Until([string]$what, [int]$max, [scriptblock]$cond) {
     $end = $clock.Elapsed.TotalSeconds + $max
@@ -161,8 +163,7 @@ try {
     $last = @{ 1 = -9; 2 = -9 }
     Until "past the title" 150 {
         foreach ($n in 1, 2) {
-            $legal = Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "\[db-open\] db\\nhlng\.db" `
-                -Quiet -ErrorAction SilentlyContinue
+            $legal = Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[db-open\] db\\nhlng\.db"
             if (-not $legal) { Send $n @("A 100"); continue }
             $d = Draws $n
             if ($d -ge 55 -and $d -lt 85 -and $clock.Elapsed.TotalSeconds - $last[$n] -ge 3) {
