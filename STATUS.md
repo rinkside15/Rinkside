@@ -13,8 +13,7 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 
 ## Phase 1 results (one PC, i7-8700K; raw data in `D:\rinkside-wt\exp\results`)
 - **E1, live-play CPU per tick** (optimized, no PGO): 9.5 ms; 14.5 ms with SYNCJOBS; 14.9 ms with all switches.
-  - Prediction needs 3.4 ms (tier A) or 6.0 ms (tier B), so both fail today.
-  - E1's own 7.5 ms mixed in stoppages; the re-check corrected it.
+  - Prediction needs 3.4 ms (tier A) or 6.0 ms (tier B), so both fail today. (E1's own 7.5 ms mixed in stoppages; the re-check corrected it.)
 - **E2:** two copies stayed bit-identical for ~3.2 min of Team Play, with or without the switches. So drift comes from differences between machines. Heap addresses differ between copies.
 - **E3:** with `NHL_VERSUS_REPEAT=1` and a 4 s hold on one player, the other played on at 59+ fps and both stayed identical. Without the switch, both froze.
 - **Decision (user, 2026-11-04):** keep client-side prediction and make the sim fast enough. The no-prediction fallback is off.
