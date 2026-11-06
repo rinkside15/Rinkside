@@ -1,6 +1,6 @@
 # STATUS: server-hosted netcode (branch custom-spectating)
 
-Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Only custom-spectating is pushed.
+Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Work is pushed to custom-spectating as it goes; CI runs only for master.
 
 ## Done and merged
 - **Phase 0 server work:** Blaze security switches; trusted results with retries; relay tick clock, tick log, loss handling and telemetry; match-server live and admin views; website badges; the LagSim/ZamboniSynth rig.
@@ -22,10 +22,10 @@ Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 
 ## In progress (worktrees under `D:\rinkside-wt`)
 - **Spectating tests** (branch `integrate/spectating`, plan `docs/spectating-test-plan.md`). Merged here: test speed (369c44c); the two-copy match test is down from 430 s to 173 s. Passing: sections 1-2 (two flaky tests fixed) and 3.1 (players identical from kickoff).
-  - **Fixed:** a boot crash in the menu patches (d2564ee); the 20 s sign-in wait (b4de311); the observer walk (first-run, sign-in, join by invite, 500578d); an observer's empty room (071945f); the mint for matches in progress (5aa3469).
-  - **Blocked, a design gap:** the front end's pre-game flow ejects a member who isn't ready when the game moves on, and a hidden, silent observer can never be ready.
-    - Before kickoff, its game shows "Your opponent has left the match" and removes it. Mid-match, it hangs on "Loading" at side select, or removes itself if IN_GAME comes later. The join method and a picked side make no difference.
-  - **Next (a decision for the user):** either fake readiness in the observer's own front end, or skip the pre-game screens for spectators and start the match load natively. `NHL_APT_TRACE=1` (uncommitted) logs script traces, often only their tails.
+  - **Fixed:** a boot crash in the menu patches (d2564ee); the 20 s sign-in wait (b4de311); the observer walk (first-run, sign-in, join by invite, 500578d); an observer's empty room (071945f); the mint for matches in progress (5aa3469); Apt's movie cache, which kept the menus from ever seeing a state change or a repeated command (1f19b82).
+  - **Mid-match join (user chose option A, 7ccb653):** Blaze marks the spectator's setup `RSGO`, and its menus call `NPlayerStrategy.StartGame()`, skipping side select. Verified: it reaches the match loading screen. Blocker now: its native online setup stops at state 3, inner 1 (`[observer] setup state` log), so the match never loads.
+  - **Before kickoff (3.2), still blocked:** the pre-game flow ejects a member who isn't ready ("Your opponent has left the match"), and a silent observer never is.
+  - **Next:** find what setup state 3 waits on for a late joiner (`NHL_APT_TRACE=1` logs the menus' traces), then 3.3 and 3.2.
 - **Sim tick profile:** ~25% of the ~10 ms tick waits on the recompiler's global lock (`REX_ENTER_GLOBAL_LOCK`, one recursive mutex taken for every `mtmsrd`). It is hottest in the game allocator's lwarx/stwcx. free lists: 5 functions hold 47% of the lock time. The fix is deferred until the workflows finish.
 - **Paused:** perf wave 1 (`exp/perf`, `exp/perf-codegen`: register-as-local A/B, PGO, pinning), R9 arena counts, the versus G1+G2 fix, relay input checks.
 
