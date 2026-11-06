@@ -34,6 +34,8 @@ DigestSummary TakeDigestSummary();
 
 // Records consumed this match (the digest key); 0 with the probe off.
 uint32_t StreamIndex();
+// A spectator that joined at a faceoff takes the players' index there (observer_join.cpp).
+void SetStreamIndex(uint32_t index);
 
 }  // namespace nhl::probe
 

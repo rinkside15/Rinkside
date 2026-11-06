@@ -411,6 +411,7 @@ void ResetFeed() {
   g_pushed_n = 0;
   g_stuck_logged = g_over = false;
   g_started = true;
+  JoinReset();
   {
     std::lock_guard lock(g_sync_mutex);
     g_sync.Reset();
@@ -467,12 +468,20 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     }
     if (stuck) break;
     REX_STORE_U8(merged + 3, 2);
+    // Live join (observer_join.cpp): the pre-game one record at a time, then nothing before X.
+    const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq));
+    if (act == JoinAct::kHold) break;
+    if (act == JoinAct::kDrop) {
+      for (uint32_t i : slots) g_queue[i].pop_front();
+      continue;
+    }
     PPCContext c = GuestCall(ctx, base);
     c.r3.u64 = ocuq;
     c.r4.u64 = merged;
     sub_8313DA90(c, base);
     if (!(c.r3.u32 & 0xFF)) break;  // full: the same heads go next time
     g_pushed_n = g_queue[slots[0]].front().n;
+    if (act == JoinAct::kPushAgain) continue;
     for (uint32_t i : slots) g_queue[i].pop_front();
     if (++g_records % kLogEvery == 0) {
       std::lock_guard lock(g_mutex);

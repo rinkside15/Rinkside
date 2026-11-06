@@ -1,29 +1,29 @@
-// Faceoff checkpoint capture (docs/spectating-live-join.md section 1, phase 1, step A).
+// Faceoff checkpoint capture (docs/spectating-live-join.md section 1).
 //
-// NHL_C1_DIR=<dir>: at every faceoff restore this copy writes the checkpoint it is about to
-// load (C1) to <dir>\c1_<X>_s<slot>.bin, X being its record index (NHL_PROBE's) at FACEOFF
-// enter. Two players' files for the same X must hold the same archive: then one copy's C1 is
-// the match's. Off unless set.
+// NHL_C1_DIR=<dir>: at every faceoff restore a player's copy writes the checkpoint it is about to
+// load (C1, src/online/c1.h) to <dir>\c1_<X>_s<slot>.bin, X being its record index (NHL_PROBE's)
+// at FACEOFF enter. Players' files for the same X held the same archive (run c1-a, kickoff), so
+// one copy's C1 is the match's. Off unless set; a spectator never captures.
 //
 // Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8,
 // after its archive swap, so r4 there is exactly the archive about to be read. An archive is
 // +4 the buffer and +8 the cursor, which a take or a read leaves at the end: used = +8 - +4.
 
-#include <array>
-#include <cstdint>
+#include "src/online/c1.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/observer.h"
 #include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_8331E8A8);
@@ -38,13 +38,23 @@ constexpr uint32_t kTeamSides = 0x83C1D26C;          // two team pointers: +0x14
 constexpr uint32_t kFightMachine = 0x83C716D4;       // u32 -> 16 bytes
 constexpr uint32_t kSyncCounterBase = 0x83C19FD8;    // u32 -> +0x3C0C, +0x3C0D
 constexpr uint32_t kLocalSlot = 0x83D18BF1;          // u8
+constexpr uint32_t kInputSystem = 0x83D18BE8;        // u32: NHLInputSystem
+constexpr uint32_t kOcuq = 0x83C17054;               // u32: the OCUQ
 
 const std::string g_dir = [] {
   const char* v = std::getenv("NHL_C1_DIR");
   return std::string(v ? v : "");
 }();
 
-uint32_t g_x = 0;  // record index at the last FACEOFF enter (sim thread)
+// Sim thread. The last skip check's inputs, and X's (copied at FACEOFF enter, X's A tick).
+struct Entry {
+  uint32_t counter = 0;
+  std::array<uint8_t, 96> staged{};
+};
+Entry g_last, g_at_x;
+uint32_t g_x = 0, g_seq_x = 0;
+
+bool Capturing() { return !g_dir.empty() && !nhl::observer::On(); }
 
 uint64_t Fnv(const uint8_t* p, size_t n) {
   uint64_t h = 0xCBF29CE484222325ull;
@@ -52,62 +62,154 @@ uint64_t Fnv(const uint8_t* p, size_t n) {
   return h;
 }
 
+template <size_t N>
+void Copy(std::array<uint8_t, N>& out, uint8_t* base, uint32_t addr) {
+  if (addr) std::memcpy(out.data(), REX_RAW_ADDR(addr), N);
+}
+
 void Put32(std::vector<uint8_t>& out, uint32_t v) {
   for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
 }
 
-void PutGuest(std::vector<uint8_t>& out, uint8_t* base, uint32_t addr, uint32_t n) {
-  if (!addr) {
-    out.insert(out.end(), n, 0);
-    return;
-  }
-  const uint8_t* p = REX_RAW_ADDR(addr);
-  out.insert(out.end(), p, p + n);
+template <size_t N>
+void PutBytes(std::vector<uint8_t>& out, const std::array<uint8_t, N>& a) {
+  out.insert(out.end(), a.begin(), a.end());
 }
+
+struct Reader {
+  const std::vector<uint8_t>& d;
+  size_t at = 0;
+  bool ok = true;
+  uint32_t U32() {
+    if (at + 4 > d.size()) return ok = false, 0;
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= uint32_t(d[at + i]) << (8 * i);
+    at += 4;
+    return v;
+  }
+  template <size_t N>
+  void Bytes(std::array<uint8_t, N>& out) {
+    if (at + N > d.size()) return void(ok = false);
+    std::memcpy(out.data(), d.data() + at, N);
+    at += N;
+  }
+};
 
 }  // namespace
 
-// FACEOFF enter (on X's A tick): the record index of X.
+namespace nhl::c1 {
+
+// "RSC1", version 2, then the fields in Checkpoint's order (u32 little-endian; the archive and
+// the controllers with a count in front).
+std::vector<uint8_t> Serialize(const Checkpoint& c) {
+  std::vector<uint8_t> out = {'R', 'S', 'C', '1'};
+  Put32(out, 2);
+  for (uint32_t v : {c.x, c.r, c.take_tick, c.ordinal, c.seq_x, c.skip_counter}) Put32(out, v);
+  PutBytes(out, c.staged);
+  Put32(out, uint32_t(c.archive.size()));
+  out.insert(out.end(), c.archive.begin(), c.archive.end());
+  PutBytes(out, c.sitcom);
+  PutBytes(out, c.line);
+  PutBytes(out, c.fight);
+  PutBytes(out, c.sync_counter);
+  Put32(out, uint32_t(c.controllers.size()));
+  for (const Controller& k : c.controllers) {
+    Put32(out, k.code);
+    PutBytes(out, k.bytes);
+  }
+  return out;
+}
+
+std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
+  if (bytes.size() < 8 || std::memcmp(bytes.data(), "RSC1", 4) != 0) return std::nullopt;
+  Reader r{bytes, 4};
+  if (r.U32() != 2) return std::nullopt;
+  Checkpoint c;
+  c.x = r.U32(), c.r = r.U32(), c.take_tick = r.U32(), c.ordinal = r.U32(), c.seq_x = r.U32();
+  c.skip_counter = r.U32();
+  r.Bytes(c.staged);
+  const uint32_t used = r.U32();
+  if (!r.ok || used > kArchiveCapacity || r.at + used > bytes.size()) return std::nullopt;
+  c.archive.assign(bytes.begin() + r.at, bytes.begin() + r.at + used);
+  r.at += used;
+  r.Bytes(c.sitcom);
+  r.Bytes(c.line);
+  r.Bytes(c.fight);
+  r.Bytes(c.sync_counter);
+  const uint32_t n = r.U32();
+  for (uint32_t i = 0; r.ok && i < n && i < 64; ++i) {
+    Controller k;
+    k.code = r.U32();
+    r.Bytes(k.bytes);
+    c.controllers.push_back(k);
+  }
+  if (!r.ok) return std::nullopt;
+  return c;
+}
+
+void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
+  const uint32_t object = ctx.r3.u32;
+  if (nhl::observer::JoinApplyXEntry(base, object) || !Capturing()) return;
+  g_last.counter = REX_LOAD_U32(object + 0x1C);
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  if (input) Copy(g_last.staged, base, input + 0x14);
+}
+
+}  // namespace nhl::c1
+
+// FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
 extern "C" REX_FUNC(sub_8331E8A8) {
-  if (!g_dir.empty()) g_x = nhl::probe::StreamIndex();
+  if (Capturing()) {
+    g_x = nhl::probe::StreamIndex();
+    g_at_x = g_last;
+    g_seq_x = 0;
+    const uint32_t ocuq = REX_LOAD_U32(kOcuq);
+    const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
+    if (inner) {
+      const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
+      if (read != REX_LOAD_U32(inner + 0x18)) g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+    }
+  }
   __imp__sub_8331E8A8(ctx, base);
 }
 
 // The restore's load (r3 mgr, r4 archive): capture first.
 extern "C" REX_FUNC(sub_8341C8C8) {
-  if (g_dir.empty() || uint32_t(ctx.lr) != kRestoreCallReturn) return __imp__sub_8341C8C8(ctx, base);
+  if (!Capturing() || uint32_t(ctx.lr) != kRestoreCallReturn) return __imp__sub_8341C8C8(ctx, base);
   const uint32_t mgr = ctx.r3.u32, archive = ctx.r4.u32;
   const uint32_t buffer = REX_LOAD_U32(archive + 4);
   uint32_t used = REX_LOAD_U32(archive + 8) - buffer;
   if (used > kArchiveCapacity) used = kArchiveCapacity;
-  const uint32_t r = nhl::probe::StreamIndex();
-  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
 
-  // Layout: "RSC1", version 1, X, R, take tick, faceoff ordinal (S+0x44), used, then the
-  // archive, SitcomData 0x48, line bytes 2, FightMachine 16, sync counter 2. (PlayerAI
-  // +0x34..+0x4B, which the design listed, are heap pointers: they differ between players.)
-  std::vector<uint8_t> out = {'R', 'S', 'C', '1'};
-  Put32(out, 1);
-  Put32(out, g_x);
-  Put32(out, r);
-  Put32(out, REX_LOAD_U32(mgr + 0xC));
-  Put32(out, REX_LOAD_U32(kSitcom + 0x44));
-  Put32(out, used);
-  PutGuest(out, base, buffer, used);
-  PutGuest(out, base, kSitcom, 0x48);
-  for (uint32_t t = 0; t < 2; ++t) {
-    const uint32_t team = REX_LOAD_U32(kTeamSides + 4 * t);
-    out.push_back(team ? REX_LOAD_U8(team + 0x148) : 0);
+  nhl::c1::Checkpoint c;
+  c.x = g_x;
+  c.r = nhl::probe::StreamIndex();
+  c.take_tick = REX_LOAD_U32(mgr + 0xC);
+  c.ordinal = REX_LOAD_U32(kSitcom + 0x44);
+  c.seq_x = g_seq_x;
+  c.skip_counter = g_at_x.counter;
+  c.staged = g_at_x.staged;
+  c.archive.assign(REX_RAW_ADDR(buffer), REX_RAW_ADDR(buffer) + used);
+  Copy(c.sitcom, base, kSitcom);
+  for (uint32_t t = 0; t < 2; ++t)
+    if (const uint32_t team = REX_LOAD_U32(kTeamSides + 4 * t)) c.line[t] = REX_LOAD_U8(team + 0x148);
+  Copy(c.fight, base, REX_LOAD_U32(kFightMachine));
+  if (const uint32_t counter = REX_LOAD_U32(kSyncCounterBase)) Copy(c.sync_counter, base, counter + 0x3C0C);
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  for (uint32_t node = input ? REX_LOAD_U32(input) : 0, n = 0; node && n < 64; node = REX_LOAD_U32(node + 4), ++n) {
+    nhl::c1::Controller k;
+    k.code = REX_LOAD_U32(node + 0x54);
+    Copy(k.bytes, base, node + 0x10);
+    c.controllers.push_back(k);
   }
-  PutGuest(out, base, REX_LOAD_U32(kFightMachine), 16);
-  const uint32_t counter = REX_LOAD_U32(kSyncCounterBase);
-  PutGuest(out, base, counter ? counter + 0x3C0C : 0, 2);
 
-  const uint64_t hash = Fnv(REX_RAW_ADDR(buffer), used);
-  REXLOG_INFO("[c1] captured: X {} R {} slot {} ordinal {} take tick {} archive {} bytes, hash {:016x}, file {} bytes",
-              g_x, r, slot, REX_LOAD_U32(kSitcom + 0x44), REX_LOAD_U32(mgr + 0xC), used, hash, out.size());
-  const std::string path = g_dir + "\\c1_" + std::to_string(g_x) + "_s" + std::to_string(slot) + ".bin";
-  std::thread([path, out = std::move(out)] {
+  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
+  REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
+              "hash {:016x}, {} controllers",
+              c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
+              c.controllers.size());
+  const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
+  std::thread([path, out = nhl::c1::Serialize(c)] {
     // Written then renamed, so a reader never sees half a file.
     const std::string tmp = path + ".tmp";
     if (FILE* f = std::fopen(tmp.c_str(), "wb")) {

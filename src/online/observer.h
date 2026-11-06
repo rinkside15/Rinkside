@@ -99,6 +99,16 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm);
 // Guest clock back to x1 (catch-up over, or the role stopped).
 void NormalSpeed();
 
+// Live join at a faceoff (observer_join.cpp, NHL_LIVE_JOIN=1): what the feeder does with the
+// merged record of relay tick n at guest `merged` before pushing it, with `queued` records in
+// the OCUQ.
+enum class JoinAct { kPush, kDrop, kHold, kPushAgain };  // kPushAgain: push it, keep it queued
+JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
+void JoinReset();  // at StartMatch
+// The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
+// false on every other frame.
+bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object);
+
 // The input driver's slot (sub_8313A930, P5 and after each tick): after the end-of-match
 // switch, keeps the sim ticking with empty records, as the players' own pushes do.
 void FeedIdle(PPCContext& ctx, uint8_t* base);
