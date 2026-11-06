@@ -158,6 +158,6 @@ extern "C" REX_FUNC(sub_82E54AC0) {
 extern "C" REX_FUNC(sub_8340A670) {
   OnATick();
   if (g_timer && t_in_pass) ++t_a_ticks;
-  nhl::observer::JoinBeforeATick(ctx, base);
+  nhl::observer::SpectatorATick(ctx, base);
   __imp__sub_8340A670(ctx, base);
 }

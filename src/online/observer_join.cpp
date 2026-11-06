@@ -15,10 +15,12 @@
 //   game-start take), with SitcomData, the line bytes, the FightMachine, the sync counter and the
 //   controllers; the restore then loads it as the players' copies load theirs.
 // From R the feeder pushes every record and the x8 catch-up runs to live. Whistles after that
-// need nothing: the copy is the players' and takes its own milestones. A period end does: the
-// copy parks for want of an FE (below), and joins again the same way at the next faceoff.
+// need nothing: the copy is the players' and takes its own milestones. At a period end its FE
+// runs the intermission with A taps, and it joins again the same way at the next faceoff
+// (SpectatorATick).
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -74,11 +76,14 @@ uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
 uint32_t g_x_index = 0;  // this copy's record index at X's first frame
-// A period-end park (sim thread sets it; the feeder takes it), and the sim thread's last look.
+// Until when a spectator's intermission screens get A taps (steady ms; sim thread writes).
+std::atomic<int64_t> g_confirm_until{0};
+// A period-end park (sim thread sets it; the feeder takes it), the sim thread's last look, and
+// the feeder holding for the faceoff after it.
 std::atomic<bool> g_parked{false};
 bool g_was_parked = false;
-std::atomic<bool> g_rejoin{false};  // holding for the faceoff after a park
-// While parked, records keep going in this far behind LIVE, so the next faceoff's X is still
+std::atomic<bool> g_rejoin{false};
+// After a park, records keep going in this far behind LIVE, so the next faceoff's X is still
 // ahead when its checkpoint comes (players send it on R, a record or two after X).
 constexpr uint32_t kParkMargin = 90;
 constexpr uint32_t kXWindow = 48;  // records either side of X's index searched for X
@@ -230,9 +235,8 @@ void JoinReset() {
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
   g_c1.reset();
-  g_entry_pending = g_force_pending = g_restore_pending = g_parked = false;
+  g_entry_pending = g_force_pending = g_restore_pending = g_parked = g_rejoin = false;
   g_was_parked = false;
-  g_rejoin = false;
 }
 
 JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, uint32_t live) {
@@ -258,7 +262,7 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, ui
     g_c1 = NewestC1(at > kXWindow ? at - kXWindow : 0);
     if (!g_c1) {
       if (g_hold_logged++ % 600 == 0) REXLOG_INFO("[join] no checkpoint for a faceoff at or after record {} yet", at);
-      // Parked: the sim takes records (it stays parked), as far behind LIVE as kParkMargin.
+      // After a park the sim takes records (the intermission plays on), kParkMargin behind LIVE.
       return g_rejoin && live > n + kParkMargin ? JoinAct::kPush : JoinAct::kHold;
     }
     REXLOG_INFO("[join] checkpoint for X {} (sequence {}, about relay tick {}): dropping about {} records", g_c1->x,
@@ -289,12 +293,34 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, ui
   return JoinAct::kPush;
 }
 
-// AI0's update runs the milestone and SITCOM drivers only in sub-states 0-2; sub-state 3, the
-// scripts' (the STORYTELLER period-end presentation, which a parked copy never leaves without
-// the FE's callback), only polls the scripts (0x8340A798). On X's A tick such a copy's scripts
-// are flushed, as that callback does, and it goes to sub-state 2 (a stoppage, where the drivers
-// run), so ForceSynching runs as from any other start.
-void JoinBeforeATick(PPCContext& ctx, uint8_t* base) {
+// Period ends (f5 finding 6; runs relay-3diag, full-2). STORYTELLER hands the FE the callback
+// sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission
+// screens and holds the intermission until every player's input shows 0x4. Skipping that on a
+// spectator kept its sim right but lost the next period's presentation (no skaters drawn).
+// So a spectator's FE runs the intermission as a player's does, and its screens, which wait for
+// A, get A taps (src/input_block.cpp), which brings the skaters back for the next period. Its
+// walk-out script still waits on something only a player gives (run full-3: it never left
+// STORYTELLER), so from the park on the feeder also holds for the next faceoff's checkpoint and
+// joins there again, from wherever the intermission got to. Taps stop 2 s after the last A tick
+// that saw the intermission (a match that ended).
+void SpectatorATick(PPCContext& ctx, uint8_t* base) {
+  if (!On()) return;
+  const bool intermission = REX_LOAD_U32(kSitcom) == 10 && REX_LOAD_U32(kSitcom + 0x3C) >= 2;
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (intermission && g_confirm_until.exchange(now + 2000) < now)
+    REXLOG_INFO("[observer] intermission screens: tapping A (record {})", nhl::probe::StreamIndex());
+  if (!intermission) g_confirm_until = 0;
+  if (g_on && intermission && !g_was_parked) {
+    g_parked = true;
+    REXLOG_INFO("[join] period-end park at record {}: joining again at the next faceoff", nhl::probe::StreamIndex());
+  }
+  g_was_parked = intermission;
+
+  // X's A tick from the intermission: AI0 runs the milestone and SITCOM drivers only in
+  // sub-states 0-2, and the intermission is sub-state 3 (scripts, 0x8340A798). The scripts are
+  // flushed and the copy goes to sub-state 2 (a stoppage), so ForceSynching runs as from any
+  // other start.
   if (!g_force_pending.load()) return;
   const uint32_t game = REX_LOAD_U32(kCurrentGame);
   const uint32_t sub = game ? REX_LOAD_U32(game + 0x2C) : 0;
@@ -309,6 +335,12 @@ void JoinBeforeATick(PPCContext& ctx, uint8_t* base) {
               REX_LOAD_U32(game + 0x30));
   REX_STORE_U32(game + 0x2C, 2);
   REX_STORE_U32(game + 0x30, 2);
+}
+
+bool AutoConfirm() {
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  return now < g_confirm_until.load(std::memory_order_relaxed);
 }
 
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object) {
@@ -333,28 +365,8 @@ extern "C" REX_FUNC(sub_8337D6E0) {
   if (g_force_pending.load()) REX_STORE_U8(kAd + 0xC9, 1);
 }
 
-// Period ends (f5 finding 6; run relay-3diag). STORYTELLER hands the FE interface (this getter,
-// *0x83B6DD10) the callback sub_8330D1E0 and parks (S+0x3C = 2). Players' FEs run it a few
-// records later, then hold the intermission (game sub-state request 3) until every player's
-// input shows 0x4, about 900 records; their own presentation decides parts of that. A spectator
-// gets no FE there, so it stays parked (no intermission screens nobody dismisses, no callback a
-// late A press could run mid-period), and joins again at the next faceoff (JoinGate).
-constexpr uint32_t kParkFeCall = 0x83328948;  // sub_83328930's call of the getter
-extern "C" REX_FUNC(sub_8289F4C0) {
-  __imp__sub_8289F4C0(ctx, base);
-  if (g_on && nhl::observer::On() && uint32_t(ctx.lr) == kParkFeCall) ctx.r3.u64 = 0;
-}
-
 // The SITCOM driver (AI0, 0x8340A978).
 extern "C" REX_FUNC(sub_8330C830) {
-  if (g_on && nhl::observer::On()) {
-    const bool parked = REX_LOAD_U32(kSitcom) == 10 && REX_LOAD_U32(kSitcom + 0x3C) == 2;
-    if (parked && !g_was_parked) {
-      g_parked = true;
-      REXLOG_INFO("[join] period-end park at record {}: joining again at the next faceoff", nhl::probe::StreamIndex());
-    }
-    g_was_parked = parked;
-  }
   if (!g_force_pending.exchange(false)) return __imp__sub_8330C830(ctx, base);
   ForceSynching(ctx, base);
 }

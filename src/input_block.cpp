@@ -27,8 +27,11 @@
 #include <rex/system/kernel_state.h>  // REX_KERNEL_STATE
 
 #include "renderer/core/nhl_input_gate.h"
+#include <chrono>
+
 #include "src/dev_pad.h"
 #include "src/netplay.h"
+#include "src/online/observer.h"
 #include "src/online/online.h"
 
 namespace {
@@ -64,6 +67,18 @@ void NoteInviteButton(u32 result, const rex::input::X_INPUT_STATE* state) {
     nhl::online::NoteInviteButton();
 }
 
+// A spectator's intermission screens wait for A (nhl::observer::AutoConfirm): pad 0 taps it,
+// 150 ms in every 1.5 s, focused or not. A spectator's pad never reaches the match.
+void TapSpectatorConfirm(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE* s) {
+  if (user_index != 0 || result != kXErrorSuccess || !nhl::observer::AutoConfirm()) return;
+  const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch()).count();
+  const bool down = ms % 1500 < 150;
+  if (down) s->gamepad.buttons = uint16_t(uint16_t(s->gamepad.buttons) | rex::input::X_INPUT_GAMEPAD_A);
+  // A new packet number with every press and release, so the game sees each change.
+  s->packet_number = uint32_t(s->packet_number) + uint32_t(2 * (ms / 1500) + (down ? 1 : 0));
+}
+
 u32 NhlXamInputGetState(u32 user_index, u32 flags,
                         ppc_ptr_t<rex::input::X_INPUT_STATE> input_state) {
   // Same flag/user handling as the SDK's XamInputGetState_entry.
@@ -91,6 +106,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
                                        nhl::g_chat_typing.load(std::memory_order_relaxed))) {
         std::memset(dst, 0, sizeof(*dst));
       }
+      TapSpectatorConfirm(actual_user_index, result, dst);
       NoteInviteButton(result, dst);
       return result;
     }
@@ -110,7 +126,10 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     rex::input::X_INPUT_STATE* dst = input_state;
     std::memset(dst, 0, sizeof(*dst));
   }
-  if (input_state) NoteInviteButton(result, input_state);
+  if (input_state) {
+    TapSpectatorConfirm(actual_user_index, result, input_state);
+    NoteInviteButton(result, input_state);
+  }
   return result;
 }
 
