@@ -63,8 +63,9 @@ function Say([string]$s) { Write-Host ("[otp-match {0,4}s] {1}" -f [int]$clock.E
 function Send([int]$n, [string[]]$lines) {
     $pad = Join-Path $ol "p$n\pad.txt"
     for ($try = 1; ; $try++) {   # the game empties the file while it runs, so it can be locked briefly
+        # (an IOException, or "Stream was not readable" when the game holds it mid-rewrite)
         try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
-        catch [System.IO.IOException] { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
+        catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
     }
 }
 function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
