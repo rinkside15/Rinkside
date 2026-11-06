@@ -8,8 +8,7 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Wave 3** (0525efa, fb42117): orchestrator drain deploys and tick-log shipping; match-server POST fixes; smoke_boot window fix; rig tools (`scripts/otp_match.ps1`, `tools/digest_compare.py`, `hold_rate.py`, `probe_ticks.py`); a probe digest fix (GameStats holds a heap pointer).
 - **Research round 3:** `l5-post-hold-silence.md` and `sync-check-silence.md`; the R9 arena design is on `exp/r9-arena` (its counting build has not run).
 - **Build speed** (0fdba28, `docs/build-speed.md`): every checkout builds through one junction path (`scripts/build_view.ps1`) with shared ccache and ThinLTO caches; a precompiled header for src; line tables only for generated code in dev builds; local git mirrors for glslang and DXC. Exes are byte-identical with the caches on or off.
-  - Opt: new worktree's first build 563 → 31 s; one-line change 186 → 12 s; cold 563 → 545 s.
-  - Dev: new worktree's first build 551 → 24 s; one-line change 13.9 → 5.4 s.
+  - New worktree's first build: opt 563 → 31 s, dev 551 → 24 s; one-line change: opt 186 → 12 s, dev 13.9 → 5.4 s; cold opt 563 → 545 s.
   - Codegen: 963 → ~25 CPU-s with byte-identical output (`sdk/rexglue-codegen-parallel.patch`, applied by `scripts/setup_sdk.ps1`; then rebuild the SDK). This PC's SDK has it: 23 s, all 185 files identical.
 
 ## Phase 1 results (one PC, i7-8700K; raw data in `D:\rinkside-wt\exp\results`)
