@@ -276,12 +276,7 @@ internal class GameManager : GameManagerBase.Server
             observed.AddObserver(observer, Program.ZamboniConfig.ObserverAliasSlot);
             return new JoinGameResponse { mGameId = observed.ReplicatedGameData.mGameId, mJoinState = JoinState.JOINED_GAME };
         }
-        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId) ??
-                         // The game's own accepted-invite flow for a website Watch (RequestSpectate) puts the
-                         // game id big-endian in both halves of a made-up XNKID (no online-peer bit, no host
-                         // address) and joins by part of it. HYPOTHESIS: that is this JoinGame, its mGameId one
-                         // half read either way round; read big-endian it is the id itself (found above).
-                         (request.mGameId != 0 ? ServerManager.GetServerGame(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(request.mGameId)) : null);
+        var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
         Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
@@ -339,11 +334,16 @@ internal class GameManager : GameManagerBase.Server
 
     // A friend's Xbox invite (or joining a friend) names the player, not the game:
     // no game id, mUser is the inviter (src/online: XInviteSend through the match server).
+    // A website Watch (RequestSpectate) has no inviter: its accepted invite names the game id
+    // with "RSWP" in the top half (src/online/online.cpp AcceptGameInvite).
+    private const ulong GameIdInviterTag = 0x52535750;
+
     private static ServerGame? FindByInviter(JoinGameRequest request)
     {
         if (request.mGameId != 0 || (request.mJoinMethod != JoinMethod.JOIN_BY_INVITES &&
                                      request.mJoinMethod != JoinMethod.JOIN_BY_PLAYER)) return null;
         var user = request.mUser;
+        if (user.mExternalId >> 32 == GameIdInviterTag) return ServerManager.GetServerGame((uint)user.mExternalId);
         foreach (var player in ServerManager.GetServerPlayers().Values)
         {
             var id = player.UserIdentification;

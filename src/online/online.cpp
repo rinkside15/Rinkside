@@ -1644,10 +1644,14 @@ void AnswerInvite(bool accept) {
 }
 
 void AcceptGameInvite(uint32_t game_id) {
-  // The stock accepted-invite flow names the game by part of the session's XNKID
-  // (tools/blazeserver GameManager.cs FindByXnetSession); both halves carry the id, big-endian.
+  // The stock accepted-invite join names the inviter, not the game (JoinGame with no game id and
+  // mUser = xuidInviter, run watch-2), so the inviter is a tag Blaze reads as the game id
+  // (tools/blazeserver GameManager.cs FindByInviter). The session info stays as the old way had
+  // it: both XNKID halves carry the id, big-endian.
+  constexpr uint64_t kGameIdInviterTag = 0x52535750ull << 32;  // "RSWP": no real XUID starts so
   Invite invite;
   invite.name = "spectate";
+  invite.from = kGameIdInviterTag | game_id;
   invite.info.assign(kSessionInfoSize, 0);
   for (int half = 0; half < 2; ++half)
     for (int i = 0; i < 4; ++i) invite.info[half * 4 + i] = uint8_t(game_id >> (24 - 8 * i));
