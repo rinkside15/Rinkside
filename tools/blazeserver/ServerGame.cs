@@ -25,6 +25,14 @@ public class ServerGame
     // everything about an observer goes to players only, or to that observer only.)
     public IEnumerable<ServerPlayer> Watchers() => ServerPlayers.Values.Concat(Observers.Values.Select(o => o.Player));
 
+    // The settings an observer is told: always open. The host closes the game (settings 0) to go
+    // to lineups, and the game framework leaves a game it finds locked when its local player's
+    // join comes through (_OnPreGameEvent LOCAL_PLAYER_JOINED, framework.big), which for an
+    // observer can be after that.
+    public static GameSettings ObserverSettings(GameSettings settings) =>
+        settings | GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking | GameSettings.OpenToInvites |
+        GameSettings.OpenToJoinByPlayer;
+
     // What the members heard about the game after their setup, oldest first: state changes
     // (AdvanceGameState) and players joining and leaving. An observer joining mid-match is set up
     // as the game was when it last left its lobby, with that roster, then hears every event since
@@ -291,8 +299,13 @@ public class ServerGame
             },
         };
         ZamboniTopology = zamboniTopology;
+        LobbySettings = request.mGameSettings;
         ServerManager.AddServerGame(gameId, this);
     }
+
+    // The settings as the lobby had them: the host closes every game (settings 0) to go to
+    // lineups, so a match in progress is never open now; this keeps the last ones before that.
+    public GameSettings LobbySettings { get; set; }
 
     // How a player came to the game, which the client checks against what it
     // asked for: a matchmaking result only completes a matchmaking session, and
@@ -433,6 +446,7 @@ public class ServerGame
         // The name its game's '@' filter takes for the hidden member; its session keeps its own.
         entry.mPlayerName = observer.Observer!.Name;
         var data = ReplicatedGameData;
+        data.mGameSettings = ObserverSettings(data.mGameSettings);
         if (connection != null)
         {
             data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new());

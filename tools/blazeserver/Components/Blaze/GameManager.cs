@@ -766,13 +766,16 @@ internal class GameManager : GameManagerBase.Server
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mGameSettings = request.mGameSettings;
+        if (request.mGameSettings != 0) serverGame.LobbySettings = request.mGameSettings;
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
         foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSettingsChangeAsync(serverPlayer.BlazeServerConnection, new NotifyGameSettingsChange
             {
-                mGameSettings = request.mGameSettings,
+                mGameSettings = serverPlayer.Observer != null
+                    ? ServerGame.ObserverSettings(request.mGameSettings)
+                    : request.mGameSettings,
                 mGameId = request.mGameId
             });
         UpdateGameLobbies();

@@ -123,9 +123,10 @@ public static class Observers
     {
         var data = game.ReplicatedGameData;
         if (data.mGameState is not (GameState.INITIALIZING or GameState.PRE_GAME or GameState.IN_GAME)) return 409;
-        // Private or invite-only: open to none of browsing, matchmaking or joining by player.
+        // Private or invite-only: open to none of browsing, matchmaking or joining by player, as the
+        // lobby had it (every match in progress is closed: ServerGame.LobbySettings).
         // HYPOTHESIS: that is how the game marks a private friend game.
-        if ((data.mGameSettings & (GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking | GameSettings.OpenToJoinByPlayer)) == 0)
+        if ((game.LobbySettings & (GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking | GameSettings.OpenToJoinByPlayer)) == 0)
             return 403;
         // Without the alias index the observer needs the last slot, which a full lobby's player holds.
         if (!aliasSlot && game.Observers.IsEmpty && game.ReplicatedGamePlayers.Values.Any(p => p.mSlotId == game.ObserverSlot(false))) return 403;

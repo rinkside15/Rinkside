@@ -106,20 +106,24 @@ internal static class ObserverTests
         data.mGameSettings = GameSettings.OpenToBrowsing | GameSettings.OpenToJoinByPlayer;
         data.mGameState = GameState.PRE_GAME;
         game.ReplicatedGameData = data;
+        game.LobbySettings = data.mGameSettings;
         Check(Observers.Refusal(game, 50, false, t0) == 403, "mint: a full lobby needs the alias index (403)");
         Check(Observers.Refusal(game, 50, true, t0) == null, "mint: with the alias index it takes one");
         game.ReplicatedGamePlayers.TryRemove(3, out _);
         Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a lobby with its last slot free takes one");
         data.mGameSettings = GameSettings.OpenToInvites;
         game.ReplicatedGameData = data;
+        game.LobbySettings = data.mGameSettings;
         Check(Observers.Refusal(game, 50, false, t0) == 403, "mint: an invite-only game refuses spectators (403)");
         data.mGameSettings = GameSettings.OpenToJoinByPlayer;
         data.mGameState = GameState.POST_GAME;
         game.ReplicatedGameData = data;
+        game.LobbySettings = data.mGameSettings;
         Check(Observers.Refusal(game, 50, false, t0) == 409, "mint: an ended game (409)");
         data.mGameState = GameState.IN_GAME;
+        data.mGameSettings = 0;  // the host closes the game for the match
         game.ReplicatedGameData = data;
-        Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a match in progress takes one");
+        Check(Observers.Refusal(game, 50, false, t0) == null, "mint: a match in progress takes one, closed for the match as it is");
         Observers.Mint("test-key", 7, t0, game: game);
         Check(Observers.Refusal(game, 1, false, t0) == 429 && Observers.Refusal(game, 1, false, t0 + Observers.PendingWindow) == null,
               "mint: a pending ticket holds a place for a while (429 at the cap)");
