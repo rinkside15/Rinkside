@@ -1,4 +1,4 @@
-# Checks on every push / pull request (GitHub-hosted runners): the match server's
+# Checks on every push (but to custom-spectating) / pull request (GitHub-hosted runners): the match server's
 # tests, the Blaze server build, the deploy scripts, the Linux launcher, setup
 # and installer. The game is built by release.yml on the self-hosted release
 # machine (its recompiled code and SDK build are not in git).
@@ -6,6 +6,8 @@ name: CI
 
 on:
   push:
+    branches-ignore: [custom-spectating]
+    tags: ["**"]   # without it, a branch filter alone stops tag pushes too
   pull_request:
 
 jobs:
