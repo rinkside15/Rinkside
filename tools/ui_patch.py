@@ -744,6 +744,67 @@ def patch_room_list(raw):
     return out, 2, how
 
 
+CAROUSEL = "fe/ion/ion/component/branded/carousel.big"
+# The shared carousel (ion.component.branded.Carousel) always lays out 9 slots, the selected
+# item in the middle (slot 4) and the others repeated around it, and _SetAlphaArraysValues
+# picks which slots show by the item count: with 1 or 2 items only the middle one does, so
+# Online Versus' two tiles (Ranked Quick Match, Play a Friend) showed one at a time and Play a
+# Friend went unseen until the player pressed a direction. With 2 items the slot right of the
+# middle (the other item) now shows too, at 75%, so both tiles sit side by side; 1, 3-4, 5-6
+# and 7+ items keep their alphas. The function's body (200 bytes, registers 0 and 1) becomes:
+#
+#   var n = this.m_numAssets;
+#   if (n < 2) a = [0,0,0,0,100,0,0,0,0];   else if (n < 3) a = [0,0,0,0,100,75,0,0,0];
+#   else if (n < 5) a = [0,0,0,75,100,75,0,0,0]; else if (n < 7) a = [0,0,65,85,100,85,65,0,0];
+#   else a = [0,65,75,90,100,90,75,65,0];  this.m_arrAlphaValues = a;
+#
+# (the original tested 1..6 with ===, 0 fell to the 7+ alphas).
+CAROUSEL_ALPHA_HEADER = bytes.fromhex("a21c8e")  # push "_SetAlphaArraysValues", DefineFunction2
+CAROUSEL_ALPHA_BODY_START = bytes.fromhex("b901af1787")  # this.m_numAssets, StoreRegister
+CAROUSEL_ALPHA_SIZE = 200
+
+
+def carousel_alphas():
+    """The new _SetAlphaArraysValues body as an assembly list (see CAROUSEL)."""
+    def alphas(values):  # this.m_arrAlphaValues = [values] (initArray takes the last item first)
+        pushes = b"".join(bytes((0x59,)) if v == 0 else bytes((0xB5, v)) for v in reversed(values))
+        return bytes.fromhex("b901a21e") + pushes + bytes.fromhex("b509424f")
+    items = [bytes.fromhex("b901af17"), ("store", 0)]
+    for count, label in ((2, "one"), (3, "two"), (5, "four"), (7, "six")):
+        items += [bytes.fromhex("b900b5%02x48" % count), ("if", label)]   # n < count
+    return items + [
+        alphas([0, 65, 75, 90, 100, 90, 75, 65, 0]), ("jump", "end"),
+        ("label", "one"), alphas([0, 0, 0, 0, 100, 0, 0, 0, 0]), ("jump", "end"),
+        ("label", "two"), alphas([0, 0, 0, 0, 100, 75, 0, 0, 0]), ("jump", "end"),
+        ("label", "four"), alphas([0, 0, 0, 75, 100, 75, 0, 0, 0]), ("jump", "end"),
+        ("label", "six"), alphas([0, 0, 65, 85, 100, 85, 65, 0, 0]),
+        ("label", "end"),
+    ]
+
+
+def two_item_carousel(script):
+    """The carousel script showing both items of a 2-item carousel (see CAROUSEL)."""
+    if script.count(CAROUSEL_ALPHA_HEADER) != 1:
+        raise ValueError("the carousel's _SetAlphaArraysValues was not found (unexpected game version?)")
+    at = script.index(CAROUSEL_ALPHA_HEADER) + len(CAROUSEL_ALPHA_HEADER)
+    header = at + (-at % 4)
+    size = struct.unpack_from(">I", script, header + 16)[0]
+    body = header + 28
+    if (size, script[body - 4:body]) != (CAROUSEL_ALPHA_SIZE, bytes.fromhex("12345678")) or             not script[body:].startswith(CAROUSEL_ALPHA_BODY_START):
+        raise ValueError("the carousel's _SetAlphaArraysValues is not the expected one (unexpected game version?)")
+    code = assemble(carousel_alphas(), body)
+    if len(code) > size:
+        raise ValueError("the carousel's alphas do not fit")
+    out = bytearray(script)
+    out[body:body + size] = code + no_op(size - len(code))
+    return bytes(out)
+
+
+def patch_carousel(raw):
+    out, how = replace_entry(raw, "0", two_item_carousel(entry_data(raw, "0")))
+    return out, 1, how
+
+
 def patch_fut_menu(raw):
     script = entry_data(raw, "0")
     for item in DROPPED_FUT_ITEMS:
@@ -867,6 +928,7 @@ PATCHES = (
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
+    (CAROUSEL, patch_carousel, "Carousels of 2 items (Online Versus' Ranked Quick Match and Play a Friend) show both side by side"),
     (ROOM_LIST, patch_room_list, "EASHL > Lobby's room list without the view carousel's arrows, its picture as wide as the panel"),
     (ZONE_ONLINE_MAIN, patch_zone_online_main,"no Player Hub anywhere (R3, View Player HUB)"),
 )
