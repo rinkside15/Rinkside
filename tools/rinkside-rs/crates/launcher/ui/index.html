@@ -23,6 +23,7 @@
     </div>
     <nav class="tabs" id="tabs" aria-label="Pages">
       <button type="button" data-page="Play" data-label="Play">Play</button>
+      <button type="button" data-page="Lobbies" data-label="Lobbies">Lobbies</button>
       <button type="button" data-page="Profile" data-label="Profile">Profile</button>
       <button type="button" data-page="Install" data-label="Install">Install</button>
       <button type="button" data-page="Settings" data-label="Settings">Settings</button>
@@ -70,6 +71,23 @@
             </ol>
             <button type="button" class="btn ghost small" id="reportBtn" title="After closing the game, sends its log to the server admins so they can see what went wrong.">Report a problem</button>
           </div>
+        </div>
+      </section>
+
+      <!-- Lobbies: what's going on online -->
+      <section class="page" data-page="Lobbies" hidden>
+        <div class="blueline" aria-hidden="true"></div>
+        <div class="inner">
+          <h1 class="title">Lobbies</h1>
+          <div class="lb-queues" id="lbQueues"></div>
+          <section class="sec">
+            <h2>Games on now</h2>
+            <div class="lb-grid" id="lbGames"></div>
+          </section>
+          <section class="sec">
+            <h2>Rooms</h2>
+            <div class="lb-grid" id="lbRooms"></div>
+          </section>
         </div>
       </section>
 

@@ -522,7 +522,6 @@ REX_HOOK_RAW(__imp__NetDll_recv) {
     nhl::lobby_pictures::SawNetworkData(base + a[2], ctx.r3.u32);
   if (Cfg().trace >= 2) TraceCall("NetDll_recv", a, ctx.r3.u32);
 }
-NHL_SOCKET_IMPORT(NetDll_send, 2)
 REX_HOOK_RAW(__imp__NetDll_WSARecv) {
   NHL_SDK(NetDll_WSARecv);
   // (xnet, socket, buffers, count, bytes received, flags, overlapped, ...)
@@ -637,11 +636,93 @@ NHL_TRACE_IMPORT(XamUserGetMembershipTierFromXUID, 1)
 NHL_TRACE_IMPORT(XamUserGetOnlineCountryFromXUID, 1)
 NHL_TRACE_IMPORT(XexCheckExecutablePrivilege, 1)
 
+// GM Connected's league service: the game talks plain HTTP to the server (port 80, the
+// XLSP mapping) and says nothing of who it is (Xbox Live's gateway did). Every request on
+// such a connection gets the player's launcher ticket and XUID as headers, which the
+// server's league service checks (tools/matchserver/gmconnected.py). Only the first one
+// did: the game keeps a connection for its next requests, and those went without a ticket,
+// were refused, and the game said the RinkSide server was not available.
+std::mutex g_league_mutex;
+std::unordered_set<uint32_t> g_league_sockets;  // connected to the league service (guest handles)
+
+// Whether `data` begins an HTTP request ("GET /... HTTP/1.1"), not more of one's body.
+bool IsRequestStart(std::string_view data) {
+  static constexpr std::string_view kMethods[] = {"GET /", "POST /", "PUT /", "DELETE /", "HEAD /"};
+  const size_t eol = data.find("\r\n");
+  if (eol == std::string_view::npos) return false;
+  const std::string_view line = data.substr(0, eol);
+  if (line.find(" HTTP/1.") == std::string_view::npos) return false;
+  for (const auto m : kMethods)
+    if (line.substr(0, m.size()) == m) return true;
+  return false;
+}
+
+bool IsLeagueService(const uint8_t* sa) {
+  uint32_t ip;
+  std::memcpy(&ip, sa + 4, 4);
+  return ((sa[2] << 8) | sa[3]) == 80 && Cfg().server && ip == Cfg().server;
+}
+
+std::string LeagueHeaders() {
+  std::string h = fmt::format("X-RinkSide-Xuid: {}\r\n", nhl::online::TunnelXuid());
+  if (const char* t = std::getenv("NHL_ONLINE_TICKET"); t && *t) h += fmt::format("X-RinkSide-Ticket: {}\r\n", t);
+  return h;
+}
+
+// send(caller, s, buf, len, flags)
+REX_HOOK_RAW(__imp__NetDll_send) {
+  NHL_SDK(NetDll_send);
+  const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};
+  const uint32_t sock = ctx.r4.u32, buf = ctx.r5.u32, len = ctx.r6.u32;
+  bool league = false;
+  if (Cfg().enabled && buf && len) {
+    std::lock_guard lock(g_league_mutex);
+    league = g_league_sockets.count(sock) > 0;
+  }
+  uint32_t extra = 0, copy = 0;
+  if (league) {
+    const char* data = reinterpret_cast<const char*>(base + buf);
+    const std::string_view request(data, len);
+    const size_t eol = request.find("\r\n");
+    if (eol != std::string_view::npos && IsRequestStart(request)) {
+      const std::string headers = LeagueHeaders();
+      const uint32_t at = uint32_t(eol + 2);
+      copy = GuestAlloc(len + uint32_t(headers.size()));
+      if (copy) {
+        std::memcpy(base + copy, data, at);
+        std::memcpy(base + copy + at, headers.data(), headers.size());
+        std::memcpy(base + copy + at + headers.size(), data + at, len - at);
+        extra = uint32_t(headers.size());
+        ctx.r5.u64 = copy;
+        ctx.r6.u64 = len + extra;
+      }
+    }
+  }
+  WSASetLastError(0);
+  CallSdk();
+  ForwardWsaError(ctx, base, WSAGetLastError());
+  if (extra) {
+    // The game counts what it gave: all of it when the headers went too.
+    const int32_t sent = int32_t(ctx.r3.u32);
+    if (sent >= int32_t(len + extra)) ctx.r3.u64 = len;
+    else if (sent > 0) ctx.r3.u64 = uint32_t(std::max<int32_t>(0, sent - int32_t(extra)));
+    REX_KERNEL_MEMORY()->SystemHeapFree(copy);
+    if (Cfg().trace) REXLOG_INFO("[online] league request: {} bytes, +{} header bytes, sent {}", len, extra, sent);
+  }
+  if (Cfg().trace >= 2) TraceCall("NetDll_send", a, ctx.r3.u32);
+}
+
 // sendto/connect: also log the destination (guest sockaddr_in: be16 family,
 // be16 port, in_addr).
 REX_HOOK_RAW(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
+  if (Cfg().enabled && name) {
+    // A socket handle is used again after a close: one connected elsewhere is no longer the service's.
+    std::lock_guard lock(g_league_mutex);
+    if (IsLeagueService(base + name)) g_league_sockets.insert(sock);
+    else g_league_sockets.erase(sock);
+  }
   WSASetLastError(0);
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());
@@ -669,6 +750,24 @@ bool IsUdpSocket(uint32_t socket) {
          type == SOCK_DGRAM;
 }
 
+// The port a socket stands for in the tunnel when the system could not give it the one the
+// game asked for (see bind). LocalPort reports it instead of the real one.
+std::mutex g_tunnel_port_mutex;
+std::unordered_map<SOCKET, uint16_t> g_tunnel_port;  // native socket -> asked port
+
+void SetTunnelPort(SOCKET native, uint16_t port) {
+  std::lock_guard lock(g_tunnel_port_mutex);
+  if (port) g_tunnel_port[native] = port; else g_tunnel_port.erase(native);
+}
+
+bool TunnelPortOf(SOCKET native, uint16_t& port) {
+  std::lock_guard lock(g_tunnel_port_mutex);
+  auto it = g_tunnel_port.find(native);
+  if (it == g_tunnel_port.end()) return false;
+  port = it->second;
+  return true;
+}
+
 REX_HOOK_RAW(__imp__NetDll_bind) {
   NHL_SDK(NetDll_bind);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
@@ -677,9 +776,40 @@ REX_HOOK_RAW(__imp__NetDll_bind) {
   if (sa) std::memcpy(&orig_ip, sa + 4, 4);
   const bool swap = Cfg().enabled && Cfg().bind && sa && orig_ip == 0 && IsUdpSocket(sock);
   if (swap) std::memcpy(sa + 4, &Cfg().bind, 4);
+  auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XSocket>(sock);
+  const SOCKET native = object ? SOCKET(object->native_handle()) : INVALID_SOCKET;
+  if (native != INVALID_SOCKET) SetTunnelPort(native, 0);  // a reused handle starts clean
+  const PPCContext before = ctx;
   WSASetLastError(0);
   CallSdk();
-  ForwardWsaError(ctx, base, WSAGetLastError());
+  int error = WSAGetLastError();
+  // The peer socket asks for port 1000, which Linux keeps for root: under Wine/Proton the
+  // bind fails (WSAEACCES) and the socket ends up on a port of the system's choosing. The
+  // tunnel delivers peer datagrams by port, so neither side's datagrams ever reached the
+  // other: no peer-hosted game (Online Versus) connected on Linux, while Team Play (to the
+  // server) did. Through the tunnel the real port doesn't matter: bind any port and keep
+  // the asked one as the socket's tunnel port (LocalPort). Also covers a port another
+  // program holds.
+  const uint16_t asked = sa ? uint16_t((sa[2] << 8) | sa[3]) : 0;
+  if (ctx.r3.u32 != 0 && asked != 0 && native != INVALID_SOCKET && Cfg().enabled &&
+      Cfg().tunnel != INVALID_SOCKET && IsUdpSocket(sock)) {
+    ctx = before;
+    sa[2] = sa[3] = 0;
+    WSASetLastError(0);
+    CallSdk();
+    sa[2] = uint8_t(asked >> 8);
+    sa[3] = uint8_t(asked);
+    if (ctx.r3.u32 == 0) {
+      SetTunnelPort(native, asked);
+      sockaddr_in local{};
+      int len = sizeof(local);
+      ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len);
+      REXLOG_WARN("[online] bind to port {} failed (error {}): bound port {} instead; the tunnel "
+                  "still carries it as {}", asked, error, ntohs(local.sin_port), asked);
+    }
+    error = WSAGetLastError();
+  }
+  ForwardWsaError(ctx, base, error);
   if (swap) std::memcpy(sa + 4, &orig_ip, 4);
   if (Cfg().trace && sa) {
     REXLOG_INFO("[online] bind(sock {:08X}, {}:{}) -> {:08X}", sock,
@@ -1058,6 +1188,7 @@ bool Tunneled() { return Cfg().tunnel != INVALID_SOCKET; }
 bool IsTunnelAddress(uint32_t ip) { return (ntohl(ip) >> 16) == 0x0A42; }
 
 uint16_t LocalPort(SOCKET native) {
+  if (uint16_t port; TunnelPortOf(native, port)) return port;
   sockaddr_in local{};
   int len = sizeof(local);
   return ::getsockname(native, reinterpret_cast<sockaddr*>(&local), &len) == 0 ? ntohs(local.sin_port) : 0;
@@ -1138,6 +1269,7 @@ struct Invite {
   uint64_t from = 0;
   std::string name;
   std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
+  std::string what;           // "a Team Play lobby" (the server: the inviter's mode), or ""
 };
 
 std::mutex g_live_mutex;
@@ -1207,9 +1339,17 @@ void OnTunnelLive(const char* p, int n) {
     inv.name.assign(p + 20, strnlen(p + 20, 16));
     const int len = std::min(uint8_t(p[36]), uint8_t(n - 37));
     inv.info.assign(p + 37, p + 37 + len);
+    // Then what it's to (servers before that send nothing more).
+    if (const int at = 37 + len; at < n) {
+      const int what = std::min(uint8_t(p[at]), uint8_t(n - at - 1));
+      for (int i = 0; i < what; ++i) {
+        const char ch = p[at + 1 + i];
+        if (ch >= 32 && ch < 127) inv.what += ch;
+      }
+    }
     // The sender repeats an invite until it hears back; show it once.
     if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
-      REXLOG_INFO("[online] {} invited you", inv.name);
+      REXLOG_INFO("[online] {} invited you{}{}", inv.name, inv.what.empty() ? "" : " to ", inv.what);
       g_invites.push_back(std::move(inv));
     }
   } else if (kind == 9 && n >= 13) {
@@ -1505,10 +1645,11 @@ REX_HOOK_RAW(__imp__XamShowFriendsUI) {
 
 namespace nhl::online {
 
-bool PendingInvite(std::string* from) {
+bool PendingInvite(std::string* from, std::string* what) {
   std::lock_guard lock(g_live_mutex);
   if (g_invites.empty()) return false;
   if (from) *from = g_invites.front().name;
+  if (what) *what = g_invites.front().what;
   return true;
 }
 
@@ -1844,6 +1985,9 @@ REX_HOOK_RAW(__imp__NetDll_getsockname) {
     ctx.r3.u64 = 0xFFFFFFFF;
     return;
   }
+  // A socket that could not have the port it asked for (bind) reports that port: the game
+  // sends to its peers on its own port number, as on the Xbox every copy has the same one.
+  if (uint16_t port; TunnelPortOf(native, port)) local.sin_port = htons(port);
   StoreFrom(base, name, namelen, local);
   if (Cfg().trace)
     REXLOG_INFO("[online] getsockname({:08X}) -> {}:{}", socket, IpStr(local.sin_addr.s_addr),
@@ -2183,8 +2327,10 @@ extern "C" REX_FUNC(sub_831E74F8) {
 // with 5/10/15/20 minutes. 3 minutes is added in front, labelled by the text
 // key "3MIN" that tools/roster_default.py adds to the text databases.
 REX_EXTERN(__imp__sub_831ECC80);
+// (Also: setting 21 becomes Create Game Session's Ejections, src/online/session_settings.cpp.)
 extern "C" REX_FUNC(sub_831ECC80) {
   constexpr uint32_t kPeriodLength = 1, kShort = 3;
+  nhl::online::BeforeSettingRegistered(ctx, base);
   const uint32_t id = ctx.r4.u32, count = ctx.r5.u32, minutes = ctx.r6.u32, labels = ctx.r7.u32;
   if (id == kPeriodLength && count == 4 && minutes && labels && LoadBE32(base + minutes) == 5) {
     // The list outlives the call: one copy, made once.

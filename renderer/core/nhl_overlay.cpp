@@ -21,6 +21,7 @@
 
 #include <objbase.h>  // CoInitializeEx, for the menu's logo (AddImages)
 
+#include "renderer/core/nhl_chat_overlay.h"
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
@@ -286,6 +287,9 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
   menu_scale_ = nhl::LoadMenuScale();
+  chat_theme_ = nhl::LoadChatTheme();
+  chat_scale_ = nhl::LoadChatScale();
+  chat_opacity_ = nhl::LoadChatOpacity();
   nhl::LoadMenuPlace(menu_place_);
   show_ping_ = nhl::LoadShowPing();
   hud_corner_ = nhl::LoadHudCorner();
@@ -440,6 +444,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
+  // The theme for everything drawn in RinkSide's look (the chat box too), open or not.
+  ApplyTheme();
   if (show_fps_ || show_ping_) DrawFpsCounter(io);
   // Poll the pad and toggle on the Guide/PS button's rising edge — this works
   // while hidden, so the button both opens AND closes the overlay.
@@ -836,6 +842,51 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     RowEnd();
   }
 
+  // The chat box (bottom left): its look and size, as the menu's own.
+  rinkside::Section("Chat");
+  {
+    static const char* const kChatThemes[] = {"Dark", "Light", "Like the menu"};
+    RowBegin("Theme", "The chat box at the bottom left. Dark reads best over the ice.",
+             rinkside::SegmentedWidth(kChatThemes, 3));
+    if (rinkside::Segmented("##chat_theme", &chat_theme_, kChatThemes, 3)) {
+      nhl::SaveChatTheme(chat_theme_);
+      SetChatLook(chat_theme_, chat_scale_);
+    }
+    RowEnd();
+    static const int kScales[] = {80, 90, 100, 110, 125};
+    static const char* const kScaleNames[] = {"80%", "90%", "100%", "110%", "125%"};
+    int pick = 2;
+    for (int i = 0; i < int(std::size(kScales)); ++i) {
+      if (kScales[i] == chat_scale_) pick = i;
+    }
+    RowBegin("Chat size", "Makes the chat box and its messages smaller or larger.",
+             rinkside::SegmentedWidth(kScaleNames, int(std::size(kScaleNames))));
+    if (rinkside::Segmented("##chat_scale", &pick, kScaleNames, int(std::size(kScaleNames)))) {
+      chat_scale_ = kScales[pick];
+      nhl::SaveChatScale(chat_scale_);
+      SetChatLook(chat_theme_, chat_scale_);
+    }
+    RowEnd();
+    RowBegin("Pop-up messages", "New messages show for a few seconds at the bottom left. F6 turns them on or off too.",
+             ToggleWidth());
+    bool popups = ChatPopupsShown();
+    if (rinkside::Toggle("##chat_popups", &popups)) ShowChatPopups(popups);
+    RowEnd();
+    static const int kOpacities[] = {20, 30, 50, 70, 90};
+    static const char* const kOpacityNames[] = {"20%", "30%", "50%", "70%", "90%"};
+    int solid = 1;
+    for (int i = 0; i < int(std::size(kOpacities)); ++i) {
+      if (kOpacities[i] == chat_opacity_) solid = i;
+    }
+    RowBegin("Background", "How see-through the chat box and its messages are.",
+             rinkside::SegmentedWidth(kOpacityNames, int(std::size(kOpacityNames))));
+    if (rinkside::Segmented("##chat_opacity", &solid, kOpacityNames, int(std::size(kOpacityNames)))) {
+      chat_opacity_ = kOpacities[solid];
+      nhl::SaveChatOpacity(chat_opacity_);
+      SetChatOpacity(chat_opacity_);
+    }
+    RowEnd();
+  }
   rinkside::Section("Frame rate");
   {
     static const int kCaps[] = {0, 60, 120, 144, 165, 240, -1};
@@ -987,8 +1038,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
-  std::string from;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from);
+  std::string from, what;
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what);
   if (!pending && !answered) {
     prev = 0xFFFF;
     return false;
@@ -1026,7 +1077,7 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   ImGui::TextColored(pal.ink3, "GAME INVITE");
   ImGui::PopFont();
   ImGui::PushFont(g_menu_bold, 34.0f * s);
-  ImGui::Text("%s invited you to play", from.c_str());
+  ImGui::Text("%s invited you to %s", from.c_str(), what.empty() ? "play" : what.c_str());
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(0, 6.0f * s));
   // (A) Accept   (B) Decline, as the pad's buttons.
@@ -1232,15 +1283,15 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
 
 void NhlEnhancementsDialog::DrawFriendsTab() {
   const rinkside::Palette& pal = rinkside::P();
-  std::string inviter;
-  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter)) {
+  std::string inviter, what;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what)) {
     ImGui::Dummy(ImVec2(0, U(8)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.ground2);
     ImGui::BeginChild("##invite", ImVec2(0, 0),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
                           ImGuiChildFlags_NavFlattened);
     ImGui::PushFont(g_menu_bold, U(26));
-    ImGui::Text("%s invited you to play", inviter.c_str());
+    ImGui::Text("%s invited you to %s", inviter.c_str(), what.empty() ? "play" : what.c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, U(2)));
     if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);

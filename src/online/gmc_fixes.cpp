@@ -1,0 +1,193 @@
+// GM Connected fixes (the league service is tools/matchserver/gmconnected.py).
+//
+// The first advance of a new league: an advance (sub_831746E0(r3, r4 = the league's info:
+// period start day/month/year at +76/+80/+84)) plays the league from its date, the league
+// calendar's day number (u32 +16 of *0x83BDC000), to the end of the period, and fails unless it
+// then is the next period's start. A league that is loaded reads that date from its state 0;
+// one just created never does (it stays -1), so its first advance always failed and restored.
+// With no date, the advance starts on the period's start (what the server's state 0 says).
+
+#include <cstdint>
+
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+
+REX_EXTERN(__imp__sub_831746E0);
+void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
+
+namespace {
+constexpr uint32_t kCalendar = 0x83BDC000;  // the league calendar (sub_82AF8BF0)
+constexpr uint32_t kToday = 16;
+// The day a new GM Connected league begins (tools/matchserver/gmconnected.py: its state 0, 2015-09-26).
+constexpr uint32_t kLeagueStart = 42271;
+
+// Days from 1900-01-01 (the game's day numbers: 2015-09-11 is 42256) to a date.
+int32_t DayNumber(int32_t year, int32_t month0, int32_t day0) {
+  // days_from_civil (Howard Hinnant), 1900-01-01 = 0.
+  const int32_t m = month0 + 1, d = day0 + 1;
+  const int32_t y = year - (m <= 2);
+  const int32_t era = (y >= 0 ? y : y - 399) / 400;
+  const int32_t yoe = y - era * 400;
+  const int32_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 693901;  // 693901: 1900-01-01 is day 0
+}
+}  // namespace
+
+// A new league's date until its first advance (see sub_831D0FF8): a guess, which that advance
+// replaces with the period's start.
+uint32_t g_guessed_today = 0;
+
+extern "C" REX_FUNC(sub_831746E0) {
+  const uint32_t calendar = REX_LOAD_U32(kCalendar), info = ctx.r4.u32;
+  const int32_t now = calendar ? int32_t(REX_LOAD_U32(calendar + kToday)) : 0;
+  if (calendar && info && (now == -1 || (g_guessed_today && uint32_t(now) == g_guessed_today))) {
+    g_guessed_today = 0;
+    const int32_t year = int32_t(REX_LOAD_U32(info + 84)), month = int32_t(REX_LOAD_U32(info + 80)),
+                  day = int32_t(REX_LOAD_U32(info + 76));
+    if (year > 1900 && month >= 0 && month < 12 && day >= 0 && day < 31) {
+      const int32_t today = DayNumber(year, month, day);
+      REX_STORE_U32(calendar + kToday, uint32_t(today));
+      REXLOG_INFO("[gmc] advance: the new league's date set to {} ({}-{}-{})", today, year, month + 1, day + 1);
+    }
+  }
+  GmcTraceAdvance(base, info, false);
+  __imp__sub_831746E0(ctx, base);
+  GmcTraceAdvance(base, info, true);
+}
+
+// The game simulation's weighted pick, sub_82A57778(r3 = weights, r4 = count, r5 = their total)
+// -> an index: a random draw below the total, then the weights in turn. Its callers trust it, and
+// an advance (the commissioner's game simulating the league's games) died on what it does with
+// odd candidates: a total of 0 divides by zero (sub_82A57670 traps), an index of `count` (the
+// draw past the weights) reads a player past the ones on the ice, and the puck carrier pick
+// (sub_82989A78) draws again for as long as it gets the carrier back, which never ends when he
+// is the only one with a weight. So: no draw on a total of 0, the index kept below `count`, and
+// after 32 identical draws in a row the next candidate instead.
+REX_EXTERN(__imp__sub_82A57778);
+extern "C" REX_FUNC(sub_82A57778) {
+  static thread_local uint32_t last_weights = 0, last_result = 0, repeats = 0;
+  const uint32_t weights = ctx.r3.u32;
+  const int32_t count = int32_t(ctx.r4.u32), total = int32_t(ctx.r5.u32);
+  if (count <= 0) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  if (total <= 0) {
+    ctx.r3.u64 = 0;
+  } else {
+    __imp__sub_82A57778(ctx, base);
+    if (int32_t(ctx.r3.u32) >= count || int32_t(ctx.r3.u32) < 0) ctx.r3.u64 = uint64_t(count - 1);
+  }
+  if (weights == last_weights && ctx.r3.u32 == last_result) {
+    if (++repeats >= 32) {
+      repeats = 0;
+      ctx.r3.u64 = uint64_t((last_result + 1) % uint32_t(count));
+    }
+  } else {
+    repeats = 0;
+  }
+  last_weights = weights;
+  last_result = ctx.r3.u32;
+}
+
+// The simulation's position draw, sub_82A5C4D0(r3 = the draw table, r4, r5) -> a position (0 C,
+// 1 LW, 2 RW, 3 LD, 4 RD), which sub_8298A438 then looks for among a side's players on the
+// ice, drawing again until it finds one. A side killing a penalty with four (C, LW, LD, RD)
+// has no right wing, and in a league advance the draw kept asking for one: the advance never
+// ended. After 32 draws in a row from the same caller, the next ones walk the positions in turn,
+// which reaches one that is on the ice. (The count starts again with every sub_8298A438.)
+void GmcTracePositions(uint8_t* base, uint32_t sim);  // gmc_trace.cpp
+static thread_local uint32_t g_position_draws = 0;
+static thread_local int g_in_position_search = 0;
+REX_EXTERN(__imp__sub_8298A438);
+extern "C" REX_FUNC(sub_8298A438) {
+  const uint32_t sim = ctx.r3.u32;
+  GmcTracePositions(base, sim);
+  // A side with nobody counted on the ice (it happened in simulated overtime) has no one to
+  // find: the event is left out.
+  for (uint32_t side = 0; side < 2; ++side) {
+    if (int32_t(REX_LOAD_U32(sim + (4509 + side) * 4)) <= 0 || int32_t(REX_LOAD_U32(sim + 18036 + side * 4)) <= 0) {
+      static int logged = 0;
+      if (logged++ < 20) REXLOG_WARN("[gmc] simulation: side {} has nobody on the ice; event skipped", side);
+      return;
+    }
+  }
+  g_position_draws = 0;
+  ++g_in_position_search;
+  __imp__sub_8298A438(ctx, base);
+  --g_in_position_search;
+}
+REX_EXTERN(__imp__sub_82A5C4D0);
+extern "C" REX_FUNC(sub_82A5C4D0) {
+  if (g_in_position_search && ++g_position_draws > 32) {
+    ctx.r3.u64 = uint64_t(g_position_draws % 5);
+    return;
+  }
+  __imp__sub_82A5C4D0(ctx, base);
+}
+
+// The end of an advance: it has played the period's games, which moved the league's date (the
+// calendar's +16) on past the period, and it compares that date with "the period's start" from
+// the league's info (sub_82E27EC0(out, year, month, day) called at 0x83175870 makes its day
+// number). A GM Connected league's date and period are the server's (tools/matchserver/
+// gmconnected.py moves them at tickprocessing start and end), so that comparison could never
+// hold and every advance restored the league. The comparison is made to hold: the start it
+// reads is the league's date.
+REX_EXTERN(__imp__sub_82E27EC0);
+extern "C" REX_FUNC(sub_82E27EC0) {
+  const uint32_t out = ctx.r3.u32, lr = uint32_t(ctx.lr);
+  __imp__sub_82E27EC0(ctx, base);
+  if (lr != 0x83175874) return;
+  const uint32_t calendar = REX_LOAD_U32(kCalendar);
+  if (!calendar) return;
+  const uint32_t today = REX_LOAD_U32(calendar + kToday);
+  REXLOG_INFO("[gmc] advance: played up to day {} (the period began {})", int32_t(today), int32_t(REX_LOAD_U32(out)));
+  REX_STORE_U32(out, today);
+}
+
+// A player's overall: sub_82B1FAC8(r3 = player record, r4 = mode) works it out from the record's
+// first rating set (+130: overall and 32 ratings) and the rating weights of the player's position
+// and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value
+// - 36). Each player of a GM Connected league reply (sub_831D0FF8) gets his overall (p_overall /
+// g_overall, +130) replaced with that. The league service fills that set (delta_p_* / delta_g_*,
+// tools/matchserver/gmconnected.py served_player); a player who still came out 0 (36 on screen)
+// keeps the overall the service sent, still at +130 then. Offline records hold 0 there.
+REX_EXTERN(__imp__sub_82B1FAC8);
+extern "C" REX_FUNC(sub_82B1FAC8) {
+  const uint32_t record = ctx.r3.u32;
+  __imp__sub_82B1FAC8(ctx, base);
+  if (ctx.r3.u32 != 0 || !record) return;
+  const uint8_t sent = REX_LOAD_U8(record + 130);
+  if (sent == 0 || sent > 63) return;
+  static int logged = 0;
+  if (logged++ < 3) REXLOG_INFO("[gmc] overall: computed 0, keeping the league's {}", sent);
+  ctx.r3.u64 = sent;
+}
+
+// A player's age is the league's date (the calendar's +16) less his birthday. A league just made
+// has no date until its first advance (it stays -1, see sub_831746E0), so every age the hub
+// showed in the meantime was in the millions. sub_831D0FF8 (r3 = the player a league reply
+// read) runs as each player arrives: a league without a date gets the day a new league begins
+// then, which its first advance puts right.
+REX_EXTERN(__imp__sub_831D0FF8);
+extern "C" REX_FUNC(sub_831D0FF8) {
+  if (const uint32_t calendar = REX_LOAD_U32(kCalendar);
+      calendar && int32_t(REX_LOAD_U32(calendar + kToday)) == -1) {
+    REX_STORE_U32(calendar + kToday, kLeagueStart);
+    g_guessed_today = kLeagueStart;
+    REXLOG_INFO("[gmc] the new league has no date yet: day {} until its first advance", kLeagueStart);
+  }
+  __imp__sub_831D0FF8(ctx, base);
+}
+
+// sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is
+// currently not available": the game words them all alike; tools/roster_default.py adds the
+// cause). Logged with its caller, so a player's log says which request failed and why.
+REX_EXTERN(__imp__sub_8316D6B8);
+extern "C" REX_FUNC(sub_8316D6B8) {
+  REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
+  __imp__sub_8316D6B8(ctx, base);
+}

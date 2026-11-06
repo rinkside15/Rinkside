@@ -26,6 +26,16 @@ namespace nhl::ui {
 // The chat font (Bahnschrift at 26 px), or null before AddFont / if missing.
 ImFont* ChatFont();
 
+// The chat box's theme (nhl::ChatTheme) and size in percent, from the F1 menu's
+// Chat settings (saved there; the chat reads them once at start).
+void SetChatLook(int theme, int scale_percent);
+// How solid the box's and the pop-ups' glass is, percent.
+void SetChatOpacity(int percent);
+// New messages popping up at the bottom left while the box is closed (F6 toggles them
+// too; saved). The open box shows the messages either way.
+bool ChatPopupsShown();
+void ShowChatPopups(bool shown);
+
 class NhlChatDialog : public rex::ui::ImGuiDialog {
  public:
   explicit NhlChatDialog(rex::ui::ImGuiDrawer* drawer);

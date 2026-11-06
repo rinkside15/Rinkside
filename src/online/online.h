@@ -45,8 +45,9 @@ std::string ProfileIdName();
 
 namespace nhl::online {
 
-// A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it.
-bool PendingInvite(std::string* from);
+// A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it,
+// and what to, when the server knows the sender's mode ("a Versus game"; else "").
+bool PendingInvite(std::string* from, std::string* what = nullptr);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
 
@@ -82,6 +83,10 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
 bool EashlRules();
 // Online Team Play or EASHL (the dedicated relay's games, 3+ players).
 bool TeamPlayGame();
+
+// Create Game Session's Ejections setting (src/online/session_settings.cpp), around each
+// online setting's registration (sub_831ECC80's hook in online.cpp).
+void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base);
 
 // Round trip to the RinkSide server in milliseconds, measured every couple of
 // seconds on the game tunnel. -1: not online through the tunnel; -2: the server

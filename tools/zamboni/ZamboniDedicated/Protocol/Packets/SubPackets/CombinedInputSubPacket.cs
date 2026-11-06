@@ -8,7 +8,8 @@ public sealed class CombinedInputSubPacket : ISubPacket
     public byte RosterVersion { get; init; }
     public int PlayerCount { get; init; }
     public IReadOnlyList<PlayerInputSubPacket> OtherPlayers { get; init; } = Array.Empty<PlayerInputSubPacket>();
-    public int EncodedSize => HeaderBytes + (OtherPlayers.Count + 1) / 2 + (OtherPlayers.Count - 1) + OtherPlayers.Sum(p => p.Payload.Length);
+    // No other players (the last one left a head-to-head game): the header alone.
+    public int EncodedSize => HeaderBytes + (OtherPlayers.Count + 1) / 2 + Math.Max(0, OtherPlayers.Count - 1) + OtherPlayers.Sum(p => p.Payload.Length);
     private static int HeaderBytes => 2;
 
     public void Decode(ReadOnlySpan<byte> payload)
@@ -38,7 +39,7 @@ public sealed class CombinedInputSubPacket : ISubPacket
             destination[lengthTableStart + entry] = (byte)size;
         }
 
-        int payloadStart = lengthTableStart + (entryCount - 1);
+        int payloadStart = lengthTableStart + Math.Max(0, entryCount - 1);
         int writeCursor = payloadStart;
         foreach (var entry in OtherPlayers)
         {

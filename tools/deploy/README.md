@@ -51,11 +51,54 @@ subdomain, set its IP to the VM's), open TCP 80 and 443 too, and run
 `https://<name>` with a Let's Encrypt certificate it renews itself, and the
 launcher's server is `https://<name>` (the game reaches the Blaze server and the
 tunnel by the same name). Moving the server later only means pointing the name
-at the new VM. Live: `https://nhllegacy.duckdns.org` (AWS, us-east-2).
+at the new VM. Live: `https://nhllegacy.duckdns.org` (the server the launcher and
+the game connect to); the website players visit is `https://zamboni.gg/rinkside`,
+which forwards to it.
 
 Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
 Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then
 `sudo systemctl restart nhl-blaze`.
+
+## Updating only the Discord bot
+
+The bot (`/leaderboard`, `/stats`, `/lobbies`) is a service of its own, `nhl-bot`
+(`tools/matchserver/discordbot.py`): Caddy sends `/api/discord/interactions` to it and
+everything else to the match server. A bot change goes out without touching the match
+server, the Blaze server or anyone's game:
+
+```
+scp tools/matchserver/discordbot.py root@<name>:/opt/nhl/match/discordbot.py
+ssh root@<name> "systemctl restart nhl-bot && journalctl -u nhl-bot -n 5 --no-pager"
+```
+
+On start it registers its commands with Discord (the log says which). It reads the
+match server's public API and, read-only, its database; a change that needs new data
+from the match server needs a match server update too.
+
+## Warning players before a restart
+
+Before a deploy that restarts the servers, warn the games first: every running game
+shows "The servers restart in N minutes" in its top-right corner (counting down, once
+a minute), and the menus' chat says it once. Either on the admin dashboard's Overview
+("Server restart warning"), or on the server:
+
+```
+sudo -u nhl python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --announce-restart 15
+```
+
+`--announce-restart 0` takes it back. The match server starting again (the deploy)
+clears it. With a new release published as well, the notice says both: update
+RinkSide, and the servers restart in N minutes. Game builds from before the
+notice had titles show a restart-only warning under "New update available", newer ones
+under "Server restart".
+
+## Updating the match server alone
+
+`setup.sh` stops and starts both servers. When only the match server (or its website)
+changed, copy `tools/matchserver/matchserver.py` and `tools/matchserver/web/` to
+`/opt/nhl/match/` and `systemctl restart nhl-match`. The Blaze server keeps running,
+but the game tunnel is in the match server: do it when no one is playing
+(`https://<name>/api/lobbies`). Pages in `web/` alone need no restart at all.
 
 ## Releasing an update (players update automatically)
 

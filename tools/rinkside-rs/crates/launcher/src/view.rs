@@ -146,6 +146,11 @@ pub struct View {
     pub online_players: Vec<OnlinePlayer>,
     /// What's going on online right now (the Play page's live line).
     pub live: Vec<LiveItem>,
+    /// The Lobbies page: /api/lobbies as the server sent it ({rooms, games, queues,
+    /// players}; null before the first answer), drawn as the website draws it.
+    pub lobbies: serde_json::Value,
+    /// The last /api/lobbies request failed.
+    pub lobbies_failed: bool,
 
     // --- Settings: graphics (the game's nhl_enhancements.ini) ---
     pub fps_index: i32,

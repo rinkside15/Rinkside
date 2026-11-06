@@ -23,6 +23,11 @@ namespace nhl::ui {
 bool DrawPicture(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& url, ImVec2 center,
                  float diameter, float alpha = 1.0f);
 
+// A player as a circle: their Discord picture by username (online players), or their
+// initial in `ink` on `disc` until there is one.
+void DrawPerson(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& name, ImVec2 center,
+                float diameter, float alpha, ImU32 disc, ImU32 ink, ImFont* font);
+
 class NhlLobbyPictures : public rex::ui::ImGuiDialog {
  public:
   explicit NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer);

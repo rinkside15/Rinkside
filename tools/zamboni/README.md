@@ -32,6 +32,26 @@ references the provider project):
   match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs, which can repeat the
   trouble every N s; never set in production; it also logs every input as
   INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync vote).
+- Online Versus (Dedicated.cs, the Blaze server's VersusOnGameServer, off by default:
+  Versus is peer hosted): with it on, head-to-head games play here too. Peer hosted, the host's game waited for the other game's input
+  every tick, so either player's lag froze both; here the match runs at the server's
+  pace and a lagging player falls behind on their own screen only. A Versus match that
+  loses one of its two players ends (no more ticks or roster updates; the Blaze server
+  ends the game for the other player): left alone in a match the game crashed. With no
+  other players the combined input is the header alone (it used to carry a made-up
+  Disconnected entry the game's roster did not name). PlayStarted (the first sync record
+  of the match = the puck drop) times ranked forfeits on the Blaze server.
+- Catch-up ticks (Dedicated.BuildAndSendCatchUpTick): a game that stalled (a PC hitch,
+  loading, packets held up) keeps making inputs on its own clock, up to ~61 unused; the
+  relay used one per tick, so that pile never shrank and the player's inputs reached
+  everyone ~2 s late for the rest of the match (the other copy sat on "Please Wait" after
+  the intro). Now, while a player has more than 4 waiting, every tick is followed by an
+  extra one that carries only their next input (the others' entries Empty, as when an
+  input is late): 61 waiting drain in ~2 s. No input is skipped: each player's game
+  applies its own inputs from the consumed count, so dropping or folding one (tried)
+  desyncs it from the others. NHL_DEDICATED_CATCHUP=0 turns it off.
+- The receive loop survives a reset (Windows reports a closed player's port as one; the
+  unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits
   (the server's HutMinimumCredits: unlimited coins); a player's own unfinished name
   reservation does not block their club name; empty text fields of a club are stored

@@ -85,12 +85,21 @@ bool SendGlobalChat(const std::string& text);
 
 // Online is only for the newest release: what the server says to a game on `version`
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.
-std::optional<std::string> FetchUpdateNotice(const std::string& version, const std::string& platform);
+// /api/release: the corner notice for a game on `version` ("" when there's none) and its
+// title ("New update available", "Server restart"; "" from servers before titles).
+struct UpdateNotice {
+  std::string title, text;
+};
+std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const std::string& platform);
 
 // Every active player's Discord picture address (/api/online), by username as
 // spelled ("" without one); nothing when the server can't be reached. Blocks: for
 // the lobby pictures' own thread (src/lobby_pictures.h).
 std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures();
+
+// The live score of the online game the player is in (src/live_score.h), as JSON for
+// POST /api/live. Blocks: call it from the live score's own thread.
+bool PostLiveScore(const std::string& json);
 
 // Sends a Team Play game's sync snapshots (src/online/desync_trace.cpp) to the match server.
 // Blocks: call it from the trace's own thread.

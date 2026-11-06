@@ -261,10 +261,10 @@ bool CanSend() { return Connected() || CurrentRoom() == Room::kGlobal; }
 
 namespace {
 std::mutex g_notice_mutex;
-std::string g_notice;
+std::string g_notice, g_notice_title;
 }  // namespace
 
-std::string UpdateNotice() {
+std::string UpdateNotice(std::string* title) {
   static std::once_flag started;
   std::call_once(started, [] {
     const char* version = std::getenv("NHL_RINKSIDE_VERSION");
@@ -274,14 +274,16 @@ std::string UpdateNotice() {
       for (;;) {
         if (auto notice = nhl::account::FetchUpdateNotice(v, p)) {
           std::lock_guard lock(g_notice_mutex);
-          if (*notice != g_notice && !notice->empty()) REXLOG_INFO("[update] {}", *notice);
-          g_notice = Clean(*notice);
+          if (notice->text != g_notice && !notice->text.empty()) REXLOG_INFO("[update] {}", notice->text);
+          g_notice = Clean(notice->text);
+          g_notice_title = Clean(notice->title);
         }
         std::this_thread::sleep_for(std::chrono::seconds(60));
       }
     }).detach();
   });
   std::lock_guard lock(g_notice_mutex);
+  if (title) *title = g_notice_title.empty() ? "New update available" : g_notice_title;
   return g_notice;
 }
 

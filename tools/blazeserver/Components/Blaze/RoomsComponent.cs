@@ -8,7 +8,8 @@ using static Blaze3SDK.Components.RoomsComponentBase;
 
 namespace Zamboni3.Components.Blaze;
 
-// Rooms (component 21): the game's own Community > Lobby (EA's OSDK lobby). A view is one
+// Rooms (component 21): the game's own lobby (EA's OSDK lobby: main menu Lobby before
+// RinkSide, now EASHL > Lobby). A view is one
 // of the room list's filters, a category a kind of room in it, a room a place players gather:
 // the room screen shows who is in it, its chat (MessagingComponent, to the room) and the
 // games made from it (GameManager's game browser: games whose OSDK_roomId is the room), and
@@ -64,14 +65,15 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     private static readonly HashSet<long> ViewWatchers = new();
     private static uint _nextRoomId = 1;
 
+    // One permanent room, the Team Play Lobby, where Team Play / EASHL drop-in sessions are made
+    // and joined (Online Versus has its own matchmaking: Ranked Quick Match, Play a Friend).
+    // Player rooms (Create Room, with a password if the maker gives one) are Team Play rooms too.
+    // VersusCategory is kept for its id; it has no rooms.
     static RoomsComponent()
     {
-        AddCategory(VersusCategory, "Versus", "Head to head: find an opponent, make or join a game.",
-            RoomMeta("1"));
         AddCategory(OtpCategory, "Online Team Play", "Team up: up to six a side.",
             RoomMeta("3"));
-        AddCategory(UserCategory, "Player Rooms", "Rooms players made.", RoomMeta("1"), userCreated: true);
-        AddRoom(VersusCategory, "Versus Lobby", RoomCapacity, attributes: RoomMeta("1"));
+        AddCategory(UserCategory, "Player Rooms", "Rooms players made.", RoomMeta("3"), userCreated: true);
         AddRoom(OtpCategory, "Team Play Lobby", RoomCapacity, attributes: RoomMeta("3"));
     }
 
@@ -87,6 +89,20 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         ["OSDK.allowRoomInvites"] = "true"
     };
 
+    // The lobby's pictures: how it works (tools/lobby_picture.py). The room list's view tile
+    // shows the view's OSDK.image0 under its name, a room's screen the room's OSDK.image0 (a
+    // room list row would show its category's as a thumbnail: categories have none). The game
+    // loads them over plain HTTP (ProtoHttp; .png/.gif/.jpg) from an address of at most 31
+    // characters (it cuts a longer one): the match server's web/<name> on its own port at this
+    // machine's public address (CoreServerIp). None without a match server.
+    private static string PictureUrl(string name)
+    {
+        if (!Uri.TryCreate(Program.ZamboniConfig.MatchServerUrl, UriKind.Absolute, out var match) ||
+            match.Scheme != "http" || string.IsNullOrEmpty(Program.GameServerIp)) return "";
+        var url = $"http://{Program.GameServerIp}:{match.Port}/{name}";
+        return url.Length <= 31 ? url : "";
+    }
+
     private static RoomViewData View() => new()
     {
         mViewId = ViewId,
@@ -101,7 +117,9 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             ["OSDK.defaultView"] = "true",
             ["OSDK.createrooms"] = "true",
             ["OSDK.createmaxpop"] = UserRoomCapacity.ToString(),
-            ["OSDK.lounge"] = "false"
+            ["OSDK.lounge"] = "false",
+            // The tile's picture: how the lobby works (tools/lobby_picture.py).
+            ["OSDK.image0"] = PictureUrl("l.png")
         },
         mGameMetaData = new SortedDictionary<string, string>(),
         mMaxUserRooms = MaxUserRooms,
@@ -171,8 +189,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             return Rooms.Values.OrderBy(r => r.Data.mCategoryId).ThenBy(r => r.Data.mRoomId).Select(r => (object)new
             {
                 name = r.Data.mName,
-                kind = r.Data.mCategoryId == VersusCategory ? "versus"
-                     : r.Data.mCategoryId == OtpCategory ? "team_play" : "player",
+                kind = r.Data.mCategoryId == OtpCategory ? "team_play" : "player",
                 locked = !string.IsNullOrEmpty(r.Data.mPassword),
                 capacity = r.Data.mCapacity,
                 host = r.Data.mHostPersonaName,
@@ -250,27 +267,78 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         mMemberAttributes = new SortedDictionary<string, string>()
     };
 
-    // The room as everyone sees it now (its population is its members).
-    private static RoomData Snapshot(Room room)
+    // The room as everyone sees it now. In the room list (listed) its population is Population;
+    // a room's own data (lookupRoomData, joinRoom) gives its members: the game won't enter a
+    // room whose population is more than its members (the Team Play Lobby while its players
+    // are in a game: "The room you attempted to enter is no longer available").
+    private static RoomData Snapshot(Room room, bool listed = false)
     {
         var data = room.Data;
-        data.mPopulation = (uint)room.Members.Count;
-        data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes);
+        data.mPopulation = listed ? Population(room) : (uint)room.Members.Count;
+        data.mAttributes = new SortedDictionary<string, string>(room.Data.mAttributes) { ["OSDK.image0"] = PictureUrl("r.png") };
         return data;
     }
 
-    private static void PopulationChanged()
+    // Who a room counts: its members; the Team Play Lobby also counts everyone in Team Play now
+    // (searching for, waiting in or playing a Team Play / EASHL drop-in game: mode 3), so the
+    // room list shows how many are playing it, not only who has the room open.
+    private static uint Population(Room room)
     {
+        if (room.Data.mCategoryId != OtpCategory) return (uint)room.Members.Count;
+        var ids = room.Members.Select(m => Id(m.Player)).ToHashSet();
+        foreach (var queued in ServerManager.GetQueuedPlayers().Values)
+            if (ServerManager.IsConnected(queued.ServerPlayer) && SearchMode(queued) == "3")
+            {
+                ids.Add(Id(queued.ServerPlayer));
+                foreach (var companion in queued.Companions) ids.Add(Id(companion));
+            }
+        foreach (var game in ServerManager.GetServerGames().Values)
+            if (game.ReplicatedGameData.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") == "3")
+                foreach (var player in game.ReplicatedGamePlayers.Values)
+                    if (!string.IsNullOrEmpty(player.mPlayerName)) ids.Add(player.mPlayerId);
+        return (uint)ids.Count;
+    }
+
+    private static string SearchMode(QueuedPlayer queued)
+    {
+        var rules = queued.StartMatchmakingRequest.mCriteriaData.mGenericRulePrefsList ?? new();
+        var mode = rules.Find(r => r.mRuleName == "OSDK_gameMode");
+        return mode.mDesiredValues is { Count: > 0 } values ? values[0] : "";
+    }
+
+    private static readonly Dictionary<uint, uint> SentPopulation = new();
+
+    private static void SendPopulation()
+    {
+        var now = Rooms.Values.ToDictionary(r => r.Data.mRoomId, Population);
+        SentPopulation.Clear();
+        foreach (var (id, count) in now) SentPopulation[id] = count;
         var update = new RoomsPopulationUpdate
         {
-            mPopulation = new SortedDictionary<uint, uint>(Rooms.Values.ToDictionary(r => r.Data.mRoomId, r => (uint)r.Members.Count)),
+            mPopulation = new SortedDictionary<uint, uint>(now),
             mPopulationAttributes = new SortedDictionary<uint, RoomsPopulationUpdate.RoomAttributes>()
         };
         Later(Watchers().Concat(Rooms.Values.SelectMany(r => r.Players)).DistinctBy(Id),
             RoomsComponentNotification.RoomPopulationUpdated, update);
+    }
+
+    private static void PopulationChanged()
+    {
+        SendPopulation();
         // A room's game list is its members' games (GameManager.SubscribeUserSet). Outside
         // this lock: the game lists take their own, then ask PlayersOf.
         _ = Task.Run(GameManager.UpdateGameLobbies);
+    }
+
+    // Called every few seconds (Presence): the room list hears of populations that changed
+    // without anyone joining or leaving a room (players searching, games starting and ending).
+    public static void RefreshPopulation()
+    {
+        lock (Lock)
+        {
+            if (Rooms.Values.All(r => SentPopulation.GetValueOrDefault(r.Data.mRoomId, uint.MaxValue) == Population(r))) return;
+            SendPopulation();
+        }
     }
 
     // Takes the player out of the room; a host who goes hands the room to the longest member,
@@ -394,7 +462,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             ViewWatchers.Add(Id(me));
             var list = new List<(RoomsComponentNotification, object)>();
             list.AddRange(Categories.Values.Select(c => (RoomsComponentNotification.RoomCategoryAddedNotification, (object)c)));
-            list.AddRange(Rooms.Values.Select(r => (RoomsComponentNotification.RoomAddedNotification, (object)Snapshot(r))));
+            list.AddRange(Rooms.Values.Select(r => (RoomsComponentNotification.RoomAddedNotification, (object)Snapshot(r, listed: true))));
             LaterInOrder(me, list);
         }
         return Task.FromResult(new SelectCategoryUpdatesResponse { mViewId = ViewId });
@@ -461,10 +529,13 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             if (Rooms.Values.Count(r => r.Data.mIsUserCreated) >= MaxUserRooms) throw Error(Blaze3RpcError.ROOMS_ERR_CREATE_MAX_ROOMS);
             var category = Categories.TryGetValue(request.mCategoryId, out var c) && c.mIsUserCreated ? c.mCategoryId : UserCategory;
             var capacity = Math.Clamp(request.mCapacity <= 0 ? UserRoomCapacity : request.mCapacity, 2, UserRoomCapacity);
-            var room = AddRoom(category, name, capacity, me, request.mPassword ?? "",
-                new SortedDictionary<string, string>(request.mRoomAttributes ?? new()));
+            // Every player room is a Team Play room (the lobby is Team Play's; Online Versus has its
+            // own matchmaking), whatever game mode Create Room was left on.
+            var attributes = new SortedDictionary<string, string>(request.mRoomAttributes ?? new());
+            foreach (var (key, value) in RoomMeta("3")) attributes[key] = value;
+            var room = AddRoom(category, name, capacity, me, request.mPassword ?? "", attributes);
             Logger.Info($"room {room.Data.mRoomId} \"{name}\" made by {me.UserIdentification.mName}");
-            Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room));
+            Later(Watchers().Where(p => Id(p) != Id(me)), RoomsComponentNotification.RoomAddedNotification, Snapshot(room, listed: true));
             var (joined, _) = Join(room, me);
             return Task.FromResult(new CreateRoomResponse
             {

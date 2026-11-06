@@ -1,0 +1,34 @@
+// The live score of an online game, for the website's and launcher's game lists. The
+// in-game scoreboard is laid out with the menus' text fields (src/lobby_pictures.cpp
+// hooks them): six boxes 70.5 units wide in one row, left to right the away team, its
+// score, the home team, its score, the period and the clock. While a signed-in
+// player's game shows it, the board goes to the match server (POST /api/live) every
+// few seconds; the server shows it on the game the player is in.
+//
+// NHL_LIVE_SCORE_LOG=1 logs each new score or period (offline too).
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace nhl::live_score {
+
+// Whether to read the scoreboard: an online game with an account, or the dev log.
+bool Wanted();
+
+// A scoreboard-sized box (70.5 wide) drawn at screen position x, y.
+void OnBoxDrawn(const std::string& text, float x, float y);
+
+struct Board {
+  std::string away, home;
+  int away_score = 0, home_score = 0;
+  std::string period, clock;  // clock "" when not shown
+  bool operator==(const Board&) const = default;
+};
+
+// A row of boxes, left to right, as the scoreboard (nothing when it isn't one).
+std::optional<Board> Parse(const std::vector<std::string>& row);
+
+}  // namespace nhl::live_score

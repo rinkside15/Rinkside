@@ -19,6 +19,7 @@ set(NHLLEGACY_SOURCES
     src/name_tags.cpp
     src/name_tag_hooks.cpp
     src/lobby_pictures.cpp
+    src/live_score.cpp
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
@@ -138,6 +139,12 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
+    # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
+    target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
+    # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
+    target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
+    # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
+    target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
@@ -148,6 +155,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
+    target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
     target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)

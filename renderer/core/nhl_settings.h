@@ -29,6 +29,7 @@ inline std::map<std::string, std::string> LoadSettings() {
   if (!f) return kv;
   std::string line;
   while (std::getline(f, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();  // a file saved with Windows line ends
     const auto eq = line.find('=');
     if (eq == std::string::npos) continue;
     kv[line.substr(0, eq)] = line.substr(eq + 1);
@@ -188,6 +189,22 @@ inline int LoadMenuTheme() {
 inline void SaveMenuTheme(int theme) {
   SaveSetting("menu_theme", theme == kMenuDark ? "dark" : theme == kMenuSystem ? "system" : "light");
 }
+
+// The chat box's look (renderer/core/nhl_chat_overlay.cpp): 0 dark glass, 1 light
+// glass, 2 the F1 menu's theme; and its size in percent of the normal one.
+enum ChatTheme { kChatDark = 0, kChatLight = 1, kChatLikeMenu = 2 };
+inline int LoadChatTheme() {
+  const std::string v = LoadString("chat_theme", "dark");
+  return v == "light" ? kChatLight : v == "menu" ? kChatLikeMenu : kChatDark;
+}
+inline void SaveChatTheme(int theme) {
+  SaveSetting("chat_theme", theme == kChatLight ? "light" : theme == kChatLikeMenu ? "menu" : "dark");
+}
+inline int LoadChatScale() { return LoadInt("chat_scale", 100, 60, 160); }
+// How solid the chat's glass is, percent (faint by default: the text has a shadow).
+inline int LoadChatOpacity() { return LoadInt("chat_opacity", 30, 10, 100); }
+inline void SaveChatOpacity(int percent) { SaveSetting("chat_opacity", std::to_string(percent)); }
+inline void SaveChatScale(int percent) { SaveSetting("chat_scale", std::to_string(percent)); }
 
 // The F1 menu's size, in percent of its normal size for the window (text,
 // controls and the panel all scale): smaller on big screens, larger to read.

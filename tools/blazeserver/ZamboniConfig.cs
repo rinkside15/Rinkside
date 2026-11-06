@@ -39,6 +39,10 @@ public class ZamboniConfig
 
     // PeerHosted: the players' own games host (the Xbox build's netcode); Relayed / Dedicated need ZamboniGameServerProvider.
     public string ZamboniTopology { get; set; } = "PeerHosted";
+    // Online Versus (ranked, unranked and friends' games) on a dedicated game server, like
+    // Online Team Play: one player's lag slows only their own game. Off: Versus is peer
+    // hosted, as it was before (the players preferred how it played).
+    public bool VersusOnGameServer { get; set; } = false;
 
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";
@@ -67,7 +71,7 @@ public class ZamboniConfig
     // The ticker along the bottom of the menus (Components/Blaze/TickerComponent.cs).
     public List<string> TickerMessages { get; set; } = new()
     {
-        "Join the RinkSide Discord: discord.gg/cWepfJU5ZM",
-        "Stats and leaderboard: nhllegacy.duckdns.org"
+        "Join the RinkSide Discord: discord.gg/Zamboni.gg",
+        "Stats and leaderboard: zamboni.gg/rinkside"
     };
 }
