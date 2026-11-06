@@ -31,13 +31,17 @@ class Rows(dict):
 
 def load(path):
     rows = Rows()
+    width = 0
     with open(path) as f:
         for line in f:
             if line.startswith("index"):
                 # a_us and live (last) time the tick; they are not state.
+                width = len(line.strip().split(","))
                 rows.columns = [c for c in line.strip().split(",")[4:] if c not in ("a_us", "live")]
             elif line.strip() and not line.startswith("#"):
                 p = line.strip().split(",")
+                if len(p) < width:  # a copy stopped mid-write: its last row is cut short
+                    continue
                 rows.setdefault((int(p[0]), int(p[1])), p[3:])
     return rows
 

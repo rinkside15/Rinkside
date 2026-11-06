@@ -50,6 +50,16 @@ class DigestCompareTest(unittest.TestCase):
         self.assertEqual(res["groups_at_first"], ["state", "ad_a8"])
         self.assertIsNone(res["group_first"]["stats"])
 
+    def test_truncated_last_row(self):
+        # A copy stopped mid-write leaves a short last row: it is skipped, not a crash.
+        hdr = HEADER.strip() + ",ad_a8,stats\n"
+        rows = "".join(row(i, "x").strip() + ",1,st\n" for i in range(3))
+        a = hdr + rows + row(3, "x").strip() + ",1,st\n"
+        b = hdr + rows + "3,0,0,x,p,h0"
+        res = compare(load(self.write(a)), load(self.write(b)), kickoff=0)
+        self.assertEqual(res["common"], 3)
+        self.assertIsNone(res["first"])
+
     def test_identical(self):
         a = HEADER + row(5, "x") + row(5, "z", sub=1) + row(6, "x")
         res = compare(load(self.write(a)), load(self.write(a)), kickoff=5)
