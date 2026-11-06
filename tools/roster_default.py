@@ -221,6 +221,35 @@ def server_error_texts(text):
     return changed
 
 
+# Hockey Ultimate Team and GM Connected are still in beta on RinkSide: every text that is
+# only the mode's name (the main menu and Play items, hub and screen titles, the help
+# topics, the offline notes) gets " (Beta)" after it, in every language. The texts are
+# picked in English (the whole text is the name); sentences that name a mode stay.
+BETA_NAMES = ("Hockey Ultimate Team", "GM Connected")
+BETA = " (Beta)"
+
+
+def beta_keys(english):
+    """The keys of the texts that are only a beta mode's name, from the English text file."""
+    names = {n.casefold() for n in BETA_NAMES}
+    return {e[1] for e in english.entries if e[1] and e[2] and e[2].strip().casefold() in names}
+
+
+def beta_texts(text, keys):
+    """" (Beta)" after the `keys` texts (beta_keys), " (BETA)" after one in capitals. Texts
+    needing a byte the file cannot encode stay. The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        if e[1] not in keys or not e[2] or BETA.strip().casefold() in e[2].casefold():
+            continue
+        new = e[2].rstrip() + (BETA.upper() if e[2].isupper() else BETA)
+        if all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 # The Online Versus queue's player counts: the game's own server counted them, ours
 # doesn't (the website shows who is online), so they always said 0. They become a
 # single space: the census lines then show nothing. An empty text crashes the game
@@ -286,14 +315,17 @@ def write_names(game, names):
     from legacy_roster.art import loc
     written = 0
     loc_dir = game / "_compiled" / "fe" / "loc"
-    servers = rinkside_keys(loc.LocFile((loc_dir / "nhl_eng_us.db").read_bytes()))
+    english = loc.LocFile((loc_dir / "nhl_eng_us.db").read_bytes())
+    servers = rinkside_keys(english)
+    betas = beta_keys(english)
     for original in sorted(loc_dir.glob("nhl_*.db")):
         raw = original.read_bytes()
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
         if not (overtime_texts(text) + menu_texts(text) + queue_counts(text)
-                + rinkside_texts(text, servers) + server_error_texts(text)) and not named:
+                + rinkside_texts(text, servers) + server_error_texts(text)
+                + beta_texts(text, betas)) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
