@@ -56,6 +56,61 @@ bool HasFocus() {
   return pid == GetCurrentProcessId();
 }
 
+// The SDK's SDL driver posts an event pump to the UI thread on every
+// GetState/GetCapabilities call. The game polls every pad several times a
+// tick, so the sim thread paid a PostMessage syscall per call (~5% of its pass
+// samples in the p1 profiles) and the UI thread pumped SDL nonstop. Reusing a
+// pad's answer for a few ms keeps the pad as fresh as a 250 Hz poll.
+// NHL_INPUT_POLL_MS=<ms> (0 = every call, as before).
+}  // namespace
+
+namespace nhl::input_poll {
+int64_t ReuseTicks() {
+  static const int64_t ticks = [] {
+    const char* v = std::getenv("NHL_INPUT_POLL_MS");
+    const long ms = (v && *v) ? std::strtol(v, nullptr, 10) : 4;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return ms > 0 ? int64_t(ms) * f.QuadPart / 1000 : 0;
+  }();
+  return ticks;
+}
+
+int64_t Now() {
+  LARGE_INTEGER t;
+  QueryPerformanceCounter(&t);
+  return t.QuadPart;
+}
+}  // namespace nhl::input_poll
+
+namespace {
+
+using nhl::input_poll::Now;
+using nhl::input_poll::ReuseTicks;
+
+// Per thread, so no lock: each guest thread that polls keeps its own copy.
+struct CachedState {
+  int64_t at = 0;
+  uint32_t result = 0;
+  rex::input::X_INPUT_STATE state{};
+};
+thread_local CachedState t_state[4];
+
+uint32_t SystemGetState(uint32_t user_index, rex::input::X_INPUT_STATE* out) {
+  auto* is = static_cast<rex::input::InputSystem*>(
+      REX_KERNEL_STATE()->emulator()->input_system());
+  if (!out || user_index >= 4 || !ReuseTicks()) return is->GetState(user_index, out);
+  CachedState& c = t_state[user_index];
+  const int64_t now = Now();
+  if (!c.at || now - c.at >= ReuseTicks()) {
+    c.result = is->GetState(user_index, &c.state);
+    c.at = now;
+  }
+  // Like InputSystem::GetState, the state is written only on success.
+  if (c.result == kXErrorSuccess) std::memcpy(out, &c.state, sizeof(*out));
+  return c.result;
+}
+
 // The game is handed a right-stick press ("Invite Friends" in an online lobby):
 // its friends-list call that follows opens the invite list (src/online).
 void NoteInviteButton(u32 result, const rex::input::X_INPUT_STATE* state) {
@@ -96,9 +151,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     }
   }
 
-  auto* is = static_cast<rex::input::InputSystem*>(
-      REX_KERNEL_STATE()->emulator()->input_system());
-  const auto result = is->GetState(actual_user_index, input_state);
+  const auto result = SystemGetState(actual_user_index, input_state);
   // Overlay open -> the controller stays as connected (or not) as it really is,
   // with a neutral state (zero == no buttons, sticks centered; works for the
   // big-endian guest fields too). Reporting every slot as connected would make
