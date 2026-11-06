@@ -31,6 +31,8 @@ uint32_t ServerAddr();
 uint32_t LocalAddr();
 // True when NHL_ONLINE_IP was given (bind INADDR_ANY to LocalAddr()).
 bool PinnedLocalAddr();
+// True once the online sign-in has begun (its country step ran): the first-run prompts are done.
+bool SignInStarted();
 
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);

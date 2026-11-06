@@ -2451,8 +2451,12 @@ extern "C" REX_FUNC(sub_826F2770) {
 // 0x5000F, which the SDK fails at once, so every sign-in sat out the full 20 s and then went on
 // with the country unknown. The wait now ends once the request is no longer in flight; the
 // country stays unknown, as it did after the 20 s.
+static std::atomic<bool> g_sign_in_started{false};
+bool nhl::online::SignInStarted() { return g_sign_in_started.load(std::memory_order_relaxed); }
+
 REX_EXTERN(__imp__sub_82E6DF78);
 extern "C" REX_FUNC(sub_82E6DF78) {
+  g_sign_in_started.store(true, std::memory_order_relaxed);
   const uint32_t task = ctx.r3.u32, now = ctx.r4.u32;
   if (Cfg().enabled && task && REX_LOAD_U32(task + 16) == 1) {
     PPCContext c = ctx;

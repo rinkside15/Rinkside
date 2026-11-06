@@ -1,16 +1,16 @@
 // Observer menu walk (contract C4): with NHL_OBSERVER=1 the copy reaches the match with no
 // user input. It presses buttons through the scripted pad (src/dev_pad.cpp, a command file)
-// and finds screens from the assets they open (src/loose_tree_device.cpp). The path follows
-// scripts/otp_match.ps1 (P2's walk): language picker, title, first-run prompts and the
-// welcome, Community > Lobby, the mode's room, its first game (Blaze lists only the ticket's),
-// then A at each setup screen until StartMatch; after the match, A on the post-game menu.
+// and finds screens from the assets they open (src/loose_tree_device.cpp): language picker,
+// title, first-run prompts and the welcome, then it joins the token's game as an accepted
+// invite (the website Watch's way, C10), then A at each setup screen until StartMatch; after
+// the match, A on the post-game menu.
 //
 // The pad file is NHL_DEV_PAD when set, else one in %TEMP%. NHL_DEV_PAD_REAL defaults to 1, so
 // a person can still steer the menus by hand if the walk misses a screen; nothing a pad does
 // on this copy reaches the players (the input driver and every send are muted, observer.cpp).
 //
-// Every anchor below is a HYPOTHESIS (no run has logged these screens' opens yet): each wait
-// times out and the walk goes on blind, with the rig's timings.
+// A screen whose movie is already loaded opens nothing (the welcome, the Team Play room were
+// missed that way), so each wait times out and the walk goes on, with the rig's timings.
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +29,7 @@
 #include <rex/logging.h>
 
 #include "src/online/observer.h"
+#include "src/online/online.h"
 
 namespace {
 
@@ -44,9 +45,9 @@ constexpr const char* kAnchors[] = {
     "pressstart.big",             // title overlay
     "nhlmainmenubackground.big",  // main menu
     "nhl_proshopnotification.big",  // the welcome notification (src/branding_assets.cpp)
-    "roomlistscreen.big",         // Community > Lobby: the room list
-    "otproom.big",                // Team Play Lobby room
-    "room.big",                   // Versus Lobby room
+    "selectexperience.big",       // a fresh profile's first-run prompts (hospitalitysettings)
+    "selectstyle.big",
+    "selectcontrols.big",
     "nhlsideselectscreen.big",    // Team Play: side select
     "nhlteamselectscreen.big",    // Versus: select teams
     "01_selectteams08.big",       // HUT: select teams
@@ -124,37 +125,44 @@ void Walk() {
     std::this_thread::sleep_for(2s);
     Send({"A"});
   }
-  // Title: START is ignored until the game is ready.
+  // Title: START is ignored until the game is ready. A fresh profile's first-run prompts come
+  // next and ignore START, so they end this loop too.
   WaitFor({"03_pressstart.big", "pressstart.big"}, boot, 90s);
+  bool first_run = false;
   for (int i = 0; i < 20; ++i) {
     {
       std::lock_guard lock(g_mutex);
-      if (Seen({"nhlmainmenubackground.big", "nhl_proshopnotification.big"}, boot)) break;
+      first_run = Seen({"selectexperience.big", "selectstyle.big", "selectcontrols.big"}, boot);
+      if (first_run || Seen({"nhlmainmenubackground.big", "nhl_proshopnotification.big"}, boot)) break;
     }
     Send({"START"});
     std::this_thread::sleep_for(6s);
   }
-  // A fresh profile's first-run prompts (gamer type, style, controls, favorite team,
-  // tutorial) take one A each; then "connecting", then the welcome.
-  if (!WaitFor({"nhl_proshopnotification.big"}, boot, 25s)) {
-    for (int i = 0; i < 8 && !WaitFor({"nhl_proshopnotification.big"}, boot, 8s); ++i) Send({"A"});
+  // The first-run prompts (gamer type, style, controls, favorite team, tutorial) take one A
+  // each until the sign-in starts; the last ones are popups over the main menu, so one more A
+  // would pick a main menu item.
+  if (first_run) {
+    for (int i = 0; i < 8 && !nhl::online::SignInStarted(); ++i) {
+      Send({"A"});
+      for (int t = 0; t < 32 && !nhl::online::SignInStarted(); ++t) std::this_thread::sleep_for(250ms);
+    }
   }
-  std::this_thread::sleep_for(4s);
+  // The welcome is up within ~10 s of the sign-in starting. The walk goes by the sign-in: the
+  // welcome's movie may be loaded already, so it is not always opened again.
+  for (int t = 0; t < 240 && !nhl::online::SignInStarted(); ++t) std::this_thread::sleep_for(250ms);
+  std::this_thread::sleep_for(8s);
   Send({"A"});  // Continue
   std::this_thread::sleep_for(6s);
-  const Clock::time_point menu = Clock::now();
-  Send({"DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A"});  // Community > Lobby
-  WaitFor({"roomlistscreen.big"}, menu, 40s);
-  std::this_thread::sleep_for(4s);
-  const Clock::time_point rooms = Clock::now();
-  if (mode == Mode::kTeamPlay)
-    Send({"DOWN", "wait 1500", "A"});  // Team Play Lobby
-  else
-    Send({"A"});  // Versus Lobby (the first room); HUT games are 1v1 too (HYPOTHESIS: listed there)
-  WaitFor({"otproom.big", "room.big"}, rooms, 30s);
-  std::this_thread::sleep_for(5s);
+  // Join the token's game as an accepted invite, as the website's Watch does (C10). A room
+  // cannot be walked to it: by now its players have left the room for their match, and the
+  // Team Play Lobby has no View Sessions.
+  const char* token = std::getenv("NHL_OBSERVER_TOKEN");
+  const uint32_t game = token ? uint32_t(std::strtoul(token, nullptr, 10)) : 0;  // <gameId>:...
   const Clock::time_point join = Clock::now();
-  Send({"A", "wait 3000", "A", "wait 3000", "A"});  // the game > Join Game Session > OK
+  if (game)
+    nhl::online::AcceptGameInvite(game);
+  else
+    REXLOG_ERROR("[observer] walk: no game id in NHL_OBSERVER_TOKEN");
 
   // Setup: A at the first screen (Set Ready / Select Teams), A 15 s later (Advance / Select
   // Jerseys), then A at position lock, again every 30 s until the match loads. A mid-match
