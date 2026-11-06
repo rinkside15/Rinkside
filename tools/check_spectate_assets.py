@@ -39,6 +39,11 @@ def check(path, names):
         bad = [line for line in out if any(m in line for m in (" op", "<pool", "<const", "<bad"))]
         if bad:
             return f"undecodable: {bad[:3]}"
+        # EA's named call 0xB1 left no result in this game: the next SetMember read past the
+        # stack and the copy crashed at boot. The game's own movies never use it.
+        unused = [line for line in out if line.split()[1:2] == ["CallNamedFunction"]]
+        if unused:
+            return f"uses an op the game's movies never use: {unused[:2]}"
         if out[-1].split()[1] != "End":
             return "block does not end with End"
         return None

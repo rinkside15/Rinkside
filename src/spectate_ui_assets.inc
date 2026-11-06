@@ -182,7 +182,9 @@ public:
   Script &Mem(const std::string &s) { return Op1(0xAF, s); }      // top = top.s
   Script &Call(const std::string &s) { return Op1(0xB3, s); }     // obj.s(args), kept
   Script &CallPop(const std::string &s) { return Op1(0xB2, s); }  // obj.s(args), dropped
-  Script &CallFn(const std::string &s) { return Op1(0xB1, s); }   // s(args), kept
+  // s(args), kept. The plain CallFunction form, as the game's own movies call setInterval:
+  // they never use EA's named form 0xB1.
+  Script &CallFn(const std::string &s) { S(s); (*this)({0x3D}); return *this; }
   Script &Reg(unsigned r) { (*this)({0xB9, uint8_t(r)}); return *this; }
   Script &Int(int32_t v) {
     if (v == 0) (*this)({0x59});
