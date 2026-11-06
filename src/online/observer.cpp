@@ -30,6 +30,7 @@
 REX_EXTERN(__imp__sub_83214580);
 REX_EXTERN(__imp__sub_83147D98);
 REX_EXTERN(__imp__sub_83148028);
+REX_EXTERN(__imp__sub_82EC4120);
 REX_EXTERN(__imp__sub_83142DB0);
 REX_EXTERN(__imp__sub_8320FA60);
 REX_EXTERN(__imp__sub_8320FD20);
@@ -458,6 +459,20 @@ extern "C" REX_FUNC(sub_8320FBB8) {
 extern "C" REX_FUNC(sub_8320FDE8) {
   __imp__sub_8320FDE8(ctx, base);
   if (On() && ctx.r3.u32 == 1 && InSetupWindow()) ctx.r3.u64 = 0;
+}
+
+// Is `name` (r4) the signed-in user? OSDK's ulcl vfn 0x1C, which the game's local-member lookup
+// (sub_82E77958, game vfn 0x40) asks of every roster entry. A C8 spectator's own entry is '@' +
+// its gamertag (GameManager.cs Spectate) while it is signed in as the gamertag, so no entry was
+// local and the first peer-connected event called through null (run watch-4). Blaze refuses
+// sign-ins that start with '@', so '@' + this user's name is only ever its own spectator entry.
+extern "C" REX_FUNC(sub_82EC4120) {
+  const uint32_t self = ctx.r3.u32, name = ctx.r4.u32;
+  __imp__sub_82EC4120(ctx, base);
+  if ((ctx.r3.u32 & 0xFF) || !On() || !name || REX_LOAD_U8(name) != '@') return;
+  ctx.r3.u64 = self;
+  ctx.r4.u64 = name + 1;
+  __imp__sub_82EC4120(ctx, base);
 }
 
 // STORYTELLER / PRE_FACEOFF enter: the presentation-ready latch, so the observer (which never
