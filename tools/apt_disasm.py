@@ -68,13 +68,14 @@ def big_entries(path):
 class Apt:
     def __init__(self, data, consts):
         self.d, self.c = data, consts
+        self.full = data  # self.d is cut at a function's end while its body is read
         self.count = struct.unpack_from(">I", consts, 24)[0]
         self.seen, self.blocks = set(), []
         self.raw = False
         self.pool = None  # the ConstantPool in effect: constant-file record per index
 
-    def u32(self, p):
-        return struct.unpack_from(">I", self.d, p)[0]
+    def u32(self, p, buf=None):
+        return struct.unpack_from(">I", self.d if buf is None else buf, p)[0]
 
     def cstr(self, p, buf=None):
         b = self.d if buf is None else buf
@@ -200,17 +201,18 @@ class Apt:
                 p = al(p); p += 5
             elif op in (0x9B, 0x8E):
                 p = al(p)
-                fname = self.cstr(self.u32(p))
+                # A function's name and arguments may lie past its enclosing body.
+                fname = self.cstr(self.u32(p), self.full)
                 if op == 0x8E:
                     nargs, regflags, args, size = self.u32(p + 4), self.u32(p + 8), self.u32(p + 12), self.u32(p + 16)
                     params = []
                     for i in range(min(nargs, 32)):
-                        params.append(f"r{self.u32(args + i * 8)}={self.cstr(self.u32(args + i * 8 + 4))}")
+                        params.append(f"r{self.u32(args + i * 8, self.full)}={self.cstr(self.u32(args + i * 8 + 4, self.full), self.full)}")
                     hdr = 28
                     arg = f"{fname}({', '.join(params)}) regs={(regflags >> 16) & 0xFF} flags={regflags & 0xFFFF:#x} size={size:#x}"
                 else:
                     nargs, args, size = self.u32(p + 4), self.u32(p + 8), self.u32(p + 12)
-                    params = [self.cstr(self.u32(args + i * 4)) for i in range(min(nargs, 32))]
+                    params = [self.cstr(self.u32(args + i * 4, self.full), self.full) for i in range(min(nargs, 32))]
                     hdr = 24
                     arg = f"{fname}({', '.join(params)}) size={size:#x}"
                 out.append(f"{at:06x} {pad}{name} {arg}")
