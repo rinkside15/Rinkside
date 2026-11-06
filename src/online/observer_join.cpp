@@ -14,7 +14,9 @@
 // - R: at the restore's entry the checkpoint is written over this copy's own milestone (its
 //   game-start take), with SitcomData, the line bytes, the FightMachine, the sync counter and the
 //   controllers; the restore then loads it as the players' copies load theirs.
-// From R the feeder pushes every record and the x8 catch-up runs to live.
+// From R the feeder pushes every record and the x8 catch-up runs to live. Whistles after that
+// need nothing: the copy is the players' and takes its own milestones. A period end does: the
+// copy parks for want of an FE (below), and joins again the same way at the next faceoff.
 
 #include <atomic>
 #include <cstdlib>
@@ -26,6 +28,7 @@
 #include <regex>
 #include <string>
 
+#include <fmt/format.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -51,6 +54,7 @@ constexpr uint32_t kTeamSides = 0x83C1D26C;
 constexpr uint32_t kFightMachine = 0x83C716D4;
 constexpr uint32_t kSyncCounterBase = 0x83C19FD8;
 constexpr uint32_t kInputSystem = 0x83D18BE8;
+constexpr uint32_t kGameModeFlags = 0x83AC5F60;   // +0x10: online (the restore keeps the LCG)
 constexpr uint32_t kArchiveCapacity = 0x55F0;
 constexpr uint32_t kSynching = 2;
 
@@ -70,6 +74,15 @@ uint32_t g_hold_logged = 0;
 std::optional<nhl::c1::Checkpoint> g_c1;
 std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pending{false};
 uint32_t g_x_index = 0;  // this copy's record index at X's first frame
+// A period-end park (sim thread sets it; the feeder takes it), and the sim thread's last look.
+std::atomic<bool> g_parked{false};
+bool g_was_parked = false;
+std::atomic<bool> g_rejoin{false};  // holding for the faceoff after a park
+// While parked, records keep going in this far behind LIVE, so the next faceoff's X is still
+// ahead when its checkpoint comes (players send it on R, a record or two after X).
+constexpr uint32_t kParkMargin = 90;
+constexpr uint32_t kXWindow = 48;  // records either side of X's index searched for X
+std::string g_window;              // the feeder's thread: the X search so far, for its error
 
 uint32_t Mgr(uint8_t* base) {
   const uint32_t g = REX_LOAD_U32(kG);
@@ -172,6 +185,14 @@ void Load(uint8_t* base, uint32_t mgr) {
     REXLOG_ERROR("[join] no archive to load into (manager {:08X}): not loaded", mgr);
     return;
   }
+  // The restore keeps the archive's gameplay LCG (AD+0xAC) only with the online byte set
+  // (0x8341C974); without it the copy reseeds from its own main RNG and differs from R on. The
+  // FE's online setup sets it; a website-Watch spectator sent from the main menu to the match
+  // load never ran that (run watch-8). Every player's copy has it set.
+  const uint8_t online = REX_LOAD_U8(kGameModeFlags + 0x10);
+  REXLOG_INFO("[join] game mode bytes +5 {} +0xF {} +0x10 {}", REX_LOAD_U8(kGameModeFlags + 5),
+              REX_LOAD_U8(kGameModeFlags + 0xF), online);
+  if (!online) REX_STORE_U8(kGameModeFlags + 0x10, 1);
   std::memcpy(REX_RAW_ADDR(buffer), c.archive.data(), c.archive.size());
   REX_STORE_U32(archive + 8, buffer + uint32_t(c.archive.size()));
   REX_STORE_U32(mgr + 0xC, c.take_tick);
@@ -209,11 +230,19 @@ void JoinReset() {
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
   g_c1.reset();
-  g_entry_pending = g_force_pending = g_restore_pending = false;
+  g_entry_pending = g_force_pending = g_restore_pending = g_parked = false;
+  g_was_parked = false;
+  g_rejoin = false;
 }
 
-JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
-  if (!g_on || g_step == Step::kLive || g_step == Step::kAtX) return JoinAct::kPush;
+JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, uint32_t live) {
+  if (!g_on || g_step == Step::kAtX) return JoinAct::kPush;
+  if (g_step == Step::kLive) {
+    if (!g_parked.exchange(false)) return JoinAct::kPush;
+    g_step = Step::kHold;
+    g_c1.reset();
+    g_rejoin = true;
+  }
   if (!g_n_first) g_n_first = n;
   if (g_step == Step::kPreGame) {
     // The pre-game runs until this copy's own front end is ready (1583 records in run live-j1),
@@ -226,23 +255,60 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
   }
   const uint32_t at = n - g_n_first;  // this record's index on the players' copies
   if (!g_c1) {
-    g_c1 = NewestC1(at);
+    g_c1 = NewestC1(at > kXWindow ? at - kXWindow : 0);
     if (!g_c1) {
       if (g_hold_logged++ % 600 == 0) REXLOG_INFO("[join] no checkpoint for a faceoff at or after record {} yet", at);
-      return JoinAct::kHold;
+      // Parked: the sim takes records (it stays parked), as far behind LIVE as kParkMargin.
+      return g_rejoin && live > n + kParkMargin ? JoinAct::kPush : JoinAct::kHold;
     }
-    REXLOG_INFO("[join] checkpoint for X {} (relay tick {}): dropping {} records", g_c1->x, g_n_first + g_c1->x,
-                g_c1->x - at);
+    REXLOG_INFO("[join] checkpoint for X {} (sequence {}, about relay tick {}): dropping about {} records", g_c1->x,
+                g_c1->seq_x, g_n_first + g_c1->x, int64_t(g_c1->x) - int64_t(at));
   }
-  if (at < g_c1->x) return JoinAct::kDrop;
-  if (queued) return JoinAct::kHold;  // X must be the next record the sim takes
+  // X is the record with the checkpoint's sequence byte and every valid slot's 0x10, near where
+  // the index says: relay ticks and the players' record indices drift apart by a few records
+  // over a match (run relay-4: 8 by record 8212). The sequence wraps every 128 records.
+  if (at + kXWindow < g_c1->x) return JoinAct::kDrop;
+  const uint32_t seq = REX_LOAD_U8(merged + 2);
   const bool barrier = AllValidHave(base, merged + 0xC, 0x10);
-  REXLOG_INFO("[join] X at relay tick {}: sequence {} (checkpoint's {}), all-valid 0x10 {}", n,
-              REX_LOAD_U8(merged + 2), g_c1->seq_x, barrier);
-  if (at != g_c1->x) REXLOG_ERROR("[join] past X ({} > {}): the join will not hold", at, g_c1->x);
+  if (seq != g_c1->seq_x || !barrier) {
+    // What the window held, for the error below: record:sequence, '*' on all-valid 0x10.
+    g_window += fmt::format(" {}:{}{}", at, seq, barrier ? "*" : "");
+    if (at <= g_c1->x + kXWindow) return JoinAct::kDrop;
+    REXLOG_ERROR("[join] no X for checkpoint {} (sequence {}) by record {}: waiting for the next one; window{}",
+                 g_c1->x, g_c1->seq_x, at, g_window);
+    g_window.clear();
+    g_c1.reset();
+    return JoinAct::kHold;
+  }
+  g_window.clear();
+  if (queued) return JoinAct::kHold;  // X must be the next record the sim takes
+  REXLOG_INFO("[join] X at relay tick {} (record {} by the tick, the players' {}): sequence {}", n, at, g_c1->x,
+              g_c1->seq_x);
   g_step = Step::kAtX;
   g_entry_pending = true;
   return JoinAct::kPush;
+}
+
+// AI0's update runs the milestone and SITCOM drivers only in sub-states 0-2; sub-state 3, the
+// scripts' (the STORYTELLER period-end presentation, which a parked copy never leaves without
+// the FE's callback), only polls the scripts (0x8340A798). On X's A tick such a copy's scripts
+// are flushed, as that callback does, and it goes to sub-state 2 (a stoppage, where the drivers
+// run), so ForceSynching runs as from any other start.
+void JoinBeforeATick(PPCContext& ctx, uint8_t* base) {
+  if (!g_force_pending.load()) return;
+  const uint32_t game = REX_LOAD_U32(kCurrentGame);
+  const uint32_t sub = game ? REX_LOAD_U32(game + 0x2C) : 0;
+  if (!game || sub <= 2) return;
+  const uint32_t g = REX_LOAD_U32(kG);
+  if (const uint32_t sm = g ? REX_LOAD_U32(g + 0x17C) : 0) {
+    PPCContext c = Frame(ctx, base);
+    c.r3.u64 = sm;
+    sub_834D51B8(c, base);
+  }
+  REXLOG_INFO("[join] X's A tick in sub-state {} (request {}): scripts flushed, sub-state 2", sub,
+              REX_LOAD_U32(game + 0x30));
+  REX_STORE_U32(game + 0x2C, 2);
+  REX_STORE_U32(game + 0x30, 2);
 }
 
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object) {
@@ -267,8 +333,28 @@ extern "C" REX_FUNC(sub_8337D6E0) {
   if (g_force_pending.load()) REX_STORE_U8(kAd + 0xC9, 1);
 }
 
+// Period ends (f5 finding 6; run relay-3diag). STORYTELLER hands the FE interface (this getter,
+// *0x83B6DD10) the callback sub_8330D1E0 and parks (S+0x3C = 2). Players' FEs run it a few
+// records later, then hold the intermission (game sub-state request 3) until every player's
+// input shows 0x4, about 900 records; their own presentation decides parts of that. A spectator
+// gets no FE there, so it stays parked (no intermission screens nobody dismisses, no callback a
+// late A press could run mid-period), and joins again at the next faceoff (JoinGate).
+constexpr uint32_t kParkFeCall = 0x83328948;  // sub_83328930's call of the getter
+extern "C" REX_FUNC(sub_8289F4C0) {
+  __imp__sub_8289F4C0(ctx, base);
+  if (g_on && nhl::observer::On() && uint32_t(ctx.lr) == kParkFeCall) ctx.r3.u64 = 0;
+}
+
 // The SITCOM driver (AI0, 0x8340A978).
 extern "C" REX_FUNC(sub_8330C830) {
+  if (g_on && nhl::observer::On()) {
+    const bool parked = REX_LOAD_U32(kSitcom) == 10 && REX_LOAD_U32(kSitcom + 0x3C) == 2;
+    if (parked && !g_was_parked) {
+      g_parked = true;
+      REXLOG_INFO("[join] period-end park at record {}: joining again at the next faceoff", nhl::probe::StreamIndex());
+    }
+    g_was_parked = parked;
+  }
   if (!g_force_pending.exchange(false)) return __imp__sub_8330C830(ctx, base);
   ForceSynching(ctx, base);
 }
@@ -278,6 +364,7 @@ extern "C" REX_FUNC(sub_83426430) {
   if (g_restore_pending.exchange(false) && g_c1) {
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
+    g_rejoin = false;
   }
   __imp__sub_83426430(ctx, base);
 }

@@ -488,7 +488,8 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm) {
     if (stuck) break;
     REX_STORE_U8(merged + 3, 2);
     // Live join (observer_join.cpp): the pre-game one record at a time, then nothing before X.
-    const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq));
+    const JoinAct act = JoinGate(base, g_queue[slots[0]].front().n, merged, QueuedRecords(base, ocuq),
+                                 g_live.load(std::memory_order_relaxed));
     if (act == JoinAct::kHold) break;
     if (act == JoinAct::kDrop) {
       for (uint32_t i : slots) g_queue[i].pop_front();

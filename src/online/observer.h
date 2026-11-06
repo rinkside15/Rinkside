@@ -106,15 +106,19 @@ std::vector<uint8_t> NewestSnap();
 // copies send faceoff checkpoints to that port at the address their game reaches the relay on.
 uint16_t RelayPort();
 
-// Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off): what the
-// feeder does with the merged record of relay tick n at guest `merged` before pushing it, with
-// `queued` records in the OCUQ.
+// Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off), and again
+// at the faceoff after each period-end park: what the feeder does with the merged record of
+// relay tick n at guest `merged` before pushing it, with `queued` records in the OCUQ and LIVE
+// at relay tick `live`.
 enum class JoinAct { kPush, kDrop, kHold, kPushAgain };  // kPushAgain: push it, keep it queued
-JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
+JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, uint32_t live);
 void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
 // false on every other frame.
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object);
+// AI0's update, before it runs (src/sim_sync_jobs.cpp): on X's A tick, puts a copy whose
+// sub-state skips the SITCOM driver (a period-end park) where that driver runs.
+void JoinBeforeATick(PPCContext& ctx, uint8_t* base);
 
 // The input driver's slot (sub_8313A930, P5 and after each tick): after the end-of-match
 // switch, keeps the sim ticking with empty records, as the players' own pushes do.
