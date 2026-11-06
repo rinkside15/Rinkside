@@ -26,6 +26,8 @@ class IsoSource : public GameSource {
   bool Open(const std::filesystem::path& input, Error& err) override;
   bool HashDefaultXex(std::string& out_sha256_hex, uint64_t& out_size,
                       Error& err) override;
+  bool ReadDefaultXexHead(std::string& out, size_t max_bytes) override;
+  bool HasRootFile(std::string_view lower_name) override;
   bool List(std::vector<GameFile>& out, Error& err) override;
   bool ExtractAll(const std::filesystem::path& dest_dir,
                   const ProgressFn& progress, Error& err) override;

@@ -1,5 +1,7 @@
 #include "iso_source.h"
 
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <functional>
 
@@ -55,6 +57,26 @@ bool IsoSource::HashDefaultXex(std::string& out_sha256_hex, uint64_t& out_size,
   out_sha256_hex = rex::crypto::sha256(std::string_view(
       reinterpret_cast<const char*>(mm->data()), mm->size()));
   return true;
+}
+
+bool IsoSource::ReadDefaultXexHead(std::string& out, size_t max_bytes) {
+  fsys::Entry* entry = device_->ResolvePath("default.xex");
+  if (!entry || (entry->attributes() & fsys::kFileAttributeDirectory)) return false;
+  const size_t n = std::min<size_t>(max_bytes, entry->size());
+  auto mm = entry->OpenMapped(rex::memory::MappedMemory::Mode::kRead, 0, n);
+  if (!mm || !mm->data() || mm->size() < n) return false;
+  out.assign(reinterpret_cast<const char*>(mm->data()), n);
+  return true;
+}
+
+bool IsoSource::HasRootFile(std::string_view lower_name) {
+  for (const auto& child : device_->root()->children()) {
+    std::string name = child->name();
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name == lower_name) return true;
+  }
+  return false;
 }
 
 void IsoSource::CollectFiles(std::vector<Item>& out) const {

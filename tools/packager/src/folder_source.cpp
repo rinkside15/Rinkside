@@ -148,6 +148,22 @@ bool FolderSource::ExtractAll(const std::filesystem::path& dest_dir,
   return true;
 }
 
+bool FolderSource::ReadDefaultXexHead(std::string& out, size_t max_bytes) {
+  std::ifstream in(xex_path_, std::ios::binary);
+  if (!in) return false;
+  out.assign(max_bytes, '\0');
+  in.read(out.data(), static_cast<std::streamsize>(max_bytes));
+  out.resize(static_cast<size_t>(in.gcount()));
+  return !out.empty();
+}
+
+bool FolderSource::HasRootFile(std::string_view lower_name) {
+  std::error_code ec;
+  for (const auto& de : std::filesystem::directory_iterator(root_, ec))
+    if (ToLower(de.path().filename().string()) == lower_name) return true;
+  return false;
+}
+
 std::string FolderSource::Describe() const {
   return "extracted game folder: " + root_.string();
 }

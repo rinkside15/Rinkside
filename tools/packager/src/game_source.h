@@ -33,6 +33,12 @@ class GameSource {
   virtual bool HashDefaultXex(std::string& out_sha256_hex, uint64_t& out_size,
                               Error& err) = 0;
 
+  // The first max_bytes of the root default.xex (for its title ID and version).
+  virtual bool ReadDefaultXexHead(std::string& out, size_t max_bytes) = 0;
+
+  // Whether the source has this file at its root (case-insensitive name).
+  virtual bool HasRootFile(std::string_view lower_name) = 0;
+
   // Every file (recursive) with its size, for progress totals + disk checks.
   virtual bool List(std::vector<GameFile>& out, Error& err) = 0;
 
