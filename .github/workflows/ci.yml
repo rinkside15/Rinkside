@@ -1,4 +1,4 @@
-# Checks on every push / pull request (GitHub-hosted runners): the match server's
+# Checks on pushes to master and pull requests into it (GitHub-hosted runners): the match server's
 # tests, the Blaze server build, the deploy scripts, the Linux launcher, setup
 # and installer. The game is built by release.yml on the self-hosted release
 # machine (its recompiled code and SDK build are not in git).
@@ -6,7 +6,9 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
 
 jobs:
   matchserver:
