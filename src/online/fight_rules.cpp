@@ -1,10 +1,9 @@
 // EASHL fights: a fight starts only when both players want it (both press Y), never because
-// of a big hit or a hit on a goalie.
+// of a big hit or a hit on a goalie alone.
 //
 // Every fight the game sets up goes through sub_833C7BA0(player, ?, ?, opponent, reason, ...),
-// which offers it: in EASHL that is the "Fight? Y" prompt in the top right corner for the
-// player (or his team), and one Y started the fight with the opponent, who had pressed
-// nothing. The game makes those offers by itself after some plays:
+// which offers it: the "Fight? Y" prompt in the top right corner, and one Y takes it. The game
+// makes those offers by itself after some plays:
 //
 //   sub_83596948  a player was hit: the victim is offered a fight with the hitter (the reason
 //                 comes from a table of hit types), or, when the hitter is a star player,
@@ -15,15 +14,23 @@
 //   sub_83477BA8  a hit event: reasons 13 / 15, to the victim or (sub_833D8DF0) a teammate;
 //   sub_83478358, sub_834784D8  a goalie contact event: reason 21.
 //
-// In an EASHL game (src/online/match_rules.cpp EashlFights: a club game or Team Play with OTP
-// Club Rules on) those offers are not made. The game's other offers (reasons 0, 5, 12, 20)
-// are left alone: the fights both players start. The callers ignore the result
+// A player who wants a fight goes at his opponent with Y (the fight button, input action 30,
+// read for a human's player by sub_83522198): the shove is a hit, its offer is the prompt the
+// other player answers with his own Y. After a big hit nobody pressed Y, and the hit player's
+// side took the prompt alone with one Y. So in an EASHL game (src/online/match_rules.cpp
+// EashlFights: a club game or Team Play with OTP Club Rules on) such an offer is made only
+// when one of the players in it (the player, the opponent, or the hit player a teammate steps
+// in for) pressed Y in the last ~2 seconds (kYWindow of his own input updates); the other one
+// still has to answer it with Y. The game's other offers (reasons 0, 5, 12, 20: the faceoff
+// fight both centres press Y for, scrums) are left alone. The callers ignore the result
 // (sub_833D8DF0 reports a fighter found either way, so its callers make no offer of their own).
 //
 // Every copy in a match decides the same way (fights are simulated in lockstep): the mode
-// comes from the Blaze game's attributes, which all players share.
+// comes from the Blaze game's attributes, which all players share, and the Y presses and the
+// input updates they are counted in are part of the shared simulation.
 
 #include <cstdint>
+#include <cstdlib>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -33,6 +40,7 @@
 #include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_833C7BA0);
+REX_EXTERN(__imp__sub_8330EAB0);
 
 namespace {
 
@@ -55,21 +63,84 @@ const char *Automatic(uint32_t lr) {
   return nullptr;
 }
 
+// Each human player's input updates (sub_83522198 calls) and the update of his last Y.
+constexpr uint32_t kYWindow = 120;  // ~2 s of updates
+struct YPlayer {
+  uint32_t player = 0, updates = 0, last_y = 0;
+  bool pressed = false;
+};
+YPlayer g_y[32];
+uint32_t g_next = 0;
+
+YPlayer *FindY(uint32_t player, bool add) {
+  for (YPlayer &p : g_y)
+    if (p.player == player) return &p;
+  if (!add || !player) return nullptr;
+  YPlayer &p = g_y[g_next++ % (sizeof(g_y) / sizeof(g_y[0]))];
+  p = YPlayer{};
+  p.player = player;
+  return &p;
+}
+
+bool PressedY(uint32_t player) {
+  const YPlayer *p = player ? FindY(player, false) : nullptr;
+  return p && p->pressed && p->updates - p->last_y <= kYWindow;
+}
+
+bool FightTrace() {
+  static const bool on = [] {
+    const char *v = std::getenv("NHL_FIGHT_TRACE");
+    return v && *v == '1';
+  }();
+  return on;
+}
+
 }  // namespace
 
 extern "C" REX_FUNC(sub_833C7BA0) {
   const uint32_t lr = uint32_t(ctx.lr);
+  if (FightTrace())
+    REXLOG_INFO("[fight-trace] offer reason {} player {:08X} opponent {:08X} r4 {} r5 {} caller {:08X}",
+                int32_t(ctx.r7.u32), ctx.r3.u32, ctx.r6.u32, ctx.r4.u32, ctx.r5.u32, lr);
   if (nhl::online::EashlFights()) {
     if (const char *what = Automatic(lr)) {
+      const uint32_t player = ctx.r3.u32, opponent = ctx.r6.u32, hit = ctx.r10.u32;
+      const bool wanted = PressedY(player) || PressedY(opponent) || PressedY(hit);
       static uint32_t logged = 0;
-      if (logged < 50) {
+      if (logged < 100) {
         ++logged;
-        REXLOG_INFO("[fight] EASHL: no fight offered after a {} (reason {})", what, int32_t(ctx.r7.u32));
+        REXLOG_INFO("[fight] EASHL: {} after a {} (reason {}): {}", wanted ? "fight offered" : "no fight offered",
+                    what, int32_t(ctx.r7.u32), wanted ? "a player pressed Y" : "nobody pressed Y");
       }
-      ctx.r3.u64 = 0;
+      if (!wanted) {
+        ctx.r3.u64 = 0;
+        return;
+      }
+      __imp__sub_833C7BA0(ctx, base);
       return;
     }
     REXLOG_INFO("[fight] EASHL: fight offer, reason {} (caller {:08X})", int32_t(ctx.r7.u32), lr);
   }
   __imp__sub_833C7BA0(ctx, base);
+}
+
+// sub_83522198(player, ...): a human player's input update; its Y check is the call to
+// sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28.
+REX_EXTERN(__imp__sub_83522198);
+
+extern "C" REX_FUNC(sub_83522198) {
+  if (YPlayer *p = FindY(ctx.r3.u32, true)) ++p->updates;
+  __imp__sub_83522198(ctx, base);
+}
+
+extern "C" REX_FUNC(sub_8330EAB0) {
+  const uint32_t lr = uint32_t(ctx.lr), action = ctx.r4.u32, player = ctx.r28.u32;
+  __imp__sub_8330EAB0(ctx, base);
+  if (lr == 0x83522FEC && action == 30 && (ctx.r3.u32 & 0xFF)) {
+    if (YPlayer *p = FindY(player, true)) {
+      p->pressed = true;
+      p->last_y = p->updates;
+    }
+    if (FightTrace()) REXLOG_INFO("[fight-trace] Y pressed by player {:08X}", player);
+  }
 }
