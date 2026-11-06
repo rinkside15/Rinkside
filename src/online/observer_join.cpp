@@ -16,8 +16,8 @@
 //   controllers; the restore then loads it as the players' copies load theirs.
 // From R the feeder pushes every record and the x8 catch-up runs to live. Whistles after that
 // need nothing: the copy is the players' and takes its own milestones. At a period end its FE
-// runs the intermission with A taps, and it joins again the same way at the next faceoff
-// (SpectatorATick).
+// runs the intermission with A taps (SpectatorATick) and resumes with the players
+// (observer_alias.cpp, sub_8360C910).
 
 #include <atomic>
 #include <chrono>
@@ -78,14 +78,6 @@ std::atomic<bool> g_entry_pending{false}, g_force_pending{false}, g_restore_pend
 uint32_t g_x_index = 0;  // this copy's record index at X's first frame
 // Until when a spectator's intermission screens get A taps (steady ms; sim thread writes).
 std::atomic<int64_t> g_confirm_until{0};
-// A period-end park (sim thread sets it; the feeder takes it), the sim thread's last look, and
-// the feeder holding for the faceoff after it.
-std::atomic<bool> g_parked{false};
-bool g_was_parked = false;
-std::atomic<bool> g_rejoin{false};
-// After a park, records keep going in this far behind LIVE, so the next faceoff's X is still
-// ahead when its checkpoint comes (players send it on R, a record or two after X).
-constexpr uint32_t kParkMargin = 90;
 constexpr uint32_t kXWindow = 48;  // records either side of X's index searched for X
 std::string g_window;              // the feeder's thread: the X search so far, for its error
 
@@ -235,18 +227,11 @@ void JoinReset() {
   g_step = Step::kPreGame;
   g_n_first = g_hold_logged = 0;
   g_c1.reset();
-  g_entry_pending = g_force_pending = g_restore_pending = g_parked = g_rejoin = false;
-  g_was_parked = false;
+  g_entry_pending = g_force_pending = g_restore_pending = false;
 }
 
-JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, uint32_t live) {
-  if (!g_on || g_step == Step::kAtX) return JoinAct::kPush;
-  if (g_step == Step::kLive) {
-    if (!g_parked.exchange(false)) return JoinAct::kPush;
-    g_step = Step::kHold;
-    g_c1.reset();
-    g_rejoin = true;
-  }
+JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued) {
+  if (!g_on || g_step == Step::kAtX || g_step == Step::kLive) return JoinAct::kPush;
   if (!g_n_first) g_n_first = n;
   if (g_step == Step::kPreGame) {
     // The pre-game runs until this copy's own front end is ready (1583 records in run live-j1),
@@ -262,8 +247,7 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, ui
     g_c1 = NewestC1(at > kXWindow ? at - kXWindow : 0);
     if (!g_c1) {
       if (g_hold_logged++ % 600 == 0) REXLOG_INFO("[join] no checkpoint for a faceoff at or after record {} yet", at);
-      // After a park the sim takes records (the intermission plays on), kParkMargin behind LIVE.
-      return g_rejoin && live > n + kParkMargin ? JoinAct::kPush : JoinAct::kHold;
+      return JoinAct::kHold;
     }
     REXLOG_INFO("[join] checkpoint for X {} (sequence {}, about relay tick {}): dropping about {} records", g_c1->x,
                 g_c1->seq_x, g_n_first + g_c1->x, int64_t(g_c1->x) - int64_t(at));
@@ -295,15 +279,11 @@ JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, ui
 
 // Period ends (f5 finding 6; runs relay-3diag, full-2). STORYTELLER hands the FE the callback
 // sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission
-// screens and holds the intermission until every player's input shows 0x4. Skipping that on a
-// spectator kept its sim right but lost the next period's presentation (no skaters drawn).
-// So a spectator's FE runs the intermission as a player's does, and its screens, which wait for
-// A, get A taps (src/input_block.cpp), which brings the skaters back for the next period. Its
-// walk-out script still waits on something only a player gives (run full-3: it never left
-// STORYTELLER), so from the park on the feeder also holds for the next faceoff's checkpoint and
-// joins there again, from wherever the intermission got to. Taps stop 2 s after the last A tick
-// that saw the intermission (a match that ended).
-void SpectatorATick(PPCContext& ctx, uint8_t* base) {
+// screens and holds the intermission (sub-state 3) until every player's input shows 0x4, which
+// a spectator's FE takes as its own too (observer_alias.cpp). Its screens wait for A, so they
+// get A taps (src/input_block.cpp). Taps stop 2 s after the last A tick that saw the
+// intermission (a match that ended).
+void SpectatorATick(uint8_t* base) {
   if (!On()) return;
   const bool intermission = REX_LOAD_U32(kSitcom) == 10 && REX_LOAD_U32(kSitcom + 0x3C) >= 2;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -311,30 +291,6 @@ void SpectatorATick(PPCContext& ctx, uint8_t* base) {
   if (intermission && g_confirm_until.exchange(now + 2000) < now)
     REXLOG_INFO("[observer] intermission screens: tapping A (record {})", nhl::probe::StreamIndex());
   if (!intermission) g_confirm_until = 0;
-  if (g_on && intermission && !g_was_parked) {
-    g_parked = true;
-    REXLOG_INFO("[join] period-end park at record {}: joining again at the next faceoff", nhl::probe::StreamIndex());
-  }
-  g_was_parked = intermission;
-
-  // X's A tick from the intermission: AI0 runs the milestone and SITCOM drivers only in
-  // sub-states 0-2, and the intermission is sub-state 3 (scripts, 0x8340A798). The scripts are
-  // flushed and the copy goes to sub-state 2 (a stoppage), so ForceSynching runs as from any
-  // other start.
-  if (!g_force_pending.load()) return;
-  const uint32_t game = REX_LOAD_U32(kCurrentGame);
-  const uint32_t sub = game ? REX_LOAD_U32(game + 0x2C) : 0;
-  if (!game || sub <= 2) return;
-  const uint32_t g = REX_LOAD_U32(kG);
-  if (const uint32_t sm = g ? REX_LOAD_U32(g + 0x17C) : 0) {
-    PPCContext c = Frame(ctx, base);
-    c.r3.u64 = sm;
-    sub_834D51B8(c, base);
-  }
-  REXLOG_INFO("[join] X's A tick in sub-state {} (request {}): scripts flushed, sub-state 2", sub,
-              REX_LOAD_U32(game + 0x30));
-  REX_STORE_U32(game + 0x2C, 2);
-  REX_STORE_U32(game + 0x30, 2);
 }
 
 bool AutoConfirm() {
@@ -376,7 +332,6 @@ extern "C" REX_FUNC(sub_83426430) {
   if (g_restore_pending.exchange(false) && g_c1) {
     Load(base, ctx.r3.u32);
     g_step = Step::kLive;
-    g_rejoin = false;
   }
   __imp__sub_83426430(ctx, base);
 }

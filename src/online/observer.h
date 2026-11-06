@@ -106,19 +106,18 @@ std::vector<uint8_t> NewestSnap();
 // copies send faceoff checkpoints to that port at the address their game reaches the relay on.
 uint16_t RelayPort();
 
-// Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off), and again
-// at the faceoff after each period end: what the feeder does with the merged record of relay
-// tick n at guest `merged` before pushing it, with `queued` records in the OCUQ and LIVE at
-// relay tick `live`.
+// Live join at the latest faceoff (observer_join.cpp; NHL_LIVE_JOIN=0 turns it off): what the
+// feeder does with the merged record of relay tick n at guest `merged` before pushing it, with
+// `queued` records in the OCUQ.
 enum class JoinAct { kPush, kDrop, kHold, kPushAgain };  // kPushAgain: push it, keep it queued
-JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued, uint32_t live);
+JoinAct JoinGate(uint8_t* base, uint32_t n, uint32_t merged, uint32_t queued);
 void JoinReset();  // at StartMatch
 // The skip check's start on X's first frame: sets the capturing copy's counter and staged flags;
 // false on every other frame.
 bool JoinApplyXEntry(uint8_t* base, uint32_t skip_object);
 // AI0's update, each A tick before it runs (src/sim_sync_jobs.cpp): a spectator's intermission
-// (A taps, the join again at the next faceoff) and X's A tick from it.
-void SpectatorATick(PPCContext& ctx, uint8_t* base);
+// screens get A taps.
+void SpectatorATick(uint8_t* base);
 // A spectator's FE is on its intermission screens, which wait for A: the input path taps A
 // (src/input_block.cpp). Any thread.
 bool AutoConfirm();

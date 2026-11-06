@@ -17,7 +17,8 @@
 //   branches (0x83142550, 0x83142638, sub_8311BD60) would treat player 12's drop as this
 //   copy's. Both run with gd+0xA4 = 13, which no record or slot carries, then get it back.
 // - the local slot byte 0x83D18BF1 in "own flag" tests: sub_8360C910(NIS + 0x14, slot, mask)
-//   at the call sites listed below. They answer 0, as a free index's never-filled entry does.
+//   at the call sites listed below. They answer 0, as a free index's never-filled entry does,
+//   except the FE's 0x4 tests, which answer as on any spectator (sub_8360C910 below).
 // The own-flag writers (sub_8360D630, sub_8360E4D8) are already off: observer.cpp clears the
 // slot's valid byte after SetLocalSlot.
 
@@ -104,10 +105,25 @@ extern "C" REX_FUNC(sub_831423E0) {
 
 // Flag test (r3 flag block, r4 slot, r5 mask): true if the slot's flags carry the mask.
 extern "C" REX_FUNC(sub_8360C910) {
-  if (Aliased() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) && ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
+  if (nhl::observer::On() && ctx.r4.u32 == REX_LOAD_U8(kLocalSlot) && ctx.r3.u32 == REX_LOAD_U32(kNis) + 0x14 &&
       std::binary_search(kOwnFlagTests.begin(), kOwnFlagTests.end(), uint32_t(ctx.lr))) {
-    ctx.r3.u64 = 0;
-    return;
+    // The FE leaves an intermission or a pause (sub-state 3) only once its own entry shows 0x4
+    // and then every valid one does (sub_829EF0F8: 0x829EF1CC, 0x829EF1FC, then game+0x30 = the
+    // saved sub-state at 0x829EF2A4). A spectator's own entry never shows it, so its copy stayed
+    // paused while the players resumed (run pd-2: game+0x2C 3 from record 2100 until the forced
+    // join at 2999; the players resumed at 2993). Its own 0x4 is everyone's: it resumes on the
+    // record the players' copies do.
+    if (ctx.r5.u32 == 4) {
+      PPCContext c = ctx;
+      c.r4.u64 = 4;
+      sub_8360DAD8(c, base);  // every valid entry shows it (a leaf: no frame needed)
+      ctx.r3.u64 = c.r3.u64;
+      return;
+    }
+    if (Aliased()) {
+      ctx.r3.u64 = 0;
+      return;
+    }
   }
   __imp__sub_8360C910(ctx, base);
 }
