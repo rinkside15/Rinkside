@@ -88,7 +88,9 @@ themselves show.
    updated) and each rscmd_* once. `src/spectate_ui.cpp` hooks the cache searches so names
    with `rinkside/rs` miss. Measured in the menus: one rsstate open a second, and one such
    entry in the list after 60 s. ServeAsset runs before the `NHL_LOG_ASSET_OPENS` log,
-   so that log never shows these files.
+   so that log never shows these files. `NHL_APT_TRACE=1` logs the menus' own `trace()`
+   lines as `[apt] ...` (screen changes, OSDK events, NPlayerStrategy), which is how the
+   go-to-match path was followed.
 2. **URL mapping:** `game/rinkside/rsstate.swf` → `fe\ion\game\rinkside\rsstate.big` (as
    `game/asFiles/pods/DraftManager.swf` → `fe/ion/game/asfiles/pods/draftmanager.big`).
 3. **Appended blocks run:** the Apt loader follows the new frame item list and runs an
