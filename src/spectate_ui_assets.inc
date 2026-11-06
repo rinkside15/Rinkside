@@ -313,7 +313,7 @@ private:
   std::vector<Function> functions_;
 };
 
-// The menu movie StateMovie builds on, read once by PrepareSpectateAssets.
+// The menu movie StateMovie builds on, read once a launch by PrepareAssets.
 std::mutex g_state_mutex;
 std::shared_ptr<const Bytes> g_state_base;
 

@@ -20,7 +20,7 @@ struct SpectateState {
 void PrepareSpectateAssets(const std::filesystem::path &compiled_root,
                            const std::filesystem::path &writable_cache);
 
-// rsstate.big for `state`; nullptr before PrepareSpectateAssets has run or when it failed.
+// rsstate.big for `state`; nullptr before PrepareAssets has run or when it failed.
 std::shared_ptr<const std::vector<uint8_t>> SpectateStateMovie(const SpectateState &state);
 
 }  // namespace nhl::branding

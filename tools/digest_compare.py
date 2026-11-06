@@ -34,7 +34,8 @@ def load(path):
     with open(path) as f:
         for line in f:
             if line.startswith("index"):
-                rows.columns = line.strip().split(",")[4:]
+                # a_us and live (last) time the tick; they are not state.
+                rows.columns = [c for c in line.strip().split(",")[4:] if c not in ("a_us", "live")]
             elif line.strip() and not line.startswith("#"):
                 p = line.strip().split(",")
                 rows.setdefault((int(p[0]), int(p[1])), p[3:])
