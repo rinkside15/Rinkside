@@ -7,8 +7,10 @@
 #include <mutex>
 #include <string>
 
+#include <rex/hook.h>
 #include <rex/logging.h>
 
+#include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
 #include "src/spectate_ui_assets.h"
 
@@ -65,7 +67,44 @@ void Run(const std::string &command) {
     nhl::observer::RequestLeave();
 }
 
+// Apt lists every loaded movie by name (sub_824963E8 finds one), and loadMovie (sub_82497A98)
+// reuses a listed one. A movie leaves the list only once its last clip lets go, and that
+// release is deferred past the next load, which finds it again: rsstate and each rscmd_*
+// were opened once a launch. For those names both of loadMovie's searches miss (the loaded
+// lookup sub_824968A8 and the get-or-create sub_82496950), so every load opens the file.
+// The new entry goes to the list's head, so later finds by name reach it; old ones leave
+// as their clips let go.
+thread_local bool t_fresh = false;
+
+// r5 of the searches: the name, an Apt string handle (u16 refs, u16 length, chars at +8).
+bool Ours(uint8_t *base, uint32_t handle) {
+  const uint32_t s = REX_LOAD_U32(handle);
+  const uint16_t n = REX_LOAD_U16(s + 2);
+  const uint8_t *chars = base + s + 8 + REX_PHYS_HOST_OFFSET(s + 8);
+  std::string name(reinterpret_cast<const char *>(chars), std::min<uint16_t>(n, 260));
+  std::transform(name.begin(), name.end(), name.begin(),
+                 [](unsigned char c) { return char(c == '\\' ? '/' : std::tolower(c)); });
+  return name.find("rinkside/rs") != std::string::npos;
+}
+
 }  // namespace
+
+REX_HOOK_RAW(sub_824968A8) {
+  t_fresh = Ours(base, ctx.r5.u32);
+  __imp__sub_824968A8(ctx, base);
+  t_fresh = false;
+}
+
+REX_HOOK_RAW(sub_82496950) {
+  t_fresh = Ours(base, ctx.r5.u32);
+  __imp__sub_82496950(ctx, base);
+  t_fresh = false;
+}
+
+REX_HOOK_RAW(sub_824963E8) {
+  if (!t_fresh) return __imp__sub_824963E8(ctx, base);
+  REX_STORE_U32(ctx.r3.u32, 0);  // not found; r3 stays the out pointer, as the original returns
+}
 
 std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
   if (path.size() < 20) return nullptr;

@@ -77,10 +77,14 @@ themselves show.
 
 ## To check (HYPOTHESIS, first run)
 
-1. **Movie loads reopen the file.** A new empty clip at the same depth replaces the last
-   one and `loadMovie` opens `rsstate.big` again every second. If the loader caches a
-   movie by path, state never updates: check `NHL_LOG_ASSET_OPENS=1` for one
-   `fe\ion\game\rinkside\rsstate.big` open per second, and one `rscmd_*` open per command.
+1. **Movie loads reopen the file.** FALSE as first built, fixed (2026-11-05). Apt keeps
+   loaded movies in a list by name, and loadMovie (sub_82497A98) reuses a listed one; a
+   movie leaves the list only when its last clip lets go, and that release comes after the
+   next load has found it again. So rsstate.big was opened once a launch (the state never
+   updated) and each rscmd_* once. `src/spectate_ui.cpp` hooks the cache searches so names
+   with `rinkside/rs` miss. Measured in the menus: one rsstate open a second, and one such
+   entry in the list after 60 s. ServeAsset runs before the `NHL_LOG_ASSET_OPENS` log,
+   so that log never shows these files.
 2. **URL mapping:** `game/rinkside/rsstate.swf` → `fe\ion\game\rinkside\rsstate.big` (as
    `game/asFiles/pods/DraftManager.swf` → `fe/ion/game/asfiles/pods/draftmanager.big`).
 3. **Appended blocks run:** the Apt loader follows the new frame item list and runs an

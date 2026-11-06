@@ -14,7 +14,9 @@
 // (src/spectate_ui.cpp): it loads small movies from fe/ion/game/rinkside/ with
 // loadMovie. The loose-tree device hands every open to spectate_ui::ServeAsset, which
 // answers rsstate.big with a movie whose one action sets _global.rsSpec to the current
-// state, and treats an open of rscmd_<name>.big as that command.
+// state, and treats an open of rscmd_<name>.big as that command. Apt reuses a movie it
+// already holds by name, so spectate_ui.cpp makes its cache miss for these names: every
+// loadMovie of them opens the file.
 //
 // Apt facts used (read with tools/apt_disasm.py; none of this has run):
 // - DefineFunction2 is 0x8E, then aligned: name, argument count, registers << 16 | flags,
@@ -334,10 +336,14 @@ void IsLive(Script &a, unsigned reg) {
   a.S("RSLIVE").Int(1).Reg(reg).S("GetAttribute").Op({K::kCallMethod});
   a.S("1").Op({K::kEquals});
 }
-// <clip>.createEmptyMovieClip(name, depth).loadMovie(<url on the stack>); `clip` pushes
-// the parent clip. A new clip at the same depth replaces the last one, so every call
-// opens the file again (HYPOTHESIS: the Apt loader does not cache a movie by path).
+// <clip>[name].removeMovieClip(); <clip>.createEmptyMovieClip(name, depth).loadMovie(<url
+// on the stack>); `clip` pushes the parent clip. The last clip goes first, so it lets go of
+// its movie; the load opens the file again because spectate_ui.cpp keeps these names out
+// of Apt's movie cache (verified: one rsstate open a second, one cached entry).
 template <class Clip> void LoadInto(Script &a, const char *name, int depth, Clip clip) {
+  a.Int(0);
+  clip();
+  a.Mem(name).CallPop("removeMovieClip");
   a.Int(1).Int(depth).S(name).Int(2);
   clip();
   a.S("createEmptyMovieClip").Op({K::kCallMethod}).CallPop("loadMovie");
