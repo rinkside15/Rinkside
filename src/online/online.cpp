@@ -2223,6 +2223,15 @@ extern "C" REX_FUNC(sub_82BCB3C0) {
   if (Cfg().trace) REXLOG_INFO("[online] tuner set check: not current -> treated as current");
   __imp__sub_82BCB360(ctx, base);
 }
+// The same for a failed download (sub_82BCB480, r5 != 1; 1 is a cancel): a spectator's check
+// ends there (EVENT_TUNER_DOWNLOAD_FAILURE_UNDEFINED), and its loading screen then stopped on
+// "Dynamic Ratings could not be downloaded".
+REX_EXTERN(__imp__sub_82BCB480);
+extern "C" REX_FUNC(sub_82BCB480) {
+  if (!Cfg().enabled || ctx.r5.u32 == 1) return __imp__sub_82BCB480(ctx, base);
+  if (Cfg().trace) REXLOG_INFO("[online] tuner set download failed -> treated as current");
+  __imp__sub_82BCB360(ctx, base);
+}
 
 // --- EASHL and HUT Seasons with fewer items --------------------------------------------
 // The Online Seasons hubs add their items through sub_82C43360(menu, label, id, enabled):
