@@ -105,15 +105,24 @@ function StartObserver {
     $env:NHL_OBSERVER_TOKEN = $answer.token
     $env:NHL_OBSERVER_STREAM = "127.0.0.1:" + ($answer.relay -split ":")[-1]
     $env:NHL_OBSERVER_MODE = $answer.mode
-    Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue   # it walks its own menus
+    # It walks its own menus through this file; the script adds only screenshots.
+    $env:NHL_DEV_PAD = Join-Path $dir "pad.txt"
+    Set-Content -Encoding ascii $env:NHL_DEV_PAD ""
     Start-Process -FilePath (Join-Path $repo $Exe) -WorkingDirectory $dir -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir 'nhllegacy_p3.log')`""
     ) | Out-Null
-    foreach ($k in "NHL_OBSERVER", "NHL_OBSERVER_TOKEN", "NHL_OBSERVER_STREAM", "NHL_OBSERVER_MODE") { Remove-Item "Env:$k" }
+    foreach ($k in "NHL_OBSERVER", "NHL_OBSERVER_TOKEN", "NHL_OBSERVER_STREAM", "NHL_OBSERVER_MODE", "NHL_DEV_PAD") { Remove-Item "Env:$k" }
     $script:obsStarted = $true
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+}
+# The observer's screen every 15 s from its start.
+function ObserverShot {
+    if (-not $obsStarted -or $clock.Elapsed.TotalSeconds - $obsShotAt -lt 15) { return }
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+    Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
 }
 $obsStarted = $false
 function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
@@ -253,6 +262,7 @@ try {
     $playStart = $clock.Elapsed.TotalSeconds
     Until "the end of play" ($Seconds + 30) {
         if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
+        ObserverShot
         Marked 1 "done"
     }
     # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.
