@@ -1,4 +1,4 @@
-﻿# STATUS: server-hosted netcode (branch custom-spectating)
+# STATUS: server-hosted netcode (branch custom-spectating)
 
 Updated 2026-11-05. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`. Research: `docs/netcode-research/`. Only custom-spectating is pushed.
 
