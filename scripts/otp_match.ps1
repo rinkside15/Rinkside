@@ -141,7 +141,6 @@ if ($Lock) {
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $ok = $false
 try {
-    $fresh = -not (Get-ChildItem (Join-Path $ol "p1\user") -ErrorAction SilentlyContinue)
     foreach ($n in 1, 2, 3) {
         # The game appends to its log: an old one would fool Draws and the "mark done" wait.
         Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_*.*"),
@@ -154,12 +153,17 @@ try {
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count 2 -Exe $Exe -GameRoot $GameRoot | Out-Null
-    Say "started (fresh profiles: $fresh)"
+    Say "started"
 
-    # Title: START is ignored until the game is ready; the menus draw 85+ a frame, the title ~62.
+    # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
+    # the legal screen opens db\nhlng.db (launch_time.ps1). Then the title: START is ignored until
+    # the game is ready; the menus draw 85+ a frame, the title ~62.
     $last = @{ 1 = -9; 2 = -9 }
     Until "past the title" 150 {
         foreach ($n in 1, 2) {
+            $legal = Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "\[db-open\] db\\nhlng\.db" `
+                -Quiet -ErrorAction SilentlyContinue
+            if (-not $legal) { Send $n @("A 100"); continue }
             $d = Draws $n
             if ($d -ge 55 -and $d -lt 85 -and $clock.Elapsed.TotalSeconds - $last[$n] -ge 3) {
                 if ($last[$n] -lt 0) { Send $n @("shot p_01_title") }
@@ -168,9 +172,16 @@ try {
         }
         (Draws 1) -ge 85 -and (Draws 2) -ge 85
     }
-    if ($fresh) {   # gamer type, gameplay style, controller settings, favorite team, tutorial
-        Both @("wait 6000", "A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
-        Pause 45
+    # A profile that never finished the first-run prompts (gamer type, gameplay style, controller
+    # settings, favorite team, tutorial) stops there and never goes online, whether or not its
+    # folder exists: answer them for a copy not signed in soon after the title.
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and -not ((Blaze "Player1: logged in") -and (Blaze "Player2: logged in"))) { Pause 0.5 }
+    foreach ($n in 1, 2) {
+        if (-not (Blaze "Player$($n): logged in")) {
+            Say "Player$n at the first-run prompts"
+            Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
+        }
     }
     # "Connecting to the RinkSide servers", the welcome message (Continue), then
     # Community > Lobby and the room. Each copy goes as soon as it is signed in.
