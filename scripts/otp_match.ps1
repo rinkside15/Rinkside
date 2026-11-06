@@ -138,7 +138,7 @@ $obsStarted = $false
 $p3MenuAt = -1
 function P3ToMenu {
     if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
-    Send 3 @("wait 4000", "A", "wait 4000", "shot p_03_main")
+    Send 3 @("wait 8000", "A", "wait 4000", "shot p_03_main")
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
@@ -225,12 +225,17 @@ try {
             Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
         }
     }
-    # "Connecting to the RinkSide servers", the welcome message (Continue), then
-    # Community > Lobby and the room. Each copy goes as soon as it is signed in.
+    # "Connecting to the RinkSide servers", the welcome message (Continue), then the room list
+    # and the room. Each copy goes as soon as it is signed in. The menus are the installed
+    # pack's: since the menu revamp (#95) the main menu has no Community, and the lobby is
+    # Featured > EA SPORTS Hockey League (4 down from Play) > Lobby (1 down).
     $room = if ($Versus) { @("A", "wait 6000") }   # Versus Lobby (the first room)
             else { @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
-    $toRoom = @("wait 4000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
-        "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    # The welcome is up within ~8 s of the sign-in (observer_walk.cpp waits as long); an A
+    # before it shifts every later press (run watch-6 ended in Leaderboards).
+    $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
+        "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 1500", "A", "wait 5000",
+        "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
     $sent = @{}
     Until "both in the room" 120 {
         foreach ($n in 1, 2) {
