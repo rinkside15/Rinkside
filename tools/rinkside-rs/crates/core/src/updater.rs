@@ -132,9 +132,12 @@ pub fn run_update(
     install: Option<&Path>,
     cache_file: PathBuf,
     progress: &AtomicU32,
+    token: &str,
 ) -> Result<UpdateResult, String> {
+    // The account's token ("" signed out): the staging server serves devs only.
+    let get = |path: &str| http::request("GET", server, path, http::Body::None, token);
     let mut r = UpdateResult::default();
-    let m = http::get(server, &format!("{}/manifest.json", channel()));
+    let m = get(&format!("{}/manifest.json", channel()));
     if m.status == 404 {
         return Ok(r); // the server publishes no updates for this system
     }
@@ -162,7 +165,7 @@ pub fn run_update(
         if hashes.sha(&target) == sha {
             continue;
         }
-        let d = http::get(server, &format!("{}/{}", channel(), http::url_path(&format!("{}/{rel}", r.version))));
+        let d = get(&format!("{}/{}", channel(), http::url_path(&format!("{}/{rel}", r.version))));
         if !d.ok() {
             return Err(format!("downloading {rel}: {}", d.error));
         }
@@ -248,4 +251,63 @@ pub fn release_version(app_dir: &Path) -> String {
 /// Only a packaged release updates itself, not a development tree.
 pub fn packaged_release(app_dir: &Path) -> bool {
     app_dir.join("payload").join("manifest.toml").is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicU32;
+
+    /// Serves `answers` (body bytes, one connection each) and hands back each request's head.
+    fn serve(answers: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for body in answers {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(s.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line.to_ascii_lowercase());
+                }
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(&body);
+                heads.push(head);
+            }
+            heads
+        });
+        (base, t)
+    }
+
+    fn update(token: &str) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("rinkside-update-test-{}-{}", std::process::id(), token.len()));
+        let _ = std::fs::create_dir_all(&dir);
+        let manifest = serde_json::json!({"version": "1.0", "files": [{"path": "a.txt", "sha256": crate::sha256_hex(b"hi")}]});
+        let (base, server) = serve(vec![manifest.to_string().into_bytes(), b"hi".to_vec()]);
+        let r = super::run_update(&base, &dir, None, dir.join("hashes.json"), &AtomicU32::new(0), token);
+        assert_eq!(r.unwrap().changed, 1);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hi");
+        let _ = std::fs::remove_dir_all(&dir);
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn sends_the_token_with_the_manifest_and_files() {
+        // The staging server serves updates to signed-in devs only.
+        let heads = update("tok123");
+        assert_eq!(heads.len(), 2);
+        assert!(heads.iter().all(|h| h.contains("authorization: bearer tok123\r\n")), "{heads:?}");
+    }
+
+    #[test]
+    fn works_signed_out() {
+        // Production serves updates to anyone.
+        assert!(update("").iter().all(|h| !h.contains("authorization")));
+    }
 }

@@ -372,12 +372,12 @@ impl App {
             return;
         }
         self.update_progress.store(0, Ordering::Relaxed);
-        let server = self.cfg.server.clone();
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
         let app_dir = self.exe_dir.clone();
         let install = (!self.cfg.install_dir.is_empty()).then(|| self.install_path());
         let progress = Arc::clone(&self.update_progress);
         self.update.run(move || {
-            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress)
+            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress, &token)
         });
     }
 
