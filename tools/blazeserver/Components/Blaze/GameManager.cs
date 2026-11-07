@@ -110,8 +110,7 @@ internal class GameManager : GameManagerBase.Server
         if (data.mGameAttribs == null ||
             MatchRules.Any(r => Normal(r, data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
-        var capacity = data.mSlotCapacities.Sum(c => (int)c);
-        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= capacity;
+        return game.ReplicatedGamePlayers.Count + reserved.GetValueOrDefault(data.mGameId) + queued.Size <= game.PlayerCapacity();
     }
 
     private static async Task JoinOpenGame(ServerGame game, QueuedPlayer queued)
@@ -132,6 +131,7 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        RefuseObserver(host);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
 
@@ -181,12 +181,12 @@ internal class GameManager : GameManagerBase.Server
     }
 
     // Online Versus (OSDK game mode 1: ranked and unranked quick and custom matches, a
-    // friend's game) plays on a dedicated game server like Online Team Play when
-    // VersusOnGameServer is on. Peer hosted, the host's game ran the match and waited for
-    // the other game's input every tick, so one player's lag froze both games; on the game
-    // server the match runs at its own pace and a lagging player falls behind alone.
+    // friend's game) and HUT (mode 6) play on a dedicated game server like Online Team Play
+    // when VersusOnGameServer is on. Their 2-player comm still waits for a late input on the
+    // game server unless both games run NHL_VERSUS_REPEAT=1 (src/online/versus_repeat.cpp),
+    // which repeats that player's last input instead; never mix the two in one game.
     private static bool IsVersus(string? mode, int players) =>
-        Program.ZamboniConfig.VersusOnGameServer && mode == "1" && players <= 2;
+        Program.ZamboniConfig.VersusOnGameServer && mode is ("1" or "6") && players <= 2;
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)
@@ -233,6 +233,7 @@ internal class GameManager : GameManagerBase.Server
         // build only allowed mode 6, the Xbox build searches ranked as mode 1.
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        RefuseObserver(serverPlayer);
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
@@ -268,17 +269,53 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<JoinGameResponse> JoinGameAsync(JoinGameRequest request, BlazeRpcContext context)
     {
+        // An observer joins the game its ticket names, whichever it asked for.
+        if (ObserverCaller(context) is { } observer)
+        {
+            var observed = ServerManager.GetServerGame(observer.Observer!.GameId) ??
+                           throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
+            observed.AddObserver(observer, Program.ZamboniConfig.ObserverAliasSlot);
+            return new JoinGameResponse { mGameId = observed.ReplicatedGameData.mGameId, mJoinState = JoinState.JOINED_GAME };
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId) ?? FindByInviter(request) ?? FindByXnetSession(request.mGameId);
         Logger.Info($"{context.Connection.ID}: joinGame {request.mGameId:X8} (method {request.mJoinMethod}, " +
                     $"user {request.mUser.mExternalId:X16}) -> {(serverGame == null ? "no such game" : "game " + serverGame.ReplicatedGameData.mGameId)}");
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
-        if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        // C8: a player joining a match in progress that takes spectators watches it instead.
+        var joiner = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (joiner != null && ServerManager.GetServerGame(joiner) == null &&
+            request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
+            Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
+            return Spectate(serverGame, joiner);
 
-        if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+        // Joining a match in progress changes a relay game's roster mid-match, re-sends Ready and
+        // restarts everyone's lag grace, yet the relay admits such a joiner on purpose (1448ff3).
+        // Until the logged attempts show whether these joins happen and work, only
+        // RefuseInGameJoins refuses them (security fix 2).
+        var inGame = serverGame.ReplicatedGameData.mGameState == GameState.IN_GAME;
+        if (inGame && Program.ZamboniConfig.RefuseInGameJoins)
+        {
+            LogInGameJoin(serverGame, request, "refused");
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_IN_PROGRESS);
+        }
 
-        await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
+        try
+        {
+            if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
+
+            var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+
+            if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+
+            await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
+        }
+        catch (Exception e) when (inGame)
+        {
+            LogInGameJoin(serverGame, request, "failed-" + (e is BlazeRpcException rpc ? ((Blaze3RpcError)rpc.ErrorCode).ToString() : e.GetType().Name));
+            throw;
+        }
+        if (inGame) LogInGameJoin(serverGame, request, "joined");
         UpdateGameLobbies();
         return new JoinGameResponse
         {
@@ -287,13 +324,27 @@ internal class GameManager : GameManagerBase.Server
         };
     }
 
+    // One line per join attempt into a match in progress, for telemetry to count.
+    private static void LogInGameJoin(ServerGame game, JoinGameRequest request, string outcome)
+    {
+        var data = game.ReplicatedGameData;
+        Logger.Info($"ingame-join game={data.mGameId} mode={BlazePolicy.DigitsOnly(data.mGameAttribs?.GetValueOrDefault("OSDK_gameMode"))} " +
+                    $"topology={data.mNetworkTopology} method={request.mJoinMethod} " +
+                    $"players={game.ReplicatedGamePlayers.Count}/{data.mSlotCapacities.Sum(c => c)} outcome={outcome}");
+    }
+
     // A friend's Xbox invite (or joining a friend) names the player, not the game:
     // no game id, mUser is the inviter (src/online: XInviteSend through the match server).
+    // A website Watch (RequestSpectate) has no inviter: its accepted invite names the game id
+    // with "RSWP" in the top half (src/online/online.cpp AcceptGameInvite).
+    private const ulong GameIdInviterTag = 0x52535750;
+
     private static ServerGame? FindByInviter(JoinGameRequest request)
     {
         if (request.mGameId != 0 || (request.mJoinMethod != JoinMethod.JOIN_BY_INVITES &&
                                      request.mJoinMethod != JoinMethod.JOIN_BY_PLAYER)) return null;
         var user = request.mUser;
+        if (user.mExternalId >> 32 == GameIdInviterTag) return ServerManager.GetServerGame((uint)user.mExternalId);
         foreach (var player in ServerManager.GetServerPlayers().Values)
         {
             var id = player.UserIdentification;
@@ -422,19 +473,27 @@ internal class GameManager : GameManagerBase.Server
     // match exactly (OSDK_matchExact: the mode, a club's id, a room), the game has that value.
     // A lobby room's list (RoomId) takes every game one of the room's members is in, but an
     // invite-only one (Create Game Session's Private: not open to browsing), which only the
-    // players invited to it see.
-    private static bool Matches(GameList list, ServerGame game)
+    // players invited to it see. roomMembers: the room's members' account ids, read once per
+    // list (a room list's filter).
+    private static bool Matches(GameList list, ServerGame game, HashSet<long>? roomMembers)
     {
         var data = game.ReplicatedGameData;
+        // An observer's lists hold its ticket's game only, in any state (C4: the first entry is
+        // the game it walks to).
+        if (list.Player.Observer is { } ticket) return data.mGameId == ticket.GameId;
         if (list.RoomId != 0)
         {
             if (!data.mGameSettings.HasFlag(GameSettings.OpenToBrowsing) &&
                 !game.ServerPlayers.ContainsKey(list.Player.UserIdentification.mAccountId)) return false;
-            var members = RoomsComponent.PlayersOf(list.RoomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
-            return game.ServerPlayers.Keys.Any(members.Contains);
+            var members = roomMembers ?? RoomMembers(list.RoomId);
+            foreach (var id in game.ServerPlayers.Keys)
+                if (members.Contains(id)) return true;
+            return false;
         }
-        if (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING) return false;
-        if (!game.HasSpaceForPlayer()) return false;
+        // C8: a match in progress that takes spectators is listed too; joining it watches it.
+        bool watchable = data.mGameState == GameState.IN_GAME && Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow);
+        if (!watchable && (data.mGameState != GameState.PRE_GAME && data.mGameState != GameState.INITIALIZING || !game.HasSpaceForPlayer()))
+            return false;
         var request = list.Request;
         if (!string.IsNullOrEmpty(request.mGameProtocolVersionString) &&
             request.mGameProtocolVersionString != data.mGameProtocolVersionString) return false;
@@ -447,10 +506,17 @@ internal class GameManager : GameManagerBase.Server
         return true;
     }
 
-    private static IEnumerable<ServerGame> Matching(GameList list) =>
-        ServerManager.GetServerGames().Values.Where(g => Matches(list, g));
+    private static HashSet<long> RoomMembers(ulong roomId) =>
+        RoomsComponent.PlayersOf(roomId).Select(p => p.UserIdentification.mAccountId).ToHashSet();
 
-    private static void SendList(GameList list, List<ServerGame> games)
+    private static IEnumerable<ServerGame> Matching(GameList list)
+    {
+        var members = list.RoomId != 0 && list.Player.Observer == null ? RoomMembers(list.RoomId) : null;
+        return ServerManager.GetServerGames().Values.Where(g => Matches(list, g, members));
+    }
+
+    // cache: one pass's entries by game and fit score, shared by every list that shows the game.
+    private static void SendList(GameList list, List<ServerGame> games, Dictionary<(ulong, uint), GameBrowserMatchData>? cache = null)
     {
         List<ulong> removed;
         lock (ListLock)
@@ -464,14 +530,16 @@ internal class GameManager : GameManagerBase.Server
             mIsFinalUpdate = 1,
             mListId = list.Id,
             mRemovedGameList = removed,
-            mUpdatedGames = games.Select(g => BrowserData(g, list.Player)).ToList()
+            mUpdatedGames = games.Select(g => BrowserData(g, list.Player, cache)).ToList()
         }, true);
     }
 
     public override Task<NullStruct> FinalizeGameCreationAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("FinalizeGameCreation", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
@@ -480,7 +548,7 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSessionUpdatedAsync(serverPlayer.BlazeServerConnection, new GameSessionUpdatedNotification
             {
                 mGameId = request.mGameId,
@@ -492,10 +560,13 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> AdvanceGameStateAsync(AdvanceGameStateRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("AdvanceGameState", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
+        serverGame.NoteState(replicatedGameData.mGameState, request.mNewGameState);
         replicatedGameData.mGameState = request.mNewGameState;
 
         serverGame.ReplicatedGameData = replicatedGameData;
@@ -507,7 +578,7 @@ internal class GameManager : GameManagerBase.Server
             serverGame.MatchStartedAt = null;
         }
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
         {
             NotifyGameStateChangeAsync(serverPlayer.BlazeServerConnection, new NotifyGameStateChange
             {
@@ -524,6 +595,11 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> SetPlayerAttributesAsync(SetPlayerAttributesRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) is { } observer)
+        {
+            ObserverAttributes(observer, request);
+            return Task.FromResult(new NullStruct());
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         var serverGameReplicatedGamePlayer = serverGame.ReplicatedGamePlayers[request.mPlayerId];
@@ -532,7 +608,7 @@ internal class GameManager : GameManagerBase.Server
         serverGameReplicatedGamePlayer.mPlayerAttribs = attributes;
         serverGame.ReplicatedGamePlayers[request.mPlayerId] = serverGameReplicatedGamePlayer;
 
-        foreach (var participant in serverGame.ServerPlayers.Values)
+        foreach (var participant in serverGame.Watchers())
             NotifyPlayerAttribChangeAsync(participant.BlazeServerConnection, new NotifyPlayerAttribChange
             {
                 mGameId = serverGame.ReplicatedGameData.mGameId,
@@ -546,12 +622,22 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<NullStruct> UpdateMeshConnectionAsync(UpdateMeshConnectionRequest request, BlazeRpcContext context)
     {
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (serverPlayer?.Observer != null)
+        {
+            ObserverMesh(serverPlayer, request);
+            return new NullStruct();
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return new NullStruct();
+        var (senderId, member, _) = Standing(serverGame, serverPlayer);
 
         foreach (var playerConnectionStatus in request.mMeshConnectionStatusList)
         {
             var target = playerConnectionStatus.mTargetPlayer == 123 ? serverPlayer.UserIdentification.mBlazeId : playerConnectionStatus.mTargetPlayer;
+            if (Refused("UpdateMeshConnection", serverGame, BlazePolicy.MeshReport(senderId, target,
+                    serverGame.ReplicatedGameData.mTopologyHostInfo.mPlayerId, member,
+                    playerConnectionStatus.mPlayerNetConnectionStatus == PlayerNetConnectionStatus.DISCONNECTED)))
+                continue;
             Logger.Info($"{serverPlayer?.UserIdentification.mName}: connection to " +
                         $"{ServerManager.GetServerPlayerByUserId(target)?.UserIdentification.mName ?? target.ToString()} " +
                         $"{playerConnectionStatus.mPlayerNetConnectionStatus} (game {request.mGameId})");
@@ -571,7 +657,7 @@ internal class GameManager : GameManagerBase.Server
                     {
                         realPlayer.mPlayerState = PlayerState.ACTIVE_CONNECTED;
                         serverGame.ReplicatedGamePlayers[realPlayer.mPlayerId] = realPlayer;
-                        serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
+                        serverGame.Watchers().ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
                     }
 
                     var joinCompletedPacket = new NotifyPlayerJoinCompleted
@@ -579,7 +665,7 @@ internal class GameManager : GameManagerBase.Server
                         mGameId = request.mGameId,
                         mPlayerId = target
                     };
-                    serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyPlayerJoinCompletedAsync(participant.BlazeServerConnection, joinCompletedPacket));
+                    serverGame.Watchers().ToList().ForEach(participant => NotifyPlayerJoinCompletedAsync(participant.BlazeServerConnection, joinCompletedPacket));
                     break;
                 }
                 case PlayerNetConnectionStatus.ESTABLISHING_CONNECTION:
@@ -590,7 +676,7 @@ internal class GameManager : GameManagerBase.Server
                         mPlayerId = target,
                         mPlayerState = PlayerState.ACTIVE_CONNECTING
                     };
-                    serverGame.ServerPlayers.Values.ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
+                    serverGame.Watchers().ToList().ForEach(participant => NotifyGamePlayerStateChangeAsync(participant.BlazeServerConnection, statePacket));
                     break;
                 }
                 case PlayerNetConnectionStatus.DISCONNECTED:
@@ -625,6 +711,20 @@ internal class GameManager : GameManagerBase.Server
     public override async Task<NullStruct> RemovePlayerAsync(RemovePlayerRequest request, BlazeRpcContext context)
     {
         var sender = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (sender?.Observer is { } ticket)
+        {
+            // It may only leave, and only it hears that it did.
+            if (request.mPlayerId != sender.UserIdentification.mBlazeId) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+            if (Observers.Leave(sender))
+                NotifyPlayerRemovedAsync(sender.BlazeServerConnection, new NotifyPlayerRemoved
+                {
+                    mPlayerRemovedTitleContext = 0,
+                    mGameId = ticket.GameId,
+                    mPlayerId = request.mPlayerId,
+                    mPlayerRemovedReason = request.mPlayerRemovedReason
+                });
+            return new NullStruct();
+        }
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         var target = ServerManager.GetServerPlayerByUserId(request.mPlayerId);
 
@@ -640,6 +740,9 @@ internal class GameManager : GameManagerBase.Server
         }
 
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
+        var (senderId, member, privileged) = Standing(serverGame, sender);
+        if (Refused("RemovePlayer", serverGame, BlazePolicy.RemovePlayer(senderId, request.mPlayerId, member, privileged)))
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
 
         serverGame.RemoveGameParticipant(target, request.mPlayerRemovedReason);
 
@@ -649,8 +752,10 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> UpdateGameSessionAsync(UpdateGameSessionRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("UpdateGameSession", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         replicatedGameData.mXnetNonce = request.mXnetNonce;
@@ -658,7 +763,7 @@ internal class GameManager : GameManagerBase.Server
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSessionUpdatedAsync(serverPlayer.BlazeServerConnection, new GameSessionUpdatedNotification
             {
                 mGameId = request.mGameId,
@@ -671,28 +776,174 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> SetGameSettingsAsync(SetGameSettingsRequest request, BlazeRpcContext context)
     {
+        if (ObserverCaller(context) != null) return Task.FromResult(new NullStruct());
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) return Task.FromResult(new NullStruct());
+        CheckHostOnly("SetGameSettings", serverGame, context);
 
         var replicatedGameData = serverGame.ReplicatedGameData;
         request.mGameSettings = LobbyDropInSettings(replicatedGameData.mGameAttribs, request.mGameSettings);
         replicatedGameData.mGameSettings = request.mGameSettings;
+        serverGame.NoteSettings(request.mGameSettings);
 
         serverGame.ReplicatedGameData = replicatedGameData;
 
-        foreach (var serverPlayer in serverGame.ServerPlayers.Values)
+        foreach (var serverPlayer in serverGame.Watchers())
             NotifyGameSettingsChangeAsync(serverPlayer.BlazeServerConnection, new NotifyGameSettingsChange
             {
-                mGameSettings = request.mGameSettings,
+                mGameSettings = serverPlayer.Observer != null
+                    ? ServerGame.ObserverSettings(request.mGameSettings)
+                    : request.mGameSettings,
                 mGameId = request.mGameId
             });
         UpdateGameLobbies();
         return Task.FromResult(new NullStruct());
     }
 
+    // C8: the player watches the match from its own game as an observer: '@'+gamertag in its own
+    // setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
+    private static JoinGameResponse Spectate(ServerGame game, ServerPlayer player)
+    {
+        var config = Program.ZamboniConfig;
+        var gameId = game.ReplicatedGameData.mGameId;
+        ObserverTicket ticket;
+        lock (Observers.MintLock)
+        {
+            if (Observers.Refusal(game, config.MaxObserversPerGame, config.ObserverAliasSlot, DateTimeOffset.UtcNow) != null)
+                throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+            ticket = Observers.Mint(config.ObserverKey, gameId, DateTimeOffset.UtcNow, "@" + player.UserIdentification.mName, spectator: true);
+        }
+        game.ObserverRelay(out var relay);
+        var delay = Observers.DelaySeconds;
+        player.Observer = ticket;
+        Observers.Sessions[player.BlazeServerConnection.ProtoFireConnection.ID] = player;
+        try
+        {
+            game.AddObserver(player, config.ObserverAliasSlot, new Dictionary<string, string>
+            {
+                ["RSOBS"] = ticket.Token,
+                ["RSREL"] = $"{Util.GetUIntAsIPAddress(relay.mIp)}:{relay.mPort}",
+                ["RSDLY"] = delay.ToString(),
+                ["RSMODE"] = Observers.Mode(game)
+            });
+        }
+        catch (BlazeRpcException)
+        {
+            player.Observer = null;
+            Observers.Forget(player);
+            throw;
+        }
+        Logger.Info($"{player.UserIdentification.mName}: spectating game {gameId} ({delay} s behind)");
+        return new JoinGameResponse { mGameId = gameId, mJoinState = JoinState.JOINED_GAME };
+    }
+
+    // Observers (Observers.cs; observer-spec.md 4.4) change nothing about a game and are never
+    // named to its players.
+    private static ServerPlayer? ObserverCaller(BlazeRpcContext context) =>
+        Observers.Sessions.TryGetValue(context.Connection.ID, out var observer) && observer.Observer != null ? observer : null;
+
+    private static void RefuseObserver(ServerPlayer? caller)
+    {
+        if (caller?.Observer != null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+    }
+
+    // Its own entry only, its side staying pinned; only it hears of the change.
+    private static void ObserverAttributes(ServerPlayer observer, SetPlayerAttributesRequest request)
+    {
+        var id = observer.UserIdentification.mAccountId;
+        var game = ServerManager.GetServerGame(observer.Observer!.GameId);
+        if (game == null || request.mPlayerId != observer.UserIdentification.mBlazeId || !game.Observers.TryGetValue(id, out var own)) return;
+        var attributes = new SortedDictionary<string, string>(request.mPlayerAttributes ?? new()) { ["_GI"] = "1" };
+        own.Entry.mPlayerAttribs = attributes;
+        game.Observers[id] = own;
+        NotifyPlayerAttribChangeAsync(observer.BlazeServerConnection, new NotifyPlayerAttribChange
+        {
+            mGameId = game.ReplicatedGameData.mGameId,
+            mPlayerAttribs = attributes,
+            mPlayerId = request.mPlayerId
+        });
+    }
+
+    // Its own connection (to itself, or to the game server 123) only: CONNECTED completes its
+    // join, which only it hears; nothing it reports removes anyone.
+    private static void ObserverMesh(ServerPlayer observer, UpdateMeshConnectionRequest request)
+    {
+        var self = observer.UserIdentification.mBlazeId;
+        var game = ServerManager.GetServerGame(observer.Observer!.GameId);
+        if (game == null || !game.Observers.TryGetValue(observer.UserIdentification.mAccountId, out var own)) return;
+        foreach (var status in request.mMeshConnectionStatusList)
+        {
+            var target = status.mTargetPlayer == 123 ? self : status.mTargetPlayer;
+            if (target != self || status.mPlayerNetConnectionStatus != PlayerNetConnectionStatus.CONNECTED) continue;
+            own.Entry.mPlayerState = PlayerState.ACTIVE_CONNECTED;
+            game.Observers[observer.UserIdentification.mAccountId] = own;
+            var gameId = (uint)game.ReplicatedGameData.mGameId;
+            NotifyGamePlayerStateChangeAsync(observer.BlazeServerConnection, new NotifyGamePlayerStateChange
+            {
+                mGameId = gameId, mPlayerId = self, mPlayerState = PlayerState.ACTIVE_CONNECTED
+            });
+            NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = self });
+            // Joined mid-match: what the players heard after their lobby, in order, as it came
+            // after the players' own joins completed: state changes, and players who left or
+            // joined since. HYPOTHESIS: its game then walks setup and loads as theirs did, and
+            // drops a departed player from its roster where a copy there from the start did.
+            var ticket = observer.Observer!;
+            List<ServerGame.GameEvent>? replay;
+            lock (ticket) (replay, ticket.Replay) = (ticket.Replay, null);
+            foreach (var e in replay ?? new())
+                switch (e)
+                {
+                    case ServerGame.StateChanged s:
+                        NotifyGameStateChangeAsync(observer.BlazeServerConnection, new NotifyGameStateChange { mGameId = gameId, mNewGameState = s.To }, true);
+                        break;
+                    case ServerGame.PlayerLeft l:
+                        NotifyPlayerRemovedAsync(observer.BlazeServerConnection, new NotifyPlayerRemoved
+                        {
+                            mPlayerRemovedTitleContext = 0, mGameId = gameId, mPlayerId = l.PlayerId, mPlayerRemovedReason = l.Reason
+                        }, true);
+                        break;
+                    // HYPOTHESIS: joining and its completion back to back stand for what the
+                    // players heard over that player's connect.
+                    case ServerGame.PlayerJoined j:
+                        NotifyPlayerJoiningAsync(observer.BlazeServerConnection, new NotifyPlayerJoining { mGameId = gameId, mJoiningPlayer = j.Player }, true);
+                        NotifyPlayerJoinCompletedAsync(observer.BlazeServerConnection, new NotifyPlayerJoinCompleted { mGameId = gameId, mPlayerId = j.Player.mPlayerId }, true);
+                        break;
+                }
+        }
+    }
+
+    // The caller's account id, whether it is in the game, and whether it is the game's host or
+    // one of its admins (a dedicated game's host is its game server, 123, which never calls).
+    private static (long id, bool member, bool privileged) Standing(ServerGame game, ServerPlayer caller)
+    {
+        if (caller == null) return (0, false, false);
+        var id = caller.UserIdentification.mAccountId;
+        var data = game.ReplicatedGameData;
+        return (id, game.ServerPlayers.ContainsKey(id),
+            BlazePolicy.Privileged(id, data.mAdminPlayerList, data.mTopologyHostInfo.mPlayerId, data.mPlatformHostInfo.mPlayerId));
+    }
+
+    // Security fix 1: a call the rules refuse is logged, without names or addresses, and only
+    // refused with EnforceGameManagerRoles (until the logs show no legitimate caller trips them).
+    private static bool Refused(string rpc, ServerGame game, string reason)
+    {
+        if (reason == null) return false;
+        var enforce = Program.ZamboniConfig.EnforceGameManagerRoles;
+        Logger.Warn($"gm-auth rpc={rpc} game={game.ReplicatedGameData.mGameId} reason={reason} action={(enforce ? "refused" : "logged")}");
+        return enforce;
+    }
+
+    private static void CheckHostOnly(string rpc, ServerGame game, BlazeRpcContext context)
+    {
+        var (_, member, privileged) = Standing(game, ServerManager.GetServerPlayerByConnectionId(context.Connection.ID));
+        if (Refused(rpc, game, BlazePolicy.HostOnly(member, privileged)))
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+    }
+
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        RefuseObserver(host);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
@@ -733,8 +984,26 @@ internal class GameManager : GameManagerBase.Server
     }
 
     // Every open list hears of the games that now match it and of those that no longer do.
+    // Calls within LobbyPassDelayMs share one pass (a join, a room change and a state change
+    // often come together), so a list may update up to that much later than the change.
+    public const int LobbyPassDelayMs = 100;
+    private static int _lobbyPassPending;
+
     public static void UpdateGameLobbies()
     {
+        if (Interlocked.Exchange(ref _lobbyPassPending, 1) == 1) return;
+        _ = Task.Delay(LobbyPassDelayMs).ContinueWith(_ =>
+        {
+            // Cleared first: a change during the pass gets a pass of its own after it.
+            Volatile.Write(ref _lobbyPassPending, 0);
+            try { UpdateGameLobbiesNow(); }
+            catch (Exception e) { Logger.Warn($"game lists: {e.Message}"); }
+        });
+    }
+
+    private static void UpdateGameLobbiesNow()
+    {
+        var cache = new Dictionary<(ulong, uint), GameBrowserMatchData>();
         List<GameList> lists;
         lock (ListLock)
         {
@@ -744,12 +1013,38 @@ internal class GameManager : GameManagerBase.Server
         }
         foreach (var list in lists)
         {
-            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList()); }
+            try { SendList(list, list.RoomId != 0 ? Matching(list).ToList() : Matching(list).Take(Math.Max(1, (int)list.Request.mListCapacity)).ToList(), cache); }
             catch (Exception e) { Logger.Warn($"game list {list.Id}: {e.Message}"); }
         }
     }
 
-    private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher)
+    // C9: a match in progress that takes spectators is marked for the game's menus: RSLIVE "1",
+    // RSMODE, RSWCH (team names: Blaze has none to give).
+    private static SortedDictionary<string, string>? ListedAttributes(ServerGame game)
+    {
+        var attributes = game.ReplicatedGameData.mGameAttribs;
+        if (game.ReplicatedGameData.mGameState != GameState.IN_GAME ||
+            !Observers.Spectatable(game, Program.ZamboniConfig, DateTimeOffset.UtcNow)) return attributes;
+        return new SortedDictionary<string, string>(attributes ?? new())
+        {
+            ["RSLIVE"] = "1",
+            ["RSMODE"] = Observers.Mode(game),
+            ["RSWCH"] = game.Observers.Count.ToString()
+        };
+    }
+
+    private static GameBrowserMatchData BrowserData(ServerGame serverGame, ServerPlayer searcher,
+                                                    Dictionary<(ulong, uint), GameBrowserMatchData>? cache)
+    {
+        uint fit = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1);
+        var key = (serverGame.ReplicatedGameData.mGameId, fit);
+        if (cache != null && cache.TryGetValue(key, out var built)) return built;
+        built = BuildBrowserData(serverGame, fit);
+        if (cache != null) cache[key] = built;
+        return built;
+    }
+
+    private static GameBrowserMatchData BuildBrowserData(ServerGame serverGame, uint fit)
     {
         var participants = new List<GameBrowserPlayerData>();
         foreach (var gamePlayer in serverGame.ReplicatedGamePlayers.Values)
@@ -766,12 +1061,12 @@ internal class GameManager : GameManagerBase.Server
 
         return new GameBrowserMatchData
         {
-            mFitScore = (uint)(serverGame.ReplicatedGameData.mPingSiteAlias == searcher.ExtendedData.mBestPingSiteAlias ? 10 : 1),
+            mFitScore = fit,
             mGameData = new GameBrowserGameData
             {
                 mAdminPlayerList = serverGame.ReplicatedGameData.mAdminPlayerList,
                 mEntryCriteriaMap = serverGame.ReplicatedGameData.mEntryCriteriaMap,
-                mGameAttribs = serverGame.ReplicatedGameData.mGameAttribs,
+                mGameAttribs = ListedAttributes(serverGame),
                 mGameId = serverGame.ReplicatedGameData.mGameId,
                 mGameName = serverGame.ReplicatedGameData.mGameName,
                 mGameProtocolVersionString = serverGame.ReplicatedGameData.mGameProtocolVersionString,

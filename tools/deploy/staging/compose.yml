@@ -1,0 +1,55 @@
+# Staging servers on the VPS (README.md). install.sh copies this to /srv/rinkside-staging;
+# deploys (rinkside-staging-deploy) only swap ./current, so a pushed branch can't change
+# what the containers run as, publish or mount.
+name: rinkside-staging
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nhl
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: rinkside
+    volumes:
+      - ./data/pg:/var/lib/postgresql/data
+
+  # Blaze reads zamboni-config.yml and game-server-provider-config.yml from its working
+  # directory and writes logs/ there; hut/ comes from beside the binary.
+  blaze:
+    image: mcr.microsoft.com/dotnet/runtime-deps:8.0
+    restart: unless-stopped
+    user: "10001:10001"
+    working_dir: /work
+    command: ["/app/blaze/blazeserver"]
+    environment:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    volumes:
+      - ./current/blaze:/app/blaze:ro
+      - ./data/blaze:/work
+    ports:
+      - "42124:42124/tcp"
+      - "16767:16767/tcp"
+      - "17600-17619:17600-17619/udp"   # Online Team Play relays (PortRangeEnd 17619)
+      - "17600-17619:17600-17619/tcp"   # each relay's spectator stream, on its own port number
+    depends_on: [db, match]
+
+  match:
+    image: python:3.12-slim
+    restart: unless-stopped
+    user: "10001:10001"
+    working_dir: /data
+    # MAIN_SERVER_URL (.env): the main server whose dev sessions sign in here (/api/auth/main);
+    # empty leaves that off. Blaze's API and ObserverKey: watcher lists and website Watch.
+    command: ["python3", "/app/match/matchserver.py", "--db", "/data/matchserver.db",
+              "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}",
+              "--main-server-url", "${MAIN_SERVER_URL:-}",
+              "--blaze-api", "http://blaze:8082/nhl14", "--observer-key-file", "/config/observer.key"]
+    volumes:
+      - ./current/match:/app/match:ro
+      - ./data/match:/data
+      - ./config/server.key:/config/server.key:ro
+      - ./config/observer.key:/config/observer.key:ro
+    ports:
+      - "127.0.0.1:8470:8470/tcp"       # Caddy serves it at https://<staging domain>
+      - "47801:47801/udp"               # game tunnel

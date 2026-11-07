@@ -54,11 +54,15 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
                         string.Join(" ", (request.mAttrMap ?? new()).Select(a => $"{a.Key:X}={a.Value}")));
         if (sender == null || request.mAttrMap == null) return Task.FromResult(response);
         var account = sender.UserIdentification.mAccountId;
+        // Security fix 11: nothing an observer sends reaches anyone else; it gets its own echo.
+        if (sender.Observer != null && (request.mFlags & EchoFlag) == 0) return Task.FromResult(response);
 
         // Who gets it: a playgroup's members (EASHL's club lobby: its chat and the 'pctl'
         // lineup messages the room's arbitrator answers), else the sender's game.
         List<ServerPlayer> to;
-        if (request.mTargetType.Component == PlaygroupsComponentBase.Id)
+        if (sender.Observer != null)
+            to = new List<ServerPlayer> { sender };
+        else if (request.mTargetType.Component == PlaygroupsComponentBase.Id)
             to = (request.mTargetIds ?? new()).SelectMany(g => PlaygroupsComponent.PlayersOf(g)).ToList();
         // Users by their ids (UserSessions' user objects): a club's alerts to a player.
         else if (request.mTargetType.Component == UserSessionsBase.Id && request.mType != ChatType)

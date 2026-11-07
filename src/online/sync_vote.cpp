@@ -27,6 +27,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/observer.h"
 
 REX_EXTERN(__imp__sub_831417E0);
 REX_EXTERN(__imp__sub_8320E8C0);
@@ -45,7 +46,9 @@ std::atomic<uint32_t> g_manager{0};
 }  // namespace
 
 // sub_831417E0(manager): the per-frame sync check. Remembers the manager for the vote.
+// An observer (src/online/observer.cpp) never checks: it never rewinds or counts desyncs.
 extern "C" REX_FUNC(sub_831417E0) {
+  if (nhl::observer::On()) return;
   g_manager.store(ctx.r3.u32);
   __imp__sub_831417E0(ctx, base);
 }
@@ -62,7 +65,8 @@ extern "C" REX_FUNC(sub_8320E8C0) {
   if (result >= 1 && result <= 4) {
     ++compared;
     if (result >= 2) ++differed;
-    if (compared % 600 == 0)
+    // The first line proves the check runs; 100 is about 33 s of live play (one record per ~10 A ticks).
+    if (compared == 1 || compared % 100 == 0)
       REXLOG_INFO("[sync-check] {} records compared, {} differed", compared, differed);
   }
   if (result < 2 || result > 4 || !manager || count <= 0 || count > int32_t(kMaxSlots)) return;

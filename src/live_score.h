@@ -31,4 +31,7 @@ struct Board {
 // A row of boxes, left to right, as the scoreboard (nothing when it isn't one).
 std::optional<Board> Parse(const std::vector<std::string>& row);
 
+// The scoreboard on screen now, if one is (the live rink feed, src/online/rink_feed.cpp).
+std::optional<Board> Shown();
+
 }  // namespace nhl::live_score

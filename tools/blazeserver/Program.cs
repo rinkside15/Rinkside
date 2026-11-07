@@ -45,24 +45,27 @@ internal class Program
         if (!Console.IsInputRedirected) tasks.Add(Task.Run(StartCommandListener));
         tasks.Add(StartCoreServer());
         tasks.Add(new Api().StartAsync());
+        ResultForwarder.Start();
         Presence.Start();
+        TelemetryForwarder.Start();
         if (ZamboniConfig.HostRedirectorInstance) tasks.Add(StartRedirectorServer());
         if (ZamboniConfig.StartLocalGameServerProvider)
         {
-            // Play began in a dedicated game (puck drop): forfeits are timed from it.
-            GameServerProvider.PlayStarted += uuid =>
-            {
-                var game = ServerManager.GetServerGames().Values.FirstOrDefault(g =>
-                    Guid.TryParse(g.ReplicatedGameData.mUUID, out var id) && id == uuid);
-                if (game == null) return;
-                game.MatchStartedAt ??= DateTime.UtcNow;
-                Logger.Info($"game {game.ReplicatedGameData.mGameId}: play started");
-            };
+            GameServerProvider.PlayStarted += GameServerEvents.PlayStarted;
+            // Relays in this process say which address an observer's hello came from.
+            ZamboniDedicated.ObserverStream.Hello += Observers.NoteHello;
             var gameServerProvider = new GameServerProvider();
             tasks.Add(gameServerProvider.Start());
         }
 
-        await GameServerCommunicator.ResetAllInstances([ZamboniConfig.TargetProtocol]);
+        if (ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink)
+        {
+            var nodeLink = new NodeLinkProvider(ZamboniConfig.NodeKeysFile);
+            nodeLink.Server.Start(IPAddress.Parse(ZamboniConfig.ListenIp), ZamboniConfig.NodeLinkPort);
+            GameServerCommunicator.Link = nodeLink;
+        }
+
+        await GameServerCommunicator.Link.ResetAllInstances([ZamboniConfig.TargetProtocol]);
         Logger.Warn(Name + " started");
         await Task.WhenAll(tasks);
     }
@@ -70,7 +73,7 @@ internal class Program
     private static void StartLogger()
     {
         var logLevel = LogLevel.FromString(ZamboniConfig.LogLevel);
-        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${message:withexception=true}");
+        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
         LogManager.Setup().LoadConfiguration(builder =>
         {
             builder.ForLogger().FilterMinLevel(logLevel)
@@ -134,6 +137,10 @@ internal class Program
 
         var yamlText = File.ReadAllText(configFile);
         ZamboniConfig = deserializer.Deserialize<ZamboniConfig>(yamlText);
+        // No ObserverKey in the file: the key this process's relays use, if set (one variable
+        // turns observers on for a same-PC test: scripts/otp_match.ps1 -Observer).
+        if (string.IsNullOrEmpty(ZamboniConfig.ObserverKey))
+            ZamboniConfig.ObserverKey = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY") ?? "";
     }
 
     private static void InitDatabase()

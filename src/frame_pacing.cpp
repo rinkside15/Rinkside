@@ -26,9 +26,18 @@
 #include "src/frame_pacing.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -64,6 +73,14 @@ int32_t g_interval = -1;
 // frame stalled the command processor for 0.5 ms on average, up to 1.9 ms:
 // measured 150-180 ms per second of its time. NHL_EARLY_VBLANK=0 disables.
 bool g_early_vblank = false;
+
+// Uncapped menus: the game asks for interval 2 (30 fps) in menus, and Uncapped
+// turned that into 220-550 fps of menu frames nobody can see, a full core or
+// more of render work. There Uncapped waits 7 of the 1000 Hz vblanks per frame
+// instead (~143 fps). Gameplay (interval 1) stays uncapped.
+// NHL_MENU_UNCAPPED=1 restores the old behavior.
+constexpr uint32_t kUncappedMenuInterval = 7;
+bool g_uncapped_menus_capped = false;
 
 // The interval the game asked for in its last swap (0 before the first).
 std::atomic<uint32_t> g_guest_interval{0};
@@ -102,6 +119,8 @@ void Configure(int32_t fps_cap) {
   if (fps_cap < 0) {
     const char* e = std::getenv("NHL_EARLY_VBLANK");
     g_early_vblank = !(e && *e == '0');
+    const char* m = std::getenv("NHL_MENU_UNCAPPED");
+    g_uncapped_menus_capped = !(m && *m == '1');
   }
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
   REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
@@ -117,23 +136,62 @@ REX_HOOK_RAW(sub_827F0D88) {
   const uint32_t asked = (ctx.r3.u32 & kIntervalMask) >> kIntervalShift;
   if (g_guest_interval.exchange(asked, std::memory_order_relaxed) != asked)
     REXLOG_INFO("[frame-pacing] game present interval {}", asked);
+  const bool capped_menu = g_uncapped_menus_capped && asked > 1;
   if (g_interval >= 0) {
+    const uint32_t interval = capped_menu ? kUncappedMenuInterval : uint32_t(g_interval);
     const uint32_t desc = ctx.r3.u32;
-    ctx.r3.u64 = (desc & ~kIntervalMask) | (uint32_t(g_interval) << kIntervalShift);
+    ctx.r3.u64 = (desc & ~kIntervalMask) | (interval << kIntervalShift);
   }
   __imp__sub_827F0D88(ctx, base);
-  if (g_early_vblank) rex::graphics::RequestEarlyGuestVblank();
+  // An early vblank would flip a capped menu frame at once.
+  if (g_early_vblank && !capped_menu) rex::graphics::RequestEarlyGuestVblank();
 }
 
 // D3D's GPU wait poll (sub_827E2BC8: returns r3=1 while the GPU hasn't caught
 // up). On the console it delays ~512 cycles (4 x 8 db16cyc) before reading the
 // GPU's read pointer; db16cyc compiles to nothing, so the render thread polled
-// in a tight loop, ~45% of a core in GPU-bound gameplay, contending with its
-// hyper-thread sibling and the GPU for a laptop's power budget. Pause between
-// polls instead (~the console's delay; a pause is ~40-140 cycles).
+// in a tight loop. Pauses between polls (~the console's delay) still left the
+// guest render thread at 97% of a core at a 60 fps cap (2026-11-06 profile):
+// it waits for the GPU, which waits for the vblank, for most of each frame.
+// So a wait spins with pauses for its first 50 us (short waits stay exact),
+// then sleeps 100 us between polls on a high-resolution timer.
+// NHL_GPU_POLL_SLEEP=0 keeps the pause-only spin.
+namespace {
+constexpr auto kPollSpin = std::chrono::microseconds(50);
+constexpr LONGLONG kPollSleep = -1000;  // 100 us, relative, in 100 ns units
+
+bool PollSleepOn() {
+  static const bool on = [] {
+    const char* e = std::getenv("NHL_GPU_POLL_SLEEP");
+    return !(e && *e == '0');
+  }();
+  return on;
+}
+
+// Waits kPollSleep on a per-thread high-resolution timer (Windows 10 1803+).
+bool PollSleep() {
+  thread_local HANDLE timer = CreateWaitableTimerExW(
+      nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  LARGE_INTEGER due;
+  due.QuadPart = kPollSleep;
+  return timer && SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0) &&
+         WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
+}
+}  // namespace
+
 REX_HOOK_RAW(sub_827E2BC8) {
   __imp__sub_827E2BC8(ctx, base);
-  if (ctx.r3.u32 != 0) {
-    for (int i = 0; i < 8; ++i) NHL_CPU_PAUSE();
+  thread_local bool waiting = false;
+  thread_local std::chrono::steady_clock::time_point wait_start;
+  if (ctx.r3.u32 == 0) {
+    waiting = false;
+    return;
   }
+  const auto now = std::chrono::steady_clock::now();
+  if (!waiting) {
+    waiting = true;
+    wait_start = now;
+  }
+  if (PollSleepOn() && now - wait_start >= kPollSpin && PollSleep()) return;
+  for (int i = 0; i < 8; ++i) NHL_CPU_PAUSE();
 }

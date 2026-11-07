@@ -7,16 +7,19 @@
 // (tools/zamboni/ZamboniDedicated/SyncVote.cs). Players with clean connections still fall out
 // of step 2-15 s into play, often two or three with the same wrong value, so some calculation
 // gives different results on different PCs. To find it, each copy keeps the bytes behind that
-// value at every sync record of the match: the first 256 bytes of the puck's and the 40
-// objects' bodies (u32[object + 32]), keyed by game time, and uploads them to the match server
-// (POST /api/desync) when the match ends or the trace is full. tools/desync_compare.py then
-// lines the players of one match up and shows the first record and bytes where they part.
+// value at every sync record of the match: the puck's and the 40 objects' bodies (u32[object +
+// 32]: 0xE0 / 0xD0 bytes, zero-padded to 256, see trajectory_body.h), keyed by game time, and
+// uploads them to the match server (POST /api/desync) when the match ends or the trace is full.
+// tools/desync_compare.py then lines the players of one match up and shows the first record
+// and bytes where they part. (Traces from before the padding hold neighbouring heap bytes past
+// each body.)
 //
 // Upload format (little-endian; guest bytes as in guest memory, big-endian):
 //   "NHLDSY1\0", u32 version (1), u32 objects (41), u32 bytes per object (256),
 //   u64 unix ms of the first record, u32 records, then per record:
 //   u32 game time, u32 state, u8 tag, u8 0, i16 short, u32 body address x 41,
-//   u32 encoded size, encoded bodies: the 41 x 256 bytes XOR the previous record's
+//   u32 encoded size, encoded bodies: the 41 x 256 bytes (each body's own bytes, then zeros)
+//   XOR the previous record's
 //   (zeros for the first), as runs of {u16 zero bytes, u16 literal bytes, literal bytes}.
 
 #include <atomic>
@@ -34,6 +37,8 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/account.h"
+#include "src/online/trajectory_body.h"
+#include "src/online/observer.h"
 #include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_835443F8);
@@ -175,7 +180,7 @@ extern "C" REX_FUNC(sub_835443F8) {
     s.bodies[i] = body;
     uint8_t* dst = s.bytes.data() + size_t(i) * kBodyBytes;
     if (GuestAddress(body))
-      std::memcpy(dst, REX_RAW_ADDR(body), kBodyBytes);
+      nhl::trajectory::CopyBody(static_cast<const uint8_t*>(REX_RAW_ADDR(body)), dst, kBodyBytes);
     else
       std::memset(dst, 0, kBodyBytes);
   }
@@ -186,6 +191,7 @@ extern "C" REX_FUNC(sub_835443F8) {
 // game time} (big-endian, sub_83210970's stack). Keeps the snapshot of that state with it.
 extern "C" REX_FUNC(sub_8320EDB0) {
   const uint32_t record = ctx.r4.u32;
+  if (GuestAddress(record)) nhl::observer::NoteOwnSync(base, record);  // the observer's self-check
   if (GuestAddress(record) && nhl::online::TeamPlayGame()) {
     const uint8_t tag = REX_LOAD_U8(record);
     const uint32_t state = REX_LOAD_U32(record + 4);

@@ -1,0 +1,65 @@
+# Deploys the staging servers (tools/deploy/staging/README.md) on pushes to staging that
+# change them: builds the Blaze server, packs it with the match server, and hands the
+# package to the VPS's deploy command over SSH. The key in STAGING_DEPLOY_KEY can only
+# run that command (its authorized_keys line forces it); the container setup stays on
+# the VPS, out of reach of a pushed branch.
+name: Deploy staging
+
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "tools/blazeserver/**"
+      - "tools/zamboni/**"
+      - "tools/matchserver/**"
+      - ".github/workflows/deploy-staging.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # tools/blazeserver references its dependencies as siblings of this repo (as in ci.yml).
+      - uses: actions/checkout@v4
+        with:
+          path: nhl-legacy-recomp
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/BlazeSDK
+          ref: c6b9fccfa1a37c4c2dcfd61d4c88be72f118b70b  # nhl14legacy-compatability
+          path: BlazeSDK
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZamboniCommonComponents
+          ref: bab54de63a9bfe64bc22c47abcbc246bac304ee0
+          path: ZamboniCommonComponents
+      - uses: actions/checkout@v4
+        with:
+          repository: ZamboniDevelopment/ZProtocol
+          ref: 5fd7beefbfc9561e70bb22a1f06bc2ea1fb4d640
+          path: ZProtocol
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build and pack
+        run: |
+          pkg="$RUNNER_TEMP/pkg"
+          dotnet publish nhl-legacy-recomp/tools/blazeserver/BlazeServer.csproj -c Release -r linux-x64 \
+            --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o "$pkg/blaze"
+          cp -r nhl-legacy-recomp/tools/matchserver "$pkg/match"
+          find "$pkg" -name __pycache__ -prune -exec rm -rf {} +
+          tar -czf "$RUNNER_TEMP/staging.tar.gz" -C "$pkg" blaze match
+      - name: Deploy
+        env:
+          KEY: ${{ secrets.STAGING_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          HOST: ${{ secrets.STAGING_HOST }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes "rinkside-deploy@$HOST" < "$RUNNER_TEMP/staging.tar.gz"

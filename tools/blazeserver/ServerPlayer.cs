@@ -21,6 +21,11 @@ public class ServerPlayer
     public UserSessionExtendedData ExtendedData { get; set; }
     public SessionInfo SessionInfo { get; set; }
     public uint LastPingedTime { get; set; }
+    // An observer's session (Observers.cs): its ticket; null for a player.
+    public ObserverTicket? Observer { get; set; }
+    // The games this player was put into (ServerGame.AddGameParticipant), for
+    // ServerManager.GetServerGame; it checks each against the game itself.
+    public System.Collections.Concurrent.ConcurrentDictionary<ServerGame, byte> Games { get; } = new();
 
     public ReplicatedGamePlayer ToReplicatedGamePlayer(byte slot, ulong gameId, bool hideAddress, NetworkAddress address = null)
     {

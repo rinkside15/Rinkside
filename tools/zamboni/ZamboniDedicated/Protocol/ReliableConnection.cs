@@ -55,7 +55,7 @@ public class ReliableConnection
         // A lossy connection gets every packet twice, the second copy with the next one: a
         // single lost packet then costs nothing instead of a round trip of stalled play
         // (the game drops everything after a gap until the missing packet arrives).
-        if (Clock.ElapsedMilliseconds < RedundantUntilMs && SentUnacknowledgedPackets.Count > 0 &&
+        if ((AlwaysRedundant || Clock.ElapsedMilliseconds < RedundantUntilMs) && SentUnacknowledgedPackets.Count > 0 &&
             SentUnacknowledgedPackets[^1].Header.SequenceNumber == CurrentOutgoingSequence - 1)
         {
             Transmit(SentUnacknowledgedPackets[^1], true);
@@ -109,7 +109,7 @@ public class ReliableConnection
         ResendRequests++;
         long now = Clock.ElapsedMilliseconds;
         // A request the last burst already covers (or an older, delayed one) waits.
-        if (now - _lastBurstMs < RetransmitRequestIntervalMs && missingSequence < _lastBurstFrom + RetransmitBurst) return;
+        if (now - _lastBurstMs < ResendTimerMs(RetransmitRequestIntervalMs) && missingSequence < _lastBurstFrom + RetransmitBurst) return;
         RetransmitBurstFrom(missingSequence, now);
     }
 
@@ -118,13 +118,32 @@ public class ReliableConnection
     {
         if (SentUnacknowledgedPackets.Count == 0) return;
         long now = Clock.ElapsedMilliseconds;
-        if (now - LastTransmitMs[0] < RetransmitTimeoutMs) return;
+        if (now - LastTransmitMs[0] < ResendTimerMs(RetransmitTimeoutMs)) return;
         RetransmitBurstFrom(SentUnacknowledgedPackets[0].Header.SequenceNumber, now);
     }
 
     // How long a connection keeps getting duplicate packets after its last resend.
     private const int RedundantForMs = 5000;
     private long RedundantUntilMs { get; set; }
+    // NHL_DEDICATED_DUPLICATE=1: every connection always gets every packet twice (experiment L3 first).
+    private static readonly bool AlwaysRedundant = Environment.GetEnvironmentVariable("NHL_DEDICATED_DUPLICATE") == "1";
+
+    // NHL_DEDICATED_RTT_RESEND=1: both resend timers follow the connection's measured round
+    // trip (RttEstimator) instead of the fixed 150/300 ms.
+    private static readonly bool RttResend = Environment.GetEnvironmentVariable("NHL_DEDICATED_RTT_RESEND") == "1";
+    private readonly RttEstimator _rtt = new();
+    private long _firstSyncSentMs = -1;
+
+    private int ResendTimerMs(int fixedMs) => RttResend ? _rtt.TimeoutMs(fixedMs) : fixedMs;
+
+    // Their sync block reflects the timestamp of our last sync plus how long they held it, so
+    // now minus it is the round trip. One outside what we have sent is from before they heard
+    // our first sync.
+    public void OnSyncReceived(uint reflectedTimestamp, long now)
+    {
+        if (_firstSyncSentMs < 0 || reflectedTimestamp < _firstSyncSentMs || reflectedTimestamp > now) return;
+        _rtt.Add((int)(now - reflectedTimestamp));
+    }
 
     private void RetransmitBurstFrom(uint fromSequence, long now)
     {
@@ -222,6 +241,7 @@ public class ReliableConnection
         var now = Clock.ElapsedMilliseconds;
         uint reflectedTimestamp = LastEcho + (uint)(now - LastEchoReceivedTick);
         uint localTimestamp = (uint)now;
+        if (_firstSyncSentMs < 0) _firstSyncSentMs = now;
         byte psls = TakeSentSinceLastSync();
 
         var sync = new SyncSubPacket { Sync = new SyncBlock(reflectedTimestamp, localTimestamp, ReportedLatencyMs: 0, PacketsSinceLastSync: psls) };

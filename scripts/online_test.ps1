@@ -14,6 +14,8 @@
 #                                   server's game tunnel, as online (UDP 47801)
 #   -Otp                            also run the dedicated game servers (Online Team Play,
 #                                   EASHL drop-in: tools/zamboni) on this PC
+#   -VersusRelay                    with -Otp: Versus and HUT on the dedicated game server too
+#                                   (VersusOnGameServer; give every copy NHL_VERSUS_REPEAT=1)
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
 #   -Exe <path>                     the game program, relative to the repo (default: the dev build)
 #   -Updates <dir> -Release <ver>   online only on the newest release: the match server reads
@@ -23,6 +25,8 @@
 #                                   default out\gmc-template.json.gz when it is there)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
+#   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
+#                                   full lobby (Versus, HUT, 12 players) can be watched
 #
 # Needs: Python 3 (py), the dev build, and the Blaze server built with the .NET 8
 # SDK (tools\blazeserver\README.md). Everything runs under out\online-test.
@@ -34,6 +38,7 @@ param(
     [string]$GameRoot = "",
     [ValidateRange(2, 4)][int]$Count = 2,
     [switch]$Otp,
+    [switch]$VersusRelay,
     [switch]$Tunnel,
     [string]$Database = "",
     [string]$Server = "",
@@ -132,7 +137,7 @@ GameServerProviders:
     Ip: auto
     PingSitePort: 17502
     ZProtocolPort: 3737
-"@ } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
+"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
 $blazeProc = Start-Process -FilePath $blaze -WorkingDirectory (Join-Path $run "blaze") -PassThru -WindowStyle Minimized `
     -RedirectStandardOutput (Join-Path $run "blaze\blaze.log") -RedirectStandardError (Join-Path $run "blaze\blaze.err.log")
 $started += $blazeProc.Id

@@ -1,0 +1,749 @@
+
+######## tick
+ONE NHL Sim Thread pass (sub_828ADFD8) = pre-pass work, then N back-to-back 60 Hz ticks, then post-pass work. Each tick fires the live game's mSimTrigger. Its 6 registered modules each run on every 2nd fire, in two alternating phases. So gameplay is effectively 30 Hz with a constant physics dt of 1/30 s (float 0x820C8AC4):
+- A-tick: AudioModule -> AiModule0 (rules/whistles, clock, SITCOM, line changes/strategy, officials, milestones, fights; launches the crowd job) -> AiModule1 (locomotion + animation with job fan-out, puck AI, agent brains, UIN human input, AI models) -> PhysicsModule (bipeds, puck, nets, PhysicsEngine step).
+- B-tick: PresentationModule (presentation controllers + ScriptsManager/NIS) -> ReplayModule (records the render frame).
+The game-speed slider changes only the wall-clock tick period (tickSource+0x78); online it is forced to 30 Hz x 2.
+
+ORDERED TICK MAP
+PASS PRE:
+- P1: pass counter++; guest-timer delta stored at 0x83BF9220+0x48.
+- P2: sub_82E54300 message queue (only if 0x83B6F22C is non-empty).
+- P3: sub_82FEE568 MemoryCacheFile.
+- P4: sub_8360FD68 tick source: offline stopwatch and pad pushes, local controller polling.
+- P5: sub_8314E1A0 Blaze/net pump (at most every 16 ms).
+- P6: sub_82FD9A60 HUT cards / gameplay seed (once-guarded).
+- P7: sub_82FEC708: game vfn 0x1C fires mRealTimeTrigger (no registrants found).
+- P8: FE update sub_8299B4A8 via sub_82E56D98: run now on the sim thread, or deferred to the FEUpdate job.
+- P9: sub_8360F170: due tick count, and stage the first input record.
+- P10: replay+0x442C = 0.
+PER TICK:
+- T0: sub_828A0360 skip check (online flag 0x200 on all slots: 2 of 6 ticks skipped).
+- T1: sub_82FEC758(GameContainer *0x83BFE994), per game:
+  - IFeApi vfn 0x48 (FE<->sim bridge).
+  - A-ticks only: vfn 0x10 lifecycle latch, vfn 0x14 sub-state latch, vfn 0x18 sub_828A00E0 (game-interface/camera state machine).
+  - If lifecycle is 1..4: vfn 0x28 publishes SimContext to 0x83C1E89C; then vfn 0x20 sub_8289FF38: copy FE team/stat blocks in; lifecycle 1 runs a load step; lifecycle 2 fires mSimTrigger only if *0x83BFE9B0 == 3; lifecycle 4 runs a shutdown step; copy the blocks back out.
+  - mSimTrigger runner sub_834387A8:
+    - A-tick: Audio sub_83430B08; AI0 sub_834029E0/sub_8340A670; AI1 sub_8340AA80/sub_83402BC8; Physics sub_833708D8/sub_8336AB28/sub_83370948.
+    - B-tick: Presentation sub_82E51E38; Replay sub_83371880.
+- T2: replay vfn 0x20 (0x8335D118): counter decrement.
+- T3: netcode: sub_831489F8 (DirtySDK Net [...]
+
+-- claims (critical, plus any the verifier did not confirm)
+[T1] CONFIRMED (high, critical): The sim pass sub_828ADFD8 has this fixed order:
+- Pre-tick (once per pass): timer delta; sub_82E54300 (only if the list at 0x83B6F22C is non-empty); sub_82FEE568; sub_8360FD68(tickSource *0x83D18BE8); sub_8314E1A0 (net pump); 0x82FC9240; sub_82FD9A60(0); sub_82FEC708(GameContainer); the FE update gated by REVEAL vfn 0x1C and this+4 vfn 0x18; sub_8360F170 (due count); replay+0x442C = 0.
+- Tick loop, repeated due = tickSource+0xC times: 0x82E54738 (job-manager getter, result unused); sub_828A0360; if that returned 0: sub_82FEC758(GameContainer) then replay vfn 0x20; then always: sub_831489F8, su [...]
+[T3] CONFIRMED (high, critical): *(0x83BFE994) is GameContainer::Instance, a list of Game objects (sentinel at +4; node+0 = next, node+8 = game).
+- Globals: 0x83BFE998 = current game; 0x83BFE99C = current game data (game+0x20, roster at +0x68); 0x83BFE9A0; 0x83BFE9A4 = game being iterated; lock 0x83BFEAA0.
+- Class chain of the live match object: GameInterfaceHockey (ctor sub_828AE490, vtable 0x82014380) derives from HockeyGame (ctor sub_82E278A8, vtable 0x820CE6C0), which derives from the Game base (sub_82FEBDF0, vtable 0x82116CF0).
+- Game base layout: +4 Blackboard; +8 mRealTimeTrigger; +0xC mSimTrigger; +0x24/+0x28 lifecycl [...]
+[T4] CONFIRMED (high, critical): For each game, every tick, sub_82FEC758 does:
+1. IFeApi(*0x83B6DCC0)->vfn 0x48, unless REVEAL(*0x83B6DD68)->vfn 0x1C (which returns 0 in retail).
+2. If !game->vfn 0x24: vfn 0x10, vfn 0x14, vfn 0x18. For GameInterfaceHockey these are 0x82E26880 (lifecycle latch), sub_82E268C0 (sub-state latch + OverlayManager notify) and sub_828A00E0 (interface/camera state machine).
+3. If lifecycle +0x24 is 1..4: vfn 0x28 (0x82E26870 publishes game+0x40 to 0x83C1E89C), vfn 0x20 (sub_8289FF38), vfn 0x2C (no-op).
+[T5] CONFIRMED (high, critical): mSimTrigger holds 6 modules registered in the HockeyGame constructor via sub_8346B000(trigger, obj, order, period-1, startphase):
+- AiModule0 (0,1,0), AudioModule (0,1,0), AiModule1 (1,1,0), PhysicsModule (2,1,0), PresentationModule = NhlPresentation(*0x83B6DCB0) vfn 0x20 (2,1,1), ReplayModule+8 (3,1,1).
+Insertion goes before the first entry with order >= the new one, so the run order is: Audio, AI0, AI1, Presentation, Physics, Replay.
+The runner sub_834387A8 calls obj->vfn 8 only when the entry countdown (+0xC) is 0, then reloads it from +4 (=1). Otherwise it decrements the countdown. So ever [...]
+[T6] CONFIRMED (high, critical): Gameplay modules step 30 Hz game time on a 60 Hz tick:
+- The physics step dt is the constant float at 0x820C8AC4 = 0.0333 s (.rdata), passed to PhysicsEngine sub_834D6640 (which clamps it to 0x82261728).
+- PresentationModule controllers use the same constant.
+This agrees with the replay recording rate (30 Hz) and with online records covering 2 ticks.
+[T7] CONFIRMED (high, critical): The game-speed slider sets the tick source's wall-clock period, not dt.
+- In sub-state 4, sub_83403AE8 reads GameInterface settings (*0x83C1D218)+0x4C and indexes the double table 0x8221DE68 = {27.6, 28.2, 28.8, 29.4, 30.0, 30.65, 31.25}.
+- sub_833FC980 caps the rate at 30.0 when CommAPI vfn 0x24 is true, and forces 30.0 when vfn 0x2C is true.
+- It multiplies by 2.0 and calls 0x8360C280, which sets tickSource+0x78 = K/(2*rate).
+[T8] CONFIRMED (high, critical): The A/B phase is observable and is coupled to input staging and the online queue.
+- vfn 0x24 (sub_82FEBF68) returns sub_83438878(mSimTrigger) != 0: the countdown of the first phase-0 entry (Audio). It is true when the next fire is a B tick. 0x82FEC060 exposes it as 'current game vfn 0x24'.
+- On B ticks, sub_82FEC758 skips the state machines (vfn 0x10/0x14/0x18).
+- sub_8360E7D8 applies only pad bit 0x1000 (and clears controller+0x10) instead of the full pad.
+- The online count sub_8313A808 adds one extra tick to the front record when a pass would start mid-pair, so passes end on a pair boundary [...]
+[T9] CONFIRMED (high, critical): Input application happens between ticks.
+- sub_8360F170 (per pass) and sub_8360E988 (after every tick: pop, byte3--) call sub_8360E7D8.
+- sub_8360E7D8 copies the record's 12 per-slot {flag word, active byte} entries into tickSource+0x14.
+- For each roster slot at gameData(*0x83BFE99C)+0x68 (2 teams x 6 positions, stride 0x30), it finds the controller object (linked list at tickSource+0, id at +0x54) and applies that slot's 12-byte pad from rec+0x6C+12*slot through sub_8360E5B0. That copies the previous pad to +0x34, writes the new pad at +0x14, normalises the sticks and stores the stick angle  [...]
+[T10] PARTIALLY (medium, critical): GameInterfaceHockey vfn 0x20 (sub_8289FF38) is the real per-tick sim entry.
+1. Copy-in: when sub-state +0x2C is not 0 or 3 (or lifecycle is 1 and +0x45 == 0), it copies FE game-data buffers into the sim with memcpy (sub_82C35328 -> 0x8289EA40): GameTeam[2] at *0x83C1D610 (0x9678 B each) and GameStats[2] at *0x83C1D120 (0x754 B each). Then sub_833144B0(2,0,0).
+2. Lifecycle dispatch: 1 -> vfn 0x34 sub_828AD428 (load step); 2 -> fire mSimTrigger (sub_82E267F8) only if 0x82FEC0C8() (*0x83BFE9B0 == 3); 4 -> vfn 0x38 sub_828AD6B8.
+3. Copy-out with sub_82C37508.
+    corrected: sub_8289FF38 runs the copy-in when sub-state +0x2C is not 0 or 3, or when +0x45 == 0 and lifecycle == 1. For each team it calls 0x82C35328(gd = game+0x20, team, type 6 or 7, dst), which memcpys from src = *(gd+4+type*0x14+team*4) with length *(gd+0x10+type*0x14+team*4) into GameTeam (*0x83C1D610 + team*0x9678) and GameStats (*0x83C1D120 + team*0x754), then calls sub_833144B0(2,0,0). Lifecycle 1 -> vfn 0x34. Lifecycle 2 -> sub_82E267F8 only if *0x83BFE9B0 == 3 (the wrapper also calls *0x83B6DD10 vfn 0x18 every fire). Lifecycle 4 -> vfn 0x38. Lifecycle 3 does only the copies. Copy-out sub_82C375 [...]
+[T11] CONFIRMED (high, critical): The sim trigger is armed by the render side.
+- 0x83BFE9B0 is set to 1 only by sub_8289FB28, reached from the load step sub_828AD428 -> sub_828AD098. sub_8289FB28 first binds the 40 players to render bipeds via sub_8361BF98.
+- It is set to 3 only by the render module's scene switch sub_83618C08 ('render_sceneswitch_%d_to_%d'), when the value is 1. That switch is reached from the render module update sub_8361D068 -> sub_8361CAE8.
+So no gameplay module runs until the renderer completes the scene switch.
+[T12] PARTIALLY (high): Module::Update (sub_83438728, vfn 8 shared by every module) runs, in order:
+1. vfn 0x10 (pre-update);
+2. a drain of the module's Blackboard dispatcher at +8 (created in sub_8345A820 with a (r5<<10)-byte buffer, 16 KB, or 64 KB for physics, and registered with the game Blackboard), skipped if +0xD0 is set;
+3. vfn 4 (update);
+4. vfn 0x14 (post-update).
+Modules exchange messages, so a message posted on an A tick reaches the B-phase modules on the next 60 Hz tick.
+    corrected: Module::Update order as stated. Dispatcher buffers are 16 KB, except Physics and Replay at 64 KB. Message latency between phases is unverified.
+[T13] CONFIRMED (high, critical): AiModule0 pre-update (sub_834029E0) calls vfn 0x2C on the 46 agents at 0x83C1D318 and on the puck (AD+0xBC); for tSkater it is a no-op.
+Update (sub_8340A670):
+- Calls NhlJobManager(*0x83B6DDFC) vfn 0x2C(0), then sub_833EB8D0, which rebuilds GameModeFlags at 0x83AC5F60 from the game type and CommAPI.
+- Then switches on the current game's sub-state +0x2C. Sub-state 1 (play) runs, in order:
+  - team flags -> sub_833CCEF8;
+  - optional FEUpdate job kick (jm vfn 0x2C(1) if flags +0xF/+0x11/+3, then vfn 0x30);
+  - stadium power ring AD+0x190 += 1.0;
+  - sub_83402A58 (water bottles via waterbottle.cp [...]
+[T14] PARTIALLY (high, critical): AiModule1::Update (sub_8340AA80): if game+0x38 != 5, it runs sub_83408308 -> sub_83402CD0, then NhlJobManager vfn 0x34 (join FEUpdate). sub_83402CD0 runs:
+- sub_83457C30: skater locomotion and animation (StateFlowLocomotion/fighting stateflow configs, PlayerAvoidanceExecutor, EA anim job groups, SceneOpMatrix setup, per-biped sub_83332470/sub_8332CCB0, and sub_8331C7D0);
+- sub_83504810(tPuck): puck AI and rules (PenaltyShotMiss, Whistle, GameOver);
+- sub_835EDF30: loose sticks and helmets;
+- agent+0x20 vfn 0xC for the 46 agents and the puck;
+- Magnum AdaptivePlay sub_8357B190(AD+0x1AC);
+- NHLS [...]
+    corrected: AiModule1::Update (sub_8340AA80): if game+0x38 != 5, it calls sub_83408308, then jm vfn 0x34 (only if the jm is non-null). sub_83408308 does nothing in sub-states 0 and 3. In sub-state 2 it runs only sub_83402C60 (two TeamStrategy calls 0x8337BBE0/0x8337BBC8 plus sub_835289E8, or sub_8351D9E0 when 0x8289F420 vfn 0x1C is true). In any other sub-state (1, 4, 5, ...) it runs sub_83402C60 and then sub_83402CD0 (the listed calls). The post-update sub_83402BC8 runs in every sub-state: under lock 0x83BFEAE0, agent vfn 0x30 x46, puck vfn 0x30 and camera vfn 0x34; then sub_8336EF00 and 0x83AC8A44++.
+[T15] CONFIRMED (medium, critical): PhysicsModule (alloc 0x4F0 B; +0x4DC PhysicsEngine, alloc 0x17268 B; +0x4E0 CollisionEngine, 0x98B0 B; +0x4E4 IceSurface):
+- Pre-update sub_833708D8: 2 objects at +0x198 (sub_83360560), +0x190 (sub_8336B510), 44 biped bodies at +0x1A0 (sub_83369EF0).
+- Update sub_8336AB28, only when the current game sub-state is 1: sub_83362190 (gather active bipeds, sub_834CC780 each), 2x 0x83360618, engine step sub_834D6640(+0x4DC, 1/30), then sub_833630D8(+0x194).
+- The engine step sub_834D61A8 calls body->vfn 0x24(dt) over two registered body lists. puck.cpp sub_833624F0 is reached from slot 0x24 of the vt [...]
+[T18] CONFIRMED (high, critical): SITCOM is a table FSM.
+- Data is the static SitcomData at 0x83C1D220 (state +0; time-in-state +0x1C, incremented by every SITCOM update).
+- sub_8330C830 calls the update slot of the 16-byte {enter, update, exit, name} table at 0x83AA5B20.
+- States: PRE_GAME, PRE_FACEOFF, SYNCHING, FACEOFF, GAME_ON (update is a no-op), GOOF_OFF, PREFIGHT, FIGHT, POSTFIGHT, DONE, STORYTELLER, NISVIEWER, PRACTICE_GOOFOFF, TUTORIAL_GOOFOFF.
+- It runs from AI0 in sub-states 0/1/2, therefore only on A ticks.
+[T19] CONFIRMED (medium, critical): Presentation gates game flow.
+- PresentationModule (alloc 'PresentationModule', vtable 0x820D73B4, update sub_82E51E38) runs on B ticks. It updates its controller list with dt 1/30, then the ScriptsManager AD+0x17C (sub_834D50D8 -> sub_834D2A00 / sub_834C6388), unless the requested sub-state is 3.
+- SITCOM STORYTELLER (sub_83328930) stays while sub_834D52F8(ScriptsManager) reports busy.
+- Online, it also waits while every active slot carries per-slot flag 2, 1 or 0x800000. It then goes to PRE_FACEOFF (1), or to DONE (9) at game end.
+[T20] UNVERIFIABLE (medium): Audio is presentation-only.
+- AudioModule::Update (sub_83430B08) only calls AudioControl service *(0x83B6DDC0)->vfn 0x18.
+- The per-tick pass call 0x82D8DA38 -> sub_82D8D440(*0x83BE4C00) drives AudioControl (music/MenuTunes/TeamIntroduction triggers).
+- No sim object reads their results in the paths traced.
+    why: The code facts hold: sub_83430B08 only calls 0x8289F710() (= *0x83B6DDC0) vfn 0x18, and 0x82D8DA38 tail-calls sub_82D8D440(*0x83BE4C00) when byte 0x83BE3AAD == 0. The conclusion 'presentation-only / nothing in the sim reads it' was not shown by either of us.
+[T23] PARTIALLY (high, critical): FE update threading:
+- The FE update sub_8299B4A8 (screens, store, sign-in) is handed to sub_82E56D98 once per pass. It stores it at 0x83BF8C90 and runs it immediately on the sim thread unless flag 0x83BF91A4 is set; a time watchdog can still force it.
+- AiModule0 clears the flag every tick (jm vfn 0x2C(0)). In sub-state 1 it sets it when GameModeFlags 0x83AC5F60 +0xF, +0x11 (CommAPI vfn 0x28) or +3 are set, then jm vfn 0x30 (sub_82E56108) submits the 'FEUpdate' job (0x82E560A0 calls *0x83BF8C90).
+- AiModule1::Update ends with jm vfn 0x34 (0x82E54748): an infinite wait on the job handle at jm+ [...]
+    corrected: Each pass hands sub_8299B4A8 to sub_82E56D98, which stores it at 0x83BF8C90. If flag 0x83BF91A4 is clear it runs it inline; if set it runs it only when the last run was more than 33 ms ago (0x820E12C0 = 1e-6, 0x820E12F8 = 33.0), clearing the flag. Every A tick, AI0 clears the flag (jm vfn 0x2C(0) at 0x8340A6AC). In sub-state 1 it sets the flag when GameModeFlags +0xF, +0x11 or +3 is set, and jm vfn 0x30 (sub_82E56108) then submits 'FEUpdate' at 0x8340A87C, before the clock, officials, fights, sample DB, strategy, SITCOM, whistle detection and crowd. So the FE runs concurrently with the rest of [...]
+[T25] CONFIRMED (high, critical): Animation in AI1 fans out to worker jobs and the sim thread joins and helps.
+Inside sub_83457C30 there are three waits (0x83458030, 0x83458330, 0x834585BC), each sub_826FD840 with helper 0x82E54990, which runs pending jobs on the sim thread via sub_826FE130. They join:
+- EA animation job groups (sub_83239190 / sub_826FDE40 / sub_826FD180);
+- per-biped RunSetupForSceneOpMatrixJob (descriptor 0x83AD078C -> sub_83353CA0).
+The SOM jobs are used only when tweakable gDoSetupSOMJob (record 0x83C93BEC 'Setup SceneOpMatrix as a job', value byte 0x83C93C09 = 1) is set; otherwise sub_83353CA0 runs inline [...]
+[T28] CONFIRMED (medium, critical): Sim input processing depends on camera state.
+- UIN sub_8351C178 (each AI1 tick) zeroes *(0x83CC6518), then returns immediately (no human input processed) when NHLCameras(*0x83B6DD00)->vfn 0x280() is true.
+- NHLCameras is also driven from sim code: AI0 vfn 0x30 (sub-state 1) and vfn 0x64 (sub-state 4); AI1 post-update vfn 0x34; the GameInterfaceHockey vfn 0x18 state machine.
+[T31] PARTIALLY (high): Per-tick FE bridge: IFeApi(*0x83B6DCC0, FeSystem::FeApi, vtable 0x82037E08) vfn 0x48 (sub_829978F8) runs every tick for every game. It calls:
+- sub_82996CD8(*0x83BCE340), an FE state machine that reads current-game +0x2C/+0x34, polls SimHarness(*0x83B6DD40) and posts Flash events 'SimReturnToGamePlay', 'SimUpdateComplete', 'SimGameComplete';
+- 0x829ECE80()->vfn 4.
+    corrected: sub_829978F8 runs every tick for every game. It calls sub_82996CD8(*0x83BCE340), an FE/SimHarness state machine that reads game +0x2C/+0x34 and posts Flash events. It also writes the current game's +0x3C = 0, +0x38 = 1 and +0x30 = 1 (requested sub-state) when its state is 4, the game sub-state is 5 and its flags +0x16/+0x17 are set (0x82996DCC-0x82996E44). It then calls 0x829ECE80()->vfn 4.
+[T33] PARTIALLY (medium): Allocation sizes of the main sim objects, as a snapshot budget floor, not counting per-biped animation/physics sub-objects or heap children:
+- PhysicsEngine 0x17268 B; CollisionEngine 0x98B0 B; PhysicsModule 0x4F0 B;
+- 36 x tSkater 0x7B0 B; 4 x tGoalie 0x1320 B; tReferee 0x2A0 B; tPuck 0x110 B; 41 x PlayerAI 0x54 B;
+- SimContext 0x1D0 B; GameTeam 2 x 0x9678 B; GameStats 2 x 0x754 B;
+- each module dispatcher 0x3280 B plus a 16 KB (physics 64 KB) buffer.
+The ReplayModule (0x44C0 B + 22 MB heap) is presentation.
+    corrected: As stated, except that the 64 KB dispatcher buffers belong to Physics and Replay; the other four modules use 16 KB.
+
+-- verifier: missed
+* CRITICAL: sim code inside the tick writes part of the input stream. 0x8360D630 (set) and 0x8360E4D8 (clear) modify the LOCAL slot's outgoing flag word at *0x83D18BEC+0x1C0+8*localSlot (local slot byte 0x83D18BF1), and only if that slot is active (0x8360D64C). These flags come back to every copy in the input stream and act as consensus barriers. Callers include: SITCOM SYNCHING enter 0x8330D018 (set 0x200), SYNCHING update 0x8330D2F0/0x8330D314 (set/clear 0x10), SYNCHING exit 0x8330D4A0 (clear 0x [...]
+* CRITICAL: B ticks are not presentation-only, and NIS timing uses wall-clock time. PresentationModule (B tick) -> sub_834D50D8 -> sub_834D2A00 (ScriptsManager) writes the current game's requested sub-state: +0x30 = 2 when a script starts (0x834D3170-0x834D318C) and +0x30 = +0x38 when it ends (0x834D3148-0x834D3168). sub_834D1678 does the same from STORYTELLER enter (0x8331ECB8). sub_834D50D8 then calls sub_834C6388. That function reads the guest timer (0x834C63A4) and converts elapsed ns x 6e-8 ( [...]
+* CRITICAL: the FE layer writes game-flow state, so the FE cannot simply be stubbed. Writes to the current game's requested sub-state +0x30 come from FE functions sub_829A7328, sub_829ED9E8, sub_829EDB88, sub_829EE9C0, sub_829EF0F8, sub_829EFD30, sub_829F01D0, sub_829F0598, sub_829F10D8, sub_829F1318, sub_829F1918 and sub_82A099F0 (several also write +0x38). The requested lifecycle +0x28 is written by sub_829A2258, sub_829C7A90 and sub_82B28CF0. The per-tick bridge sub_82996CD8 writes +0x30/+0x38/ [...]
+* Latch semantics needed by any replacement state machine. Sub-state latch sub_82E268C0: requests 0, 1, 2, 4 and 5 apply directly (leaving 3 first calls 0x8289F600()->vfn 0x20(2,0)); request 3 applies only from current 1, 2 or 5; requests >= 6 are ignored; it then notifies 0x8289F300()->vfn 0x24. Lifecycle latch 0x82E26880: requests 0, 1, 2 and 4 apply, 5 only from current 0 or 4, 3 never (so lifecycle 3 is set elsewhere). game+0x38 holds the sub-state to resume to after a script (restored at 0x83 [...]
+* Other wall-clock reads reachable from the tick modules, all through the guest timer 0x83BF9220 (getter 0x82E54D08; vtable 0x820E1184; vfn 4 = sub_82E56018 reads a stopwatch). AI0 -> sub_833A91C0 -> sub_833A62E0 -> sub_83393970 -> sub_833DD4E0 stores per-team timestamps (0x833DD620); sub_833BAFE8 compares elapsed time with setting +0x28 at 0x83C740A0/0x83C74824 and clears the team's barrier flag. AI1 -> sub_83402CD0 -> sub_83486E10 (only when GameModeFlags +0x15 is set) -> sub_83482CC0 accumulate [...]
+* Snapshot implication of T10: the FE game-data buffers for types 6 and 7 (GameTeam/GameStats, both teams) and their per-buffer flag bytes at gd+0xC+type*0x14+team are part of the between-tick state. Copy-in overwrites the sim globals 0x83C1D610/0x83C1D120 from them at the start of every vfn 0x20 call (A and B ticks) in sub-states other than 0 and 3. Copy-out happens only when (flag & 3) == 1.
+* An online pass can run 11 ticks, not 10: sub_8313A808 caps the even count at 10 (0x8313A848-0x8313A850) and then adds the alignment tick (0x8313A87C).
+
+-- verifier overall: The skeleton holds up against the disassembly. The pass structure, a due count fixed at pass start, the skip check, the synchronous mSimTrigger with 6 entries and its A/B schedule (Audio, AI0, AI1, Physics on A; Presentation, Replay on B), the constant 1/30 physics dt, the A/B coupling of input staging (only pad bit 0x1000 is applied ahead of B ticks) and of the online due count, input staging between ticks, the render-side arm of 0x83BFE9B0 1 -> 3, the module update order and the threading joins are all confirmed (T1-T9, T11, T13, T15, T18, T19, T21, T22, T24-T29, T32). There are three corrections. (1) T14 is wrong where it says AI1 does not check the sub-state: sub_83408308 runs locomotion/animation, puck AI, UIN input and the sim timer only in sub-states other than 0, 2 and 3, and AI1 s [...]
+
+-- implications
+* Natural server step: one A+B pair (two 60 Hz ticks) = one 1/30 s physics/AI step. Prediction, rollback and correction granularity is 33 ms. A 120 Hz Rocket-League-style step is not available without changing the constant dt at 0x820C8AC4 and the module periods.
+* Snapshot/rollback boundary: snapshot at a pair boundary, after the B tick's sub_8360E988 (vfn 0x24 false). All in-tick joins (crowd, animation/SOM, FEUpdate, GameplaySampleDB) are complete by the end of the A tick. Only ReplayPackFrameJob (presentation) spans ticks, and the render lock 0x83BFEAE0 must be quiescent.
+* Input injection: the cleanest point is the tick source. Push 0xFC records into the CUpdateQueue/OnlineControllerUpdateQueue at *0x83D18BE8 (12 per-slot flag words + 12-byte pads for 2x6 roster slots, byte 3 = 2). Alternatively call sub_8360E5B0 on the controller objects between ticks. Pads matter only on A ticks, except bit 0x1000. A server must also produce the per-slot flags that act as consensu [...]
+* Keep on a sim-only server: the pass/tick driver (or a replacement that preserves A/B phase); GameContainer/GameInterfaceHockey lifecycle and sub-state machines including the FE game-data copy-in/out (or prove it is an identity copy); mSimTrigger; AiModule0; AiModule1 (locomotion/animation is sim-relevant because it drives skater motion and SceneOp matrices); PhysicsModule; the SimContext managers  [...]
+* Can stub or skip, by current evidence (verify with the A/B experiments): AudioModule and the AudioControl tick; ReplayModule record/pack and the replay vfn 0x20 counter (unless producing spectator frames); crowd jobs and CrowdAnimManager; stadium lights/doors/power ring; camera updates; RenderTrigger work; the FE update and FE bridge, once their sim-visible effects are replicated.
+* Must emulate when headless: the render-side arm of the sim trigger (0x83BFE9B0 1 -> 3, normally set by render scene switch sub_83618C08); a deterministic answer for NHLCameras vfn 0x280 (it gates UIN input); the ScriptsManager/NIS progression that STORYTELLER waits on; and the RenderTrigger. With no render thread object, 0x8345AA48 runs render tasks synchronously on the sim thread.
+* Threads: a server can make the tick fully single-threaded. Set gDoSetupSOMJob = 0, keep the FE update synchronous or removed (0x83BF91A4 = 0), and drop or inline the crowd job. Remaining worker joins (EA anim job groups, GameplaySampleDB) still need a job manager, or the waits must be shown to be trivially satisfied.
+* Determinism risks to settle before trusting a server or rollback: FE code running concurrently with AI1; FE-to-sim data copy-in; camera-dependent UIN gating; ScriptsManager/presentation timing gating SITCOM; the online tick-skip (sub_828A0360) and extra-tick-per-pass rule (sub_8313A808) that make the phase depend on pass batching; and possibly per-thread CRT rand state in job workers.
+* Per-module A-tick cost from the timing experiment sets catch-up and rollback speed: re-simulating k frames costs k x (A + B) ticks unless B-tick modules are disabled during re-simulation, which is plausible since B ticks run only presentation/replay.
+
+######## inputs
+The simulation reads input from one place. Each sim frame, sub_8360E7D8 looks at the head 0xFC tick record in the update queue held at NHLInputSystem(*0x83D18BE8)+0x10. It does two things with it:
+- It copies the 12 per-slot {u32 flags, u8 valid} entries to NHLInputSystem+0x14.
+- For every lineup entry (team t, index k) whose controller code is not -1, it finds the NHLController with that code and applies pad[t*6+k] to it via sub_8360E5B0.
+
+The pad array is indexed by lineup position, not by network slot. The position mask is never consulted. Codes only pick the NHLController mailbox.
+
+Skaters are bound to pads through skater+0x22c (s8 control slot p = t*6+k, -1 = CPU). GetControllerForPlayer (0x8351DC98, 173 callers via 0x834EA718) maps a skater through lineup word0 to its NHLController. Gameplay branches human/AI on +0x22c (about 590 reads). The UIN control-slot table (12 x 0xA0 at 0x83C86230) is rebuilt from the lineups by sub_835288C8. It holds the team, lock type (6 = goalie) and locked player, and assign/release (sub_83521318/sub_83513DD0) moves +0x22c between skaters. Handing a player to the CPU means setting the lineup code to -1.
+
+How many frames run is set only by the queue:
+- The offline CUpdateQueue (vtable 0x822C645C) is 1 record = 1 frame. It is filled from a 60 Hz guest clock by sub_8360FD68/sub_8360FCD8.
+- The online queue (*0x83C17054) is byte3 frames per record, capped at an even 10.
+- sub_8360E098 swaps the queue. The game itself uses it to switch between offline and online, so it is the cleanest seam for a server: install your own queue and push one record per tick.
+
+Pad (12 B):
+- u16 buttons: 0-11 = LB, RB, LT, RT, Y, B, A, X, Back, L3, R3, Start (default remap); bit 12 = connected; bits 13-15 = right-trigger pressure (top 3 bits).
+- +2: D-pad nibble.
+- +3..+6: s8 sticks (LX, LY, RX, RY), quantized at 127 steps after XInput and 25/127 radial deadzones.
+- +7/+8: analog triggers. Not on the wire; only the replay viewer reads them.
+- +9: the sender's camera yaw as 256 steps per turn. The sim reads stick directions relative to it.
+- +0xA: the wire's changed-field mask.
+
+The sim reads the current and previous pad records plus a persistent heading at NHLController+0x58. Barriers and in-game menus are synchronized by flag bits that the sim writes into NhlLocalInputSystem+0x1C0 and reads back through the queue. A feed with no valid slot blocks SYNCHING forever.
+
+Assumptions:
+- This is static reading of the title-screen dump only.
+- Button name [...]
+
+-- claims (critical, plus any the verifier did not confirm)
+[IN1] CONFIRMED (high, critical): The only place the simulation takes pad input: sub_8360E7D8 runs once at batch start (sub_8360F170) and again after each sim frame (sub_8360E988), both called from the sim main frame sub_828ADFD8. Each call:
+1. Peeks the head 0xFC record of the IUpdateQueue at NHLInputSystem+0x10 (queue vfunc 0xC).
+2. Copies the 12 {u32 flags, u8 valid} entries at record+0xC into NHLInputSystem+0x14+8*s (valid byte at +0x18+8*s).
+3. If gameinfo (*0x83BFE99C) exists, walks the two lineups at gameinfo+0x68/+0x6C (6 entries of 0x30). For each entry whose word0 code is not -1, finds the NHLController whose +0x54 e [...]
+[IN2] CONFIRMED (high, critical): Frame gating comes only from the queue. sub_8360F170 sets NHLInputSystem+0xC = queue vfunc 4, which is the number of frames the main-frame loop runs back to back. Two queue classes exist:
+- CUpdateQueue (vtable 0x822C645C; push sub_8360B320 copies 0xFC bytes; count sub_8360B528 = queued records): 1 record = 1 frame.
+- OnlineControllerUpdateQueue (vtable 0x821673E0, wraps a CUpdateQueue at +0xC): count sub_8313A808 = sum of byte3 rounded down to even and capped at 10 (plus 1 while the pause predicate holds). Pop sub_8313A8B8 decrements byte3 and removes the record at 0. Peek sub_8313D9E0 also a [...]
+[IN3] PARTIALLY (high, critical): Offline producer:
+1. At the start of every main frame (0x828AE050), sub_8360FD68 calls sub_8360C2A0. It adds elapsed 60 Hz ticks from the guest clock into NHLInputSystem+0x80 (period at +0x78 = 0xFE502A = 16,666,666, ns assumed; fraction at +0x88).
+2. sub_8360FCD8 builds the local record at NhlLocalInputSystem(*0x83D18BEC)+0x1B4 with sub_8360FBF8. It zeroes header bytes 1-4 and the +6/+8 halfwords, sets byte0 = 0xFC, fills pads only for lineup codes whose bits 8-15 are 0 (local), and ORs mask bit p for those.
+3. It pushes that same record +0x80 times into the local CUpdateQueue at +0x2B0 (capa [...]
+    corrected: Offline, sub_8360FD68 adds elapsed 60 Hz ticks to NHLInputSystem+0x80. sub_8360FCD8 then rebuilds the local record at NhlLocalInputSystem+0x1B4 (local codes only) and pushes that same record +0x80 times into the local CUpdateQueue (capacity 10). Up to 10 frames run per pass; further pushes fail silently and that elapsed time is dropped. +0x80 is then cleared.
+[IN4] CONFIRMED (high, critical): 12-byte pad layout as the sim sees it:
+- +0 u16 buttons. Bits 0-11 = LB, RB, LT(digital), RT(digital), Y, B, A, X, Back, L3, R3, Start under the default identity remap. Bit 12 (0x1000) = controller connected (ControllerSettings flag 1). Bits 13-15 = top 3 bits of right-trigger pressure, because global 0x83AFF0A8 = 1.
+- +2: D-pad bits 0-3 = up, down, left, right.
+- +3 LX, +4 LY, +5 RX, +6 RY: s8 in -127..127, up and right positive.
+- +7: RT analog (0..255). +8: LT analog. Both filled only when interface *0x83B6DC84 vfunc 0xF4 is true.
+- +9: camera yaw.
+- +0xA: changed-field mask (wire). +0xB: u [...]
+[IN6] CONFIRMED (high, critical): pad[9] is the sending controller's camera yaw: INhlCameras (*0x83B6DD00) vfunc 0xF4(controller id) / 2π * 256, set only when INhlCameras vfunc 0x214 is true, else 0. The sim reads stick direction relative to it:
+- sub_8360D068 / sub_8360CF70 in mode 1 compute (pad[9] − stick angle byte), wrap it and scale by 1/255. Mode 0 uses 127.5 as the reference instead.
+- On every apply, if left-stick magnitude > 0.2, sub_8360E5B0 stores that camera-relative heading (×2π) in NHLController+0x58. The value persists while the stick is idle.
+A server feeding pads must carry each client's camera yaw (or a fixe [...]
+[IN8] CONFIRMED (high, critical): NHLController (0x64 bytes, created by sub_8360DBB8; vtable 0x8233E3A0 has only a destructor):
+- +0x0C: action-mask table pointer.
+- +0x10: index of the current record slot.
+- +0x14: slot 0, the synchronized record (pad + 4 derived bytes). +0x34: its previous record.
+- +0x24: slot 1, the real-time pad for LOCAL codes, filled by sub_8360F950 at main-frame start. +0x44: its previous record.
+- +0x54: code.
+- +0x58: heading.
+- +0x5C..+0x60: per-controller setting bytes.
+sub_8360F950 sets +0x10 = 1 for every controller at main-frame start. sub_8360E5B0 sets +0x10 = 0 when a record pad is applied, so [...]
+[IN9] PARTIALLY (high, critical): NHLController existence and settings. Controllers live in a list at *(NHLInputSystem+0) and are created or destroyed by sub_8360E0F8 per code from ControllerSettings[idx], where idx = (code>>8)*8 + (code&0xFF), at NHLInputSystem+0x8C+idx*0x1E8 (104 entries, so the high byte must be ≤ 12 and the low byte ≤ 7).
+- A controller exists iff (flags&2) || (flags&1 && flags&4). sub_8360E9F0(code, bits, set) edits the flags.
+- Online, sub_8313D6F0 (setup state 3) sets flags 1 and 2 for every lineup code, sets the scheme type at +4 (sub_8360D5F8, from lineup +0x20) and the action table (sub_8360C178), an [...]
+    corrected: A controller exists iff (flags&2) || ((flags&1) && !(flags&4)), where flags is the u16 at NHLInputSystem+0x8C+idx*0x1E8 and idx=(code>>8)*8+(code&0xFF). The index is unchecked and must be below 104. Setting flag 2 clears flag 4 and vice versa. Online setup sets flag 2 for every lineup code and flag 1 only for remote codes, or when NHLCommAPIInterface vfunc 0x50 is true. A code with no controller gets no pad, and its skater gets zero human input, not AI.
+[IN10] CONFIRMED (high, critical): Skater-to-pad binding. Skater+0x22c (signed byte) is the human control slot p = team*6 + lineup index, or -1 for CPU. GetControllerForPlayer (0x8351DC98, thunk 0x834EA718 with 173 callers) does: p → code = lineup[p/6][p%6].word0 (lineup pointers at gameinfo+0x68+4*team) → NHLInputSystem::GetController (sub_8360D598, list walk on +0x54).
+The sim pad index and the UIN control slot index are the same p. About 590 byte loads of +0x22c in 0x83300000-0x83700000 branch between reading the controller and running AI (for example sub_833CDD48: 'if +0x22c < 0x80, read the controller, else use the AI inte [...]
+[IN11] CONFIRMED (high, critical): Human/CPU handover and switching live in the UIN control-slot table: 12 x 0xA0 at 0x83C86230 (= 0x83C85EE0+0x350). sub_835288C8 rebuilds it from the lineups:
+- +0 = team; +1 = index.
+- +3 = lock type from lineup +0x18. Type 6 = goalie: +0x94 = player 0x13, or 0x12 if player 0x13's +0x1B0 is 0.
+- +0x94 = locked player from lineup +0x28 (-1 = free switching).
+- +2 = the currently controlled player (global index into 0x83C1D278).
+sub_83521318 assigns a slot to a player: it writes skater+0x22c and slot+2, stamps slot+8 with the time at *(0x83C87508+0xA8), and refuses if another slot owns the playe [...]
+[IN12] PARTIALLY (high, critical): To hand a player's skaters to the CPU, set its lineup code to -1. sub_82C362D8(lineup, k, code, slot) sets word0, the human flag +0x1C and the low byte +0x1D, zeroes +0x20/+0x24/+0x2C..+0x2F (and +4..+0x14 when the code is -1), and recounts humans at +0x120. sub_82C37508(gameinfo, team, 5, buf, 0x124) writes a lineup and sub_82C35328 reads one. The online drop handler does exactly this for every entry of a leaving slot.
+    corrected: Writing code -1 into the lineup (sub_82C362D8 + sub_82C37508 type 5) stops that position from receiving pads. The skater becomes AI only when its UIN slot is released: sub_83513DD0 on the skater, sub_8351BB48 on the slot, or a full sub_835288C8 rebuild, which SynchFrameData does at the next milestone sync. In between, the skater idles with zero input. A server handing a position to the CPU mid-play should also release that one skater. A full sub_835288C8 resets every slot and can change who controls whom.
+[IN14] CONFIRMED (medium, critical): Lineup entry layout (0x30 bytes; 6 per team, human count at +0x120, block size 0x124):
+- +0x00 controller code.
+- +0x18 lock type.
+- +0x1C human flag; +0x1D colour/low byte.
+- +0x20 control scheme (0/1/2), which selects the action-mask table at ControllerSettings+8/+0xA8/+0x148.
+- +0x24 setting → flag 0x40, NHLController+0x60 = (value == 0).
+- +0x2C..+0x2F settings → flags 0x80/0x400/0x200/0x100, NHLController +0x5C/+0x5D/+0x5F/+0x5E.
+- +0x28 locked player index.
+Which 'Set_Controller_*' option (strings at 0x822C656C-0x822C6618) each byte means is unverified.
+[IN15] PARTIALLY (high): Button meaning inside the sim goes through per-scheme action-to-mask tables, not fixed bits. A gameplay test is (buttons & table[action]) == table[action], with the table taken from NHLController+0xC. The tables are hard-coded defaults built for every ControllerSettings entry at boot (sub_829F3C68 → sub_8360B5C8 / sub_8360B7E8 / sub_8360B978; 0xFFFF = unbound), so all copies hold identical tables. Only the scheme index (lineup +0x20) and the client-side remap affect meaning.
+    corrected: Button meaning goes through per-scheme action masks in ControllerSettings, and the default tables are identical on all copies. The scheme, the ControllerSettings flags (including a front-end-derived 0x20) and the NHLController setting bytes are per-copy state. UI code can change them outside the input record, so a server must take them from match setup and treat any mid-match change as an explicit event.
+[IN16] CONFIRMED (high, critical): Per-slot flags in the record are part of the input contract. The sim sets and clears its requests only in its own entry of the local record: NhlLocalInputSystem+0x1C0 + localSlot*8 (local slot byte 0x83D18BF1; set sub_8360D630, clear sub_8360E4D8). It reads the merged copy at NHLInputSystem+0x14 with:
+- AllValidSlotsHave (0x8360DAD8): returns 0 when no slot is valid.
+- AnyValidSlotHas (0x8360DB20).
+Bits in use:
+- 0x10: SYNCHING barrier (sub_8330D2C8).
+- 0x200: set on SYNCHING enter (sub_8330D000 via SITCOM table 0x83AA5B40).
+- 0x8, 0x100, 0x10000: online sync and disconnect.
+- Many in-game men [...]
+[IN17] PARTIALLY (medium, critical): Team-mode-dependent stepping. sub_828A0360, evaluated before every sim frame, skips the gameplay modules on 2 of every 6 frames while every valid slot carries 0x200 (inputs are still consumed). It applies only when INHLOnlineState (*0x83B6DD60) vfunc 0x40, the IsTeamMode test sub_8313D4A8 on 0x83C172E0+4 ∈ {3,5,7,8,9,10}, returns true and *0x83B6DCFC is set. A server must use the same game-mode value as the clients, or its frame count drifts from theirs.
+    corrected: sub_828A0360 skips modules on 2 of every 6 consecutive frames while all valid slots carry 0x200. This happens only when a game exists, the mode value is a team mode, and the OnlineGame service pointer *0x83B6DCFC is non-null. The server and every predicting client must agree on all three conditions.
+[IN18] PARTIALLY (medium): Pause gate. sub_82FEC060 calls game (*0x83BFE998) vfunc 0x24; for MainGame (vtable 0x82014380) that is sub_82FEBF68, true when an active entry exists in the 0x14-stride list at game+0xC. While true, sub_8360E7D8 does not apply pads (only the 0x1000 bit, plus +0x10 = 0), and the online queue adds one extra frame per pass. This is very likely the pause state (unverified).
+    corrected: The predicate is true when the first active entry (+8!=0) in the list at [game+0xC] has a nonzero +0xC. While it is true, pads are not applied (only bit 0x1000 is refreshed and +0x10=0), and the online queue adds a frame. That it means 'paused' is unverified.
+[IN21] PARTIALLY (high): Local input pipeline (a server does not need it). An 'InputThread' (sub_8360F3F0) polls PadPollers every 8 ms (*0x83AFF0B4 = 8) through sub_8360EFA0. It buffers up to 10 pads per controller (0x7C each at NhlLocalInputSystem+0x320+0x14), starting a new entry when buttons 0-12 or the D-pad change and otherwise updating sticks and bits 13-15 in place, so short taps between sim frames are kept. Only the pollers read rw::core device state (callers of 0x82896FA0/0x82897010/0x82897070 are PadPoller code only).
+    why: Verified: sub_8360F458 references 'InputThread'; 0x83AFF0B4=8 is read by sub_8360F3F0; the callers of 0x82896FA0/0x82897010/0x82897070 are only in sub_8360AFC8 and sub_8360B1A8 (PadPoller). Not verified by me: the 10-entry 0x7C buffer and its new-entry rule. Extra: the consume thunk 0x8360F948 (-> sub_8360F710) is also called from sub_82E515D0+0x9C outside the input system, so a second consumer of [...]
+[IN22] PARTIALLY (medium, critical): Cleanest seam for a server: install your own IUpdateQueue with sub_8360E098(*0x83D18BE8, Q). Q can be a guest CUpdateQueue built by sub_8360CBC8(obj, capacity, 1); pushing through vfunc 0x14 copies the record. Push exactly one 0xFC record per sim frame. The sim then runs as many frames as records are queued and never waits on the network.
+What the sim reads from each record: the 12 flag entries (+0xC) and the pads at +0x6C+p*0xC. Header bytes are unused with a CUpdateQueue; only the online queue reads byte3, the drop mask and byte1 0x40.
+Keep Q separate from the local queue at +0x2B0. Otherwis [...]
+    corrected: Install the server's own CUpdateQueue with sub_8360E098 before feeding it, and push one 0xFC record per tick through vfunc 0x14, checking the return value. Each main frame runs exactly the records queued at batch start. Only the 12 flag entries and the 12 pads at +0x6C+p*0xC are read; header bytes are not. Keep the online stack from re-installing its queue. Handle player drops yourself, because the online peek's drop logic does not run.
+[IN23] PARTIALLY (medium, critical): Must be true around that seam:
+(a) NHLInputSystem/NhlLocalInputSystem exist (created at boot by sub_8360F820 / sub_8360F618) and NHLInputSystem+8 = 1.
+(b) A match is loaded: *0x83BFE998 and *0x83BFE99C = game+0x20 (sub_82FECBB8).
+(c) The lineups hold the clients' human codes, lock types (+0x18), locked players (+0x28), scheme (+0x20) and settings, written through sub_82C37508 type 5. Control slots are then resynced by sub_835288C8.
+(d) Each human lineup code is unique (two entries sharing a code share one NHLController) and has an NHLController with the clients' settings, e.g. via sub_8313D6F0 [...]
+    corrected: Preconditions: input systems constructed (+8=1 from the ctor); game and gameinfo set; lineups written and the UIN rebuilt (sub_835288C8); unique human codes with flag 2; the local slot valid in NhlLocal+0x1C0 with other slots cleared (0x8360D7B8), and only that entry copied into records; the pause predicate false; mode value and OnlineGame presence matching the clients; and the INhlAISavedInputs and INHLOnlineState services (or stubs) registered, because the apply path dereferences them unguarded.
+[IN24] PARTIALLY (medium, critical): Input-layer state a per-tick snapshot must cover:
+- NHLController objects: slot-0 current/previous records, +0x10, +0x58 heading, +0x5C..+0x61, +0xC table pointer.
+- NHLInputSystem: +0xC/+0x84 counters, +0x14..+0x73 merged flags, ControllerSettings flags/scheme for the codes in use, the controller list.
+- NhlLocalInputSystem+0x1C0..+0x21F, flag words that the sim itself writes.
+- The UIN block 0x83C85EE0..~0x83C86A70 (control slots 0x350-0xACF, per-slot data at +0xAD0, a 12-node list with pointers at +0xB54-+0xB68).
+- skater+0x22c bytes.
+- UIN stick histories at 0x83CC41A0/41B4/41C8/41DC with  [...]
+    corrected: Input-layer snapshot: NHLController objects in place (both slots and their previous records, +0x10, +0x58, +0x5C..+0x61, +0xC); the controller list; NHLInputSystem +0xC/+0x84, the flags at +0x14..+0x73, ControllerSettings and the code table; NhlLocalInputSystem +0x1B4 record with flags at +0x1C0 and +0x1B0; 0x83D18BF1; the lineup blocks; the UIN block 0x83C85EE0..~0x83C86A70, 0x83C87508, 0x83CC41A0-0x83CC4204, 0x83CC54A0, 0x83CC6518, 0x83CC75C8; skater +0x22c; the sim-frame +0x1C skip counter; and queued records. Controller state cannot be reconstructed by re-applying records.
+
+-- verifier: missed
+* Unguarded service dependencies on the input path (critical for a stripped sim-only server). sub_8360E7D8 dereferences INhlAISavedInputs (*0x83B6DD1C) at 0x8360E7FC whenever +0xC!=0, and calls its vfunc 0x38 per position. NHLCommAPIInterface vfunc 0x24 (0x83145F78) dereferences INHLOnlineState *0x83C17050 at 0x83145F88 per applied position. sub_828A0360 dereferences INHLOnlineState *0x83B6DD60 at 0x828A0398 every sim frame once a game exists. None has a null check. Remote-style codes remove INhlC [...]
+* Queue hazards. sub_8360E7D8 does nothing while NHLInputSystem+0xC==0. If a custom queue reports count>0 but its peek returns null, the flags stay stale and pads are read from guest 0x6C+p*0xC (no guard at 0x8360E8E0). CUpdateQueue push returns 0 when full (0x8360B344), and sub_8360FCD8 ignores that. sub_8360E098 resets the newly installed queue and leaves the valid bytes at +0x18+8s stale. Frames per main frame = records queued at batch start, capped only by capacity. CUpdateQueue methods hold t [...]
+* CPU takeover is not immediate. With lineup code -1 the skater keeps +0x22c, gets a null controller and zero input with no AI (sub_833CDD48 0x833CDDB8-0x833CDDD0) until sub_835288C8 or sub_83513DD0 runs. Neither the type-5 write path (sub_82C38DE0) nor the drop handler (static depth 4) reaches them. A server must release the skater (sub_83513DD0) or the slot (sub_8351BB48) itself. With its own CUpdateQueue it also loses the online peek's drop handling (sub_8313D9E0).
+* The 0x200 frame skip (sub_828A0360) also requires the 'OnlineGame' service *0x83B6DCFC. sub_8314D7D8 creates it (reached from the online state machine sub_8314E1A0 via sub_8314DAE0, which also sets NhlLocal+0x1B0=0) and sub_8314B0E8 clears it. It is null in the title dump. The server and predicting clients must agree on it, not just on the mode value.
+* Controller settings are sim input outside the record. Gameplay reads ControllerSettings[code] live (0x8360DD88 scheme check; sub_83527F70 via sub_8360D5C0), and UI code rewrites them and the NHLController bytes (sub_829FEBF8, sub_829FC5E8 and sub_829FA000 -> sub_8360D5F8/sub_8360E9F0; sub_829F41B8 -> ctrl+0xC/+0x5C..+0x60). Default flags take 0x20 from INhlFESettings (*0x83B6DC94) vfunc 0x20 in sub_8360C098. When the UI writers run mid-match, and what flag 0x20 does, are unknown.
+* SetLocalSlot (0x8360D760) copies the old local entry to the new slot and leaves the old slot valid in NhlLocal+0x1C0. The game always follows it with 0x8360D7B8, which clears every other slot's flags and valid bytes (sub_8313E468, sub_831423E0, sub_8313AB58, sub_83142DF0). Copying the whole +0x1C0..+0x21F block into server records, as the proposed experiment does, would carry stale valid entries that can block AllValidSlotsHave barriers.
+* Possible unsynchronized input window. At every main-frame start, sub_8360F950 sets +0x10=1 on all controllers (0x8360F974). The pre-frame module pass sub_82FEC708 (module vfunc 0x1C, at 0x828AE074) then runs before sub_8360F170 applies records. Any controller read in that pass, or in sub_82FECA08 after the loop, sees slot 1: the real-time local pad, unremapped and without 0x1000, or a never-filled slot for remote codes. Whether that pass writes sim state is unchecked. It is the main candidate if [...]
+* Heap pointers to NHLControllers are cached in static data (0x83CC41F4+8, read by sub_83515000, sub_835159D0, sub_8340CDE8, sub_8351E798), and sub_8360E0F8 destroys or recreates controllers whenever flags change. Snapshots must restore controllers in place, without recreating them, and cross-process transfer must remap the pointers.
+* NHLInputSystem+0x84 (sub-frame index within the batch) is read by the replay recorder sub_833678E8 (replay+0x442C=+0x84+1; reset at 0x828AE0FC). Batch size therefore shows up in the render/replay stream. A global-based scan found no sim reader. This partially answers the researcher's open question.
+
+-- verifier overall: The core input model holds under re-disassembly:
+- sub_8360E7D8 is the only caller of the apply function sub_8360E5B0.
+- Pads are indexed by lineup position t*6+k, and the position mask is never read.
+- The installed queue's count alone gates how many frames each main frame runs.
+- Skaters bind through +0x22c to lineup codes and on to NHLControllers.
+- The UIN control-slot table, the pad layout (cross-checked against the 0x83AFF5D8 table) and the wire codec are as described.
+- sub_8360E098 is the game's own queue-swap point.
+
+Errors and gaps:
+- The controller existence rule has flag 4 inverted: a controller exists iff flag 2, or flag 1 without flag 4.
+- The offline queue allows 10 frames per pass, not 9.
+- Setting a lineup code to -1 does not make the skater AI. It idles with zero input un [...]
+
+-- implications
+* A sim-only server needs no NetGameDist, relay or Blaze for input. Per tick it pushes 12 pads (indexed by lineup position t*6+k) and 12 flag entries into the queue at *(0x83D18BE8)+0x10. The queue count is the tick source, so the server never waits: for a late or silent client, repeat its last pad (as the relay's Empty does) and the sim keeps running.
+* The server's input format can be the game's own 12-byte pad: buttons are post-remap logical bits plus bit 12 'connected' and bits 13-15 RT pressure; +2 is the D-pad; +3..+6 are s8 sticks; +9 is camera yaw. Bytes +7/+8 stay 0 to match online clients. Keep the 8-bit quantization exact; do not send floats.
+* Camera-relative skating means each client must send its camera yaw in pad[9], or the protocol must fix one convention for every client. Pre-rotating sticks on the server would change quantization and differ from what clients predict.
+* Match setup is part of the input contract: lineups (codes, lock type, locked player, scheme, settings bytes), NHLControllers per code and the game-mode value must be identical on the server and on every predicting client. Otherwise identical pads drive different skaters, switching rules or frame counts.
+* Use remote-style unique codes ((s+1)<<8|0) on the server so physical pads and the UI cannot touch human controllers. A human with no NHLController freezes instead of becoming AI. To give a player to the CPU, set the lineup code to -1 and write the lineup (type 5).
+* Barriers and in-game menus run on the same flag words. Simplest: one valid slot, the server's own, carrying the server sim's requests. Player decisions in menus (pause, replay, mutual quit, intermission) then need a separate channel that the server turns into flags, or a headless policy.
+* For rollback and corrections, the input layer is small but stateful: controller current/previous records, the persistent heading at +0x58, flag words the sim writes in NhlLocalInputSystem, UIN control slots and skater+0x22c. The UIN block is static .data; the controllers and both input-system objects are heap. Restoring must include them, or re-apply the previous tick's record before re-simulating [...]
+* Online records cover 2 frames each; offline is 1 frame per record. If clients will predict with the server's records, fix the record rate (60 Hz with 1 frame, or 30 Hz with 2) for both sides. On the second frame of a 2-frame record, 'previous' equals 'current', which changes button-edge timing.
+* The empty INhlAISavedInputs hook (vfunc 0x38 per position, 0x30/0x34 per frame) is a ready-made place to record or override pads in a server or spectator build without rewriting sub_8360E7D8.
+* A spectator or late-joining copy can replay the server's canonical records through the same seam, provided it has identical lineups and controllers. Mid-match it also needs the input-layer state (NHLController records and heading, UIN slots) in its snapshot.
+
+######## state
+The match state is spread across many small and large heap objects, all hanging off one heap root, the SimulationContext. Its pointer lives at 0x83C1E89C. The context is allocated as 'mSimulationContext' (0x1D0 B) by sub_82E26A30, with constructor sub_83314F20. A few statics sit beside it in .bss: the object tables at 0x83C1D080-0x83C1D3D4, AD at 0x83C87508 (tick +0xA8, seed +0xAC), SitcomData at 0x83C1D220 and a gameplay-rules block at 0x83C85EE0.
+
+All engine allocations go through one function, sub_82E53E80(size, category, name, flags, align). The memory config is compiled in (nhlmemoryfwconfig.cpp, parsed by sub_82E58418). It sends every gameplay category (AI, ANIM, PHYSICS) to the same shared, mutex-protected heaps as FE, render, audio and network: GlobalSBA (blocks of 256 B or less) and GlobalPP. Both sit in the guest physical heap (0xA0000000-0xBFFFFFFF). No heap or pool holds only simulation state.
+
+The world is built once per match:
+- sub_834006B8 creates 44 bipeds (36 skaters, 4 goalies, referee, thespian, 2 coaches), 2 nets, the puck, 41 PlayerAI and 15 OnIceSkater slots.
+- Each biped gets a trajectory body (+0x20), an anim player (+0x50, 0x1CD0 B) with two pose-matrix buffers (about 22 KB), a CTactician (+0x58), a CChoreoContext (+0x5C) and a 0x90-B blackboard block (+0xB0).
+- The PhysicsModule (G+0x180) builds the physics engine, collision engine, rigid bodies and biped collision spheres in response to blackboard create messages.
+
+Objects are also allocated and freed during play:
+- Per-player AI state machines are created and freed at every line change (sub_8341EC98 / sub_8341EAD0).
+- Game events are copied into an event history (e.g. sub_8330E6B0).
+- An 800 KB 'Magnum::Temp' buffer is allocated and freed within one call.
+
+So sim addresses depend on everything else that allocated before them. That makes an in-place memory rollback unsafe: the restored bytes would no longer match the heap's free lists. It also makes raw snapshots non-portable between copies.
+
+There are three RNGs:
+- The AD LCG at 0x83C875B4 (sub_8330C2C0, 161 callers, saved in milestones).
+- CRT rand (sub_83077F80), whose state is per thread at _tiddata+0x14. It is seeded with srand at match start. It has one gameplay caller, a SITCOM player pick at 0x83325FE8; the other callers are frontend code and the Lua-style math.random.
+- The boot-seeded main RNG at 0x83B3A88C, drawn mostly by presentation code.
+
+Known per-snapshot state is about 2.2 MB, of which about 1 MB is pose buffer [...]
+
+-- claims (critical, plus any the verifier did not confirm)
+[S1-alloc-api] PARTIALLY (high, critical): Every engine allocation goes through sub_82E53E80(size r3, category r4, name r5, flags r6, align r7). It looks up the category handle 0x83BF8DA0[cat] and calls MemoryFramework at 0x82714370; before the framework is up it falls back to 0x8289F0C0. Frees go through 0x828A3478 -> sub_82714390. operator new (0x828A0FC0) and new[] (0x828A0FE0) use category 0 (UNGROUPED). The EASTL allocators (0x82E56770, 0x82E55568) use category 8. Category names are in table 0x83A56F50: 1 AI, 2 ANIM, 3 ANT, 4 ANT_ASSET, 5 AUDIO, 9 FE, 11 FIXEDALLOC, 15 NETWORK, 17 PHYSICS, 18 PRESENTATION, 19 RENDER, 23 REPLAY_BUF [...]
+    corrected: sub_82E53E80 is the main named-allocation entry, but not the only path. Category-level allocation (sub_827136F8 / sub_827135E8) and free (sub_82713890) are also reached directly: through ICoreAllocator adapters (sub_82714460, vtable 0x8239CA60), which include the whole ANT runtime through wrapper 0x83AA20F8 and several AI/ANIM sim objects; and through RenderWare hooks (sub_82714058/sub_827141F0). The only common choke point is the category object (sub_827135E8/sub_827136F8/sub_82713890), plus the owner search in sub_82714390.
+[S2-no-sim-heap] CONFIRMED (high, critical): No heap holds only simulation state. The compiled config gives AI, ANIM, PHYSICS, PRESENTATION, AUDIO, NETWORK, FE, OSDK, SYSTEM and DATABASE the same allocator chain: GlobalSBA (DynamicSBAMutexed, 6.8125 MB, blocks of 256 B or less), then GlobalPP (PPMallocMutex, sized at boot to all remaining physical memory minus 3 MB), then GlobalOverflow (an 8 KB dummy without devkit memory). The few dedicated heaps do not hold sim objects: AntSBA 1.125 MB and AntAssetPP 16 MB (animation-asset tech), EastlPP 320K, InputPP 32K, FixedAllocPP 128K, RubberPP 576K (message dispatch), JobManagerPP, IonPP 7M, RW [...]
+[S3-sim-context] CONFIRMED (high, critical): The simulation root is the heap object G = *(0x83C1E89C): 'mSimulationContext', 0x1D0 B, category SYSTEM, allocated by sub_82E26A30 and built by sub_83314F20. Field map (one store each): +0x04..+0x90 skaters by team/slot; +0xA4 tReferee; +0xA8/+0xAC tCoach; +0xB0 tThespian; +0xB4/+0xB8 tNet; +0xBC tPuck; +0xC0..+0x15C 40 players by object index; +0x160 referee; +0x164 gpNhlLockTable; +0x168 a heavily used object from *(0x83BFE99C)+0xA8 vfn4; +0x174 MilestoneManager; +0x178 SerializerProxy; +0x17C script/auto-replay director; +0x180 PhysicsModule; +0x184 NHLSimTimer (0x14, tick at +0xC); +0x188 [...]
+[S4-world-objects] CONFIRMED (high, critical): sub_834006B8 creates the world objects once per match. It is called from match setup sub_828A48A8+0xFC. Per team: 18 tSkater (0x7B0) and 2 tGoalie (0x1320). Also: tReferee 0x2A0 (index 0x28), tThespian 0xC0 (0x29), 2 tCoach 0xD0 (0x2A/0x2B), 2 tNet 0x690 (0x2C/0x2D), tPuck 0x110 (0x2E), 41 PlayerAI 0x54 into 0x83C60F08[41], PuckControl 0x14 into 0x83C1D614, and 15 OnIceSkater 0xB0 into 0x83C1D124[15] (sub_834266E0). The object table 0x83C1D318[46] holds [0..39] the players by object index, [40] referee, [41] thespian, [42,43] coaches, [44,45] nets. The puck is at 0x83C1D274. Players are also l [...]
+[S5-biped-composition] CONFIRMED (high, critical): Every biped goes through the base constructor sub_83506EA0: skater/goalie via sub_835119C8 -> sub_83511480, referee via sub_83511480, coach and thespian directly. It allocates CChoreoContext 0x34 (+0x5C), CTactician 0x130 (+0x58; allocated for all 44, owner set only when index < 0x29) and CSkelTrajectory 0xD0 (+0x20; the body whose +0x30/+0x34/+0x38 is the position). It adds an Nhl07AnimPlayer 0x1CD0 (+0x50, via sub_83356D78 on the anim manager *(0x83C2AFD4)) and a 0x90-B blackboard block 'biped' (handle +0xAC, pointer +0xB0). The puck and nets use a CPuckTrajectory or CNetTrajectory (0xE0) at [...]
+[S6-animation] PARTIALLY (medium, critical): Animation state per biped: the Nhl07AnimPlayer (0x1CD0 B) plus PlayerAnimObject, BenchAnimObject and ReplayBenchAnimObject (0xF0 each) and FaceLogic 0x34, created by sub_83355358. It also has two PoseMatrixBuffers of bones x 64 B (sub_8332DFC8: bone count at +0x1A04, buffers at +0x1A08/+0x1A0C). With 174 bones that is about 22 KB per biped, about 0.98 MB for all 44. The replay keeps its own copy (Replay::mRenderMatrices 489,984 B = 44 x 174 x 64), which suggests the anim-player buffers are the gameplay-side poses. Whether they carry state from tick to tick or are recomputed each tick is unknow [...]
+    corrected: Per-biped animation state is the Nhl07AnimPlayer (0x1CD0, ANIM), its 0xF0 anim objects and FaceLogic, two PoseMatrixBuffers, and mutable ANT runtime objects. The buffers are a previous/current pair, rewritten each update from the ANT rig output by sub_8333F5E8 inside AiModule0's tick update. The ANT runtime objects are allocated through the ANT ICoreAllocator wrapper 0x83AA20F8 rather than sub_82E53E80. Only the clip/asset data in AntAssetPP is read-only. Bone counts per rig are unverified.
+[S7-physics] CONFIRMED (high, critical): Physics state lives under the PhysicsModule (0x4F0 B, SYSTEM, G+0x180, constructor sub_833705C0): PhysicsEngine 0x17268 (+0x4DC), CollisionEngine 0x98B0 (+0x4E0), IceSurface 0x84/0x60 (+0x4E4/+0x4E8). Puck physics (+0x190) is 0x78 + tRigidBody 0x420 + tCylinder 0x110 + 2 tSphere 0x70, with an optional 0xBB0 second puck at +0x194. Each net (+0x198/+0x19C) has 0xE0 + tRigidBody + 3 cylinders + NetMeshStream 0x1B94 + WaterBottle + a net rigid body + SphereTree + NetMesh + VerletCloth. Each of the 44 biped reps (+0x1A0) has Biped 0x28 + BipedRep 0x84 + a sphere tree with joint/sphere arrays. These [...]
+[S8-ai-team-globals] CONFIRMED (high, critical): Team and AI state outside G:
+- 0x83C1D610 holds a pointer to a heap array 'GameTeam' (AI category, 0x12CF4 = 4-B count + 2 x 0x9678). Each team has 0x270-B player records at +0x3D0/+0x3490.
+- *(0x83C1D120) is GameStats (4 + 2 x 0x754).
+- *(0x83C1D21C) is GameState (0x80).
+- 0x83C1D26C/0x83C1D270 hold the two TeamStrategy objects (0x43C each).
+- SitcomData is static at 0x83C1D220 (no more than 0x4C B before 0x83C1D26C).
+- GameClock, OnIceOfficial and RuleBook are 4-B singletons at 0x83C952CC/0x83C952D0/0x83C952D4.
+- DynamicItemsManager (0x2980) is at *(0x83D0BBD8); FightMachine at *(0x83C716D4) [...]
+[S9-rngs] PARTIALLY (high, critical): Gameplay randomness comes from three sources:
+(a) The AD LCG, state u32 at 0x83C875B4 (AD+0xAC), drawn by sub_8330C2C0: seed = seed*0xBB40E62D + 1; result = (((seed>>8)&0xFFFF)*n)>>16. It has 161 call sites, mostly in 0x8320-0x835E, and is saved in milestones. sub_82982350 seeds it once per match from 'gsmp'.
+(b) CRT rand sub_83077F80 (MSVC LCG 0x343FD/0x269EC3). Its state is per thread at _getptd()+0x14: a 0xC4-B _tiddata calloc'd by sub_8289DD38 and reached through the TLS slot index at 0x839A7B40. srand is sub_83077F50, called by sub_82976B78 from the same seeding function. Of its 54 caller [...]
+    corrected: Three RNGs as described. The gameplay LCG seed (AD+0xAC) is written by match setup (0x828A4974), by 'gsmp' seeding on the sim thread (sub_82982350, sub_83403378) and by every milestone restore. The restore (sub_8341C8C8 at 0x8341C9A4) replaces the restored seed with a draw from the boot-seeded main RNG unless byte 0x83AC5F70 is set (it is 0 in the image and has no direct writer). The 24-B main RNG is therefore gameplay state at faceoffs, not optional.
+[S10-alloc-during-play] CONFIRMED (high, critical): Sim objects are allocated and freed during live play, not only at match load. When a player takes the ice (sub_8341EF48 takes an OnIceSkater slot from 0x83C1D124[15]), sub_8341EC98 allocates per-player AI state machines (AI category, flags 0) of about 0x5F0 B per player: CheckingStateMachine 0xF0 x2, LoosePuckDekingStateMachine 0x130, DefensiveAssessment 0x30, DefensiveIntention 0x24, ShotManager 0xB0 (or GoalierLayersStateMachine 0x28 for goalies), SkaterLayersStateMachine 0x150, LooseStickManager 0x10 and PlayerInteractionManager 0x70. sub_8341EFE8 -> sub_8341EAD0 frees them when the player  [...]
+[S11-snapshot-hazard] PARTIALLY (medium, critical): Sim objects share mutex-protected GlobalSBA/GlobalPP heaps with every other subsystem and are allocated and freed during play. Two consequences follow:
+(1) Restoring a byte snapshot of sim objects in place cannot also restore the allocator's free lists. A rollback across a line change, an event clone or a temporary allocation would leak memory or corrupt the heap. On top of that, an SBA page holds blocks of one size from any category, so page-granular restores would also overwrite non-sim objects.
+(2) Object addresses depend on everything allocated earlier, on all threads, so they are very lik [...]
+    corrected: In-place rollback over shared heaps is unsafe whenever an allocation or free that persists past the tick boundary falls inside the rollback window (line changes, event history, ANT/adapter allocations). Transient alloc+free inside one call is not by itself a hazard. Raw snapshots are probably not portable between copies because unrelated categories interleave in the same heaps, but this is unverified.
+[S12-tick-boundary] PARTIALLY (medium, critical): The quiescent point between ticks is in the sim loop sub_828ADFD8. Each iteration of its tick loop (0x828AE11C-0x828AE1DC) runs, in order: the skip check sub_828A0360; the game-state update sub_82FEC758(*(0x83BFE994)); ReplayModule vfn 0x20, the frame recorder (0x828AE154-0x828AE164); netcode sub_831489F8 and sub_83145AA0; sub_82D8DA38; the counter at 0x839ACC38; and the input-frame consume sub_8360E988. Capture or restore at 0x828AE128 (top of each iteration) or after 0x828AE1D0. Netcode and replay calls sit inside this loop and must stay out of any rolled-back state. Game creation (sub_82E27 [...]
+    corrected: Per-tick boundary: top of the loop at 0x828AE128 (or after 0x828AE1D0), with netcode and replay recording inside the loop. The sim scheduler holds AiModule0, AudioModule (phase 0), AiModule1 (1), PhysicsModule and a presentation-service module (2) and ReplayModule (3). Once-per-pass calls outside the loop (sub_82FD9A60, sub_82FEC708, sub_82FECA08) must be shown not to touch sim state, or be reproduced when re-simulating.
+[S13-size-estimate] PARTIALLY (medium, critical): Known simulation state per snapshot is about 2.19 MB:
+- game objects 95 KB;
+- per-biped trajectory, tactician, choreo, anim player, anim objects and blackboard 390 KB;
+- pose buffers 980 KB;
+- PlayerAI and on-ice slots 27 KB;
+- physics 171 KB;
+- teams, stats and strategy 84 KB;
+- AI subsystems 332 KB;
+- milestones 66 KB;
+- sim modules and dispatchers 40 KB.
+Without the pose buffers it is about 1.2 MB. Not counted: EASTL/ContainerLib containers, event history, statics (probably tens of KB) and boot-time AI tables that may change during a match. The full snapshot estimate is 2.2-3.5 MB. The per- [...]
+    corrected: Allocations reachable through sub_82E53E80 that were identified so far total about 2.2 MB (about 1.2 MB without pose buffers). The full sim footprint is unknown and larger, because ANT runtime state, adapter-based allocations and containers are not counted. Measure it at the category allocator.
+[S15-pointer-order-hazards] CONFIRMED (medium, critical): The sim's links are raw 32-bit guest pointers everywhere: the G fields, the object tables, obj+0x20/+0x50/+0x58/+0x5C/+0xB0, PhysicsModule+0x190.., anim player to ANT asset data, and TeamStrategy to players. Possible address-dependent orderings:
+- an EASTL hash_map embedded in every tPlayer (sub_83511480+0x108 -> sub_83511428);
+- a hash_map in AnalysisManager (sub_835CC368);
+- hash_sets near 0x83600648.
+Their key types are unknown. If any is pointer-keyed and iterated in a way that affects sim results, outcomes depend on heap addresses. The blackboard keeps objects sorted by a per-match id. Th [...]
+[S18-camera-relative-controls] UNVERIFIABLE (low, critical): Controller settings exist that make skating, passing and hitting camera-relative. If they apply during online play, the sim's reading of stick input could depend on presentation (camera) state. A sim-only server would then need the same camera state or pre-transformed inputs. Whether these settings are forced off or applied before input is recorded is unknown.
+    why: The strings exist. The Set_Controller_*CameraRelative entries sit in a registration list at 0x83AFF578-0x83AFF5C8 whose handler sub_8351BA80 is a generic stub (it calls sub_827015A0(r3,1) and returns 0). 'CameraRelative'/'AlwaysUp' appear in per-TU string tables next to the control-scheme names (e.g. 0x839A7E28). No code was found that applies the setting to stick input, so whether the sim's readi [...]
+
+-- verifier: missed
+* CRITICAL, allocation boundary: hooking sub_82E53E80 plus sub_82714390 does not cover sim memory. Each MemoryFramework category has an ICoreAllocator adapter at framework+0x210+8*i (vtable 0x8239CA60, built by sub_827117B8, fetched by name with sub_82714460, 103 call sites). Adapter alloc goes straight to sub_827136F8/sub_827135E8 and adapter free to sub_82713890. Users in the sim: GameplaySampleDBManager G+0x198 ('AI', 0x833151B4), SimEventAdaptor ('AI', 0x83375DE0), the anim manager's 0x180 obj [...]
+* CRITICAL, ANT runtime is mutable sim state outside the researcher's set. 0x83219240 returns the ANT allocator wrapper 0x83AA20F8, with 588 call sites, mostly EA ANT library code 0x8288-0x82E2 and anim code 0x8332-0x8335. Every Nhl07AnimPlayer allocates ANT runtime objects through it, e.g. TransitionController 0x4C (0x833558C4-0x833558EC) and GamepadHandler 0x4C at +0xD50 (0x83355B18-0x83355B5C). The rig pose is pulled each tick inside AiModule0's update: vtable 0x8221E198 -> sub_8340AA80 -> sub_ [...]
+* CRITICAL, faceoff reseed from the main RNG. The milestone restore sub_83426430 -> sub_8341C8C8 deserializes (sub_83410B10 at 0x8341C93C) and then, if byte 0x83AC5F70 == 0, sets AD+0xAC = sub_83264378() (the main RNG 0x83B3A88C) at 0x8341C9A4-0x8341C9A8. The guard sub_82E68F20 is 'li r3,0; blr'. The byte is 0 in the image, has no direct writer, and sits in a debug-toggle block (entry 'EnablePerfectAim' at 0x83AC5F50). So the restored seed does not survive the restore. The 24-B main RNG, which is  [...]
+* Presentation code runs inside the sim scheduler. sub_82E278A8 at 0x82E27A4C-0x82E27A94 asks the INhlPresentation service *(0x83B6DCB0) for a module (vfn 0x18 with the game's blackboard, vfn 0x20) and registers it at phase 2 (r6=1, r7=1), the same phase as the PhysicsModule. A sim-only server must stub this module, and ReplayModule (phase 3) and AudioModule (phase 0), without changing what the sim reads.
+* Category is not a sim/non-sim discriminator. CrowdAnimManager (G+0x1C0, 0xB0) is ANIM. ReplayBenchAnimObject (0xF0) is ANIM inside every anim player. 'Magnum::Temp' is AI. Sim containers use EASTL (8, e.g. 'EASTL hash_map' in each tPlayer via sub_83511428) and FIXEDALLOC (11). The ANT runtime is ANT (3). Routing AI/ANIM/PHYSICS into an arena therefore pulls in presentation objects and misses sim containers and ANT state.
+* Sim infrastructure outside G. Per game, sub_82FEBDF0 allocates the Blackboard (0x18 SYSTEM, game+4; Blackboard::Dispatcher 0x98 at +0x14; entry vector reserved to 100 x 0x90 B by sub_8346AE68) and mRealTimeTrigger/mSimTrigger (0x24 each, game+8/+0xC; the sorted module list lives in the trigger). Also the game list *(0x83BFE994)+4 and the current-game global 0x83BFE9A4, which sub_82FEC758 sets per game. These are needed by a headless server and carry message state at the tick boundary.
+* Once-per-pass work surrounds the per-tick loop in sub_828ADFD8. Before it: sub_82FD9A60 (match seeding: 'gsmp', srand, AD seed, two main-RNG draws at 0x82FD9C48/0x82FD9C5C when 'gsmp' is absent), sub_82FEC708 (each game's vfn 0x1C) and ReplayModule+0x442C = 0. After it: sub_82FECA08, sub_8345AA48 and sub_828AA4C0. Ticks per pass vary with input arrival, so rollback and re-simulation must show these do not mutate sim state.
+* Additional AD-seed writers beyond 'gsmp': match setup sub_828A48A8+0xCC (from G+0 -> +0x20 -> +0x18 -> +4) and EASHL clubsetup sub_83403378 (called at 0x83217634).
+* The anim graph has its own controller-input block: GamepadHandler (sub_82D0ED78, 12 floats at +0x14..+0x40), plus 'InputSceneOp', 'Gamepad' and 'MirrorController' scene ops created in sub_83355358 (refs at 0x83355A94-0x83355AEC). This is per-biped state that must be snapshotted, and an input injector must make sure it is fed from the tick record. What fills it is unverified.
+* Animation-related job functions exist. sub_83465780 (from sub_83357A10, the anim manager init path) registers RunSetupForSceneOpMatrixJob (0x83430090), UpdateCrowdJob (0x83437118) and MoveEverythingBenchJob (0x83458688). Whether sim-relevant work runs on worker threads is unverified. If it does, allocation order and per-thread CRT rand state on those threads also matter for determinism and arena design.
+* Physics statics outside the anchor list: the PhysicsModule constructor writes vector statics with VMX128 stores (bases 0x83C41E10, 0x83CB3FD0, 0x83C41CB0; 0x83C41CB0 has 13 refs in physics code 0x8336x). The 0xBB0 object at PhysicsModule+0x194 is a 'vpuck' rigid body (sub_8336B818).
+
+-- verifier overall: The object map holds up: SimulationContext G and its fields, the world objects, biped composition, PhysicsModule contents, team/AI globals, on-ice allocation during play, the static anchors and the desync-trace overread were all confirmed at the cited addresses. The recommended design boundary is wrong in a way that matters. sub_82E53E80 is not the only allocation path: per-category ICoreAllocator adapters (sub_82714460, vtable 0x8239CA60) call the category allocator sub_827136F8/sub_827135E8 and free via sub_82713890 directly. The whole ANT animation runtime allocates this way through wrapper 0x83AA20F8 (588 sites), and that runtime is advanced inside AiModule0's tick update. So an arena keyed on sub_82E53E80 plus categories AI/PHYSICS/ANIM would miss mutable sim state and mishandle frees [...]
+
+-- implications
+* A sim-only server cannot just lift out a physics module. The simulation is built from the engine core: MemoryFramework, the module scheduler, the blackboard messaging between modules, SimulationContext G and the world objects from sub_834006B8. A headless server must keep those and stub AudioModule (phase 0) and ReplayModule (phase 3 plus the RecordFrame call in the sim loop) without changing what [...]
+* The CRT rand state belongs to the thread, not the match. The server and every client must make identical rand() calls on the sim thread. The safer route is to patch the single gameplay caller (sub_833256A8 at 0x83325FE8) on all copies to draw from a sim-owned stream saved with the snapshot. Treat the main RNG (0x83B3A88C, 24 B) the same way if E5 shows sim use.
+* Do not snapshot shared heap pages. Make simulation memory isolated and deterministic first: hook sub_82E53E80 and the free path (0x828A3478 -> sub_82714390) and, while a match is loaded, send AI/PHYSICS/ANIM requests (plus the sim's SYSTEM objects and physics FIXEDALLOC containers) to a fixed-address arena whose allocator metadata lives inside it and is reset at match load. A snapshot is then the  [...]
+* With such an arena, snapshots are byte-portable between copies running the same build and match setup, provided outside pointees (ANT assets, collision meshes, tunables) are at the same addresses. That enables server-to-client corrections and spectator late-join without per-field serialization. Without the arena, only the milestone's logical, index-translated format is portable, and it carries no  [...]
+* Cost at about 2.2-3.5 MB per snapshot (estimate): about 0.3 ms per capture as a plain memcpy, less with dirty-page tracking. An 8-frame rollback ring is about 25 MB. A late-join snapshot is a one-off of a few MB before compression; per-tick corrections should be deltas against a shared base frame, never full snapshots.
+* Leave out of any snapshot: ReplayBuf (22 MB) and the replay render/face matrices (about 1.4 MB), audio, render memory (VideoNL 222 MB, RenderAux, IceSnowMgr, SkateTrail), FE, network/session state (QueueManager, dist/comm, SyncDetector, 0x83D18BE8 block) and AntAssetPP (16 MB read-only animation assets, which must simply be identical). Re-simulation will re-send blackboard and audio messages, so p [...]
+* The milestone stays useful as a cheap, already-portable faceoff checkpoint and as a cross-check. It is not a substitute for a full-state snapshot, because it covers about 5% of each player object and none of the anim, physics or on-ice AI state.
+* Fix or annotate desync_trace.cpp's 256-byte body copy (bodies are 0xD0/0xE0 B) so desync_compare.py does not show heap-neighbour noise. The existing trace uploads already contain body addresses for experiment E3.
+
+######## deps
+The whole game runs on one guest thread, the NHL Sim Thread. The main thread starts it and then sleeps forever. The sim thread runs app init, the FE (Apt) update, the network pump, the file-cache pump and the 60 Hz ticks.
+
+A match is a 'MainGame' object, created by GameContainer::CreateGame (sub_82FECBB8; factory sub_828AE628, type 1). The FE's FeControl vtable slot 0x10 (sub_829C8410) is the only direct caller. Its constructor (sub_82E278A8) registers six tasks into a threadless 'mSimTrigger'. That trigger runs each task every other call, so the 60 Hz tick alternates:
+- A ticks: AudioModule, AiModule0, AiModule1, PhysicsModule (30 Hz gameplay);
+- B ticks: PresentationModule and ReplayModule, plus the game's own state vfuncs.
+One 2-frame network record is one A+B pair.
+
+What the sim depends on:
+- **Job workers (keep).** The tick forks work to the job workers ('AI jobs af0', 'AIRend jobs af1/af2') and waits for it with an infinite timeout (sub_834301A8 -> sub_826FD840). ANT animation command queues go out as jobs (sub_83243D80).
+- **Presentation (keep or emulate).** SITCOM PRE_FACEOFF waits until the presentation script system (ScriptsManager at G+0x17C) is idle.
+- **Wall clock.** That script system advances by a wall-clock delta, not by ticks (sub_834C6388 reads the app stopwatch). It also streams ANT banks mid-match through the big-file/AssetStream path and polls them each tick.
+- **Render (stub).** Render only receives: a 1 ms-polled flag on the RenderTrigger, plus lock contention. The exception is boot, where the sim thread spin-waits for the render task to acknowledge four requests.
+- **Audio.** Audio looks send-only; this is unverified.
+- **Cameras (unknown).** Cameras are updated from inside AiModule0. Whether any gameplay result depends on camera state (camera-relative controls) is unknown.
+- **Inputs.** Pads are polled at about 125 Hz by InputThread. Strategy and lineup commands come from the UI natives and GameInterfaceMsg, outside the pad record.
+
+The narrowest programmatic start is to prepare the FE exhibition league (SetTeam/SetUniform) and settings, then call FeControl::CreateGame(1). Team records are built by sub_82A35DF0 (two 0x9678-byte GameTeam records). Then drive load and the FE 'LoadingComplete' handshake, and feed 0xFC tick records. The FE trigger path and the handshake response are not yet confirmed at runtime.
+
+Scratch tools and dumps: <scratchpad> [...]
+
+-- claims (critical, plus any the verifier did not confirm)
+[D1-thread-table] CONFIRMED (high, critical): The image holds the live EA::Thread table at the title screen. It has 0x44-byte entries: +0 id, +4 state (1 = running, 2 = probably ended), +0xC entry function or runnable object, +0x10 argument, +0x14 handle, name at +0x20. Threads listed:
+- NHL Sim Thread (entry 0x828B2420);
+- AI jobs af0, AIRend jobs af1, AIRend jobs af2 and JobManager 4 Audio (heap runnable objects);
+- NHL Render Thread (0x8345A958);
+- AssetStream::Load (0x824A39A0), AssetStream::Unpack (0x824A3B28), AssetStream::Translate (0x824A3A88);
+- two rw::core::filesys threads (0x82767510);
+- FileCopier::Thread (0x827662B0, state 2 [...]
+[D2-main-thread-parks] PARTIALLY (high, critical): The main thread only creates the NHL Sim Thread (256 KB stack), then sleeps forever. The sim thread itself runs the full app init: it creates the services, the render thread, the job manager and the input thread, and mounts the .big files. It then loops the sim pass until byte 0x83B6F114 is set, and runs shutdown sub_828AA418.
+    corrected: After CRT init (sub_82899A80), the main thread creates only the NHL Sim Thread and sleeps forever. App init on the sim thread creates services, the render thread, the job manager and the filesys/AssetStream threads. The InputThread is created lazily on the first pad read during a sim pass.
+[D3-sim-pass-order] PARTIALLY (high, critical): Order of one sim pass (sub_828ADFD8):
+1. Store the app-stopwatch delta at timer+0x48 (timer 0x83BF9220).
+2. Run the deferred list at 0x83B6F22C.
+3. MemoryCacheFile pump (sub_82FEE568).
+4. Local input into the offline tick source (sub_8360FD68).
+5. Network/Blaze pump (sub_8314E1A0).
+6. HUT/online per-pass work, including the gsmp seed (sub_82FD9A60).
+7. GameContainer pre-pass (sub_82FEC708), which runs each game's mRealTimeTrigger inline.
+8. FE update: sub_8299B4A8 inline, or job-gated via sub_82E56D98.
+9. Due-tick count (sub_8360F170). Then, for each tick:
+   - the 0x200 frame-skip check (sub_ [...]
+    corrected: Order as listed, except: step 2 runs a pending Lua command string in Lua VM *0x83BF8F34; the FE update has two extra skip gates. Under the online all-slots-0x200 condition, the record is consumed without simulating 2 of every 6 ticks (counter App+0x1C).
+[D4-game-container] CONFIRMED (high, critical): *0x83BFE994 is the 'GameContainer::Instance' (sub_82FECAE0), with factory callback sub_828AE628. Factory types:
+- 1 MainGame, 2 TutorialGame, 3 PracticeGame, 4 CreatePlayerGame, 5 WinterClassicGame;
+- 6 SimGame (FESimGame, a front-end stats sim with no AI or physics modules).
+CreateGame is sub_82FECBB8(container, type, makeCurrent). It sets the current-game pointers *0x83BFE998 (game) and *0x83BFE99C (game+0x20, the GameInterfaceHockey roster object). For any type except 6 it also sets *0x83BFE9A0, under lock 0x83BFEAA0. Its only direct caller is FeControl vtable slot 0x10 (sub_829C8410, vtabl [...]
+[D5-modules-and-phases] PARTIALLY (high, critical): MainGame (vtable 0x82014380) extends GameInterfaceHockey (sub_82E278A8, vtable 0x820CE6C0). The base GameInterface constructor sub_82FEBDF0 creates +4 Blackboard, +8 mRealTimeTrigger and +0xC mSimTrigger, all without a thread. Tasks are registered with sub_8346B000(trigger, task, group, period, phase):
+- AiModule0 (sub_83408090): group 0, phase 0;
+- AudioModule (sub_83466500): group 0, phase 0;
+- AiModule1 (sub_833FB040): group 1, phase 0;
+- PhysicsModule (sub_833705C0, owns CollisionEngine/PhysicsEngine): group 2, phase 0;
+- PresentationModule (INhlPresentation vfunc 0x18 creates it, vfunc 0x [...]
+    corrected: The six tasks and the A/B split are right. mSimTrigger runs only via MainGame vfunc 0x20 = sub_8289FF38, when game+0x24==2 and *0x83BFE9B0==3. That function also runs load and teardown steps in other states and mirrors the GameTeam records each tick. The game's state vfuncs run at the start of A ticks.
+[D6-container-tick] PARTIALLY (medium): GameContainer::Tick (sub_82FEC758) does the following for each game:
+- sets *0x83BFE9A4 to that game;
+- calls Nhl::IFeApi (*0x83B6DCC0) vfunc 0x48 unless IMarketingEditor (*0x83B6DD68) vfunc 0x1C is true;
+- calls the game's vfuncs 0x10/0x14/0x18 only when vfunc 0x24 returns 0. Vfunc 0x24 is sub_82FEBF68, which returns the countdown of the first phase-1 trigger entry, so these run on B ticks only;
+- when game+0x24 is in 1..4, calls vfunc 0x28 (sets the gameplay context *0x83C1E89C = game+0x40), vfunc 0x20 (runs mSimTrigger) and vfunc 0x2C.
+The FE API therefore gets a per-tick hook inside the si [...]
+    corrected: Game vfuncs 0x10/0x14/0x18 run only when the first phase-0 entry's countdown is 0: on A ticks before the A tasks, and on every tick while mSimTrigger is not running.
+[D7-jobs-fork-join-in-tick] PARTIALLY (medium, critical): In live play the gameplay tick forks work to the job workers and joins it in the same tick. AiModule0's update (sub_8340A670) gets INhlJobManager (getter 0x8289F7F0 -> *0x83B6DDFC) and calls sub_833A4430, which uses the job-handle block at 0x83AD07D8. AiModule0 ends with sub_834301A8. That function waits on handles 0x83AD07F8 and 0x83AD0804 through sub_826FD840 with timeout -1, then continues gameplay (sub_833358F0). The workers are therefore part of the simulation: the sim thread blocks on them every in-play A tick.
+    corrected: Gameplay tick work runs as EA::Jobs: ANT scene-op matrices are submitted and joined inside AiModule1 (sub_83457C30). The sim thread waits with WaitOn and executes queued jobs itself while it waits. The AiModule0 join (sub_834301A8) is the crowd job (UpdateCrowdJob).
+[D8-fe-update-job] PARTIALLY (medium): The FE/Apt update (sub_8299B4A8, the 'FEUpdate' callback) runs on the sim thread once per pass. During live play it instead runs as an EA::Jobs job. AiModule0 enables job mode (job manager vfunc 0x2C(1) sets byte 0x83BF91A4) and kicks the job (vfunc 0x30 = sub_82E56108 -> AddJob sub_826FDFC0). AiModule1 (sub_8340AA80) joins it with vfunc 0x34 -> sub_826FD840(timeout -1). So UI script work overlaps the AI update and is joined before PhysicsModule runs. If job mode is off, vfunc 0x34 returns at once.
+    corrected: In game mode 1, when a situation flag at 0x83AC5F60+3/+0xF/+0x11 is set, the FE update runs as a job kicked in AiModule0 and joined in AiModule1, in parallel with gameplay. Otherwise, or after a wall-clock timeout, it runs inline in the pass.
+[D9-ant-jobs] REFUTED (medium, critical): ANT animation command queues are submitted as EA::Jobs work by sub_83243D80 ('antCmdQueue') when a scheduler pointer is installed at 0x83AA20F0. Without one they run inline (sub_8323E2D0). The submitter first waits on the queue's previous job (sub_8321D7B0 calls sub_826FD840). At the title screen *0x83AA20F0 = 0. The code that installs it was not found statically, so whether in-match animation runs on workers is unknown. Either way, animation results are joined before use.
+    corrected: The ANT scheduler pointer 0x83AA20F0 is set to NhlJobManager+0x30 by the one-time ANT init (sub_8332A2D8 -> sub_83242130) during the anim.cba load task. In-match ANT command queues and scene-op matrices therefore run as EA::Jobs, and command-queue jobs are joined lazily.
+[D10-render-is-receiver] REFUTED (medium, critical): Sim to render is send-only during a match. At the end of every pass sub_8345AA48(*0x83B6F02C) sets RenderTrigger+0x11. The NHL Render Thread (sub_8345A958) polls that flag every 1 ms and runs Trigger::Run on the RenderTrigger. One render task, sub_83612350 (vtable 0x822C8D84), runs replay playback (sub_8361D068) under the GameContainer lock (critical section 0x83BFEAA0 via 0x82FEC178/0x82FEC188). The replay module has its own lock (0x83BFEAE0 via 0x82FEC158/0x82FEC168), used by 17 functions in the 0x833 band. No in-match sim wait on render completion was found, only lock contention. If the ren [...]
+    corrected: During play the sim only shares data and locks with render, but match start depends on the render thread. Its scene switch (sub_83618C08) is the only code that sets *0x83BFE9B0=3, which both load gate 14 and the mSimTrigger gate require.
+[D11-boot-render-handshake] CONFIRMED (high, critical): At boot the sim thread spin-waits on the render task. App init calls sub_8360FE58, sub_8360FF88, sub_8360FFE0 and sub_83610038 (at 0x828B1450, 0x828B14EC, 0x828B1688, 0x828B1758). Each sets a request byte (+8, +9, +0xB, +0xF) in the render module object (*0x83D19B04, vtable 0x822C8D80) and loops calling sub_8345AA48 until the byte clears. Only the render task sub_83612350 clears them (+8 after sub_836120F8 render init; +9; +0xB after sub_8361E088; +0xF after sub_829862B0). A server that removes render work must still acknowledge these requests, or boot hangs.
+[D12-sitcom-waits-presentation] PARTIALLY (high, critical): The gameplay flow waits on presentation. The SITCOM state table at 0x83AA5B20 holds {enter, update, exit, name} for PRE_GAME, PRE_FACEOFF, SYNCHING, FACEOFF, GAME_ON, GOOF_OFF, PREFIGHT, FIGHT, POSTFIGHT, DONE, STORYTELLER, NISVIEWER, PRACTICE_GOOFOFF and TUTORIAL_GOOFOFF.
+- PRE_FACEOFF update (sub_8330D278) moves to SYNCHING (state 2) only when sub_834D52F8(*(G+0x17C)) returns true, with G = *0x83C1E89C. That check tests bit 0x80 of G+0x17C+0x3EC and +0x568, the busy flags of the presentation/script director, and consults NHLCommAPIInterface (*0x83B6DC7C).
+- PRE_GAME update (sub_8330D220) dri [...]
+    corrected: PRE_FACEOFF leaves to SYNCHING when the presentation scripts are idle, or when a skip is requested through the local slot's input flag 0x10, pad skip votes or SITCOM flags. A skip force-advances the running script.
+[D13-presentation-wallclock] CONFIRMED (high, critical): The presentation script system advances by real time, not by sim ticks. PresentationModule's update (sub_82E51E38) steps its controllers with a fixed dt of 1/30 (float at 0x820C8AC4 = 0.0333). It then runs the ScriptsManager update sub_834D50D8. Inside it, sub_834C6388 reads the app stopwatch (0x82E54D08 -> +0x28 -> sub_8265CAD8, which is mftb-based) and takes the delta since its last call (kept at +0x580). It scales and clamps that delta, sometimes overrides it with 2.0, and advances the script timeline by it (sub_834C2AC8(this+0xAC, dt)). On each copy, the number of ticks before PRE_FACEOFF  [...]
+[D14-other-wallclock-readers] CONFIRMED (medium, critical): Other functions in the gameplay and presentation bands read the app stopwatch or timer (0x82E54D08 and/or sub_8265CAD8):
+- sub_83357A10, sub_833BAFE8, sub_833DD4E0;
+- sub_83438C48, sub_83439180, sub_83441FE0, sub_83442118;
+- sub_8346E3D0, sub_834795D0;
+- sub_83481F10 (OverlayEvent::CreatePlayerGoal/Shot);
+- sub_83482CC0 (accumulates wall ms into +0x4C/+0x50 per stage; called by sub_83486E10);
+- sub_83519948;
+- sub_83367988 (replay PlaybackUpdate, render side).
+The sim pass also stores the pass delta at timer+0x48. Whether any of these feeds sync-relevant state is unknown. Each is a hazard for  [...]
+[D15-midmatch-streaming] CONFIRMED (medium, critical): Presentation animation data streams in during the match. Every ScriptsManager update calls sub_834C5CB0, which:
+- polls the in-flight file at +0x8C8 (vfunc 8 == 1 means done);
+- takes its buffer and size (vfuncs 0x10/0x14) into a bank slot (state 3);
+- starts the next load through sub_834C5B38 -> sub_834C2078 ('AntFile') -> big-file open sub_82FEDCF8.
+The constructor sub_834CCDA0 ('BankLoader', 0x6000 bytes) also loads 'arena_sync.cba' at match start. Each sim pass separately pumps three 'MemoryCacheFile' queues (sub_82FEE568 -> sub_82FEE200 -> sub_82FEDCF8). Reads are completed by the filesys [...]
+[D16-cameras-in-tick] PARTIALLY (medium, critical): The camera system runs inside the gameplay tick. AiModule0's update gets INhlCameras (getter 0x8289F480 -> *0x83B6DD00, vtable 0x82233598) and calls its vfuncs 0x30 and 0x64 on different game-state paths. Gameplay and presentation code in the 0x833-0x834 bands calls INhlCameras from 71 call sites. Per-controller settings 'Set_Controller_SkatingCameraRelative', 'PassingCameraRelative' and 'HittingCameraRelative' exist next to the NHLInputSystem strings. Whether any gameplay result reads camera state (for example camera-relative stick mapping) is not settled.
+    why: Confirmed: AiModule0 calls INhlCameras vfunc 0x64 (mode 4) and vfunc 0x30 (mode 1).
+The camera-relative question has a static answer. Input capture sub_8360FB10 (reached from sub_8360FD68, which both the pass loop and the online input builder sub_8315C488 call) writes byte +9 of the 0xC-byte pad record. The value comes from sub_8360BB28: INhlCameras vfunc 0xF4(controller), scaled and quantized to  [...]
+[D18-audio-sendonly] PARTIALLY (medium): AudioModule is an A-phase sim task. Its update (sub_83430B08) only calls an AudioControl service vfunc 0x18 (getter 0x8289F710 -> *0x83B6DDC0, most likely ISystemService). Gameplay posts audio events through each module's ImmediateMessageDispatcher. The EAAudioCore Dac thread and 'JobManager 4 Audio' mix independently. No path from audio results back into gameplay state was found. The search was not exhaustive: speech completion was not checked as a presentation gate.
+    why: sub_83430B08 is AudioModule vfunc 4 (vtable 0x8222F254) and only calls *0x83B6DDC0 vfunc 0x18. The trigger actually calls vfunc 8, the shared sub_83438728, which also dispatches the module's queued message list (+8) each run. Audio is also ticked separately on every sim tick from the pass (0x82D8DA38 -> sub_82D8D440, under a critical section). 'Send-only' is still unverified.
+[D19-input-thread] CONFIRMED (high, critical): InputThread (created by sub_8360F458, entry 0x8360F3F0) polls the pads in sub_8360EFA0 under a critical section, writing to NhlLocalInputSystem *0x83D18BEC. It then sleeps 8 ms (*0x83AFF0B4 = 8), about 125 Hz. Each sim pass consumes that state in sub_8360FD68. That function feeds the offline tick source (sub_8360C2A0 converts guest time to due 60 Hz ticks; sub_8360FCD8 pushes pad records). Server-side input injection belongs at the 0xFC tick-record level, not at the InputThread.
+[D20-ui-command-channels] CONFIRMED (medium, critical): Inputs other than pad state reach the match from the UI. ION_GameState natives are registered in sub_826F0390: GetCurrentStrategy/SetCurrentStrategy, GetCurrentPlayerLineup/SetCurrentPlayerLineup, NotifyGameOption, SetControllerSide, GetPauseMenuState and DropGuestFromGame. All forward to a native object at *0x83D941BC through vfuncs (for example NotifyGameOption +0x20, SetControllerSide +0x24). Lineup writes travel as GameInterfaceMsg (sub_82C37508) and online are queued through game+0xAC (earlier digest-1b). A server that owns inputs must also accept and order these commands.
+[D22-online-in-sim] CONFIRMED (medium, critical): Online pieces run inside the sim path:
+- the Blaze pump (sub_8314E1A0) every pass and the netcode every tick (sub_831489F8, sub_83145AA0);
+- the gameplay seed taken from the 'gsmp' component in sub_82FD9A60 (stored via sub_82982350);
+- the frame-skip check sub_828A0360, which reads OnlineGame (*0x83B6DCFC) and service *0x83B6DD60 vfunc 0x40, then AllValidSlotsHave(0x200);
+- PRE_FACEOFF readiness consulting NHLCommAPIInterface (*0x83B6DC7C);
+- the load-complete handoff. MainGame's sub_8289FE48 (from sub_828AD098, vfunc 0x34) posts 'EnterOnlineGamePlay' to the Apt movie '_level0' through *0x83B6 [...]
+[D23-team-records-from-fe-league] PARTIALLY (medium, critical): The match roster and setup come from the FE 'league'. When no scenario is active, sub_829C8410 calls sub_82A35DF0('LeagueSingleGameInterface::GameTeam') after CreateGame. That builds the two 0x9678-byte (38,520 B) GameTeam records the gameplay uses. The FE league object is *0x83BD0974 (getter 0x829C3B58). The ION_GameSetup natives (registered in sub_826EFDB8: Get/SetLeague, Get/SetTeam, Get/SetUniform, IsTeamLocked, IsLineupLocked, IsUniformLocked) go through CGameSetupIonAdapter (vtable 0x8207D7A0) to that league's current game (league vfunc 0x18). For example SetTeam (sub_82AB7250) calls gam [...]
+    corrected: Team records are built from the LeagueFactory's league (**0x83BDC9F8) via its vfunc 0x50 and posted to the roster store at game+0x20. The ION_GameSetup natives edit setup through *0x83BD0974; whether that is the same league is unverified.
+[D24-service-locator] PARTIALLY (high): Gameplay reaches every non-simulation subsystem through a service locator. Globals sit at 0x83B6DC80-0x83B6DE00, with one-instruction getters at 0x8289F270-0x8289F800 (getter = lis 0x83B7; lwz from the global). Name strings are copied into a runtime registry at 0x83B700AC.. (entries 0x118 bytes apart). Key globals:
+- NHLCommAPIInterface 0x83B6DC7C, INhlFeController 0x83B6DC84, FeApi 0x83B6DCC0;
+- INhlPresentation 0x83B6DCB0, INhlPresentationReplay 0x83B6DCB4;
+- INhlRenderUtil 0x83B6DCC8, INhlRenderPlayerCollection 0x83B6DCD4;
+- OnlineGame 0x83B6DCFC, INhlCameras 0x83B6DD00, Pause 0x83B6DD10;
+- [...]
+    why: Getter decode confirmed for 0x8289F260-0x8289F800, plus 0x83B6DC7C = NHLCommAPIInterface (getter 0x8289F270) and 0x83B6DD68 = IMarketingEditor (string 0x8201410C, stored in sub_828AAB80). As the researcher noted, the svcmap names are shifted in the AudioControl run, and several globals have no getter. The list omits INhlAITime (*0x83B6DD94); its methods read the global game-state struct 0x83C87508 [...]
+[D25-other-threads-not-sim] UNVERIFIABLE (medium): Other threads start on demand and are not in the sim path:
+- AdManager / AudioFramework Acme (0x8245xxxx creators);
+- EAStore (sub_82661FC0);
+- texture compression jobs (sub_82685018, sub_82685498);
+- Xbox matchmaking HTTP (sub_830E11B8, via the CRT ExCreateThread wrapper sub_8306B6A0);
+- MoviePlayer2 decode (sub_8277B600);
+- a cache builder named 'RenderThread' (sub_828A4AC0, 'cache:\gamedata\gps.big').
+    why: Not re-traced in depth. The CreateThread-wrapper users listed in D1 exist, but their roles were not identified. SimpleJob threads are in the sim path during match load (load tasks such as anim.cba via sub_82E57068), which this claim does not cover.
+
+-- verifier: missed
+* CRITICAL, match start needs the render thread. Load step 14 (sub_8289FB28) sets *0x83BFE9B0=1 (0x82FEC0F8). The load gate before step 15 (sub_828AD300, gate index 14) waits until it is no longer 1. MainGame vfunc 0x20 sub_8289FF38 runs mSimTrigger only when it equals 3 (0x82FEC0C8). The only writer of 3 is the render-thread scene switch sub_83618C08 at 0x83618E50 (via sub_83612350 -> sub_8361D068 -> sub_8361CAE8). The proposed render stub (E4: boot-acknowledge only) would hang match load. A serv [...]
+* CRITICAL, load handshake answer. After step 25 posts LoadingComplete or EnterOnlineGamePlay (sub_8289FE48), gate index 25 waits for byte game+0x44. MainGame vfunc 0x30 (0x8289F9D0, vtable word 0x820143B0) sets it. The FE calls it in its flow-state handler sub_829A4E50, case 2 (0x829A5FA8). Step 27 is sub_828A9BE8; step 28 (0x828AD2EC) sets game+0x28=2, and the next tick's vfunc 0x10 moves game+0x24 to 2 (play). The full step and gate tables are at 0x82013EF0 and 0x82013F10 (byte offsets from 0x8 [...]
+* CRITICAL, load and state-machine progress happen only inside due ticks. GameContainer::Tick (sub_82FEC758) has one caller, inside the due-tick loop at 0x828AE148. MainGame vfunc 0x20 runs the load steps (vfunc 0x34) only from there. A server must keep delivering tick records during load. The tick on which play starts depends on per-copy load progress (render scene switch, SimpleJob load tasks, FE acknowledgement). How online play aligns that tick across copies was not established.
+* CRITICAL for snapshots. MainGame vfunc 0x20 (sub_8289FF38) copies both sides' GameTeam (type 6, 0x9678) and type-7 (0x754) records from the roster store at game+0x20 into *0x83C1D610 and *0x83C1D120 before each tick. It writes them back after the tick (sub_82C35328 / sub_82C37508) whenever game+0x2C is not 0 or 3. The roster store is authoritative at tick boundaries.
+* CRITICAL, the snapshot boundary claim ('no job in flight at the end of a B tick') is unproven. ANT command-queue jobs are joined lazily (sub_8321D7B0 on the next submit; sub_83234FE0 and sub_83241EF0 when consumed). Presentation and ScriptsManager code running in B ticks submits queues: sub_8346B510 -> sub_83246CA8 -> sub_83243D80, and NIS queues in sub_83343790.
+* Match load runs load tasks on per-task SimpleJob threads. Vtable slot 1 0x828A0D80 -> sub_82E57068 -> sub_826717A0, entry 0x82E57040; callbacks include sub_828AE220 and sub_828A0C18 (anim.cba plus the ANT/jobs init). Load gates 3, 4, 6, 7, 12 and 20 poll the done flags of these singletons (sub_828AA5C0, 0x828AA628, 0x828AA690, 0x828AA6F8, 0x828AA760, 0x828AA7C8).
+* Each module's trigger entry calls Module::Run sub_83438728: vfunc 0x10, then the deferred message queue at +8 (vfunc 0x10), then update vfunc 4, then vfunc 0x14. Queued cross-module messages are therefore state at tick boundaries and must be captured or drained.
+* mRealTimeTrigger (game+8) has no registered tasks. The only sub_8346B000 callers are the six mSimTrigger registrations and the render module. So the per-pass GameContainer pre-pass (sub_82FEC708 -> vfunc 0x1C 0x82E267F0) does nothing today.
+* Gameplay code on the sim thread writes the local slot's outgoing input flags with wall-clock timeouts. sub_833DD4E0 sets them via sub_8360D630; sub_833BAFE8 clears 0x200000/0x400000 via sub_8360E4D8 after a threshold from 0x83C74824/0x83C740A0. Both act on *0x83D18BEC+0x1C0+slot*8. Also, PRE_FACEOFF skip reads the local slot's flag 0x10. A server that owns inputs must reproduce these per-client flags.
+* The render task re-arms its own trigger (0x83612474-0x83612480 calls sub_8345AA48 on render module+4), so the render thread runs continuously and is not paced by the sim's per-pass signal.
+* During play, the FE (Apt) update can run on an EA::Jobs worker while AiModule0 and AiModule1 run gameplay on the sim thread (job kicked at 0x8340A884, joined in AiModule1). Natives that touch game state from FE scripts therefore race gameplay in job mode.
+
+-- verifier overall: The map is broadly sound for: the sim-pass skeleton, the trigger and module registrations and their A/B cadence, boot render handshakes, the presentation wall clock, mid-match streaming and the kernel imports.
+
+Four errors would change a server design:
+1. Render is not only a receiver. Starting a match needs the render thread's scene switch, the only writer of *0x83BFE9B0=3. Load gate 14 and the mSimTrigger both wait on it, so the proposed render stub would hang load.
+2. MainGame vfunc 0x20 is sub_8289FF38. It runs load and teardown steps, gates the trigger on state 2 plus that render flag, and mirrors the GameTeam records every tick.
+3. The vfunc 0x24 polarity is inverted. The game's state vfuncs run at A ticks, not B ticks.
+4. The ANT job scheduler installer exists (the anim.cba load tas [...]
+
+-- implications
+* DEPENDENCY TABLE, KEEP. These are the simulation or are needed for it:
+- the NHL Sim Thread and its pass loop (sub_828ADFD8);
+- GameContainer and MainGame;
+- AiModule0, AiModule1, PhysicsModule and the gameplay context G (*0x83C1E89C);
+- the job workers 'AI jobs af0' and 'AIRend jobs af1/af2', which the tick waits on (D7, D9);
+- INhlCameras (updated from AiModule0) until E6 proves it presentation- [...]
+* DEPENDENCY TABLE, MUST EMULATE. These are on the sim's critical path but must be server-controlled:
+- The tick source. Feed 0xFC records with 12 slots, position masks and per-slot flag words, into the NHLInputSystem queue or the online queue.
+- The guest clock. Drive the mftb timebase and the app stopwatch from the tick, not wall time; otherwise the stoppage timeline (D13, D14) differs between run [...]
+* DEPENDENCY TABLE, STUB:
+- Render work: keep a NHL Render Thread object so render tasks are not run inline on the sim thread; null GPU backend; no-op playback and skinning tasks.
+- Audio output: null XAudio driver and the Dac thread. AudioModule's flush can stay cheap or become a no-op after E5.
+- InputThread and the pads.
+- In-match FE/Apt update: keep it through setup, then reduce it once the han [...]
+* SNAPSHOT AND ROLLBACK BOUNDARY: take state at the end of a B tick, which is the end of one 2-frame network record. At that point the A-tick job joins have completed, so no job is in flight.
+State to capture beyond the milestone:
+- the gameplay context G and the GameTeam records;
+- the object tables 0x83C1D26C/0x83C1D274/0x83C1D318;
+- ANT animation state and PhysicsModule state;
+- ScriptsManager st [...]
+* A server copy can run with no front end after setup. It must still boot normally (the app init on the sim thread brings up the services, the render thread and the job manager), pass the four render boot handshakes, and have a signed-in profile and game data mounted. Plan for one host process per match; the main thread is idle.
+* RECIPE SKETCH (offline exhibition path, unverified until E1):
+1. Boot headless to the title screen.
+2. Prepare the exhibition league (*0x83BD0974): current game = league vfunc 0x18; SetTeam(side, team) = game vfunc 0x10; SetUniform, exactly as the CGameSetupIonAdapter natives do. Write the rules and period length through SettingsManager (keys TBD).
+3. Leave every controller on CPU or no side.
+4. C [...]
+* Watch out for SimGame (factory type 6, FESimGame) and 'System::SimHarness'. They are not a physics simulation: FESimGame creates no AI or physics modules. Do not use them as a 'sim-only' server mode.
+* Assumptions in this unattended run:
+- sub_826FD840 is a blocking job wait (inferred from timeout -1 and usage);
+- svcmap names are off by at most one entry where marked;
+- the countdown semantics in D5 hold for every game kind;
+- no runtime check was possible; static reading only of the title-screen image.
+
+######## physics
+No third-party middleware: there is no Havok, PhysX or Bullet. Two EA-internal systems handle physics:
+(A) The game's own rigid-body engine (nhlgameplay/physics: puck.cpp, waterbottle.cpp). Its PhysicsModule owns:
+- the puck (a tRigidBody built from a cylinder and two spheres);
+- a "vpuck" body used to predict the puck's path;
+- 2 nets;
+- 44 kinematic skater collision proxies posed from animation bones;
+- a CollisionEngine and a PhysicsEngine.
+(B) EA ANT character physics ("ITK", ragdoll, player-contact "magnets"), built on RenderWare Physics (rwphysics). It runs as scene ops inside the ANT SceneOpMatrix.
+
+Tick structure:
+- Every 60 Hz sim frame runs the mSimTrigger scheduler (host+0xC).
+- Modules are registered with period 1, so each ticks every other frame:
+  - even frames: Audio, AiModule0 (AI and game flow), AiModule1 (the ANT matrix, including ITK and ragdoll), PhysicsModule;
+  - odd frames: Presentation, Replay recording.
+- Gameplay and physics therefore run at 30 Hz, one tick per network record.
+- The PhysicsModule steps with a constant dt of 1/30 s (clamped to at most 1/15). It uses a conservative-advancement CCD loop (at most 20 time-of-impact iterations, epsilon 1e-5) with RK2 body integration in sub-steps of at most 1/60 s. It is single-threaded on the sim thread.
+
+Puck state:
+- The authoritative per-tick state is the AI tPuck object: position at +0x10, velocity in units per tick at +0x20, carrier at +0x2B4.
+- It re-seeds the rigid body every tick and receives the results back after the step.
+- Orientation and spin persist only inside the tRigidBody's three 0x100-byte state buffers.
+- None of this is in the milestone.
+
+Determinism:
+- The puck engine itself looks deterministic: fixed dt, fixed caps, slot-ordered lists, and the gameplay RNG only on the sim thread.
+- The ANT/ITK half runs on EA::Jobs worker threads by default: KickMatrix unless gDoEvalImmediate is set, the ITK update and query jobs, and the collision pipeline jobs gated by gCollisionUpdateJob.
+- The tunable switches make an A/B test cheap.
+
+A sim-only server cannot drop animation, because puck collisions use animation-posed body parts. It can drop the odd-frame presentation half and rendering.
+
+Ranked determinism hazards to test first:
+1. EA::Jobs parallel evaluation of the ANT/ITK/ragdoll work.
+2. vlogefp128 compiled to host log2f at the sim sites (animplayer and the pow helper).
+3. Configuration parity: tunables (gPhysicsEnable, gDisablePhysicsOnline, gITKEnable, gNets, gBoards,  [...]
+
+-- claims (critical, plus any the verifier did not confirm)
+[P1] CONFIRMED (high, critical): No third-party physics middleware is linked. Physics is two EA-internal systems. (A) The game's own rigid-body engine (nhlgameplay/physics) handles the puck, nets, water bottle and the skater/goalie collision proxies that the puck hits. (B) EA ANT character physics ('ITK', 'Physics/Ragdoll', magnets) on RenderWare Physics (rwphysics) handles ragdolls, player-player contact and bodies against boards and nets.
+[P2] CONFIRMED (medium, critical): Per-tick chain and rate:
+- Each 60 Hz sim frame, sub_82FEC758 calls the host module's vfn 0x20 (sub_82E267F8). That runs the host's mSimTrigger (host+0xC) inline through Scheduler::Run sub_834387A8; the trigger has no mutex or thread.
+- Every module was registered with period 1, so each Tick (sub_83438728: PreUpdate vfn4, Update vfn1, PostUpdate vfn5) runs every other frame.
+- Even frames, in order: AudioModule, AiModule0 (Update sub_8340A670), AiModule1 (Update sub_8340AA80, which reaches sub_83457C30, the ANT matrix including ITK and ragdoll), PhysicsModule (Update sub_8336AB28).
+- Odd frame [...]
+[P3] CONFIRMED (high, critical): PhysicsModule::Update (sub_8336AB28) runs only when the game-flow state *(*(0x83BFE998)+0x2C) == 1. In order it calls:
+1. sub_83362190: collects the active biped proxies in slot order and poses each from animation bones with sub_834CC780.
+2. sub_83360618 for both nets.
+3. The PhysicsEngine step sub_834D6640(engine, dt).
+4. The puck path prediction sub_833630D8, if the vpuck exists.
+
+dt is the constant 1/30 s from 0x820C8AC4. sub_834D6640 stores it at engine+0x17258, clamps it to at most 1/15 (0x82261728) and increments a frame counter at +0x17264. dt does not depend on wall clock or frame rate [...]
+[P6] CONFIRMED (high, critical): PhysicsModule (0x4F0 B, vtable 0x821ED028) lives at G+0x180, where G = *(0x83C1E89C) = host+0x40. Layout:
+- +0x190: Puck object (0x78 B). Its +0x4C is the tRigidBody 'puck' (0x420 B), +0x48 the module, +0x60 the AI puck, +0x5C an id.
+- +0x194: 'vpuck' prediction body (0xBB0 B).
+- +0x198/+0x19C: two nets (0xE0 B each).
+- +0x1A0..+0x24C: 44 Biped proxies (0x28 B; 'BipedRep' group with the body at +8; left/right hand bones).
+- +0x4DC: PhysicsEngine. +0x4E0: CollisionEngine. +0x4E4: IceSurface. +0x4E8: a 0x60 B object.
+Objects are created and destroyed through vfn 6 (sub_83374498) and vfn 7 (sub_8 [...]
+[P7] PARTIALLY (medium, critical): Puck state ownership:
+- The authoritative per-tick puck state is in the AI puck object (tPuck at G+0xBC and *(0x83C1D274)): position at +0x10, velocity in units per tick at +0x20, carrier at +0x2B4 (-1 = loose), flags at +0x2BC/+0x2BD.
+- Puck PreUpdate (sub_8336B510) re-seeds the rigid body from it every tick: position, velocity x30, gravity = gPuckGravity when loose or 0 when carried, and wakes the body.
+- PostUpdate (sub_8336B698) copies the body state vectors back and stores velocity x1/30.
+- Orientation and angular velocity persist only in the tRigidBody state buffers.
+- The milestone stor [...]
+    corrected: The AI tPuck (G+0xBC, *(0x83C1D274)) holds:
+- +0x00: orientation quaternion
+- +0x10: position
+- +0x20: velocity per tick
+- +0x30..+0x2AF: up to 10 sub-step samples, count at +0x2B0
+- +0x2B4: carrier; +0x2BC/+0x2BD: flags
+
+PreUpdate re-seeds the body's position (all three state buffers) and velocity x30 (zero when carried), sets gravity and clears body+0x40C. When the puck is carried with +0x2BC set, it also pushes the orientation into the body. PostUpdate mirrors position and orientation back every tick, and velocity x1/30 only when loose. Angular velocity/momentum, and for a loose puck the au [...]
+[P8] CONFIRMED (high, critical): Skaters are animation-driven (EA ANT) with physics corrections.
+- AiModule1 executes the SceneOpMatrix (NhlMatrix at AnimationObject+0x20; AnimationObject = *(0x83C2AFD4)) inside sub_83457C30. The matrix is built once at gameplay init by sub_83351090 (called from sub_828A48A8 → sub_83352E20).
+- Op order: InputSceneOp, GameState Pre Update, ControllerUpdate, MoveEverythingPlayers, RigOpListUpdateAsset, ITKPlayerControllerAndRigOpListUpdate, PreITK, Tag Monitor, Fighting ops, RigOpListUpdateAsset2(hik), FaceControllerUpdate, ITK: Update, ITK: Collision World Update, MagnetUpdate, ITK: Query Disp [...]
+[P9] CONFIRMED (high, critical): By default the animation, ITK and ragdoll half runs on EA::Jobs worker threads.
+- sub_83457C30 'kicks' the matrix as jobs (sub_83239190 → job submit sub_826FDE40) and waits (sub_826FD840 at 0x83458030). Only when gDoEvalImmediate is set (0x83C92E84, label 'SceneOp EvaluateImmediate instead of KickMatrix', default 0) does it run inline with sub_832366B0.
+- Other jobs:
+  - ITK_UpdateJob: descriptor 0x83BE0074, entry 0x82C2A8E8, dispatched by sub_82C03C70 from the EAPhysics collision-world vtables 0x822EEA18/0x822EEB48/0x822EEC18;
+  - ITK Query Dispatch: descriptor 0x83BE0094, entry 0x82C33570;
+  [...]
+[P10] PARTIALLY (medium, critical): The game has its own switch to drop ragdoll physics online.
+- gDisablePhysicsOnline (0x83CBB73C) defaults to false: default and live bytes +0x1C/+0x1D are 0 in the image, and its registrar sub_83892B68 passes default 0.
+- If it were true, sub_828A48A8 would clear gPhysicsEnable (0x83CB6A20) in online games before building the matrix, and the physics entity groups would be left out.
+- 'Online' here is INHLOnlineState (*(0x83B6DD60)) vfn 0x18; that this method means 'is online' is inferred.
+- With shipped data, ragdoll physics therefore runs online. Whether any tuner set changes this at runtime  [...]
+    corrected: gDisablePhysicsOnline's compiled default is false. At each gameplay init it is reset to that default and may be overridden by the TUNER_AI set (gamedata\gps.big sections) just before the online check. Whether ragdoll physics runs online with shipped data is unverified until gps.big is read or the live byte 0x83CBB759 is logged after sub_828A48A8.
+[P12] CONFIRMED (medium, critical): An 'online sim mode' flag changes animation behaviour. The flag is (*(0x83AC5F60+0x10) != 0) || gForceOnlineSimMode (0x83CB6214, default 0).
+- In offline mode, several biped animation updates are gated on biped->+0xB0->+0xC, the on-ice/bench state. In online mode they are not gated.
+- Online Team Play uses separate tunables, gated on byte +0x12 (for example gAnalysisUpdateFrequencyOTP).
+- A server copy must use the same mode and flags as the clients.
+[P14] CONFIRMED (medium, critical): Where the 63 vlogefp128 (→ host log2f) sites matter:
+- Simulation-relevant: animplayer.cpp sub_8334A360 (3) and sub_833471F0 (4); the pow helper sub_828BB118 (1), called from sub_83338E28 and ANT sub_828DBC50; sub_833E6DC0 (2); 0x8337C85C in sub_8337C7A0 (1); sub_835334A0 (1).
+- Render-only: the bloom class at 0x836E2A38/0x836E32C8/0x836E6770/0x836E6A10 (24 sites).
+- Audio: sub_825C1238 (16).
+- None are in the puck PhysicsEngine or in ITK code.
+- There is no plain vlogefp.
+- Owners of 0x827FC228, 0x82E3BC9C, 0x8361F160, 0x836211F8, 0x83640208, sub_82870FE8, sub_828742A8, sub_828A3560 and sub_8 [...]
+[P15] PARTIALLY (high): The gameplay RNG used by puck physics is the LCG whose state is at AD+0xAC (0x83C875B4), read through sub_8330C2C0 and sub_8330DBA8. It is only reached from gameplay code and frontend/online-setup code, never from ITK, ANT or rwphysics. Its consumption order is therefore sim-thread-only.
+    corrected: The gameplay RNG (AD+0xAC = 0x83C875B4) is drawn on the sim thread by the physics contact response and AI. Code that runs on EA::Jobs workers by default (the per-skater RunSetupForSceneOpMatrixJob → sub_83353CA0) has at least one direct-call path to it, through lazy FightContext creation. It is probably not taken because the sim thread creates FightContext first, but sim-thread-only RNG order is not established while gDoSetupSOMJob = 1.
+[P17] CONFIRMED (medium, critical): Scheduler phase is runtime state that a snapshot must capture. The countdown at entry+0xC of each mSimTrigger entry (vector at trigger+0x14, 0x14-byte entries {prio, period, phase, countdown, obj}) decides which sim frame of a record runs AI and physics. The host's vfn 0x24 (sub_82FEBF68 → sub_83438878) reads it to skip its own per-frame vfns on off frames.
+
+-- verifier: missed
+* Tunables are reset and re-applied at every gameplay init.
+- sub_828A48A8 (0x828A48CC-0x828A48F8) gets tuner set 'TUNER_AI' from INHLTunerSetsManager *(0x83B6DC78) and calls vfn 0x1C (0x82BB6578 → sub_82BB6510).
+- sub_833BF560(0) resets every tunable whose category starts with 'AI', 'Physics' or 'Animation' to its compiled default. It uses sub_8256B888: strncmp on obj+4, then vfn 8 copies default to live.
+- sub_833BF5E8 then applies the set's data: on-disk +0x28 (file 'gamedata\gps.big', 0x83A1F7 [...]
+* A second parallel stage the researcher did not list: gDoSetupSOMJob (0x83C93BEC, 'Animation', default 1, 'Setup SceneOpMatrix as a job').
+- sub_83457C30 spawns one RunSetupForSceneOpMatrixJob per skater (descriptor 0x83AD078C, affinity 0x3F, entry 0x83430090 → sub_83353CA0) and waits at 0x83458330. Goalies, referees, or every player when the switch is off, run inline at 0x83458374.
+- These jobs execute nhlgameplay animation/AI code, including sub_83333F30, on workers.
+- A single-threaded build n [...]
+* Other job sources near the tick are not covered by the switches the researcher named:
+- sub_8293E690 submits PreparePipeline and ResetPipeline jobs whenever world+4 is non-null, and leaves the CollisionReport handle unwaited at +0x68.
+- ITK_UpdateJob (sub_82C03C70) is not waited at its submit site.
+- rwphysics 'Simulation Job Graph' (sub_82654348) and 'ContactGen Job Graph' (sub_826491F0).
+- AI 'AnalysisJobPlayerThinking' (sub_835C3068/sub_835C9C30).
+- MoveEverythingBenchJob and UpdateCrowdJob ( [...]
+* Persistent puck-engine state outside the bodies:
+- CollisionEngine keeps a 101-bucket pair/contact cache at +0x8C70, initialized in sub_834D54A0 0x834D554C-0x834D5574.
+- Its records have a 16-bit lifetime at +0x12. They are aged and freed after every step by sub_834D0B70 (called at the end of sub_834D6640) and flushed only by sub_834CA9B0, reached from teardown sub_83361E80 via sub_834D5228.
+- Step counters at engine+0x17264 and collEngine+0x9888 also increment every step.
+- A physics snapshot m [...]
+* Biped proxy state that changes over time:
+- sub_83369EF0, run from PhysicsModule PreUpdate on every tick, adds each proxy's collision body to the engine body list (sub_8335F208 on engine+0xF61C) or removes it (sub_8335F2F0) as the AI player's state +0xC leaves or enters {0,1} (line changes). It resets the posing flag +0x78.
+- sub_834CC780 keeps previous- and current-pose vertex buffers (+0x6C/+0x70, swapped every tick) for the CCD sweep.
+- Snapshots or rollback need these buffers, the flags and  [...]
+* PhysicsModule PreUpdate (sub_833708D8) and PostUpdate (sub_83370948) run on every gameplay tick regardless of the state==1 gate on Update. During stoppages the puck body is re-seeded and copied back without a step, so velocity takes an x30 then x1/30 float round-trip, and biped registration still runs.
+* The 9x9 collision response table lives inside the PhysicsModule at +0x394 (host+0x10 = PhysicsModule; *(0x83BFE998) is the host). Collision callbacks are stored in the CollisionEngine: +0x8C48 is the CollisionMessage poster 0x8336ABB0, +0x8C4C the pair dispatcher 0x833593E0, +0x8C44 = *(PhysicsModule+0xD8).
+* The ANT matrix is skipped entirely when gEnableNewInputSystem (0x83CBA908, 'Animation', default 1) is 0 (0x83457F28-0x83457F50). This is another config-parity switch, and it is also reset at gameplay init.
+* Only vlogefp maps to host libm (log2f). vexptefp128 (63 sites) is a fixed SIMD polynomial, and vrefp/vrsqrtefp are exact div/sqrt (sdk-src/src/codegen/builders/vector.cpp:127-179). The log2f experiment (E8) therefore covers all VMX estimate instructions.
+
+-- verifier overall: The researcher's map of the puck engine and the tick holds up. Static only, nothing run:
+- no third-party middleware;
+- module order and 30 Hz rate (even frames: Audio, AiModule0, AiModule1, PhysicsModule);
+- PhysicsModule layout;
+- fixed 1/30 dt with 1/60 RK2 sub-steps;
+- TOI loop limits;
+- an inline, single-threaded puck step;
+- animation-posed biped proxies (so a sim-only server must keep animation);
+- the default KickMatrix job mode.
+
+Corrections:
+1. The AI puck mirrors the orientation (+0x00) every tick and carries a 704-byte sub-step history. Only angular state and a loose puck's authoritative orientation stay solely in the body.
+2. gCollisionUpdateJob gates only the CollisionReport stage.
+3. 'Sim-thread-only RNG' is not established, and the 'physics runs online with shipped data' co [...]
+
+-- implications
+* A sim-only server cannot run 'physics only'. The puck collides with skater, goalie and stick part shapes posed each tick from ANT animation bones, and the ragdoll/ITK is itself an ANT scene op. The server must run the even-frame gameplay half in full: AiModule0, AiModule1 (the ANT SceneOpMatrix with ITK and rwphysics), and PhysicsModule. Only the odd-frame half (NhlPresentation module, ReplayModul [...]
+* Step the server in network-record units: one record = 2 sim frames = 1 gameplay tick at dt 1/30 s, plus 1 presentation tick. The natural quiescent point for snapshots is after the even-frame PhysicsModule tick, once all AiModule1 jobs have been waited on. E6 must confirm that no job outlives it.
+* For bit-exact server/client agreement and for rollback, first run the game single-threaded on every copy: gDoEvalImmediate = 1 and gCollisionUpdateJob = 0 (set before gameplay init). Then measure the CPU cost (E4). If order independence is proven (E3), the default job mode can stay.
+* Configuration parity is part of the protocol. Every copy, server included, must have:
+- identical tunables (materials, gPhysicsEnable, gDisablePhysicsOnline, gITKEnable, gNets, gBoards, gCollisionUpdateJob, gDoEvalImmediate);
+- the same online-sim/OTP flags (0x83AC5F60+0x10/+0x12, or gForceOnlineSimMode).
+The server must run in online-sim mode; offline mode gates biped animation updates on on-ice  [...]
+* Snapshot content.
+- Puck: AI tPuck fields (position +0x10, per-tick velocity +0x20, carrier +0x2B4, flags) plus the tRigidBody's three 0x100-byte state buffers. The body is re-seeded from the AI puck each tick, but orientation and spin persist.
+- Full per-tick state also includes: PhysicsEngine (0x17268 B), CollisionEngine (0x98B0 B), 44 biped proxies, nets, vpuck, ANT animation and rwphysics ragd [...]
+* Rollback cost is dominated by the ANT/ITK half, not by the puck. The puck engine is one CCD rigid body: at most 20 TOI iterations, at most 10 resolve passes, plus 29 prediction steps per tick. A full re-simulation of 6-8 ticks means 6-8 full ANT matrix evaluations; E4 decides feasibility. A cheaper client-side 'puck-only' prediction against recorded or extrapolated skater poses is conceivable but  [...]
+* Corrections at faceoffs (milestone) cannot fix physics or animation drift: positions, the puck's motion and ragdoll state are not in the milestone. Mid-play corrections would need state writes into the AI puck, the tRigidBody and the trajectory bodies, plus the ANT/ragdoll state.
+* Report to the user (outside this area): src/tunable_registry_dump.h:457/472 and src/tunable_runtime.h:11 treat object+0x10 (the type code) as the value, so docs/tunable_values_runtime.* and the in-game tunable editor are wrong for every tunable. Bools live at +0x1D and floats at +0x28.
+* Possible sim-rate tests: the game's own 'gDoEvalImmediate' and 'gCollisionUpdateJob' switches give an A/B of job parallelism without code changes (byte pokes at +0x1D). 'gForceOnlineSimMode' lets a local or offline server copy run the online sim path.

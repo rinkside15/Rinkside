@@ -9,10 +9,12 @@
 //                                  outside the lockstep stream and would desync.
 //
 // Every override is a straight pass-through to the SDK behavior when netplay is
-// off (NHL_NETPLAY unset).
+// off (NHL_NETPLAY unset); capabilities are reused for a few ms.
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -30,6 +32,7 @@
 #include <rex/types.h>
 
 #include "src/netplay.h"
+#include "src/online/probe.h"
 
 // SDK entries we chain to. Not declared in SDK headers; rexruntime exports all
 // symbols (WINDOWS_EXPORT_ALL_SYMBOLS). Signatures must match the SDK sources:
@@ -46,6 +49,11 @@ u32 XamInputGetCapabilities_entry(u32 user_index, u32 flags,
 u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
                                  ppc_ptr_t<rex::input::X_INPUT_KEYSTROKE> keystroke);
 }  // namespace rex::kernel::xam
+// src/input_block.cpp: how long a pad poll's answer is reused (QPC ticks).
+namespace nhl::input_poll {
+int64_t ReuseTicks();
+int64_t Now();
+}  // namespace nhl::input_poll
 
 namespace {
 
@@ -60,10 +68,46 @@ constexpr uint32_t kXInputDevSubTypeGamepad = 0x01;
 // thread. 0 until seen.
 std::atomic<uint32_t> g_input_manager{0};
 
+// Reuses an answer for a few ms, like XamInputGetState (src/input_block.cpp
+// explains why). Per thread, keyed by the call's arguments.
+struct CachedCaps {
+  int64_t at = 0;
+  uint32_t user_index = 0, flags = 0, result = 0;
+  rex::input::X_INPUT_CAPABILITIES caps{};
+};
+thread_local CachedCaps t_caps[4];
+
+u32 SystemGetCapabilities(u32 user_index, u32 flags,
+                          ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
+  const uint32_t slot = uint32_t(user_index) & 3;
+  if (!caps || !nhl::input_poll::ReuseTicks()) {
+    return rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+  }
+  CachedCaps& c = t_caps[slot];
+  const int64_t now = nhl::input_poll::Now();
+  if (!c.at || now - c.at >= nhl::input_poll::ReuseTicks() || c.user_index != user_index ||
+      c.flags != flags) {
+    c.result = rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+    if (c.result == X_ERROR_SUCCESS) {
+      const rex::input::X_INPUT_CAPABILITIES* src = caps;
+      std::memcpy(&c.caps, src, sizeof(c.caps));
+    }
+    c.at = now;
+    c.user_index = user_index;
+    c.flags = flags;
+    return c.result;
+  }
+  if (c.result == X_ERROR_SUCCESS) {
+    rex::input::X_INPUT_CAPABILITIES* dst = caps;
+    std::memcpy(dst, &c.caps, sizeof(*dst));
+  }
+  return c.result;
+}
+
 u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
                                ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   if (!nhl::netplay::Active() || !caps) {
-    return rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+    return SystemGetCapabilities(user_index, flags, caps);
   }
   if ((flags & 0xFF) && (flags & kXInputFlagGamepad) == 0) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
@@ -130,9 +174,24 @@ REX_HOOK_RAW(sub_82775E30) {
 // RNG seed (r3 = seed; the game passes a system-time word from a boot thread,
 // which lands on different frames per peer). Once synced, substitute the shared
 // seed, varied per call so repeated seedings still differ from each other.
+// NHL_DET_RNGSEED=<u32> pins the boot seed instead (a referee rebuilding a match
+// from its tick log); the only call is sub_828B0720's at boot.
 std::atomic<uint32_t> g_seed_calls{0};
 
 REX_HOOK_RAW(sub_82775F68) {
+  if (const char* e = std::getenv("NHL_DET_RNGSEED"); e && *e) {
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long v = std::strtoull(e, &end, 0);
+    if (end == e || *end || errno || v > 0xFFFFFFFFull) {
+      REXLOG_WARN("[det] NHL_DET_RNGSEED='{}' is not a valid u32; seed left alone", e);
+    } else {
+      const uint32_t seed = uint32_t(v);
+      REXLOG_INFO("[det] NHL_DET_RNGSEED: guest RNG seed {:08X} -> {:08X} (lr={:08X})", ctx.r3.u32,
+                  seed, static_cast<uint32_t>(ctx.lr));
+      ctx.r3.u64 = seed;
+    }
+  }
   uint32_t shared;
   if (nhl::netplay::Active() && nhl::netplay::SharedRngSeed(&shared)) {
     const uint32_t n = g_seed_calls.fetch_add(1, std::memory_order_relaxed);
@@ -176,6 +235,7 @@ REX_HOOK_RAW(__imp__VdSwap) {
   nhl::ThreadProbeOnFrame();
   nhl::netplay::OnFrame();
   nhl::ScoreProbeOnFrame();
+  nhl::probe::OnPresent();
   if (nhl::netplay::Active()) {
     if (uint32_t mgr = g_input_manager.load(std::memory_order_relaxed)) {
       rex::CallFrame frame(ctx);
