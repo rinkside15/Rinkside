@@ -218,6 +218,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
     # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
+    # Allocator push/counter atomics without the global lock (NHL_FREELIST_LOCK=global = old).
+    target_sources(nhllegacy PRIVATE src/freelist_lock.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
     target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
     # Netcode determinism: sim jobs on the sim thread (NHL_DET_SYNCJOBS=1), pass timer

@@ -9,7 +9,7 @@
 //                                  outside the lockstep stream and would desync.
 //
 // Every override is a straight pass-through to the SDK behavior when netplay is
-// off (NHL_NETPLAY unset).
+// off (NHL_NETPLAY unset); capabilities are reused for a few ms.
 
 #include <atomic>
 #include <cerrno>
@@ -49,6 +49,11 @@ u32 XamInputGetCapabilities_entry(u32 user_index, u32 flags,
 u32 XamInputGetKeystrokeEx_entry(mapped_u32 user_index_ptr, u32 flags,
                                  ppc_ptr_t<rex::input::X_INPUT_KEYSTROKE> keystroke);
 }  // namespace rex::kernel::xam
+// src/input_block.cpp: how long a pad poll's answer is reused (QPC ticks).
+namespace nhl::input_poll {
+int64_t ReuseTicks();
+int64_t Now();
+}  // namespace nhl::input_poll
 
 namespace {
 
@@ -63,10 +68,46 @@ constexpr uint32_t kXInputDevSubTypeGamepad = 0x01;
 // thread. 0 until seen.
 std::atomic<uint32_t> g_input_manager{0};
 
+// Reuses an answer for a few ms, like XamInputGetState (src/input_block.cpp
+// explains why). Per thread, keyed by the call's arguments.
+struct CachedCaps {
+  int64_t at = 0;
+  uint32_t user_index = 0, flags = 0, result = 0;
+  rex::input::X_INPUT_CAPABILITIES caps{};
+};
+thread_local CachedCaps t_caps[4];
+
+u32 SystemGetCapabilities(u32 user_index, u32 flags,
+                          ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
+  const uint32_t slot = uint32_t(user_index) & 3;
+  if (!caps || !nhl::input_poll::ReuseTicks()) {
+    return rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+  }
+  CachedCaps& c = t_caps[slot];
+  const int64_t now = nhl::input_poll::Now();
+  if (!c.at || now - c.at >= nhl::input_poll::ReuseTicks() || c.user_index != user_index ||
+      c.flags != flags) {
+    c.result = rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+    if (c.result == X_ERROR_SUCCESS) {
+      const rex::input::X_INPUT_CAPABILITIES* src = caps;
+      std::memcpy(&c.caps, src, sizeof(c.caps));
+    }
+    c.at = now;
+    c.user_index = user_index;
+    c.flags = flags;
+    return c.result;
+  }
+  if (c.result == X_ERROR_SUCCESS) {
+    rex::input::X_INPUT_CAPABILITIES* dst = caps;
+    std::memcpy(dst, &c.caps, sizeof(*dst));
+  }
+  return c.result;
+}
+
 u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
                                ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   if (!nhl::netplay::Active() || !caps) {
-    return rex::kernel::xam::XamInputGetCapabilities_entry(user_index, flags, caps);
+    return SystemGetCapabilities(user_index, flags, caps);
   }
   if ((flags & 0xFF) && (flags & kXInputFlagGamepad) == 0) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
