@@ -199,6 +199,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/camera_probe.cpp)
     # Match cameras: sim and render threads take turns in the camera director (no mirrored camera).
     target_sources(nhllegacy PRIVATE src/camera_director_lock.cpp)
+    # Helmets/gloves: equipment composites read their own resolve, not the last player's.
+    target_sources(nhllegacy PRIVATE src/composite_readback.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
