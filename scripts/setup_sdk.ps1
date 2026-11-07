@@ -86,6 +86,10 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - exclusive fullscreen alt-tab crash: only ask for exclusive mode while the
 #      window is in front, release it before the swapchain is retired, and never
 #      present with a refused exclusive swapchain (it lost the device)
+#    - alt-tab/minimize crash while loading: the SDL input driver defers its
+#      event pump instead of running it inside a UI drawer (it dispatched WM_SIZE
+#      mid-paint), and the presenter reconnects after a paint for a resize that
+#      arrived during it (the swapchain was destroyed under the frame: device lost)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -108,7 +112,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-imgui-texture-access.patch"),
              (Join-Path $repo "sdk\rexglue-xma-decoder-fixes.patch"),
              (Join-Path $repo "sdk\rexglue-xma-output-valid.patch"),
-             (Join-Path $repo "sdk\rexglue-fullscreen-exclusive-alttab.patch"))
+             (Join-Path $repo "sdk\rexglue-fullscreen-exclusive-alttab.patch"),
+             (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

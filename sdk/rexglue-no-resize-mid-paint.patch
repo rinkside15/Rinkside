@@ -1,0 +1,70 @@
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+index e9c75c0..9d98c54 100644
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -993,6 +993,11 @@ class Presenter {
+   // deferred and be handled by the tail of PaintFromUIThread for consistency
+   // with what PaintFromUIThread does internally.
+   bool is_in_ui_thread_paint_ = false;
++  // A surface resize reported while PaintFromUIThread is running (a message
++  // pump inside the paint dispatched the window's WM_SIZE): reconnecting then
++  // would destroy the swapchain the paint is recording into, so the tail of
++  // PaintFromUIThread does it.
++  bool surface_resize_after_current_ui_thread_paint_ = false;
+   bool request_guest_output_paint_after_current_ui_thread_paint_;
+   bool request_ui_paint_after_current_ui_thread_paint_;
+ 
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index bdef585..d96740b 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -673,7 +673,12 @@ void SDLInputDriver::QueueControllerUpdate() {
+   bool is_queued = false;
+   sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
+   if (!is_queued) {
+-    attached_window_->app_context().CallInUIThread([this]() {
++    // Always deferred, even when already in the UI thread: SDL_PumpEvents runs
++    // PeekMessage for the whole thread, and a caller in the UI thread may be in
++    // the middle of something that must not see window messages dispatched
++    // under it - an ImGui drawer polling a gamepad mid-paint got the WM_SIZE of
++    // a minimize, which destroyed the swapchain being painted (device lost).
++    attached_window_->app_context().CallInUIThreadDeferred([this]() {
+       SDL_PumpEvents();
+       sdl_pumpevents_queued_ = false;
+     });
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index b6dc208..f8f1346 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -392,6 +392,17 @@ void Presenter::OnSurfaceMonitorUpdateFromUIThread(bool old_monitor_potentially_
+ }
+ 
+ void Presenter::OnSurfaceResizeFromUIThread() {
++  // A message pump inside the paint (for instance SDL_PumpEvents reached from a
++  // UI drawer polling a gamepad) can dispatch WM_SIZE while the paint is
++  // recording into the swapchain - such as when the window is minimized
++  // (alt-tab out of fullscreen). Reconnecting now would destroy the swapchain
++  // and its framebuffers under that recording (device lost). Do it once the
++  // paint is over instead.
++  if (is_in_ui_thread_paint_) {
++    surface_resize_after_current_ui_thread_paint_ = true;
++    return;
++  }
++
+   // No intrusive lifetime management must be performed from UI drawers - defer
+   // it if needed.
+   assert_false(is_executing_ui_drawers_);
+@@ -530,6 +541,13 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+     return;
+   }
+ 
++  // The window was resized during the paint: reconnect now that nothing is
++  // recording into the swapchain (this also requests the repaint if needed).
++  if (surface_resize_after_current_ui_thread_paint_) {
++    surface_resize_after_current_ui_thread_paint_ = false;
++    OnSurfaceResizeFromUIThread();
++  }
++
+   // Request refresh if needed.
+   // Can't check the exact paintability as the connection state may currently
+   // be owned by the guest output thread, so check conservatively via
