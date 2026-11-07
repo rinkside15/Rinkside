@@ -951,6 +951,7 @@ class Records:
                 );
                 CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
                 CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
+                CREATE INDEX IF NOT EXISTS matches_status ON matches(status, reported_at);
                 CREATE TABLE IF NOT EXISTS eashl_clubs (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,

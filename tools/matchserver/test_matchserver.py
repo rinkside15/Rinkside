@@ -68,6 +68,13 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
+    def test_settle_query_uses_the_status_index(self):
+        db = self.server.records._db
+        plan = " ".join(r[3] for r in db.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM matches WHERE status='reported' AND reported_at < ?", (0,)))
+        self.assertIn("USING INDEX matches_status", plan)
+        self.assertNotIn("SCAN", plan)
+
     def test_players_list_is_cached(self):
         calls = []
         real = self.server.records.players
