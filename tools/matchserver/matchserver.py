@@ -35,6 +35,11 @@ production - passwords and tokens travel in request bodies/headers):
                                                             the staging server's /updates/
     GET    /api/staging       (auth, "dev" only)         -> {"url"}: the staging server's address
                                                             (--staging-url-file); 404 with none
+    POST   /api/auth/main     {"token"}                  -> {"token", "username"}: on a staging server
+           (--main-server-url, else 404), a dev's main-server session, checked with the main server
+           (its 401/403 passed on, 502 when it can't be asked), signs in to the staging account
+           linked to that main account (made or renamed to match; 409 when an unlinked account
+           has the name)
     POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll", "code"}: open url in the browser
                                                             (link: auth), then poll
     POST   /api/discord/poll  {"poll"}                   -> {"status": "pending"} | {"status": "signed_in",
@@ -359,6 +364,11 @@ class Accounts:
                 self._db.execute("ALTER TABLE users ADD COLUMN renamed_at REAL")
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_id_name ON users(id_name) "
                              "WHERE id_name IS NOT NULL")
+            # On a staging server (--main-server-url): the main server's account id this one belongs to.
+            if "main_id" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN main_id INTEGER")
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_main_id ON users(main_id) "
+                             "WHERE main_id IS NOT NULL")
             self._db.execute("CREATE TABLE IF NOT EXISTS name_history (user_id INTEGER NOT NULL "
                              "REFERENCES users(id), name TEXT NOT NULL COLLATE NOCASE, changed REAL NOT NULL)")
             self._db.execute("CREATE INDEX IF NOT EXISTS name_history_name ON name_history(name, changed)")
@@ -661,6 +671,38 @@ class Accounts:
 
     def new_session(self, user_id: int) -> str:
         return self._new_session(user_id)
+
+    def link_main(self, main_id: int, username: str) -> int:
+        """The staging account of a main-server dev account (--main-server-url): made on its
+        first sign-in with no usable password, renamed when it was renamed there, and a dev.
+        An account here not linked to it never changes hands: its name gives a 409."""
+        taken = ApiError(409, "that name is taken on the staging server")
+        with self._lock, self._db:
+            row = self._db.execute("SELECT id, username, id_name FROM users WHERE main_id = ?",
+                                   (main_id,)).fetchone()
+            uid = row[0] if row else 0
+            if (not row or row[1] != username) and (
+                    self._db.execute("SELECT 1 FROM users WHERE username = ? AND id != ?",
+                                     (username, uid)).fetchone() or self._name_held_locked(username, uid)):
+                raise taken
+            if not row:
+                salt = secrets.token_bytes(16)
+                unusable = self._hash_password(secrets.token_urlsafe(32), salt)
+                try:
+                    return self._db.execute(
+                        "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, role, main_id) "
+                        "VALUES (?, ?, ?, ?, 0, 'dev', ?)",
+                        (username, salt, unusable, time.time(), main_id)).lastrowid
+                except sqlite3.IntegrityError:  # made meanwhile
+                    raise taken
+            if row[1] != username:
+                # As rename(): the XUID stays built from the first name, so the staging saves stay.
+                id_name = row[2] or row[1]
+                self._db.execute("UPDATE users SET username = ?, id_name = ? WHERE id = ?", (username, id_name, uid))
+                self._id_names.pop(row[1].lower(), None)
+                self._id_names[username.lower()] = id_name
+            self._db.execute("UPDATE users SET role = 'dev' WHERE id = ?", (uid,))
+        return uid
 
     def new_game_ticket(self, user_id: int, version: str | None = None, platform: str | None = None) -> str:
         """A ticket the launcher gives the game: proof of the account for the game tunnel and the
@@ -2084,6 +2126,39 @@ class ApiError(Exception):
         self.message = message
 
 
+def main_server_dev(main_url: str, token: str) -> tuple[int, str]:
+    """(user id, username) on the main server of the dev account signed in with `token`.
+    The token is forwarded to the main server because only it can check it: its sessions
+    live in its own database. Its 401 or 403 is passed on; anything else is a 502."""
+    if not token:
+        raise ApiError(401, "not signed in on the main server")
+
+    def get(path: str) -> bytes:
+        req = urllib.request.Request(main_url.rstrip("/") + path, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            if r.status != (204 if path == "/api/auth/dev" else 200):
+                raise ValueError(f"{path} answered {r.status}")
+            return r.read()
+
+    try:
+        get("/api/auth/dev")
+        me = json.loads(get("/api/me"))
+        uid, name = me["user_id"], me["username"]
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 401:
+            raise ApiError(401, "not signed in on the main server; sign in there again")
+        if e.code == 403:
+            raise ApiError(403, "developers only")
+        raise ApiError(502, f"the main server answered {e.code}")
+    except (OSError, ValueError, KeyError, TypeError) as e:  # unreachable, timed out, or not its answer
+        log.warning("main server sign-in check failed: %s", e)
+        raise ApiError(502, "can't check the sign-in with the main server")
+    if type(uid) is not int or not isinstance(name, str) or not USERNAME_RE.match(name):
+        raise ApiError(502, "the main server's answer made no sense")
+    return uid, name
+
+
 WEB_ROOT = pathlib.Path(__file__).resolve().parent / "web"
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
              ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
@@ -3046,7 +3121,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
                  cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None,
-                 restart: RestartWarning | None = None, staging_url: str | None = None):
+                 restart: RestartWarning | None = None, staging_url: str | None = None,
+                 main_server_url: str | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -3380,6 +3456,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         raise ApiError(404, "no staging server")
                     else:
                         self._send(200, {"url": staging_url})
+                elif method == "POST" and path == "/api/auth/main" and main_server_url:
+                    main_id, name = main_server_dev(main_server_url, str(self._body().get("token") or ""))
+                    uid = accounts.link_main(main_id, name)
+                    log.info("%s signed in to staging with their main-server session", name)
+                    self._send(200, {"token": accounts.new_session(uid), "username": name})
                 elif method == "POST" and path == "/api/account/username":
                     uid, _ = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
@@ -3607,7 +3688,7 @@ class MatchServer:
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
                  admins_file: str | None = None, discord_bot: bool = True, league_port: int = 0,
-                 staging_url: str | None = None):
+                 staging_url: str | None = None, main_server_url: str | None = None):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3648,7 +3729,7 @@ class MatchServer:
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin, restart=self.restart,
-            staging_url=staging_url))
+            staging_url=staging_url, main_server_url=main_server_url))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
@@ -3727,6 +3808,8 @@ def main() -> None:
                     "the bot token when not given")
     ap.add_argument("--staging-url-file", help="file holding the staging server's address (one line), "
                     "handed to dev accounts by /api/staging")
+    ap.add_argument("--main-server-url", help="on a staging server: the main server's address, whose dev "
+                    "sessions sign in here (/api/auth/main); empty or unset turns that off")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3769,7 +3852,7 @@ def main() -> None:
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.admins_file,
                          discord_bot=not args.no_discord_bot, league_port=args.league_port,
-                         staging_url=staging_url)
+                         staging_url=staging_url, main_server_url=args.main_server_url or None)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:
