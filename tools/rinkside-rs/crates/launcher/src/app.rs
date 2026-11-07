@@ -322,6 +322,7 @@ impl App {
                 self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
+                self.update_if_staging();
                 self.me_for = Some(self.cfg.token.clone());
                 self.apply_discord(&r.body);
                 self.apply_names(&r.body);
@@ -383,6 +384,14 @@ impl App {
     }
 
     // ------------------------------------------------------------ updates --
+
+    /// On staging, a sign-in is when the staging build becomes downloadable (it serves
+    /// devs' tokens only), so fetch it then rather than at the next launcher start.
+    fn update_if_staging(&mut self) {
+        if !self.cfg.main_server.is_empty() {
+            self.start_update();
+        }
+    }
 
     pub fn start_update(&mut self) {
         // No Mac releases yet: the update channels carry Windows and Linux files.
@@ -1041,6 +1050,11 @@ impl App {
                     } else {
                         format!("Back on {server}. Sign in again")
                     });
+                    // Back on the main server: its public release replaces the staging build now.
+                    // Staging's build comes after the dev signs in there (it serves devs only).
+                    if !on {
+                        self.start_update();
+                    }
                 }
             }
             "change_username" => {
@@ -1128,6 +1142,7 @@ impl App {
                 self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
+                self.update_if_staging();
                 self.view.page = "Play".into();
                 let user = self.cfg.username.clone();
                 self.toast(format!("Signed in as {user}"));
