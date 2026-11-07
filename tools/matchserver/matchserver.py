@@ -3764,7 +3764,7 @@ def main() -> None:
     staging_url = None
     if args.staging_url_file and pathlib.Path(args.staging_url_file).is_file():
         staging_url = pathlib.Path(args.staging_url_file).read_text().strip() or None
-    server =MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
+    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.admins_file,
