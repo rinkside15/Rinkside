@@ -30,6 +30,11 @@ production - passwords and tokens travel in request bodies/headers):
            old name is held for RENAME_COOLDOWN and /api/players/<old name> answers with the
            player under the new one
                                                             (discord: {"id", "name", "avatar"} or null)
+    GET    /api/auth/dev      (auth)                     -> 204 for a "dev" account, 403 for others, 401
+                                                            signed out: Caddy's forward_auth in front of
+                                                            the staging server's /updates/
+    GET    /api/staging       (auth, "dev" only)         -> {"url"}: the staging server's address
+                                                            (--staging-url-file); 404 with none
     POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll", "code"}: open url in the browser
                                                             (link: auth), then poll
     POST   /api/discord/poll  {"poll"}                   -> {"status": "pending"} | {"status": "signed_in",
@@ -371,6 +376,11 @@ class Accounts:
                 raise ApiError(404, "no such player")
             self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         return row[0]
+
+    def role(self, user_id: int) -> str:
+        with self._lock:
+            row = self._db.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
+        return row[0] if row else ""
 
     @staticmethod
     def _hash_password(password: str, salt: bytes) -> bytes:
@@ -3036,7 +3046,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
                  cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None,
-                 restart: RestartWarning | None = None):
+                 restart: RestartWarning | None = None, staging_url: str | None = None):
     chat = chat or GlobalChat()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
@@ -3359,6 +3369,17 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                         pictures.poke(uid)  # RinkSide opened: keep the Discord picture current
                     self._send(200, {"user_id": uid, "username": name, **accounts.discord_info(uid),
                                      **accounts.name_info(uid), "admin": bool(admin and admin.is_admin(uid))})
+                elif method == "GET" and path in ("/api/auth/dev", "/api/staging"):
+                    uid, _ = self._user()
+                    if accounts.role(uid) != "dev":
+                        raise ApiError(403, "developers only")
+                    if path == "/api/auth/dev":
+                        self.send_response(204)
+                        self.end_headers()
+                    elif not staging_url:
+                        raise ApiError(404, "no staging server")
+                    else:
+                        self._send(200, {"url": staging_url})
                 elif method == "POST" and path == "/api/account/username":
                     uid, _ = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
@@ -3585,7 +3606,8 @@ class MatchServer:
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
-                 admins_file: str | None = None, discord_bot: bool = True, league_port: int = 0):
+                 admins_file: str | None = None, discord_bot: bool = True, league_port: int = 0,
+                 staging_url: str | None = None):
         self.accounts = Accounts(db)
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
@@ -3625,7 +3647,8 @@ class MatchServer:
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin, restart=self.restart))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin, restart=self.restart,
+            staging_url=staging_url))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
@@ -3702,6 +3725,8 @@ def main() -> None:
                     "keeps linked players' Discord pictures current, and runs the /leaderboard and /stats bot")
     ap.add_argument("--discord-public-key", help="the Discord application's public key (hex); learned with "
                     "the bot token when not given")
+    ap.add_argument("--staging-url-file", help="file holding the staging server's address (one line), "
+                    "handed to dev accounts by /api/staging")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3736,11 +3761,15 @@ def main() -> None:
     bot_token = None
     if args.discord_bot_token_file and pathlib.Path(args.discord_bot_token_file).is_file():
         bot_token = pathlib.Path(args.discord_bot_token_file).read_text().strip() or None
+    staging_url = None
+    if args.staging_url_file and pathlib.Path(args.staging_url_file).is_file():
+        staging_url = pathlib.Path(args.staging_url_file).read_text().strip() or None
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.admins_file,
-                         discord_bot=not args.no_discord_bot, league_port=args.league_port)
+                         discord_bot=not args.no_discord_bot, league_port=args.league_port,
+                         staging_url=staging_url)
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:
