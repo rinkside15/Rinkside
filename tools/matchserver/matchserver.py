@@ -1789,6 +1789,8 @@ class Relay(threading.Thread):
             try:
                 data, addr = self.sock.recvfrom(MAX_DATAGRAM + RELAY_HEADER)
             except OSError:
+                if self.sock.fileno() < 0:
+                    return  # stop() closed the socket
                 continue  # e.g. WSAECONNRESET from an ICMP unreachable
             self.handle(data, addr)
 
@@ -2839,6 +2841,7 @@ class PlayerCards:
 # Admin dashboard (/admin on the website)
 # --------------------------------------------------------------------------
 
+HTTP_POLL = 0.5                  # serve_forever's shutdown latency (the tests lower it)
 SAMPLE_EVERY = 60                # seconds between samples of who's online
 SAMPLES_KEPT = 90 * 24 * 3600    # how long the samples are kept
 MATCH_STATUSES = ("playing", "reported", "confirmed", "disputed", "voided")
@@ -3894,6 +3897,7 @@ class MatchServer:
                  league_port: int = 0):
         self.accounts = Accounts(db)
         # The watchable games; asked of Blaze only while its presence report lists any game.
+        self._stopped = threading.Event()
         self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
@@ -3963,21 +3967,23 @@ class MatchServer:
             self.pictures.start()
         if self.bot.enabled:
             threading.Thread(target=self.bot.setup, daemon=True, name="discord-bot").start()
-        threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
+        threading.Thread(target=self.http.serve_forever, args=(HTTP_POLL,), daemon=True, name="http").start()
         if self.league_http:
-            threading.Thread(target=self.league_http.serve_forever, daemon=True, name="league-http").start()
-        threading.Thread(target=self._sample_online, daemon=True, name="online-samples").start()
+            threading.Thread(target=self.league_http.serve_forever, args=(HTTP_POLL,), daemon=True, name="league-http").start()
+        self.sampler = threading.Thread(target=self._sample_online, daemon=True, name="online-samples")
+        self.sampler.start()
 
     def _sample_online(self) -> None:
         """Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts."""
-        while True:
-            time.sleep(SAMPLE_EVERY)
+        while not self._stopped.wait(SAMPLE_EVERY):
             try:
                 self.admin.sample()
             except Exception:  # noqa: BLE001 - a bad sample must not stop the next
                 log.exception("online sample")
 
     def stop(self) -> None:
+        self._stopped.set()
+        self.observers.stop()
         self.http.shutdown()
         self.http.server_close()
         if self.league_http:

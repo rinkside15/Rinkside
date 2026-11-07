@@ -20,6 +20,8 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
 
+matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
+
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
     """(public key, signature): Discord's side of the signature, for the bot tests."""
@@ -65,6 +67,17 @@ class MatchServerTest(unittest.TestCase):
         status, body = self.call("POST", "/api/register", {"username": name, "password": pw})
         self.assertEqual(status, 200, body)
         return body["token"]
+
+    def test_stop_ends_the_threads(self):
+        # A closed relay socket must end its thread, not fail every recvfrom at once forever.
+        server = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0, tunnel_port=0)
+        server.start()
+        server.stop()
+        server.relay.join(2)
+        server.sampler.join(2)
+        alive = server.relay.is_alive() or server.sampler.is_alive()
+        server.accounts._db.close()
+        self.assertFalse(alive)
 
     def test_refusal_reads_the_body_first(self):
         # The body arrives after the headers, as a later segment: a server that answers and closes

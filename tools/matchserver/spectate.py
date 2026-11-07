@@ -68,6 +68,7 @@ class Observers:
         self._lock = threading.Lock()
         self._games: dict[str, dict] = {}  # game id -> {"delay", "mode", "watchers"}
         self._games_at = 0.0
+        self._stopped = threading.Event()
 
     @property
     def enabled(self) -> bool:
@@ -119,18 +120,21 @@ class Observers:
         return g["delay"] if g else 0
 
     def run(self) -> None:
-        while True:
+        while not self._stopped.is_set():
             try:
                 # No game going on: no HTTP call to Blaze (the old list expires by WATCHERS_TTL).
                 if self.active():
                     self.poll()
             except Exception:
                 log.exception("observers: watcher poll")
-            time.sleep(WATCHERS_POLL)
+            self._stopped.wait(WATCHERS_POLL)
 
     def start(self) -> None:
         if self.enabled:
             threading.Thread(target=self.run, daemon=True, name="observers").start()
+
+    def stop(self) -> None:
+        self._stopped.set()
 
 
 class RemoteSpectate:
