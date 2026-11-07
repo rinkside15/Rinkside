@@ -17,6 +17,13 @@ public class ZamboniConfig
     public string TargetProtocol { get; set; } = "NHL16_1.00";
     public bool StartLocalGameServerProvider { get; set; } = false;  // dedicated servers (PS3); peer hosted needs none
     public ushort CoreServerZProtocolPort { get; set; } = 3939;
+    // How games reach their game servers: ZProtocol (ZamboniGameServerProvider, as before) or
+    // NodeLink (rinkside-node hosts dial in on NodeLinkPort, each with its key in NodeKeysFile:
+    // "<node id> <64 hex characters>" per line, readable by this server only). Under NodeLink a
+    // lost relay or host voids its games (no forfeit, no rating change).
+    public ProviderLinkMode ProviderLink { get; set; } = ProviderLinkMode.ZProtocol;
+    public ushort NodeLinkPort { get; set; } = 3940;
+    public string NodeKeysFile { get; set; } = "node-keys.txt";
 
     public Dictionary<string, GameServerProviderConfig> GameServerProviders { get; set; } = new()
     {
@@ -44,12 +51,48 @@ public class ZamboniConfig
     // hosted, as it was before (the players preferred how it played).
     public bool VersusOnGameServer { get; set; } = false;
 
+    // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
+    public bool Telemetry { get; set; } = true;
     // Finished games go to the match server (ResultForwarder): its URL and --server-key.
     public string MatchServerUrl { get; set; } = "";
     public string MatchServerKey { get; set; } = "";
+    // Result posts (ResultQueue) are sent again, waiting longer each time, until the match server
+    // answers; it counts a repeat once. Waiting posts are kept in ResultQueuePath (empty: in
+    // memory only) and sent after a restart. Off: each is sent once, as before.
+    public bool ResultRetries { get; set; } = true;
+    public string ResultQueuePath { get; set; } = "result-queue";
+    // Who may report a game (ReportTrust): Off, Log (reports count as before; what Enforce would
+    // refuse is logged) or Enforce.
+    public ReportTrustMode GameReportTrust { get; set; } = ReportTrustMode.Log;
     // Only games the match server verified (a launcher's game ticket) may sign in, under
     // their account's name: nobody plays or reports results as someone else.
     public bool RequireVerifiedPlayers { get; set; } = false;
+    // Names starting with '@' are kept for observers (referee and spectator copies), so a
+    // sign-in under one is refused, verified or not. Off: any name signs in, as before.
+    public bool RejectReservedNames { get; set; } = true;
+    // Observers (Observers.cs; docs/netcode-research/observer-spec.md): the key the API's
+    // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
+    // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
+    // Unset in the file: NHL_DEDICATED_OBSERVER_KEY from the environment (Program.InitConfig).
+    public string ObserverKey { get; set; } = "";
+    // Observers in one game at once: the mint answers 429 past it. A ticket not yet signed in
+    // holds a place for Observers.PendingWindow.
+    public int MaxObserversPerGame { get; set; } = 50;
+    // A2-12: an observer takes game index 12, which no player can have, instead of the game's
+    // last slot, so a full lobby (Versus, HUT, 12 players) can be watched. The observer's game
+    // needs the alias hooks for this.
+    public bool ObserverAliasSlot { get; set; }
+
+    // Game changes (settings, state, the Xbox session, removing a player, connection reports)
+    // only from the game's members, and those kept for its host or admins only from them.
+    // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
+    public bool EnforceGameManagerRoles { get; set; } = false;
+    // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
+    // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
+    public bool RefuseInGameJoins { get; set; } = false;
+    // A join that fails (no free slot, the game server refusing it) takes the player back out
+    // of the game. Off: the player stays half in the game, as before.
+    public bool RollBackFailedJoins { get; set; } = true;
 
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";

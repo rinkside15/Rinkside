@@ -108,12 +108,13 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     // the club's Blaze id.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (int For, int Against)> Goals = new();
 
-    public static void NoteScores(IEnumerable<(long BlazeId, int Score)> lines)
+    // only: the one player whose goals the report may note (its reporter, ReportTrust Enforce).
+    public static void NoteScores(IEnumerable<(long BlazeId, int Score)> lines, long? only = null)
     {
         var all = lines.ToList();
         if (all.Count != 2) return;
-        Goals[all[0].BlazeId] = (all[0].Score, all[1].Score);
-        Goals[all[1].BlazeId] = (all[1].Score, all[0].Score);
+        if (only == null || only == all[0].BlazeId) Goals[all[0].BlazeId] = (all[0].Score, all[1].Score);
+        if (only == null || only == all[1].BlazeId) Goals[all[1].BlazeId] = (all[1].Score, all[0].Score);
     }
 
     // A season game's result (ZamboniUltimateTeam's MatchResult: won 1, lost 2, a draw 4).

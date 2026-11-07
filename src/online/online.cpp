@@ -1669,6 +1669,26 @@ void AnswerInvite(bool accept) {
   }
 }
 
+void AcceptGameInvite(uint32_t game_id) {
+  // The stock accepted-invite join names the inviter, not the game (JoinGame with no game id and
+  // mUser = xuidInviter, run watch-2), so the inviter is a tag Blaze reads as the game id
+  // (tools/blazeserver GameManager.cs FindByInviter). The session info stays as the old way had
+  // it: both XNKID halves carry the id, big-endian.
+  constexpr uint64_t kGameIdInviterTag = 0x52535750ull << 32;  // "RSWP": no real XUID starts so
+  Invite invite;
+  invite.name = "spectate";
+  invite.from = kGameIdInviterTag | game_id;
+  invite.info.assign(kSessionInfoSize, 0);
+  for (int half = 0; half < 2; ++half)
+    for (int i = 0; i < 4; ++i) invite.info[half * 4 + i] = uint8_t(game_id >> (24 - 8 * i));
+  {
+    std::lock_guard lock(g_live_mutex);
+    g_accepted = invite;
+  }
+  REXLOG_INFO("[online] joining game {:08X} from outside the game (accepted invite)", game_id);
+  REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
+}
+
 bool InvitePickerOpen() { return g_picker_open.load(std::memory_order_relaxed); }
 
 void NoteInviteButton() { g_invite_button_at.store(NowMs(), std::memory_order_relaxed); }
@@ -2366,6 +2386,15 @@ extern "C" REX_FUNC(sub_82BCB3C0) {
   if (Cfg().trace) REXLOG_INFO("[online] tuner set check: not current -> treated as current");
   __imp__sub_82BCB360(ctx, base);
 }
+// The same for a failed download (sub_82BCB480, r5 != 1; 1 is a cancel): a spectator's check
+// ends there (EVENT_TUNER_DOWNLOAD_FAILURE_UNDEFINED), and its loading screen then stopped on
+// "Dynamic Ratings could not be downloaded".
+REX_EXTERN(__imp__sub_82BCB480);
+extern "C" REX_FUNC(sub_82BCB480) {
+  if (!Cfg().enabled || ctx.r5.u32 == 1) return __imp__sub_82BCB480(ctx, base);
+  if (Cfg().trace) REXLOG_INFO("[online] tuner set download failed -> treated as current");
+  __imp__sub_82BCB360(ctx, base);
+}
 
 // --- EASHL and HUT Seasons with fewer items --------------------------------------------
 // The Online Seasons hubs add their items through sub_82C43360(menu, label, id, enabled):
@@ -2584,6 +2613,36 @@ extern "C" REX_FUNC(sub_826F2770) {
     sub_826EBA18(c, base);  // list[i] = jersey
   }
   ctx.r3.u64 = REX_LOAD_U32(kUniformList + 4);
+}
+
+// --- Sign-in: the country step ------------------------------------------------------------
+// At "Connecting to the RinkSide servers" an OSDK task (sub_82E6DF78) reads the player's Live
+// locale (NetConnStatus('locu') through the user object). While it is unknown ("ZZ") and the
+// Live user-info request is in flight (NetConnStatus('xnfo') = '~inp'), the task waits for it,
+// up to 20 s (state 1, deadline at +20), checking only the locale. That request is XLIVEBASE
+// 0x5000F, which the SDK fails at once, so every sign-in sat out the full 20 s and then went on
+// with the country unknown. The wait now ends once the request is no longer in flight; the
+// country stays unknown, as it did after the 20 s.
+static std::atomic<bool> g_sign_in_started{false};
+bool nhl::online::SignInStarted() { return g_sign_in_started.load(std::memory_order_relaxed); }
+
+REX_EXTERN(__imp__sub_82E6DF78);
+extern "C" REX_FUNC(sub_82E6DF78) {
+  g_sign_in_started.store(true, std::memory_order_relaxed);
+  const uint32_t task = ctx.r3.u32, now = ctx.r4.u32;
+  if (Cfg().enabled && task && REX_LOAD_U32(task + 16) == 1) {
+    PPCContext c = ctx;
+    sub_82E6D870(c, base);  // the user object, as the task gets it
+    const uint32_t user = c.r3.u32 ? VCall(ctx, base, c.r3.u32, 20) : 0;
+    c = ctx;
+    c.r3.u64 = 0x786E666F;  // 'xnfo'
+    c.r4.u64 = user;
+    c.r5.u64 = 0;
+    c.r6.u64 = 0;
+    sub_82579728(c, base);  // NetConnStatus
+    if (c.r3.u32 != 0x7E696E70) StoreBE32(base + task + 20, now - 1);  // not '~inp': deadline passed
+  }
+  __imp__sub_82E6DF78(ctx, base);
 }
 
 // ION_GameSetup.GetUniform(side) (sub_826F0128), the jersey Select Jerseys starts on: a HUT

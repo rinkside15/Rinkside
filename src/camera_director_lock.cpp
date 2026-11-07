@@ -41,18 +41,20 @@
 
 #include "generated/default/nhllegacy_init.h"
 
-REX_EXTERN(__imp__sub_834665C0);
 REX_EXTERN(__imp__sub_83468230);
 REX_EXTERN(__imp__sub_83468D50);
-REX_EXTERN(__imp__sub_834677A0);
-REX_EXTERN(__imp__sub_83467988);
 REX_EXTERN(__imp__sub_83454C70);
-REX_EXTERN(__imp__sub_83454748);
 
 // src/camera_probe.cpp (NHL_CAM_PROBE=1).
 void CamProbeRefreshed(uint8_t* base);
 void CamProbeCutIn(PPCContext& ctx, uint8_t* base);
 void CamProbeCutInOrientation(PPCContext& ctx, uint8_t* base);
+// src/sim_camera_gate.cpp (NHL_DET_CAMGATE) and src/online/observer_camera.cpp (the spectator's
+// camera) hook the same functions; they run inside the lock and call the originals themselves.
+void CamGateCutIn(PPCContext& ctx, uint8_t* base);
+void CamGateCutInKill(PPCContext& ctx, uint8_t* base);
+void CamGateReset(PPCContext& ctx, uint8_t* base);
+void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base);
 
 namespace {
 
@@ -85,7 +87,7 @@ void Locked(PPCContext& ctx, uint8_t* base) {
 
 // Camera state refresh (end orientation into +833..+835).
 extern "C" REX_FUNC(sub_834665C0) {
-  Locked<__imp__sub_834665C0>(ctx, base);
+  Locked<ObserverCameraRefresh>(ctx, base);
   CamProbeRefreshed(base);
 }
 
@@ -101,15 +103,15 @@ extern "C" REX_FUNC(sub_83468D50) {
 // vf+0xC4: create (id != 0) or destroy the cut-in.
 extern "C" REX_FUNC(sub_834677A0) {
   CamProbeCutIn(ctx, base);
-  Locked<__imp__sub_834677A0>(ctx, base);
+  Locked<CamGateCutIn>(ctx, base);
 }
 
 // vf+0x34: per-tick cut-in kill.
-extern "C" REX_FUNC(sub_83467988) { Locked<__imp__sub_83467988>(ctx, base); }
+extern "C" REX_FUNC(sub_83467988) { Locked<CamGateCutInKill>(ctx, base); }
 
 // Shootout / penalty shot attempt setup (sim thread): +532 from the shooter, then vf+84
 // situation 15 writes +458.
 extern "C" REX_FUNC(sub_83454C70) { Locked<__imp__sub_83454C70>(ctx, base); }
 
 // Director reset (construction and re-init).
-extern "C" REX_FUNC(sub_83454748) { Locked<__imp__sub_83454748>(ctx, base); }
+extern "C" REX_FUNC(sub_83454748) { Locked<CamGateReset>(ctx, base); }

@@ -74,9 +74,17 @@ public static class Presence
     // set up or played, and who is in them. The sides players pick travel between the games
     // (and their game server), not through here; an EASHL club game's sides are its clubs, so
     // its players come grouped by club.
+    // A club game's players grouped by club (two database reads) are reused while the game has
+    // the same players, for up to ClubGroupsFor: every 5 s per club game before.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, (string Players, DateTime At, List<object> Clubs)> ClubGroups = new();
+    private static readonly TimeSpan ClubGroupsFor = TimeSpan.FromSeconds(60);
+
     private static List<object> Games()
     {
         var list = new List<object>();
+        var now = DateTime.UtcNow;
+        foreach (var gameId in ClubGroups.Keys)
+            if (ServerManager.GetServerGame(gameId) == null) ClubGroups.TryRemove(gameId, out _);
         foreach (var game in ServerManager.GetServerGames().Values)
         {
             var data = game.ReplicatedGameData;
@@ -88,7 +96,11 @@ public static class Presence
             var modeId = attribs?.GetValueOrDefault("OSDK_gameMode") ?? "";
             var mode = ModeName(modeId, attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game));
             List<object>? clubs = null;
-            if (modeId == "5" && Clubs.Enabled)
+            var playersKey = modeId == "5" ? string.Join(",", players.Select(p => p.Id + ":" + p.Name).Order(StringComparer.Ordinal)) : "";
+            if (modeId == "5" && Clubs.Enabled && ClubGroups.TryGetValue(data.mGameId, out var cached) &&
+                cached.Players == playersKey && now - cached.At < ClubGroupsFor)
+                clubs = cached.Clubs;
+            else if (modeId == "5" && Clubs.Enabled)
             {
                 try
                 {
@@ -101,6 +113,7 @@ public static class Presence
                             name = g.Key != 0 ? names.GetValueOrDefault(g.Key, "") : "",
                             players = g.Select(p => p.Name).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList()
                         }).ToList();
+                    ClubGroups[data.mGameId] = (playersKey, now, clubs);
                 }
                 catch (Exception e)
                 {
@@ -180,7 +193,8 @@ public static class Presence
         {
             var players = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var player in ServerManager.GetServerPlayers().Values)
-                if (!string.IsNullOrEmpty(player.UserIdentification.mName))
+                // Observers are no players: who watches is C2's list (Api).
+                if (!string.IsNullOrEmpty(player.UserIdentification.mName) && !BlazePolicy.IsReservedName(player.UserIdentification.mName))
                     players[player.UserIdentification.mName] = StatusOf(player);
             // With the lobby rooms and their members and the games going on, for the website.
             var rooms = Components.Blaze.RoomsComponent.Snapshot();

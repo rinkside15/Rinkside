@@ -17,6 +17,82 @@ public class ServerGame
     public ConcurrentDictionary<long, ServerPlayer> ServerPlayers { get; } = new();
     public ReplicatedGameData ReplicatedGameData { get; set; }
     public ConcurrentDictionary<long, ReplicatedGamePlayer> ReplicatedGamePlayers { get; set; } = new();
+    // Observers (Observers.cs) by account id, with the entry their own setup named them by. Never
+    // players: no slot, head count, relay slot, report, stats or session game list.
+    public ConcurrentDictionary<long, (ServerPlayer Player, ReplicatedGamePlayer Entry)> Observers { get; } = new();
+
+    // Who hears about the game and its players: the players and the observers. (Game chat and
+    // everything about an observer goes to players only, or to that observer only.)
+    public IEnumerable<ServerPlayer> Watchers() => ServerPlayers.Values.Concat(Observers.Values.Select(o => o.Player));
+
+    // The settings an observer is told: always open. The host closes the game (settings 0) to go
+    // to lineups, and the game framework leaves a game it finds locked when its local player's
+    // join comes through (_OnPreGameEvent LOCAL_PLAYER_JOINED, framework.big), which for an
+    // observer can be after that.
+    public static GameSettings ObserverSettings(GameSettings settings) =>
+        settings | GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking | GameSettings.OpenToInvites |
+        GameSettings.OpenToJoinByPlayer;
+
+    // What the members heard about the game after their setup, oldest first: state changes
+    // (AdvanceGameState) and players joining and leaving. An observer joining mid-match is set up
+    // as the game was when it last left its lobby, with that roster, then hears every event since
+    // in order, as a copy there from the start did (AddObserver, GameManager.ObserverMesh). The
+    // relay replays every round from the first, so its roster then lines up with the inputs.
+    public abstract record GameEvent;
+    // Roster: the players when the game left its lobby (set on that change only).
+    public sealed record StateChanged(GameState From, GameState To, List<ReplicatedGamePlayer>? Roster = null) : GameEvent;
+    public sealed record PlayerJoined(ReplicatedGamePlayer Player) : GameEvent;
+    public sealed record PlayerLeft(long PlayerId, PlayerRemovedReason Reason) : GameEvent;
+    // Bounded: only the events since the match began are ever replayed, so leaving the lobby
+    // starts the log afresh, and at most MaxEvents are kept.
+    private readonly List<GameEvent> _events = new();
+    private const int MaxEvents = 256;
+
+    private static bool Lobby(GameState s) => s is GameState.INITIALIZING or GameState.PRE_GAME;
+
+    public void NoteState(GameState from, GameState to)
+    {
+        bool start = Lobby(from) && !Lobby(to);
+        var roster = start ? ReplicatedGamePlayers.Values.ToList() : null;
+        lock (_events)
+        {
+            if (start) _events.Clear();
+            Add(new StateChanged(from, to, roster));
+        }
+        var id = ReplicatedGameData.mGameId;
+        if (to == GameState.IN_GAME && ObserverRelay(out _)) Zamboni3.Observers.InPlay[id] = this;
+        else Zamboni3.Observers.InPlay.TryRemove(id, out _);
+    }
+
+    private void Note(GameEvent e)
+    {
+        lock (_events) Add(e);
+    }
+
+    // Under lock (_events).
+    private void Add(GameEvent e)
+    {
+        if (_events.Count >= MaxEvents) _events.RemoveAt(0);
+        _events.Add(e);
+    }
+
+    // Minted copies' names not signed in yet, with when they were minted (Observers.Taken).
+    public ConcurrentDictionary<string, DateTimeOffset> PendingObservers { get; } = new();
+
+    // A relay with an input stream (a dedicated game server): only its games take observers. A
+    // relayed game's relay only forwards packets.
+    public bool ObserverRelay(out IpAddress relay)
+    {
+        relay = Instance ?? default;
+        return ZamboniTopology == ZamboniTopology.Dedicated && Instance != null;
+    }
+
+    // The game index an observer gets: the last slot, or with the alias (A2-12) 12, which no
+    // player can have.
+    public byte ObserverSlot(bool alias) => alias ? (byte)12 : (byte)(ReplicatedGameData.mSlotCapacities.Sum(x => x) - 1);
+
+    // Slots players may take: never one an observer is in (C7).
+    private HashSet<byte> ObserverSlots() => Observers.Values.Select(o => o.Entry.mSlotId).ToHashSet();
     public ZamboniTopology ZamboniTopology { get; private set; }
     // The game server instance (ZamboniGameServerProvider) of a relayed / dedicated game.
     public IpAddress? Instance { get; private set; }
@@ -38,13 +114,14 @@ public class ServerGame
     public double? LastPlayedSeconds { get; set; }
 
     // Real seconds of play so far (forfeits: leaving early voids a ranked match). On a
-    // dedicated server run by this Blaze server they count from the puck drop (0 while the
+    // dedicated server run by this Blaze server or a node they count from the puck drop (0 while the
     // games load and play the intro). A peer-hosted game, which no server watches, counts
     // from IN_GAME less PeerLoadAndIntroSeconds.
     public double? PlayedSeconds()
     {
         if (InGameSince is not DateTime inGame) return null;
-        if (ZamboniTopology == ZamboniTopology.Dedicated && Program.ZamboniConfig.StartLocalGameServerProvider)
+        if (ZamboniTopology == ZamboniTopology.Dedicated &&
+            (Program.ZamboniConfig.StartLocalGameServerProvider || Program.ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink))
             return MatchStartedAt is DateTime started ? (DateTime.UtcNow - started).TotalSeconds : 0;
         return Math.Max(0, (DateTime.UtcNow - inGame).TotalSeconds - PeerLoadAndIntroSeconds);
     }
@@ -54,13 +131,14 @@ public class ServerGame
     public const double PeerLoadAndIntroSeconds = 45;
     // Made by matchmaking (not a hosted or invited game): HUT Online Seasons' games.
     public bool Matchmade { get; private set; }
+    private int _topologyReported;
 
     public static async Task<ServerGame> CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology)
     {
         var game = new ServerGame(creator, request, zamboniTopology);
         if (zamboniTopology == ZamboniTopology.PeerHosted) return game;
 
-        var reserveResponse = await GameServerCommunicator.ReserveInstance(creator, new ReserveInstanceCommand(new ReserveRequest(game.ReplicatedGameData.mGameId, Guid.Parse(game.ReplicatedGameData.mUUID), zamboniTopology, request.mGameProtocolVersionString, request.mSlotCapacities[0] + request.mSlotCapacities[1], Program.ZamboniConfig.CoreServerZProtocolPort)));
+        var reserveResponse = await GameServerCommunicator.Link.ReserveInstance(creator, new ReserveInstanceCommand(new ReserveRequest(game.ReplicatedGameData.mGameId, Guid.Parse(game.ReplicatedGameData.mUUID), zamboniTopology, request.mGameProtocolVersionString, request.mSlotCapacities[0] + request.mSlotCapacities[1], Program.ZamboniConfig.CoreServerZProtocolPort)));
 
         var updated = game.ReplicatedGameData;
         if (reserveResponse is not null)
@@ -98,6 +176,12 @@ public class ServerGame
                 };
                 updated.mTopologyHostSessionId = 123;
                 updated.mGameState = GameState.PRE_GAME;
+                // Players' games send faceoff checkpoints to the relay's observer port
+                // (docs/spectating-live-join.md section 4); spectators get RSREL with their token.
+                updated.mGameAttribs = new SortedDictionary<string, string>(updated.mGameAttribs ?? new())
+                {
+                    ["RSREL"] = $"{reserveResponse.GameInstanceInfo.Host}:{reserveResponse.GameInstanceInfo.Port}"
+                };
             }
         }
         else
@@ -221,7 +305,21 @@ public class ServerGame
             },
         };
         ZamboniTopology = zamboniTopology;
+        LobbySettings = request.mGameSettings;
         ServerManager.AddServerGame(gameId, this);
+    }
+
+    // The settings as the lobby had them: the host closes every game (settings 0) to go to
+    // lineups, so a match in progress is never open now; this keeps the last ones before that.
+    public GameSettings LobbySettings { get; set; }
+
+    // A settings change (SetGameSettings): the lobby's, unless it closes the game. A close is no
+    // OpenTo* flag, not always 0: a lobby Drop-In keeps Ranked in it (LobbyDropInSettings).
+    public void NoteSettings(GameSettings settings)
+    {
+        const GameSettings open = GameSettings.OpenToBrowsing | GameSettings.OpenToMatchmaking |
+                                  GameSettings.OpenToInvites | GameSettings.OpenToJoinByPlayer;
+        if ((settings & open) != 0) LobbySettings = settings;
     }
 
     // How a player came to the game, which the client checks against what it
@@ -268,61 +366,75 @@ public class ServerGame
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 
-        ServerPlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, serverPlayer);
-        ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, true);
-        ReplicatedGamePlayer replicatedGamePlayer;
-        // A slot is picked and taken in one step: two players joining at once both got the first
-        // free slot (live and on the rig, an OTP lobby game session), and the dedicated server keeps
-        // one player per slot, so the second never connected to it. Its game then reported its
-        // connection to the host lost and the host was removed: "connection lost" for everyone.
-        lock (_slotLock)
+        if (Interlocked.Exchange(ref _topologyReported, 1) == 0) TelemetryForwarder.Created(this, ZamboniTopology, Matchmade);
+        ReplicatedGamePlayer replicatedGamePlayer = default;
+        // Before the join: GetServerGame must find the game as soon as it holds the player.
+        serverPlayer.Games[this] = 0;
+        try
         {
-        switch (ZamboniTopology)
-        {
-            case ZamboniTopology.PeerHosted:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
-                break;
-            case ZamboniTopology.Relayed:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+        await GameJoin.AddAsync(ServerPlayers, ReplicatedGamePlayers, serverPlayer.UserIdentification.mAccountId, serverPlayer,
+            joined => ServerManager.SetUserGame(serverPlayer, ReplicatedGameData.mGameId, joined),
+            () =>
+            {
+                switch (ZamboniTopology)
                 {
-                    IpAddress = new IpAddress
-                    {
-                        mIp = Instance!.Value.mIp,
-                        mPort = Instance!.Value.mPort,
-                    },
-                });
-                break;
-            case ZamboniTopology.Dedicated:
-                replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
+                    case ZamboniTopology.PeerHosted:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false);
+                        break;
+                    case ZamboniTopology.Relayed:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, false, new NetworkAddress
+                        {
+                            IpAddress = new IpAddress
+                            {
+                                mIp = Instance!.Value.mIp,
+                                mPort = Instance!.Value.mPort,
+                            },
+                        });
+                        break;
+                    case ZamboniTopology.Dedicated:
+                        replicatedGamePlayer = serverPlayer.ToReplicatedGamePlayer(FirstFreeSlotId(), ReplicatedGameData.mGameId, true);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException();
+                }
+
+                rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
+                return replicatedGamePlayer;
+            },
+            async () =>
+            {
+                if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
+                {
+                    var response = await GameServerCommunicator.Link.InformPlayerJoining(this, serverPlayer);
+                    if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+                }
+            },
+            Program.ZamboniConfig.RollBackFailedJoins, RemoveGame);
         }
-
-        rankedDisplay?.ApplyTo(replicatedGamePlayer.mPlayerAttribs);
-
-        ReplicatedGamePlayers.TryAdd(serverPlayer.UserIdentification.mAccountId, replicatedGamePlayer);
-        }
-
-        if (ZamboniTopology.Equals(ZamboniTopology.Relayed) || ZamboniTopology.Equals(ZamboniTopology.Dedicated))
+        catch
         {
-            var response = await GameServerCommunicator.InformPlayerJoining(this, serverPlayer);
-            if (response.Status == Status.Error) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+            if (!(ServerPlayers.TryGetValue(serverPlayer.UserIdentification.mAccountId, out var member) && ReferenceEquals(member, serverPlayer)))
+                serverPlayer.Games.TryRemove(this, out _);
+            throw;
         }
+        ReportTrust.Note(ReplicatedGameData.mGameId, serverPlayer.UserIdentification.mAccountId);
 
         // Each player hears why they are in the game as they asked for it: the creator of a
         // dedicated game it asked for (resetDedicatedServer) that the server was reset, the
         // creator of a friend's Versus game (createGame, also on a dedicated server) that it
         // created it, a player matchmaking found the game for its matchmaking result (else it
         // leaves the game it did not ask for).
+        var roster = ReplicatedGamePlayers.Values.ToList();
         GameManagerBase.Server.NotifyGameSetupAsync(serverPlayer.BlazeServerConnection, new NotifyGameSetup
         {
             mGameData = ReplicatedGameData,
-            mGameRoster = ReplicatedGamePlayers.Values.ToList(),
+            mGameRoster = roster,
             mGameSetupReason = setupReason
         }, true);
+        TelemetryForwarder.Joined(this, replicatedGamePlayer.mSlotId, roster);
 
-        ServerPlayers.Values.ToList().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
+        Note(new PlayerJoined(replicatedGamePlayer));
+        Watchers().Where(par => par.UserIdentification.mAccountId != serverPlayer.UserIdentification.mAccountId).ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerJoiningAsync(participant.BlazeServerConnection, new NotifyPlayerJoining
         {
             mGameId = ReplicatedGameData.mGameId,
             mJoiningPlayer = replicatedGamePlayer
@@ -331,11 +443,96 @@ public class ServerGame
         GameManager.UpdateGameLobbies();
     }
 
-    private readonly object _slotLock = new();
+    // An observer joins the game its ticket names, in the last slot (or the alias index 12), its
+    // side pinned to the first (_GI "1"). Only it hears of it: one NotifyGameSetup with the players
+    // by slot, then itself. Joining a match in progress, it is set up as the lobby was; the state
+    // changes since follow once its own join completes (GameManager.ObserverMesh).
+    // An in-game spectator's setup (C8) also carries `connection`, its relay stream details, in
+    // the game attributes it alone gets.
+    public void AddObserver(ServerPlayer observer, bool aliasSlot, IDictionary<string, string>? connection = null)
+    {
+        if (!ObserverRelay(out _)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+        var slot = ObserverSlot(aliasSlot);
+        // A player there would share the observer's game index.
+        if (ReplicatedGamePlayers.Values.Any(p => p.mSlotId == slot)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
+        // Security fix 11: no addresses (a dedicated game's entries carry none).
+        var entry = observer.ToReplicatedGamePlayer(slot, ReplicatedGameData.mGameId, true);
+        entry.mPlayerAttribs = new SortedDictionary<string, string> { ["_GI"] = "1" };
+        // The name its game's '@' filter takes for the hidden member; its session keeps its own.
+        entry.mPlayerName = observer.Observer!.Name;
+        var data = ReplicatedGameData;
+        data.mGameSettings = ObserverSettings(data.mGameSettings);
+        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new());
+        if (connection != null)
+            foreach (var (k, v) in connection) data.mGameAttribs[k] = v;
+        // A match in progress: its game goes straight to the match's loading screen (RSGO, read by
+        // nhl::observer::GoToMatch). Its lobby screens would drop it, as a member who is not ready.
+        if (data.mGameState == GameState.IN_GAME) data.mGameAttribs["RSGO"] = "1";
+        var replay = SinceLobby(data.mGameState);
+        var roster = ReplicatedGamePlayers.Values.ToList();
+        if (replay.Count > 0 && replay[0] is StateChanged { Roster: { } atStart } start)
+        {
+            data.mGameState = start.From;
+            roster = atStart;
+        }
+        observer.Observer!.Replay = replay;
+        Observers[observer.UserIdentification.mAccountId] = (observer, entry);
+        Logger.Info($"game {data.mGameId}: observer {observer.UserIdentification.mName} joined in slot {slot}" +
+                    (replay.Count > 0 ? $", set up as {data.mGameState} with {roster.Count} players and {replay.Count} events to follow" : ""));
+        GameManagerBase.Server.NotifyGameSetupAsync(observer.BlazeServerConnection, new NotifyGameSetup
+        {
+            mGameData = data,
+            mGameRoster = Zamboni3.Observers.Roster(roster, p => p.mSlotId, entry),
+            mGameSetupReason = JoinedReason()
+        }, true);
+        WatchCountChanged();
+    }
+
+    // C9: RSWCH, how many watch, as a game attribute; every member hears the change as any
+    // attribute change, at most once a second per game (changes within the second go together).
+    // HYPOTHESIS: stock clients ignore attributes they do not know.
+    private int _watchPushPending;
+
+    public void WatchCountChanged()
+    {
+        if (Interlocked.Exchange(ref _watchPushPending, 1) == 1) return;
+        _ = Task.Delay(1000).ContinueWith(_ =>
+        {
+            Volatile.Write(ref _watchPushPending, 0);
+            if (ServerManager.GetServerGame(ReplicatedGameData.mGameId) == this) PushWatchCount();
+        });
+    }
+
+    private void PushWatchCount()
+    {
+        var data = ReplicatedGameData;
+        var count = Observers.Count.ToString();
+        if (data.mGameAttribs?.GetValueOrDefault("RSWCH") == count) return;
+        data.mGameAttribs = new SortedDictionary<string, string>(data.mGameAttribs ?? new()) { ["RSWCH"] = count };
+        ReplicatedGameData = data;
+        foreach (var member in Watchers().ToList())
+            GameManagerBase.Server.NotifyGameAttribChangeAsync(member.BlazeServerConnection, new NotifyGameAttribChange
+            {
+                mGameId = (uint)data.mGameId,
+                mGameAttribs = new SortedDictionary<string, string> { ["RSWCH"] = count }
+            });
+    }
+
+    // The events since the game last left its lobby (INITIALIZING or PRE_GAME), that change
+    // first; none while it is in its lobby.
+    public List<GameEvent> SinceLobby(GameState now)
+    {
+        if (Lobby(now)) return new();
+        lock (_events)
+        {
+            int i = _events.FindLastIndex(e => e is StateChanged { Roster: not null });
+            return i < 0 ? new() : _events.Skip(i).ToList();
+        }
+    }
 
     private byte FirstFreeSlotId()
     {
-        var usedSlots = ReplicatedGamePlayers.Values.Select(p => p.mSlotId).ToHashSet();
+        var usedSlots = ReplicatedGamePlayers.Values.Select(p => p.mSlotId).Concat(ObserverSlots()).ToHashSet();
         int capacity = ReplicatedGameData.mSlotCapacities.Sum(x => x);
 
         for (int i = 0; i < capacity; i++)
@@ -351,7 +548,14 @@ public class ServerGame
 
     public bool HasSpaceForPlayer()
     {
-        return ReplicatedGameData.mSlotCapacities.Sum(x => x) > ReplicatedGamePlayers.Count;
+        return PlayerCapacity() > ReplicatedGamePlayers.Count;
+    }
+
+    // Places for players: the slots less any an observer is in.
+    public int PlayerCapacity()
+    {
+        int capacity = ReplicatedGameData.mSlotCapacities.Sum(x => x);
+        return capacity - ObserverSlots().Count(s => s < capacity);
     }
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
@@ -363,6 +567,7 @@ public class ServerGame
 
     private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
+        TelemetryForwarder.Left(this, leaver.UserIdentification.mAccountId, reason);
         bool wasInMatch = InGameSince != null && ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId);
         if (PlayedSeconds() is double played && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
@@ -375,7 +580,8 @@ public class ServerGame
             MatchStartedAt = null;
         }
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
+        Note(new PlayerLeft(leaver.UserIdentification.mBlazeId, reason));
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mPlayerRemovedTitleContext = 0,
             mGameId = ReplicatedGameData.mGameId,
@@ -384,6 +590,7 @@ public class ServerGame
         }));
 
         ServerPlayers.TryRemove(leaver.UserIdentification.mAccountId, out _);
+        leaver.Games.TryRemove(this, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
         ServerManager.SetUserGame(leaver, ReplicatedGameData.mGameId, false);
 
@@ -442,21 +649,22 @@ public class ServerGame
         };
         if (next != null)
             Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left, {next.UserIdentification.mName} is admin now");
-        ServerPlayers.Values.ToList().ForEach(participant =>
+        Watchers().ToList().ForEach(participant =>
             GameManagerBase.Server.NotifyAdminListChangeAsync(participant.BlazeServerConnection, change));
     }
 
     private void RemoveGame()
     {
-        _ = GameServerCommunicator.DestroyInstance(this);
+        TelemetryForwarder.Ended(this);
+        _ = GameServerCommunicator.Link.DestroyInstance(this);
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyGameRemovedAsync(participant.BlazeServerConnection, new NotifyGameRemoved()
         {
             mGameId = ReplicatedGameData.mGameId,
             mDestructionReason = GameDestructionReason.SYS_GAME_ENDING
         }));
 
-        ServerPlayers.Values.ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
+        Watchers().ToList().ForEach(participant => GameManagerBase.Server.NotifyPlayerRemovedAsync(participant.BlazeServerConnection, new NotifyPlayerRemoved
         {
             mGameId = ReplicatedGameData.mGameId,
             mPlayerId = participant.UserIdentification.mBlazeId,
@@ -465,6 +673,8 @@ public class ServerGame
         }));
 
         ServerManager.RemoveServerGame(ReplicatedGameData.mGameId);
+        Zamboni3.Observers.InPlay.TryRemove(ReplicatedGameData.mGameId, out _);
+        foreach (var member in ServerPlayers.Values) member.Games.TryRemove(this, out _);
         foreach (var participant in ServerPlayers.Values.ToList())
             ServerManager.SetUserGame(participant, ReplicatedGameData.mGameId, false);
         GameManager.UpdateGameLobbies();
@@ -484,12 +694,19 @@ public class ServerGame
         ["Penalties"] = "1",
     };
 
+    // NHL_TEST_PERIOD_LENGTH=<minutes> (test rigs only): every game's period length, whatever
+    // was asked, so a whole match fits a short run (1: a period is about a minute of play).
+    private static readonly string? TestPeriodLength =
+        int.TryParse(Environment.GetEnvironmentVariable("NHL_TEST_PERIOD_LENGTH"), out var minutes) && minutes > 0
+            ? minutes.ToString() : null;
+
     private static SortedDictionary<string, string>? WithRuleValues(SortedDictionary<string, string>? attributes)
     {
         if (attributes == null) return null;
         var resolved = new SortedDictionary<string, string>(attributes);
         foreach (var (rule, value) in AbstainedRuleValues)
             if (resolved.TryGetValue(rule, out var asked) && asked == "abstain") resolved[rule] = value;
+        if (TestPeriodLength != null && resolved.ContainsKey("PeriodLength")) resolved["PeriodLength"] = TestPeriodLength;
         return resolved;
     }
 

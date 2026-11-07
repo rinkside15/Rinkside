@@ -444,6 +444,12 @@ bool UploadDesyncTrace(const std::string& data) {
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/desync", data, 60000).status == 200;
 }
 
+bool PostNetstats(const std::string& json) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/netstats", json).status == 200;
+}
+
 bool PostLiveScore(const std::string& json) {
   Client& c = TheClient();
   if (!c.Available()) return false;
@@ -454,6 +460,29 @@ bool SendGlobalChat(const std::string& text) {
   Client& c = TheClient();
   if (!c.Available()) return false;
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump()).status == 200;
+}
+
+int WaitSpectateRequest(int wait_seconds, SpectateAsk* out) {
+  Client& c = TheClient();
+  if (!c.Available()) return 0;
+  // The client gives up 5 s after the server would have answered.
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/spectate/pending?wait=" + std::to_wstring(wait_seconds),
+                    "", DWORD(wait_seconds + 5) * 1000);
+  if (r.status != 200) return int(r.status);
+  const std::string game = r.body.is_object() ? StringOr(r.body, "gameId") : "";
+  out->id = r.body.is_object() ? StringOr(r.body, "id") : "";
+  out->mode = r.body.is_object() ? StringOr(r.body, "mode") : "";
+  if (out->id.empty() || game.empty() || game.size() > 19 || game.find_first_not_of("0123456789") != std::string::npos)
+    return 0;  // not an answer this game understands: treated as a failure
+  out->game_id = std::strtoull(game.c_str(), nullptr, 10);
+  return 200;
+}
+
+bool AckSpectate(const std::string& id, const std::string& result) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/spectate/ack", Json{{"id", id}, {"result", result}}.dump())
+             .status == 200;
 }
 
 }  // namespace nhl::account

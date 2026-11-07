@@ -1,0 +1,58 @@
+diff --git a/src/core/timer_queue.cpp b/src/core/timer_queue.cpp
+--- a/src/core/timer_queue.cpp
++++ b/src/core/timer_queue.cpp
+@@ -25,9 +25,20 @@
+ #include <thread>
+ 
+ #include <rex/assert.h>
++#include <rex/platform.h>
+ #include <rex/thread.h>
+ #include <rex/thread/timer_queue.h>
+ 
++#if REX_PLATFORM_WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
++
+ namespace dp = disruptorplus;
+ 
+ namespace {
+@@ -84,6 +95,20 @@ class TimerWaitStrategy {
+         return result;
+       }
+     }
++#if REX_PLATFORM_WIN32
++    // Sleep the tail on a high-resolution timer (Windows 10 1803+, wakes within
++    // tens of microseconds) instead of spinning: the 1 ms KeTimeStampBundle timer
++    // puts every deadline inside the tail, so the spin kept this thread at a full
++    // core. A timer queued meanwhile waits for this deadline (at most the tail).
++    if (tail_timer_) {
++      const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(timeout_time - Clock::now());
++      LARGE_INTEGER due;
++      due.QuadPart = -std::max<int64_t>(1, left.count() / 100);  // relative, 100 ns units
++      if (left.count() > 0 && SetWaitableTimerEx(tail_timer_, &due, 0, nullptr, nullptr, nullptr, 0)) {
++        WaitForSingleObject(tail_timer_, INFINITE);
++      }
++    }
++#endif
+     while (Clock::now() < timeout_time) {
+       if (published()) {
+         return result;
+@@ -105,6 +130,12 @@ class TimerWaitStrategy {
+   static constexpr int64_t kSpinTailUs = 1500;
+   std::mutex mutex_;
+   std::condition_variable cv_;
++#if REX_PLATFORM_WIN32
++  // Only the timer thread makes timed waits, so one timer serves them all. Never
++  // closed: the queue lives until the process exits.
++  HANDLE tail_timer_ = CreateWaitableTimerExW(
++      nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
++#endif
+ };
+ 
+ }  // namespace

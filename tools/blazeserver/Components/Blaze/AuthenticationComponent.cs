@@ -20,7 +20,25 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
         var id = (long)(request.mXuid & 0x7FFFFFFFFFFFFFFF);
         var name = string.IsNullOrEmpty(request.mGamerTag) ? "Player" + (id & 0xFFFF) : request.mGamerTag;
         var config = Program.ZamboniConfig;
-        if (config.RequireVerifiedPlayers && !string.IsNullOrEmpty(config.MatchServerUrl))
+        // An observer (Observers.cs) signs in once under the name it was minted, unverified.
+        ObserverTicket? observer = null;
+        if (!string.IsNullOrEmpty(config.ObserverKey) && BlazePolicy.IsReservedName(name))
+        {
+            // Same account id as a player's session: that player would lose it (AddServerPlayer).
+            if (ServerManager.GetServerPlayerByUserId(id) is { Observer: null })
+            {
+                Logger.Warn("observer sign-in refused: its account id is a player's");
+                throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_PERSONA);
+            }
+            // Only from the address that said the relay hello with this name's token (the
+            // pending-name gap): a name alone is no credential. The copy says its hello at start;
+            // give it up to 10 s in case it signs in first.
+            var from = (context.Connection.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address ?? System.Net.IPAddress.None;
+            await Observers.WaitHello(name, from, TimeSpan.FromSeconds(10));
+            observer = Observers.TryLogin(name, DateTimeOffset.UtcNow, from);
+            if (observer == null) Logger.Warn($"observer sign-in as {name} refused: no pending ticket with a relay hello from that address");
+        }
+        if (observer == null && config.RequireVerifiedPlayers && !string.IsNullOrEmpty(config.MatchServerUrl))
         {
             var ip = (context.Connection.Socket.RemoteEndPoint as System.Net.IPEndPoint)?.Address.MapToIPv4().ToString() ?? "";
             var verified = await ResultForwarder.VerifiedName(request.mXuid, ip);
@@ -30,6 +48,11 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
                 throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_TOKEN);
             }
             name = verified;
+        }
+        if (observer == null && config.RejectReservedNames && BlazePolicy.IsReservedName(name))
+        {
+            Logger.Warn("sign-in refused: the name starts with '@', which is kept for observers");
+            throw new BlazeRpcException(Blaze3RpcError.AUTH_ERR_INVALID_PERSONA);
         }
 
         var userIdentification = new UserIdentification
@@ -62,7 +85,8 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
             mUserId = id
         };
 
-        new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo);
+        var signedIn = new ServerPlayer(context.BlazeConnection, userIdentification, sessionInfo) { Observer = observer };
+        if (observer != null) Observers.Sessions[context.Connection.ID] = signedIn;
         UserSessionsComponent.Remember(userIdentification);
         Logger.Info($"{name}: logged in from {context.Connection.Socket.RemoteEndPoint}");
         Clubs.Renamed(id, name);

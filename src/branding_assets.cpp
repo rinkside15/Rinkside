@@ -1,5 +1,6 @@
 #include "branding.h"
 #include "name_tags.h"
+#include "spectate_ui_assets.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,6 +17,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <windows.h>
@@ -38,7 +41,11 @@ void Store(Bytes &b, size_t p, uint32_t value) {
     value >>= 8;
   }
 }
+// Files read while the generated files are made (see InputsStamp), else null.
+std::vector<std::filesystem::path> *g_inputs = nullptr;
 Bytes Read(const std::filesystem::path &path) {
+  if (g_inputs)
+    g_inputs->push_back(path);
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file || file.tellg() < 0 || file.tellg() > 64 * 1024 * 1024)
     throw std::runtime_error("missing or oversized logo template");
@@ -52,6 +59,8 @@ Bytes Read(const std::filesystem::path &path) {
 // roster tools replaced it (the team logo archives), else _compiled/<rel>.
 Bytes Source(const std::filesystem::path &root, const std::filesystem::path &rel) {
   const auto mod = root.parent_path() / "_mods" / rel;
+  if (g_inputs)
+    g_inputs->push_back(mod); // a mod added later changes the source too
   std::error_code ec;
   return Read(std::filesystem::is_regular_file(mod, ec) ? mod : root / rel);
 }
@@ -2062,6 +2071,8 @@ void WriteRankIcons(const std::filesystem::path &root, const std::filesystem::pa
 }
 
 void Write(const std::filesystem::path &output, const Bytes &bytes) {
+  if (g_inputs)
+    g_inputs->push_back(output); // stamped too: a deleted or changed one is remade
   std::filesystem::create_directories(output.parent_path());
   auto temp = output;
   temp += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
@@ -2073,9 +2084,137 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
     throw std::runtime_error("title overlay write failed");
 }
 
+#include "spectate_ui_assets.inc"
+
 } // namespace
-void PrepareAssets(const std::filesystem::path &root,
-                   const std::filesystem::path &cache) {
+
+// The base of the state movies; also on launches that reuse the generated files.
+static void LoadSpectateStateBase(const std::filesystem::path &root) {
+  try {
+    auto base = std::make_shared<const Bytes>(Source(root, "fe/ion/game/menus/onlinepauselimited.big"));
+    std::lock_guard lock(g_state_mutex);
+    g_state_base = std::move(base);
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[spectate-ui] state movies unavailable: {}", e.what());
+  }
+}
+
+void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  // Dev: NHL_SPECTATE_UI=0 serves the stock movies (a run's leftovers are removed).
+  const char *off = std::getenv("NHL_SPECTATE_UI");
+  const bool enabled = !(off && std::string_view(off) == "0");
+  // The scorebugs' cached copies are the logo pass's output (RedrawMenuLogos), so they are
+  // patched in place; the others come from the game files each launch.
+  struct Patch {
+    const char *rel;
+    Bytes (*apply)(const Bytes &);
+    bool from_cache;
+  };
+  static const Patch kPatches[] = {
+      {"fe/ion/online/screens/matchmaking/gamebrowser.big", WithLiveGames, false},
+      {"fe/ion/game/overlays/overlay_0.big", WithSpectatingTag, true},
+      {"fe/ion/game/overlays/overlay_27.big", WithSpectatingTag, true},
+      {"fe/ion/game/menus/onlinepauselimited.big",
+       [](const Bytes &b) { return WithSpectatorMenu(b, "objOnlineLimitedPauseMenu"); }, false},
+      {"fe/ion/game/menus/offlinepause.big",
+       [](const Bytes &b) { return WithSpectatorMenu(b, "objOfflinePauseMenu"); }, false},
+      {"fe/ion/external/ion_online/main/zoneonlinemain.big", WithWatchRequests, false},
+  };
+  for (const auto &p : kPatches) {
+    const auto out = cache / p.rel;
+    try {
+      std::error_code ec;
+      if (!enabled) {
+        if (!p.from_cache) std::filesystem::remove(out, ec);
+        continue;
+      }
+      const bool cached = p.from_cache && std::filesystem::exists(out, ec);
+      const Bytes input = cached ? Read(out) : Source(root, p.rel);
+      // A cached scorebug may still be the last run's patched copy (the logo pass failed).
+      if (cached && std::search(input.begin(), input.end(), kMarker, kMarker + std::strlen(kMarker)) !=
+                        input.end())
+        continue;
+      Write(out, p.apply(input));
+      REXLOG_INFO("[spectate-ui] {} patched", p.rel);
+    } catch (const std::exception &e) {
+      std::error_code ec;
+      if (!p.from_cache) std::filesystem::remove(out, ec);
+      REXLOG_WARN("[spectate-ui] {} left stock: {}", p.rel, e.what());
+    }
+  }
+  try {
+    const Bytes base = Source(root, "fe/ion/game/menus/onlinepauselimited.big");
+    const auto dir = cache / "fe/ion/game/rinkside";
+    const SpectateState none;
+    Write(dir / "rsstate.big", StateMovie(base, &none));
+    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave"})
+      Write(dir / (std::string("rscmd_") + cmd + ".big"), StateMovie(base, nullptr));
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[spectate-ui] state movies unavailable: {}", e.what());
+  }
+}
+
+std::shared_ptr<const std::vector<uint8_t>> SpectateStateMovie(const SpectateState &state) {
+  std::shared_ptr<const Bytes> base;
+  {
+    std::lock_guard lock(g_state_mutex);
+    base = g_state_base;
+  }
+  if (!base) return nullptr;
+  try {
+    return std::make_shared<const Bytes>(StateMovie(*base, &state));
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[spectate-ui] state movie failed: {}", e.what());
+    return nullptr;
+  }
+}
+
+namespace {
+// What the generated files were made from and what was made: this exe (its code
+// and art), the dev switches below, every game file read and every file written,
+// by size and write time. A launch whose stamp matches the stored one reuses the
+// files instead of redrawing them (~2 s).
+std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
+  const auto line = [](const std::filesystem::path &p) {
+    const auto u8 = p.u8string();
+    std::string name(reinterpret_cast<const char *>(u8.data()), u8.size());
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(p, ec);
+    if (ec)
+      return name + "\t-\n";
+    const auto time = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
+    return name + "\t" + std::to_string(size) + "\t" + std::to_string(time) + "\n";
+  };
+  wchar_t exe[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  const char *skip = std::getenv("NHL_BRANDING_SKIP");
+  const char *spectate = std::getenv("NHL_SPECTATE_UI");
+  std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
+                      std::string(spectate ? spectate : "") + "\n" + line(exe);
+  for (const auto &p : inputs)
+    stamp += line(p);
+  return stamp;
+}
+// The input list of a stored stamp (its lines after the first two).
+std::vector<std::filesystem::path> StampInputs(const std::string &stamp) {
+  std::vector<std::filesystem::path> inputs;
+  size_t at = 0;
+  for (int skipped = 0; at < stamp.size(); ++skipped) {
+    const size_t end = stamp.find('\n', at);
+    if (end == std::string::npos)
+      break;
+    if (skipped >= 2) {
+      const auto *name = reinterpret_cast<const char8_t *>(stamp.data() + at);
+      inputs.emplace_back(std::u8string(name, stamp.find('\t', at) - at));
+    }
+    at = end + 1;
+  }
+  return inputs;
+}
+// Every generated file but the menu notification, which follows the last
+// ranked game. True when all of them were made.
+bool Generate(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  bool complete = true;
   try {
     const std::filesystem::path title =
         "fe/ion/game/screens/bootflow/03_pressstart.big";
@@ -2089,6 +2228,7 @@ void PrepareAssets(const std::filesystem::path &root,
           Replace(Source(root, secondary), Resource(10202), "2", 256));
     REXLOG_INFO("[branding] Rinkside title overlays ready");
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] title overlay unavailable: {}", e.what());
   }
   try {
@@ -2097,14 +2237,19 @@ void PrepareAssets(const std::filesystem::path &root,
     Write(cache / helpers, WithoutIntroMovie(Source(root, helpers)));
     REXLOG_INFO("[branding] EA intro movie removed from the bootflow");
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] EA intro movie kept: {}", e.what());
   }
   try {
-    REXLOG_INFO("[branding] {} of {} menu EA logos redrawn",
-                RedrawMenuLogos(root, cache), std::size(kSlots));
+    const unsigned redrawn = RedrawMenuLogos(root, cache);
+    complete = complete && redrawn == std::size(kSlots);
+    REXLOG_INFO("[branding] {} of {} menu EA logos redrawn", redrawn, std::size(kSlots));
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] menu EA logos kept: {}", e.what());
   }
+  // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
+  PrepareSpectateAssets(root, cache);
   try {
     // After the menu logos: the card's emblem was redrawn into the generated copy.
     const std::filesystem::path card =
@@ -2114,19 +2259,8 @@ void PrepareAssets(const std::filesystem::path &root,
                                                                             : Source(root, card)));
     REXLOG_INFO("[branding] leaderboard player card shows record, rank and badge");
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] leaderboard player card unchanged: {}", e.what());
-  }
-  try {
-    const std::filesystem::path notification =
-        "fe/ion/game/components/nhl_proshopnotification.big";
-    // A recent ranked game replaces the welcome: a promotion, or the rating change.
-    std::string text = "Welcome to rinkside!";
-    if (const char *name = std::getenv("NHL_PROFILE_NAME"); name && *name)
-      if (auto ranked = nhl::name_tags::LastRankedMessage(name)) text = *ranked;
-    Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
-    REXLOG_INFO("[branding] menu notification: {}", text);
-  } catch (const std::exception &e) {
-    REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
   }
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {
@@ -2144,6 +2278,7 @@ void PrepareAssets(const std::filesystem::path &root,
       REXLOG_INFO("[branding] ranked team-select display binding ready");
     }
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] ranked team-select display unavailable: {}", e.what());
   }
   try {
@@ -2156,8 +2291,61 @@ void PrepareAssets(const std::filesystem::path &root,
       REXLOG_INFO("[branding] autosave notice skipped");
     }
   } catch (const std::exception &e) {
+    complete = false;
     REXLOG_WARN("[branding] autosave notice kept: {}", e.what());
   }
+  return complete;
+}
+void WriteNotification(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  try {
+    const std::filesystem::path notification =
+        "fe/ion/game/components/nhl_proshopnotification.big";
+    // A recent ranked game replaces the welcome: a promotion, or the rating change.
+    std::string text = "Welcome to rinkside!";
+    if (const char *name = std::getenv("NHL_PROFILE_NAME"); name && *name)
+      if (auto ranked = nhl::name_tags::LastRankedMessage(name)) text = *ranked;
+    Write(cache / notification, WithWelcomeMessage(Source(root, notification), text));
+    REXLOG_INFO("[branding] menu notification: {}", text);
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] menu welcome message unavailable: {}", e.what());
+  }
+}
+
+} // namespace
+void PrepareAssets(const std::filesystem::path &root,
+                   const std::filesystem::path &cache) {
+  auto stamp_path = cache;
+  stamp_path += ".inputs";
+  std::string stored;
+  {
+    std::ifstream f(stamp_path, std::ios::binary);
+    stored.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  }
+  std::error_code ec;
+  if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
+      InputsStamp(StampInputs(stored)) == stored) {
+    REXLOG_INFO("[branding] generated files reused (inputs unchanged)");
+  } else {
+    std::filesystem::remove(stamp_path, ec);
+    std::filesystem::remove_all(cache, ec);
+    std::vector<std::filesystem::path> inputs;
+    g_inputs = &inputs;
+    const bool complete = Generate(root, cache);
+    g_inputs = nullptr;
+    std::sort(inputs.begin(), inputs.end());
+    inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
+    if (complete)
+      try {
+        Write(stamp_path, [&] {
+          const auto stamp = InputsStamp(inputs);
+          return Bytes(stamp.begin(), stamp.end());
+        }());
+      } catch (const std::exception &e) {
+        REXLOG_WARN("[branding] input stamp not saved: {}", e.what());
+      }
+  }
+  WriteNotification(root, cache);
+  LoadSpectateStateBase(root);
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
   if (const char *dump = std::getenv("NHL_BRANDING_DUMP"); dump && *dump) {

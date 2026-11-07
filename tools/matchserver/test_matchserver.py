@@ -21,6 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
 
+matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
+matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
+
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
     """(public key, signature): Discord's side of the signature, for the bot tests."""
@@ -66,6 +69,62 @@ class MatchServerTest(unittest.TestCase):
         status, body = self.call("POST", "/api/register", {"username": name, "password": pw})
         self.assertEqual(status, 200, body)
         return body["token"]
+
+    def test_settle_query_uses_the_status_index(self):
+        db = self.server.records._db
+        plan = " ".join(r[3] for r in db.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM matches WHERE status='reported' AND reported_at < ?", (0,)))
+        self.assertIn("USING INDEX matches_status", plan)
+        self.assertNotIn("SCAN", plan)
+
+    def test_players_list_is_cached(self):
+        calls = []
+        real = self.server.records.players
+        self.server.records.players = lambda: calls.append(1) or real()
+        self.call("GET", "/api/players")
+        self.call("GET", "/api/players")
+        self.assertEqual(len(calls), 1)
+        self.register("newcomer")  # a registration shows at the next rebuild
+        names = [p["username"] for p in self.call("GET", "/api/players")[1]["players"]]
+        self.assertIn("newcomer", names)
+        self.assertEqual(len(calls), 2)
+
+    def test_players_cache_survives_junk_posts(self):
+        # Any POST counts as a write, even one to no route: writes alone must not rebuild the
+        # list on every request, or a loop of POST + GET defeats the cache.
+        calls = []
+        real = self.server.records.players
+        self.server.records.players = lambda: calls.append(1) or real()
+        matchserver.PLAYERS_REBUILD_MIN = 1.0
+        try:
+            for _ in range(3):
+                self.call("POST", "/api/no-such-route", {})
+                self.call("GET", "/api/players")
+        finally:
+            matchserver.PLAYERS_REBUILD_MIN = 0
+        self.assertEqual(len(calls), 1)
+
+    def test_stop_ends_the_threads(self):
+        # A closed relay socket must end its thread, not fail every recvfrom at once forever.
+        server = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0, tunnel_port=0)
+        server.start()
+        server.stop()
+        server.relay.join(2)
+        server.sampler.join(2)
+        alive = server.relay.is_alive() or server.sampler.is_alive()
+        server.accounts._db.close()
+        self.assertFalse(alive)
+
+    def test_refusal_reads_the_body_first(self):
+        # The body arrives after the headers, as a later segment: a server that answers and closes
+        # without reading it gets it on a closed socket and resets the connection, losing its answer.
+        for path, status in (("/api/live", b"401"), ("/api/no-such-route", b"404")):
+            with socket.create_connection(("127.0.0.1", self.server.http_port), timeout=5) as s:
+                s.sendall(f"POST {path} HTTP/1.0\r\nContent-Length: 2\r\n\r\n".encode())
+                time.sleep(0.2)
+                s.sendall(b"{}")
+                time.sleep(0.2)
+                self.assertEqual(s.makefile("rb").read().split(b" ")[1], status, path)
 
     def test_game_ticket_needs_newest_release(self):
         token = self.register("Alice_1")
@@ -519,6 +578,30 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/server/results", unknown, headers=key)[1]["status"],
                          "no account Nobody")
 
+    def test_server_posts_idempotent(self):
+        # A retried post (same Idempotency-Key) gets the first answer and changes nothing;
+        # the key is per endpoint, and a post without one behaves as before.
+        self.register("Home1")
+        self.register("Away1")
+        key = {"X-Server-Key": "blaze-key", "Idempotency-Key": "uuid-1"}
+        result = {"match_id": "uuid-1", "mode": "ranked_versus", "host": "Home1", "guest": "Away1",
+                  "host_score": 1, "guest_score": 0}
+        forfeit = {"match_id": "uuid-1", "mode": "ranked_versus", "quitter": "Away1", "opponent": "Home1",
+                   "elapsed": 600}
+        club = {"game_id": "uuid-1", "home": {"id": 1, "name": "Ducks", "score": 2},
+                "away": {"id": 2, "name": "Kings", "score": 1}}
+        for path, body, first in (("/api/server/results", result, "confirmed"),
+                                  ("/api/server/forfeit", forfeit, "already recorded"),
+                                  ("/api/server/club-game", club, "recorded")):
+            for _ in range(2):
+                self.assertEqual(self.call("POST", path, body, headers=key), (200, {"status": first}), path)
+        self.assertEqual(self.call("POST", "/api/server/results", result, headers={"X-Server-Key": "blaze-key"}),
+                         (200, {"status": "already recorded"}))
+        # A bad server key never reads the stored answer.
+        self.assertEqual(self.call("POST", "/api/server/results", result,
+                                   headers={"X-Server-Key": "no", "Idempotency-Key": "uuid-1"})[0], 403)
+        self.assertEqual(self.call("GET", "/api/players/Home1")[1]["games"], 1)
+
     def test_game_tunnel(self):
         import struct
         port = self.server.tunnel.port
@@ -584,6 +667,9 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
     def test_lobbies(self):
+        # This test changes the server's state behind its back (scores, presence age): no cached answer.
+        self.addCleanup(setattr, matchserver, "LOBBIES_CACHE_TTL", matchserver.LOBBIES_CACHE_TTL)
+        matchserver.LOBBIES_CACHE_TTL = 0
         self.assertEqual(self.call("GET", "/api/lobbies")[1], {"rooms": [], "games": [], "queues": [], "players": 0})
         self.register("Alice")
         db = self.server.accounts._db

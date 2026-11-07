@@ -1,0 +1,372 @@
+// Phase 0B probe build (NHL_PROBE=1; see probe.h). Off, every hook below is one load and a
+// branch around the call it wraps.
+//
+// L1b, press-to-effect: each scripted button press (src/dev_pad.cpp) is timed at four stages,
+// each the first event after the one before:
+//   sampled    the guest's XamInputGetState poll returns it (its input thread, ~120 Hz);
+//   consumed   sub_8360E7D8 applies a record whose pad gains a button (sub_8360E5B0: the new
+//              pad against the controller's current one, +0x14); full pads apply only
+//              before A ticks;
+//   recorded   the next ReplayModule update (sub_83371880, a B tick) records the frame;
+//   presented  the next VdSwap.
+// Each stage is logged as ms since the press, and the match summary gives mean, p50, p95 and
+// a 95% confidence interval of the mean. The press time is exact and the poll phase is random,
+// so the mean is unbiased. A LagSim step is the difference of two run means, so its error is
+// sd*sqrt(2/n): +-5 ms at 95% needs n = 2*(1.96*sd/5)^2 presses per run, about 30 at sd 10 ms
+// and 44 at 12 ms. "presented" is the first swap after the record, so absolute press-to-present
+// is a lower bound; the offset cancels between two runs. Only the scripted pad may press
+// during a run (any pad's rising button counts as consumed).
+//
+// R3, sim CPU: wall time of Module::Update (sub_83438728) by module vtable. A tick c = AiModule0
+// + AiModule1 + PhysicsModule; B tick = PresentationModule + ReplayModule. Per sim pass
+// (sub_828ADFD8): its time and frames (calls of the per-frame check sub_828A0360). Rolling
+// mean/p95/p99 every 300 A ticks.
+//
+// D2: a fine digest after every A tick (probe_digest.cpp), keyed by the stream index: the
+// records the online queue has removed since Ready, when StartMatch installs it
+// (sub_8360E098). Offline the index stays 0 and the frame counter tells ticks apart.
+//
+// A match ends 15 s after its last A tick (or at the next Ready): the summary is logged and
+// POSTed to /api/netstats.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fmt/format.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "src/account.h"
+#include "src/online/probe.h"
+#include "src/sim_pass.h"
+
+REX_EXTERN(__imp__sub_8360E5B0);
+REX_EXTERN(__imp__sub_83371880);
+REX_EXTERN(__imp__sub_83438728);
+REX_EXTERN(__imp__sub_828ADFD8);
+REX_EXTERN(__imp__sub_8313A8B8);
+REX_EXTERN(__imp__sub_8360E098);
+
+namespace nhl::probe {
+extern const bool g_on = [] {
+  const char* v = std::getenv("NHL_PROBE");
+  return v && *v == '1';
+}();
+}  // namespace nhl::probe
+
+namespace {
+
+using nhl::probe::g_on;
+
+// Module vtables (each slot 2 is Module::Update, sub_83438728).
+constexpr uint32_t kAiModule0 = 0x8221E198, kAiModule1 = 0x8221E1BC, kPhysicsModule = 0x821ED028;
+constexpr uint32_t kPresentationModule = 0x820D73B4, kReplayModule = 0x821ED49C;
+constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x84 sub-frame index within the batch)
+constexpr uint32_t kCurrentGame = 0x83BFE998;  // u32: the current game (+0x2C sub-state, 1 = play)
+constexpr int64_t kPressTimeoutNs = 2'000'000'000, kMatchIdleNs = 15'000'000'000;
+constexpr size_t kMaxSamples = 200'000;
+constexpr uint32_t kRollEvery = 300;
+
+int64_t Now() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+struct Series {
+  std::vector<float> window, match;
+  void AddMatch(float v) {
+    if (match.size() < kMaxSamples) match.push_back(v);
+  }
+  void Add(float v) {
+    window.push_back(v);
+    AddMatch(v);
+  }
+};
+
+struct Stats {
+  size_t n = 0;
+  double mean = 0, p50 = 0, p95 = 0, p99 = 0, max = 0, ci95 = 0;
+};
+
+Stats Summarize(std::vector<float> v) {
+  Stats s;
+  s.n = v.size();
+  if (!s.n) return s;
+  std::sort(v.begin(), v.end());
+  double sum = 0, sq = 0;
+  for (float x : v) sum += x, sq += double(x) * x;
+  s.mean = sum / s.n;
+  auto rank = [&](double p) { return v[std::min(s.n, size_t(std::ceil(p * s.n))) - 1]; };  // nearest rank
+  s.p50 = rank(0.50), s.p95 = rank(0.95), s.p99 = rank(0.99), s.max = v.back();
+  if (s.n > 1) s.ci95 = 1.96 * std::sqrt(std::max(0.0, (sq - sum * s.mean) / (s.n - 1)) / s.n);
+  return s;
+}
+
+std::string Line(const char* name, const Stats& s) {
+  return fmt::format("{} n={} mean={:.3f} p95={:.3f} p99={:.3f} max={:.3f}", name, s.n, s.mean, s.p95, s.p99, s.max);
+}
+
+// L1b: stage 0 idle, 1 waiting for the poll, 2 for the record, 3 for the replay frame, 4 for
+// the swap. t[0] is the press.
+std::atomic<int> g_stage{0};
+std::atomic<uint16_t> g_bit{0};
+std::atomic<int64_t> g_t[4];
+
+std::mutex g_mutex;  // guards the series and counters up to g_watching
+Series g_stage_ms[4], g_a_ms, g_b_ms, g_pass_ms, g_pass_frames, g_frame_ms;
+uint32_t g_presses = 0, g_dropped = 0, g_idle_passes = 0, g_a_ticks = 0;
+int64_t g_first_tick = 0, g_last_tick = 0, g_last_present = 0;
+std::atomic<bool> g_watching{false};
+std::atomic<bool> g_in_play{false};  // the last A tick was in play (sub-state 1)
+
+// Sim thread only.
+float g_a = 0, g_b = 0;
+uint32_t g_frames = 0;
+std::atomic<uint32_t> g_index{0};
+
+// Callers saw g_stage == from; the time goes in first so the next stage's thread reads it.
+void Advance(int from, int64_t now) {
+  g_t[from].store(now);
+  g_stage.compare_exchange_strong(from, from + 1);
+}
+
+void FinishMatch();
+
+void Watch() {
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    bool idle;
+    {
+      std::lock_guard lock(g_mutex);
+      idle = g_a_ticks && Now() - g_last_tick >= kMatchIdleNs;
+    }
+    if (idle) FinishMatch();
+  }
+}
+
+void AddJson(std::string& out, const std::string& prefix, const Stats& s, bool ci = false) {
+  if (!s.n) return;
+  out += fmt::format(",\"{0}_mean\":{1:.3f},\"{0}_p50\":{2:.3f},\"{0}_p95\":{3:.3f},\"{0}_p99\":{4:.3f},\"{0}_max\":{5:.3f}",
+                     prefix, s.mean, s.p50, s.p95, s.p99, s.max);
+  if (ci) out += fmt::format(",\"{}_ci95\":{:.3f}", prefix, s.ci95);
+}
+
+// Logs the match's summary and uploads it. The match server keeps only the keys it knows
+// (telemetry.py NETSTAT_FIELDS), which include every key below.
+void FinishMatch() {
+  static const char* kStage[4] = {"l1b_sampled_ms", "l1b_consumed_ms", "l1b_recorded_ms", "l1b_presented_ms"};
+  std::string json;
+  {
+    std::lock_guard lock(g_mutex);
+    if (!g_a_ticks) return;
+    const Stats a = Summarize(g_a_ms.match), b = Summarize(g_b_ms.match), pass = Summarize(g_pass_ms.match),
+                frames = Summarize(g_pass_frames.match), frame = Summarize(g_frame_ms.match);
+    const auto digest = nhl::probe::TakeDigestSummary();
+    const double seconds = (g_last_tick - g_first_tick) / 1e9;
+    REXLOG_INFO("[probe] match: {:.0f} s, {} A ticks, {} presses ({} dropped), digest {} ticks to index {}, chain {:016x}",
+                seconds, g_a_ticks, g_presses, g_dropped, digest.ticks, digest.last_index, digest.chain);
+    REXLOG_INFO("[probe] match: {}; {}; {}; {}; idle passes {}", Line("A ms", a), Line("B ms", b), Line("pass ms", pass),
+                Line("frames/pass", frames), g_idle_passes);
+    json = fmt::format("{{\"interval_s\":{:.1f},\"ticks\":{}", seconds, g_a_ticks);
+    if (frame.n)
+      json += fmt::format(",\"frame_ms_p50\":{:.3f},\"frame_ms_p99\":{:.3f},\"frame_ms_max\":{:.3f}", frame.p50, frame.p99,
+                          frame.max);
+    for (int i = 0; i < 4; ++i) {
+      const Stats s = Summarize(g_stage_ms[i].match);
+      if (s.n)
+        REXLOG_INFO("[probe] match: {} n={} mean={:.2f} p50={:.2f} p95={:.2f} ci95=+-{:.2f}", kStage[i], s.n, s.mean, s.p50,
+                    s.p95, s.ci95);
+      AddJson(json, kStage[i], s, true);
+    }
+    json += fmt::format(",\"l1b_presses\":{},\"l1b_dropped\":{}", g_presses, g_dropped);
+    AddJson(json, "r3_a_ms", a);
+    AddJson(json, "r3_b_ms", b);
+    AddJson(json, "r3_pass_ms", pass);
+    AddJson(json, "r3_frames_per_pass", frames);
+    // The chain to 48 bits: a JSON number holds that exactly.
+    json += fmt::format(",\"r3_idle_passes\":{},\"digest_ticks\":{},\"digest_last_index\":{},\"digest_chain48\":{}}}",
+                        g_idle_passes, digest.ticks, digest.last_index, digest.chain & 0xFFFFFFFFFFFFull);
+    for (Series* s : {&g_stage_ms[0], &g_stage_ms[1], &g_stage_ms[2], &g_stage_ms[3], &g_a_ms, &g_b_ms, &g_pass_ms,
+                      &g_pass_frames, &g_frame_ms})
+      *s = {};
+    g_presses = g_dropped = g_idle_passes = g_a_ticks = 0;
+  }
+  REXLOG_INFO("[probe] netstats {}", json);
+  std::thread([json = std::move(json)] {
+    const bool ok = nhl::account::PostNetstats(json);
+    REXLOG_INFO("[probe] netstats upload ({} bytes): {}", json.size(), ok ? "ok" : "failed");
+  }).detach();
+}
+
+void EndATick(uint8_t* base) {
+  const float a = g_a;
+  g_a = 0;
+  const int64_t now = Now();
+  {
+    std::lock_guard lock(g_mutex);
+    if (!g_a_ticks) g_first_tick = now;
+    g_last_tick = now;
+    ++g_a_ticks;
+    g_a_ms.Add(a);
+    if (g_a_ticks % kRollEvery == 0) {
+      REXLOG_INFO("[probe] last {} A ticks: {}; {}; {}; {}; index {}", kRollEvery, Line("A ms", Summarize(g_a_ms.window)),
+                  Line("B ms", Summarize(g_b_ms.window)), Line("pass ms", Summarize(g_pass_ms.window)),
+                  Line("frames/pass", Summarize(g_pass_frames.window)), g_index.load());
+      g_a_ms.window.clear(), g_b_ms.window.clear(), g_pass_ms.window.clear(), g_pass_frames.window.clear();
+    }
+  }
+  const uint32_t game = REX_LOAD_U32(kCurrentGame);
+  g_in_play.store(game && REX_LOAD_U32(game + 0x2C) == 1);
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  const bool live = ReadPlayState(base).live();
+  nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0, a, live);
+  if (!g_watching.exchange(true)) std::thread(Watch).detach();
+}
+
+}  // namespace
+
+namespace nhl::probe {
+
+uint32_t StreamIndex() { return g_index.load(); }
+void SetStreamIndex(uint32_t index) { g_index.store(index); }
+
+// Only presses in play are timed: menus, intros and stoppages have no replay frame to wait for.
+void OnPress(uint16_t xinput_bit) {
+  if (!g_on || !g_in_play.load()) return;
+  const int64_t now = Now();
+  {
+    std::lock_guard lock(g_mutex);
+    ++g_presses;
+    if (g_stage.load()) ++g_dropped;  // the previous press never reached the screen
+  }
+  g_bit.store(xinput_bit);
+  g_t[0].store(now);
+  g_stage.store(1);
+}
+
+void OnPadSampled(uint16_t buttons) {
+  if (g_on && g_stage.load() == 1 && (buttons & g_bit.load())) Advance(1, Now());
+}
+
+void OnPresent() {
+  if (!g_on) return;
+  const int64_t now = Now();
+  int stage = g_stage.load();
+  std::lock_guard lock(g_mutex);
+  if (g_a_ticks && g_last_present && now - g_last_present < 1'000'000'000)
+    g_frame_ms.AddMatch(float((now - g_last_present) / 1e6));
+  g_last_present = now;
+  if (!stage) return;
+  const int64_t t0 = g_t[0].load();
+  if (now - t0 > kPressTimeoutNs) {
+    if (g_stage.compare_exchange_strong(stage, 0)) ++g_dropped;
+    return;
+  }
+  if (stage != 4 || !g_stage.compare_exchange_strong(stage, 0)) return;
+  const int64_t t[4] = {g_t[1].load(), g_t[2].load(), g_t[3].load(), now};
+  for (int i = 0; i < 4; ++i) g_stage_ms[i].AddMatch(float((t[i] - t0) / 1e6));
+  REXLOG_INFO("[probe] press: sampled {:.1f} consumed {:.1f} recorded {:.1f} presented {:.1f} ms", (t[0] - t0) / 1e6,
+              (t[1] - t0) / 1e6, (t[2] - t0) / 1e6, (t[3] - t0) / 1e6);
+}
+
+}  // namespace nhl::probe
+
+// sub_8360E5B0(controller, pad): applies one 12-byte pad of the record (u16 buttons first;
+// bits 0-11 are buttons) over the controller's current pad at +0x14.
+extern "C" REX_FUNC(sub_8360E5B0) {
+  if (g_on && g_stage.load() == 2) {
+    const uint16_t now_pad = REX_LOAD_U16(ctx.r4.u32), old_pad = REX_LOAD_U16(ctx.r3.u32 + 0x14);
+    if (now_pad & ~old_pad & 0x0FFF) Advance(2, Now());
+  }
+  __imp__sub_8360E5B0(ctx, base);
+}
+
+// ReplayModule update: records the frame the renderer will draw.
+extern "C" REX_FUNC(sub_83371880) {
+  __imp__sub_83371880(ctx, base);
+  if (g_on && g_stage.load() == 3) Advance(3, Now());
+}
+
+// Module::Update(module): pre-update, message drain, update, post-update.
+extern "C" REX_FUNC(sub_83438728) {
+  if (!g_on) return __imp__sub_83438728(ctx, base);
+  const uint32_t vtable = REX_LOAD_U32(ctx.r3.u32);
+  if (vtable == kAiModule0) nhl::dev::BenchSeedBeforeATick(base);
+  const int64_t start = Now();
+  __imp__sub_83438728(ctx, base);
+  const float ms = float((Now() - start) / 1e6);
+  switch (vtable) {
+    case kAiModule0:
+    case kAiModule1:
+      g_a += ms;
+      break;
+    case kPhysicsModule:  // the last module of an A tick
+      g_a += ms;
+      EndATick(base);
+      break;
+    case kPresentationModule:
+      g_b += ms;
+      break;
+    case kReplayModule: {  // the last module of a B tick
+      std::lock_guard lock(g_mutex);
+      g_b_ms.Add(g_b + ms);
+      g_b = 0;
+      break;
+    }
+  }
+}
+
+// One sim pass: pre-pass work, the due frames back to back, post-pass work. The hook on
+// sub_828ADFD8 is src/sim_sync_jobs.cpp's, which calls this inside its pass marker.
+void nhl::probe::SimPass(PPCContext& ctx, uint8_t* base) {
+  if (!g_on) return __imp__sub_828ADFD8(ctx, base);
+  g_frames = 0;
+  const int64_t start = Now();
+  __imp__sub_828ADFD8(ctx, base);
+  const float ms = float((Now() - start) / 1e6);
+  std::lock_guard lock(g_mutex);
+  if (!g_a_ticks) return;  // menus and loading are not part of a match
+  if (!g_frames) {
+    ++g_idle_passes;
+    return;
+  }
+  g_pass_ms.Add(ms);
+  g_pass_frames.Add(float(g_frames));
+}
+
+// The per-frame skip check sub_828A0360: called once for every frame of a pass. Its hook is
+// src/det_clock.cpp's, which calls this.
+void nhl::probe::OnSimFrame() {
+  if (g_on) ++g_frames;
+}
+
+// OCUQ pop(queue): byte 3 of the head record counts its frames left; at 1 this pop removes it.
+// The inner CUpdateQueue's head is records(+4)[read index (*(+8))[0]], empty when that equals
+// the write index (+0x18) (sub_8360B3C0). Counted with the probe off too: faceoff checkpoints
+// (c1_capture.cpp) are keyed by it.
+extern "C" REX_FUNC(sub_8313A8B8) {
+  const uint32_t inner = REX_LOAD_U32(ctx.r3.u32 + 0xC);
+  const uint32_t read = inner ? REX_LOAD_U32(REX_LOAD_U32(inner + 8)) : 0;
+  const bool removes = inner && read != REX_LOAD_U32(inner + 0x18) &&
+                       REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 3) == 1;
+  __imp__sub_8313A8B8(ctx, base);
+  if (removes) g_index.fetch_add(1);
+}
+
+// sub_8360E098(input system, queue): installs the input queue; StartMatch installs the OCUQ
+// (Ready). A match still open ends here.
+extern "C" REX_FUNC(sub_8360E098) {
+  if (g_on) FinishMatch();
+  g_index.store(0);
+  __imp__sub_8360E098(ctx, base);
+}

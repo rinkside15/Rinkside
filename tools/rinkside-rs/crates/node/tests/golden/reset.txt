@@ -1,0 +1,1 @@
+{"Id":3,"GameProtocolVersions":["NHL16_1.00"],"Version":3}

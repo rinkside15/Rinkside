@@ -9,6 +9,14 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
+# built in another checkout is byte-identical and ccache can reuse it and every
+# object compiled against it (docs/build-speed.md). Code is unaffected.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    list(APPEND CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH -Xclang -fno-pch-timestamp)
+    list(APPEND CMAKE_CXX_COMPILE_OPTIONS_USE_PCH -Xclang -fno-pch-timestamp)
+endif()
+
 include(generated/rexglue.cmake)
 
 # Sources
@@ -123,9 +131,24 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/input_block.cpp)
     # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
     target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
+    # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.
+    target_sources(nhllegacy PRIVATE src/fast_boot.cpp)
+    # One match per seed for CPU benchmarks (NHL_DEV_BENCHSEED, src/dev_bench_seed.cpp).
+    target_sources(nhllegacy PRIVATE src/dev_bench_seed.cpp)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
     target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
+    # Referee determinism: guest ns stopwatch driven by the sim tick (NHL_DET_TICKCLOCK).
+    target_sources(nhllegacy PRIVATE src/det_clock.cpp)
+    # Deterministic, correctly rounded log2f for vlogefp (src/det_log2.h). Toggling it
+    # recompiles every generated source.
+    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic src/det_log2.cpp" OFF)
+    if(NHLLEGACY_DET_LOG2)
+        target_sources(nhllegacy PRIVATE src/det_log2.cpp)
+        target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
+        set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
+                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h")
+    endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
@@ -135,8 +158,27 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
+    # menus and shows the match with a spectator camera.
+    target_sources(nhllegacy PRIVATE src/online/observer.cpp src/online/observer_feed.cpp
+      src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
+    # Observers of Versus/HUT matches and of full 12-player lobbies (src/online/observer_modes.h).
+    target_sources(nhllegacy PRIVATE src/online/observer_versus.cpp src/online/observer_alias.cpp)
+    # Faceoff checkpoints for a live mid-match spectator join (docs/spectating-live-join.md).
+    target_sources(nhllegacy PRIVATE src/online/c1_capture.cpp src/online/observer_join.cpp)
+    # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
+    # the spectator pause menu (docs/spectate-ui.md).
+    target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
+    # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
+    target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
+    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; docs/spectating.md).
+    target_sources(nhllegacy PRIVATE src/online/rink_feed.cpp)
+    # The website's Watch: this game joins the match the player picked there (contract C10).
+    target_sources(nhllegacy PRIVATE src/online/spectate_remote.cpp)
+    # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
+    target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
     target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
     # EASHL: a fight only when both players press Y (no fights offered after big hits).
@@ -176,8 +218,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/score_probe.cpp)
     # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
+    # Allocator push/counter atomics without the global lock (NHL_FREELIST_LOCK=global = old).
+    target_sources(nhllegacy PRIVATE src/freelist_lock.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
     target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
+    # Netcode determinism: sim jobs on the sim thread (NHL_DET_SYNCJOBS=1), pass timer
+    # (NHL_DET_PASS_TIMER=1).
+    target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
+    # Netcode determinism: cut-in input gate on sim-only state (NHL_DET_CAMGATE=1).
+    target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3
@@ -375,4 +424,56 @@ if(WIN32)
     configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
     target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
+endif()
+
+# One precompiled header for the hand-written sources: most of their compile time
+# went to parsing the 4 MB generated nhllegacy_init.h and the SDK and STL headers
+# again in every file (docs/build-speed-src.md). Generated sources skip it, so their
+# compile commands and compiler-cache entries stay as they were. So do the sources
+# in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
+# never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
+# <windows.h>). The rest also get src/pch_fixup.h (see there). Kept last so it sees
+# every source.
+target_precompile_headers(nhllegacy PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<atomic$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<chrono$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdint$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdio$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstdlib$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<cstring$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<fstream$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<memory$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<mutex$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<string$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<thread$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<unordered_map$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<vector$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/logging.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/hook.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/types.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/cvar.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/runtime.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/system/kernel_state.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<rex/graphics/graphics_system.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/nhllegacy_init.h>")
+set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
+get_target_property(_nhl_pch_sources nhllegacy SOURCES)
+list(FILTER _nhl_pch_sources INCLUDE REGEX "[.](cpp|cc)$")
+list(REMOVE_ITEM _nhl_pch_sources ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})
+set(_nhl_no_pch ${_nhl_pch_sources})
+list(FILTER _nhl_no_pch INCLUDE REGEX "${_nhl_no_pch_regex}")
+list(FILTER _nhl_pch_sources EXCLUDE REGEX "${_nhl_no_pch_regex}")
+set_source_files_properties(${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} ${_nhl_no_pch} PROPERTIES
+    SKIP_PRECOMPILE_HEADERS ON)
+set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
+    COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/pch_fixup.h")
+
+# Dev build: line tables only for the generated sources, which were most of its
+# compile time. Stack traces keep function names and line numbers; locals and
+# types go. The code is the same (docs/build-speed-src.md).
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
+        COMPILE_OPTIONS -gline-tables-only)
 endif()

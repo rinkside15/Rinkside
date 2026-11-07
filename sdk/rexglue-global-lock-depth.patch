@@ -1,0 +1,47 @@
+diff --git a/resources/templates/codegen/init_h.inja b/resources/templates/codegen/init_h.inja
+--- a/resources/templates/codegen/init_h.inja
++++ b/resources/templates/codegen/init_h.inja
+@@ -288,28 +288,29 @@ inline void ppc_trap(PPCContext& ctx, u8* base, u16 trap_type) {
+ // Interrupt Locks
+ //=============================================================================
+ 
+-inline std::atomic<i32>& ppc_global_lock_count_() {
+-  static std::atomic<i32> count{0};
+-  return count;
++// How many times this thread has entered the global lock (mtmsrd r13) and not
++// left it. Only the holder can enter, so a shared count read under the lock
++// equals the reader's own depth: mfmsr reads its thread's depth without taking
++// the lock. mfmsr+mtmsrd pairs (every lwarx/stwcx. free-list operation) then
++// take the contended mutex once instead of twice.
++inline i32& ppc_global_lock_depth_() {
++  static thread_local i32 depth = 0;
++  return depth;
+ }
+ 
+-#define REX_CHECK_GLOBAL_LOCK()                                        \
+-  ([&]() -> u64 {                                                      \
+-    auto lock_ = rex::thread::global_critical_region::AcquireDirect(); \
+-    return ppc_global_lock_count_().load() ? 0 : 0x8000;               \
+-  }())
++#define REX_CHECK_GLOBAL_LOCK() (u64(ppc_global_lock_depth_() ? 0 : 0x8000))
+ 
+ #define REX_ENTER_GLOBAL_LOCK()                          \
+   do {                                                   \
+     rex::thread::global_critical_region::mutex().lock(); \
+-    ppc_global_lock_count_().fetch_add(1);               \
++    ++ppc_global_lock_depth_();                          \
+   } while (0)
+ 
+-#define REX_LEAVE_GLOBAL_LOCK()                                                           \
+-  do {                                                                                    \
+-    auto old_count_ = ppc_global_lock_count_().fetch_sub(1);                              \
+-    assert(old_count_ >= 1 && "LeaveGlobalLock called without matching EnterGlobalLock"); \
+-    rex::thread::global_critical_region::mutex().unlock();                                \
++#define REX_LEAVE_GLOBAL_LOCK()                                                                  \
++  do {                                                                                           \
++    assert(ppc_global_lock_depth_() >= 1 && "LeaveGlobalLock called without matching EnterGlobalLock"); \
++    --ppc_global_lock_depth_();                                                                  \
++    rex::thread::global_critical_region::mutex().unlock();                                       \
+   } while (0)
+ 
+ //=============================================================================

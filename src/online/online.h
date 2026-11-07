@@ -31,6 +31,8 @@ uint32_t ServerAddr();
 uint32_t LocalAddr();
 // True when NHL_ONLINE_IP was given (bind INADDR_ANY to LocalAddr()).
 bool PinnedLocalAddr();
+// True once the online sign-in has begun (its country step ran): the first-run prompts are done.
+bool SignInStarted();
 
 // Online-form XUID (0x0009...) for an offline profile XUID.
 uint64_t OnlineXuid(uint64_t offline_xuid);
@@ -50,6 +52,9 @@ namespace nhl::online {
 bool PendingInvite(std::string* from, std::string* what = nullptr);
 // Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
 void AnswerInvite(bool accept);
+// The same accepted-invite flow, for Blaze game `game_id` with no inviter: the game's own
+// invite handling sends the JoinGame (src/online/observer_session.cpp, RequestSpectate).
+void AcceptGameInvite(uint32_t game_id);
 
 // The Guide's friends list, which Online Team Play's "Invite Friends" opens
 // (XamShowFriendsUI): the overlay shows it while open and sends the invites.
