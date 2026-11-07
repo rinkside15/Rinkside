@@ -9,6 +9,22 @@ machine's own Caddy. Production (`../setup.sh`) is a separate machine and is not
 | `deploy.sh` | `/usr/local/sbin/rinkside-staging-deploy` | Reads a package on stdin, switches `current`, restarts, health-checks, rolls back |
 | `install.sh` | run once as root | Folders, secrets (`.env`, `config/server.key`), Blaze configs, deploy user, Caddy site |
 
+## Launcher updates (devs only)
+
+Caddy serves `/srv/rinkside-staging/updates` at `https://<staging domain>/updates/`
+(`manifest.json` and the versioned files, `.gz` copies preferred), but only to a launcher
+signed in to a staging account with the `dev` role: `forward_auth` first asks the match
+server's `/api/auth/dev`, with the request's `Authorization: Bearer` header, and anyone else
+gets its 401 or 403. Grant the role on the VPS with
+`docker compose exec match python3 /app/match/matchserver.py --db /data/matchserver.db --set-role <name> dev`.
+`../publish_update.ps1` uploads to production's `/opt/nhl/updates` only; it has no staging
+target yet.
+
+Devs find the staging server through production: with the staging address (one line) in
+`/opt/nhl/staging.url` there, `../setup.sh` starts the match server with `--staging-url-file`,
+it hands the address to dev accounts at `/api/staging`, and the launcher shows them a
+"Use the staging server" switch.
+
 ## Deploys
 
 `.github/workflows/deploy-staging.yml` runs on pushes to `staging` that touch

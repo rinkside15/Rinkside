@@ -11,7 +11,9 @@ pubkey="${2:?deploy public key file}"
 here="$(cd "$(dirname "$0")" && pwd)"
 dir=/srv/rinkside-staging
 
-mkdir -p "$dir"/config "$dir"/data/blaze "$dir"/data/match "$dir"/data/pg "$dir"/releases
+mkdir -p "$dir"/config "$dir"/data/blaze "$dir"/data/match "$dir"/data/pg "$dir"/releases "$dir"/updates
+chown -R "${SUDO_USER:-root}" "$dir"/updates  # launcher updates are uploaded as the SSH user, as on production
+chmod 755 "$dir"/updates
 install -m 644 "$here/compose.yml" "$dir/compose.yml"
 install -m 755 -o root -g root "$here/deploy.sh" /usr/local/sbin/rinkside-staging-deploy
 
@@ -63,7 +65,9 @@ echo 'rinkside-deploy ALL=(root) NOPASSWD: /usr/local/sbin/rinkside-staging-depl
 chmod 440 /etc/sudoers.d/rinkside-staging-deploy
 visudo -cf /etc/sudoers.d/rinkside-staging-deploy >/dev/null
 
-# Caddy: HTTPS for the match server. /updates/ is not served until the dev-only check exists.
+# Caddy: HTTPS for the match server, and launcher updates from $dir/updates for signed-in
+# dev accounts only: forward_auth passes the request's Authorization header to the match
+# server's /api/auth/dev and serves the file only on its 2xx (401/403 go back as they are).
 cat > /etc/caddy/rinkside-staging.caddy <<EOF
 $domain {
 	header {
@@ -72,7 +76,13 @@ $domain {
 		X-Frame-Options DENY
 	}
 	handle /updates/* {
-		respond 404
+		forward_auth 127.0.0.1:8470 {
+			uri /api/auth/dev
+		}
+		root * $dir
+		file_server {
+			precompressed gzip
+		}
 	}
 	handle {
 		reverse_proxy 127.0.0.1:8470
