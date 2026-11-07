@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
 
 matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
+matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
 
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
@@ -82,10 +83,25 @@ class MatchServerTest(unittest.TestCase):
         self.call("GET", "/api/players")
         self.call("GET", "/api/players")
         self.assertEqual(len(calls), 1)
-        self.register("newcomer")  # a registration shows at once
+        self.register("newcomer")  # a registration shows at the next rebuild
         names = [p["username"] for p in self.call("GET", "/api/players")[1]["players"]]
         self.assertIn("newcomer", names)
         self.assertEqual(len(calls), 2)
+
+    def test_players_cache_survives_junk_posts(self):
+        # Any POST counts as a write, even one to no route: writes alone must not rebuild the
+        # list on every request, or a loop of POST + GET defeats the cache.
+        calls = []
+        real = self.server.records.players
+        self.server.records.players = lambda: calls.append(1) or real()
+        matchserver.PLAYERS_REBUILD_MIN = 1.0
+        try:
+            for _ in range(3):
+                self.call("POST", "/api/no-such-route", {})
+                self.call("GET", "/api/players")
+        finally:
+            matchserver.PLAYERS_REBUILD_MIN = 0
+        self.assertEqual(len(calls), 1)
 
     def test_stop_ends_the_threads(self):
         # A closed relay socket must end its thread, not fail every recvfrom at once forever.

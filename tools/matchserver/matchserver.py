@@ -209,7 +209,8 @@ TOKEN_TTL = 30 * 24 * 3600
 # A sign-in is looked up in the database at most this often per token (logout, a password
 # change and a rename drop it at once); the cache is emptied past AUTH_CACHE_MAX tokens.
 AUTH_CACHE_TTL, AUTH_CACHE_MAX = 60, 10000
-PLAYERS_CACHE_TTL = 5.0  # /api/players' accounts are rebuilt at most this often (Blaze caches them 30 s)
+PLAYERS_CACHE_TTL = 5.0  # /api/players' accounts are at most this old (Blaze caches them 30 s)
+PLAYERS_REBUILD_MIN = 1.0  # after a write they are rebuilt, but no more often than this
 LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every visitor polls it)
 # Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 # The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
@@ -3158,9 +3159,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             return lobbies_cache[2]
 
     # /api/players' accounts (records.players() walks every account). Any other write drops
-    # them, so a registration, rename or match report shows at once; only the time-based
-    # settling of stale matches may lag by up to PLAYERS_CACHE_TTL. The online/playing
-    # status is not cached. [built at (monotonic), writes seen, accounts]
+    # them, so a registration, rename or match report shows within PLAYERS_REBUILD_MIN; only
+    # the time-based settling of stale matches may lag by up to PLAYERS_CACHE_TTL. Any POST
+    # counts as a write, even an anonymous one to no route, hence the floor: writes can't make
+    # it rebuild more than once a PLAYERS_REBUILD_MIN. The online/playing status is not cached.
+    # [built at (monotonic), writes seen, accounts]
     players_writes = [0]
     players_cache: list = [0.0, -1, []]
     players_lock = threading.Lock()
@@ -3168,7 +3171,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     def players_raw() -> list:
         with players_lock:
             at, seen, rows = players_cache
-            if seen != players_writes[0] or time.monotonic() - at >= PLAYERS_CACHE_TTL:
+            age = time.monotonic() - at
+            if age >= PLAYERS_CACHE_TTL or (seen != players_writes[0] and age >= PLAYERS_REBUILD_MIN):
                 seen = players_writes[0]
                 rows = records.players()
                 players_cache[:] = [time.monotonic(), seen, rows]
@@ -3916,8 +3920,8 @@ class MatchServer:
                  rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
                  league_port: int = 0):
         self.accounts = Accounts(db)
+        self._stopped = threading.Event()  # ends the online sampler on stop()
         # The watchable games; asked of Blaze only while its presence report lists any game.
-        self._stopped = threading.Event()
         self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
