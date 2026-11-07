@@ -1,12 +1,15 @@
-# Checks on every push / pull request (GitHub-hosted runners): the match server's
-# tests, the Blaze server build, the deploy scripts, the Linux launcher, setup
-# and installer. The game is built by release.yml on the self-hosted release
-# machine (its recompiled code and SDK build are not in git).
+# Checks on pushes to and pull requests into staging and master (GitHub-hosted
+# runners): the match server's tests, the tools' tests, the Blaze server build, the
+# deploy scripts, the Linux launcher, setup and installer. Feature branches get
+# their checks when they open a pull request into staging. The game is built by
+# hand (its recompiled code and SDK build are not in git).
 name: CI
 
 on:
   push:
+    branches: [master, staging]
   pull_request:
+    branches: [master, staging]
 
 jobs:
   matchserver:
@@ -22,6 +25,28 @@ jobs:
         run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py tools/ui_patch.py tools/xpr2.py tools/art_x360.py tools/art_pack.py
       - name: Deploy script syntax
         run: bash -n tools/deploy/setup.sh
+      # The tools' tests that need no game files (the rest take --game/--game-root).
+      - name: Tools tests
+        working-directory: tools
+        run: |
+          python test_frontend_asset_probe.py
+          python test_ranked_team_select.py
+
+  # Windows-only test drivers (C#: csc + .NET 8). test_favorite_schedule.ps1 is not
+  # here: it compiles against a header from the SDK checkout (third_party/rexglue-sdk).
+  windows-tools:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Ranked player display (C#)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          powershell -ExecutionPolicy Bypass -File tools/test_ranked_player_display.ps1 -Compiler "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   blazeserver:
     runs-on: ubuntu-latest
