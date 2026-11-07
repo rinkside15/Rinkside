@@ -90,6 +90,39 @@ two runs per row in ABAB order (raw: `out\bench\ab3-*`):
 - A build copied out of its build dir needs `rexruntime.dll` and
   `amd_fidelityfx_vk.dll` beside it.
 
+### Spinning threads and free lists (2026-11-06, evening)
+
+A profile (`NHL_CPU_SAMPLE` plus each thread's CPU time from Windows, which
+counts spinning inside `ntdll` calls the sampler files as waits) found two
+threads spinning at 60 fps: the SDK timer thread (99% of a core: the 1 ms
+KeTimeStampBundle timer keeps every deadline inside its 1.5 ms yield-spin tail)
+and the guest render thread (93-97%: about 60% of its samples were the GPU wait
+poll, sub_827E2BC8). Fixes: 163bbb1 (poll sleep), f591913 (timer patch), dee1aaf
+(free lists).
+
+One exe (dee1aaf's build), before = the restored-source runtime with
+`NHL_GPU_POLL_SLEEP=0,NHL_FREELIST_LOCK=global`, after = the timer-patched
+runtime with everything on; `-FpsCap 60`, 25 s each, ABAB (raw: `out\bench\fast-*`,
+`D:\rinkside-wt\perf-cpu\fast`):
+
+| | before | after |
+|---|---|---|
+| game CPU | 3.80, 3.68 cores | 1.94, 2.04 cores (-47%) |
+| timer thread | 98.9%, 99% | under the top 6 |
+| render thread | 93.2%, 92.9% | 26.9%, 26.1% |
+| A mean | 6.78, 5.25 ms | 5.86, 5.94 ms |
+| A p95 | 8.70, 8.71 ms | 7.62, 7.70 ms |
+
+- The A means are within noise of each other (before2 had a 18.5 ms outlier and
+  a low mean), so the free-list change shows no measured mean gain; p95 fell 12%.
+- Determinism: two copies of the after build, one-minute periods, 150 s of play
+  (`spec-integrate\results\perf-fl-1`): every hash equal from index 51 to 4782.
+  Index 50 "differs" only because p1 numbered its first row (the load tick, 5 s
+  before kickoff) one higher than p2: p1's rows 50 and 51 equal p2's 49 and 50.
+- The match rig (`otp_match.ps1`) needs the exe inside its own repo, named
+  `nhllegacy.exe` (it joins `-Exe` to the repo path and finds copies by name);
+  use the spec-integrate rig, whose menu walk matches the installed pack.
+
 ## Measuring (one game at a time, take the run lock)
 
 Builds: `D:\rinkside-wt\perf-cpu\nhllegacy-base.exe` (3115a30),
