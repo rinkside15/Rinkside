@@ -288,6 +288,46 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
 
+    def test_staging_is_for_devs_only(self):
+        dev, player, donator = self.register("Dev_1"), self.register("Player_1"), self.register("Donor_1")
+        self.server.accounts.set_role("Dev_1", "dev")
+        self.server.accounts.set_role("Donor_1", "donator")
+
+        def get(path, token=None):
+            req = urllib.request.Request(self.base + path)
+            if token:
+                req.add_header("Authorization", f"Bearer {token}")
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, e.read()
+
+        # Caddy's forward_auth in front of the staging /updates/: 2xx lets the request through.
+        for path in ("/api/auth/dev", "/api/staging"):
+            self.assertEqual(get(path)[0], 401, path)
+            self.assertEqual(get(path, "not-a-token")[0], 401, path)
+            self.assertEqual(get(path, player)[0], 403, path)
+            self.assertEqual(get(path, donator)[0], 403, path)
+        self.assertEqual(get("/api/auth/dev", dev), (204, b""))
+        # No --staging-url-file: nowhere to send a dev.
+        self.assertEqual(get("/api/staging", dev)[0], 404)
+
+        staged = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0,
+                                         tunnel_port=0, staging_url="https://staging.example")
+        staged.start()
+        try:
+            self.base = f"http://127.0.0.1:{staged.http_port}"
+            dev = self.register("Dev_2")
+            staged.accounts.set_role("Dev_2", "dev")
+            self.assertEqual(get("/api/staging", self.register("Player_2"))[0], 403)
+            status, body = get("/api/staging", dev)
+            self.assertEqual((status, json.loads(body)), (200, {"url": "https://staging.example"}))
+        finally:
+            staged.stop()
+            staged.accounts._db.close()
+
     def test_name_tags(self):
         self.register("Rookie1")
         self.register("Staffer")

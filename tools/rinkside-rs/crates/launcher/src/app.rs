@@ -98,6 +98,10 @@ pub struct App {
     /// The account's Discord link and whether it has a password (/api/me), for this token.
     me: Job<HttpResult>,
     me_for: Option<String>,
+    /// The staging server's address (/api/staging, which answers dev accounts only), for this token.
+    staging: Job<HttpResult>,
+    staging_for: Option<String>,
+    staging_url: String,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -196,6 +200,9 @@ impl App {
             reset_key: String::new(),
             me: Job::default(),
             me_for: None,
+            staging: Job::default(),
+            staging_for: None,
+            staging_url: String::new(),
             password_changes: 0,
             picked: Arc::default(),
             moving: Job::default(),
@@ -239,6 +246,17 @@ impl App {
         let server = self.cfg.server.clone();
         self.toast(format!("Please sign in to {server} again"));
         true
+    }
+
+    /// Signs out here, and ends the sign-in on the server too (fire and forget:
+    /// signed out here either way).
+    fn sign_out(&mut self) {
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        std::thread::spawn(move || http::request("POST", &server, "/api/logout", Body::Json(&json!({})), &token));
+        self.cfg.token.clear();
+        self.cfg.save();
+        self.stats_for = None;
+        self.me_for = None;
     }
 
     fn api(&self, method: &'static str, path: String, body: Option<Value>) -> impl FnOnce() -> HttpResult + Send + 'static {
@@ -372,12 +390,12 @@ impl App {
             return;
         }
         self.update_progress.store(0, Ordering::Relaxed);
-        let server = self.cfg.server.clone();
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
         let app_dir = self.exe_dir.clone();
         let install = (!self.cfg.install_dir.is_empty()).then(|| self.install_path());
         let progress = Arc::clone(&self.update_progress);
         self.update.run(move || {
-            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress)
+            updater::run_update(&server, &app_dir, install.as_deref(), paths::config_dir().join("hashes.json"), &progress, &token)
         });
     }
 
@@ -1008,14 +1026,22 @@ impl App {
                 let work = self.api("POST", "/api/discord/unlink".into(), Some(json!({})));
                 self.discord_unlink.run(work);
             }
-            "sign_out" => {
-                // Ends the sign-in on the server too (fire and forget: signed out here either way).
-                let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
-                std::thread::spawn(move || http::request("POST", &server, "/api/logout", Body::Json(&json!({})), &token));
-                self.cfg.token.clear();
-                self.cfg.save();
-                self.stats_for = None;
-                self.me_for = None;
+            "sign_out" => self.sign_out(),
+            "set_staging" => {
+                let mut next = self.cfg.clone();
+                let on = flag("on");
+                if next.switch_server(on.then_some(self.staging_url.as_str())) {
+                    self.sign_out(); // of the server being left
+                    self.cfg = next;
+                    self.cfg.save();
+                    self.view.page = "Account".into();
+                    let server = self.cfg.server.clone();
+                    self.toast(if on {
+                        format!("On the staging server ({server}). Sign in with your staging account")
+                    } else {
+                        format!("Back on {server}. Sign in again")
+                    });
+                }
             }
             "change_username" => {
                 let name = text("name").trim().to_string();
@@ -1227,6 +1253,24 @@ impl App {
             self.view.discord_avatar.clear();
             self.view.has_password = true;
         }
+
+        // The staging server: offered to dev accounts, once per sign-in. While on it,
+        // the switch shows (on) whatever staging's own /api/staging says.
+        if signed_in && self.staging_for.as_deref() != Some(self.cfg.token.as_str()) && !self.staging.busy() {
+            let work = self.api("GET", "/api/staging".into(), None);
+            self.staging.run(work);
+            self.staging_for = Some(self.cfg.token.clone());
+        }
+        if let Some(r) = self.staging.take() {
+            self.staging_url = if r.ok() { r.str("url") } else { String::new() };
+        }
+        if !signed_in {
+            self.staging_url.clear();
+        }
+        self.view.staging_on = !self.cfg.main_server.is_empty();
+        self.view.staging_available = self.view.staging_on || !self.staging_url.is_empty();
+        self.view.main_server = self.cfg.main_server.clone();
+        self.view.server = self.cfg.server.clone();
 
         // Profile: loaded on the Profile page (and Play, which shows the
         // rating), again after Refresh.

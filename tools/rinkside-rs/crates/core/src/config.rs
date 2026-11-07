@@ -17,6 +17,8 @@ pub const WEBSITE: &str = "https://zamboni.gg/rinkside";
 pub struct Config {
     /// The RinkSide community server.
     pub server: String,
+    /// While on the staging server (devs only): the server to go back to. "" otherwise.
+    pub main_server: String,
     /// The session; empty = signed out.
     pub token: String,
     pub username: String,
@@ -54,6 +56,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             server: DEFAULT_SERVER.into(),
+            main_server: String::new(),
             token: String::new(),
             username: String::new(),
             id_name: String::new(),
@@ -97,6 +100,7 @@ impl Config {
             }
         };
         take_str("server", &mut cfg.server);
+        take_str("main_server", &mut cfg.main_server);
         take_str("token", &mut cfg.token);
         take_str("username", &mut cfg.username);
         take_str("id_name", &mut cfg.id_name);
@@ -138,6 +142,7 @@ impl Config {
         let mut map = self.extra.clone();
         let fields = json!({
             "server": self.server,
+            "main_server": self.main_server,
             "token": self.token,
             "username": self.username,
             "id_name": self.id_name,
@@ -157,6 +162,20 @@ impl Config {
         if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
             let _ = write_private(&Self::file(), text.as_bytes());
         }
+    }
+
+    /// To the staging server at `staging` (remembering this one), or back from it
+    /// (None), signed out: staging has its own accounts. False when there's nothing to do.
+    pub fn switch_server(&mut self, staging: Option<&str>) -> bool {
+        match staging {
+            Some(url) if self.main_server.is_empty() && !url.is_empty() => {
+                self.main_server = std::mem::replace(&mut self.server, url.to_string());
+            }
+            None if !self.main_server.is_empty() => self.server = std::mem::take(&mut self.main_server),
+            _ => return false,
+        }
+        self.token.clear();
+        true
     }
 
     /// Whether to keep the server's pictures installed.
@@ -233,7 +252,22 @@ pub fn host_of(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::host_of;
+    use super::{host_of, Config};
+
+    #[test]
+    fn staging_switch() {
+        let mut cfg = Config { server: "https://main.example".into(), token: "t".into(), ..Config::default() };
+        assert!(!cfg.switch_server(None), "not on staging");
+        assert!(!cfg.switch_server(Some("")));
+        assert!(cfg.switch_server(Some("https://staging.example")));
+        // Staging has its own accounts: signed out.
+        assert_eq!((cfg.server.as_str(), cfg.main_server.as_str(), cfg.token.as_str()),
+                   ("https://staging.example", "https://main.example", ""));
+        cfg.token = "s".into();
+        assert!(!cfg.switch_server(Some("https://other.example")), "already on staging");
+        assert!(cfg.switch_server(None));
+        assert_eq!((cfg.server.as_str(), cfg.main_server.as_str(), cfg.token.as_str()), ("https://main.example", "", ""));
+    }
 
     #[test]
     fn host_of_urls() {
