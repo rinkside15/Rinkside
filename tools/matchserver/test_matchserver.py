@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchserver  # noqa: E402
@@ -287,6 +288,46 @@ class MatchServerTest(unittest.TestCase):
                          "disputed")
         self.assertEqual(self.call("GET", "/api/players/GuestB")[1]["games"], 1)
         self.assertEqual(self.call("GET", "/api/players/Nobody")[0], 404)
+
+    def test_staging_is_for_devs_only(self):
+        dev, player, donator = self.register("Dev_1"), self.register("Player_1"), self.register("Donor_1")
+        self.server.accounts.set_role("Dev_1", "dev")
+        self.server.accounts.set_role("Donor_1", "donator")
+
+        def get(path, token=None):
+            req = urllib.request.Request(self.base + path)
+            if token:
+                req.add_header("Authorization", f"Bearer {token}")
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, e.read()
+
+        # Caddy's forward_auth in front of the staging /updates/: 2xx lets the request through.
+        for path in ("/api/auth/dev", "/api/staging"):
+            self.assertEqual(get(path)[0], 401, path)
+            self.assertEqual(get(path, "not-a-token")[0], 401, path)
+            self.assertEqual(get(path, player)[0], 403, path)
+            self.assertEqual(get(path, donator)[0], 403, path)
+        self.assertEqual(get("/api/auth/dev", dev), (204, b""))
+        # No --staging-url-file: nowhere to send a dev.
+        self.assertEqual(get("/api/staging", dev)[0], 404)
+
+        staged = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0,
+                                         tunnel_port=0, staging_url="https://staging.example")
+        staged.start()
+        try:
+            self.base = f"http://127.0.0.1:{staged.http_port}"
+            dev = self.register("Dev_2")
+            staged.accounts.set_role("Dev_2", "dev")
+            self.assertEqual(get("/api/staging", self.register("Player_2"))[0], 403)
+            status, body = get("/api/staging", dev)
+            self.assertEqual((status, json.loads(body)), (200, {"url": "https://staging.example"}))
+        finally:
+            staged.stop()
+            staged.accounts._db.close()
 
     def test_name_tags(self):
         self.register("Rookie1")
@@ -1499,6 +1540,104 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 1)
         self.assertEqual(self.call("DELETE", f"/api/queue/{t2}", token=ta)[1]["status"], "cancelled")
         self.assertEqual(self.call("GET", "/api/modes")[1]["queued"]["versus"], 0)
+
+    def test_main_server_sign_in_is_off_without_main_server_url(self):
+        self.assertEqual(self.call("POST", "/api/auth/main", {"token": "anything"})[0], 404)
+
+
+class FakeMainServer(BaseHTTPRequestHandler):
+    """The main server's /api/auth/dev and /api/me, for the accounts in server.users:
+    token -> [user_id, username, role]."""
+
+    def do_GET(self):
+        auth = self.headers.get("Authorization", "")
+        user = self.server.users.get(auth[len("Bearer "):]) if auth.startswith("Bearer ") else None
+        if user is None:
+            status, body = 401, {"error": "not logged in"}
+        elif self.path == "/api/auth/dev":
+            status, body = (204, None) if user[2] == "dev" else (403, {"error": "developers only"})
+        elif self.path == "/api/me":
+            status, body = 200, {"user_id": user[0], "username": user[1]}
+        else:
+            status, body = 404, {"error": "not found"}
+        raw = json.dumps(body).encode() if body is not None else b""
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+class MainServerSignInTest(unittest.TestCase):
+    """POST /api/auth/main on a staging server (--main-server-url): a dev's main-server
+    session signs in to a staging account of its own."""
+    call = MatchServerTest.call
+    register = MatchServerTest.register
+
+    def setUp(self):
+        self.main = ThreadingHTTPServer(("127.0.0.1", 0), FakeMainServer)
+        self.main.users = {"dev-tok": [7, "Dev_1", "dev"], "player-tok": [8, "Player_1", ""]}
+        threading.Thread(target=self.main.serve_forever, daemon=True).start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = matchserver.MatchServer(
+            os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+            main_server_url=f"http://127.0.0.1:{self.main.server_address[1]}")
+        self.server.start()
+        self.base = f"http://127.0.0.1:{self.server.http_port}"
+
+    def tearDown(self):
+        self.main.shutdown()
+        self.main.server_close()
+        self.server.stop()
+        self.server.accounts._db.close()
+        self.tmp.cleanup()
+
+    def sign_in(self, token):
+        return self.call("POST", "/api/auth/main", {"token": token})
+
+    def test_dev_gets_a_staging_session(self):
+        status, body = self.sign_in("dev-tok")
+        self.assertEqual((status, body.get("username")), (200, "Dev_1"), body)
+        status, me = self.call("GET", "/api/me", token=body["token"])
+        self.assertEqual((status, me["username"]), (200, "Dev_1"))
+        # A dev on staging too: its updates (Caddy's forward_auth) are served.
+        req = urllib.request.Request(self.base + "/api/auth/dev", headers={"Authorization": f"Bearer {body['token']}"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 204)
+
+    def test_non_dev_is_refused(self):
+        self.assertEqual(self.sign_in("player-tok")[0], 403)
+
+    def test_bad_token_is_refused(self):
+        self.assertEqual(self.sign_in("not-a-token")[0], 401)
+        self.assertEqual(self.sign_in("")[0], 401)
+
+    def test_main_server_down(self):
+        self.main.shutdown()
+        self.main.server_close()
+        self.assertEqual(self.sign_in("dev-tok")[0], 502)
+
+    def test_same_main_user_same_staging_account(self):
+        first = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
+        second = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
+        self.assertEqual(first["user_id"], second["user_id"])
+
+    def test_rename_on_main_follows(self):
+        first = self.call("GET", "/api/me", token=self.sign_in("dev-tok")[1]["token"])[1]
+        self.main.users["dev-tok"][1] = "Dev_Renamed"
+        status, body = self.sign_in("dev-tok")
+        self.assertEqual((status, body.get("username")), (200, "Dev_Renamed"), body)
+        me = self.call("GET", "/api/me", token=body["token"])[1]
+        self.assertEqual((me["user_id"], me["username"]), (first["user_id"], "Dev_Renamed"))
+
+    def test_name_taken_by_unlinked_account(self):
+        token = self.register("Dev_1")
+        status, body = self.sign_in("dev-tok")
+        self.assertEqual((status, body.get("error")), (409, "that name is taken on the staging server"))
+        # The existing account is left alone: not made a dev, still its owner's.
+        self.assertEqual(self.server.accounts.role(self.call("GET", "/api/me", token=token)[1]["user_id"]), "")
 
 
 if __name__ == "__main__":

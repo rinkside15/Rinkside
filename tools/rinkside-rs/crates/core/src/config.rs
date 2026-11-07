@@ -17,6 +17,10 @@ pub const WEBSITE: &str = "https://zamboni.gg/rinkside";
 pub struct Config {
     /// The RinkSide community server.
     pub server: String,
+    /// While on the staging server (devs only): the server to go back to. "" otherwise.
+    pub main_server: String,
+    /// While on the staging server: the main server's session, signed in again on the way back.
+    pub main_token: String,
     /// The session; empty = signed out.
     pub token: String,
     pub username: String,
@@ -54,6 +58,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             server: DEFAULT_SERVER.into(),
+            main_server: String::new(),
+            main_token: String::new(),
             token: String::new(),
             username: String::new(),
             id_name: String::new(),
@@ -97,6 +103,8 @@ impl Config {
             }
         };
         take_str("server", &mut cfg.server);
+        take_str("main_server", &mut cfg.main_server);
+        take_str("main_token", &mut cfg.main_token);
         take_str("token", &mut cfg.token);
         take_str("username", &mut cfg.username);
         take_str("id_name", &mut cfg.id_name);
@@ -138,6 +146,8 @@ impl Config {
         let mut map = self.extra.clone();
         let fields = json!({
             "server": self.server,
+            "main_server": self.main_server,
+            "main_token": self.main_token,
             "token": self.token,
             "username": self.username,
             "id_name": self.id_name,
@@ -157,6 +167,27 @@ impl Config {
         if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
             let _ = write_private(&Self::file(), text.as_bytes());
         }
+    }
+
+    /// To the staging server at `url`, signed in there with `token`; this server and its
+    /// session are kept to go back to. False when already on staging.
+    pub fn switch_to_staging(&mut self, url: &str, token: &str) -> bool {
+        if !self.main_server.is_empty() || url.is_empty() || token.is_empty() {
+            return false;
+        }
+        self.main_server = std::mem::replace(&mut self.server, url.to_string());
+        self.main_token = std::mem::replace(&mut self.token, token.to_string());
+        true
+    }
+
+    /// Back to the main server, signed in with its kept session. False when not on staging.
+    pub fn switch_to_main(&mut self) -> bool {
+        if self.main_server.is_empty() {
+            return false;
+        }
+        self.server = std::mem::take(&mut self.main_server);
+        self.token = std::mem::take(&mut self.main_token);
+        true
     }
 
     /// Whether to keep the server's pictures installed.
@@ -233,7 +264,36 @@ pub fn host_of(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::host_of;
+    use super::{host_of, Config};
+
+    fn on_main() -> Config {
+        Config { server: "https://main.example".into(), token: "main-tok".into(), ..Config::default() }
+    }
+
+    fn state(cfg: &Config) -> [&str; 4] {
+        [&cfg.server, &cfg.token, &cfg.main_server, &cfg.main_token]
+    }
+
+    #[test]
+    fn switching_to_staging_keeps_the_main_session() {
+        let mut cfg = on_main();
+        assert!(!cfg.switch_to_staging("", "staging-tok"));
+        assert!(!cfg.switch_to_staging("https://staging.example", ""));
+        assert!(cfg.switch_to_staging("https://staging.example", "staging-tok"));
+        assert_eq!(state(&cfg), ["https://staging.example", "staging-tok", "https://main.example", "main-tok"]);
+        assert!(!cfg.switch_to_staging("https://other.example", "other-tok"), "already on staging");
+        assert_eq!(state(&cfg), ["https://staging.example", "staging-tok", "https://main.example", "main-tok"]);
+    }
+
+    #[test]
+    fn switching_back_restores_the_main_session() {
+        let mut cfg = on_main();
+        assert!(!cfg.switch_to_main(), "not on staging");
+        assert_eq!(state(&cfg), ["https://main.example", "main-tok", "", ""]);
+        cfg.switch_to_staging("https://staging.example", "staging-tok");
+        assert!(cfg.switch_to_main());
+        assert_eq!(state(&cfg), ["https://main.example", "main-tok", "", ""]);
+    }
 
     #[test]
     fn host_of_urls() {

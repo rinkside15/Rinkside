@@ -138,7 +138,12 @@ discord_args="$discord_args --discord-bot-token-file /opt/nhl/discord-bot.token"
 # an empty file lets nobody in.
 [ -f /opt/nhl/admins.txt ] || echo '# Discord ids allowed into /admin, one a line' > /opt/nhl/admins.txt
 discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
-for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt; do
+# The staging server (tools/deploy/staging) for devs: its address, one line, in
+# /opt/nhl/staging.url (owner nhl, mode 600; made with the default on first run, edit
+# it to move staging). The match server hands it to dev accounts only.
+[ -f /opt/nhl/staging.url ] || echo 'https://rinksidestaging.customrl.dev' > /opt/nhl/staging.url
+staging=" --staging-url-file /opt/nhl/staging.url"
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
     chmod 600 "$f"
@@ -169,7 +174,7 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
 Restart=always
 RestartSec=3
 

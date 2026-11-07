@@ -10,10 +10,14 @@ use std::path::{Path, PathBuf};
 
 const CONFIG_FOLDER: &str = "NHLLegacyOnline";
 
-/// The launcher's settings folder (created if missing).
+/// The launcher's settings folder (created if missing). RINKSIDE_CONFIG_DIR replaces it, so a
+/// test build runs with its own settings and session beside the installed launcher (Windows'
+/// known-folder lookup ignores %APPDATA%, so nothing else can move it).
 pub fn config_dir() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join(CONFIG_FOLDER);
+    let dir = match std::env::var_os("RINKSIDE_CONFIG_DIR") {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(CONFIG_FOLDER),
+    };
     let _ = std::fs::create_dir_all(&dir);
     // Owner only on Linux: it holds the session token and the saves.
     #[cfg(unix)]
