@@ -191,6 +191,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
+    # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
+    target_sources(nhllegacy PRIVATE src/online/hut_goalie.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # Online shootouts: the shootout camera follows the shooter, not into the crowd.
