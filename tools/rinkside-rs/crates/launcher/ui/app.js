@@ -734,12 +734,12 @@
     setText($("#acctRowNote"), S.signed_in ? "Signing out here also ends the session on the server." : "Sign in to play online.");
     show($("#signOutBtn"), S.signed_in);
     show($("#signInBtn"), !S.signed_in);
-    // Developers only: staging has its own accounts, so switching signs out.
+    // Developers only: staging signs them in with this account, no second sign-in.
     show($("#stagingRow"), S.staging_available);
     stagingSwitch.set(S.staging_on);
     setText($("#stagingNote"), S.staging_on
-      ? "Builds under test. Turning it off signs you out and goes back to " + S.main_server + "."
-      : "Builds under test, for developers. It has its own accounts, so this signs you out.");
+      ? "Builds under test. Turning it off goes back to " + S.main_server + "."
+      : "Builds under test, for developers. You stay signed in with this account.");
     show($("#pwForm"), S.signed_in);
 
     // Username: once a week; the stats, friends, club and saves stay.
