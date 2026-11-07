@@ -1,0 +1,42 @@
+# Staging servers
+
+The staging Blaze and match servers run on a VPS under Docker Compose, behind that
+machine's own Caddy. Production (`../setup.sh`) is a separate machine and is not touched.
+
+| File | On the VPS | Role |
+|---|---|---|
+| `compose.yml` | `/srv/rinkside-staging/compose.yml` | Postgres, Blaze, match server. Code is mounted read-only from `./current` |
+| `deploy.sh` | `/usr/local/sbin/rinkside-staging-deploy` | Reads a package on stdin, switches `current`, restarts, health-checks, rolls back |
+| `install.sh` | run once as root | Folders, secrets (`.env`, `config/server.key`), Blaze configs, deploy user, Caddy site |
+
+## Deploys
+
+`.github/workflows/deploy-staging.yml` runs on pushes to `staging` that touch
+`tools/blazeserver`, `tools/zamboni` or `tools/matchserver` (or by hand from the Actions
+tab). It builds Blaze for linux-x64, packs it with `tools/matchserver`, and pipes the
+package over SSH to the `rinkside-deploy` user. That user's key can only run the deploy
+command, and the Compose file stays on the VPS, so a pushed branch can change the code
+that runs but not its user, mounts or ports.
+
+Repository secrets: `STAGING_DEPLOY_KEY` (private key), `STAGING_KNOWN_HOSTS`
+(`ssh-keyscan` of the VPS), `STAGING_HOST` (the staging domain).
+
+## Install or update the setup
+
+```sh
+scp -r tools/deploy/staging <vps>:/tmp/rinkside-staging-setup
+ssh <vps> 'bash /tmp/rinkside-staging-setup/install.sh <staging domain> /tmp/deploy.pub'
+```
+
+Re-running keeps secrets, data and Blaze's configs. The DNS record for the staging
+domain must be DNS-only (not proxied): the game's Blaze and UDP traffic don't pass
+through Cloudflare's proxy.
+
+## Ports
+
+TCP 42124 and 16767 (Blaze), UDP 17600-17619 (Online Team Play relays), UDP 47801
+(game tunnel), HTTPS on 443 through Caddy (match server, 127.0.0.1:8470).
+
+## Logs
+
+`cd /srv/rinkside-staging && docker compose logs --tail 50 blaze match`
