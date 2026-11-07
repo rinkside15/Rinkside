@@ -122,11 +122,60 @@ and without `NHL_MENU_UNCAPPED=1`. Per-thread CPU:
    (command processor ~0.67 -> ~0.33 core, plus the guest render thread and
    the driver): estimate 4.85 -> ~3 cores. Low technical risk. Lockstep
    netplay ignores the cap.
-2. **Lock-free push/decrement for the allocator free lists**: pushes
-   (`sub_827009A8`) and counter decrements (`sub_82700934`) are ABA-safe as
-   plain host atomics while pops stay under the lock. That removes roughly
-   half of the remaining acquisitions. Medium risk: every function touching
-   those list heads must be found first.
+2. **Lock-free push/counters for the allocator** (built, untested;
+   `src/freelist_lock.cpp`, exe `D:\rinkside-wt\perf-cpu\freelist\nhllegacy.exe`,
+   `NHL_FREELIST_LOCK=global` = old path in the same exe).
+   - `stwcx.` is a value CAS against what `lwarx` loaded
+     (`emitAtomicStoreConditional`, rexglue-sdk `src/codegen/builders/helpers.h`),
+     not a reservation, so a lock-free pop would be ABA-exposed. The global
+     mutex (`mtmsrd r13`) is what protects it today.
+   - On the console `mtmsrd` only masks interrupts on one hardware thread, so the
+     game can rely only on each `lwarx`/`stwcx.` pair being atomic. A value CAS
+     gives that unless the stored value depends on memory read inside the pair.
+   - Scan of all 802 `lwarx`/`ldarx` sections (all under `mtmsrd r13`): exactly
+     one loads memory inside: the pop `sub_827009C8` (`lwzx r6,r4,r8`, head->next).
+     The push `sub_827009A8` stores node->next into its own node. The other 800
+     are register-only (529 add/inc, 180 exchange, 48 compare-and-store for
+     32-bit; 43 for 64-bit).
+   - Lists: generic intrusive LIFO, head pointer and next offset as arguments.
+     Heads include pool+0 (next offset at pool+280, via `sub_82700C20`), pool+128
+     (offset 4, refill and pages via `sub_82700AE0`/`BA0`), obj+128/640/1024/4096
+     (`sub_826FEC78`, `sub_826FED18`, `sub_826FF758`, `sub_826FFF58`,
+     `sub_8323AAF8`, `sub_82E30A68`, `sub_82C1FC28`). They are per-pool, not
+     per-thread. Other removers: `sub_82700A10` (exchange head with 0). Counters:
+     obj+4 refcount (`sub_82700908`), pool+288 (`sub_82700C20`),
+     [x+4]+32 (`sub_826FDB20`/`DBC8`). 64-bit tagged lists (tag:hi, node:lo):
+     push `sub_826FE700`, take-all with a tag bump `sub_826FE778`.
+   - Host `global_critical_region` users (kernel objects, filesystem, audio, GPU
+     shared memory, xmemory) don't touch these game structures.
+   - Change: the push, the counters and the tagged push run lock-free, as copies
+     of the generated bodies minus the lock lines (`sub_827009A8`, `82700908`,
+     `82700C20`, `826FDB20`, `826FE700`). The pop and `sub_82700A10` stay under
+     the global lock. While a pop holds it, nothing else can remove a node and a
+     push can't bring back the head it loaded (the node would have to be freed
+     twice), so its CAS fails exactly when a reservation would.
+   - Profile share (ai1, pre-lock-depth, `report-live.txt` "DLL time charged"):
+     the hooked functions 10.3% (C20 3.0, 9A8 2.35, 908 2.1, FDB20 1.6, FE700
+     1.3); the pop, still locked, 8.4%. Estimate: tick -0.2 to -0.6 ms. Not
+     measured.
+   - Next, if this pays: give the pop a lock striped by head address. Then every
+     remover of those heads (any exchange or compare-and-store among the other 228
+     32-bit sites) must take the same stripe, so they have to be traced first.
+
+   Test (one game at a time, run lock as above):
+
+   ```powershell
+   $g = "D:\rinkside\out\build\win-amd64-vk-ffx\game"; $p = "D:\rinkside-wt\perf\repo\out\bench\profile-template"
+   $x = "D:\rinkside-wt\perf-cpu\freelist\nhllegacy.exe"
+   cd D:\rinkside-wt\perf-cpu\repo
+   # ABAB, after one warm-up run; log must show "[freelist] push/counters lock-free" (B) or "...global lock" (A)
+   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off1
+   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on1
+   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off2
+   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on2
+   # determinism: two-copy match, switch on
+   powershell -File scripts\otp_match.ps1 -Out D:\rinkside-wt\perf-cpu\otp-freelist -Exe $x -GameRoot $g -Lock D:\rinkside-wt\game-run-d.lock -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"
+   ```
 3. **Per-thread CPU breakdown** (measurement, no code): ~3 of the 4.85 cores
    are not the sim or command threads. Candidates: guest workers in
    `KeDelayExecutionThread(0)`, which for normal-priority threads is a yield
