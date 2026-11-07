@@ -99,8 +99,10 @@ jobs:
         run: bash tools/rinkside-rs/build-linux.sh
       # Kept a week (each one is ~165 MB: 90 days of them filled the account's
       # artifact storage and every upload failed). Releases don't need these:
-      # release.yml builds the Linux programs and attaches them to the release.
+      # release.yml builds the Linux programs and attaches them to the release. A full
+      # storage quota must not fail the build and tests above.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: rinkside-linux
           path: tools/rinkside-rs/target/linux/
