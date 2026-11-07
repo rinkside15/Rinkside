@@ -139,9 +139,10 @@ discord_args="$discord_args --discord-bot-token-file /opt/nhl/discord-bot.token"
 [ -f /opt/nhl/admins.txt ] || echo '# Discord ids allowed into /admin, one a line' > /opt/nhl/admins.txt
 discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
 # The staging server (tools/deploy/staging) for devs: its address, one line, in
-# /opt/nhl/staging.url (owner nhl, mode 600). The match server hands it to dev accounts only.
-staging=""
-if [ -f /opt/nhl/staging.url ]; then staging=" --staging-url-file /opt/nhl/staging.url"; fi
+# /opt/nhl/staging.url (owner nhl, mode 600; made with the default on first run, edit
+# it to move staging). The match server hands it to dev accounts only.
+[ -f /opt/nhl/staging.url ] || echo 'https://rinksidestaging.customrl.dev' > /opt/nhl/staging.url
+staging=" --staging-url-file /opt/nhl/staging.url"
 for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
