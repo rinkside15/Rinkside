@@ -68,6 +68,18 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
+    def test_players_list_is_cached(self):
+        calls = []
+        real = self.server.records.players
+        self.server.records.players = lambda: calls.append(1) or real()
+        self.call("GET", "/api/players")
+        self.call("GET", "/api/players")
+        self.assertEqual(len(calls), 1)
+        self.register("newcomer")  # a registration shows at once
+        names = [p["username"] for p in self.call("GET", "/api/players")[1]["players"]]
+        self.assertIn("newcomer", names)
+        self.assertEqual(len(calls), 2)
+
     def test_stop_ends_the_threads(self):
         # A closed relay socket must end its thread, not fail every recvfrom at once forever.
         server = matchserver.MatchServer(os.path.join(self.tmp.name, "s.db"), "127.0.0.1", 0, 0, tunnel_port=0)

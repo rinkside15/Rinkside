@@ -209,6 +209,7 @@ TOKEN_TTL = 30 * 24 * 3600
 # A sign-in is looked up in the database at most this often per token (logout, a password
 # change and a rename drop it at once); the cache is emptied past AUTH_CACHE_MAX tokens.
 AUTH_CACHE_TTL, AUTH_CACHE_MAX = 60, 10000
+PLAYERS_CACHE_TTL = 5.0  # /api/players' accounts are rebuilt at most this often (Blaze caches them 30 s)
 LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every visitor polls it)
 # Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 # The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
@@ -3155,6 +3156,23 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             lobbies_cache[:] = [time.monotonic(), writes[0], json.dumps(lobby_listing()).encode()]
             return lobbies_cache[2]
 
+    # /api/players' accounts (records.players() walks every account). Any other write drops
+    # them, so a registration, rename or match report shows at once; only the time-based
+    # settling of stale matches may lag by up to PLAYERS_CACHE_TTL. The online/playing
+    # status is not cached. [built at (monotonic), writes seen, accounts]
+    players_writes = [0]
+    players_cache: list = [0.0, -1, []]
+    players_lock = threading.Lock()
+
+    def players_raw() -> list:
+        with players_lock:
+            at, seen, rows = players_cache
+            if seen != players_writes[0] or time.monotonic() - at >= PLAYERS_CACHE_TTL:
+                seen = players_writes[0]
+                rows = records.players()
+                players_cache[:] = [time.monotonic(), seen, rows]
+            return rows
+
     def online_listing() -> dict:
         """Who is online: signed in recently (RinkSide or the game's menus) or in a game
         through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
@@ -3517,6 +3535,8 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self._unread = method == "POST"
             if method == "POST" and self.path.split("?", 1)[0].rstrip("/") in LOBBIES_INPUTS:
                 writes[0] += 1  # what /api/lobbies shows changed: its cached answer is rebuilt
+            elif method != "GET":
+                players_writes[0] += 1  # may change an account or a record: /api/players is rebuilt
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if gmc is not None and path.startswith("/nhl16_hm/"):
@@ -3661,10 +3681,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path == "/api/players":
                     seen = {n.lower() for n in accounts.seen_recently()}
                     playing = {n.lower() for n in tunnel.online_users()} if tunnel else set()
-                    players = records.players()
-                    for p in players:
-                        name = p["username"]
-                        p["status"] = status_of(name, name.lower() in playing, name.lower() in seen)
+                    players = [dict(p, status=status_of(p["username"], p["username"].lower() in playing,
+                                                        p["username"].lower() in seen))
+                               for p in players_raw()]
                     self._send(200, {"players": players})
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
