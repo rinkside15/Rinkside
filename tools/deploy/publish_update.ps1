@@ -30,8 +30,9 @@ param(
     [string]$Root = "/opt/nhl/updates"
 )
 $ErrorActionPreference = "Stop"
-# -Key "" uses the SSH config's key for -Ssh (an alias such as the staging VPS's).
-$keyArgs = if ($Key) { @("-i", $Key) } else { @() }
+# -Key "" uses the SSH config's key for -Ssh (an alias such as the staging VPS's). Kept an
+# array: an empty if-branch gives $null, which splats as one empty argument.
+$keyArgs = @(if ($Key) { "-i"; $Key })
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $linux = $Platform -eq "linux"
 if (-not $Stage) { $Stage = Join-Path $repo ("out\release\RinkSide-$Version" + $(if ($linux) { "-linux" } else { "" })) }
