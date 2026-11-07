@@ -100,6 +100,11 @@ pub struct View {
     /// False for an account made with Discord until it sets a password.
     pub has_password: bool,
     pub server: String,
+    /// The "Use the staging server" switch: shown to dev accounts (and while on staging).
+    pub staging_available: bool,
+    pub staging_on: bool,
+    /// While on staging, the server the switch goes back to.
+    pub main_server: String,
 
     // --- Install ---
     pub iso_path: String,
