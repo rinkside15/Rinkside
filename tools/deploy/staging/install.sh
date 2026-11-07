@@ -35,7 +35,7 @@ MatchServerUrl: http://match:8470
 MatchServerKey: $(cat "$dir/config/server.key")
 NewsTitle: RinkSide staging
 RequireVerifiedPlayers: true
-NewsText: Staging server: builds under test.
+NewsText: Staging server for builds under test.
 DatabaseConnectionString: Host=db;Port=5432;Username=nhl;Password=$DB_PASSWORD;Database=rinkside
 EOF
 fi
