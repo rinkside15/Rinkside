@@ -102,6 +102,8 @@ pub struct App {
     staging: Job<HttpResult>,
     staging_for: Option<String>,
     staging_url: String,
+    /// Signing in to the staging server with this main-server session: (staging's address, its answer).
+    staging_auth: Job<(String, HttpResult)>,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -203,6 +205,7 @@ impl App {
             staging: Job::default(),
             staging_for: None,
             staging_url: String::new(),
+            staging_auth: Job::default(),
             password_changes: 0,
             picked: Arc::default(),
             moving: Job::default(),
@@ -322,7 +325,6 @@ impl App {
                 self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
-                self.update_if_staging();
                 self.me_for = Some(self.cfg.token.clone());
                 self.apply_discord(&r.body);
                 self.apply_names(&r.body);
@@ -384,14 +386,6 @@ impl App {
     }
 
     // ------------------------------------------------------------ updates --
-
-    /// On staging, a sign-in is when the staging build becomes downloadable (it serves
-    /// devs' tokens only), so fetch it then rather than at the next launcher start.
-    fn update_if_staging(&mut self) {
-        if !self.cfg.main_server.is_empty() {
-            self.start_update();
-        }
-    }
 
     pub fn start_update(&mut self) {
         // No Mac releases yet: the update channels carry Windows and Linux files.
@@ -1037,24 +1031,24 @@ impl App {
             }
             "sign_out" => self.sign_out(),
             "set_staging" => {
-                let mut next = self.cfg.clone();
-                let on = flag("on");
-                if next.switch_server(on.then_some(self.staging_url.as_str())) {
-                    self.sign_out(); // of the server being left
-                    self.cfg = next;
-                    self.cfg.save();
-                    self.view.page = "Account".into();
-                    let server = self.cfg.server.clone();
-                    self.toast(if on {
-                        format!("On the staging server ({server}). Sign in with your staging account")
-                    } else {
-                        format!("Back on {server}. Sign in again")
-                    });
-                    // Back on the main server: its public release replaces the staging build now.
-                    // Staging's build comes after the dev signs in there (it serves devs only).
-                    if !on {
-                        self.start_update();
+                if flag("on") {
+                    // Signed in on the main server as a dev (staging_url comes from its /api/staging).
+                    if self.cfg.main_server.is_empty() && !self.cfg.token.is_empty() && !self.staging_url.is_empty() {
+                        let (url, token) = (self.staging_url.clone(), self.cfg.token.clone());
+                        self.staging_auth.run(move || {
+                            let r = main_sign_in(&url, &token);
+                            (url, r)
+                        });
                     }
+                } else if !self.cfg.main_server.is_empty() {
+                    self.sign_out(); // of staging
+                    self.cfg.switch_to_main();
+                    self.cfg.id_name.clear(); // the main account's comes with /api/me
+                    self.cfg.save();
+                    let server = self.cfg.server.clone();
+                    self.toast(format!("Back on {server}"));
+                    // Its public release replaces the staging build.
+                    self.start_update();
                 }
             }
             "change_username" => {
@@ -1142,7 +1136,6 @@ impl App {
                 self.cfg.id_name = r.str("id_name");
                 self.cfg.offline = false;
                 self.cfg.save();
-                self.update_if_staging();
                 self.view.page = "Play".into();
                 let user = self.cfg.username.clone();
                 self.toast(format!("Signed in as {user}"));
@@ -1151,6 +1144,20 @@ impl App {
             }
         }
         self.view.auth_busy = self.auth.busy();
+        if let Some((url, r)) = self.staging_auth.take() {
+            if !r.ok() {
+                self.toast(format!("Not switched to staging: {}", r.error));
+            } else if self.cfg.switch_to_staging(&url, &r.str("token")) {
+                self.cfg.username = r.str("username");
+                self.cfg.id_name.clear(); // the staging account's comes with /api/me
+                self.cfg.save();
+                self.stats_for = None;
+                let name = self.cfg.username.clone();
+                self.toast(format!("On the staging server as {name}"));
+                // Staging's build, served to its devs, installs now.
+                self.start_update();
+            }
+        }
         self.finish_discord();
         if let Some(r) = self.password.take() {
             if r.ok() {
@@ -1600,6 +1607,12 @@ pub fn start(handle: AppHandle, app: Shared) {
     });
 }
 
+/// Signs in to the staging server with this main-server session, which staging checks with
+/// the main server: {"token", "username"} of the dev's staging account. On a job thread.
+fn main_sign_in(staging: &str, main_token: &str) -> HttpResult {
+    http::request("POST", staging, "/api/auth/main", Body::Json(&json!({"token": main_token})), "")
+}
+
 /// The Discord browser flow, on a job thread: start it, open the Discord page,
 /// then ask for the outcome until there is one (or it's cancelled: status 499).
 fn discord_flow(server: &str, token: &str, mode: &str, cancel: &AtomicBool, code: &Mutex<String>) -> HttpResult {
@@ -1851,6 +1864,36 @@ mod tests {
             "2 games: on now (games)",
         ]);
         assert!(live_items(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn staging_sign_in_sends_the_main_session() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            // One small request: read until its JSON body has arrived.
+            while !got.ends_with(b"}") {
+                let n = s.read(&mut buf).unwrap();
+                assert!(n > 0, "request cut short");
+                got.extend_from_slice(&buf[..n]);
+            }
+            let body = br#"{"token":"staging-tok","username":"Dev_1"}"#;
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            s.write_all(body).unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        let r = main_sign_in(&base, "main-tok");
+        // Checked before the join: with no request made, the server thread would wait forever.
+        assert_eq!((r.status, r.str("token"), r.str("username")), (200, "staging-tok".into(), "Dev_1".into()));
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /api/auth/main "), "{request}");
+        // The main token travels in the body only: it's no session of the staging server's.
+        assert!(!request.to_ascii_lowercase().contains("authorization"), "{request}");
+        assert!(request.ends_with(r#"{"token":"main-tok"}"#), "{request}");
     }
 
     #[test]
