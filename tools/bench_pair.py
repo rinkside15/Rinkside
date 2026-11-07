@@ -39,7 +39,7 @@ def load(path):
             p = line.strip().split(",")
             if line.startswith("index"):
                 cols = {c: i for i, c in enumerate(p)}
-            elif cols and line.strip() and not line.startswith("#"):
+            elif cols and line.strip() and not line.startswith("#") and len(p) >= len(cols):  # else cut short
                 rows.append((p[cols["all"]], int(p[cols["a_us"]]) / 1000, p[cols["live"]] == "1"))
     if cols is None or "a_us" not in cols:
         raise SystemExit(f"{path}: no a_us/live columns (a probe build from before bench_pair)")

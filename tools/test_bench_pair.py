@@ -26,6 +26,15 @@ class BenchPairTest(unittest.TestCase):
             rows = window(load(p), 2)
         self.assertEqual(rows, [("y", 9.0, True), ("z", 1.0, False)])
 
+    def test_drops_a_row_cut_short(self):
+        # The game stopped mid-write: the last row has fewer fields than the header.
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "probe_digest_1.csv")
+            with open(p, "w") as f:
+                f.write(HEADER + row(0, "x", 500, 1) + "0,1,0,y,0,0,0")
+            rows = load(p)
+        self.assertEqual(rows, [("x", 0.5, True)])
+
     def test_compares_only_ticks_in_the_same_state(self):
         # B's last 20 ticks are in another state at 100 ms; they must not count.
         b2 = run(11.0, other_from=40)
