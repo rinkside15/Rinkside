@@ -1,6 +1,6 @@
 // Sim-pass determinism, experiment A8 (docs/netcode-plan-detail.md, the A8 camera-gating note):
-// NHL_DET_CAMGATE=1 makes "a cut-in camera is live" depend only on sim-thread state that
-// every copy shares.
+// on in online games (see g_gate), NHL_DET_CAMGATE=1 elsewhere. Makes "a cut-in camera is
+// live" depend only on sim-thread state that every copy shares.
 //
 // UIN (sub_8351C178) skips all human input on A ticks where NHLCameras vfn 0x280
 // (sub_83462E58: cut-in id +0x1A0 != 0 and cut-in camera +0x14 != null) is true, and the
@@ -32,9 +32,17 @@ namespace {
 
 constexpr uint32_t kStoppage = 0x83C87508 + 0xC9;  // AD byte: play stopped
 
+// On in every online game (NHL_ONLINE set, as the launcher's Play does): without it a
+// Team Play / EASHL lobby can split in two at the opening faceoff. A human who moves during
+// the pre-faceoff cut-in is applied on the copies where the cut-in is already gone (a
+// Broadcast camera, or a render thread that cleared it a frame early) and ignored on the
+// others, so the line-up differs from the first tick (prod 2026-11-07, game 2228: two of
+// seven copies out of step at the first sync record, two skaters offset by 0.2-0.35 with
+// identical speeds). Every copy has to run it. NHL_DET_CAMGATE=1 / =0 forces it on / off.
 const bool g_gate = [] {
-  const char* v = std::getenv("NHL_DET_CAMGATE");
-  return v && std::strcmp(v, "1") == 0;
+  if (const char* v = std::getenv("NHL_DET_CAMGATE"); v && *v) return std::strcmp(v, "0") != 0;
+  const char* online = std::getenv("NHL_ONLINE");
+  return online && *online && std::strcmp(online, "0") != 0;
 }();
 
 std::atomic<bool> g_cut_in{false};  // the reset can run off the sim thread
