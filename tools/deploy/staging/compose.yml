@@ -31,6 +31,7 @@ services:
       - "42124:42124/tcp"
       - "16767:16767/tcp"
       - "17600-17619:17600-17619/udp"   # Online Team Play relays (PortRangeEnd 17619)
+      - "17600-17619:17600-17619/tcp"   # each relay's spectator stream, on its own port number
     depends_on: [db, match]
 
   match:
@@ -39,14 +40,16 @@ services:
     user: "10001:10001"
     working_dir: /data
     # MAIN_SERVER_URL (.env): the main server whose dev sessions sign in here (/api/auth/main);
-    # empty leaves that off.
+    # empty leaves that off. Blaze's API and ObserverKey: watcher lists and website Watch.
     command: ["python3", "/app/match/matchserver.py", "--db", "/data/matchserver.db",
               "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}",
-              "--main-server-url", "${MAIN_SERVER_URL:-}"]
+              "--main-server-url", "${MAIN_SERVER_URL:-}",
+              "--blaze-api", "http://blaze:8082/nhl14", "--observer-key-file", "/config/observer.key"]
     volumes:
       - ./current/match:/app/match:ro
       - ./data/match:/data
       - ./config/server.key:/config/server.key:ro
+      - ./config/observer.key:/config/observer.key:ro
     ports:
       - "127.0.0.1:8470:8470/tcp"       # Caddy serves it at https://<staging domain>
       - "47801:47801/udp"               # game tunnel

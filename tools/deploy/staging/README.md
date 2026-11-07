@@ -54,8 +54,9 @@ through Cloudflare's proxy.
 
 ## Ports
 
-TCP 42124 and 16767 (Blaze), UDP 17600-17619 (Online Team Play relays), UDP 47801
-(game tunnel), HTTPS on 443 through Caddy (match server, 127.0.0.1:8470).
+TCP 42124 and 16767 (Blaze), UDP 17600-17619 (Online Team Play relays), TCP 17600-17619
+(each relay's spectator stream, on its relay's port), UDP 47801 (game tunnel), HTTPS on 443
+through Caddy (match server, 127.0.0.1:8470). The VPS host's own firewall must allow them too.
 
 ## Logs
 

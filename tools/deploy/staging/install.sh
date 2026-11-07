@@ -23,6 +23,9 @@ if [ ! -f "$dir/.env" ]; then
 fi
 chmod 600 "$dir/.env"
 [ -f "$dir/config/server.key" ] || openssl rand -hex 24 > "$dir/config/server.key"
+# Spectating: Blaze's ObserverKey, which the match server shows Blaze's API for watcher lists
+# and website Watch (--observer-key-file).
+[ -f "$dir/config/observer.key" ] || openssl rand -hex 24 > "$dir/config/observer.key"
 # shellcheck disable=SC1091
 . "$dir/.env"
 
@@ -51,8 +54,11 @@ PortRangeStart: 17600
 PortRangeEnd: 17619
 EOF
 fi
-chown -R 10001:10001 "$dir/data/blaze" "$dir/data/match" "$dir/config/server.key"
-chmod 600 "$dir/config/server.key" "$dir/data/blaze/zamboni-config.yml"
+# Added to configs made before spectating.
+grep -q '^ObserverKey:' "$dir/data/blaze/zamboni-config.yml" ||
+  echo "ObserverKey: $(cat "$dir/config/observer.key")" >> "$dir/data/blaze/zamboni-config.yml"
+chown -R 10001:10001 "$dir/data/blaze" "$dir/data/match" "$dir/config/server.key" "$dir/config/observer.key"
+chmod 600 "$dir/config/server.key" "$dir/config/observer.key" "$dir/data/blaze/zamboni-config.yml"
 
 # The CI deploy user: its key can only run the deploy command.
 id rinkside-deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/sh rinkside-deploy
