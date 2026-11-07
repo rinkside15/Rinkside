@@ -25,6 +25,10 @@ Devs find the staging server through production: with the staging address (one l
 it hands the address to dev accounts at `/api/staging`, and the launcher shows them a
 "Use the staging server" switch.
 
+Devs keep their main account: switching, the launcher hands its main session to
+`/api/auth/main`, which asks the main server (`MAIN_SERVER_URL` in the VPS's `.env`)
+whether it belongs to a dev and answers with a session on a staging account linked to it.
+
 ## Deploys
 
 `.github/workflows/deploy-staging.yml` runs on pushes to `staging` that touch

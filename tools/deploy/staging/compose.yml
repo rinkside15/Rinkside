@@ -38,8 +38,11 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     working_dir: /data
+    # MAIN_SERVER_URL (.env): the main server whose dev sessions sign in here (/api/auth/main);
+    # empty leaves that off.
     command: ["python3", "/app/match/matchserver.py", "--db", "/data/matchserver.db",
-              "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}"]
+              "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}",
+              "--main-server-url", "${MAIN_SERVER_URL:-}"]
     volumes:
       - ./current/match:/app/match:ro
       - ./data/match:/data
