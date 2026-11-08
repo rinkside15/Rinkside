@@ -11,6 +11,7 @@
 
 #include "favorite_schedule.h"
 #include "src/dev_pad.h"
+#include "src/crash_report.h"
 #include "src/dev_watch.h"
 #include "src/fast_boot.h"
 #include "src/frame_pacing.h"
@@ -569,8 +570,10 @@ class NhllegacyApp : public rex::ReXApp {
   // LZX-compressed — so overlaying loose files is how we avoid repacking them.)
   void OnPreLaunchModule() override {
     if (auto* gs = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system());
-        gs && gs->memory())
+        gs && gs->memory()) {
+      nhl::crash::Install(gs->memory()->TranslateVirtual<uint8_t*>(0));
       nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
+    }
     nhl::fast_boot::Start();
   }
 
