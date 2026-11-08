@@ -2197,21 +2197,27 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // server publishes no roster, so that check is waved through; the same
 // function also compares the local roster with a game's OSDK_rosterVersion
 // when joining it, and that result stands, so players with different rosters
-// (tools/roster_xbox.py) never share a match and desync.
+// (tools/roster_xbox.py) never share a match and desync. Searches carry the
+// version too, and the Blaze server only pairs equal ones.
 //
-// The roster version (sub_82A08100) is a checksum of nine roster tables in
+// The roster version (sub_82A08100) is a checksum of the roster tables in
 // memory, so any roster change (edited lines, trades, created players, a
 // loaded roster save; the profile can also load one by itself at sign-in)
-// gives a version nobody else has, and the player never finds a match. Online
-// play uses the built-in roster instead (the Puck Peak one the launcher
-// installs, tools/roster_default.py): it is exported at boot, once the game has
-// finished setting it up (sub_82A14F40), and when the online roster check finds
-// another roster in memory, the game's own roster load (sub_82A150B8, what Load
-// Roster runs) puts it back. That load ends with sub_82A14F40 again, which
-// leaves three of the nine tables different on every run, so the export is
-// imported once more (sub_827AE8F8) to give exactly the built-in roster every
-// unchanged player has. Offline changes saved to a roster file can be loaded
-// again afterwards.
+// gives a version nobody else has. Custom rosters are therefore offline only:
+// every online roster check first puts the online roster in memory, the
+// built-in one (the Puck Peak roster the launcher installs,
+// tools/roster_default.py) exported at boot once the game has set it up
+// (sub_82A14F40), loaded back with the game's own roster load (sub_82A150B8,
+// what Load Roster runs) and imported once more (sub_827AE8F8), since the
+// load's own setup pass leaves some tables different on every run.
+//
+// That round trip does not give back the boot roster's version on every
+// roster (on the Puck Peak pack the roster file's checksum and one table come
+// out different), but it gives the same version from whatever roster was in
+// memory, every time. So every player goes through it, custom roster or not,
+// and they all search with that one version. The roster the player had is
+// exported first and loaded back on the game thread once the main menu shows
+// again, so offline play keeps it.
 REX_EXTERN(sub_82A07D88);  // -> game database owner (+8 = database)
 REX_EXTERN(sub_82A08100);  // (manager, out, size): roster version string
 REX_EXTERN(sub_82A150B8);  // (manager, data): load a roster
@@ -2225,8 +2231,12 @@ constexpr uint32_t kRosterManager = 0x82BD72A0;   // made by sub_82A171A8
 constexpr uint32_t kRosterTableIds = 0x82057188;  // +108 export, +112 size
 constexpr uint32_t kGameDatabase = 0x82D93ADC;    // sub_8256F748's database owner
 std::vector<uint8_t> g_builtin_roster;
-std::string g_builtin_roster_version;
-uint32_t g_roster_buffer = 0;  // guest copy handed to the roster load
+std::string g_online_version;          // the roster version online play uses, once known
+std::vector<uint8_t> g_player_roster;  // the player's own roster while the online one is in
+std::atomic<bool> g_has_player_roster{false};
+std::atomic<bool> g_main_menu{false};  // the main menu opened since the online roster went in
+uint32_t g_roster_buffer = 0;          // guest copy handed to the export and the load
+uint32_t g_roster_buffer_size = 0;
 
 // A frame for side calls below the hook's own stack.
 void SideFrame(rex::CallFrame& call) { call.ctx.r1.u32 = (call.ctx.r1.u32 & ~15u) - 256; }
@@ -2250,8 +2260,18 @@ std::string RosterVersion(PPCContext& ctx, uint8_t* base) {
   return std::string(s, strnlen(s, 63));
 }
 
-// The roster as the game's own export writes it (sub_831E7410's backup).
-void SaveBuiltinRoster(PPCContext& ctx, uint8_t* base) {
+// A guest buffer of at least size bytes.
+uint32_t RosterBuffer(uint32_t size) {
+  if (size > g_roster_buffer_size) {
+    if (g_roster_buffer) REX_KERNEL_MEMORY()->SystemHeapFree(g_roster_buffer);
+    g_roster_buffer = GuestAlloc(size);
+    g_roster_buffer_size = g_roster_buffer ? size : 0;
+  }
+  return g_roster_buffer;
+}
+
+// The roster in memory as the game's own export writes it (sub_831E7410's backup).
+std::vector<uint8_t> ExportRoster(PPCContext& ctx, uint8_t* base) {
   rex::CallFrame call(ctx);
   SideFrame(call);
   const uint32_t owner = RosterOwner(call, base);
@@ -2266,54 +2286,95 @@ void SaveBuiltinRoster(PPCContext& ctx, uint8_t* base) {
       size = call.ctx.r3.u32;
     }
   }
-  const uint32_t buffer = size && size <= 64u << 20 ? GuestAlloc(size) : 0;
-  if (buffer) {
-    const uint32_t written = call.ctx.r1.u32 + 128;
-    StoreBE32(base + written, size);
-    call.ctx.r3.u32 = db;
-    call.ctx.r4.u32 = LoadBE32(base + kRosterTableIds + 108);
-    sub_827B5DB0(call.ctx, base);
-    if (call.ctx.r3.u32) {
-      call.ctx.r4.u32 = buffer;
-      call.ctx.r5.u32 = written;
-      sub_827B8CA8(call.ctx, base);
-      g_builtin_roster.assign(base + buffer, base + buffer + size);
-      g_roster_buffer = buffer;
-    }
-  }
+  const uint32_t buffer = size && size <= 64u << 20 ? RosterBuffer(size) : 0;
+  if (!buffer) return {};
+  const uint32_t written = call.ctx.r1.u32 + 128;
+  StoreBE32(base + written, size);
+  call.ctx.r3.u32 = db;
+  call.ctx.r4.u32 = LoadBE32(base + kRosterTableIds + 108);
+  sub_827B5DB0(call.ctx, base);
+  if (!call.ctx.r3.u32) return {};
+  call.ctx.r4.u32 = buffer;
+  call.ctx.r5.u32 = written;
+  sub_827B8CA8(call.ctx, base);
+  return std::vector<uint8_t>(base + buffer, base + buffer + size);
+}
+
+// The game's roster load, then the same data imported once more.
+void LoadRoster(PPCContext& ctx, uint8_t* base, const std::vector<uint8_t>& roster) {
+  const uint32_t size = uint32_t(roster.size());
+  const uint32_t buffer = RosterBuffer(size);
+  if (!buffer) return;
+  rex::CallFrame call(ctx);
+  SideFrame(call);
+  std::memcpy(base + buffer, roster.data(), size);
+  call.ctx.r3.u32 = LoadBE32(base + kRosterManager);
+  call.ctx.r4.u32 = buffer;
+  sub_82A150B8(call.ctx, base);
+  std::memcpy(base + buffer, roster.data(), size);
+  call.ctx.r3.u32 = RosterOwner(call, base);
+  call.ctx.r4.u32 = buffer;
+  call.ctx.r5.u32 = size;
+  sub_827AE8F8(call.ctx, base);
+}
+
+void SaveBuiltinRoster(PPCContext& ctx, uint8_t* base) {
+  g_builtin_roster = ExportRoster(ctx, base);
   if (g_builtin_roster.empty()) {
     REXLOG_WARN("[online] roster: built-in roster not saved; a changed roster finds no matches");
     return;
   }
-  g_builtin_roster_version = RosterVersion(ctx, base);
-  REXLOG_INFO("[online] roster: built-in roster {} ({} bytes)", g_builtin_roster_version, size);
+  REXLOG_INFO("[online] roster: built-in roster {} ({} bytes)", RosterVersion(ctx, base),
+              g_builtin_roster.size());
 }
 
-// Before an online roster check: the built-in roster, if the player changed theirs.
-void UseBuiltinRoster(PPCContext& ctx, uint8_t* base) {
+// Before an online roster check: the online roster, keeping the player's own for offline.
+void UseOnlineRoster(PPCContext& ctx, uint8_t* base) {
   if (g_builtin_roster.empty()) return;
   const std::string current = RosterVersion(ctx, base);
-  if (current.empty() || current == g_builtin_roster_version) return;
-  const uint32_t size = uint32_t(g_builtin_roster.size());
-  rex::CallFrame call(ctx);
-  SideFrame(call);
-  std::memcpy(base + g_roster_buffer, g_builtin_roster.data(), size);
-  call.ctx.r3.u32 = LoadBE32(base + kRosterManager);
-  call.ctx.r4.u32 = g_roster_buffer;
-  sub_82A150B8(call.ctx, base);
-  std::memcpy(base + g_roster_buffer, g_builtin_roster.data(), size);
-  call.ctx.r3.u32 = RosterOwner(call, base);
-  call.ctx.r4.u32 = g_roster_buffer;
-  call.ctx.r5.u32 = size;
-  sub_827AE8F8(call.ctx, base);
-  const std::string now = RosterVersion(ctx, base);
-  if (now == g_builtin_roster_version)
-    REXLOG_INFO("[online] roster: changed roster {} -> built-in roster for online play", current);
+  if (current.empty() || current == g_online_version) return;
+  if (!g_has_player_roster) {
+    g_player_roster = ExportRoster(ctx, base);
+    g_has_player_roster = !g_player_roster.empty();
+  }
+  LoadRoster(ctx, base, g_builtin_roster);
+  const std::string online = RosterVersion(ctx, base);
+  if (g_online_version.empty()) g_online_version = online;
+  g_main_menu = false;
+  if (online == g_online_version)
+    REXLOG_INFO("[online] roster: {} -> online roster {} (the player's own kept for offline)",
+                current, online);
   else
-    REXLOG_WARN("[online] roster: changed roster {} -> {}, not the built-in {}", current, now,
-                g_builtin_roster_version);
+    REXLOG_WARN("[online] roster: {} -> {}, not the online roster {}", current, online,
+                g_online_version);
+}
+
+// Back at the main menu (on the game thread, between frames), out of every Blaze game:
+// the player's own roster again.
+void RestorePlayerRoster(PPCContext& ctx, uint8_t* base) {
+  if (g_in_game.load()) return;  // still in an online game or lobby: wait
+  if (!g_has_player_roster || !g_main_menu.exchange(false)) return;
+  std::vector<uint8_t> roster = std::move(g_player_roster);
+  g_player_roster.clear();
+  g_has_player_roster = false;
+  if (const std::string now = RosterVersion(ctx, base); now != g_online_version) {
+    REXLOG_INFO("[online] roster: main menu, roster changed online ({}): keeping it", now);
+    return;
+  }
+  LoadRoster(ctx, base, roster);
+  REXLOG_INFO("[online] roster: main menu -> the player's own roster again ({})",
+              RosterVersion(ctx, base));
 }
 }  // namespace
+
+namespace nhl::online {
+// From the asset loader's thread: the main menu is showing.
+void OnAssetOpen(std::string_view path) {
+  if (g_has_player_roster.load(std::memory_order_relaxed) &&
+      path.find("nhlmainmenubackground.big") != std::string_view::npos)
+    g_main_menu = true;
+}
+}  // namespace nhl::online
 
 // The game sets the roster up once at boot (the call returning to 0x829CD73C)
 // and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one
@@ -2328,10 +2389,19 @@ extern "C" REX_FUNC(sub_82A14F40) {
   SaveBuiltinRoster(ctx, base);
 }
 
+// A front-end task's update on the game thread (several a frame, from the task tree
+// sub_828ADFD8); the online roster check runs below it too, and between two of them
+// nothing is in the middle of reading the roster.
+REX_EXTERN(__imp__sub_8314E1A0);
+extern "C" REX_FUNC(sub_8314E1A0) {
+  if (g_main_menu.load(std::memory_order_relaxed)) RestorePlayerRoster(ctx, base);
+  __imp__sub_8314E1A0(ctx, base);
+}
+
 REX_EXTERN(__imp__sub_831E74F8);
 extern "C" REX_FUNC(sub_831E74F8) {
   const uint32_t sp = ctx.r1.u32 - 176, ver = ctx.r5.u32;
-  if (Cfg().enabled) UseBuiltinRoster(ctx, base);
+  if (Cfg().enabled) UseOnlineRoster(ctx, base);
   __imp__sub_831E74F8(ctx, base);
   if (!Cfg().enabled) return;
   const char* server = ver ? reinterpret_cast<const char*>(base + ver) : "";

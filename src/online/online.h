@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct PPCContext;
@@ -42,6 +43,10 @@ uint64_t OnlineXuid(uint64_t offline_xuid);
 // changes, so saves, clubs and the tunnel address stay the player's. Else the
 // profile name (NHL_PROFILE_NAME), else "Player".
 std::string ProfileIdName();
+
+// Every loose asset the guest opens (src/loose_tree_device.cpp): the main menu showing
+// again puts the player's own roster back after online play.
+void OnAssetOpen(std::string_view path);
 
 }  // namespace nhl::online
 
