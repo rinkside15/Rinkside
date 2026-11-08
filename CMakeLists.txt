@@ -205,6 +205,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    # Player crash reports: a fatal fault writes logs/crash_*.txt (the launcher uploads it).
+    target_sources(nhllegacy PRIVATE src/crash_report.cpp)
     # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
     target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
