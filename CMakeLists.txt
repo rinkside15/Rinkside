@@ -193,6 +193,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_goalie.cpp)
+    # A dedicated game after a peer game: the peer game's tunnel is left out (src/online/tunnel_reuse.cpp).
+    target_sources(nhllegacy PRIVATE src/online/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
     # Online shootouts: the shootout camera follows the shooter, not into the crowd.
