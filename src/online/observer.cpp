@@ -57,6 +57,7 @@ REX_EXTERN(__imp__sub_8331E750);
 REX_EXTERN(__imp__sub_8313E798);
 REX_EXTERN(__imp__sub_8313EA38);
 REX_EXTERN(__imp__sub_8330C890);
+REX_EXTERN(__imp__sub_8313D6C0);
 
 namespace {
 
@@ -144,6 +145,27 @@ bool Deliverable(uint8_t* base, const std::vector<uint8_t>& msg) {
 
 bool GameData(const std::vector<uint8_t>& m) {
   return m.size() >= 9 && std::memcmp(m.data(), "gamedata", 8) == 0;
+}
+
+// Players (not the observer): the same race at the start of every online game. Another
+// copy's first match messages (the per-copy 653-byte one) can come in while this copy's
+// router counts players but has no handler for the type yet; sub_8313D6C0 then calls
+// through a null handler = "[FATAL] Call to invalid or unregistered function at guest
+// address 0x00000000" (crash reports 2026-11-08: gunkygordo, xbarp, 3 s after the Team Play
+// lobby emptied, frame sub_8320F290 -> sub_8313D6C0). Such a message waits for its handler,
+// the ones after it too (order kept); one that still has none after kPlayerHoldMs is dropped.
+// A router that counts no players drops messages itself (stock), so they go straight in.
+constexpr int64_t kPlayerHoldMs = 5000;
+constexpr size_t kPlayerMaxHeld = 512;
+int64_t g_player_front_since = 0;  // when the first held message started waiting
+
+bool PlayerDeliverable(uint8_t* base, const std::vector<uint8_t>& msg) {
+  const uint32_t osdk = REX_LOAD_U32(kOsdk);
+  const uint32_t router = osdk ? REX_LOAD_U32(osdk + 0x14) : 0;
+  if (!router || int8_t(REX_LOAD_U8(router + 0x4C)) <= 0) return true;
+  const uint32_t handler = REX_LOAD_U32(router + 0x18 + 4 * uint32_t(msg[8]));
+  const uint32_t vtable = handler ? REX_LOAD_U32(handler) : 0;
+  return vtable && REX_LOAD_U32(vtable + 4);
 }
 
 void Deliver(PPCContext& ctx, uint8_t* base, const std::vector<uint8_t>& msg) {
@@ -353,8 +375,22 @@ extern "C" REX_FUNC(sub_83210FB8) {
 // 'osdk' receive (r6 = payload, r7 = length). A message that would hit a missing handler,
 // and every message after it, waits for the pump (a1 finding 7).
 extern "C" REX_FUNC(sub_8320F290) {
-  if (!On() || g_draining) return __imp__sub_8320F290(ctx, base);
+  if (g_draining) return __imp__sub_8320F290(ctx, base);
   std::vector<uint8_t> msg(REX_RAW_ADDR(ctx.r6.u32), REX_RAW_ADDR(ctx.r6.u32) + ctx.r7.u32);
+  if (!On()) {
+    if (!GameData(msg) || (g_held.empty() && PlayerDeliverable(base, msg))) return __imp__sub_8320F290(ctx, base);
+    if (g_held.size() >= kPlayerMaxHeld) {
+      REXLOG_WARN("[lobby-msg] {} messages already waiting: type {} dropped", g_held.size(), msg[8]);
+      return;
+    }
+    if (g_held.empty()) {
+      g_player_front_since = SteadyMs();
+      REXLOG_INFO("[lobby-msg] type {} has no handler yet: held until it has one", msg[8]);
+    }
+    ++g_held_total;
+    g_held.push_back(std::move(msg));
+    return;
+  }
   if (!GameData(msg) || (g_held.empty() && Deliverable(base, msg))) return __imp__sub_8320F290(ctx, base);
   if (g_held.empty() || g_held_total % 50 == 0)
     REXLOG_INFO("[observer] holding message type {} ({} held so far)", msg[8], g_held_total + 1);
@@ -384,7 +420,27 @@ void InjectLobby(std::vector<uint8_t> msg) {
 // Net pump: after it, deliver held messages in order while they can be.
 extern "C" REX_FUNC(sub_831423A0) {
   __imp__sub_831423A0(ctx, base);
-  if (!On() || g_draining || g_held.empty()) return;
+  if (g_draining || g_held.empty()) return;
+  if (!On()) {
+    g_draining = true;
+    size_t delivered = 0;
+    while (!g_held.empty()) {
+      if (!PlayerDeliverable(base, g_held.front())) {
+        if (SteadyMs() - g_player_front_since < kPlayerHoldMs) break;
+        REXLOG_WARN("[lobby-msg] type {} still has no handler after {} ms: dropped", g_held.front()[8],
+                    kPlayerHoldMs);
+        g_held.pop_front();
+      } else {
+        Deliver(ctx, base, g_held.front());
+        g_held.pop_front();
+        ++delivered;
+      }
+      g_player_front_since = SteadyMs();
+    }
+    if (delivered) REXLOG_INFO("[lobby-msg] {} held message(s) delivered, {} still waiting", delivered, g_held.size());
+    g_draining = false;
+    return;
+  }
   g_draining = true;
   while (!g_held.empty() && Deliverable(base, g_held.front())) {
     Deliver(ctx, base, g_held.front());
@@ -523,3 +579,22 @@ void NoteCamera(uint32_t id, bool camgate) {
 }
 
 }  // namespace nhl::observer
+
+// Router dispatch sub_8313D6C0(router, message): when the router counts players (+0x4C > 0) it
+// tail-calls handler[type]->vfunc 4 with no check. A message whose handler is missing or torn
+// down (local posts included, not only the 'osdk' receive above) is dropped instead of calling
+// guest address 0.
+extern "C" REX_FUNC(sub_8313D6C0) {
+  const uint32_t router = ctx.r3.u32;
+  if (router && ctx.r4.u32 && int8_t(REX_LOAD_U8(router + 0x4C)) > 0) {
+    const uint32_t type = REX_LOAD_U32(ctx.r4.u32);
+    const uint32_t handler = type < 0x100 ? REX_LOAD_U32(router + 0x18 + 4 * type) : 0;
+    const uint32_t vtable = handler ? REX_LOAD_U32(handler) : 0;
+    if (!vtable || !REX_LOAD_U32(vtable + 4)) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 20) REXLOG_WARN("[lobby-msg] router message type {} has no handler: dropped", type);
+      return;
+    }
+  }
+  __imp__sub_8313D6C0(ctx, base);
+}
