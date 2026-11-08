@@ -12,11 +12,13 @@
 #     -Name   <text>       the pack's name in the launcher (default "Puck Peak 2026-27")
 #     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
 #     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
+#     -NoJerseys2627       publish without the 2026-27 jerseys option (it is removed from the server)
 param(
     [Parameter(Mandatory = $true)][string]$Game,
     [string]$Name = "Puck Peak 2026-27",
     [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
-    [string]$Key = "$HOME\.ssh\nhl_oracle"
+    [string]$Key = "$HOME\.ssh\nhl_oracle",
+    [switch]$NoJerseys2627
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -28,7 +30,10 @@ python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out 
 if ($LASTEXITCODE) { throw "roster pack failed" }
 $options = @()
 $jerseys = Join-Path $repo "out\jerseys2627"
+# Without it the server loses the option and every launcher falls back to the Puck Peak
+# jerseys (0.23.0 was published from a checkout that had no out\jerseys2627).
 if (Test-Path $jerseys) { $options += @("--option", "jerseys2627=$jerseys") }
+elseif (-not $NoJerseys2627) { throw "$jerseys is missing: build it (see the top of this script) or copy it from the dev tree; -NoJerseys2627 publishes without the 2026-27 jerseys" }
 python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art" @options
 if ($LASTEXITCODE) { throw "picture packs failed" }
 
