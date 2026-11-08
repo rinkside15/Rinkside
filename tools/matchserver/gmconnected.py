@@ -10,6 +10,7 @@ the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, League
 
 A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
 """
+import collections
 import datetime
 import gzip
 import json
@@ -64,10 +65,20 @@ class Store:
     """The leagues, in SQLite: leagues (info, settings), members, states, and every other record
     as a JSON document in a collection (players by playerId, teams by teamId, ...)."""
 
+    # Leagues whose records stay parsed in memory: a league's players alone are ~60 MB parsed, and
+    # the server (2 GB, shared with Blaze) swapped with every league ever opened kept.
+    CACHED_LEAGUES = 3
+
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.lock = threading.RLock()
-        self.cache = {}  # (league, collection) -> its records, parsed (dropped on every write)
+        # (league, collection) -> {stored key: record}, parsed. A write updates the records it
+        # wrote: dropping the whole collection made every player update of an advance parse the
+        # league's 4,000 players again (a second each on the server, under the one lock every
+        # league's requests wait on: other players' requests passed the game's 15 s and it said
+        # "the RinkSide server is not available").
+        self.cache = {}
+        self.recent = collections.OrderedDict()  # league -> None, the least recently used first
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
@@ -91,6 +102,15 @@ class Store:
 
     def tx(self):
         return _Tx(self)
+
+    def used(self, league):
+        """Keep the most recently used leagues' records parsed; forget the others'."""
+        self.recent[league] = None
+        self.recent.move_to_end(league)
+        while len(self.recent) > self.CACHED_LEAGUES:
+            old, _ = self.recent.popitem(last=False)
+            for key in [k for k in self.cache if k[0] == old]:
+                del self.cache[key]
 
 
 class _Tx:
@@ -138,7 +158,7 @@ COLLECTIONS = {
 }
 ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
 # Lists that would not fit the game's 200 KB reply buffer with every field written out.
-COMPACT = {"rookies", "scoutvisit", "draftPick"}
+COMPACT = {"rookies", "scoutvisit", "draftPick", "freeagent"}
 # The template's collection names that differ from their root key.
 TEMPLATE_COLLECTIONS = {"draftpicks": "draftPick"}
 
@@ -339,11 +359,18 @@ class GmConnected:
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
         log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])  # matchserver.py -v
+        started = time.monotonic()
         try:
             return self.route(method, p, q, b, me)
         except Exception:  # noqa: BLE001 - one bad request must not stop the service
             log.exception("gmc %s %s", method, path)
             return 500, {"error": "server"}
+        finally:
+            # The game waits 15 s for a reply (then asks twice more, then says the server is not
+            # available): a request near that is worth knowing about.
+            took = time.monotonic() - started
+            if took >= SLOW_REQUEST_SECONDS:
+                log.warning("gmc: slow request (%.1f s) %s %s", took, method, p)
 
     def identify_request(self, headers, ip):
         """The request's player. The game sends its ticket on the first request of each connection only
@@ -455,9 +482,9 @@ class GmConnected:
         log.info("gmc: league %d schedule for %d: %d games", league, year, len(games))
 
     def put_games(self, db, league, games):
-        self.store.cache.pop((league, "schedule"), None)
-        db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'schedule', ?, ?)",
-                       [(league, str(g["gameId"]), json.dumps(g)) for g in games])
+        rows = [(league, str(g["gameId"]), json.dumps(g)) for g in games]
+        db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'schedule', ?, ?)", rows)
+        self.cached_put(league, "schedule", ((key, g) for (_, key, _), g in zip(rows, games)))
 
     def games(self, db, league):
         return sorted(self.docs(db, league, "schedule"), key=lambda g: (g["year"], g["month"], g["day"], g["gameId"]))
@@ -515,13 +542,26 @@ class GmConnected:
         log.info("gmc: unhandled schedule/%s %s", rest, q)
         return 200, {}
 
-    def docs(self, db, league, coll):
-        """The collection's records (shared, parsed once: callers copy before changing one)."""
+    def doc_map(self, db, league, coll):
+        """The collection's records by stored key (shared, parsed once: callers copy before
+        changing one)."""
         key = (league, coll)
+        self.store.used(league)
         if key not in self.store.cache:
-            self.store.cache[key] = [json.loads(r[0]) for r in db.execute(
-                "SELECT doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))]
+            self.store.cache[key] = {k: json.loads(d) for k, d in db.execute(
+                "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))}
         return self.store.cache[key]
+
+    def docs(self, db, league, coll):
+        """The collection's records (shared: callers copy before changing one)."""
+        return list(self.doc_map(db, league, coll).values())
+
+    def cached_put(self, league, coll, keyed):
+        """Records just written ((stored key, record) pairs) into the collection's parsed copy."""
+        cached = self.store.cache.get((league, coll))
+        if cached is not None:
+            for key, doc in keyed:
+                cached[key] = doc
 
     def injured(self, db, league):
         """The league's players who cannot play now (an injury with days left)."""
@@ -552,11 +592,13 @@ class GmConnected:
         return out
 
     def put(self, db, league, coll, items):
-        self.store.cache.pop((league, coll), None)
+        if not items:
+            return
         n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
+        keys = [doc_key(coll, d, n + i) for i, d in enumerate(items)]
         db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)",
-                       [(league, coll, doc_key(coll, d, n + i), json.dumps(d, ensure_ascii=False))
-                        for i, d in enumerate(items)])
+                       [(league, coll, k, json.dumps(d, ensure_ascii=False)) for k, d in zip(keys, items)])
+        self.cached_put(league, coll, zip(keys, items))
 
     def fix_years(self, db, league):
         """A league made before the years were fixed: its players' and draft picks' years as the game reads
@@ -579,11 +621,27 @@ class GmConnected:
         if n:
             log.info("gmc: league %d: years of %d records fixed", league, n)
 
+    def fix_free_agents(self, db, league):
+        """The league's free agent pool (the freeagent records: what each unsigned player asks for, and
+        whether he is still available), once. EA's template had one; ours had none, and Free Agents
+        listed nobody. The game keeps it from then on: it reprices the records as it advances, marks a
+        signed player's record signed (availableStatus 0) and deletes the ones CPU teams sign."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'freeagents'", (league,)).fetchone():
+            return
+        if not self.docs(db, league, "freeagent"):
+            pool = [p for p in self.docs(db, league, "players")
+                    if p["bio"].get("contStatus") == UNSIGNED and p["bio"].get("proTeamID", -1) < 0]
+            pool.sort(key=overall, reverse=True)
+            self.put(db, league, "freeagent", [free_agent_record(p, league, n) for n, p in enumerate(pool)])
+            log.info("gmc: league %d: %d free agents", league, len(pool))
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'freeagents')", (league,))
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
             return 404, {"error": "no such league"}
         self.fix_years(db, league)
+        self.fix_free_agents(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -670,7 +728,102 @@ class GmConnected:
             return self.player_route(db, league, rest, q, b)
         if rest.startswith("stats/") or "/boxscore/" in rest:
             return self.stats_route(db, league, rest, q, b)
+        if rest.startswith("trades/") or rest.endswith("/processtick"):
+            return self.trade_route(db, league, rest, q, b, me)
+        if rest == "fa/list":
+            return 200, {"players": self.free_agents(db, league, q)}
+        m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
+        if m:  # one item (the collection route took the id for a team and emptied the whole mailbox)
+            mail = self.doc_map(db, league, "mailBoxItem")
+            gone = [k for k, d in mail.items() if d.get("mailBoxItemId") == int(m.group(1))]
+            db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+                           [(league, k) for k in gone])
+            for k in gone:
+                del mail[k]
+            return 200, {}
         return self.collection_route(db, league, rest, q, b, me)
+
+    # --- free agents -------------------------------------------------------------------------------
+    def free_agents(self, db, league, q):
+        """fa/list?ufa=-1&rfa=2&firstResult=&maxResults=: one page of the league's free agents, the
+        players whose contract status (bio contStatus) is one of the two asked for (-1: unsigned, 2:
+        restricted), by player id. Every Free Agents screen and the trade screens' free agents read
+        this (the game pages it until a page comes back short); unanswered, they were all empty."""
+        wanted = {int(v) for k, v in q.items() if k in ("ufa", "rfa") and re.fullmatch(r"-?\d+", v)}
+        mine = sorted((p for p in self.docs(db, league, "players") if p["bio"].get("contStatus") in wanted),
+                      key=lambda p: p["bio"]["playerId"])
+        first = int(q.get("firstResult", 0))
+        return [served_player(p) for p in mine[first:first + int(q.get("maxResults", 100))]]
+
+    # --- trades --------------------------------------------------------------------------------------
+    # A trade is a mailbox item ({..., locString TXT_UNICORN_TRADE, metaData: a JSON list of the
+    # traded items {teamid (the team giving it), playerid, draftRound, draftYear, draftTeam, itemType
+    # (1 a player, 2 a draft pick), cpuTrade, retainedSal}}). trades/cpu/add: one the CPU team took
+    # ("your new players will arrive during the next game period"); trades/add: one offered to
+    # another GM (trades/<id>/accept, a commissioner's trades/<id>/approve). An advance asks the
+    # service to process the accepted ones (mailboxitem/processtick with trade_gm_accept among its
+    # types): they become trade_accept, which the advance then lists and carries out itself. Left
+    # unanswered, no trade ever went through.
+    def trade_route(self, db, league, rest, q, b, me):
+        if rest.endswith("/processtick"):
+            if rest == "mailboxitem/processtick":
+                self.process_mail(db, league, set(b.get("listString") or []) if isinstance(b, dict) else set())
+            return 200, {}
+        m = re.fullmatch(r"trades(/cpu(?:/user|/cpu)?)?/add", rest)
+        if m:
+            cpu = m.group(1) is not None
+            item = self.new_mail(db, league, b if isinstance(b, dict) else {}, me,
+                                 TRADE_ACCEPTED if cpu else TRADE_REQUEST)
+            log.info("gmc: league %d trade %d (%s) from %s: %s", league, item["mailBoxItemId"],
+                     item["mailBoxItemType"], me, item.get("metaData"))
+            return 200, item
+        m = re.fullmatch(r"trades/(-?\d+)/(accept|approve)", rest)
+        if m:
+            item = self.mail_by_id(db, league, int(m.group(1)))
+            if item is not None:
+                self.replace_mail(db, league, dict(item, mailBoxItemType=TRADE_ACCEPTED))
+                log.info("gmc: league %d trade %s %sed", league, m.group(1), m.group(2))
+            return 200, {}
+        log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+        return 200, {}
+
+    def mail_by_id(self, db, league, item_id):
+        return next((d for d in self.docs(db, league, "mailBoxItem") if d.get("mailBoxItemId") == item_id), None)
+
+    def replace_mail(self, db, league, item):
+        """A changed mailbox item, stored in its place (the mailbox is a log: put() adds a record)."""
+        mail = self.doc_map(db, league, "mailBoxItem")
+        key = next((k for k, d in mail.items() if d.get("mailBoxItemId") == item.get("mailBoxItemId")), None)
+        if key is None:
+            self.put(db, league, "mailBoxItem", [item])
+            return
+        db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+                   (json.dumps(item, ensure_ascii=False), league, key))
+        mail[key] = item
+
+    def new_mail(self, db, league, item, me, kind):
+        """A new mailbox item: its own id, this league's, the time now, the asker as its sender."""
+        top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, "mailBoxItem")), default=0)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league,
+                    creationYear=now.year, creationMonth=now.month - 1, creationDay=now.day - 1,
+                    creationHour=now.hour, creationMinute=now.minute, creationSecond=now.second)
+        if item.get("senderId", -1) == -1 and me:
+            item["senderId"] = me
+        self.put(db, league, "mailBoxItem", [item])
+        return item
+
+    def process_mail(self, db, league, kinds):
+        """mailboxitem/processtick: the accepted trades become trade_accept (the advance lists those and
+        moves the players). Contract offers need nothing: the advance decides them, signs the player
+        and marks his free agent record signed (availableStatus 0) itself."""
+        if TRADE_ACCEPTED not in kinds:
+            return
+        done = [dict(d, mailBoxItemType=TRADE_DONE) for d in self.docs(db, league, "mailBoxItem")
+                if d.get("mailBoxItemType") == TRADE_ACCEPTED]
+        for d in done:
+            self.replace_mail(db, league, d)
+            log.info("gmc: league %d trade %d goes through", league, d["mailBoxItemId"])
 
     def set_today(self, db, league, info):
         """The league's date (state 0: a day number) is the start of its current period: a GM
@@ -777,28 +930,23 @@ class GmConnected:
 
     # --- an advance (the commissioner's game simulates the next schedule period) -----------------
     def tick_route(self, db, league, step, info, settings):
-        """An advance. start: keep the league as it is (restore puts it back) and make the period
-        the one that begins on the league's date (state 0); the game plays it, which moves its
-        date past it. end: the next period begins on the date the game reached (it writes state 0;
-        else the day after the period)."""
+        """An advance. start: keep the league as it is (restore puts it back). The commissioner's
+        game plays the period from the league's date to the period's end, then posts the next
+        period (update: tickStart = the day after, its new date) and its date (state 0) itself.
+        The service once also moved the period here, at start and again at end: on top of the
+        game's own move, every advance after the first skipped a period's games (rig: 12-25 Oct
+        never played; league 16 on the server went 26 Sep, 12 Oct, 9 Nov)."""
         if step == "start":
             for t in ("docs", "states"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
             db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
-            today = self.today(db, league, info)
-            if today is not None:
-                self.set_period(db, league, info, settings, today)
-                log.info("gmc: league %d advance from day %d", league, today)
+            log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
             for t in ("docs", "states", "info"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
-            if "tickEndYear" in info:
-                end = day_number(game_date(info["tickEndYear"], info["tickEndMonth"], info["tickEndDay"]))
-                today = self.today(db, league, info)
-                self.set_period(db, league, info, settings, today if today is not None and today > end else end + 1)
-            log.info("gmc: league %d advance done", league)
+            log.info("gmc: league %d advance done (day %s)", league, self.today(db, league, info))
             return 200, {}
         if step == "restore":
             row = db.execute("SELECT info FROM gmc_tick_info WHERE league = ?", (league,)).fetchone()
@@ -822,14 +970,6 @@ class GmConnected:
         if "tickStartYear" in info:
             return day_number(game_date(info["tickStartYear"], info["tickStartMonth"], info["tickStartDay"]))
         return None
-
-    def set_period(self, db, league, info, settings, start_day):
-        """The period that begins on `start_day` (settings gametimeticklength long); the league's date."""
-        start = DAY_ZERO + datetime.timedelta(days=start_day)
-        last = start + datetime.timedelta(days=period_days(settings) - 1)
-        info.update(tick_fields("tickStart", start), **tick_fields("tickEnd", last))
-        db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
-        db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, start_day))
 
     # --- stats -----------------------------------------------------------------------------------
     # A played or simulated game's box score (periodType/<season|playoffs>/game/<id>/boxscore/update)
@@ -894,7 +1034,7 @@ class GmConnected:
     # --- players ---------------------------------------------------------------------------------
     def put_players(self, db, league, records):
         """Add or update players (a record's sections replace the stored ones)."""
-        known = {str(x["bio"]["playerId"]): x for x in self.docs(db, league, "players")}
+        known = self.doc_map(db, league, "players")  # stored by str(playerId) (doc_key)
         out = []
         for rec in records:
             if not isinstance(rec, dict) or "playerId" not in rec.get("bio", {}):
@@ -934,6 +1074,9 @@ class GmConnected:
                 db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'players' AND key = ?",
                                [(league, x) for x in gone])
             return 200, {}
+        m = re.fullmatch(r"player/contract/remaining/(\d+)/list", rest)
+        if m:
+            return 200, {"players": contract_remaining(self.docs(db, league, "players"), int(m.group(1)))}
         if rest == "player/injured/list":
             return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
@@ -975,6 +1118,14 @@ class GmConnected:
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
             if root == "newsItems" and verb == "add":
                 items = self.stamped_news(db, league, items, me)
+            if root == "mailBoxItem":
+                # The game's own mail (an advance's "your offer was accepted") comes without an id:
+                # one each, so the mailbox can delete it.
+                top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, root)), default=0)
+                for x in items:
+                    if x.get("mailBoxItemId", -1) in (-1, None):
+                        top += 1
+                        x["mailBoxItemId"] = top
             self.put(db, league, root, items)
             return 200, {}
         if verb in ("delete", "deleteall", "drop"):
@@ -1003,22 +1154,9 @@ def game_date(year, month, day):
     return datetime.date(year, month + 1, day + 1)
 
 
-DAY_ZERO = datetime.date(1900, 1, 1)  # the game's day numbers count from it
-
-
 def day_number(d):
     """The game's day number of a date (days since 1900-01-01: 2015-09-11 is 42256)."""
     return (d - datetime.date(1900, 1, 1)).days
-
-
-def tick_fields(prefix, d):
-    return {f"{prefix}Day": d.day - 1, f"{prefix}Month": d.month - 1, f"{prefix}Year": d.year}
-
-
-def period_days(settings):
-    """The league's schedule period (settings gametimeticklength: 1-4 weeks; 0 a few days)."""
-    weeks = int(settings.get("gametimeticklength", 2) or 0)
-    return 7 * weeks if weeks > 0 else 3
 
 
 def served_player(p):
@@ -1069,8 +1207,14 @@ RATING_BASE = 36            # the game's tables (and so these records) keep a ra
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
 SALARY_CAP = 71_400_000     # the game's own cap
 GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
+POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posType (forward, defense, goalie)
+MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
+SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
+# Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
+# the GM, waiting for the next advance), and processed (the advance carries it out).
+TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", "trade_accept"
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
 # when it reads a player (sub_831D0FF8) and takes it off when it writes one (sub_831E0800); a template made
@@ -1115,6 +1259,47 @@ YEAR_FIXES = {"players": player_years, "draftPick": pick_years}
 def overall(p):
     a = p.get("attributesSkater") or p.get("attributesGoalie") or {}
     return a.get("p_overall", a.get("g_overall", 0)) + RATING_BASE
+
+
+AVAILABLE = 1  # a free agent record's availableStatus that Free Agents lists (0, 2, 3: left out; rig-checked)
+UNSIGNED = -1  # bio contStatus of a player with no contract (2: a restricted free agent)
+NHL_TEAM_COUNT = 30  # playerInterestRank / playerInterestInTeam: one per NHL team
+
+
+def contract_remaining(players, years):
+    """player/contract/remaining/<years>/list: Upcoming Free Agents' players (sub_82B26AC8 reads it in GM
+    Connected; offline it is a database query). Each signed player with `years` seasons left on his
+    contract, as {playerId, contStatus, ufaYear, teamID, position}. The game sorts them itself: UFA when
+    the current year + years reaches ufaYear + 1900, else RFA; NHL or AHL by team; contStatus 1 left
+    out. Unanswered, the screen was empty for every filter."""
+    out = []
+    for p in players:
+        b = p["bio"]
+        if b.get("teamID", -1) < 0 or b.get("contStatus", 0) == UNSIGNED or b.get("contCurrLen", 0) != years:
+            continue
+        out.append({"playerId": b["playerId"], "contStatus": b.get("contStatus", 0),
+                    "ufaYear": record_year(b.get("ufaYear", -1)), "teamID": b["teamID"],
+                    "position": b.get("position", 0)})
+    return sorted(out, key=lambda r: r["playerId"])
+
+
+def free_agent_record(p, league, rank):
+    """A freeagent record (the game's descriptor) for an unsigned player: available, signed by nobody,
+    asking his last contract's money for a year, equally interested in every team."""
+    b = p["bio"]
+    asking = max(b.get("contCurrVal", 0), MIN_CONTRACT_UNITS)
+    rec = {"playerId": b["playerId"], "competitionId": league, "salary": asking, "adjTradEval": 0,
+           "tradeQualityTier": 0, "tradeAgeTier": 0, "posType": POS_TYPE.get(b.get("position"), 0),
+           "age": SEASON_YEAR - GAME_YEAR_BASE - record_year(b.get("birthYear", SEASON_YEAR - GAME_YEAR_BASE - 25)),
+           "overallRtg": overall(p), "potentialRtg": overall(p), "rightSideFlag": 0, "fromZone": 0,
+           "restrictedStatus": 0, "expectedCash": asking, "expectedYears": 1, "entryLevelOnly": 0,
+           "twoWayInterest": 0, "originalTeamId": -1, "signedTeamId": -1, "availableStatus": AVAILABLE,
+           "seasonCompletionMod": 0, "qualifyDate": 0, "responseReviewDate": 0, "signedDate": 0,
+           "hasNonQualifyingOffer": 0, "playerRole": 0, "sortPosition": rank}
+    rec.update({f"importanceFactors{n}": 0 for n in range(8)})
+    rec.update({f"playerInterestRank{n}": n for n in range(NHL_TEAM_COUNT)})
+    rec.update({f"playerInterestInTeam{n}": 50 for n in range(NHL_TEAM_COUNT)})
+    return rec
 
 
 def average(ps, best=None):
