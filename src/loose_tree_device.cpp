@@ -37,6 +37,7 @@
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
 #include "src/online/observer.h"
+#include "src/online/online.h"
 #include "src/spectate_ui.h"
 
 namespace nhllegacy {
@@ -261,6 +262,7 @@ class LooseTreeEntry final : public fs::Entry {
     }
     // Env-gated (checked once); the default path logs nothing.
     nhl::fast_boot::OnAssetOpen(path());
+    nhl::online::OnAssetOpen(path());  // the main menu: the player's own roster again
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
     if (log_asset_opens) {
