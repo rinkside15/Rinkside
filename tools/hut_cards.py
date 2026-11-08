@@ -84,9 +84,18 @@ def clamp(v, lo=40, hi=99):
 
 def art_teams(game):
     """Teams the game has jersey art for (a card of another team stops HUT's lists waiting for
-    its pictures)."""
+    its pictures). The art counts teams as the game and the cards do, from 0 (jersey_1_0 is
+    Anaheim's, jersey_1_31 Vegas's): the roster's team id less one. The card set once checked the
+    roster's id instead, which left Vegas out; the teams that check let in stay (their cards show,
+    and clubs own them)."""
     art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
     return {int(p.name.split("_")[2]) for a in art for p in (a / "jerseys").glob("jersey_*_*_*.big")}
+
+
+def has_art(card_team, art):
+    """Whether a card of this team (counted from 0) goes in the set: the art has its team, or the
+    team after it (the old check, kept so no club loses a card it has)."""
+    return card_team in art or card_team + 1 in art
 
 
 def ratings_of(db):
@@ -133,7 +142,7 @@ def cards(db, old, teams, photos_only=False):
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
-        if not pid or not team or team not in teams or pid in have or pid not in ratings or (photos_only and not bio.get(i, "hasportrait")):
+        if not pid or not team or not has_art(team - 1, teams) or pid in have or pid not in ratings or (photos_only and not bio.get(i, "hasportrait")):
             continue
         out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
         have.add(pid)
@@ -158,7 +167,7 @@ def legacy_cards(orig, db, old, teams):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
         if pid in LEGENDS and pid in ratings and now.get(pid, (None, None, 0))[1] == bio.get(i, "lastname"):
             team = LEGENDS[pid]
-        elif not pid or not 1 <= team <= 30 or team not in teams or pid not in ratings or pid in have:
+        elif not pid or not 1 <= team <= 30 or not has_art(team - 1, teams) or pid not in ratings or pid in have:
             continue
         if now.get(pid, (None, None, 0))[:2] != (bio.get(i, "firstname"), bio.get(i, "lastname")) or not now[pid][2]:
             continue
@@ -211,15 +220,15 @@ def filter_dump(src, dst, keep):
 
 def team_cards(game, static):
     """Jersey and logo cards only for teams the game has the art for (a card without it
-    stops HUT's item lists waiting for the picture; a card's team counts from 0, the art's
-    as the roster's from 1)."""
+    stops HUT's item lists waiting for the picture; a card's team counts from 0, as the
+    art's does: see art_teams)."""
     art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
     jerseys = art_teams(game)
     logos = {p.stem[1:] for a in art for p in (a / "teamlogos").glob("t*.big")}
     kits = filter_dump(static / "source" / "nhl12_kitcards.sql", static / "fcc12_kitcards.sql",
-                       lambda r: int(r["teamid"]) + 1 in jerseys)
+                       lambda r: has_art(int(r["teamid"]), jerseys))
     badges = filter_dump(static / "source" / "nhl12_badges.sql", static / "fcc12_badges.sql",
-                         lambda r: str(int(r["teamid"]) + 1) in logos)
+                         lambda r: has_art(int(r["teamid"]), {int(t) for t in logos if t.isdigit()}))
     return kits, badges
 
 
