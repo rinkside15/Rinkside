@@ -215,6 +215,17 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("POST", "freeagent/delete", {"listPlayerId": [100, 101, 102, 103, 104]})
         self.assertEqual(self.league_call("GET", "freeagent/list")[1], {})
 
+    def test_upcoming_free_agents(self):
+        # player/contract/remaining/<years>/list: signed players with that many seasons left
+        self.league_call("POST", "player/update/skaters", {"players": [
+            {"bio": {"playerId": 0, "contCurrLen": 1, "ufaYear": 116}},
+            {"bio": {"playerId": 10, "contCurrLen": 2, "ufaYear": 2014}}]})
+        one = self.league_call("GET", "player/contract/remaining/1/list")[1]["players"]
+        self.assertEqual([(r["playerId"], r["ufaYear"], r["teamID"]) for r in one], [(0, 116, 0)])
+        two = self.league_call("GET", "player/contract/remaining/2/list")[1]["players"]
+        self.assertEqual([(r["playerId"], r["ufaYear"]) for r in two], [(10, 114)])  # years since 1900
+        self.assertEqual(set(two[0]), {"playerId", "contStatus", "ufaYear", "teamID", "position"})
+
     def test_cpu_trade_goes_through_at_the_next_advance(self):
         items = [{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]
         offer = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,

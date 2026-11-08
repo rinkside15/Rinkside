@@ -1074,6 +1074,9 @@ class GmConnected:
                 db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'players' AND key = ?",
                                [(league, x) for x in gone])
             return 200, {}
+        m = re.fullmatch(r"player/contract/remaining/(\d+)/list", rest)
+        if m:
+            return 200, {"players": contract_remaining(self.docs(db, league, "players"), int(m.group(1)))}
         if rest == "player/injured/list":
             return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
@@ -1261,6 +1264,23 @@ def overall(p):
 AVAILABLE = 1  # a free agent record's availableStatus that Free Agents lists (0, 2, 3: left out; rig-checked)
 UNSIGNED = -1  # bio contStatus of a player with no contract (2: a restricted free agent)
 NHL_TEAM_COUNT = 30  # playerInterestRank / playerInterestInTeam: one per NHL team
+
+
+def contract_remaining(players, years):
+    """player/contract/remaining/<years>/list: Upcoming Free Agents' players (sub_82B26AC8 reads it in GM
+    Connected; offline it is a database query). Each signed player with `years` seasons left on his
+    contract, as {playerId, contStatus, ufaYear, teamID, position}. The game sorts them itself: UFA when
+    the current year + years reaches ufaYear + 1900, else RFA; NHL or AHL by team; contStatus 1 left
+    out. Unanswered, the screen was empty for every filter."""
+    out = []
+    for p in players:
+        b = p["bio"]
+        if b.get("teamID", -1) < 0 or b.get("contStatus", 0) == UNSIGNED or b.get("contCurrLen", 0) != years:
+            continue
+        out.append({"playerId": b["playerId"], "contStatus": b.get("contStatus", 0),
+                    "ufaYear": record_year(b.get("ufaYear", -1)), "teamID": b["teamID"],
+                    "position": b.get("position", 0)})
+    return sorted(out, key=lambda r: r["playerId"])
 
 
 def free_agent_record(p, league, rank):
