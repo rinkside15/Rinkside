@@ -20,9 +20,10 @@ import matchserver  # noqa: E402
 API = "protected/competition/{}/"
 
 
-def player(pid, team, org, pos=0, contract=200):
+def player(pid, team, org, pos=0, contract=200, status=0):
     bio = {"playerId": pid, "teamID": team, "proTeamID": org, "position": pos, "firstname": "P",
-           "lastname": f"N{pid}", "birthYear": 1990, "contCurrVal": contract, "contCurr2Way": 0}
+           "lastname": f"N{pid}", "birthYear": 1990, "contCurrVal": contract, "contCurr2Way": 0,
+           "contStatus": status}
     rec = {"bio": bio}
     if pos == 4:
         rec["attributesGoalie"] = {"g_overall": 40}
@@ -40,7 +41,7 @@ def template():
                       "artID": t, "league": 0 if t < 2 else 1, "ahlAffiliate": t + 2 if t < 2 else -1,
                       "roster": roster})
     players = [player(t * 10 + k, t, t % 2, 4 if k == 1 else 0) for t in range(4) for k in range(2)]
-    players += [player(100 + k, -1, -1) for k in range(5)]
+    players += [player(100 + k, -1, -1, status=-1) for k in range(5)]
     return {"teams": teams, "players": players, "nhlTeams": 2,
             "schedule": [{"league": 0, "homeTeamId": 0, "awayTeamId": 1, "month": 9, "day": 9, "round": 0},
                          {"league": 0, "homeTeamId": 1, "awayTeamId": 0, "month": 1, "day": 4, "round": 0}],
@@ -171,25 +172,106 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(self.league_call("GET", "mailboxitem/list?status=unread&count=true")[1], {"number": 0})
         self.league_call("POST", "freeagent/update", {"freeagent": [{"playerId": 100, "salary": 1}, {"playerId": 101}]})
         self.league_call("POST", "freeagent/delete", {"listPlayerId": [100]})
-        self.assertEqual([f["playerId"] for f in self.league_call("GET", "freeagent/list")[1]["freeagent"]], [101])
+        pool = {f["playerId"]: f for f in self.league_call("GET", "freeagent/list")[1]["freeagent"]}
+        self.assertNotIn(100, pool)
+        self.assertEqual(sorted(pool), [101, 102, 103, 104])
 
-    def test_advance_plays_from_the_league_date_and_restore_undoes_it(self):
+    def test_advance_keeps_the_games_period_and_restore_undoes_it(self):
         self.league_call("POST", "update", {"tickStartDay": 8, "tickStartMonth": 8, "tickStartYear": 2015,
-                                            "tickEndDay": 9, "tickEndMonth": 8, "tickEndYear": 2015})
+                                            "tickEndDay": 21, "tickEndMonth": 8, "tickEndYear": 2015})
         today = lambda: self.league_call("POST", "states/list", {"states": [{"type": 0, "tier": 0}]})[1]["states"][0]["value"]
         period = lambda: (lambda c: (c["tickStartDay"], c["tickStartMonth"], c["tickEndDay"], c["tickEndMonth"]))(
             self.league_call("GET", "info")[1]["competition"])
         self.assertEqual(today(), 42254)  # 2015-09-09
         self.league_call("GET", "tickprocessing/start")
-        self.assertEqual(period(), (8, 8, 21, 8))  # two weeks from the league's date
+        self.assertEqual(period(), (8, 8, 21, 8))  # the service leaves the period alone
         self.league_call("POST", "player/0/update", {"bio": {"playerId": 0, "jersey": 99}})
+        self.league_call("POST", "update", {"tickStartDay": 22, "tickStartMonth": 8, "tickStartYear": 2015,
+                                            "tickEndDay": 5, "tickEndMonth": 9, "tickEndYear": 2015})
         self.league_call("GET", "tickprocessing/restore")
-        self.assertEqual((period(), today()), ((8, 8, 9, 8), 42254))
+        self.assertEqual((period(), today()), ((8, 8, 21, 8), 42254))
         self.assertNotIn("jersey", self.league_call("GET", "player/0/info")[1]["bio"])
+        # The game plays 9-22 Sep, posts the next period and its date; the end moves nothing more
+        # (it once rolled on another period, and every advance skipped one).
         self.league_call("GET", "tickprocessing/start")
-        self.league_call("POST", "states/update", {"states": [{"type": 0, "tier": 0, "value": 42268}]})  # the game's
+        self.league_call("POST", "update", {"tickStartDay": 22, "tickStartMonth": 8, "tickStartYear": 2015,
+                                            "tickEndDay": 5, "tickEndMonth": 9, "tickEndYear": 2015})
+        self.league_call("POST", "states/update", {"states": [{"type": 0, "tier": 0, "value": 42268}]})
         self.league_call("GET", "tickprocessing/end")
-        self.assertEqual((period(), today()), ((22, 8, 5, 9), 42268))  # the next two weeks
+        self.assertEqual((period(), today()), ((22, 8, 5, 9), 42268))
+
+    def test_free_agents(self):
+        # fa/list: the unsigned players (contStatus -1 or 2), paged
+        page = self.league_call("GET", "fa/list?ufa=-1&rfa=2&firstResult=0&maxResults=3")[1]["players"]
+        self.assertEqual([p["bio"]["playerId"] for p in page], [100, 101, 102])
+        page = self.league_call("GET", "fa/list?ufa=-1&rfa=2&firstResult=3&maxResults=3")[1]["players"]
+        self.assertEqual([p["bio"]["playerId"] for p in page], [103, 104])
+        # the pool Free Agents lists: every one available (availableStatus 1), signed by nobody
+        pool = self.league_call("GET", "freeagent/list?firstresult=0&numrecords=150")[1]["freeagent"]
+        self.assertEqual(sorted(f["playerId"] for f in pool), [100, 101, 102, 103, 104])
+        self.assertTrue(all(f["availableStatus"] == 1 and f["signedTeamId"] == -1 for f in pool))
+        self.assertEqual(pool[0]["salary"], 200)
+        # made once: what the game does to it stays
+        self.league_call("POST", "freeagent/delete", {"listPlayerId": [100, 101, 102, 103, 104]})
+        self.assertEqual(self.league_call("GET", "freeagent/list")[1], {})
+
+    def test_upcoming_free_agents(self):
+        # player/contract/remaining/<years>/list: signed players with that many seasons left
+        self.league_call("POST", "player/update/skaters", {"players": [
+            {"bio": {"playerId": 0, "contCurrLen": 1, "ufaYear": 116}},
+            {"bio": {"playerId": 10, "contCurrLen": 2, "ufaYear": 2014}}]})
+        one = self.league_call("GET", "player/contract/remaining/1/list")[1]["players"]
+        self.assertEqual([(r["playerId"], r["ufaYear"], r["teamID"]) for r in one], [(0, 116, 0)])
+        two = self.league_call("GET", "player/contract/remaining/2/list")[1]["players"]
+        self.assertEqual([(r["playerId"], r["ufaYear"]) for r in two], [(10, 114)])  # years since 1900
+        self.assertEqual(set(two[0]), {"playerId", "contStatus", "ufaYear", "teamID", "position"})
+
+    def test_cpu_trade_goes_through_at_the_next_advance(self):
+        items = [{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]
+        offer = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,
+                 "competitionId": 0, "status": "", "metaData": json.dumps(items)}
+        status, item = self.league_call("POST", "trades/cpu/add", offer)
+        self.assertEqual((status, item["mailBoxItemId"], item["mailBoxItemType"], item["senderId"]),
+                         (200, 1, "trade_gm_accept", 7))
+        accepted = lambda: self.league_call("GET", "mailboxitem/list?mailBoxItemType=trade_accept")[1]
+        self.league_call("POST", "mailboxitem/processtick?endoftick=true", {"listString": ["waiver_request"]})
+        self.assertEqual(accepted(), {})
+        # the advance's processtick makes it trade_accept; the advance lists those and moves the players
+        self.league_call("POST", "mailboxitem/processtick?endoftick=true",
+                         {"listString": ["fa_offer_accept", "trade_request", "trade_gm_accept"]})
+        self.assertEqual([(m["mailBoxItemId"], json.loads(m["metaData"])) for m in accepted()["mailBoxItem"]],
+                         [(1, items)])
+        self.assertEqual(len(self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]), 1)  # in its place
+
+    def test_mail_ids_and_deleting_one(self):
+        # the game's own mail comes without an id
+        self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [{"mailBoxItemType": "fa_offer_accept"}]})
+        self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [{"mailBoxItemType": "member_mail"}]})
+        mail = self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]
+        self.assertEqual(sorted(m["mailBoxItemId"] for m in mail), [1, 2])
+        self.league_call("GET", "mailboxitem/1/delete")  # one item (it once emptied the whole mailbox)
+        mail = self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]
+        self.assertEqual([m["mailBoxItemId"] for m in mail], [2])
+
+    def test_writes_keep_the_parsed_records(self):
+        self.league_call("GET", "team/0/players")  # parsed now
+        self.league_call("POST", "player/update/skaters", {"players": [{"bio": {"playerId": 0, "jersey": 77}}]})
+        org = {p["bio"]["playerId"]: p for p in self.league_call("GET", "team/0/players")[1]["players"]}
+        self.assertEqual((org[0]["bio"]["jersey"], org[0]["bio"]["lastname"]), (77, "N0"))
+        self.league_call("GET", "schedule/list?startYear=2015")  # made (and parsed)
+        self.league_call("POST", "schedule/add/game", {"league": 0, "homeTeamId": 1, "awayTeamId": 0,
+                                                       "year": 2016, "month": 2, "day": 1, "round": 0})
+        self.assertEqual(len(self.league_call("GET", "schedule/list")[1]["schedule"]), 3)
+        self.assertEqual(self.league_call("GET", "player/0/info")[1]["bio"]["jersey"], 77)
+
+    def test_only_a_few_leagues_stay_parsed(self):
+        leagues = [self.league] + [self.call("POST", "protected/global/competition/add", {"name": f"L{n}", "teamid": 0})[1]
+                                   ["competitionId"] for n in range(4)]
+        for league in leagues:
+            self.call("GET", API.format(league) + "team/0/players")
+        cached = {key[0] for key in self.svc.store.cache}
+        self.assertEqual(cached, set(leagues[-gmconnected.Store.CACHED_LEAGUES:]))
+        self.assertEqual(len(self.call("GET", API.format(leagues[0]) + "team/0/players")[1]["players"]), 4)
 
     def test_box_scores_feed_the_stats(self):
         box = {"hometeamstats": {"team_id": 0, "year": 0, "league": 0, "reg_w": 1},
