@@ -979,7 +979,16 @@ class MatchServerTest(unittest.TestCase):
 
         # Refused: not verified; not a player of that game.
         self.assertEqual(struct.unpack_from("<QBB", join(u), 8), (77, 1, 0))
+        # D asks for game 77 but plays game 78: joined to 78.
+        self.assertEqual(struct.unpack_from("<QBB", join(d), 8), (78, 0, 0))
+        # In no game at all: refused.
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
         self.assertEqual(struct.unpack_from("<QBB", join(d), 8), (77, 2, 0))
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]},
+                                   {"id": "78", "players": ["VoiceD"]}])
+        # Joining under a game the player isn't in (a stale one in the game's list): the server
+        # answers with the player's own game, which the game then uses.
+        self.assertEqual(struct.unpack_from("<QBB", join(a, 999), 8), (77, 0, 0))
         # Joined; the second sees the first in the roster.
         self.assertEqual(struct.unpack_from("<QBB", join(a), 8), (77, 0, 0))
         roster = join(b)

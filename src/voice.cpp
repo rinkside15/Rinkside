@@ -280,7 +280,7 @@ class Engine {
       uint16_t seq;
       std::memcpy(&seq, p + 40, 2);
       const uint8_t flags = uint8_t(p[42]);
-      if (game != game_.load() || !joined_.load()) return;
+      if (game != voice_game_.load() || !joined_.load()) return;
       Receive(xuid, name, seq, flags, reinterpret_cast<const uint8_t*>(p + 44), size_t(n - 44));
     }
   }
@@ -395,15 +395,18 @@ class Engine {
     talkers_.clear();
     problem_.clear();
     joined_at_.store({});
+    voice_game_.store(0);
   }
 
   void OnRoster(const char* p, int n) {
     uint64_t game;
     std::memcpy(&game, p + 8, 8);
-    if (game != game_.load()) return;
+    if (!game_.load()) return;  // left meanwhile
     const uint8_t status = uint8_t(p[16]);
     std::lock_guard lock(mutex_);
     if (status == 0) {
+      if (game != voice_game_.exchange(game) && game != game_.load())
+        REXLOG_INFO("[voice] the server put us in game {} (the game listed {} first)", game, game_.load());
       joined_at_.store(Clock::now());
       problem_.clear();
       std::vector<Member> roster;
@@ -559,7 +562,7 @@ class Engine {
     uint8_t packet[16 + kMaxPayload];
     const int bytes = opus_encode_float(encoder_, frame_.data(), kFrame, packet + 12, int(kMaxPayload));
     if (bytes <= 0) return;
-    const uint64_t game = game_.load();
+    const uint64_t game = voice_game_.load();
     const uint16_t seq = seq_++;
     std::memcpy(packet, &game, 8);
     std::memcpy(packet + 8, &seq, 2);
@@ -611,9 +614,17 @@ class Engine {
     }
     for (size_t i = 0; i < n; ++i) out[i] = std::tanh(out[i]);  // several talkers at once never clip hard
     if (dump_) dump_->Write(out, n);
+    static const bool silent = [] {
+      const char* v = std::getenv("NHL_VOICE_SILENT");
+      return v && std::strcmp(v, "1") == 0;
+    }();
+    if (silent) std::fill(out, out + n, 0.0f);  // tests: heard (and dumped), not played
   }
 
   std::atomic<uint64_t> game_{0};
+  // The game voice is joined to, as the server named it (it can differ from game_ when the
+  // GameManager listed another game first); frames go out and are taken under this id.
+  std::atomic<uint64_t> voice_game_{0};
   std::atomic<bool> joined_{false}, active_{false}, on_air_{false};
   std::atomic<float> level_{0.0f};
   std::atomic<Clock::time_point> joined_at_{};

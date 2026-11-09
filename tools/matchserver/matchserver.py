@@ -1779,7 +1779,12 @@ class Tunnel(threading.Thread):
                 log.info("tunnel: voice: %s left game %s", user[1], old[0])
         elif not user:
             status = 1
-        elif (players := self._voice_players(game_id)) is None or user[1].lower() not in players:
+        elif ((players := self._voice_players(game_id)) is None or user[1].lower() not in players) and not (
+                # The game picks the first game its GameManager lists, which could be a stale or
+                # other one: the player's own game (Blaze presence) is the one, and the roster
+                # answer names it, so the game sends and listens under that id from then on.
+                self.presence is not None and (actual := self.presence.game_of(user[1])) is not None
+                and (players := self._voice_players(actual)) is not None and (game_id := actual)):
             status = 2
         else:
             # A re-join (every 2 s) keeps the rate limit's tokens; only a new join is logged.
@@ -2058,6 +2063,14 @@ class Presence:
             if time.time() - self._at > PRESENCE_TTL:
                 return None
             return self._game_players.get(game_id)
+
+    def game_of(self, username: str) -> int | None:
+        """The game a player is in (the first, should the Blaze server list them in two)."""
+        name = username.lower()
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return None
+            return next((g for g, players in self._game_players.items() if name in players), None)
 
     def queues(self) -> dict[str, int]:
         """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""

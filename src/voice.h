@@ -26,6 +26,7 @@
 //   NHL_VOICE_TONE=<hz>     send a sine tone instead of the microphone (always on air)
 //   NHL_VOICE_DUMP=<file>   write what is played to a .wav (16-bit, 48 kHz mono)
 //   NHL_VOICE_STATS=1       log packet counts every 10 s
+//   NHL_VOICE_SILENT=1      play nothing (with NHL_VOICE_DUMP: tests that don't make noise)
 //   NHL_VOICE_LOOPBACK=1    offline: what is sent comes straight back from "Echo"
 //   NHL_VOICE_MIC_MUTED=<1|profile name>  start with the microphone muted (all copies,
 //                           or only the copy signed in as that profile)

@@ -314,7 +314,7 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
     const float cy = y + h / 2;
     DrawPerson(draw, imgui_drawer(), name, ImVec2(x + pop_pad + face / 2, y + pop_pad + face / 2), face, a,
                Col(p.ink), Col(p.ground), Bold());
-    Text(draw, Bold(), name_size, ImVec2(x + text_x, cy - text_size * 0.62f), NameColor(name, a), name.c_str());
+    Text(draw, Bold(), name_size, ImVec2(x + text_x, cy - ns.y / 2), NameColor(name, a), name.c_str());
     MicGlyph(draw, ImVec2(x + text_x + ns.x + 8.0f * scale + mic / 2, cy), mic, Col(p.red, a), false, 0);
     y += h + gap;
   }
