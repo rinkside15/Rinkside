@@ -1336,6 +1336,27 @@ class MatchServerTest(unittest.TestCase):
         self.assertTrue(body["username"].startswith("puck_head"))
         self.assertTrue(matchserver.USERNAME_RE.match(body["username"]))
 
+    def test_discord_sign_up_drops_a_refused_name(self):
+        self.discord_on({"c1": {"id": "43", "username": "big.d1ck", "name": "x", "avatar": "x"},
+                         "c2": {"id": "44", "username": "__ab__cd__", "name": "y", "avatar": "y"}})
+        name = self.discord_flow("c1")[1][1]["username"]
+        self.assertTrue(name.startswith("player"), name)
+        self.assertIsNone(matchserver.name_problem(name))
+        self.assertEqual(self.discord_flow("c2")[1][1]["username"], "ab_cd")
+
+    def test_refused_usernames(self):
+        for name in ("f_u_c_k", "Sh1tHead", "xXbigdickXx", "has space", "name\n", "dash-name", "ab",
+                     "sixteen_chars_xx", "_lead", "two__under", "1234"):
+            with self.subTest(name=name):
+                status, body = self.call("POST", "/api/register", {"username": name, "password": "correct horse"})
+                self.assertEqual(status, 400, body)
+        token = self.register("Clean_Name")
+        for name in ("Fuuuck_U", "n1gg4", "bad name"):
+            with self.subTest(rename=name):
+                status, body = self.call("POST", "/api/account/username", {"username": name}, token=token)
+                self.assertEqual(status, 400, body)
+        self.assertEqual(self.call("GET", "/api/me", token=token)[1]["username"], "Clean_Name")
+
     def test_discord_link_existing_account(self):
         token = self.register("Erin")
         other = self.register("Frank")
