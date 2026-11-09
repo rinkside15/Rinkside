@@ -95,6 +95,9 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - the timer thread sleeps the last 1.5 ms before a deadline on a
 #      high-resolution timer instead of spinning (the 1 ms KeTimeStampBundle
 #      timer kept it at a full core)
+#    - alt-tab/minimize crash while loading: the SDL input driver defers its
+#      event pump instead of running it inside a UI drawer (it dispatched WM_SIZE
+#      mid-paint; the presenter side is rexglue-presenter-resize-during-paint)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -122,7 +125,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-global-lock-depth.patch"),
              (Join-Path $repo "sdk\rexglue-timer-queue-hires.patch"),
              (Join-Path $repo "sdk\rexglue-presenter-resize-during-paint.patch"),
-             (Join-Path $repo "sdk\rexglue-audio-device-fallback.patch"))
+             (Join-Path $repo "sdk\rexglue-audio-device-fallback.patch"),
+             (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

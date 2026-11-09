@@ -1,0 +1,18 @@
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index bdef585..d96740b 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -673,7 +673,12 @@ void SDLInputDriver::QueueControllerUpdate() {
+   bool is_queued = false;
+   sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
+   if (!is_queued) {
+-    attached_window_->app_context().CallInUIThread([this]() {
++    // Always deferred, even when already in the UI thread: SDL_PumpEvents runs
++    // PeekMessage for the whole thread, and a caller in the UI thread may be in
++    // the middle of something that must not see window messages dispatched
++    // under it - an ImGui drawer polling a gamepad mid-paint got the WM_SIZE of
++    // a minimize, which destroyed the swapchain being painted (device lost).
++    attached_window_->app_context().CallInUIThreadDeferred([this]() {
+       SDL_PumpEvents();
+       sdl_pumpevents_queued_ = false;
+     });
