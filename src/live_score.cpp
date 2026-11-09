@@ -135,9 +135,12 @@ void Run() {
 }  // namespace
 
 bool Wanted() {
-  static const bool wanted = LogOn() || (online::Enabled() && account::Available());
+  // NHL_RINK_FEED: an observer copy's live rink also sends the board (src/online/rink_feed.cpp).
+  static const bool wanted = LogOn() || std::getenv("NHL_RINK_FEED") || (online::Enabled() && account::Available());
   return wanted;
 }
+
+std::optional<Board> Shown() { return Current(); }
 
 void OnBoxDrawn(const std::string& text, float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y) || text.empty() || text.size() > 16) return;

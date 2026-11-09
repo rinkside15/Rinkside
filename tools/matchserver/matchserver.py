@@ -99,18 +99,56 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/desync  (auth, binary body <= 4 MB)      -> {"trace"}: a Team Play game's sync snapshots
            (src/online/desync_trace.cpp), kept in reports/desync/ (the newest MAX_DESYNC_TRACES);
            tools/desync_compare.py finds where copies of a game parted
+           With --upload-guard (default on) reports, traces and netstats also take the game ticket
+           (X-RinkSide-Ticket) instead of the sign-in, at most UPLOADS_PER_HOUR an hour per account
+    POST   /api/netstats (auth, JSON object <= 64 KB)    -> {}: a game's own connection stats (numbers),
+           kept by account in --telemetry-dir; GET /api/server/telemetry sums them up one value per
+           account, accounts far outside the rest dropped
+    POST   /api/server/telemetry (X-Server-Key, JSON lines <= 256 KB) -> {"accepted", "rejected"}: the
+           relay's and Blaze's per-player, per-match and event lines, by Blaze game id (telemetry.py
+           has the format), kept a JSONL file per UTC day for --telemetry-days; TELEMETRY_POSTS_PER_MIN
+           per sender address. /api/lobbies then adds to a game being played (matched by its Blaze
+           game id, the presence report's "id") "quality": each slot's latest connection grade, and
+           "events": the goals its players' scoreboards (/api/live) show, oldest first
+    GET    /api/server/telemetry (X-Server-Key)          -> {"games": [recent games' tick stats and players'
+           quality], "netstats": {stat: {"accounts", "dropped", "p50", "mean"}}} (admin)
     POST   /api/server/results  (X-Server-Key)           -> a finished game from the Blaze server
            {"match_id", "mode", "host", "guest", "host_score", "guest_score"} -> {"status"}
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
            game had finished) | "forfeit" (quitter loses 0-1)}
+           The three result posts (results, forfeit, club-game) take an optional Idempotency-Key
+           (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
            "rooms": the lobby rooms and their members' names)
            {"players": {username: status}} -> {"players": count}; shown as "status" in
            /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
+    POST   /api/ticklog/<uuid>?offset=N (X-Node, X-Node-Mac; whole JSON lines <= 64 KB) -> {"size"}: a
+           game host's relay tick log, streamed by rinkside-node as it is written and appended to
+           --ticklog-dir/<uuid>.jsonl (ticklogs.py has the MAC and offset rules); only with --node-keys
+
+           With --blaze-api and an observer key, /api/lobbies adds to each game "watchable" (the
+           in-game lobby lists it) and "watchers" (its in-game spectators), from the Blaze
+           server's spectatable list (spectate.py)
+    POST   /api/spectate  (auth) {"gameId"}              -> {"status": "sent" | "no_client", "id"}: the
+           website's Watch: the account's running game joins that game as a spectator. One request
+           per account, kept SPECTATE_TTL; "no_client" when its game hasn't polled lately (it is kept
+           anyway). 404 for a game that can't be watched; SPECTATES_PER_ACCOUNT every SPECTATE_WINDOW
+    GET    /api/spectate/pending?wait=N  (auth: the game's) -> {"id", "gameId", "mode"} once, else 204;
+           a long-poll: held up to N (at most SPECTATE_HOLD) seconds, answered at once when a Watch
+           comes for the account. A held or recent call marks its game as open
+           (src/online/spectate_remote.cpp)
+    POST   /api/spectate/ack  (auth) {"id", "result": "joined"|"busy"|"not_online"|"failed"} -> {}
+    GET    /api/spectate/status  (auth)                  -> {"id", "gameId", "state": "none" | "waiting" |
+           "joining" | "expired" | a result, "client": the game polled lately}
+    POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a second of an observer
+           copy's 2D rink (src/online/rink_feed.cpp); only with a rink key
+    GET    /api/rink/<gameId>/stream                     -> server-sent events, one per batch, each
+           sent once the game's spectator delay has passed (at once for 0), a comment every 15 s;
+           "end" when it stops
 
     GET    /api/friends                                  -> {"friends": [{"username", "online"}],
                                                              "incoming": [names], "outgoing": [names]}
@@ -153,6 +191,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import pathlib
 import re
 import secrets
@@ -167,6 +206,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
+                      SPECTATE_RESULTS)
+
 log = logging.getLogger("matchserver")
 
 MODES = ("versus", "ranked_versus")
@@ -174,6 +216,15 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
+# A sign-in is looked up in the database at most this often per token (logout, a password
+# change and a rename drop it at once); the cache is emptied past AUTH_CACHE_MAX tokens.
+AUTH_CACHE_TTL, AUTH_CACHE_MAX = 60, 10000
+PLAYERS_CACHE_TTL = 5.0  # /api/players' accounts are at most this old (Blaze caches them 30 s)
+PLAYERS_REBUILD_MIN = 1.0  # after a write they are rebuilt, but no more often than this
+LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every visitor polls it)
+# Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
+# The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
+LOBBIES_INPUTS = ("/api/server/presence", "/api/live", "/api/server/telemetry")
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
@@ -241,6 +292,8 @@ def name_tag(rank: str, role: str = "") -> dict:
     color, glow = NAME_TAGS[role or rank]
     return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
+# The most of a too-large body read and dropped before its 413 (Handler._too_large).
+MAX_DRAIN = 1024 * 1024
 # Guessing passwords: failed sign-ins per address and per account, sign-ups per address.
 LOGIN_FAILS_PER_IP = 20
 LOGIN_FAILS_PER_USER = 10
@@ -249,6 +302,17 @@ REGISTERS_PER_IP = 5
 REGISTER_WINDOW = 60 * 60
 MAX_REPORTS = 200
 MAX_DESYNC_TRACES = 1000
+# Uploads per account per hour (--upload-guard): a launcher's "Report a problem", a Team Play
+# match's sync trace (one per match), a game's netstats.
+UPLOADS_PER_HOUR = {"reports": 10, "desync": 20, "netstats": 120}
+MAX_NETSTATS = 64 * 1024
+# Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
+# at each match end, so this leaves room for many matches ending at once.
+TELEMETRY_POSTS_PER_MIN = 600
+# Website Watch presses per account (POST /api/spectate): each one can pull the account's
+# running game out of its menus.
+SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW = 10, 300
+MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
 
 RELAY_MAGIC = b"NHLR"
 RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
@@ -312,6 +376,9 @@ class Accounts:
         self.login_by_user = RateLimit(LOGIN_FAILS_PER_USER, LOGIN_WINDOW)
         self.register_by_ip = RateLimit(REGISTERS_PER_IP, REGISTER_WINDOW)
         self._seen: dict[int, tuple[str, float]] = {}  # user id -> (username, last signed-in request)
+        # Recent sign-ins: token hash -> (user id, username, session expiry, cached at), so a
+        # signed-in request (the game's Watch long-poll, the website) skips the database.
+        self._auth_cache: dict[bytes, tuple[int, str, float, float]] = {}
         # Renamed accounts: lower-cased username -> the name their XUID is built from.
         self._id_names: dict[str, str] = {}
         with self._lock, self._db:
@@ -503,6 +570,7 @@ class Accounts:
                                  (user_id, old, now))
             self._id_names.pop(old.lower(), None)
             self._id_names[new_name.lower()] = id_name
+            self._forget_sessions_locked(user_id)  # cached sign-ins carry the old name
         log.info("account %s is now %s", old, new_name)
         return {"username": new_name, **self.name_info(user_id)}
 
@@ -522,6 +590,12 @@ class Accounts:
     def logout(self, token: str) -> None:
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (self._hash_token(token),))
+            self._auth_cache.pop(self._hash_token(token), None)
+
+    def _forget_sessions_locked(self, user_id: int) -> None:
+        """Drops an account's cached sign-ins (its sessions ended, or its name changed)."""
+        for h in [h for h, v in self._auth_cache.items() if v[0] == user_id]:
+            del self._auth_cache[h]
 
     def change_password(self, user_id: int, password: str, new_password: str, reset: bool = False) -> str:
         """A new password (the current one must be right, unless `reset`: a forgotten password,
@@ -544,6 +618,7 @@ class Accounts:
                              (salt, self._hash_password(new_password, salt), user_id))
             self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
+            self._forget_sessions_locked(user_id)
         return self._new_session(user_id)
 
     def _new_session(self, user_id: int) -> str:
@@ -731,15 +806,23 @@ class Accounts:
         return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
 
     def authenticate(self, token: str) -> tuple[int, str]:
+        h = self._hash_token(token)
+        now = time.time()
         with self._lock:
-            row = self._db.execute(
-                "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
-                "WHERE s.token_hash = ?",
-                (self._hash_token(token),),
-            ).fetchone()
-        if not row or row[2] < time.time():
+            hit = self._auth_cache.get(h)
+            if hit and now - hit[3] <= AUTH_CACHE_TTL:
+                row = hit[:3]
+            else:
+                row = self._db.execute(
+                    "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
+                    "WHERE s.token_hash = ?", (h,)).fetchone()
+                if row:
+                    if len(self._auth_cache) >= AUTH_CACHE_MAX:
+                        self._auth_cache.clear()
+                    self._auth_cache[h] = (row[0], row[1], row[2], now)
+        if not row or row[2] < now:
             raise ApiError(401, "not logged in")
-        self._seen[row[0]] = (row[1], time.time())
+        self._seen[row[0]] = (row[1], now)
         return row[0], row[1]
 
     def avatars(self, names) -> dict[str, str]:
@@ -921,6 +1004,7 @@ class Records:
                 );
                 CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
                 CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
+                CREATE INDEX IF NOT EXISTS matches_status ON matches(status, reported_at);
                 CREATE TABLE IF NOT EXISTS eashl_clubs (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -1760,6 +1844,8 @@ class Relay(threading.Thread):
             try:
                 data, addr = self.sock.recvfrom(MAX_DATAGRAM + RELAY_HEADER)
             except OSError:
+                if self.sock.fileno() < 0:
+                    return  # stop() closed the socket
                 continue  # e.g. WSAECONNRESET from an ICMP unreachable
             self.handle(data, addr)
 
@@ -1801,7 +1887,7 @@ class Presence:
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
 
-    def live(self, username: str, b: dict) -> None:
+    def live(self, username: str, b: dict) -> dict:
         """A player's game's scoreboard (src/live_score.cpp): {away, home, away_score,
         home_score, period, clock}. Shown on the game they're in while it's being played."""
         try:
@@ -1817,6 +1903,7 @@ class Presence:
         with self._lock:
             self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= LIVE_SCORE_TTL}
             self._scores[username.lower()] = (board, now)
+        return board
 
     def score_of(self, players) -> dict | None:
         """The newest scoreboard any of these players' games sent lately."""
@@ -1868,6 +1955,11 @@ class Presence:
             if games is not None:
                 self._games = live[:100]
         return len(statuses)
+
+    def any_games(self) -> bool:
+        """Whether the Blaze server lists any game now (no copying)."""
+        with self._lock:
+            return bool(self._games) and time.time() - self._at <= PRESENCE_TTL
 
     def games(self) -> list[dict]:
         """The games going on; none once the Blaze server goes quiet."""
@@ -2837,6 +2929,7 @@ class PlayerCards:
 # Admin dashboard (/admin on the website)
 # --------------------------------------------------------------------------
 
+HTTP_POLL = 0.5                  # serve_forever's shutdown latency (the tests lower it)
 SAMPLE_EVERY = 60                # seconds between samples of who's online
 SAMPLES_KEPT = 90 * 24 * 3600    # how long the samples are kept
 MATCH_STATUSES = ("playing", "reported", "confirmed", "disputed", "voided")
@@ -3120,14 +3213,56 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                  chat: GlobalChat | None = None, presence: Presence | None = None,
                  releases: ReleaseGate | None = None, discord: DiscordAuth | None = None,
                  pictures: DiscordPictures | None = None, bot: DiscordBot | None = None,
-                 cards: PlayerCards | None = None, gmc=None, admin: AdminDashboard | None = None,
+                 cards: PlayerCards | None = None, gmc=None, telemetry=None, upload_guard: bool = False,
+                 ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None,
+                 remote: RemoteSpectate | None = None, admin: AdminDashboard | None = None,
                  restart: RestartWarning | None = None, staging_url: str | None = None,
                  main_server_url: str | None = None):
     chat = chat or GlobalChat()
+    uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
+    telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
+    spectate_presses = RateLimit(SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW)
+    observers = observers or Observers(None, None)
+    rink = rink or RinkFeed(None)
+    remote = remote or RemoteSpectate()
     discord = discord or DiscordAuth(accounts, None, None, None)
     releases = releases or ReleaseGate(None)
     restart = restart or RestartWarning(None)
     presence = presence or Presence()
+    # /api/lobbies, built at most once per LOBBIES_CACHE_TTL and sent as the same bytes to
+    # every visitor. A post to one of LOBBIES_INPUTS starts a new build, so a caller never
+    # misses its own change. [built at (monotonic), writes seen, JSON bytes]
+    writes = [0]
+    lobbies_cache: list = [0.0, -1, b""]
+    lobbies_lock = threading.Lock()
+
+    def lobbies_raw() -> bytes:
+        with lobbies_lock:  # concurrent visitors wait for one build instead of each building
+            at, seen, raw = lobbies_cache
+            if seen == writes[0] and time.monotonic() - at < LOBBIES_CACHE_TTL:
+                return raw
+            lobbies_cache[:] = [time.monotonic(), writes[0], json.dumps(lobby_listing()).encode()]
+            return lobbies_cache[2]
+
+    # /api/players' accounts (records.players() walks every account). Any other write drops
+    # them, so a registration, rename or match report shows within PLAYERS_REBUILD_MIN; only
+    # the time-based settling of stale matches may lag by up to PLAYERS_CACHE_TTL. Any POST
+    # counts as a write, even an anonymous one to no route, hence the floor: writes can't make
+    # it rebuild more than once a PLAYERS_REBUILD_MIN. The online/playing status is not cached.
+    # [built at (monotonic), writes seen, accounts]
+    players_writes = [0]
+    players_cache: list = [0.0, -1, []]
+    players_lock = threading.Lock()
+
+    def players_raw() -> list:
+        with players_lock:
+            at, seen, rows = players_cache
+            age = time.monotonic() - at
+            if age >= PLAYERS_CACHE_TTL or (seen != players_writes[0] and age >= PLAYERS_REBUILD_MIN):
+                seen = players_writes[0]
+                rows = records.players()
+                players_cache[:] = [time.monotonic(), seen, rows]
+            return rows
 
     def online_listing() -> dict:
         """Who is online: signed in recently (RinkSide or the game's menus) or in a game
@@ -3151,6 +3286,23 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         for g in games:
             # Its scoreboard, while it's being played (from the players' own games).
             g["score"] = presence.score_of(g["players"]) if g["playing"] else None
+            # Telemetry is keyed by Blaze game id, which the Blaze server's presence report
+            # sends as the game's "id"; goals come from the same players' scoreboard pushes.
+            if telemetry and g["score"]:
+                quality = telemetry.quality(int(g["id"])) if g["id"].isdigit() else None
+                events = telemetry.events(g["players"], LIVE_SCORE_TTL)
+                if quality:
+                    g["quality"] = quality
+                if events:
+                    g["events"] = events
+            # Whether the in-game lobby lists it as watchable (the website's Watch button), and
+            # who is watching it: the Blaze server's spectatable list, polled every few seconds.
+            if observers.enabled:
+                g["watchable"] = observers.watchable(g["id"]) is not None
+                g["watchers"] = observers.watchers(g["id"])
+            # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
+            if rink.enabled:
+                g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
@@ -3169,6 +3321,12 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
         return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
 
+    # The answers to the Blaze server's result posts, by (path, Idempotency-Key): it retries a
+    # post whose answer it lost, and the repeat gets the first answer and changes nothing.
+    # ponytail: in memory, so a repeat after a restart gets the records' "already recorded".
+    server_posts: dict[tuple[str, str], str] = {}
+    server_posts_lock = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
 
@@ -3176,29 +3334,54 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             log.debug("%s %s", self.address_string(), fmt % args)
 
         def _send(self, status: int, body: dict) -> None:
-            raw = json.dumps(body).encode()
+            self._send_raw(status, json.dumps(body).encode())
+
+        def _send_raw(self, status: int, raw: bytes) -> None:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
 
+        def _too_large(self, message: str, unread: int) -> ApiError:
+            """A 413 after reading and dropping up to MAX_DRAIN of the unread body: answering while
+            the client is still sending resets the connection before it reads the answer."""
+            self.rfile.read(min(unread, MAX_DRAIN))
+            self.close_connection = True
+            return ApiError(413, message)
+
+        def _length(self) -> int:
+            self._unread = False
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:  # read(-1) would read until the client closes, past every limit
+                raise ApiError(400, "bad Content-Length")
+            return n
+
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
+            self._unread = False
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-                data = b""
+                data, dropped = b"", None  # dropped: bytes read past the limit, once over it
                 while True:
                     size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size < 0:
+                        raise ApiError(400, "bad chunk size")
                     if size == 0:
                         self.rfile.readline()
-                        return data
-                    if len(data) + size > limit:
-                        raise ApiError(413, "request too large")
-                    data += self.rfile.read(size)
+                        break
+                    if dropped is None and len(data) + size <= limit:
+                        data += self.rfile.read(size)
+                    elif (dropped or 0) + size > MAX_DRAIN:
+                        break
+                    else:
+                        dropped = (dropped or 0) + len(self.rfile.read(size))
                     self.rfile.readline()
-            n = int(self.headers.get("Content-Length") or 0)
+                if dropped is not None or size:
+                    raise self._too_large("request too large", 0)
+                return data
+            n = self._length()
             if n > limit:
-                raise ApiError(413, "request too large")
+                raise self._too_large("request too large", n)
             return self.rfile.read(n)
 
         def _body(self) -> dict:
@@ -3288,11 +3471,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _report(self) -> str:
             """Saves a player's game log ("Report a problem" in the launcher)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "log too large")
+                raise self._too_large("log too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
-            _, username = self._user()
+            _, username = self._uploader("reports")
             if reports_dir is None:
                 raise ApiError(404, "reports are off")
             reports_dir.mkdir(parents=True, exist_ok=True)
@@ -3305,11 +3488,11 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
 
         def _desync_trace(self) -> str:
             """Saves a Team Play game's sync snapshots (src/online/desync_trace.cpp)."""
-            n = int(self.headers.get("Content-Length") or 0)
+            n = self._length()
             if n > MAX_REPORT:
-                raise ApiError(413, "trace too large")
+                raise self._too_large("trace too large", n)
             data = self.rfile.read(n)  # before any refusal: a reply first resets the connection
-            _, username = self._user()
+            _, username = self._uploader("desync")
             if reports_dir is None:
                 raise ApiError(404, "reports are off")
             if not data.startswith(b"NHLDSY"):
@@ -3370,6 +3553,25 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 raise ApiError(401, "not logged in")
             return accounts.authenticate(auth[len("Bearer "):])
 
+        def _uploader(self, kind: str) -> tuple[int, str]:
+            """The account behind an upload: the launcher's sign-in, or (--upload-guard) the
+            game ticket it gave the game; at most UPLOADS_PER_HOUR[kind] an hour each."""
+            if not upload_guard and kind != "netstats":  # netstats stay limited: they fill the disk
+                return self._user()
+            ticket = self.headers.get("X-RinkSide-Ticket", "")
+            user = accounts.user_for_ticket(ticket) if ticket and upload_guard and not self._token() else None
+            uid, name = user or self._user()
+            wait = uploads[kind].wait(str(uid))
+            if wait:
+                raise _too_many(wait)
+            uploads[kind].add(str(uid))
+            return uid, name
+
+        def _server_key(self) -> None:
+            given = self.headers.get("X-Server-Key", "")
+            if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                raise ApiError(403, "bad server key")
+
         def _league(self, method: str) -> None:
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
             <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
@@ -3382,7 +3584,50 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             self.end_headers()
             self.wfile.write(out)
 
+        def _rink_stream(self, game_id: str) -> None:
+            """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
+            if not rink.live(game_id):
+                raise ApiError(404, "no rink for that game")
+            if not rink.open_stream():
+                raise ApiError(503, "too many people are watching rinks; try again in a minute")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                self.close_connection = True
+
+                def write(data: bytes) -> None:
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                try:
+                    rink.stream(game_id, observers.delay(game_id), write)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                    pass  # the viewer left
+            finally:
+                rink.close_stream()
+
+        def _server_post(self, path: str, run) -> None:
+            """Answers a result post from the Blaze server once per Idempotency-Key."""
+            key = self.headers.get("Idempotency-Key", "")
+            if not key:
+                self._send(200, {"status": run()})
+                return
+            with server_posts_lock:
+                if (path, key) not in server_posts:
+                    server_posts[(path, key)] = run()  # an ApiError stores nothing: a retry runs again
+                    if len(server_posts) > MAX_SERVER_POSTS:
+                        del server_posts[next(iter(server_posts))]
+                status = server_posts[(path, key)]
+            self._send(200, {"status": status})
+
         def _dispatch(self, method: str) -> None:
+            self._unread = method == "POST"
+            if method == "POST" and self.path.split("?", 1)[0].rstrip("/") in LOBBIES_INPUTS:
+                writes[0] += 1  # what /api/lobbies shows changed: its cached answer is rebuilt
+            elif method != "GET":
+                players_writes[0] += 1  # may change an account or a record: /api/players is rebuilt
             try:
                 path = self.path.split("?", 1)[0].rstrip("/")
                 if gmc is not None and path.startswith("/nhl16_hm/"):
@@ -3538,15 +3783,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_club_game(
-                        str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False))})
+                    self._server_post(path, lambda: records.server_club_game(
+                        str(b.get("game_id", "")), b.get("home"), b.get("away"), b.get("overtime", False)))
                 elif method == "GET" and path == "/api/players":
                     seen = {n.lower() for n in accounts.seen_recently()}
                     playing = {n.lower() for n in tunnel.online_users()} if tunnel else set()
-                    players = records.players()
-                    for p in players:
-                        name = p["username"]
-                        p["status"] = status_of(name, name.lower() in playing, name.lower() in seen)
+                    players = [dict(p, status=status_of(p["username"], p["username"].lower() in playing,
+                                                        p["username"].lower() in seen))
+                               for p in players_raw()]
                     self._send(200, {"players": players})
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
@@ -3555,10 +3799,57 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, out)
                 elif method == "POST" and path == "/api/live":
                     _, name = self._user()
-                    presence.live(name, self._body())
+                    board = presence.live(name, self._body())
+                    if telemetry:
+                        telemetry.board(name, board)
                     self._send(200, {})
                 elif method == "GET" and path == "/api/lobbies":
-                    self._send(200, lobby_listing())
+                    self._send_raw(200, lobbies_raw())
+                elif method == "POST" and path == "/api/spectate":
+                    b = self._body()
+                    uid, name = self._user()
+                    game_id = str(b.get("gameId", ""))
+                    info = observers.watchable(game_id) if game_id.isdigit() else None
+                    if info is None:
+                        raise ApiError(404, "that game can't be watched right now")
+                    wait = spectate_presses.wait(str(uid))
+                    if wait:
+                        raise _too_many(wait)
+                    spectate_presses.add(str(uid))
+                    out = remote.request(uid, game_id, info["mode"])
+                    log.info("spectate: %s asked to watch game %s (%s)", name, game_id, out["status"])
+                    self._send(200, out)
+                elif method == "GET" and path == "/api/spectate/pending":
+                    uid, _ = self._user()
+                    # ?wait=N: held up to N (<= SPECTATE_HOLD) seconds until a Watch comes.
+                    wait = self._query().get("wait", "0")
+                    p = remote.pending(uid, wait=min(int(wait), SPECTATE_HOLD) if wait.isdigit() else 0)
+                    if p is None:
+                        self.send_response(204)
+                        self.end_headers()
+                    else:
+                        self._send(200, p)
+                elif method == "POST" and path == "/api/spectate/ack":
+                    b = self._body()
+                    uid, _ = self._user()
+                    if b.get("result") not in SPECTATE_RESULTS:
+                        raise ApiError(400, "result must be joined, busy, not_online or failed")
+                    if not remote.ack(uid, str(b.get("id", "")), b["result"]):
+                        raise ApiError(404, "no such request")
+                    self._send(200, {})
+                elif method == "GET" and path == "/api/spectate/status":
+                    uid, _ = self._user()
+                    self._send(200, remote.status(uid))
+                elif method == "POST" and (m := re.fullmatch(r"/api/rink/([^/]+)", path)) and rink.enabled:
+                    raw = self._raw_body(RINK_MAX_BODY)  # read first: a reply before the body resets the connection
+                    if not rink.check_key(self.headers.get("X-Rink-Key", "")):
+                        raise ApiError(403, "bad rink key")
+                    try:
+                        self._send(200, {"samples": rink.ingest(m.group(1), raw)})
+                    except SpectateError as e:
+                        raise ApiError(e.status, e.message)
+                elif method == "GET" and (m := re.fullmatch(r"/api/rink/([^/]+)/stream", path)) and rink.enabled:
+                    self._rink_stream(m.group(1))
                 elif method == "GET" and path == "/api/online":
                     if self._token():  # RinkSide's poll keeps its player online
                         try:
@@ -3613,14 +3904,41 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/desync":
                     self._send(200, {"trace": self._desync_trace()})
+                elif method == "POST" and path == "/api/netstats" and telemetry:
+                    try:
+                        b = json.loads(self._raw_body(MAX_NETSTATS) or b"{}")
+                    except ValueError:
+                        raise ApiError(400, "invalid JSON")
+                    uid, _ = self._uploader("netstats")
+                    if not isinstance(b, dict) or not telemetry.netstats(uid, b):
+                        raise ApiError(400, "expected an object of numbers")
+                    self._send(200, {})
+                elif method == "POST" and path == "/api/server/telemetry" and telemetry:
+                    raw = self._raw_body(telemetry.max_body)  # read first: a reply before the body resets the connection
+                    self._server_key()
+                    wait = telemetry_posts.wait(self._ip())
+                    if wait:
+                        raise _too_many(wait)
+                    telemetry_posts.add(self._ip())
+                    accepted, rejected = telemetry.ingest(raw)
+                    self._send(200, {"accepted": accepted, "rejected": rejected})
+                elif method == "POST" and (m := re.fullmatch(r"/api/ticklog/([^/]+)", path)) and ticklogs:
+                    raw = self._raw_body(ticklogs.max_chunk)  # read first: a reply before the body resets the connection
+                    offset = self._query().get("offset", "")
+                    status, answer = ticklogs.append(self.headers.get("X-Node", ""), self.headers.get("X-Node-Mac", ""),
+                                                     m.group(1), int(offset) if offset.isdigit() else -1, raw)
+                    self._send(status, answer)
+                elif method == "GET" and path == "/api/server/telemetry" and telemetry:
+                    self._server_key()
+                    self._send(200, telemetry.admin())
                 elif method == "POST" and path == "/api/server/results":
                     b = self._body()  # read first: a reply before the body resets the connection
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_result(
+                    self._server_post(path, lambda: records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
-                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score"))})
+                        str(b.get("guest", "")), b.get("host_score"), b.get("guest_score")))
                 elif method == "POST" and path == "/api/server/presence":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -3637,9 +3955,9 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    self._send(200, {"status": records.server_forfeit(
+                    self._server_post(path, lambda: records.server_forfeit(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
-                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True)})
+                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True))
                 elif method == "GET" and (m := re.fullmatch(r"/player/([^/]+)", path)):
                     self._player_page(urllib.parse.unquote(m.group(1)))
                 elif method == "GET" and (m := re.fullmatch(r"/og/player/([^/]+)\.png", path)):
@@ -3661,10 +3979,21 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 else:
                     raise ApiError(404, "not found")
             except ApiError as e:
+                self._drain()
                 self._send(e.status, {"error": e.message})
             except Exception:
                 log.exception("unhandled error")
+                self._drain()
                 self._send(500, {"error": "internal error"})
+
+        def _drain(self) -> None:
+            """Reads a body no route read (refused before reading it, or no such route): answering
+            with it unread resets the connection, sometimes before the client reads the answer."""
+            if self._unread:
+                try:
+                    self._raw_body(MAX_DRAIN)
+                except ApiError:
+                    pass
 
         def do_GET(self):
             self._dispatch("GET")
@@ -3678,6 +4007,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     return Handler
 
 
+class HttpServer(ThreadingHTTPServer):
+    """The API's HTTP server. socketserver listens with a queue of 5 waiting connections: when the
+    server was busy (a restart, a burst of launchers and league requests) more were refused (the
+    kernel logged SYN flooding on :8470 and ListenOverflows climbed past a thousand)."""
+    request_queue_size = 256
+
+
 class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
@@ -3687,9 +4023,17 @@ class MatchServer:
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
                  discord_public_key: str | None = None, gmc_template: str | None = None,
-                 admins_file: str | None = None, discord_bot: bool = True, league_port: int = 0,
-                 staging_url: str | None = None, main_server_url: str | None = None):
+                 telemetry_dir: str | None = None, telemetry_days: int = 30, upload_guard: bool = True,
+                 node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
+                 ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
+                 rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
+                 league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None):
         self.accounts = Accounts(db)
+        self._stopped = threading.Event()  # ends the online sampler on stop()
+        # The watchable games; asked of Blaze only while its presence report lists any game.
+        self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
+        self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
+        self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
         self.records = Records(self.accounts)
@@ -3719,45 +4063,60 @@ class MatchServer:
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             self.tunnel.gmc = self.gmc
+        self.telemetry = None
+        if telemetry_dir != "off":
+            from telemetry import Telemetry
+            self.telemetry = Telemetry(pathlib.Path(telemetry_dir or pathlib.Path(db).resolve().parent / "telemetry"),
+                                       telemetry_days)
+        self.ticklogs = None
+        if node_keys:
+            from ticklogs import TickLogs, parse_keys
+            self.ticklogs = TickLogs(pathlib.Path(ticklog_dir or pathlib.Path(db).resolve().parent / "ticklogs"),
+                                     parse_keys(pathlib.Path(node_keys).read_text().splitlines()), ticklog_days,
+                                     int(ticklog_max_gb * 1024 ** 3))
         # A restart announced before this one started has happened now.
         self.restart = RestartWarning(str(pathlib.Path(db).resolve()) + ".restart")
         self.restart.clear()
         self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
                                     self.restart)
-        self.http = ThreadingHTTPServer((host, http_port), make_handler(
+        self.http = HttpServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
-            bot=self.bot, cards=self.cards, gmc=self.gmc, admin=self.admin, restart=self.restart,
-            staging_url=staging_url, main_server_url=main_server_url))
+            bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
+            ticklogs=self.ticklogs, observers=self.observers, rink=self.rink, remote=self.remote,
+            admin=self.admin, restart=self.restart, staging_url=staging_url, main_server_url=main_server_url))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
-        self.league_http = (ThreadingHTTPServer((host, league_port), self.http.RequestHandlerClass)
+        self.league_http = (HttpServer((host, league_port), self.http.RequestHandlerClass)
                             if league_port else None)
 
     def start(self) -> None:
         self.relay.start()
         self.tunnel.start()
+        self.observers.start()
         if self.pictures.enabled:
             self.pictures.start()
         if self.bot.enabled:
             threading.Thread(target=self.bot.setup, daemon=True, name="discord-bot").start()
-        threading.Thread(target=self.http.serve_forever, daemon=True, name="http").start()
+        threading.Thread(target=self.http.serve_forever, args=(HTTP_POLL,), daemon=True, name="http").start()
         if self.league_http:
-            threading.Thread(target=self.league_http.serve_forever, daemon=True, name="league-http").start()
-        threading.Thread(target=self._sample_online, daemon=True, name="online-samples").start()
+            threading.Thread(target=self.league_http.serve_forever, args=(HTTP_POLL,), daemon=True, name="league-http").start()
+        self.sampler = threading.Thread(target=self._sample_online, daemon=True, name="online-samples")
+        self.sampler.start()
 
     def _sample_online(self) -> None:
         """Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts."""
-        while True:
-            time.sleep(SAMPLE_EVERY)
+        while not self._stopped.wait(SAMPLE_EVERY):
             try:
                 self.admin.sample()
             except Exception:  # noqa: BLE001 - a bad sample must not stop the next
                 log.exception("online sample")
 
     def stop(self) -> None:
+        self._stopped.set()
+        self.observers.stop()
         self.http.shutdown()
         self.http.server_close()
         if self.league_http:
@@ -3810,6 +4169,29 @@ def main() -> None:
                     "handed to dev accounts by /api/staging")
     ap.add_argument("--main-server-url", help="on a staging server: the main server's address, whose dev "
                     "sessions sign in here (/api/auth/main); empty or unset turns that off")
+    ap.add_argument("--telemetry-dir", help="where the relay's and Blaze's telemetry lines and players' netstats "
+                    "are kept, a JSONL file a UTC day (default: telemetry/ next to --db); off: no telemetry, "
+                    "no /api/netstats, no live quality or goals on /api/lobbies")
+    ap.add_argument("--telemetry-days", type=lambda v: int(v) if int(v) >= 1 else ap.error("--telemetry-days must be at least 1"),
+                    default=30, help="days of telemetry files kept (default 30)")
+    ap.add_argument("--upload-guard", choices=("on", "off"), default="on",
+                    help="reports, sync traces and netstats: accept the game ticket as well as the sign-in, "
+                    "and at most UPLOADS_PER_HOUR per account (default on)")
+    ap.add_argument("--node-keys", help="game hosts' node keys, Blaze's NodeKeysFile (\"<node id> <64 hex>\" "
+                    "lines): turns on POST /api/ticklog, where rinkside-node ships relay tick logs")
+    ap.add_argument("--ticklog-dir", help="where shipped tick logs are kept, a file per match "
+                    "(default: ticklogs/ next to --db)")
+    ap.add_argument("--ticklog-days", type=lambda v: int(v) if int(v) >= 1 else ap.error("--ticklog-days must be at least 1"),
+                    default=14, help="days shipped tick logs are kept (default 14)")
+    ap.add_argument("--ticklog-max-gb", type=float, default=5,
+                    help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
+    ap.add_argument("--blaze-api", default=os.environ.get("RINKSIDE_BLAZE_API"),
+                    help="the Blaze server's API, http://<host>:<ApiServerPort>/<ApiServerIdentifier> "
+                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key")
+    ap.add_argument("--observer-key-file", help="file holding the Blaze server's ObserverKey "
+                    "(else env RINKSIDE_OBSERVER_KEY); no watcher lists without one")
+    ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
+                    "(their NHL_RINK_FEED_KEY; else env RINKSIDE_RINK_KEY); the rink is off without one")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3841,6 +4223,12 @@ def main() -> None:
     discord_secret = None
     if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
         discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
+    def secret(path: str | None, env: str) -> str | None:
+        """A key from its file, else from the environment."""
+        if path:
+            return pathlib.Path(path).read_text().strip() or None
+        return os.environ.get(env) or None
+
     bot_token = None
     if args.discord_bot_token_file and pathlib.Path(args.discord_bot_token_file).is_file():
         bot_token = pathlib.Path(args.discord_bot_token_file).read_text().strip() or None
@@ -3850,9 +4238,17 @@ def main() -> None:
     server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
-                         args.discord_public_key, args.gmc_template, args.admins_file,
+                         args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
+                         args.upload_guard == "on", args.node_keys, args.ticklog_dir, args.ticklog_days,
+                         args.ticklog_max_gb, args.blaze_api,
+                         secret(args.observer_key_file, "RINKSIDE_OBSERVER_KEY"),
+                         secret(args.rink_key_file, "RINKSIDE_RINK_KEY"), args.admins_file,
                          discord_bot=not args.no_discord_bot, league_port=args.league_port,
                          staging_url=staging_url, main_server_url=args.main_server_url or None)
+    if not server.observers.enabled:
+        log.info("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
+    if not server.rink.enabled:
+        log.info("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)")
     if not server.discord.enabled:
         log.info("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)")
     if not server.pictures.enabled:

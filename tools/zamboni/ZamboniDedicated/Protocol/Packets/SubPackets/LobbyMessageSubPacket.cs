@@ -4,7 +4,7 @@ public sealed class LobbyMessageSubPacket : ISubPacket
 {
     public SubPacketType Kind => SubPacketType.LobbyMessage;
     public SyncBlock? Sync { get; set; }
-    private byte[] Payload { get; set; } = Array.Empty<byte>();
+    public byte[] Payload { get; private set; } = Array.Empty<byte>();
     public int EncodedSize => Payload.Length;
 
     public void Decode(ReadOnlySpan<byte> payload)

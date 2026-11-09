@@ -1,0 +1,273 @@
+// Faceoff checkpoint capture (docs/spectating-live-join.md sections 1 and 4).
+//
+// At every faceoff restore a player's copy takes the checkpoint it is about to load (C1,
+// src/online/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
+// the same X held the same archive (run c1-a, kickoff), so one copy's C1 is the match's.
+// - In a relay game (Blaze's RSREL): it goes to the relay's observer port over TCP, on its own
+//   thread, for the relay's spectators (ObserverStream.cs SNAP).
+// - NHL_C1_DIR=<dir>: also written to <dir>\c1_<X>_s<slot>.bin.
+// A spectator never captures.
+//
+// Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8,
+// after its archive swap, so r4 there is exactly the archive about to be read. An archive is
+// +4 the buffer and +8 the cursor, which a take or a read leaves at the end: used = +8 - +4.
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include "src/online/c1.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <thread>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+#include "src/online/observer.h"
+#include "src/online/online.h"
+#include "src/online/probe.h"
+
+REX_EXTERN(__imp__sub_8331E8A8);
+REX_EXTERN(__imp__sub_8341C8C8);
+
+namespace {
+
+constexpr uint32_t kRestoreCallReturn = 0x834264AC;  // sub_83426430's call of sub_8341C8C8
+constexpr uint32_t kArchiveCapacity = 0x55F0;
+constexpr uint32_t kSitcom = 0x83C1D220;             // SitcomData: +0x00..+0x47 (+0x48 is a pointer)
+constexpr uint32_t kTeamSides = 0x83C1D26C;          // two team pointers: +0x148 the line-path byte
+constexpr uint32_t kFightMachine = 0x83C716D4;       // u32 -> 16 bytes
+constexpr uint32_t kSyncCounterBase = 0x83C19FD8;    // u32 -> +0x3C0C, +0x3C0D
+constexpr uint32_t kLocalSlot = 0x83D18BF1;          // u8
+constexpr uint32_t kInputSystem = 0x83D18BE8;        // u32: NHLInputSystem
+constexpr uint32_t kOcuq = 0x83C17054;               // u32: the OCUQ
+
+const std::string g_dir = [] {
+  const char* v = std::getenv("NHL_C1_DIR");
+  return std::string(v ? v : "");
+}();
+
+// Sim thread. The last skip check's inputs, and X's (copied at FACEOFF enter, X's A tick).
+struct Entry {
+  uint32_t counter = 0;
+  std::array<uint8_t, 96> staged{};
+};
+Entry g_last, g_at_x;
+uint32_t g_x = 0, g_seq_x = 0;
+
+bool Capturing() { return (!g_dir.empty() || nhl::observer::RelayPort()) && !nhl::observer::On(); }
+
+// One checkpoint to the relay's observer port, at the address this copy's game reaches the relay
+// on (XNetServerToInAddr: the Blaze server's), from the address it plays from (the relay takes
+// checkpoints from players' addresses only). Its own thread; 5 s limits; never retried.
+void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  const DWORD timeout_ms = 5000;
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  sockaddr_in relay{}, local{};
+  relay.sin_family = local.sin_family = AF_INET;
+  relay.sin_port = htons(port);
+  relay.sin_addr.s_addr = nhl::online::ServerAddr();
+  const char* local_ip = std::getenv("NHL_ONLINE_IP");
+  const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
+  std::string head = "RSC1 1\n";
+  for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
+  auto send_all = [&](const char* p, size_t n) {
+    for (int k; n; p += k, n -= size_t(k))
+      if ((k = send(s, p, int(n), 0)) <= 0) return false;
+    return true;
+  };
+  std::string answer;
+  if ((!bind_local || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0) &&
+      connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) == 0 && send_all(head.data(), head.size()) &&
+      send_all(reinterpret_cast<const char*>(body.data()), body.size())) {
+    char c;
+    while (answer.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') answer += c;
+  }
+  closesocket(s);
+  WSACleanup();
+  if (answer == "OK")
+    REXLOG_INFO("[c1] checkpoint X {} sent to the relay ({} bytes)", x, body.size());
+  else
+    REXLOG_WARN("[c1] checkpoint X {} not taken by the relay (port {}): {}", x, port,
+                answer.empty() ? "no answer" : answer);
+}
+
+uint64_t Fnv(const uint8_t* p, size_t n) {
+  uint64_t h = 0xCBF29CE484222325ull;
+  for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+  return h;
+}
+
+template <size_t N>
+void Copy(std::array<uint8_t, N>& out, uint8_t* base, uint32_t addr) {
+  if (addr) std::memcpy(out.data(), REX_RAW_ADDR(addr), N);
+}
+
+void Put32(std::vector<uint8_t>& out, uint32_t v) {
+  for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+}
+
+template <size_t N>
+void PutBytes(std::vector<uint8_t>& out, const std::array<uint8_t, N>& a) {
+  out.insert(out.end(), a.begin(), a.end());
+}
+
+struct Reader {
+  const std::vector<uint8_t>& d;
+  size_t at = 0;
+  bool ok = true;
+  uint32_t U32() {
+    if (at + 4 > d.size()) return ok = false, 0;
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= uint32_t(d[at + i]) << (8 * i);
+    at += 4;
+    return v;
+  }
+  template <size_t N>
+  void Bytes(std::array<uint8_t, N>& out) {
+    if (at + N > d.size()) return void(ok = false);
+    std::memcpy(out.data(), d.data() + at, N);
+    at += N;
+  }
+};
+
+}  // namespace
+
+namespace nhl::c1 {
+
+// "RSC1", version 2, then the fields in Checkpoint's order (u32 little-endian; the archive and
+// the controllers with a count in front).
+std::vector<uint8_t> Serialize(const Checkpoint& c) {
+  std::vector<uint8_t> out = {'R', 'S', 'C', '1'};
+  Put32(out, 2);
+  for (uint32_t v : {c.x, c.r, c.take_tick, c.ordinal, c.seq_x, c.skip_counter}) Put32(out, v);
+  PutBytes(out, c.staged);
+  Put32(out, uint32_t(c.archive.size()));
+  out.insert(out.end(), c.archive.begin(), c.archive.end());
+  PutBytes(out, c.sitcom);
+  PutBytes(out, c.line);
+  PutBytes(out, c.fight);
+  PutBytes(out, c.sync_counter);
+  Put32(out, uint32_t(c.controllers.size()));
+  for (const Controller& k : c.controllers) {
+    Put32(out, k.code);
+    PutBytes(out, k.bytes);
+  }
+  return out;
+}
+
+std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
+  if (bytes.size() < 8 || std::memcmp(bytes.data(), "RSC1", 4) != 0) return std::nullopt;
+  Reader r{bytes, 4};
+  if (r.U32() != 2) return std::nullopt;
+  Checkpoint c;
+  c.x = r.U32(), c.r = r.U32(), c.take_tick = r.U32(), c.ordinal = r.U32(), c.seq_x = r.U32();
+  c.skip_counter = r.U32();
+  r.Bytes(c.staged);
+  const uint32_t used = r.U32();
+  if (!r.ok || used > kArchiveCapacity || r.at + used > bytes.size()) return std::nullopt;
+  c.archive.assign(bytes.begin() + r.at, bytes.begin() + r.at + used);
+  r.at += used;
+  r.Bytes(c.sitcom);
+  r.Bytes(c.line);
+  r.Bytes(c.fight);
+  r.Bytes(c.sync_counter);
+  const uint32_t n = r.U32();
+  for (uint32_t i = 0; r.ok && i < n && i < 64; ++i) {
+    Controller k;
+    k.code = r.U32();
+    r.Bytes(k.bytes);
+    c.controllers.push_back(k);
+  }
+  if (!r.ok) return std::nullopt;
+  return c;
+}
+
+void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
+  const uint32_t object = ctx.r3.u32;
+  if (nhl::observer::JoinApplyXEntry(base, object) || !Capturing()) return;
+  g_last.counter = REX_LOAD_U32(object + 0x1C);
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  if (input) Copy(g_last.staged, base, input + 0x14);
+}
+
+}  // namespace nhl::c1
+
+// FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
+extern "C" REX_FUNC(sub_8331E8A8) {
+  if (Capturing()) {
+    g_x = nhl::probe::StreamIndex();
+    g_at_x = g_last;
+    g_seq_x = 0;
+    const uint32_t ocuq = REX_LOAD_U32(kOcuq);
+    const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
+    if (inner) {
+      const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
+      if (read != REX_LOAD_U32(inner + 0x18)) g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+    }
+  }
+  __imp__sub_8331E8A8(ctx, base);
+}
+
+// The restore's load (r3 mgr, r4 archive): capture first.
+extern "C" REX_FUNC(sub_8341C8C8) {
+  if (!Capturing() || uint32_t(ctx.lr) != kRestoreCallReturn) return __imp__sub_8341C8C8(ctx, base);
+  const uint32_t mgr = ctx.r3.u32, archive = ctx.r4.u32;
+  const uint32_t buffer = REX_LOAD_U32(archive + 4);
+  uint32_t used = REX_LOAD_U32(archive + 8) - buffer;
+  if (used > kArchiveCapacity) used = kArchiveCapacity;
+
+  nhl::c1::Checkpoint c;
+  c.x = g_x;
+  c.r = nhl::probe::StreamIndex();
+  c.take_tick = REX_LOAD_U32(mgr + 0xC);
+  c.ordinal = REX_LOAD_U32(kSitcom + 0x44);
+  c.seq_x = g_seq_x;
+  c.skip_counter = g_at_x.counter;
+  c.staged = g_at_x.staged;
+  c.archive.assign(REX_RAW_ADDR(buffer), REX_RAW_ADDR(buffer) + used);
+  Copy(c.sitcom, base, kSitcom);
+  for (uint32_t t = 0; t < 2; ++t)
+    if (const uint32_t team = REX_LOAD_U32(kTeamSides + 4 * t)) c.line[t] = REX_LOAD_U8(team + 0x148);
+  Copy(c.fight, base, REX_LOAD_U32(kFightMachine));
+  if (const uint32_t counter = REX_LOAD_U32(kSyncCounterBase)) Copy(c.sync_counter, base, counter + 0x3C0C);
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  for (uint32_t node = input ? REX_LOAD_U32(input) : 0, n = 0; node && n < 64; node = REX_LOAD_U32(node + 4), ++n) {
+    nhl::c1::Controller k;
+    k.code = REX_LOAD_U32(node + 0x54);
+    Copy(k.bytes, base, node + 0x10);
+    c.controllers.push_back(k);
+  }
+
+  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
+  REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
+              "hash {:016x}, {} controllers",
+              c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
+              c.controllers.size());
+  std::vector<uint8_t> out = nhl::c1::Serialize(c);
+  if (const uint16_t port = nhl::observer::RelayPort()) std::thread(SendToRelay, port, out, c.x).detach();
+  if (!g_dir.empty()) {
+    const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
+    std::thread([path, out = std::move(out)] {
+      // Written then renamed, so a reader never sees half a file.
+      const std::string tmp = path + ".tmp";
+      if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
+        std::fwrite(out.data(), 1, out.size(), f);
+        std::fclose(f);
+        std::error_code ec;
+        std::filesystem::rename(tmp, path, ec);
+      }
+    }).detach();
+  }
+  __imp__sub_8341C8C8(ctx, base);
+}

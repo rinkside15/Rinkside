@@ -1,0 +1,130 @@
+diff --git a/include/rex/audio/sdl/sdl_audio_driver.h b/include/rex/audio/sdl/sdl_audio_driver.h
+index f8949ca..e110eb7 100644
+--- a/include/rex/audio/sdl/sdl_audio_driver.h
++++ b/include/rex/audio/sdl/sdl_audio_driver.h
+@@ -11,9 +11,11 @@
+ 
+ #pragma once
+ 
++#include <atomic>
+ #include <mutex>
+ #include <queue>
+ #include <stack>
++#include <thread>
+ 
+ #include <rex/audio/audio_driver.h>
+ #include <rex/thread.h>
+@@ -34,6 +36,12 @@ class SDLAudioDriver : public AudioDriver {
+  protected:
+   static void SDLCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
+                           int total_amount);
++  bool OpenDevice();
++  void CloseDevice();
++  void StartSilent();
++
++  std::thread silent_thread_;
++  std::atomic<bool> silent_stop_{false};
+ 
+   rex::thread::Semaphore* semaphore_ = nullptr;
+ 
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 46719f3..4a1d7e1 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ 
+ #include <rex/assert.h>
+@@ -45,6 +46,25 @@ bool SDLAudioDriver::Initialize() {
+   // Set app name for audio device identification
+   SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "rexglue");
+ 
++  // A machine whose output device can't be opened ("WASAPI can't initialize audio client")
++  // used to fail the guest's XAudio driver registration, and the title then crashed at boot
++  // (a trap or a call through a null callback). Try DirectSound next, and if that fails too,
++  // run without sound: frames are consumed at the device rate so the title keeps its timing.
++  if (OpenDevice()) return true;
++  CloseDevice();
++#if defined(_WIN32)
++  REXAPU_WARN("SDLAudioDriver: retrying with the DirectSound audio driver");
++  SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "directsound", SDL_HINT_OVERRIDE);
++  if (OpenDevice()) return true;
++  CloseDevice();
++  SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
++#endif
++  REXAPU_ERROR("SDLAudioDriver: no audio output device could be opened; running without sound");
++  StartSilent();
++  return true;
++}
++
++bool SDLAudioDriver::OpenDevice() {
+   if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+     REXAPU_ERROR("SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {}", SDL_GetError());
+     return false;
+@@ -101,6 +121,43 @@ bool SDLAudioDriver::Initialize() {
+   return true;
+ }
+ 
++void SDLAudioDriver::CloseDevice() {
++  if (sdl_stream_) {
++    SDL_DestroyAudioStream(sdl_stream_);
++    sdl_stream_ = nullptr;
++  }
++  if (sdl_initialized_) {
++    SDL_QuitSubSystem(SDL_INIT_AUDIO);
++    sdl_initialized_ = false;
++  }
++}
++
++// No device: take one queued frame per device period (256 samples at 48 kHz) and give the
++// guest its semaphore back, as the device callback would.
++void SDLAudioDriver::StartSilent() {
++  silent_stop_.store(false);
++  silent_thread_ = std::thread([this] {
++    using clock = std::chrono::steady_clock;
++    const auto period = std::chrono::nanoseconds(1'000'000'000ull * channel_samples_ / frame_frequency_);
++    auto next = clock::now() + period;
++    while (!silent_stop_.load(std::memory_order_relaxed)) {
++      std::this_thread::sleep_until(next);
++      next += period;
++      if (clock::now() - next > std::chrono::milliseconds(100)) next = clock::now() + period;
++      bool took = false;
++      {
++        std::unique_lock<std::mutex> guard(frames_mutex_);
++        if (!frames_queued_.empty()) {
++          frames_unused_.push(frames_queued_.front());
++          frames_queued_.pop();
++          took = true;
++        }
++      }
++      if (took) semaphore_->Release(1, nullptr);
++    }
++  });
++}
++
+ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+   const auto input_frame = memory_->TranslateVirtual<float*>(frame_ptr);
+   float* output_frame;
+@@ -131,14 +188,11 @@ void SDLAudioDriver::SubmitFrame(uint32_t frame_ptr) {
+ }
+ 
+ void SDLAudioDriver::Shutdown() {
+-  if (sdl_stream_) {
+-    SDL_DestroyAudioStream(sdl_stream_);
+-    sdl_stream_ = nullptr;
+-  }
+-  if (sdl_initialized_) {
+-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+-    sdl_initialized_ = false;
++  if (silent_thread_.joinable()) {
++    silent_stop_.store(true);
++    silent_thread_.join();
+   }
++  CloseDevice();
+   std::unique_lock<std::mutex> guard(frames_mutex_);
+   while (!frames_unused_.empty()) {
+     delete[] frames_unused_.top();

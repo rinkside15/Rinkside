@@ -79,6 +79,9 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      writing every bit (the scoreboard's masked panels showed through)
 #    - ImGuiDrawer::immediate_drawer(): textures for overlay images made while the
 #      game runs (players' pictures in lobbies, src/lobby_pictures.h)
+#    - faster codegen, same output: no all-pairs scans when functions are added
+#      or GapFill cleans up; unchanged generated files keep their timestamps
+#      (docs/build-speed-codegen.md)
 #    - upstream XMA decoder fixes (loop wraps, recycled contexts, inline decode)
 #    - XMA output ring: output_buffer_valid cleared only when a pass fills the ring
 #      (titles read equal offsets + !valid as FULL and replayed the whole stale
@@ -86,10 +89,15 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - exclusive fullscreen alt-tab crash: only ask for exclusive mode while the
 #      window is in front, release it before the swapchain is retired, and never
 #      present with a refused exclusive swapchain (it lost the device)
+#    - mfmsr reads the thread's own global-lock depth instead of taking the
+#      lock, so every lwarx/stwcx. free-list operation locks once, not twice
+#      (docs/perf-cpu-notes.md; rerun codegen after applying)
+#    - the timer thread sleeps the last 1.5 ms before a deadline on a
+#      high-resolution timer instead of spinning (the 1 ms KeTimeStampBundle
+#      timer kept it at a full core)
 #    - alt-tab/minimize crash while loading: the SDL input driver defers its
 #      event pump instead of running it inside a UI drawer (it dispatched WM_SIZE
-#      mid-paint), and the presenter reconnects after a paint for a resize that
-#      arrived during it (the swapchain was destroyed under the frame: device lost)
+#      mid-paint; the presenter side is rexglue-presenter-resize-during-paint)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -110,9 +118,14 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-protect-new-pages-only.patch"),
              (Join-Path $repo "sdk\rexglue-vk-stencil-bit-transfer.patch"),
              (Join-Path $repo "sdk\rexglue-imgui-texture-access.patch"),
+             (Join-Path $repo "sdk\rexglue-codegen-parallel.patch"),
              (Join-Path $repo "sdk\rexglue-xma-decoder-fixes.patch"),
              (Join-Path $repo "sdk\rexglue-xma-output-valid.patch"),
              (Join-Path $repo "sdk\rexglue-fullscreen-exclusive-alttab.patch"),
+             (Join-Path $repo "sdk\rexglue-global-lock-depth.patch"),
+             (Join-Path $repo "sdk\rexglue-timer-queue-hires.patch"),
+             (Join-Path $repo "sdk\rexglue-presenter-resize-during-paint.patch"),
+             (Join-Path $repo "sdk\rexglue-audio-device-fallback.patch"),
              (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p

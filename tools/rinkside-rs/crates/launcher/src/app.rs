@@ -62,6 +62,11 @@ pub struct App {
     art_done: Arc<AtomicI32>,
     art_total: Arc<AtomicI32>,
     report: Job<HttpResult>,
+    /// The game's crash reports (logs/crash_*.txt, src/crash_report.cpp) being sent.
+    crash_upload: Job<(PathBuf, HttpResult)>,
+    /// Look for unsent crash reports: at start and each time the game ends.
+    crash_scan: bool,
+    game_was_running: bool,
     launch: Job<LaunchPrep>,
     launch_env: BTreeMap<String, String>,
     /// Whether the game being started goes online (Play online) or not (Play offline).
@@ -176,6 +181,9 @@ impl App {
             art_done: Arc::default(),
             art_total: Arc::default(),
             report: Job::default(),
+            crash_upload: Job::default(),
+            crash_scan: true,
+            game_was_running: false,
             launch: Job::default(),
             launch_env: BTreeMap::new(),
             launch_online: false,
@@ -695,6 +703,78 @@ impl App {
             .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
             .max_by_key(|(t, _)| *t)
             .map(|(_, p)| p)
+    }
+
+    /// Sends the oldest unsent crash report the game wrote (with the end of the log of the
+    /// session that crashed); marks it sent (".sent") once the server has it. One at a time:
+    /// the next goes on the next tick.
+    fn upload_crash_reports(&mut self) {
+        let running = self.game_running();
+        if self.game_was_running && !running {
+            self.crash_scan = true;
+        }
+        self.game_was_running = running;
+        if let Some((path, r)) = self.crash_upload.take() {
+            if r.ok() {
+                let mut sent = path.clone().into_os_string();
+                sent.push(".sent");
+                let _ = std::fs::rename(&path, sent);
+                self.crash_scan = true; // more waiting?
+                self.toast("The game crashed - a crash report was sent to the developers");
+            } else {
+                let _ = self.signed_out(&r);
+            }
+        }
+        if !self.crash_scan || running || self.crash_upload.busy() || self.cfg.token.is_empty() || !self.cfg.installed() {
+            return;
+        }
+        self.crash_scan = false;
+        let logs = self.install_path().join("logs");
+        let Ok(dir) = std::fs::read_dir(&logs) else { return };
+        let mut crashes: Vec<PathBuf> = dir
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                name.starts_with("crash_") && name.ends_with(".txt")
+            })
+            .collect();
+        crashes.sort(); // crash_<UTC yyyymmdd-hhmmss>.txt: oldest first
+        let Some(crash) = crashes.into_iter().next() else { return };
+        let Ok(report) = std::fs::read(&crash) else { return };
+        let crashed_at = std::fs::metadata(&crash).and_then(|m| m.modified()).ok();
+        // The session's own log: the newest one last written by the time of the crash.
+        let log = std::fs::read_dir(&logs).ok().and_then(|d| {
+            d.flatten()
+                .filter(|e| e.path().extension().map(|x| x == "log").unwrap_or(false))
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .filter(|(t, _)| crashed_at.map(|c| *t <= c + Duration::from_secs(5)).unwrap_or(true))
+                .max_by_key(|(t, _)| *t)
+                .map(|(_, p)| p)
+        });
+        let mut body = format!(
+            "launcher: user {}, server {}, crash report {}\n",
+            self.cfg.username,
+            self.cfg.server,
+            crash.file_name().unwrap_or_default().to_string_lossy()
+        )
+        .into_bytes();
+        body.extend(report);
+        if let Some(log) = log {
+            if let Ok(mut text) = std::fs::read(&log) {
+                const MAX: usize = 2 << 20; // the end is what matters
+                if text.len() > MAX {
+                    text.drain(..text.len() - MAX);
+                }
+                body.extend(format!("\n--- end of {} ---\n", log.file_name().unwrap_or_default().to_string_lossy()).bytes());
+                body.extend(text);
+            }
+        }
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        self.crash_upload.run(move || {
+            let r = http::request("POST", &server, "/api/reports", Body::Raw(&body, "text/plain; charset=utf-8"), &token);
+            (crash, r)
+        });
     }
 
     fn report_problem(&mut self) {
@@ -1221,6 +1301,7 @@ impl App {
 
         // Play.
         self.finish_game_start();
+        self.upload_crash_reports();
         self.view.game_running = self.game_running();
         self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;

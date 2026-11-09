@@ -1,0 +1,108 @@
+diff --git a/include/rex/ui/presenter.h b/include/rex/ui/presenter.h
+--- a/include/rex/ui/presenter.h
++++ b/include/rex/ui/presenter.h
+@@ -995,6 +995,13 @@
+   bool is_in_ui_thread_paint_ = false;
+   bool request_guest_output_paint_after_current_ui_thread_paint_;
+   bool request_ui_paint_after_current_ui_thread_paint_;
++  // A surface resize or monitor change that arrived during PaintFromUIThread
++  // (a window message dispatched re-entrantly from inside the paint, e.g. by
++  // the driver on an exclusive fullscreen alt-tab): handled after the paint, as
++  // reconnecting in the middle of it destroys the swapchain being painted.
++  bool surface_resize_after_current_ui_thread_paint_ = false;
++  bool surface_monitor_update_after_current_ui_thread_paint_ = false;
++  bool surface_monitor_old_potentially_disconnected_ = false;
+ 
+   // Platform-specific, but implementation-agnostic parts, primarily for
+   // limiting of the frame rate of the UI to avoid drawing the UI at extreme
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -388,6 +388,12 @@
+     return;
+   }
+ 
++  if (is_in_ui_thread_paint_) {
++    surface_monitor_update_after_current_ui_thread_paint_ = true;
++    surface_monitor_old_potentially_disconnected_ |= old_monitor_potentially_disconnected;
++    return;
++  }
++
+   UpdateSurfaceMonitorFromUIThread(old_monitor_potentially_disconnected);
+ }
+ 
+@@ -400,6 +406,11 @@
+     return;
+   }
+ 
++  if (is_in_ui_thread_paint_) {
++    surface_resize_after_current_ui_thread_paint_ = true;
++    return;
++  }
++
+   // Let the UI thread take ownership of painting (so the connection can be
+   // updated) in a smooth way - downgrade to kUIThreadOnRequest rather than
+   // kNone, because a forced repaint may not be necessary if, for example, the
+@@ -530,6 +541,19 @@
+     return;
+   }
+ 
++  // Surface changes deferred while painting: apply them now (they reconnect,
++  // and request a repaint if needed).
++  if (surface_monitor_update_after_current_ui_thread_paint_) {
++    surface_monitor_update_after_current_ui_thread_paint_ = false;
++    const bool old_disconnected = surface_monitor_old_potentially_disconnected_;
++    surface_monitor_old_potentially_disconnected_ = false;
++    OnSurfaceMonitorUpdateFromUIThread(old_disconnected);
++  }
++  if (surface_resize_after_current_ui_thread_paint_) {
++    surface_resize_after_current_ui_thread_paint_ = false;
++    OnSurfaceResizeFromUIThread();
++  }
++
+   // Request refresh if needed.
+   // Can't check the exact paintability as the connection state may currently
+   // be owned by the guest output thread, so check conservatively via
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -1790,6 +1790,12 @@
+ #endif
+ 
+   VkSemaphore acquire_semaphore = paint_submission.acquire_semaphore();
++  // The swapchain this paint draws to. A window message handled re-entrantly
++  // during the paint (an exclusive fullscreen alt-tab) may reconnect the
++  // surface, destroying or replacing it: then nothing is submitted or presented
++  // (a present to a destroyed swapchain used present queue family UINT32_MAX,
++  // a crash; drawing to a replaced one's framebuffers can lose the device).
++  const VkSwapchainKHR painted_swapchain = paint_context_.swapchain;
+   uint32_t swapchain_image_index;
+   VkResult acquire_result =
+       dfn.vkAcquireNextImageKHR(device, paint_context_.swapchain, UINT64_MAX, acquire_semaphore,
+@@ -2396,6 +2402,15 @@
+     paint_context_.ui_setup_command_buffer_current_index = SIZE_MAX;
+   }
+   command_buffers[command_buffer_count++] = draw_command_buffer;
++  if (paint_context_.swapchain != painted_swapchain) {
++    // Reconnected during the paint (see painted_swapchain): drop this frame, as
++    // a failed submission does.
++    if (ui_setup_command_buffer_index != SIZE_MAX) {
++      paint_context_.ui_setup_command_buffers[ui_setup_command_buffer_index]
++          .last_usage_submission_index = 0;
++    }
++    return PaintResult::kNotPresentedConnectionOutdated;
++  }
+   VkSemaphore present_semaphore = paint_submission.present_semaphore();
+   VkSubmitInfo submit_info;
+   submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+@@ -2459,6 +2474,10 @@
+   present_info.pImageIndices = &swapchain_image_index;
+   present_info.pResults = nullptr;
+   VkResult present_result;
++  if (paint_context_.swapchain != painted_swapchain ||
++      paint_context_.present_queue_family == UINT32_MAX) {
++    return PaintResult::kNotPresentedConnectionOutdated;
++  }
+   {
+     const VulkanDevice::Queue::Acquisition queue_acquisition =
+         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);

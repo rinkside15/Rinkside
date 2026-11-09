@@ -32,6 +32,12 @@
 // Every <ms>, each thread running guest code is paused for a moment and its
 // guest call chain logged when it differs from the last one: where a screen
 // that waits forever is waiting.
+//
+//   NHL_CRASH_STACK=1
+//
+// Each access violation with a call chain not seen before is written to crash_stack.txt in
+// the working directory: time, thread, the fault, its address and the chain. Handled ones
+// (the emulator's own write traps on graphics memory) show up too; a crash is the last.
 
 #include "src/dev_watch.h"
 
@@ -98,8 +104,10 @@ std::string SymbolOf(DWORD64 address) {
   return "?";
 }
 
-// "sub_A <- sub_B <- ..." for the code that wrote (the host stack, up to `frames`).
-std::string Chain(const CONTEXT& start, int frames = 6) {
+// "sub_A <- sub_B <- ..." for the code that wrote (the host stack, up to `frames`); with
+// `rva`, each frame's offset in the exe too (llvm-symbolizer --relative-address finds the
+// generated line, whose comment is the guest instruction).
+std::string Chain(const CONTEXT& start, int frames = 6, bool rva = false) {
   CONTEXT c = start;
   STACKFRAME64 f{};
   f.AddrPC.Offset = c.Rip;
@@ -116,6 +124,10 @@ std::string Chain(const CONTEXT& start, int frames = 6) {
     std::string name = SymbolOf(f.AddrPC.Offset);
     if (const size_t plus = name.find('+'); plus != std::string::npos) name.resize(plus);
     if (name.rfind("__imp__", 0) == 0) name = name.substr(7);
+    if (rva) {
+      const auto exe = reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr));
+      if (f.AddrPC.Offset > exe) name += "@" + std::to_string(f.AddrPC.Offset - exe);
+    }
     out += (out.empty() ? "" : " <- ") + name;
   }
   return out;
@@ -149,6 +161,28 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     REXLOG_INFO("[watch] {:08X} <- {} by {}", g_watches[i].guest, value, Chain(*c));
   }
   return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+LONG CALLBACK OnAccessViolation(EXCEPTION_POINTERS* info) {
+  if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+  static std::mutex mutex;
+  static std::set<std::string> seen;
+  std::lock_guard lock(mutex);  // DbgHelp is single-threaded
+  if (seen.size() >= 5000) return EXCEPTION_CONTINUE_SEARCH;
+  const std::string chain = Chain(*info->ContextRecord, 24);
+  if (!seen.insert(chain).second) return EXCEPTION_CONTINUE_SEARCH;
+  const std::string offsets = Chain(*info->ContextRecord, 6, true);
+  if (FILE* f = std::fopen("crash_stack.txt", "a")) {
+    const auto* r = info->ExceptionRecord;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::fprintf(f, "%02d:%02d:%02d.%03d t%lu access violation (%s %016llX) in %s\n  %s\n  exe offsets: %s\n", t.wHour,
+                 t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId(), r->ExceptionInformation[0] ? "write" : "read",
+                 (unsigned long long)r->ExceptionInformation[1], SymbolOf(info->ContextRecord->Rip).c_str(), chain.c_str(),
+                 offsets.c_str());
+    std::fclose(f);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void Arm(DWORD tid) {
@@ -337,6 +371,7 @@ bool FindTexts() {
 
 void StartWatch(uint8_t* guest_base) {
   StartSample();
+  if (const char* v = std::getenv("NHL_CRASH_STACK"); v && *v == '1') AddVectoredExceptionHandler(1, OnAccessViolation);
   if (const char* texts = std::getenv("NHL_WATCH_TEXT"); texts && *texts) {
     std::string list = texts;
     for (size_t at = 0; at <= list.size();) {

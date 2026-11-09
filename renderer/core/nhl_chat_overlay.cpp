@@ -173,13 +173,31 @@ void NhlChatDialog::AddFont(ImFontAtlas* atlas) {
   }
 }
 
-// Top-right corner, always (menus and play): a newer RinkSide is out (online services
-// only take the newest), or the servers restart soon. A card with a red dot, as the
-// website flags news.
+// Top-right corner (menus and play): a newer RinkSide is out (online services only take
+// the newest), or the servers restart soon. A card with a red dot, as the website flags
+// news. It shows for kNoticeSeconds, then fades out; it comes back when its text changes
+// (a newer release, the restart countdown's next minute). Players found the card, which
+// stayed up over menus and play, too heavy: it is see-through glass now, not near-black.
+constexpr double kNoticeSeconds = 15.0;
+constexpr float kNoticeFill = 0.55f;
+
 void DrawUpdateNotice(ImGuiIO& io) {
   std::string heading;
   const std::string notice = nhl::chat::UpdateNotice(&heading);
-  if (notice.empty()) return;
+  static std::string shown;  // the text on screen since `shown_at` (render thread only)
+  static double shown_at = 0.0;
+  if (notice.empty()) {
+    shown.clear();
+    return;
+  }
+  const double now = ImGui::GetTime();
+  if (notice != shown) {
+    shown = notice;
+    shown_at = now;
+  }
+  const double age = now - shown_at;
+  if (age >= kNoticeSeconds + kFadeSeconds) return;
+  const float alpha = age > kNoticeSeconds ? float(1.0 - (age - kNoticeSeconds) / kFadeSeconds) : 1.0f;
   const rinkside::Palette& p = Pal();
   const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
   const float title_size = 21.0f * scale, body_size = 18.0f * scale;
@@ -193,11 +211,16 @@ void DrawUpdateNotice(ImGuiIO& io) {
   const float h = pad + t.y + 6.0f * scale + b.y + pad;
   const ImVec2 min(io.DisplaySize.x - margin - w, margin), max(io.DisplaySize.x - margin, margin + h);
   ImDrawList* draw = ImGui::GetForegroundDrawList();
-  Card(draw, min, max, 18.0f * scale, 1.0f, scale, 0.92f);
-  draw->AddCircleFilled(ImVec2(min.x + pad + dot / 2, min.y + pad + t.y / 2), dot / 2, Col(p.red), 20);
-  draw->AddText(Bold(), title_size, ImVec2(min.x + text_x, min.y + pad), Col(p.ink), title);
-  draw->AddText(Regular(), body_size, ImVec2(min.x + text_x, min.y + pad + t.y + 6.0f * scale), Col(p.ink2),
-                notice.c_str(), nullptr, wrap);
+  Card(draw, min, max, 18.0f * scale, alpha, scale, kNoticeFill);
+  draw->AddCircleFilled(ImVec2(min.x + pad + dot / 2, min.y + pad + t.y / 2), dot / 2, Col(p.red, alpha), 20);
+  // Text() shadows the text by the chat's own glass setting; this card's glass is fixed.
+  const ImU32 shadow = Dark() ? IM_COL32(0, 0, 0, int(140 * alpha)) : IM_COL32(255, 255, 255, int(160 * alpha));
+  const float o = std::max(1.0f, scale);
+  const ImVec2 at_title(min.x + text_x, min.y + pad), at_body(min.x + text_x, min.y + pad + t.y + 6.0f * scale);
+  draw->AddText(Bold(), title_size, ImVec2(at_title.x + o, at_title.y + o), shadow, title);
+  draw->AddText(Regular(), body_size, ImVec2(at_body.x + o, at_body.y + o), shadow, notice.c_str(), nullptr, wrap);
+  draw->AddText(Bold(), title_size, at_title, Col(p.ink, alpha), title);
+  draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
 }
 
 void NhlChatDialog::OnDraw(ImGuiIO& io) {

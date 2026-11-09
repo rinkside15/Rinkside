@@ -29,9 +29,12 @@ references the provider project):
   byte, keyed by the game time in the last 4) and drops a player out of step with
   the majority twice in a row. Needs that game build: an older host still rewinds.
   NETSTATS lines (Info every 30 s) show each connection; silences of 300 ms+ in a
-  match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs, which can repeat the
-  trouble every N s; never set in production; it also logs every input as
-  INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync vote).
+  match are logged. Test with NHL_DEDICATED_LAG (LagSim.cs: per-player profiles of
+  delay, jitter, loss, burst loss and hitches, one direction or both, seeded, and
+  can repeat the trouble every N s; never set in production; it also logs every
+  input as INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync
+  vote). ZamboniSynth (RinkSide's own) plays synthetic matches against it for load
+  and loss tests; see its README.
 - Online Versus (Dedicated.cs, the Blaze server's VersusOnGameServer, off by default:
   Versus is peer hosted): with it on, head-to-head games play here too. Peer hosted, the host's game waited for the other game's input
   every tick, so either player's lag froze both; here the match runs at the server's
@@ -50,6 +53,11 @@ references the provider project):
   input is late): 61 waiting drain in ~2 s. No input is skipped: each player's game
   applies its own inputs from the consumed count, so dropping or folding one (tried)
   desyncs it from the others. NHL_DEDICATED_CATCHUP=0 turns it off.
+- Tick clock (TickClock.cs, NHL_DEDICATED_TICKCLOCK=1, off by default): ticks 30.000 times
+  a second from a thread above normal priority, sleeping until ~1 ms before each tick and
+  spinning the rest. A tick that starts half a period or more late (the relay itself stalled) re-anchors
+  the schedule and is logged, instead of running the missed ticks back to back as the
+  Sleep(1) loop does. tools/test_tick_clock.ps1 tests it; -Bench compares both clocks.
 - The receive loop survives a reset (Windows reports a closed player's port as one; the
   unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits
