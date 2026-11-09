@@ -2,9 +2,10 @@
 
 The players of an online match talk to each other, from loading to the end of the
 match: Versus, Ranked, HUT, Online Team Play and EASHL alike. Voice is on by default
-(open mic). The F1 menu's Voice page has everything: on/off, open mic or push to talk, the
-input device (switches at once), voice and microphone volume sliders, and a Mute button for
-each player of the match. The launcher's Settings > Voice chat has the switch and the input
+(open mic). The F1 menu's Voice page has the settings: on/off, open mic or push to talk, the
+input device (switches at once), voice and microphone volume sliders. In a match a Match page
+appears with its players (your team, the other team), each with a Mute button: muting
+silences their voice and hides their chat messages. The launcher's Settings > Voice chat has the switch and the input
 device too. F7 mutes the microphone (a small crossed-out mic in the top-left corner
 while muted). With voice off nothing is drawn and the microphone is never opened.
 
@@ -16,7 +17,8 @@ while muted). With voice off nothing is drawn and the microphone is never opened
 | Transport | `src/online/online.cpp` (`VoiceSend`, tunnel kinds 11 and 13) |
 | Relay | `tools/matchserver/matchserver.py` (`Tunnel._voice_join`, `_voice_packet`) |
 | Who is talking (left edge), F7 | `renderer/core/nhl_chat_overlay.cpp` (`DrawVoice`) |
-| Settings, input device, per-player mute | `renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
+| Settings, input device | `renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
+| The match's players, mute (voice and chat) | `renderer/core/nhl_overlay.cpp` (F1 > Match page, only in a match, `DrawMatchTab`); `src/chat.cpp` hides muted players' lines |
 
 ## Why not the game's own voice chat
 
@@ -78,8 +80,8 @@ Tunnel kinds (all little-endian, after `"NHLT", kind, 0, 0, 0`):
 |---|---|---|
 | 10 VOICE | game → server | u64 game, u16 seq, u8 flags, u8 0, Opus frame (1-400 bytes) |
 | 11 VOICE | server → game | u64 game, u64 sender XUID, char name[16], u16 seq, u8 flags, u8 0, Opus frame |
-| 12 JOIN | game → server | u64 game, u8 flags (bit 0: leaving), u8 side (0 / 1: EASHL, teammates only; 255: everyone) |
-| 13 ROSTER | server → game | u64 game, u8 status (0 joined, 1 not verified, 2 not a player, 3 left, 4 the match isn't on yet: lobby), u8 n, n × (u64 XUID, char name[16]) |
+| 12 JOIN | game → server | u64 game, u8 flags (bit 0 leaving, bit 1 voice off: players list only, bit 2 teammates only: EASHL), u8 side (0 / 1; 255 not known). Sent in every match, voice on or off |
+| 13 ROSTER | server → game | u64 game, u8 status (0 joined, 1 not verified, 2 not a player, 3 left, 4 the match isn't on yet: lobby), u8 n, n × (u64 XUID, char name[16], u8 side, u8 voice on): the other players of the match, both sides |
 
 Old servers ignore kinds 10 and 12; the game then says "The server doesn't answer
 voice chat" in F1 > Voice chat and keeps the microphone closed.

@@ -1617,11 +1617,13 @@ class Matchmaker:
 #  10 VOICE     u64 game id, u16 seq, u8 flags, u8 0, Opus payload[1..400]
 #               -> 11 VOICE u64 game id, u64 sender xuid, char sender name[16],
 #                       u16 seq, u8 flags, u8 0, Opus payload
-#  12 VOICE-JOIN u64 game id, u8 flags (bit 0 = leaving)[, u8 side: 0 / 1 = voice with that
-#               side only (EASHL), 255 = everyone]
-#               -> 13 VOICE-ROSTER u64 game id, u8 status (0 joined, 1 unverified,
-#                       4 the match isn't on: voice is for the match, not its lobby,
-#                       2 not in game, 3 left), u8 count, count x (u64 xuid, char name[16])
+#  12 VOICE-JOIN u64 game id, u8 flags (bit 0 leaving, bit 1 voice off: in the match for the
+#               players list only, bit 2 voice with its own side only: EASHL), u8 side (0 / 1,
+#               255 not known). Every RinkSide game in a match sends it, voice on or off.
+#               -> 13 VOICE-ROSTER u64 game id, u8 status (0 joined, 1 unverified, 2 not in
+#                       game, 3 left, 4 the match isn't on: voice is for the match, not its
+#                       lobby), u8 count, count x (u64 xuid, char name[16], u8 side, u8 voice on):
+#                       the other players of the match, both sides
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
@@ -1648,10 +1650,12 @@ TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
 VOICE_TTL = 6.0
 
 
-def _same_side(a: int, b: int) -> bool:
-    """Two players with voice hear each other: the same side, or either one isn't limited
-    to a side (255: every mode but EASHL, whose voice is team only)."""
-    return a == 255 or b == 255 or a == b
+def _hears(side: int, flags: int, other_side: int, other_flags: int) -> bool:
+    """Two players of a match hear each other: both have voice on (JOIN flag bit 1 clear),
+    and, when either is limited to its side (bit 2: EASHL), they are on the same side."""
+    if flags & 2 or other_flags & 2:
+        return False
+    return not (flags & 4 or other_flags & 4) or (side == other_side and side != 255)
 
 
 def _name16(name: str) -> bytes:
@@ -1674,7 +1678,7 @@ class Tunnel(threading.Thread):
         self.gate: ReleaseGate | None = None  # online only on the newest release
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
-        self._voice = {}  # endpoint -> (game id, last join, token count, token time, side)
+        self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1780,7 +1784,8 @@ class Tunnel(threading.Thread):
         if len(data) < 17:
             return
         game_id, flags = struct.unpack_from("<QB", data, 8)
-        # The side voice is limited to (EASHL is team only: 0 / 1), 255 or absent: everyone.
+        # The player's side in the match (0 / 1; 255 or absent: not known). Flags: bit 1 voice
+        # off (in the match for the roster only), bit 2 voice with its own side only (EASHL).
         side = data[17] if len(data) > 17 else 255
         user = self._verified.get(endpoint)
         for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
@@ -1809,18 +1814,20 @@ class Tunnel(threading.Thread):
             # A re-join (every 2 s) keeps the rate limit's tokens; only a new join is logged.
             old = self._voice.get(endpoint)
             if old and old[0] == game_id:
-                self._voice[endpoint] = (game_id, now, old[2], old[3], side)
+                self._voice[endpoint] = (game_id, now, old[2], old[3], side, flags)
             else:
-                self._voice[endpoint] = (game_id, now, 20.0, now, side)
+                self._voice[endpoint] = (game_id, now, 20.0, now, side, flags)
                 log.info("tunnel: voice: %s joined game %s", user[1], game_id)
             status = 0
         entries = []
         if status == 0:
-            for other, (other_game, seen, _, _, other_side) in list(self._voice.items()):
+            # Everyone else of the match: the in-match players list (both sides, voice on or off).
+            for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
                 other_user = self._verified.get(other)
                 if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
-                        and other_user and other_user[1].lower() in players and _same_side(side, other_side)):
-                    entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1]))
+                        and other_user and other_user[1].lower() in players):
+                    entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1])
+                                   + bytes((other_side, 0 if other_flags & 2 else 1)))
         self._send(13, struct.pack("<QBB", game_id, status, len(entries)) + b"".join(entries), endpoint)
 
     def _voice_packet(self, data: bytes, endpoint, now: float) -> None:
@@ -1833,18 +1840,19 @@ class Tunnel(threading.Thread):
         entry = self._voice.get(endpoint)
         if (not payload or len(payload) > 400 or not user or players is None
                 or user[1].lower() not in players or not entry or entry[0] != game_id
-                or now - entry[1] > VOICE_TTL or not self._voice_playing(game_id)):
+                or now - entry[1] > VOICE_TTL or entry[5] & 2 or not self._voice_playing(game_id)):
             return
         tokens = min(20.0, entry[2] + max(0.0, now - entry[3]) * 60.0)
         if tokens < 1:
-            self._voice[endpoint] = (entry[0], entry[1], tokens, now, entry[4])
+            self._voice[endpoint] = (entry[0], entry[1], tokens, now, entry[4], entry[5])
             return
-        self._voice[endpoint] = (entry[0], entry[1], tokens - 1, now, entry[4])
+        self._voice[endpoint] = (entry[0], entry[1], tokens - 1, now, entry[4], entry[5])
         body = struct.pack("<QQ", game_id, self._xuid(user[1])) + _name16(user[1]) + struct.pack("<HBB", seq, flags, 0) + payload
-        for other, (other_game, seen, _, _, other_side) in list(self._voice.items()):
+        for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
             other_user = self._verified.get(other)
             if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
-                    and other_user and other_user[1].lower() in players and _same_side(entry[4], other_side)):
+                    and other_user and other_user[1].lower() in players
+                    and _hears(entry[4], entry[5], other_side, other_flags)):
                 self._send(11, body, other)
 
     def _address_for(self, xuid: int, endpoint) -> bytes:

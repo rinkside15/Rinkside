@@ -24,6 +24,7 @@
 #include <mutex>
 #include <thread>
 
+#include <fmt/format.h>
 #include <rex/logging.h>
 
 #include "renderer/core/nhl_input_gate.h"
@@ -98,7 +99,7 @@ Settings& S() {
   return *s;
 }
 
-bool IsMuted(const std::string& name) {
+bool IsMutedName(const std::string& name) {
   Settings& s = S();
   std::lock_guard lock(s.muted_mutex);
   return std::find(s.muted.begin(), s.muted.end(), Lower(name)) != s.muted.end();
@@ -298,6 +299,9 @@ class Engine {
     Status s;
     s.enabled = S().enabled.load() && !EnvOff();
     s.active = active_.load();
+    s.in_match = in_match_.load();
+    s.side = side_.load();
+    s.team_only = TeamOnly();
     s.mic_muted = S().mic_muted.load();
     s.transmitting = on_air_.load();
     s.level = level_.load();
@@ -307,7 +311,7 @@ class Engine {
     const auto now = Clock::now();
     for (const auto& m : roster_) {
       Member member = m;
-      member.muted = IsMuted(m.name);
+      member.muted = IsMutedName(m.name);
       auto it = talkers_.find(m.xuid);
       member.talking = !member.muted && it != talkers_.end() && now - it->second->heard < kTalkingFor;
       s.members.push_back(std::move(member));
@@ -315,7 +319,7 @@ class Engine {
     // Loopback / players heard but not (yet) in the roster.
     for (const auto& [xuid, t] : talkers_)
       if (std::none_of(roster_.begin(), roster_.end(), [&](const Member& m) { return m.xuid == xuid; }))
-        s.members.push_back({t->name, xuid, now - t->heard < kTalkingFor && !IsMuted(t->name), IsMuted(t->name)});
+        s.members.push_back({t->name, xuid, now - t->heard < kTalkingFor && !IsMutedName(t->name), IsMutedName(t->name)});
     return s;
   }
 
@@ -344,7 +348,8 @@ class Engine {
       // Loopback works offline too: any game, or a stand-in.
       const uint64_t game = game_.load() ? game_.load() : loopback ? 1 : 0;
       const bool tunnel = !loopback && nhl::online::VoiceTunnel();
-      const bool want = S().enabled.load() && !EnvOff() && game != 0 && (tunnel || loopback)
+      // In a match the game joins whether voice is on or not: the Match page lists its players.
+      const bool want = !EnvOff() && game != 0 && (tunnel || loopback)
                         && (!TeamOnly() || side_.load() >= 0);
       // Joined: the server took us within the last few seconds (loopback: always).
       bool joined = loopback ? want : want && joined_game == game && now - joined_at_.load() < kJoinAnswerFor;
@@ -369,7 +374,13 @@ class Engine {
         if (want && !joined && !loopback && problem_.empty() && now - asked_at_ > kJoinAnswerFor)
           problem_ = "The server doesn't answer voice chat";
       }
-      const bool open = joined;
+      in_match_.store(joined);
+      static bool sent_voice_on = VoiceOn();
+      if (VoiceOn() != sent_voice_on) {  // switched on or off: tell the server at once
+        sent_voice_on = VoiceOn();
+        last_join = {};
+      }
+      const bool open = joined && VoiceOn();
       if (open != active_.load()) {
         active_.store(open);
         REXLOG_INFO("[voice] {}", open ? "on: joined the game's voice chat" : "off");
@@ -415,8 +426,10 @@ class Engine {
   void SendJoin(uint64_t game, bool leave) {
     uint8_t body[10];
     std::memcpy(body, &game, 8);
-    body[8] = leave ? 1 : 0;
-    body[9] = TeamOnly() ? uint8_t(side_.load()) : 255;
+    // Flags: 1 leaving, 2 voice off (in the match for the players list only), 4 voice with
+    // teammates only (EASHL). The side is sent whenever it is known (the Match page groups by it).
+    body[8] = uint8_t((leave ? 1 : 0) | (VoiceOn() ? 0 : 2) | (TeamOnly() ? 4 : 0));
+    body[9] = side_.load() >= 0 ? uint8_t(side_.load()) : 255;
     nhl::online::VoiceSend(kJoin, body, sizeof(body));
   }
 
@@ -442,12 +455,28 @@ class Engine {
       problem_.clear();
       std::vector<Member> roster;
       const int count = uint8_t(p[17]);
-      for (int i = 0; i < count && 18 + (i + 1) * 24 <= n; ++i) {
-        const char* e = p + 18 + i * 24;
+      for (int i = 0; i < count && 18 + (i + 1) * 26 <= n; ++i) {
+        const char* e = p + 18 + i * 26;
         Member m;
         std::memcpy(&m.xuid, e, 8);
         m.name.assign(e + 8, strnlen(e + 8, 16));
+        m.side = uint8_t(e[24]) < 2 ? int(uint8_t(e[24])) : -1;
+        m.voice = e[25] != 0;
         roster.push_back(std::move(m));
+      }
+      // Who is in the match, by side (counts only), each time it changes.
+      int same = 0, other = 0, unknown = 0, voice = 0;
+      const int mine = side_.load();
+      for (const auto& m : roster) {
+        if (mine < 0 || m.side < 0) ++unknown;
+        else (m.side == mine ? same : other)++;
+        voice += m.voice;
+      }
+      const std::string summary = fmt::format("{} teammates, {} on the other team, {} side unknown, {} with voice on",
+                                              same, other, unknown, voice);
+      if (summary != roster_summary_) {
+        REXLOG_INFO("[voice] match players: {}", summary);
+        roster_summary_ = summary;
       }
       roster_ = std::move(roster);
     } else if (status == 1) {
@@ -614,7 +643,7 @@ class Engine {
   // ---- receive and mix -------------------------------------------------------------------
   void Receive(uint64_t xuid, const std::string& name, uint16_t seq, uint8_t flags, const uint8_t* data,
                size_t size) {
-    if (size == 0 || size > kMaxPayload || IsMuted(name)) return;
+    if (size == 0 || size > kMaxPayload || IsMutedName(name)) return;
     stats_.received.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(mutex_);
     if (!playback_) return;  // not listening (devices closed)
@@ -661,6 +690,8 @@ class Engine {
   // GameManager listed another game first); frames go out and are taken under this id.
   std::atomic<uint64_t> voice_game_{0};
   std::atomic<int> side_{-1};
+  std::atomic<bool> in_match_{false};
+  static bool VoiceOn() { return S().enabled.load(); }
   std::atomic<bool> devices_wanted_{true}, reopen_capture_{false};
   // EASHL: voice is between teammates only.
   static bool TeamOnly() { return nhl::online::EashlRules(); }
@@ -676,6 +707,7 @@ class Engine {
   std::map<uint64_t, std::unique_ptr<Talker>> talkers_;
   std::string problem_;
   std::vector<std::string> devices_;  // the microphones (service thread lists them)
+  std::string roster_summary_;
   std::unique_ptr<WavDump> dump_;
 
   // Capture thread only.
@@ -761,6 +793,8 @@ void SetMicMuted(bool muted) {
   S().mic_muted.store(muted);
   REXLOG_INFO("[voice] microphone {}", muted ? "muted" : "on");
 }
+
+bool IsMuted(const std::string& name) { return IsMutedName(name); }
 
 void SetMuted(const std::string& name, bool muted) {
   Settings& s = S();

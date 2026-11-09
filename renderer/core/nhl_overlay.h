@@ -124,7 +124,9 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void FeedGamepadNav(ImGuiIO& io, const PadState& pad);
   // F1 menu pages (the launcher's and the website's look, rinkside_style.h).
   void ApplyTheme();                          // light or dark, from theme_
-  void DrawHeader(int pages, bool invite);    // logo, page tabs, theme picker
+  // The F1 menu's pages (tab_ holds one).
+  enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5 };
+  void DrawHeader(const std::vector<int>& pages, bool invite);  // logo, page tabs, theme picker
   void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
   int chat_theme_ = 0;    // nhl::ChatTheme, the Chat section's choice
   int chat_scale_ = 100;  // the chat box's size, percent
@@ -135,6 +137,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawGraphicsTab();
   void DrawFriendsTab();
   void DrawVoiceTab();
+  void DrawMatchTab();  // in a match: its players, to mute (voice and chat)
   // Prompts shown while the menu is closed; true while they hold the controller.
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);

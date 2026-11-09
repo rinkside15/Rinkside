@@ -16,6 +16,9 @@
 #include "src/account.h"
 #include "src/chat_filter.h"
 #include "src/online/online.h"
+#ifdef NHL_HAVE_VULKAN_BACKEND
+#include "src/voice.h"
+#endif
 
 namespace nhl::chat {
 namespace {
@@ -207,13 +210,31 @@ void Post(std::string_view typed) {
   if (g_outgoing.size() < 8) g_outgoing.push_back(std::move(text));
 }
 
+// A line from a player muted in the F1 menu's Match page (src/voice.h), never one's own.
+static bool Hidden(const Message& m) {
+#ifdef NHL_HAVE_VULKAN_BACKEND
+  return !m.mine && nhl::voice::IsMuted(m.from);
+#else
+  (void)m;
+  return false;
+#endif
+}
+
 std::vector<Message> Recent(Room which, size_t max) {
   const bool game = GameOpen(), global = GlobalOpen();
   std::vector<Message> out;
   std::lock_guard lock(g_mutex);
+  // The newest `max` lines, leaving out those of players this one muted (F1 > Match): muting
+  // hides a player's messages, those already there too.
   auto take = [&](const std::deque<Message>& room) {
-    const size_t first = room.size() > max ? room.size() - max : 0;
-    out.insert(out.end(), room.begin() + first, room.end());
+    size_t kept = 0;
+    auto first = room.end();
+    while (first != room.begin() && kept < max) {
+      --first;
+      if (!Hidden(*first)) ++kept;
+    }
+    for (auto it = first; it != room.end(); ++it)
+      if (!Hidden(*it)) out.push_back(*it);
   };
   if ((which == Room::kGame || which == Room::kNone) && game) take(g_messages);
   if ((which == Room::kGlobal || which == Room::kNone) && global) take(g_global);

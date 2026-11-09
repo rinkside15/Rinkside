@@ -53,20 +53,25 @@ struct Member {
   std::string name;
   uint64_t xuid = 0;
   bool talking = false;  // heard in the last moment
-  bool muted = false;    // muted by this player
+  bool muted = false;    // muted by this player (voice and chat messages)
+  int side = -1;         // their side in the match (0 / 1; -1 not known)
+  bool voice = false;    // they have voice chat on
 };
 
 enum class Mode { kOpenMic = 0, kPushToTalk = 1 };
 
 struct Status {
   bool enabled = false;      // the setting
-  bool active = false;       // in a game, joined to its voice
+  bool in_match = false;     // in an online match (the F1 menu's Match page), voice on or off
+  int side = -1;             // this player's side in it (0 / 1; -1 not known)
+  bool team_only = false;    // EASHL: voice with teammates only
+  bool active = false;       // in a match with voice on (microphone and output open)
   bool mic_ok = false;       // the microphone opened
   bool mic_muted = false;    // F7
   bool transmitting = false; // our voice is on the air now
   float level = 0.0f;        // microphone level 0..1 (for the settings meter)
   std::string problem;       // why voice isn't working, if it isn't ("No microphone found")
-  std::vector<Member> members;  // the other players with voice on in this game
+  std::vector<Member> members;  // the other players of the match, both sides
 };
 Status GetStatus();
 
@@ -91,7 +96,9 @@ std::string InputDevice();
 void SetInputDevice(const std::string& name);
 bool MicMuted();
 void SetMicMuted(bool muted);
+// Muting a player silences their voice and hides their chat messages (src/chat.cpp).
 void SetMuted(const std::string& name, bool muted);
+bool IsMuted(const std::string& name);
 
 // The name of a virtual key for the settings ("V", "Caps Lock", "Mouse 4").
 std::string KeyName(int vk);

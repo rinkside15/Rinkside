@@ -1048,19 +1048,33 @@ class MatchServerTest(unittest.TestCase):
             silent(a)
         finally:
             matchserver.time.time = real
-        # EASHL: voice is team only. A and C on side 0, B on side 1: A is heard by C only, and
-        # each roster names teammates only.
+        # EASHL: voice is team only (JOIN flag 4). A and C on side 0, B on side 1: A is heard by
+        # C only. The roster names everyone of the match, both sides, with side and voice.
         join(a, 77, 1)
         join(b, 77, 1)
-        self.assertEqual(struct.unpack_from("<QBB", join(a, side=0), 8), (77, 0, 0))
-        self.assertEqual(struct.unpack_from("<QBB", join(b, side=1), 8), (77, 0, 0))
-        roster = join(c, side=0)
-        self.assertEqual(struct.unpack_from("<QBBQ", roster, 8), (77, 0, 1, xa))
+        self.assertEqual(struct.unpack_from("<QBB", join(a, flags=4, side=0), 8), (77, 0, 0))
+        self.assertEqual(struct.unpack_from("<QBB", join(b, flags=4, side=1), 8), (77, 0, 1))
+        roster = join(c, flags=4, side=0)
+        self.assertEqual(struct.unpack_from("<QBB", roster, 8), (77, 0, 2))
+        entries = {struct.unpack_from("<Q", roster, 18 + i * 26)[0]: roster[18 + i * 26 + 24:18 + i * 26 + 26]
+                   for i in range(2)}
+        self.assertEqual(entries, {xa: bytes((0, 1)), xb: bytes((1, 1))})
         a.sendto(voice(300), ("127.0.0.1", port))
         self.assertEqual(struct.unpack_from("<QQ", c.recvfrom(512)[0], 8), (77, xa))
         silent(b)
         b.sendto(voice(301), ("127.0.0.1", port))
         silent(a, c)
+        # Voice off (flag 2): in the players list with voice 0, never heard and hears no one.
+        roster = join(c, flags=4 | 2, side=0)
+        self.assertEqual(struct.unpack_from("<QBB", roster, 8), (77, 0, 2))
+        roster = join(a, flags=4, side=0)
+        entries = {struct.unpack_from("<Q", roster, 18 + i * 26)[0]: roster[18 + i * 26 + 24:18 + i * 26 + 26]
+                   for i in range(2)}
+        self.assertEqual(entries[xc], bytes((0, 0)))
+        a.sendto(voice(302), ("127.0.0.1", port))
+        silent(b, c)
+        c.sendto(voice(303), ("127.0.0.1", port))
+        silent(a, b)
         for s in (a, b, c, d, u):
             s.close()
 
