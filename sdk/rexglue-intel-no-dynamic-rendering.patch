@@ -1,0 +1,20 @@
+diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
+index cfc7db9..1d07221 100644
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -686,6 +686,15 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
+     }
+   }
+ 
++  // Intel's Windows driver crashes inside vkCmdBeginRendering (null read at +0x298 in
++  // igvk64.dll, seen on UHD 630 / driver 101.3111 every few seconds of play). The
++  // render pass path draws the same frames, so use it on that driver.
++  if (device->properties_.dynamicRendering &&
++      device->properties_.driverID == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS) {
++    device->properties_.dynamicRendering = false;
++    REXLOG_WARN("Intel Windows driver: dynamic rendering off (render passes instead)");
++  }
++
+   if (ext_KHR_portability_subset) {
+     if (with_gpu_emulation) {
+       XE_UI_VULKAN_FEATURE_2(features_KHR_portability_subset, constantAlphaColorBlendFactors)

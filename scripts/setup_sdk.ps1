@@ -126,7 +126,9 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-timer-queue-hires.patch"),
              (Join-Path $repo "sdk\rexglue-presenter-resize-during-paint.patch"),
              (Join-Path $repo "sdk\rexglue-audio-device-fallback.patch"),
-             (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"))
+             (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"),
+             (Join-Path $repo "sdk\rexglue-xma-zero-output-buffer.patch"),
+             (Join-Path $repo "sdk\rexglue-intel-no-dynamic-rendering.patch"))
 foreach ($p in $patches) {
     $pname = Split-Path -Leaf $p
     git -C $SdkDir apply --ignore-whitespace --check $p 2>$null

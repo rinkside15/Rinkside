@@ -17,7 +17,8 @@
 // Upload format (little-endian; guest bytes as in guest memory, big-endian):
 //   "NHLDSY1\0", u32 version (1), u32 objects (41), u32 bytes per object (256),
 //   u64 unix ms of the first record, u32 records, then per record:
-//   u32 game time, u32 state, u8 tag, u8 0, i16 short, u32 body address x 41,
+//   u32 game time, u32 state, u8 tag, u8 camera-gate counts (CamGateTakeCounts, 0 before
+//   0.23.5), i16 short, u32 body address x 41,
 //   u32 encoded size, encoded bodies: the 41 x 256 bytes (each body's own bytes, then zeros)
 //   XOR the previous record's
 //   (zeros for the first), as runs of {u16 zero bytes, u16 literal bytes, literal bytes}.
@@ -43,6 +44,8 @@
 
 REX_EXTERN(__imp__sub_835443F8);
 REX_EXTERN(__imp__sub_8320EDB0);
+
+uint8_t CamGateTakeCounts();  // src/sim_camera_gate.cpp
 
 namespace {
 
@@ -196,6 +199,7 @@ extern "C" REX_FUNC(sub_8320EDB0) {
     const uint8_t tag = REX_LOAD_U8(record);
     const uint32_t state = REX_LOAD_U32(record + 4);
     const uint32_t time = REX_LOAD_U32(record + 8);
+    const uint8_t gate_counts = CamGateTakeCounts();  // the sim thread queues the record
     std::string upload;
     {
       std::lock_guard lock(g_trace.mutex);
@@ -213,7 +217,7 @@ extern "C" REX_FUNC(sub_8320EDB0) {
           Put(g_trace.body, time);
           Put(g_trace.body, state);
           Put(g_trace.body, tag);
-          Put(g_trace.body, uint8_t(0));
+          Put(g_trace.body, gate_counts);
           Put(g_trace.body, s.short_value);
           Put(g_trace.body, s.bodies, sizeof(s.bodies));
           Encode(g_trace.body, s.bytes, g_trace.previous);
