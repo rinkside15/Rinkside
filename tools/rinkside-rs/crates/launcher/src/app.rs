@@ -751,12 +751,17 @@ impl App {
         let Some(crash) = crashes.into_iter().next() else { return };
         let Ok(report) = std::fs::read(&crash) else { return };
         let crashed_at = std::fs::metadata(&crash).and_then(|m| m.modified()).ok();
-        // The session's own log: the newest one last written by the time of the crash.
+        // The session's own log: the newest one CREATED before the crash. Not the last-written
+        // time: the crashing game keeps logging for several seconds after it writes the crash
+        // file (1emil 2026-11-09: ~8 s), so its log was skipped and an older session's sent.
         let log = std::fs::read_dir(&logs).ok().and_then(|d| {
             d.flatten()
                 .filter(|e| e.path().extension().map(|x| x == "log").unwrap_or(false))
-                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-                .filter(|(t, _)| crashed_at.map(|c| *t <= c + Duration::from_secs(5)).unwrap_or(true))
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    Some((m.created().or_else(|_| m.modified()).ok()?, e.path()))
+                })
+                .filter(|(t, _)| crashed_at.map(|c| *t <= c + Duration::from_secs(1)).unwrap_or(true))
                 .max_by_key(|(t, _)| *t)
                 .map(|(_, p)| p)
         });

@@ -39,7 +39,7 @@ class Trace:
         snap = bytearray(self.count * self.size)
         self.records: dict[int, dict] = {}
         for _ in range(records):
-            time, state, tag, _, short = struct.unpack_from("<IIBBh", data, pos)
+            time, state, tag, gate, short = struct.unpack_from("<IIBBh", data, pos)
             pos += 12
             bodies = struct.unpack_from(f"<{self.count}I", data, pos)
             pos += 4 * self.count
@@ -54,7 +54,10 @@ class Trace:
                     snap[i + k] ^= data[pos + k]
                 i += lits
                 pos += lits
-            self.records[time] = {"state": state, "tag": tag, "short": short, "bodies": bodies, "bytes": bytes(snap)}
+            # gate (0.23.5+): low nibble = sim reads with human input gated by a cut-in camera since
+            # the previous record, high nibble = reads where the copy's own camera said otherwise.
+            self.records[time] = {"state": state, "tag": tag, "gate": gate, "short": short, "bodies": bodies,
+                                  "bytes": bytes(snap)}
 
     def start(self) -> dt.datetime:
         return dt.datetime.fromtimestamp(self.first_ms / 1000, dt.timezone.utc)
@@ -68,12 +71,35 @@ def as_float(u: int) -> float:
     return struct.unpack(">f", struct.pack(">I", u))[0]
 
 
+def noise(per: dict[str, list[int]], w: int) -> bool:
+    """A word that differs on every copy (a per-copy pointer or stale heap bytes), not game state."""
+    return len(per) >= 3 and len({p[w] for p in per.values()}) == len(per)
+
+
+def split_words(traces: list[Trace], time: int) -> int:
+    t0 = traces[0]
+    recs = [t.records[time]["bytes"] for t in traces]
+    n = 0
+    for obj in range(t0.count):
+        per = {t.name: words(r, obj, t0.size) for t, r in zip(traces, recs)}
+        n += sum(1 for w in range(t0.size // 4) if len({p[w] for p in per.values()}) > 1 and not noise(per, w))
+    return n
+
+
+def show_gates(traces: list[Trace], times: list[int]) -> None:
+    if not any(t.records[x]["gate"] for t in traces for x in times):
+        return
+    print("  cut-in gate (gated/camera-disagreed reads since the record before):")
+    for x in times:
+        print(f"    {x:6d}: " + "  ".join(f"{t.name}={t.records[x]['gate'] & 15}/{t.records[x]['gate'] >> 4}" for t in traces))
+
+
 def show_record(traces: list[Trace], time: int, majority: set[str]) -> None:
     t0 = traces[0]
     recs = {t.name: t.records[time] for t in traces}
     for obj in range(t0.count):
         per = {n: words(r["bytes"], obj, t0.size) for n, r in recs.items()}
-        diffs = [w for w in range(t0.size // 4) if len({tuple([p[w]]) for p in per.values()}) > 1]
+        diffs = [w for w in range(t0.size // 4) if len({p[w] for p in per.values()}) > 1 and not noise(per, w)]
         if not diffs:
             continue
         label = "puck" if obj == 0 else f"object {obj - 1}"
@@ -98,6 +124,12 @@ def compare(traces: list[Trace]) -> None:
     if not common:
         print("no game time in common")
         return
+    split = next((x for x in common if split_words(traces, x)), None)
+    if split is not None:
+        i = common.index(split)
+        print(f"\nBYTES PART at game time {split} (the sync value may only show it later):")
+        show_record(traces, split, set())
+        show_gates(traces, common[max(0, i - 3):i + 1])
     prev = None
     for time in common:
         groups = defaultdict(list)

@@ -1,0 +1,19 @@
+diff --git a/src/audio/xma_context.cpp b/src/audio/xma_context.cpp
+--- a/src/audio/xma_context.cpp
++++ b/src/audio/xma_context.cpp
+@@ -108,6 +108,14 @@ bool XmaContext::Work() {
+   if (!data.output_buffer_valid) {
+     return true;
+   }
+ 
++  // A context enabled with no output buffer (0 blocks or no pointer) has nowhere to
++  // write; the ring buffer below would take offsets modulo a zero capacity (integer
++  // divide by zero in RingBuffer::set_read_offset). NHL Legacy enables such contexts
++  // while a voice is being set up or torn down; leave them alone like an invalid one.
++  if (data.output_buffer_block_count == 0 || data.output_buffer_ptr == 0) {
++    return true;
++  }
++
+   memory::RingBuffer output_rb = PrepareOutputRingBuffer(&data);
+ 
+   // Consume-only context: no input, just drain remaining subframes.

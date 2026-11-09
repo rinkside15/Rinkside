@@ -49,6 +49,9 @@ std::atomic<bool> g_cut_in{false};  // the reset can run off the sim thread
 // Sim thread only.
 thread_local bool t_pre_faceoff = false;
 uint64_t g_gate_reads = 0, g_gated = 0, g_differs = 0;
+// Since the last desync-trace record (CamGateTakeCounts): sim reads that were gated, and reads
+// where this copy's own camera disagreed with the shared flag. Sim thread only.
+uint32_t g_rec_gated = 0, g_rec_differs = 0;
 
 }  // namespace
 
@@ -60,6 +63,8 @@ extern "C" REX_FUNC(sub_83462E58) {
   ++g_gate_reads;
   g_gated += cut_in;
   g_differs += live != cut_in;
+  g_rec_gated += cut_in;
+  g_rec_differs += live != cut_in;
   if (g_gate_reads % 600 == 0)
     REXLOG_INFO("[det] camgate: {} sim reads, {} gated, {} where the camera itself said otherwise", g_gate_reads,
                 g_gated, g_differs);
@@ -101,4 +106,13 @@ extern "C" REX_FUNC(sub_83462FE0) {
   // The observer's camera (src/online/observer_camera.cpp) keeps +0x1BC out of {5, 0xB}; this
   // covers a profile's broadcast id until its first frame rewrites the field.
   if (nhl::observer::On() && (ctx.r3.u32 == 5 || ctx.r3.u32 == 0xB)) ctx.r3.u64 = 2;
+}
+
+// For the desync trace's spare record byte: low nibble = gated sim reads since the last record,
+// high nibble = reads where this copy's camera said otherwise (each saturating at 15). Copies
+// that part at a faceoff with different nibbles gated human input on different ticks.
+uint8_t CamGateTakeCounts() {
+  const uint32_t g = g_rec_gated < 15 ? g_rec_gated : 15, d = g_rec_differs < 15 ? g_rec_differs : 15;
+  g_rec_gated = g_rec_differs = 0;
+  return uint8_t(g | (d << 4));
 }
