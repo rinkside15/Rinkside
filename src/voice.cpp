@@ -271,6 +271,12 @@ class Engine {
     if (game_.exchange(id, std::memory_order_relaxed) != id) side_.store(-1);  // a new game: side unknown
   }
   void SetSide(int side) { side_.store(side == 0 || side == 1 ? side : -1); }
+  std::vector<std::string> InputDevices() {
+    devices_wanted_.store(true);
+    std::lock_guard lock(mutex_);
+    return devices_;
+  }
+  void ReopenCapture() { reopen_capture_.store(true); }
 
   void OnTunnelPacket(const char* p, int n) {
     const uint8_t kind = uint8_t(p[4]);
@@ -327,6 +333,8 @@ class Engine {
   // ---- service thread: joins the game's voice, opens and closes the devices -------------
   void Service() {
     SetThreadDescription(GetCurrentThread(), L"Voice");
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // for listing the microphones
+    Clock::time_point last_devices{};
     Clock::time_point last_join{}, last_open{}, last_stats = Clock::now();
     uint64_t joined_game = 0;
     for (;;) {
@@ -366,6 +374,23 @@ class Engine {
         active_.store(open);
         REXLOG_INFO("[voice] {}", open ? "on: joined the game's voice chat" : "off");
         if (!open) CloseDevices();
+      }
+      // The microphones, while the F1 menu asks for them (InputDevices).
+      if (devices_wanted_.exchange(false) && now - last_devices > std::chrono::seconds(3)) {
+        auto names = ListCaptureDevices();
+        std::lock_guard lock(mutex_);
+        devices_ = std::move(names);
+        last_devices = now;
+      }
+      // Another microphone picked: close this one; the check below opens the new one.
+      if (reopen_capture_.exchange(false)) {
+        std::unique_ptr<Device> old;
+        {
+          std::lock_guard lock(mutex_);
+          old = std::move(capture_);
+        }
+        old.reset();
+        last_open = {};
       }
       if (open) {
         bool need = false;
@@ -453,7 +478,7 @@ class Engine {
     if (!capture) {
       ResetEncoder();
       if (ToneHz() > 0) capture = OpenToneSource();
-      else capture = OpenCapture(nhl::LoadString("voice_input_device", ""),
+      else capture = OpenCapture(nhl::voice::InputDevice(),
                                  [this](const float* s, size_t n) { OnCaptured(s, n); }, &capture_error);
     }
     if (!playback) playback = OpenPlayback([this](float* s, size_t n) { Mix(s, n); }, &playback_error);
@@ -636,6 +661,7 @@ class Engine {
   // GameManager listed another game first); frames go out and are taken under this id.
   std::atomic<uint64_t> voice_game_{0};
   std::atomic<int> side_{-1};
+  std::atomic<bool> devices_wanted_{true}, reopen_capture_{false};
   // EASHL: voice is between teammates only.
   static bool TeamOnly() { return nhl::online::EashlRules(); }
   std::atomic<bool> joined_{false}, active_{false}, on_air_{false};
@@ -649,6 +675,7 @@ class Engine {
   std::vector<Member> roster_;
   std::map<uint64_t, std::unique_ptr<Talker>> talkers_;
   std::string problem_;
+  std::vector<std::string> devices_;  // the microphones (service thread lists them)
   std::unique_ptr<WavDump> dump_;
 
   // Capture thread only.
@@ -672,6 +699,28 @@ void SetGame(uint64_t game_id) {
 }
 
 void SetSide(int side) { E().SetSide(side); }
+
+std::vector<std::string> InputDevices() { return E().InputDevices(); }
+namespace {
+std::mutex g_input_mutex;
+std::string& InputName() {
+  static std::string name = nhl::LoadString("voice_input_device", "");
+  return name;
+}
+}  // namespace
+std::string InputDevice() {
+  std::lock_guard lock(g_input_mutex);
+  return InputName();
+}
+void SetInputDevice(const std::string& name) {
+  {
+    std::lock_guard lock(g_input_mutex);
+    InputName() = name;
+  }
+  nhl::SaveSetting("voice_input_device", name);
+  REXLOG_INFO("[voice] microphone: {}", name.empty() ? "the Windows default" : name);
+  E().ReopenCapture();
+}
 
 void OnTunnelPacket(const char* data, int size) { E().OnTunnelPacket(data, size); }
 
@@ -698,14 +747,14 @@ void SetSensitivity(int level) {
   nhl::SaveSetting("voice_sensitivity", std::to_string(std::clamp(level, 0, 2)));
 }
 int Volume() { return S().volume.load(); }
-void SetVolume(int percent) {
+void SetVolume(int percent, bool save) {
   S().volume.store(std::clamp(percent, 0, 200));
-  nhl::SaveSetting("voice_volume", std::to_string(std::clamp(percent, 0, 200)));
+  if (save) nhl::SaveSetting("voice_volume", std::to_string(std::clamp(percent, 0, 200)));
 }
 int MicVolume() { return S().mic_volume.load(); }
-void SetMicVolume(int percent) {
+void SetMicVolume(int percent, bool save) {
   S().mic_volume.store(std::clamp(percent, 0, 200));
-  nhl::SaveSetting("voice_mic_volume", std::to_string(std::clamp(percent, 0, 200)));
+  if (save) nhl::SaveSetting("voice_mic_volume", std::to_string(std::clamp(percent, 0, 200)));
 }
 bool MicMuted() { return S().mic_muted.load(); }
 void SetMicMuted(bool muted) {

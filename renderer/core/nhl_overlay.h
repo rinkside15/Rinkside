@@ -134,6 +134,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawFace(const std::string& name, const std::string& picture, float size);
   void DrawGraphicsTab();
   void DrawFriendsTab();
+  void DrawVoiceTab();
   // Prompts shown while the menu is closed; true while they hold the controller.
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
   bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);
@@ -203,7 +204,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   uint32_t present_window_paints_ = 0;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
-  int tab_ = 0;                  // page: Graphics, Friends, Profile, Developer
+  int tab_ = 0;                  // page: Graphics, Friends, Profile, Voice, Developer
   int shown_tab_ = -1;           // the page last drawn (a new one fades in)
   float tab_anim_ = 1.0f;        // 0..1 since the page changed
   float open_anim_ = 1.0f;       // 0..1 since the menu opened

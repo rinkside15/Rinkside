@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace nhl::voice {
 
@@ -23,6 +24,9 @@ class Device {
 // `name`: the friendly name of the microphone to use ("" or not connected: the default).
 std::unique_ptr<Device> OpenCapture(const std::string& name, std::function<void(const float*, size_t)> on_samples,
                                     std::string* error);
+
+// The active microphones' friendly names (call with COM initialised on the thread).
+std::vector<std::string> ListCaptureDevices();
 
 // Calls `fill` from a thread of its own for each block the output needs (48 kHz mono);
 // `fill` writes exactly `count` samples.

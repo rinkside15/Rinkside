@@ -2,8 +2,10 @@
 
 The players of an online match talk to each other, from loading to the end of the
 match: Versus, Ranked, HUT, Online Team Play and EASHL alike. Voice is on by default
-(open mic). The launcher's Settings > Voice chat turns it off and picks the microphone; F1 > Voice
-chat has the rest. F7 mutes the microphone (a small crossed-out mic in the top-left corner
+(open mic). The F1 menu's Voice page has everything: on/off, open mic or push to talk, the
+input device (switches at once), voice and microphone volume sliders, and a Mute button for
+each player of the match. The launcher's Settings > Voice chat has the switch and the input
+device too. F7 mutes the microphone (a small crossed-out mic in the top-left corner
 while muted). With voice off nothing is drawn and the microphone is never opened.
 
 | Piece | File |
@@ -14,7 +16,7 @@ while muted). With voice off nothing is drawn and the microphone is never opened
 | Transport | `src/online/online.cpp` (`VoiceSend`, tunnel kinds 11 and 13) |
 | Relay | `tools/matchserver/matchserver.py` (`Tunnel._voice_join`, `_voice_packet`) |
 | Who is talking (left edge), F7 | `renderer/core/nhl_chat_overlay.cpp` (`DrawVoice`) |
-| Settings, per-player mute | `renderer/core/nhl_overlay.cpp` (F1 > Voice chat) |
+| Settings, input device, per-player mute | `renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
 
 ## Why not the game's own voice chat
 

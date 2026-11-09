@@ -388,3 +388,44 @@ std::unique_ptr<Device> OpenPlayback(std::function<void(float*, size_t)> fill, s
 }
 
 }  // namespace nhl::voice
+
+namespace nhl::voice {
+
+// The active microphones' friendly names (the calling thread must have COM initialised).
+std::vector<std::string> ListCaptureDevices() {
+  std::vector<std::string> names;
+  IMMDeviceEnumerator* enumerator = nullptr;
+  IMMDeviceCollection* all = nullptr;
+  UINT count = 0;
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                              reinterpret_cast<void**>(&enumerator))) ||
+      FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &all)) || FAILED(all->GetCount(&count))) {
+    Release(all);
+    Release(enumerator);
+    return names;
+  }
+  for (UINT i = 0; i < count; ++i) {
+    IMMDevice* device = nullptr;
+    IPropertyStore* props = nullptr;
+    if (SUCCEEDED(all->Item(i, &device)) && SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
+      PROPVARIANT value;
+      PropVariantInit(&value);
+      if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR) {
+        const int len = WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, nullptr, 0, nullptr, nullptr);
+        if (len > 1) {
+          std::string name(size_t(len - 1), ' ');
+          WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, name.data(), len, nullptr, nullptr);
+          names.push_back(std::move(name));
+        }
+      }
+      PropVariantClear(&value);
+    }
+    Release(props);
+    Release(device);
+  }
+  Release(all);
+  Release(enumerator);
+  return names;
+}
+
+}  // namespace nhl::voice

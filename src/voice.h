@@ -80,9 +80,15 @@ void SetPushToTalkKey(int vk);
 int Sensitivity();  // 0 low, 1 medium, 2 high
 void SetSensitivity(int level);
 int Volume();  // percent
-void SetVolume(int percent);
+// `save`: false while a slider is dragged (applied at once, saved when it's let go).
+void SetVolume(int percent, bool save = true);
 int MicVolume();  // percent
-void SetMicVolume(int percent);
+void SetMicVolume(int percent, bool save = true);
+// The microphones on this PC (friendly names; refreshed every few seconds while asked for)
+// and the one voice uses ("" = the Windows default). Changing it reopens the microphone.
+std::vector<std::string> InputDevices();
+std::string InputDevice();
+void SetInputDevice(const std::string& name);
 bool MicMuted();
 void SetMicMuted(bool muted);
 void SetMuted(const std::string& name, bool muted);
