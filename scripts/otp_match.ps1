@@ -37,6 +37,8 @@
 #                      whole match a few minutes, for period ends and the final horn
 #   -Tunnel            the copies' peer traffic, voice chat and invites through the match
 #                      server's game tunnel, as online (online_test.ps1 -Tunnel)
+#   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
+#                      is Community > Lobby
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -58,7 +60,8 @@ param(
     [int]$ObserverJoinAt = -1,
     [int]$WatchAt = -1,
     [int]$PeriodMinutes = 0,
-    [switch]$Tunnel
+    [switch]$Tunnel,
+    [switch]$ClassicMenu
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -247,6 +250,11 @@ try {
     $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
         "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 1500", "A", "wait 5000",
         "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    # A game install from before the menu revamp: Community (1 down) > Lobby (1 down).
+    if ($ClassicMenu) {
+        $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
+            "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    }
     $sent = @{}
     Until "both in the room" 120 {
         foreach ($n in 1, 2) {

@@ -95,8 +95,10 @@ the others hear themselves back (there is no echo cancellation): use push to tal
 - `NHL_VOICE_TONE=<hz>` sends a sine tone instead of the microphone, always on the air;
   `NHL_VOICE_DUMP=<file.wav>` records what is played (16-bit, 48 kHz mono);
   `NHL_VOICE_STATS=1` logs frame counts every 10 s.
-- Two copies: `scripts\otp_match.ps1 -Tunnel -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe
-  -Env NHL_VOICE_TONE=440,NHL_VOICE_DUMP=voice.wav,NHL_VOICE_STATS=1` plays a Team Play
-  match with both copies sending a tone; each copy's `out\online-local\p<N>\voice.wav`
-  must hold the other's tone.
+- Two copies: `scripts\otp_match.ps1 -Tunnel -Lock "" -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe
+  -Env NHL_VOICE_TONE=440,NHL_VOICE_DUMP=voice.wav,NHL_VOICE_STATS=1` (add `-ClassicMenu` for
+  game files from before the menu revamp) plays a Team Play match with both copies sending
+  a tone; each copy's `out\online-local\p<N>\voice.wav` must hold the other's tone.
+  2026-11-09 on one laptop: ~6000 frames each way over the lobby, loading and 60 s of play,
+  0.6-1.6% concealed, the 440 Hz tone continuous in both copies.
 - Server: `py -m unittest tools.matchserver.test_matchserver.MatchServerTest.test_tunnel_voice`.
