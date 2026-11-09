@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 
 #include <atomic>
 #include <mutex>
@@ -117,15 +118,16 @@ void SetHidden(bool hidden) {
   REXLOG_INFO("[chat] pop-ups {}", hidden ? "hidden" : "shown");
 }
 
-ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
-  // The sender's gamertag colour (rank / role, src/name_tags.h) when known: made for
+ImU32 NameColor(const std::string& name, float alpha) {
+  // The player's gamertag colour (rank / role, src/name_tags.h) when known: made for
   // dark grounds, so pulled towards the ink on light glass to stay readable.
-  if (auto style = nhl::name_tags::ForGamertag(m.from); style && style->color != 0xFFFFFF) {
+  if (auto style = nhl::name_tags::ForGamertag(name); style && style->color != 0xFFFFFF) {
     const ImVec4 tag = rinkside::Rgb(style->color);
     return Col(Dark() ? tag : rinkside::Mix(tag, Pal().ink, 0.45f), alpha);
   }
   return Col(Pal().ink, alpha);
 }
+ImU32 NameColor(const nhl::chat::Message& m, float alpha) { return NameColor(m.from, alpha); }
 
 }  // namespace
 
@@ -256,36 +258,65 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
     fg->AddCircle(c, d / 2, Hair(), 24, std::max(1.0f, scale));
     MicGlyph(fg, c, d * 0.52f, Col(p.ink2), true, Col(p.red));
   }
+  // Who is talking: pills as the chat's pop-ups (picture, gamertag in its colour, then a
+  // small microphone where a message's text would be), in the order they started; one
+  // fades out kVoiceFade after the voice stops.
+  constexpr double kVoiceFade = 0.35;
+  struct Talk {
+    double started = 0, last = 0;
+  };
+  static std::map<std::string, Talk> talks;  // render thread only
+  static const std::string me = [] {
+    const char* n = std::getenv("NHL_PROFILE_NAME");
+    return std::string(n && *n ? n : "You");
+  }();
+  const double now = ImGui::GetTime();
+  auto heard = [&](const std::string& name) {
+    Talk& t = talks[name];
+    if (now - t.last > kVoiceFade) t.started = now;
+    t.last = now;
+  };
+  if (!s.mic_muted && s.transmitting) heard(me);
+  for (const auto& m : s.members)
+    if (m.talking) heard(m.name);
   struct Pill {
-    std::string name;
-    bool me, muted;
+    const std::string* name;
+    double started;
+    float alpha;
   };
   std::vector<Pill> pills;
-  if (!s.mic_muted && s.transmitting) pills.push_back({"You", true, false});
-  for (const auto& m : s.members)
-    if (m.talking) pills.push_back({m.name, false, false});
+  for (auto it = talks.begin(); it != talks.end();) {
+    const double quiet = now - it->second.last;
+    if (quiet > kVoiceFade) {
+      it = talks.erase(it);
+      continue;
+    }
+    const double fade = quiet <= 0.05 ? 0.0 : (quiet - 0.05) / (kVoiceFade - 0.05);
+    pills.push_back({&it->first, it->second.started, float(1.0 - fade)});
+    ++it;
+  }
   if (pills.empty()) return;
-  const float h = 40.0f * scale, face = 30.0f * scale, size = 18.0f * scale, pad = 6.0f * scale;
+  std::sort(pills.begin(), pills.end(), [](const Pill& a, const Pill& b) { return a.started < b.started; });
+  // The chat pop-up's measures (DrawMessages, closed box).
+  const float face = kPopFace * scale, name_size = 20.0f * scale, text_size = 20.0f * scale;
+  const float pop_pad = 6.0f * scale, pop_right = 18.0f * scale, face_gap = 10.0f * scale, gap = 8.0f * scale;
+  const float h = std::max(face, text_size * 1.2f) + 2 * pop_pad, mic = text_size * 0.9f;
   const float x = 28.0f * scale;
   float y = io.DisplaySize.y * 0.30f;
   ImDrawList* draw = ImGui::GetBackgroundDrawList();
   for (const Pill& pill : pills) {
-    const ImVec2 ts = Bold()->CalcTextSizeA(size, FLT_MAX, 0, pill.name.c_str());
-    const float lead = pill.me ? h * 0.75f : face + 10.0f * scale;
-    const float w = pad + lead + ts.x + 14.0f * scale + h * 0.5f + pad;
-    Card(draw, ImVec2(x, y), ImVec2(x + w, y + h), h / 2, 1.0f, scale, std::max(0.5f, Opacity()));
+    const std::string& name = *pill.name;
+    const float a = std::clamp(pill.alpha, 0.0f, 1.0f);
+    const ImVec2 ns = Bold()->CalcTextSizeA(name_size, FLT_MAX, 0, name.c_str());
+    const float text_x = pop_pad + face + face_gap;
+    const float w = text_x + ns.x + 8.0f * scale + mic + pop_right;
+    Card(draw, ImVec2(x, y), ImVec2(x + w, y + h), std::min(h / 2, 26.0f * scale), a, scale, Opacity());
     const float cy = y + h / 2;
-    if (pill.me) {
-      MicGlyph(draw, ImVec2(x + pad + lead / 2, cy), h * 0.5f, pill.muted ? Col(p.ink3) : Col(p.red), pill.muted,
-               Col(p.red));
-    } else {
-      DrawPerson(draw, imgui_drawer(), pill.name, ImVec2(x + pad + face / 2, cy), face, 1.0f, Col(p.ink),
-                 Col(p.ground), Bold());
-    }
-    Text(draw, Bold(), size, ImVec2(x + pad + lead, cy - ts.y / 2), pill.muted ? Col(p.ink2) : Col(p.ink),
-         pill.name.c_str());
-    if (!pill.me) MicGlyph(draw, ImVec2(x + w - pad - h * 0.3f, cy), h * 0.45f, Col(p.red), false, 0);
-    y += h + 8.0f * scale;
+    DrawPerson(draw, imgui_drawer(), name, ImVec2(x + pop_pad + face / 2, y + pop_pad + face / 2), face, a,
+               Col(p.ink), Col(p.ground), Bold());
+    Text(draw, Bold(), name_size, ImVec2(x + text_x, cy - text_size * 0.62f), NameColor(name, a), name.c_str());
+    MicGlyph(draw, ImVec2(x + text_x + ns.x + 8.0f * scale + mic / 2, cy), mic, Col(p.red, a), false, 0);
+    y += h + gap;
   }
 }
 
