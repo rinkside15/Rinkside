@@ -2,6 +2,7 @@
 //! settings, the community server's API, roster and picture packs, updates,
 //! and starting the game (directly on Windows, through Proton or Wine on Linux).
 
+pub mod audio_devices;
 pub mod config;
 pub mod game_settings;
 pub mod http;

@@ -29,6 +29,7 @@
 #include "src/chat.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/online/online.h"
+#include "src/voice.h"
 #endif
 
 REX_EXTERN(__imp__sub_82E755B8);
@@ -104,14 +105,17 @@ uint32_t VirtualCall(PPCContext &ctx, uint8_t *base, uint32_t object, uint32_t o
 // entries {u64 id, game*} from u32[gm + 452] to u32[gm + 456]). It lasts from
 // the lobby until the game is left; the game-setup service the lobby UI uses
 // (vcall(hub, 88)) is gone once the match is being played.
-uint32_t CurrentGame(PPCContext &ctx, uint8_t *base) {
+uint32_t CurrentGame(PPCContext &ctx, uint8_t *base, uint64_t *id = nullptr) {
   const uint32_t sdk = VirtualCall(ctx, base, REX_LOAD_U32(kHub), 192);
   const uint32_t manager = sdk ? REX_LOAD_U32(sdk + 1400) : 0;
   if (!manager) return 0;
   const uint32_t first = REX_LOAD_U32(manager + 452), end = REX_LOAD_U32(manager + 456);
   if (!first || end < first || end - first > 16 * 64) return 0;
   for (uint32_t entry = first; entry < end; entry += 16)
-    if (const uint32_t game = REX_LOAD_U32(entry + 8)) return game;
+    if (const uint32_t game = REX_LOAD_U32(entry + 8)) {
+      if (id) *id = REX_LOAD_U64(entry);
+      return game;
+    }
   return 0;
 }
 
@@ -168,8 +172,12 @@ extern "C" REX_FUNC(sub_82E972E8) {
   const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_82E972E8(ctx, base);
   if (lr != kPumpCaller) return;
-  const uint32_t game = CurrentGame(ctx, base);
+  uint64_t game_id = 0;
+  const uint32_t game = CurrentGame(ctx, base, &game_id);
   const bool connected = game != 0;
+#ifdef NHL_HAVE_VULKAN_BACKEND
+  nhl::voice::SetGame(connected ? game_id : 0);  // voice chat in this game (src/voice.h)
+#endif
   static bool was_connected = false;
   if (connected != was_connected) {
     REXLOG_INFO("[chat] {} (game object {:08X})", connected ? "in a game: chat on" : "no game: chat off, cleared", game);

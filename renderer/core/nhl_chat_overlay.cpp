@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 
 #include <atomic>
 #include <mutex>
@@ -22,6 +23,7 @@
 #include "src/chat.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
+#include "src/voice.h"
 
 namespace nhl::ui {
 namespace {
@@ -116,15 +118,16 @@ void SetHidden(bool hidden) {
   REXLOG_INFO("[chat] pop-ups {}", hidden ? "hidden" : "shown");
 }
 
-ImU32 NameColor(const nhl::chat::Message& m, float alpha) {
-  // The sender's gamertag colour (rank / role, src/name_tags.h) when known: made for
+ImU32 NameColor(const std::string& name, float alpha) {
+  // The player's gamertag colour (rank / role, src/name_tags.h) when known: made for
   // dark grounds, so pulled towards the ink on light glass to stay readable.
-  if (auto style = nhl::name_tags::ForGamertag(m.from); style && style->color != 0xFFFFFF) {
+  if (auto style = nhl::name_tags::ForGamertag(name); style && style->color != 0xFFFFFF) {
     const ImVec4 tag = rinkside::Rgb(style->color);
     return Col(Dark() ? tag : rinkside::Mix(tag, Pal().ink, 0.45f), alpha);
   }
   return Col(Pal().ink, alpha);
 }
+ImU32 NameColor(const nhl::chat::Message& m, float alpha) { return NameColor(m.from, alpha); }
 
 }  // namespace
 
@@ -151,6 +154,8 @@ NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialo
     SetChatOpacity(nhl::LoadChatOpacity());
     rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
                           [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
+    rex::ui::RegisterBind("bind_nhl_voice_mic", "F7", "Mute / unmute the microphone (voice chat)",
+                          [] { nhl::voice::SetMicMuted(!nhl::voice::MicMuted()); });
   });
 }
 
@@ -223,8 +228,101 @@ void DrawUpdateNotice(ImGuiIO& io) {
   draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
 }
 
+// A microphone glyph (capsule, cradle, stem), centred on `c`, `h` tall; crossed out when muted.
+static void MicGlyph(ImDrawList* draw, ImVec2 c, float h, ImU32 color, bool crossed, ImU32 cross_color) {
+  const float w = h * 0.36f, lw = std::max(1.2f, h * 0.09f);
+  draw->AddRectFilled(ImVec2(c.x - w / 2, c.y - h / 2), ImVec2(c.x + w / 2, c.y + h * 0.12f), color, w / 2);
+  draw->PathArcTo(ImVec2(c.x, c.y - h * 0.08f), w * 0.95f, 0.0f, 3.14159f, 12);
+  draw->PathStroke(color, 0, lw);
+  draw->AddLine(ImVec2(c.x, c.y + h * 0.3f), ImVec2(c.x, c.y + h / 2), color, lw);
+  draw->AddLine(ImVec2(c.x - w * 0.6f, c.y + h / 2), ImVec2(c.x + w * 0.6f, c.y + h / 2), color, lw);
+  if (crossed) draw->AddLine(ImVec2(c.x - h * 0.42f, c.y - h * 0.42f), ImVec2(c.x + h * 0.42f, c.y + h * 0.42f),
+                             cross_color, lw * 1.4f);
+}
+
+// Voice chat (src/voice.h), at the left edge above the chat: a pill for each player talking
+// (their picture, name and a lit microphone), "You" while this player is on the air, and a
+// crossed-out microphone while F7 has it muted.
+void NhlChatDialog::DrawVoice(ImGuiIO& io) {
+  const nhl::voice::Status s = nhl::voice::GetStatus();
+  if (!s.enabled || !s.active) return;  // voice off or not in a game: nothing at all
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f) *
+                      float(g_size.load(std::memory_order_relaxed)) / 100.0f;
+  // Mic muted (F7): a small crossed-out microphone in the top-left corner.
+  if (s.mic_muted) {
+    const float d = 30.0f * scale, m = 14.0f * scale;
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    const ImVec2 c(m + d / 2, m + d / 2);
+    fg->AddCircleFilled(c, d / 2, Glass(std::max(0.55f, Opacity())), 24);
+    fg->AddCircle(c, d / 2, Hair(), 24, std::max(1.0f, scale));
+    MicGlyph(fg, c, d * 0.52f, Col(p.ink2), true, Col(p.red));
+  }
+  // Who is talking: pills as the chat's pop-ups (picture, gamertag in its colour, then a
+  // small microphone where a message's text would be), in the order they started; one
+  // fades out kVoiceFade after the voice stops.
+  constexpr double kVoiceFade = 0.35;
+  struct Talk {
+    double started = 0, last = 0;
+  };
+  static std::map<std::string, Talk> talks;  // render thread only
+  static const std::string me = [] {
+    const char* n = std::getenv("NHL_PROFILE_NAME");
+    return std::string(n && *n ? n : "You");
+  }();
+  const double now = ImGui::GetTime();
+  auto heard = [&](const std::string& name) {
+    Talk& t = talks[name];
+    if (now - t.last > kVoiceFade) t.started = now;
+    t.last = now;
+  };
+  if (!s.mic_muted && s.transmitting) heard(me);
+  for (const auto& m : s.members)
+    if (m.talking) heard(m.name);
+  struct Pill {
+    const std::string* name;
+    double started;
+    float alpha;
+  };
+  std::vector<Pill> pills;
+  for (auto it = talks.begin(); it != talks.end();) {
+    const double quiet = now - it->second.last;
+    if (quiet > kVoiceFade) {
+      it = talks.erase(it);
+      continue;
+    }
+    const double fade = quiet <= 0.05 ? 0.0 : (quiet - 0.05) / (kVoiceFade - 0.05);
+    pills.push_back({&it->first, it->second.started, float(1.0 - fade)});
+    ++it;
+  }
+  if (pills.empty()) return;
+  std::sort(pills.begin(), pills.end(), [](const Pill& a, const Pill& b) { return a.started < b.started; });
+  // The chat pop-up's measures (DrawMessages, closed box).
+  const float face = kPopFace * scale, name_size = 20.0f * scale, text_size = 20.0f * scale;
+  const float pop_pad = 6.0f * scale, pop_right = 18.0f * scale, face_gap = 10.0f * scale, gap = 8.0f * scale;
+  const float h = std::max(face, text_size * 1.2f) + 2 * pop_pad, mic = text_size * 0.9f;
+  const float x = 28.0f * scale;
+  float y = io.DisplaySize.y * 0.30f;
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  for (const Pill& pill : pills) {
+    const std::string& name = *pill.name;
+    const float a = std::clamp(pill.alpha, 0.0f, 1.0f);
+    const ImVec2 ns = Bold()->CalcTextSizeA(name_size, FLT_MAX, 0, name.c_str());
+    const float text_x = pop_pad + face + face_gap;
+    const float w = text_x + ns.x + 8.0f * scale + mic + pop_right;
+    Card(draw, ImVec2(x, y), ImVec2(x + w, y + h), std::min(h / 2, 26.0f * scale), a, scale, Opacity());
+    const float cy = y + h / 2;
+    DrawPerson(draw, imgui_drawer(), name, ImVec2(x + pop_pad + face / 2, y + pop_pad + face / 2), face, a,
+               Col(p.ink), Col(p.ground), Bold());
+    Text(draw, Bold(), name_size, ImVec2(x + text_x, cy - ns.y / 2), NameColor(name, a), name.c_str());
+    MicGlyph(draw, ImVec2(x + text_x + ns.x + 8.0f * scale + mic / 2, cy), mic, Col(p.red, a), false, 0);
+    y += h + gap;
+  }
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   DrawUpdateNotice(io);
+  DrawVoice(io);
   const nhl::chat::Room room = nhl::chat::CurrentRoom();
   if (room == nhl::chat::Room::kNone) {
     if (open_) {  // the room went away (an offline match started): close the box

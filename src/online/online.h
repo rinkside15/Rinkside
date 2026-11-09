@@ -106,4 +106,9 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base);
 // hasn't answered for a few seconds.
 int ServerPingMs();
 
+// Voice chat (src/voice.h) over the game tunnel: whether there is one (it starts the
+// receiver, which hands kinds 11 and 13 to nhl::voice::OnTunnelPacket), and a send.
+bool VoiceTunnel();
+void VoiceSend(uint8_t kind, const void* body, size_t len);
+
 }  // namespace nhl::online

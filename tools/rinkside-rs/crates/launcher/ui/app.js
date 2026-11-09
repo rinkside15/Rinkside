@@ -694,9 +694,11 @@
     upscale: Select($("#selUpscale"), gfx("upscale")),
     aniso: Select($("#selAniso"), gfx("aniso")),
     aa: Select($("#selAa"), gfx("aa")),
+    mic: Select($("#selMic"), (i) => call("set_voice_input", { index: i })),
     runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
   const stagingSwitch = Switch($("#stagingSwitch"), (on) => call("set_staging", { on }));
   let passwordChanges = null;
   let renames = null;
@@ -712,6 +714,11 @@
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);
+    }
+    show($("#voiceSec"), S.installed);
+    if (S.installed) {
+      voiceSwitch.set(S.voice_enabled);
+      sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
     }
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {

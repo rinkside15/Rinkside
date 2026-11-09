@@ -29,6 +29,7 @@
 #include "renderer/core/rinkside_style.h"
 #include "src/account.h"
 #include "src/online/online.h"
+#include "src/voice.h"
 
 namespace {
 // Unfocused windows can be throttled by Windows and the GPU driver, so frame
@@ -515,9 +516,13 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
 
   const char* dev_overlays = std::getenv("NHL_DEV_OVERLAYS");
   const bool dev = dev_overlays && std::strcmp(dev_overlays, "1") == 0;
-  const int pages = dev ? 4 : 3;
-  if (opened && game_invite_waiting) tab_ = 1;  // an invite opens on Friends
-  if (tab_ >= pages) tab_ = 0;
+  // The pages shown: Match only while in an online match, Developer only with NHL_DEV_OVERLAYS.
+  // tab_ is a page id (kPage*), so a page coming or going doesn't move the one shown.
+  std::vector<int> pages{kPageGraphics, kPageFriends, kPageProfile, kPageVoice};
+  if (nhl::voice::GetStatus().in_match) pages.push_back(kPageMatch);
+  if (dev) pages.push_back(kPageDeveloper);
+  if (opened && game_invite_waiting) tab_ = kPageFriends;  // an invite opens on Friends
+  if (std::find(pages.begin(), pages.end(), tab_) == pages.end()) tab_ = kPageGraphics;
 
   // Where the panel goes: centred at its normal size until the player drags its
   // top bar or pulls an edge, then where they left it. Worked out again from the
@@ -552,8 +557,10 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse |
                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
     // LB / RB: the previous / next page.
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) tab_ = (tab_ + pages - 1) % pages;
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) tab_ = (tab_ + 1) % pages;
+    const int count = int(pages.size());
+    const int at = int(std::find(pages.begin(), pages.end(), tab_) - pages.begin());
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) tab_ = pages[size_t((at + count - 1) % count)];
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) tab_ = pages[size_t((at + 1) % count)];
     DrawHeader(pages, game_invite_waiting);
     if (!place) TrackMenuPlace(io, ImGui::GetCursorScreenPos().y);
 
@@ -570,9 +577,11 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (1.0f - page_ease) * U(14));
     ImGui::BeginGroup();
     switch (tab_) {
-      case 0: DrawGraphicsTab(); break;
-      case 1: DrawFriendsTab(); break;
-      case 2: DrawProfileTab(); break;
+      case kPageGraphics: DrawGraphicsTab(); break;
+      case kPageFriends: DrawFriendsTab(); break;
+      case kPageProfile: DrawProfileTab(); break;
+      case kPageVoice: DrawVoiceTab(); break;
+      case kPageMatch: DrawMatchTab(); break;
       default: DrawDeveloperTab(friend_game); break;
     }
     ImGui::EndGroup();
@@ -648,11 +657,22 @@ void NhlEnhancementsDialog::DrawFace(const std::string& name, const std::string&
   }
 }
 
-void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
+void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invite) {
   const rinkside::Palette& p = rinkside::P();
   ImDrawList* dl = ImGui::GetWindowDrawList();
   static const char* const kThemes[] = {"Light", "Dark", "System"};
-  const char* tabs[] = {"Graphics", invite ? "Friends (invite)" : "Friends", "Profile", "Developer"};
+  std::vector<const char*> tabs;
+  for (int page : pages) {
+    switch (page) {
+      case kPageGraphics: tabs.push_back("Graphics"); break;
+      case kPageFriends: tabs.push_back(invite ? "Friends (invite)" : "Friends"); break;
+      case kPageProfile: tabs.push_back("Profile"); break;
+      case kPageVoice: tabs.push_back("Voice"); break;
+      case kPageMatch: tabs.push_back("Match"); break;
+      default: tabs.push_back("Developer"); break;
+    }
+  }
+  const int count = int(tabs.size());
   const float row_h = rinkside::SegmentedHeight(true);  // the page tabs' height
   const float x0 = ImGui::GetCursorPosX(), top = ImGui::GetCursorPosY();
   const float avail = ImGui::GetContentRegionAvail().x;
@@ -676,7 +696,8 @@ void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   ImGui::SameLine(0, U(30));
   ImGui::SetCursorPosY(top);
   const float tabs_x = ImGui::GetCursorPosX();
-  rinkside::Segmented("##pages", &tab_, tabs, pages, true);
+  int shown = int(std::find(pages.begin(), pages.end(), tab_) - pages.begin());
+  if (rinkside::Segmented("##pages", &shown, tabs.data(), count, true)) tab_ = pages[size_t(shown)];
 
   // Light, dark or the system's, at the right when it fits (else on Graphics), and
   // right of it your picture (signed in), which opens Profile.
@@ -684,7 +705,7 @@ void NhlEnhancementsDialog::DrawHeader(int pages, bool invite) {
   const bool signed_in = nhl::account::Available();
   const float face = signed_in ? rinkside::SegmentedHeight() : 0.0f, face_gap = signed_in ? U(14) : 0.0f;
   const float right_w = theme_w + face_gap + face;
-  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs, pages, true) + U(16) < x0 + avail - right_w;
+  theme_in_header_ = tabs_x + rinkside::SegmentedWidth(tabs.data(), count, true) + U(16) < x0 + avail - right_w;
   if (theme_in_header_) {
     ImGui::SameLine(x0 + avail - right_w);
     const float theme_h = rinkside::SegmentedHeight();
@@ -1279,6 +1300,162 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
   hx += icon + invite_w + gap;
   button(ImVec2(hx + 10.0f * s, hy), IM_COL32(200, 40, 30, 255), 'B');
   dl->AddText(font, text, ImVec2(hx + icon, hy - text * 0.5f), white, "Close");
+}
+
+// Voice chat (src/voice.h): on/off, microphone, volumes, and muting the players of the match.
+void NhlEnhancementsDialog::DrawVoiceTab() {
+  rinkside::Section("Voice chat");
+  {
+    const nhl::voice::Status vs = nhl::voice::GetStatus();
+    RowBegin("Voice chat", "Talk with the other players of an online match (in EASHL, your team only).",
+             ToggleWidth());
+    bool on = nhl::voice::Enabled();
+    if (rinkside::Toggle("##voice_on", &on)) nhl::voice::SetEnabled(on);
+    RowEnd();
+    static const char* const kModes[] = {"Open mic", "Push to talk"};
+    int mode = int(nhl::voice::GetMode());
+    RowBegin("Microphone", "Open mic sends your voice whenever you talk; push to talk only while you hold the key.",
+             rinkside::SegmentedWidth(kModes, 2));
+    if (rinkside::Segmented("##voice_mode", &mode, kModes, 2)) nhl::voice::SetMode(nhl::voice::Mode(mode));
+    RowEnd();
+    if (nhl::voice::GetMode() == nhl::voice::Mode::kPushToTalk) {
+      static const int kKeys[] = {'V', VK_CAPITAL, VK_LMENU, VK_XBUTTON1, VK_XBUTTON2};
+      static const char* const kKeyNames[] = {"V", "Caps Lock", "Left Alt", "Mouse 4", "Mouse 5"};
+      int key = 0;
+      for (int i = 0; i < int(std::size(kKeys)); ++i)
+        if (kKeys[i] == nhl::voice::PushToTalkKey()) key = i;
+      RowBegin("Push-to-talk key", "Hold it to talk.", rinkside::SegmentedWidth(kKeyNames, int(std::size(kKeyNames))));
+      if (rinkside::Segmented("##voice_key", &key, kKeyNames, int(std::size(kKeyNames))))
+        nhl::voice::SetPushToTalkKey(kKeys[key]);
+      RowEnd();
+    } else {
+      static const char* const kLevels[] = {"Low", "Medium", "High"};
+      int level = nhl::voice::Sensitivity();
+      RowBegin("Sensitivity", "How quiet a voice can be and still be sent. Lower it if noise gets through.",
+               rinkside::SegmentedWidth(kLevels, 3));
+      if (rinkside::Segmented("##voice_sens", &level, kLevels, 3)) nhl::voice::SetSensitivity(level);
+      RowEnd();
+    }
+    // The microphone: the Windows default or one by name (the launcher's setting too).
+    {
+      const std::vector<std::string> mics = nhl::voice::InputDevices();
+      const std::string chosen = nhl::voice::InputDevice();
+      std::vector<std::string> labels{"System default"};
+      labels.insert(labels.end(), mics.begin(), mics.end());
+      int pick = 0;
+      if (!chosen.empty()) {
+        pick = -1;
+        for (size_t i = 0; i < mics.size(); ++i)
+          if (_stricmp(mics[i].c_str(), chosen.c_str()) == 0) pick = int(i) + 1;
+        if (pick < 0) {
+          labels.push_back(chosen + " (not connected)");
+          pick = int(labels.size()) - 1;
+        }
+      }
+      std::vector<const char*> items;
+      for (const auto& l : labels) items.push_back(l.c_str());
+      RowBegin("Input device", "The microphone voice chat uses. It switches at once.", rinkside::Px(300.0f));
+      ImGui::SetNextItemWidth(rinkside::Px(300.0f));
+      const int before = pick;
+      if (rinkside::Combo("##voice_input", &pick, items.data(), int(items.size())) && pick != before &&
+          pick <= int(mics.size()))
+        nhl::voice::SetInputDevice(pick == 0 ? std::string() : mics[size_t(pick - 1)]);
+      RowEnd();
+    }
+    // Volumes: sliders that apply as they move and are saved when let go.
+    auto volume_row = [](const char* label, const char* help, const char* id, int value, auto set) {
+      const float value_w = ImGui::CalcTextSize("200%").x + rinkside::Px(10.0f);
+      RowBegin(label, help, rinkside::Px(220.0f) + value_w);
+      ImGui::SetNextItemWidth(rinkside::Px(220.0f));
+      int v = value;
+      // In the menu's look: a pill track and a round red handle.
+      const rinkside::Palette& pal = rinkside::P();
+      ImGui::PushStyleColor(ImGuiCol_FrameBg, pal.ground3);
+      ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, pal.ground3);
+      ImGui::PushStyleColor(ImGuiCol_FrameBgActive, pal.ground3);
+      ImGui::PushStyleColor(ImGuiCol_SliderGrab, pal.red);
+      ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, pal.red);
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rinkside::Px(20.0f));
+      ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, rinkside::Px(20.0f));
+      ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, rinkside::Px(22.0f));
+      if (ImGui::SliderInt(id, &v, 0, 200, "", ImGuiSliderFlags_AlwaysClamp)) set(v, false);
+      if (ImGui::IsItemDeactivatedAfterEdit()) set(v, true);
+      ImGui::PopStyleVar(3);
+      ImGui::PopStyleColor(5);
+      ImGui::SameLine(0, rinkside::Px(10.0f));
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%d%%", v);
+      RowEnd();
+    };
+    volume_row("Voice chat volume", "How loud the other players are.", "##voice_vol", nhl::voice::Volume(),
+               [](int v, bool save) { nhl::voice::SetVolume(v, save); });
+    volume_row("Microphone volume", "How loud you are to the others.", "##voice_mic", nhl::voice::MicVolume(),
+               [](int v, bool save) { nhl::voice::SetMicVolume(v, save); });
+    RowBegin("Mute microphone", "F7 mutes or unmutes it too.", ToggleWidth());
+    bool mic_muted = nhl::voice::MicMuted();
+    if (rinkside::Toggle("##voice_mic_mute", &mic_muted)) nhl::voice::SetMicMuted(mic_muted);
+    RowEnd();
+    if (vs.enabled) {
+      std::string state;
+      if (!vs.active) state = vs.problem.empty() ? "Turns on in an online match." : vs.problem;
+      else if (!vs.problem.empty()) state = vs.problem;
+      else if (vs.members.empty()) state = "On. Nobody else in this match has voice chat on yet.";
+      else state = "On.";
+      if (vs.active && vs.mic_ok) {
+        char level[64];
+        std::snprintf(level, sizeof(level), "  Microphone level: %d%%%s", int(vs.level * 100.0f + 0.5f),
+                      vs.transmitting ? " (sending)" : "");
+        state += level;
+      }
+      ImGui::TextWrapped("%s", state.c_str());
+      if (vs.in_match) ImGui::TextDisabled("Mute players on the Match page.");
+    }
+  }
+}
+
+// In an online match: its players, your team first, each with a Mute button. Muting silences
+// their voice and hides their chat messages (src/voice.h IsMuted, src/chat.cpp).
+void NhlEnhancementsDialog::DrawMatchTab() {
+  const nhl::voice::Status vs = nhl::voice::GetStatus();
+  rinkside::Note(vs.team_only ? "Muting a player silences their voice and hides their chat messages. In EASHL you "
+                                "hear your own team only."
+                              : "Muting a player silences their voice and hides their chat messages.");
+  auto row = [](const nhl::voice::Member& m) {
+    const char* state = m.muted     ? "Muted: no voice or chat messages."
+                        : m.talking ? "Talking now."
+                        : m.voice   ? "Voice chat on."
+                                    : "Voice chat off.";
+    RowBegin(m.name.c_str(), state, rinkside::ButtonWidth("Unmute"));
+    ImGui::PushID(m.name.c_str());
+    if (rinkside::Button(m.muted ? "Unmute" : "Mute", m.muted ? rinkside::Kind::Solid : rinkside::Kind::Line,
+                         ImVec2(rinkside::ButtonWidth("Unmute"), 0)))
+      nhl::voice::SetMuted(m.name, !m.muted);
+    ImGui::PopID();
+    RowEnd();
+  };
+  std::vector<const nhl::voice::Member*> team, others, unknown;
+  for (const auto& m : vs.members) {
+    if (vs.side < 0 || m.side < 0) unknown.push_back(&m);
+    else (m.side == vs.side ? team : others).push_back(&m);
+  }
+  if (vs.members.empty()) {
+    rinkside::Section("Players");
+    ImGui::TextDisabled("The other players show here as their games join the match.");
+    return;
+  }
+  if (!team.empty() || vs.side >= 0) {
+    rinkside::Section("Your team");
+    if (team.empty()) ImGui::TextDisabled("Only you on your team.");
+    for (const auto* m : team) row(*m);
+  }
+  if (!others.empty()) {
+    rinkside::Section("Other team");
+    for (const auto* m : others) row(*m);
+  }
+  if (!unknown.empty()) {
+    rinkside::Section(team.empty() && others.empty() ? "Players" : "Other players");
+    for (const auto* m : unknown) row(*m);
+  }
 }
 
 void NhlEnhancementsDialog::DrawFriendsTab() {

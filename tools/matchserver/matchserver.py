@@ -1614,6 +1614,16 @@ class Matchmaker:
 #                       isn't known: invite_what)
 #               -> 9 INVITE-ACK u32 id, u8 status (0 delivered, 1 not in the game, 2 not friends);
 #               friends, GM Connected league mates and players in one lobby room may invite
+#  10 VOICE     u64 game id, u16 seq, u8 flags, u8 0, Opus payload[1..400]
+#               -> 11 VOICE u64 game id, u64 sender xuid, char sender name[16],
+#                       u16 seq, u8 flags, u8 0, Opus payload
+#  12 VOICE-JOIN u64 game id, u8 flags (bit 0 leaving, bit 1 voice off: in the match for the
+#               players list only, bit 2 voice with its own side only: EASHL), u8 side (0 / 1,
+#               255 not known). Every RinkSide game in a match sends it, voice on or off.
+#               -> 13 VOICE-ROSTER u64 game id, u8 status (0 joined, 1 unverified, 2 not in
+#                       game, 3 left, 4 the match isn't on: voice is for the match, not its
+#                       lobby), u8 count, count x (u64 xuid, char name[16], u8 side, u8 voice on):
+#                       the other players of the match, both sides
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
@@ -1637,6 +1647,15 @@ def invite_what(status: str | None) -> str:
     return ""
 TUNNEL_IDLE_TTL = 60.0
 TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
+VOICE_TTL = 6.0
+
+
+def _hears(side: int, flags: int, other_side: int, other_flags: int) -> bool:
+    """Two players of a match hear each other: both have voice on (JOIN flag bit 1 clear),
+    and, when either is limited to its side (bit 2: EASHL), they are on the same side."""
+    if flags & 2 or other_flags & 2:
+        return False
+    return not (flags & 4 or other_flags & 4) or (side == other_side and side != 255)
 
 
 def _name16(name: str) -> bytes:
@@ -1659,6 +1678,7 @@ class Tunnel(threading.Thread):
         self.gate: ReleaseGate | None = None  # online only on the newest release
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
+        self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1754,6 +1774,87 @@ class Tunnel(threading.Thread):
                 log.info("tunnel: %s invited %s%s", sender[1], target[1], f" to {what}" if what else "")
         self._send(9, struct.pack("<IB", invite_id, status), endpoint)
 
+    def _voice_players(self, game_id: int) -> frozenset[str] | None:
+        return self.presence.game_players(game_id) if self.presence is not None else None
+
+    def _voice_playing(self, game_id: int) -> bool:
+        return self.presence is not None and self.presence.game_playing(game_id)
+
+    def _voice_join(self, data: bytes, endpoint, now: float) -> None:
+        if len(data) < 17:
+            return
+        game_id, flags = struct.unpack_from("<QB", data, 8)
+        # The player's side in the match (0 / 1; 255 or absent: not known). Flags: bit 1 voice
+        # off (in the match for the roster only), bit 2 voice with its own side only (EASHL).
+        side = data[17] if len(data) > 17 else 255
+        user = self._verified.get(endpoint)
+        for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
+            del self._voice[stale]  # games that went quiet without leaving
+        if flags & 1:
+            old = self._voice.pop(endpoint, None)
+            status = 3
+            if old and user:
+                log.info("tunnel: voice: %s left game %s", user[1], old[0])
+        elif not user:
+            status = 1
+        elif ((players := self._voice_players(game_id)) is None or user[1].lower() not in players) and not (
+                # The game picks the first game its GameManager lists, which could be a stale or
+                # other one: the player's own game (Blaze presence) is the one, and the roster
+                # answer names it, so the game sends and listens under that id from then on.
+                self.presence is not None and (actual := self.presence.game_of(user[1])) is not None
+                and (players := self._voice_players(actual)) is not None and (game_id := actual)):
+            status = 2
+        elif not self._voice_playing(game_id):
+            # Voice is for the match only, in every mode: not the lobby before it (nor after it,
+            # should the game go back to one). The game asks again every 2 s.
+            if self._voice.pop(endpoint, None):
+                log.info("tunnel: voice: %s left game %s (not being played)", user[1], game_id)
+            status = 4
+        else:
+            # A re-join (every 2 s) keeps the rate limit's tokens; only a new join is logged.
+            old = self._voice.get(endpoint)
+            if old and old[0] == game_id:
+                self._voice[endpoint] = (game_id, now, old[2], old[3], side, flags)
+            else:
+                self._voice[endpoint] = (game_id, now, 20.0, now, side, flags)
+                log.info("tunnel: voice: %s joined game %s", user[1], game_id)
+            status = 0
+        entries = []
+        if status == 0:
+            # Everyone else of the match: the in-match players list (both sides, voice on or off).
+            for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+                other_user = self._verified.get(other)
+                if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+                        and other_user and other_user[1].lower() in players):
+                    entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1])
+                                   + bytes((other_side, 0 if other_flags & 2 else 1)))
+        self._send(13, struct.pack("<QBB", game_id, status, len(entries)) + b"".join(entries), endpoint)
+
+    def _voice_packet(self, data: bytes, endpoint, now: float) -> None:
+        if len(data) < 20:
+            return
+        game_id, seq, flags = struct.unpack_from("<QHB", data, 8)
+        payload = data[20:]
+        user = self._verified.get(endpoint)
+        players = self._voice_players(game_id)
+        entry = self._voice.get(endpoint)
+        if (not payload or len(payload) > 400 or not user or players is None
+                or user[1].lower() not in players or not entry or entry[0] != game_id
+                or now - entry[1] > VOICE_TTL or entry[5] & 2 or not self._voice_playing(game_id)):
+            return
+        tokens = min(20.0, entry[2] + max(0.0, now - entry[3]) * 60.0)
+        if tokens < 1:
+            self._voice[endpoint] = (entry[0], entry[1], tokens, now, entry[4], entry[5])
+            return
+        self._voice[endpoint] = (entry[0], entry[1], tokens - 1, now, entry[4], entry[5])
+        body = struct.pack("<QQ", game_id, self._xuid(user[1])) + _name16(user[1]) + struct.pack("<HBB", seq, flags, 0) + payload
+        for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+            other_user = self._verified.get(other)
+            if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+                    and other_user and other_user[1].lower() in players
+                    and _hears(entry[4], entry[5], other_side, other_flags)):
+                self._send(11, body, other)
+
     def _address_for(self, xuid: int, endpoint) -> bytes:
         """A stable address per player (from the XUID), never one another live endpoint holds."""
         for i in range(250 * 250):
@@ -1819,6 +1920,12 @@ class Tunnel(threading.Thread):
         if kind == 7 and len(data) >= 21:
             self._invite(data, endpoint)
             return
+        if kind == 12:
+            self._voice_join(data, endpoint, now)
+            return
+        if kind == 10:
+            self._voice_packet(data, endpoint, now)
+            return
         if kind == 4 and len(data) >= 16:
             dest = self._by_addr.get(data[8:12])
             if dest and now - dest[1] <= TUNNEL_IDLE_TTL:
@@ -1883,6 +1990,8 @@ class Presence:
         self._statuses: dict[str, str] = {}  # lower-case username -> status
         self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
         self._games: list[dict] = []         # the games going on, likewise
+        self._game_players: dict[int, frozenset[str]] = {}
+        self._games_playing: set[int] = set()  # being played (Blaze IN_GAME), not in their lobby
         self._at = 0.0
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
@@ -1933,12 +2042,20 @@ class Presence:
                          "host": str(r.get("host") or "")[:40],
                          "members": members})
         live = []
+        game_players = {}
+        playing = set()
         for g in games if isinstance(games, list) else []:
             if not isinstance(g, dict):
                 continue
             names = self._names(g.get("players"))
             if not names:
                 continue
+            try:
+                game_players[int(g.get("id"))] = frozenset(n.lower() for n in names)
+                if g.get("playing") is True:
+                    playing.add(int(g.get("id")))
+            except (TypeError, ValueError):
+                pass
             clubs = None
             if isinstance(g.get("clubs"), list):
                 clubs = [{"name": str(c.get("name") or "")[:40], "players": self._names(c.get("players"))}
@@ -1954,6 +2071,8 @@ class Presence:
                 self._rooms = kept[:100]
             if games is not None:
                 self._games = live[:100]
+                self._game_players = game_players
+                self._games_playing = playing
         return len(statuses)
 
     def any_games(self) -> bool:
@@ -1969,6 +2088,26 @@ class Presence:
             return [dict(g, players=list(g["players"]),
                          clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
                     for g in self._games]
+
+    def game_players(self, game_id: int) -> frozenset[str] | None:
+        """The players in a game, or None once the Blaze server goes quiet."""
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return None
+            return self._game_players.get(game_id)
+
+    def game_playing(self, game_id: int) -> bool:
+        """The game's match is on (from loading to the end; not its lobby)."""
+        with self._lock:
+            return time.time() - self._at <= PRESENCE_TTL and game_id in self._games_playing
+
+    def game_of(self, username: str) -> int | None:
+        """The game a player is in (the first, should the Blaze server list them in two)."""
+        name = username.lower()
+        with self._lock:
+            if time.time() - self._at > PRESENCE_TTL:
+                return None
+            return next((g for g, players in self._game_players.items() if name in players), None)
 
     def queues(self) -> dict[str, int]:
         """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""

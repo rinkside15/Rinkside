@@ -51,6 +51,7 @@ class NhlChatDialog : public rex::ui::ImGuiDialog {
   void DrawMessages(ImGuiIO& io, float scale, float x, float bottom, float width);
   void DrawHeader(float scale, float x, float top, float width, float height, float size);
   void DrawInput(ImGuiIO& io, float scale, float x, float bottom, float width);
+  void DrawVoice(ImGuiIO& io);  // who is talking (voice chat)
 
   bool open_ = false;
   bool focus_pending_ = false;

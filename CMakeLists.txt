@@ -156,6 +156,22 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
     target_sources(nhllegacy PRIVATE src/online/online.cpp)
+    # In-game voice chat over the game tunnel (src/voice.h): WASAPI microphone and output,
+    # Opus (fetched below, static).
+    target_sources(nhllegacy PRIVATE src/voice.cpp src/voice_wasapi.cpp)
+    include(FetchContent)
+    set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+    set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+    set(OPUS_DRED OFF CACHE BOOL "" FORCE)
+    set(OPUS_OSCE OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(opus
+        URL https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz
+        URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1)
+    FetchContent_MakeAvailable(opus)
+    target_link_libraries(nhllegacy PRIVATE opus ole32)
     # Online sync check: only a copy out of step with most players rewinds.
     target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
     # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
