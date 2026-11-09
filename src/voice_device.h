@@ -20,7 +20,9 @@ class Device {
 
 // Calls `on_samples` from a thread of its own with each block of microphone samples
 // (48 kHz mono, -1..1). Null with `error` set when there is no usable microphone.
-std::unique_ptr<Device> OpenCapture(std::function<void(const float*, size_t)> on_samples, std::string* error);
+// `name`: the friendly name of the microphone to use ("" or not connected: the default).
+std::unique_ptr<Device> OpenCapture(const std::string& name, std::function<void(const float*, size_t)> on_samples,
+                                    std::string* error);
 
 // Calls `fill` from a thread of its own for each block the output needs (48 kHz mono);
 // `fill` writes exactly `count` samples.

@@ -15,7 +15,8 @@
 // Nothing is recorded, saved or logged; the microphone is only open while in a game
 // with voice on.
 //
-// Settings (nhl_enhancements.ini, F1 > Voice chat): voice (1/0), voice_mode (open/ptt),
+// Settings (nhl_enhancements.ini, F1 > Voice chat): voice (1/0), voice_input_device (the
+// microphone's Windows name, set in the launcher; empty = the default), voice_mode (open/ptt),
 // voice_ptt_key (a virtual-key code), voice_sensitivity (0-2), voice_volume and
 // voice_mic_volume (percent), voice_muted (comma-separated player names).
 // F7 mutes / unmutes the microphone.
@@ -26,6 +27,8 @@
 //   NHL_VOICE_DUMP=<file>   write what is played to a .wav (16-bit, 48 kHz mono)
 //   NHL_VOICE_STATS=1       log packet counts every 10 s
 //   NHL_VOICE_LOOPBACK=1    offline: what is sent comes straight back from "Echo"
+//   NHL_VOICE_MIC_MUTED=<1|profile name>  start with the microphone muted (all copies,
+//                           or only the copy signed in as that profile)
 #pragma once
 
 #include <cstddef>

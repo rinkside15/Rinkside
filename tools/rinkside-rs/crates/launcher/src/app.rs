@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+use rinkside_core::audio_devices;
 use rinkside_core::config::Config;
 use rinkside_core::game_settings::GameSettings;
 use rinkside_core::http::{self, Body, HttpResult};
@@ -124,6 +125,10 @@ pub struct App {
     settings_for: String,
     settings_at: Instant,
     settings_key: String,
+    /// The microphones (voice chat's input device), listed when Settings opens and every 10 s.
+    mics: Job<Vec<String>>,
+    mic_names: Vec<String>,
+    mics_at: Option<Instant>,
     runners: Vec<Runner>,
     runner_key: String,
     pub quit: bool,
@@ -226,6 +231,9 @@ impl App {
             settings_for: String::new(),
             settings_at: Instant::now(),
             settings_key: String::new(),
+            mics: Job::default(),
+            mic_names: Vec::new(),
+            mics_at: None,
             runners,
             runner_key: String::new(),
             quit: false,
@@ -1085,6 +1093,7 @@ impl App {
             "refresh_friends" => self.friends_at = None,
 
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
+            "set_voice_input" => self.set_voice_input(int("index")),
             "set_runner" => {
                 let index = int("index");
                 let setting = match index {
@@ -1427,6 +1436,13 @@ impl App {
 
         // Settings.
         if installed && page == "Settings" {
+            if let Some(names) = self.mics.take() {
+                self.mic_names = names;
+            }
+            if !self.mics.busy() && self.mics_at.map_or(true, |at| at.elapsed() > Duration::from_secs(10)) {
+                self.mics.run(audio_devices::microphones);
+                self.mics_at = Some(Instant::now());
+            }
             self.refresh_graphics();
         }
         let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
@@ -1557,11 +1573,13 @@ impl App {
             m @ 0..=2 => m,
             _ => gs.bool("fullscreen", false) as i32,
         };
+        let mic = gs.str("voice_input_device", "");
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}",
             gs.int("supersampling", 1),
             gs.int("anisotropic", 5),
-            gs.bool("fxaa", false)
+            gs.bool("fxaa", false),
+            self.mic_names.join("\n")
         );
         if self.settings_key == key {
             return;
@@ -1586,7 +1604,40 @@ impl App {
         let aniso = gs.int("anisotropic", 5);
         v.aniso_index = if (0..=5).contains(&aniso) { aniso } else { 5 };
         v.aa_index = gs.bool("fxaa", false) as i32;
+        // Voice chat's microphone: the Windows default, or one by name (one that isn't
+        // plugged in now stays chosen and shows as such; the game then uses the default).
+        let mut inputs = vec!["System default".to_string()];
+        inputs.extend(self.mic_names.iter().cloned());
+        v.voice_input_index = if mic.is_empty() {
+            0
+        } else if let Some(i) = self.mic_names.iter().position(|n| n.eq_ignore_ascii_case(&mic)) {
+            i as i32 + 1
+        } else {
+            inputs.push(format!("{mic} (not connected)"));
+            inputs.len() as i32 - 1
+        };
+        v.voice_inputs = inputs;
         self.settings_key = key;
+    }
+
+    /// Voice chat's microphone, picked in Settings: 0 is the Windows default.
+    fn set_voice_input(&mut self, index: i32) {
+        let name = match index {
+            i if i >= 1 && (i as usize) <= self.mic_names.len() => self.mic_names[i as usize - 1].clone(),
+            i if i >= 1 => return, // the "(not connected)" entry: unchanged
+            _ => String::new(),
+        };
+        let s = self.game_settings();
+        s.set_str("voice_input_device", &name);
+        let saved = s.save();
+        self.settings_at = Instant::now();
+        self.settings_key.clear();
+        let running = self.game_running();
+        self.toast(match (saved, running) {
+            (true, true) => "Saved - restart the game to apply",
+            (true, false) => "Saved",
+            (false, _) => "Couldn't save the game's settings (is the install folder writable?)",
+        });
     }
 }
 

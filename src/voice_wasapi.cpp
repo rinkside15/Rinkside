@@ -14,6 +14,7 @@
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <ksmedia.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 #include <algorithm>
 #include <atomic>
@@ -141,12 +142,43 @@ class Resampler {
   float prev_ = 0.0f;
 };
 
+// The active endpoint whose friendly name ("Microphone (USB Audio)") is `name`, ignoring case.
+IMMDevice* FindByName(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std::string& name) {
+  const int wlen = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, nullptr, 0);
+  std::wstring wanted(size_t(std::max(wlen, 1)), wchar_t(0));
+  MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wanted.data(), wlen);
+  wanted.resize(wcslen(wanted.c_str()));
+  IMMDeviceCollection* all = nullptr;
+  IMMDevice* found = nullptr;
+  UINT count = 0;
+  if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &all)) || FAILED(all->GetCount(&count))) {
+    Release(all);
+    return nullptr;
+  }
+  for (UINT i = 0; i < count && !found; ++i) {
+    IMMDevice* device = nullptr;
+    IPropertyStore* props = nullptr;
+    if (SUCCEEDED(all->Item(i, &device)) && SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
+      PROPVARIANT value;
+      PropVariantInit(&value);
+      if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR &&
+          _wcsicmp(value.pwszVal, wanted.c_str()) == 0)
+        std::swap(found, device);
+      PropVariantClear(&value);
+    }
+    Release(props);
+    Release(device);
+  }
+  Release(all);
+  return found;
+}
+
 // One WASAPI stream (capture or render) on its own thread.
 class WasapiDevice : public Device {
  public:
   WasapiDevice(bool capture, std::function<void(const float*, size_t)> on_samples,
-               std::function<void(float*, size_t)> fill)
-      : capture_(capture), on_samples_(std::move(on_samples)), fill_(std::move(fill)) {}
+               std::function<void(float*, size_t)> fill, std::string name = {})
+      : capture_(capture), name_(std::move(name)), on_samples_(std::move(on_samples)), fill_(std::move(fill)) {}
 
   ~WasapiDevice() override {
     stop_.store(true);
@@ -192,7 +224,10 @@ class WasapiDevice : public Device {
       *error = "audio system unavailable";
       return false;
     }
-    hr = enumerator_->GetDefaultAudioEndpoint(capture_ ? eCapture : eRender, eConsole, &device_);
+    // The device the settings name (launcher: voice_input_device), else the Windows default.
+    if (!name_.empty() && !(device_ = FindByName(enumerator_, capture_ ? eCapture : eRender, name_)))
+      REXLOG_WARN("[voice] \"{}\" isn't connected: using the default device", name_);
+    if (!device_) hr = enumerator_->GetDefaultAudioEndpoint(capture_ ? eCapture : eRender, eConsole, &device_);
     if (FAILED(hr) || !device_) {
       *error = capture_ ? "No microphone found" : "No audio output found";
       return false;
@@ -317,6 +352,7 @@ class WasapiDevice : public Device {
   }
 
   const bool capture_;
+  const std::string name_;
   std::function<void(const float*, size_t)> on_samples_;
   std::function<void(float*, size_t)> fill_;
   std::thread thread_;
@@ -338,8 +374,9 @@ class WasapiDevice : public Device {
 
 }  // namespace
 
-std::unique_ptr<Device> OpenCapture(std::function<void(const float*, size_t)> on_samples, std::string* error) {
-  auto device = std::make_unique<WasapiDevice>(true, std::move(on_samples), nullptr);
+std::unique_ptr<Device> OpenCapture(const std::string& name, std::function<void(const float*, size_t)> on_samples,
+                                    std::string* error) {
+  auto device = std::make_unique<WasapiDevice>(true, std::move(on_samples), nullptr, name);
   if (!device->Start(error)) return nullptr;
   return device;
 }

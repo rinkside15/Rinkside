@@ -694,6 +694,7 @@
     upscale: Select($("#selUpscale"), gfx("upscale")),
     aniso: Select($("#selAniso"), gfx("aniso")),
     aa: Select($("#selAa"), gfx("aa")),
+    mic: Select($("#selMic"), (i) => call("set_voice_input", { index: i })),
     runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
@@ -713,6 +714,8 @@
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);
     }
+    show($("#voiceSec"), S.installed);
+    if (S.installed) sel.mic.set(S.voice_inputs, S.voice_input_index);
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {
       sel.runner.set(S.runner_names, S.runner_index);

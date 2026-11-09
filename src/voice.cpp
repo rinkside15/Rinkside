@@ -88,6 +88,11 @@ Settings& S() {
       if (comma > at) s->muted.push_back(Lower(muted.substr(at, comma - at)));
       at = comma + 1;
     }
+    // Testing: NHL_VOICE_MIC_MUTED=1 (or this copy's profile name) starts with the mic muted.
+    if (const char* v = std::getenv("NHL_VOICE_MIC_MUTED"); v && *v) {
+      const char* profile = std::getenv("NHL_PROFILE_NAME");
+      if (std::strcmp(v, "1") == 0 || (profile && Lower(v) == Lower(profile))) s->mic_muted = true;
+    }
     return s;
   }();
   return *s;
@@ -435,7 +440,8 @@ class Engine {
     if (!capture) {
       ResetEncoder();
       if (ToneHz() > 0) capture = OpenToneSource();
-      else capture = OpenCapture([this](const float* s, size_t n) { OnCaptured(s, n); }, &capture_error);
+      else capture = OpenCapture(nhl::LoadString("voice_input_device", ""),
+                                 [this](const float* s, size_t n) { OnCaptured(s, n); }, &capture_error);
     }
     if (!playback) playback = OpenPlayback([this](float* s, size_t n) { Mix(s, n); }, &playback_error);
     std::lock_guard lock(mutex_);
