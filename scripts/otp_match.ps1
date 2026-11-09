@@ -35,6 +35,8 @@
 #                      no NHL_OBSERVER. Its digests are compared as -Observer's are.
 #   -PeriodMinutes <n> every game's period length (Blaze's NHL_TEST_PERIOD_LENGTH): 1 makes a
 #                      whole match a few minutes, for period ends and the final horn
+#   -Tunnel            the copies' peer traffic, voice chat and invites through the match
+#                      server's game tunnel, as online (online_test.ps1 -Tunnel)
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -55,7 +57,8 @@ param(
     [switch]$Observer,
     [int]$ObserverJoinAt = -1,
     [int]$WatchAt = -1,
-    [int]$PeriodMinutes = 0
+    [int]$PeriodMinutes = 0,
+    [switch]$Tunnel
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -203,7 +206,7 @@ try {
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Count $copies.Count -Exe $Exe -GameRoot $GameRoot | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started"
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until

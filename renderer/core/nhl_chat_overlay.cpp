@@ -22,6 +22,7 @@
 #include "src/chat.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
+#include "src/voice.h"
 
 namespace nhl::ui {
 namespace {
@@ -151,6 +152,8 @@ NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialo
     SetChatOpacity(nhl::LoadChatOpacity());
     rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
                           [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
+    rex::ui::RegisterBind("bind_nhl_voice_mic", "F7", "Mute / unmute the microphone (voice chat)",
+                          [] { nhl::voice::SetMicMuted(!nhl::voice::MicMuted()); });
   });
 }
 
@@ -223,8 +226,64 @@ void DrawUpdateNotice(ImGuiIO& io) {
   draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
 }
 
+// A microphone glyph (capsule, cradle, stem), centred on `c`, `h` tall; crossed out when muted.
+static void MicGlyph(ImDrawList* draw, ImVec2 c, float h, ImU32 color, bool crossed, ImU32 cross_color) {
+  const float w = h * 0.36f, lw = std::max(1.2f, h * 0.09f);
+  draw->AddRectFilled(ImVec2(c.x - w / 2, c.y - h / 2), ImVec2(c.x + w / 2, c.y + h * 0.12f), color, w / 2);
+  draw->PathArcTo(ImVec2(c.x, c.y - h * 0.08f), w * 0.95f, 0.0f, 3.14159f, 12);
+  draw->PathStroke(color, 0, lw);
+  draw->AddLine(ImVec2(c.x, c.y + h * 0.3f), ImVec2(c.x, c.y + h / 2), color, lw);
+  draw->AddLine(ImVec2(c.x - w * 0.6f, c.y + h / 2), ImVec2(c.x + w * 0.6f, c.y + h / 2), color, lw);
+  if (crossed) draw->AddLine(ImVec2(c.x - h * 0.42f, c.y - h * 0.42f), ImVec2(c.x + h * 0.42f, c.y + h * 0.42f),
+                             cross_color, lw * 1.4f);
+}
+
+// Voice chat (src/voice.h), at the left edge above the chat: a pill for each player talking
+// (their picture, name and a lit microphone), "You" while this player is on the air, and a
+// crossed-out microphone while F7 has it muted.
+void NhlChatDialog::DrawVoice(ImGuiIO& io) {
+  const nhl::voice::Status s = nhl::voice::GetStatus();
+  if (!s.active) return;
+  struct Pill {
+    std::string name;
+    bool me, muted;
+  };
+  std::vector<Pill> pills;
+  if (s.mic_muted) pills.push_back({"Mic muted (F7)", true, true});
+  else if (s.transmitting) pills.push_back({"You", true, false});
+  for (const auto& m : s.members)
+    if (m.talking) pills.push_back({m.name, false, false});
+  if (pills.empty()) return;
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f) *
+                      float(g_size.load(std::memory_order_relaxed)) / 100.0f;
+  const float h = 40.0f * scale, face = 30.0f * scale, size = 18.0f * scale, pad = 6.0f * scale;
+  const float x = 28.0f * scale;
+  float y = io.DisplaySize.y * 0.30f;
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  for (const Pill& pill : pills) {
+    const ImVec2 ts = Bold()->CalcTextSizeA(size, FLT_MAX, 0, pill.name.c_str());
+    const float lead = pill.me ? h * 0.75f : face + 10.0f * scale;
+    const float w = pad + lead + ts.x + 14.0f * scale + h * 0.5f + pad;
+    Card(draw, ImVec2(x, y), ImVec2(x + w, y + h), h / 2, 1.0f, scale, std::max(0.5f, Opacity()));
+    const float cy = y + h / 2;
+    if (pill.me) {
+      MicGlyph(draw, ImVec2(x + pad + lead / 2, cy), h * 0.5f, pill.muted ? Col(p.ink3) : Col(p.red), pill.muted,
+               Col(p.red));
+    } else {
+      DrawPerson(draw, imgui_drawer(), pill.name, ImVec2(x + pad + face / 2, cy), face, 1.0f, Col(p.ink),
+                 Col(p.ground), Bold());
+    }
+    Text(draw, Bold(), size, ImVec2(x + pad + lead, cy - ts.y / 2), pill.muted ? Col(p.ink2) : Col(p.ink),
+         pill.name.c_str());
+    if (!pill.me) MicGlyph(draw, ImVec2(x + w - pad - h * 0.3f, cy), h * 0.45f, Col(p.red), false, 0);
+    y += h + 8.0f * scale;
+  }
+}
+
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   DrawUpdateNotice(io);
+  DrawVoice(io);
   const nhl::chat::Room room = nhl::chat::CurrentRoom();
   if (room == nhl::chat::Room::kNone) {
     if (open_) {  // the room went away (an offline match started): close the box

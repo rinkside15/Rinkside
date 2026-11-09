@@ -29,6 +29,7 @@
 #include "renderer/core/rinkside_style.h"
 #include "src/account.h"
 #include "src/online/online.h"
+#include "src/voice.h"
 
 namespace {
 // Unfocused windows can be throttled by Windows and the GPU driver, so frame
@@ -886,6 +887,82 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       SetChatOpacity(chat_opacity_);
     }
     RowEnd();
+  }
+  // Voice chat with the players of an online game (src/voice.h).
+  rinkside::Section("Voice chat");
+  {
+    const nhl::voice::Status vs = nhl::voice::GetStatus();
+    RowBegin("Voice chat", "Talk with the other players of an online game, from its lobby to the end of the match.",
+             ToggleWidth());
+    bool on = nhl::voice::Enabled();
+    if (rinkside::Toggle("##voice_on", &on)) nhl::voice::SetEnabled(on);
+    RowEnd();
+    static const char* const kModes[] = {"Open mic", "Push to talk"};
+    int mode = int(nhl::voice::GetMode());
+    RowBegin("Microphone", "Open mic sends your voice whenever you talk; push to talk only while you hold the key.",
+             rinkside::SegmentedWidth(kModes, 2));
+    if (rinkside::Segmented("##voice_mode", &mode, kModes, 2)) nhl::voice::SetMode(nhl::voice::Mode(mode));
+    RowEnd();
+    if (nhl::voice::GetMode() == nhl::voice::Mode::kPushToTalk) {
+      static const int kKeys[] = {'V', VK_CAPITAL, VK_LMENU, VK_XBUTTON1, VK_XBUTTON2};
+      static const char* const kKeyNames[] = {"V", "Caps Lock", "Left Alt", "Mouse 4", "Mouse 5"};
+      int key = 0;
+      for (int i = 0; i < int(std::size(kKeys)); ++i)
+        if (kKeys[i] == nhl::voice::PushToTalkKey()) key = i;
+      RowBegin("Push-to-talk key", "Hold it to talk.", rinkside::SegmentedWidth(kKeyNames, int(std::size(kKeyNames))));
+      if (rinkside::Segmented("##voice_key", &key, kKeyNames, int(std::size(kKeyNames))))
+        nhl::voice::SetPushToTalkKey(kKeys[key]);
+      RowEnd();
+    } else {
+      static const char* const kLevels[] = {"Low", "Medium", "High"};
+      int level = nhl::voice::Sensitivity();
+      RowBegin("Sensitivity", "How quiet a voice can be and still be sent. Lower it if noise gets through.",
+               rinkside::SegmentedWidth(kLevels, 3));
+      if (rinkside::Segmented("##voice_sens", &level, kLevels, 3)) nhl::voice::SetSensitivity(level);
+      RowEnd();
+    }
+    static const int kPercents[] = {50, 75, 100, 150, 200};
+    static const char* const kPercentNames[] = {"50%", "75%", "100%", "150%", "200%"};
+    auto percent_row = [](const char* label, const char* help, const char* id, int value, auto set) {
+      int pick = 2;
+      for (int i = 0; i < int(std::size(kPercents)); ++i)
+        if (kPercents[i] == value) pick = i;
+      RowBegin(label, help, rinkside::SegmentedWidth(kPercentNames, int(std::size(kPercentNames))));
+      if (rinkside::Segmented(id, &pick, kPercentNames, int(std::size(kPercentNames)))) set(kPercents[pick]);
+      RowEnd();
+    };
+    percent_row("Voices volume", "How loud the other players are.", "##voice_vol", nhl::voice::Volume(),
+                [](int v) { nhl::voice::SetVolume(v); });
+    percent_row("Microphone volume", "How loud you are to the others.", "##voice_mic", nhl::voice::MicVolume(),
+                [](int v) { nhl::voice::SetMicVolume(v); });
+    RowBegin("Mute microphone", "F7 mutes or unmutes it too.", ToggleWidth());
+    bool mic_muted = nhl::voice::MicMuted();
+    if (rinkside::Toggle("##voice_mic_mute", &mic_muted)) nhl::voice::SetMicMuted(mic_muted);
+    RowEnd();
+    if (vs.enabled) {
+      std::string state;
+      if (!vs.active) state = vs.problem.empty() ? "Turns on in an online game." : vs.problem;
+      else if (!vs.problem.empty()) state = vs.problem;
+      else if (vs.members.empty()) state = "On. Nobody else in this game has voice chat on yet.";
+      else state = "On.";
+      if (vs.active && vs.mic_ok) {
+        char level[64];
+        std::snprintf(level, sizeof(level), "  Microphone level: %d%%%s", int(vs.level * 100.0f + 0.5f),
+                      vs.transmitting ? " (sending)" : "");
+        state += level;
+      }
+      ImGui::TextWrapped("%s", state.c_str());
+      // The other players with voice on: mute anyone.
+      for (const auto& m : vs.members) {
+        std::string help = m.talking ? "Talking now." : "Voice chat on.";
+        RowBegin(m.name.c_str(), help.c_str(), ToggleWidth());
+        bool muted = m.muted;
+        const std::string id = "##voice_mute_" + m.name;
+        if (rinkside::Toggle(id.c_str(), &muted)) nhl::voice::SetMuted(m.name, muted);
+        RowEnd();
+      }
+      if (!vs.members.empty()) ImGui::TextDisabled("Switch a player on to mute them.");
+    }
   }
   rinkside::Section("Frame rate");
   {

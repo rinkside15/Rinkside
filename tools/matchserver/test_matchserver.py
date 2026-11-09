@@ -938,6 +938,104 @@ class MatchServerTest(unittest.TestCase):
         for s in (a, b, c):
             s.close()
 
+    def test_tunnel_voice(self):
+        import struct
+        port = self.server.tunnel.port
+        ta, tb = self.register("VoiceA"), self.register("VoiceB")
+        xa, xb = (matchserver.xuid_for(n) for n in ("VoiceA", "VoiceB"))
+
+        def ticket(token):
+            return self.call("POST", "/api/game-ticket", {}, token=token)[1]["ticket"].encode()
+
+        def client(xuid, proof):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(1)
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 1, xuid) + proof,
+                     ("127.0.0.1", port))
+            s.recvfrom(100)
+            return s
+
+        tc, td = self.register("VoiceC"), self.register("VoiceD")
+        xc, xd = (matchserver.xuid_for(n) for n in ("VoiceC", "VoiceD"))
+        a, b = client(xa, ticket(ta)), client(xb, ticket(tb))
+        c = client(xc, ticket(tc))  # a player of the game who hasn't turned voice on
+        d = client(xd, ticket(td))  # signed in, in another game
+        u = client(matchserver.xuid_for("Nobody"), b"")  # no ticket: not verified
+        presence = self.server.presence
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]},
+                                   {"id": "78", "players": ["VoiceD"]}])
+
+        def join(s, game=77, flags=0):
+            s.sendto(b"NHLT" + bytes((12, 0, 0, 0)) + struct.pack("<QB", game, flags), ("127.0.0.1", port))
+            return s.recvfrom(512)[0]
+
+        def voice(seq, payload=b"opus", game=77):
+            return b"NHLT" + bytes((10, 0, 0, 0)) + struct.pack("<QHBB", game, seq, 0, 0) + payload
+
+        def silent(*socks):
+            for s in socks:
+                with self.assertRaises(socket.timeout):
+                    s.recvfrom(512)
+
+        # Refused: not verified; not a player of that game.
+        self.assertEqual(struct.unpack_from("<QBB", join(u), 8), (77, 1, 0))
+        self.assertEqual(struct.unpack_from("<QBB", join(d), 8), (77, 2, 0))
+        # Joined; the second sees the first in the roster.
+        self.assertEqual(struct.unpack_from("<QBB", join(a), 8), (77, 0, 0))
+        roster = join(b)
+        self.assertEqual(struct.unpack_from("<QBBQ", roster, 8), (77, 0, 1, xa))
+        self.assertEqual(roster[26:42].rstrip(b"\0"), b"VoiceA")
+        # A frame reaches the other joined player only (not the sender, not C who hasn't
+        # joined, not D in another game).
+        a.sendto(b"NHLT" + bytes((10, 0, 0, 0)) + struct.pack("<QHBB", 77, 19, 1, 0) + b"opus", ("127.0.0.1", port))
+        forwarded = b.recvfrom(512)[0]
+        self.assertEqual(forwarded[4], 11)
+        self.assertEqual(struct.unpack_from("<QQ", forwarded, 8), (77, xa))
+        self.assertEqual(forwarded[24:40].rstrip(b"\0"), b"VoiceA")
+        self.assertEqual(forwarded[40:44], struct.pack("<HBB", 19, 1, 0))
+        self.assertEqual(forwarded[44:], b"opus")
+        silent(a, c, d)
+        # Not joined to that game, or too big: dropped. A player who sends for game 78 isn't in it.
+        c.sendto(voice(1), ("127.0.0.1", port))
+        a.sendto(voice(2, b"x" * 401), ("127.0.0.1", port))
+        a.sendto(voice(3, game=78), ("127.0.0.1", port))
+        silent(b)
+        # The rate limit: a burst of 20, then about 60 a second.
+        for i in range(40):
+            a.sendto(voice(100 + i), ("127.0.0.1", port))
+        got = 0
+        try:
+            while True:
+                b.recvfrom(512)
+                got += 1
+        except socket.timeout:
+            pass
+        self.assertGreaterEqual(got, 19)
+        self.assertLess(got, 40)
+        # A player who leaves the game (presence) is heard no more.
+        presence.update({}, games=[{"id": "77", "players": ["VoiceB", "VoiceC"]}])
+        time.sleep(0.4)  # tokens back
+        a.sendto(voice(200), ("127.0.0.1", port))
+        silent(b)
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
+        # Leaving voice: at once.
+        self.assertEqual(struct.unpack_from("<QBB", join(a, 77, 1), 8), (77, 3, 0))
+        b.sendto(voice(5), ("127.0.0.1", port))
+        silent(a)
+        # Joins expire after VOICE_TTL without a refresh.
+        join(a)
+        real = matchserver.time.time
+        matchserver.time.time = lambda: real() + matchserver.VOICE_TTL + 1
+        try:
+            presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
+            self.assertEqual(struct.unpack_from("<QBB", join(b), 8), (77, 0, 0))  # A is gone from the roster
+            b.sendto(voice(6), ("127.0.0.1", port))
+            silent(a)
+        finally:
+            matchserver.time.time = real
+        for s in (a, b, c, d, u):
+            s.close()
+
     def test_invite_what(self):
         self.assertEqual(matchserver.invite_what("Lobby: Team Play"), "a Team Play lobby")
         self.assertEqual(matchserver.invite_what("Playing EASHL Club"), "an EASHL Club game")

@@ -8,6 +8,7 @@
 #include "src/online/online.h"
 #include "src/dev_watch.h"
 #include "src/lobby_pictures.h"
+#include "src/voice.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -1254,6 +1255,10 @@ void TunnelReceive() {
       OnTunnelLive(buf.data(), n);
       continue;
     }
+    if (buf[4] == 11 || buf[4] == 13) {  // voice chat (src/voice.h)
+      nhl::voice::OnTunnelPacket(buf.data(), n);
+      continue;
+    }
     if (n < 16 || buf[4] != 4) continue;
     TunnelPacket packet;
     uint16_t dport;
@@ -1768,6 +1773,16 @@ int ServerPingMs() {
   // Three missed answers in a row: the server isn't answering right now.
   if (last == 0 || PingNowUs() - last > 7'000'000) return -2;
   return g_ping_ms.load();
+}
+
+bool VoiceTunnel() {
+  if (!Cfg().enabled || !Tunneled()) return false;
+  StartTunnelReceiver();  // voice and its roster arrive there
+  return true;
+}
+
+void VoiceSend(uint8_t kind, const void* body, size_t len) {
+  if (Cfg().enabled && Tunneled()) TunnelSend(kind, body, len);
 }
 
 void SetInGame(bool in_game) {
