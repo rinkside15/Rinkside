@@ -24,6 +24,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
+#include "src/sim_pass.h"
 #include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
 #include "src/voice.h"
@@ -558,6 +559,7 @@ extern "C" REX_FUNC(sub_8331E750) {
 // StartMatch prep: the feeder starts from a clean state.
 extern "C" REX_FUNC(sub_8313E798) {
   g_camera_logged.store(false);
+  nhl::det::SimRngStartMatch();
   if (On()) {
     nhl::observer::ResetFeed();
     nhl::observer::OnStartMatch();
