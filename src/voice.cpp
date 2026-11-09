@@ -267,7 +267,10 @@ class Engine {
     std::thread([this] { Service(); }).detach();
   }
 
-  void SetGame(uint64_t id) { game_.store(id, std::memory_order_relaxed); }
+  void SetGame(uint64_t id) {
+    if (game_.exchange(id, std::memory_order_relaxed) != id) side_.store(-1);  // a new game: side unknown
+  }
+  void SetSide(int side) { side_.store(side == 0 || side == 1 ? side : -1); }
 
   void OnTunnelPacket(const char* p, int n) {
     const uint8_t kind = uint8_t(p[4]);
@@ -333,7 +336,8 @@ class Engine {
       // Loopback works offline too: any game, or a stand-in.
       const uint64_t game = game_.load() ? game_.load() : loopback ? 1 : 0;
       const bool tunnel = !loopback && nhl::online::VoiceTunnel();
-      const bool want = S().enabled.load() && !EnvOff() && game != 0 && (tunnel || loopback);
+      const bool want = S().enabled.load() && !EnvOff() && game != 0 && (tunnel || loopback)
+                        && (!TeamOnly() || side_.load() >= 0);
       // Joined: the server took us within the last few seconds (loopback: always).
       bool joined = loopback ? want : want && joined_game == game && now - joined_at_.load() < kJoinAnswerFor;
       if (!want && joined_game && tunnel) {
@@ -382,10 +386,12 @@ class Engine {
     }
   }
 
+  // JOIN: the game, leaving, and the side voice is limited to (255: everyone; EASHL is team only).
   void SendJoin(uint64_t game, bool leave) {
-    uint8_t body[9];
+    uint8_t body[10];
     std::memcpy(body, &game, 8);
     body[8] = leave ? 1 : 0;
+    body[9] = TeamOnly() ? uint8_t(side_.load()) : 255;
     nhl::online::VoiceSend(kJoin, body, sizeof(body));
   }
 
@@ -423,6 +429,10 @@ class Engine {
       problem_ = "Start the game from the RinkSide launcher to use voice chat";
     } else if (status == 2) {
       problem_ = "Connecting...";
+    } else if (status == 4) {
+      problem_ = "Voice chat turns on when the match starts";
+      joined_at_.store({});  // out at once (a game back in its lobby)
+      roster_.clear();
     }
   }
 
@@ -625,6 +635,9 @@ class Engine {
   // The game voice is joined to, as the server named it (it can differ from game_ when the
   // GameManager listed another game first); frames go out and are taken under this id.
   std::atomic<uint64_t> voice_game_{0};
+  std::atomic<int> side_{-1};
+  // EASHL: voice is between teammates only.
+  static bool TeamOnly() { return nhl::online::EashlRules(); }
   std::atomic<bool> joined_{false}, active_{false}, on_air_{false};
   std::atomic<float> level_{0.0f};
   std::atomic<Clock::time_point> joined_at_{};
@@ -657,6 +670,8 @@ void SetGame(uint64_t game_id) {
   if (last.exchange(game_id) == game_id) return;
   E().SetGame(game_id);
 }
+
+void SetSide(int side) { E().SetSide(side); }
 
 void OnTunnelPacket(const char* data, int size) { E().OnTunnelPacket(data, size); }
 

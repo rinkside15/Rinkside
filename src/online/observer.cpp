@@ -26,6 +26,7 @@
 #include "src/online/observer.h"
 #include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
+#include "src/voice.h"
 
 REX_EXTERN(__imp__sub_83214580);
 REX_EXTERN(__imp__sub_83147D98);
@@ -324,6 +325,15 @@ extern "C" REX_FUNC(sub_83216400) {
   // The pinned '_GI' "1" is side 0; without it the local side stays -1 (a1 finding 8).
   if (On()) REX_STORE_U32(setup + 0x48, 0);
   if (g_setups.empty()) return;  // the list was already built
+  {
+    // Voice chat in EASHL is team only (src/voice.h): this copy's side, and every player's.
+    std::string sides;
+    for (const auto& [s, guest] : g_setups)
+      sides += fmt::format(" {:016x}:{}", REX_LOAD_U64(s + 0xC8), int32_t(REX_LOAD_U32(s + 0x54)));
+    const int32_t local = int32_t(REX_LOAD_U32(setup + 0x48));
+    REXLOG_INFO("[voice] match setup: local side {}, players{}", local, sides);
+    if (!On()) nhl::voice::SetSide(local);
+  }
   if (Logs()) {
     // PlayerSetup: +0x54 side, +0xC8 64-bit member id (D3: the order must match every copy's).
     std::string line;

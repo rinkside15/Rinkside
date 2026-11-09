@@ -1,6 +1,6 @@
 # In-game voice chat
 
-The players of an online game talk to each other from its lobby to the end of the
+The players of an online match talk to each other, from loading to the end of the
 match: Versus, Ranked, HUT, Online Team Play and EASHL alike. Voice is on by default
 (open mic). The launcher's Settings > Voice chat turns it off and picks the microphone; F1 > Voice
 chat has the rest. F7 mutes the microphone (a small crossed-out mic in the top-left corner
@@ -45,9 +45,16 @@ through the game tunnel every RinkSide player already has.
   id). The match server answers kind 13 (ROSTER): joined, or refused because the
   endpoint has no verified account (status 1) or the account isn't a player of that
   game (status 2: the Blaze server's presence push, every 5 s, names the players of each
-  game). A joined endpoint stays in the game's voice for 6 s without a JOIN; leaving the
-  game sends a JOIN with the leaving flag. The microphone is opened only once joined and
-  closed when the game is left.
+  game), or because the match isn't on (status 4): voice is for the match only, in every
+  mode, from the moment Blaze has the game in progress (loading) to its end, never in the
+  lobby before it. **EASHL is team only:** the game reads its own side from the match setup
+  (the PlayerSetup list built by `sub_83216400`, local side at `+0x48`, each player's at
+  `+0x54`; hooked in `src/online/observer.cpp`), joins with it, and the server forwards
+  voice only between players who joined with the same side. Should the player's game list
+  put another game first, the server joins
+  them to the game they are in and names it in the answer. A joined endpoint stays in
+  the game's voice for 6 s without a JOIN; leaving the game sends a JOIN with the leaving
+  flag. The microphone is opened only once joined and closed when the game is left.
 - **Sending.** The microphone (default device, any format) is converted to 48 kHz mono.
   Every 20 ms frame is gated: push to talk (held key, only while the game window is in
   front and the chat box isn't open) or open mic (20 ms level above -30 / -38 / -46 dBFS
@@ -69,8 +76,8 @@ Tunnel kinds (all little-endian, after `"NHLT", kind, 0, 0, 0`):
 |---|---|---|
 | 10 VOICE | game → server | u64 game, u16 seq, u8 flags, u8 0, Opus frame (1-400 bytes) |
 | 11 VOICE | server → game | u64 game, u64 sender XUID, char name[16], u16 seq, u8 flags, u8 0, Opus frame |
-| 12 JOIN | game → server | u64 game, u8 flags (bit 0: leaving) |
-| 13 ROSTER | server → game | u64 game, u8 status (0 joined, 1 not verified, 2 not a player, 3 left), u8 n, n × (u64 XUID, char name[16]) |
+| 12 JOIN | game → server | u64 game, u8 flags (bit 0: leaving), u8 side (0 / 1: EASHL, teammates only; 255: everyone) |
+| 13 ROSTER | server → game | u64 game, u8 status (0 joined, 1 not verified, 2 not a player, 3 left, 4 the match isn't on yet: lobby), u8 n, n × (u64 XUID, char name[16]) |
 
 Old servers ignore kinds 10 and 12; the game then says "The server doesn't answer
 voice chat" in F1 > Voice chat and keeps the microphone closed.

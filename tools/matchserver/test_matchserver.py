@@ -962,11 +962,12 @@ class MatchServerTest(unittest.TestCase):
         d = client(xd, ticket(td))  # signed in, in another game
         u = client(matchserver.xuid_for("Nobody"), b"")  # no ticket: not verified
         presence = self.server.presence
-        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]},
-                                   {"id": "78", "players": ["VoiceD"]}])
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True},
+                                   {"id": "78", "players": ["VoiceD"], "playing": True}])
 
-        def join(s, game=77, flags=0):
-            s.sendto(b"NHLT" + bytes((12, 0, 0, 0)) + struct.pack("<QB", game, flags), ("127.0.0.1", port))
+        def join(s, game=77, flags=0, side=None):
+            body = struct.pack("<QB", game, flags) + (bytes((side,)) if side is not None else b"")
+            s.sendto(b"NHLT" + bytes((12, 0, 0, 0)) + body, ("127.0.0.1", port))
             return s.recvfrom(512)[0]
 
         def voice(seq, payload=b"opus", game=77):
@@ -977,15 +978,20 @@ class MatchServerTest(unittest.TestCase):
                 with self.assertRaises(socket.timeout):
                     s.recvfrom(512)
 
+        # The game is in its lobby: voice waits for the match.
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": False}])
+        self.assertEqual(struct.unpack_from("<QBB", join(a), 8), (77, 4, 0))
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True},
+                                   {"id": "78", "players": ["VoiceD"], "playing": True}])
         # Refused: not verified; not a player of that game.
         self.assertEqual(struct.unpack_from("<QBB", join(u), 8), (77, 1, 0))
         # D asks for game 77 but plays game 78: joined to 78.
         self.assertEqual(struct.unpack_from("<QBB", join(d), 8), (78, 0, 0))
         # In no game at all: refused.
-        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True}])
         self.assertEqual(struct.unpack_from("<QBB", join(d), 8), (77, 2, 0))
-        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]},
-                                   {"id": "78", "players": ["VoiceD"]}])
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True},
+                                   {"id": "78", "players": ["VoiceD"], "playing": True}])
         # Joining under a game the player isn't in (a stale one in the game's list): the server
         # answers with the player's own game, which the game then uses.
         self.assertEqual(struct.unpack_from("<QBB", join(a, 999), 8), (77, 0, 0))
@@ -1022,11 +1028,11 @@ class MatchServerTest(unittest.TestCase):
         self.assertGreaterEqual(got, 19)
         self.assertLess(got, 40)
         # A player who leaves the game (presence) is heard no more.
-        presence.update({}, games=[{"id": "77", "players": ["VoiceB", "VoiceC"]}])
+        presence.update({}, games=[{"id": "77", "players": ["VoiceB", "VoiceC"], "playing": True}])
         time.sleep(0.4)  # tokens back
         a.sendto(voice(200), ("127.0.0.1", port))
         silent(b)
-        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
+        presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True}])
         # Leaving voice: at once.
         self.assertEqual(struct.unpack_from("<QBB", join(a, 77, 1), 8), (77, 3, 0))
         b.sendto(voice(5), ("127.0.0.1", port))
@@ -1036,12 +1042,25 @@ class MatchServerTest(unittest.TestCase):
         real = matchserver.time.time
         matchserver.time.time = lambda: real() + matchserver.VOICE_TTL + 1
         try:
-            presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"]}])
+            presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": True}])
             self.assertEqual(struct.unpack_from("<QBB", join(b), 8), (77, 0, 0))  # A is gone from the roster
             b.sendto(voice(6), ("127.0.0.1", port))
             silent(a)
         finally:
             matchserver.time.time = real
+        # EASHL: voice is team only. A and C on side 0, B on side 1: A is heard by C only, and
+        # each roster names teammates only.
+        join(a, 77, 1)
+        join(b, 77, 1)
+        self.assertEqual(struct.unpack_from("<QBB", join(a, side=0), 8), (77, 0, 0))
+        self.assertEqual(struct.unpack_from("<QBB", join(b, side=1), 8), (77, 0, 0))
+        roster = join(c, side=0)
+        self.assertEqual(struct.unpack_from("<QBBQ", roster, 8), (77, 0, 1, xa))
+        a.sendto(voice(300), ("127.0.0.1", port))
+        self.assertEqual(struct.unpack_from("<QQ", c.recvfrom(512)[0], 8), (77, xa))
+        silent(b)
+        b.sendto(voice(301), ("127.0.0.1", port))
+        silent(a, c)
         for s in (a, b, c, d, u):
             s.close()
 

@@ -941,7 +941,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     RowEnd();
     if (vs.enabled) {
       std::string state;
-      if (!vs.active) state = vs.problem.empty() ? "Turns on in an online game." : vs.problem;
+      if (!vs.active) state = vs.problem.empty() ? "Turns on in an online match." : vs.problem;
       else if (!vs.problem.empty()) state = vs.problem;
       else if (vs.members.empty()) state = "On. Nobody else in this game has voice chat on yet.";
       else state = "On.";

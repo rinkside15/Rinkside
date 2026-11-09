@@ -1,5 +1,5 @@
-// In-game voice chat: the players of an online game (lobby through the end of the
-// match) talk to each other. RinkSide's own, beside the game: the game's voice stack
+// In-game voice chat: the players of an online match (from loading to the final horn,
+// in every mode; not its lobby) talk to each other. RinkSide's own, beside the game: the game's voice stack
 // (DirtySDK VoIP over the XHV headset API, guest 0x830DD000-0x830E6000) stays off.
 //
 //   capture   the default microphone (WASAPI shared mode, src/voice_wasapi.cpp),
@@ -41,6 +41,10 @@ namespace nhl::voice {
 
 // The Blaze game this console is in (0: none), from the network pump (src/chat_hooks.cpp).
 void SetGame(uint64_t game_id);
+// This copy's side in the match (0 / 1; -1 unknown), from the match setup
+// (src/online/observer.cpp). In an EASHL game voice is team only: it joins once the side
+// is known, and the server forwards voice between players of the same side.
+void SetSide(int side);
 
 // A tunnel datagram of kind 11 (a frame from a talker) or 13 (the voice roster), whole.
 void OnTunnelPacket(const char* data, int size);
