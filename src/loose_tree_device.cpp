@@ -201,6 +201,14 @@ class LooseTreeEntry final : public fs::Entry {
           std::error_code mec;
           const auto msz = it->second.file_size(mec);
           if (mec) continue;
+          // An empty replacement is a failed write (a full disk: crash reports 2026-11-08,
+          // a 0-byte _mods\db\nhlng.db crashed the game at every start): the game's own
+          // file is served instead.
+          if (msz == 0 && sz != 0) {
+            REXLOG_WARN("[mods] {} is empty (a failed write? disk full?): the game's own file is used",
+                        it->second.path().string());
+            continue;
+          }
           ++g_mods_replaced;
           host = it->second.path();
           sz = static_cast<size_t>(msz);

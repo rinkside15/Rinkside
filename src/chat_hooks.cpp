@@ -214,6 +214,15 @@ extern "C" REX_FUNC(sub_82520218) {
     }
     const std::string name = GuestString(base, REX_LOAD_U32(message + 32), 255);
     nhl::chat::Received(name.empty() ? "Opponent" : name, text);
+    // The game's own lobby chat listener (sub_82EAAC50 -> sub_832C5570) must not see the
+    // line: it calls into lobby UI objects that can be half torn down, a null call (crash
+    // report 2026-11-08, Kruncho in an EASHL Drop-In lobby, the instant a line came in). The
+    // overlay shows the line, so the listeners get the message with its TYPE blanked (they
+    // all compare TYPE and ignore what isn't theirs); the rest of the dispatch runs as stock.
+    REX_STORE_U32(payload + 52, 0);
+    __imp__sub_82520218(ctx, base);
+    REX_STORE_U32(payload + 52, kChatType);
+    return;
   }
   __imp__sub_82520218(ctx, base);
 }
