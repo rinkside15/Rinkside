@@ -243,20 +243,28 @@ static void MicGlyph(ImDrawList* draw, ImVec2 c, float h, ImU32 color, bool cros
 // crossed-out microphone while F7 has it muted.
 void NhlChatDialog::DrawVoice(ImGuiIO& io) {
   const nhl::voice::Status s = nhl::voice::GetStatus();
-  if (!s.active) return;
+  if (!s.enabled || !s.active) return;  // voice off or not in a game: nothing at all
+  const rinkside::Palette& p = Pal();
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f) *
+                      float(g_size.load(std::memory_order_relaxed)) / 100.0f;
+  // Mic muted (F7): a small crossed-out microphone in the top-left corner.
+  if (s.mic_muted) {
+    const float d = 30.0f * scale, m = 14.0f * scale;
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    const ImVec2 c(m + d / 2, m + d / 2);
+    fg->AddCircleFilled(c, d / 2, Glass(std::max(0.55f, Opacity())), 24);
+    fg->AddCircle(c, d / 2, Hair(), 24, std::max(1.0f, scale));
+    MicGlyph(fg, c, d * 0.52f, Col(p.ink2), true, Col(p.red));
+  }
   struct Pill {
     std::string name;
     bool me, muted;
   };
   std::vector<Pill> pills;
-  if (s.mic_muted) pills.push_back({"Mic muted (F7)", true, true});
-  else if (s.transmitting) pills.push_back({"You", true, false});
+  if (!s.mic_muted && s.transmitting) pills.push_back({"You", true, false});
   for (const auto& m : s.members)
     if (m.talking) pills.push_back({m.name, false, false});
   if (pills.empty()) return;
-  const rinkside::Palette& p = Pal();
-  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f) *
-                      float(g_size.load(std::memory_order_relaxed)) / 100.0f;
   const float h = 40.0f * scale, face = 30.0f * scale, size = 18.0f * scale, pad = 6.0f * scale;
   const float x = 28.0f * scale;
   float y = io.DisplaySize.y * 0.30f;

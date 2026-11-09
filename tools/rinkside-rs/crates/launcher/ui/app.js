@@ -698,6 +698,7 @@
     runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
   const stagingSwitch = Switch($("#stagingSwitch"), (on) => call("set_staging", { on }));
   let passwordChanges = null;
   let renames = null;
@@ -715,7 +716,10 @@
       sel.aa.set(["Off", "FXAA"], S.aa_index);
     }
     show($("#voiceSec"), S.installed);
-    if (S.installed) sel.mic.set(S.voice_inputs, S.voice_input_index);
+    if (S.installed) {
+      voiceSwitch.set(S.voice_enabled);
+      sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
+    }
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {
       sel.runner.set(S.runner_names, S.runner_index);

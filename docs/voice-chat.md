@@ -2,7 +2,9 @@
 
 The players of an online game talk to each other from its lobby to the end of the
 match: Versus, Ranked, HUT, Online Team Play and EASHL alike. Voice is on by default
-(open mic); F1 > Voice chat has the settings, F7 mutes the microphone.
+(open mic). The launcher's Settings > Voice chat turns it off and picks the microphone; F1 > Voice
+chat has the rest. F7 mutes the microphone (a small crossed-out mic in the top-left corner
+while muted). With voice off nothing is drawn and the microphone is never opened.
 
 | Piece | File |
 |---|---|

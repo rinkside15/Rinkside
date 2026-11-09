@@ -170,6 +170,8 @@ pub struct View {
     /// Voice chat's microphone: "System default", then the microphones by name.
     pub voice_inputs: Vec<String>,
     pub voice_input_index: i32,
+    /// Voice chat on (the game's `voice`; on unless turned off).
+    pub voice_enabled: bool,
 
     // --- Settings: Linux, how the game starts ---
     pub show_runner: bool,

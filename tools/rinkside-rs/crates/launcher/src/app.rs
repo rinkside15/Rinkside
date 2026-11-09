@@ -1094,6 +1094,7 @@ impl App {
 
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
             "set_voice_input" => self.set_voice_input(int("index")),
+            "set_voice_enabled" => self.set_voice_enabled(flag("on")),
             "set_runner" => {
                 let index = int("index");
                 let setting = match index {
@@ -1575,11 +1576,12 @@ impl App {
         };
         let mic = gs.str("voice_input_device", "");
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}/{}",
             gs.int("supersampling", 1),
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
-            self.mic_names.join("\n")
+            self.mic_names.join("\n"),
+            gs.bool("voice", true)
         );
         if self.settings_key == key {
             return;
@@ -1617,7 +1619,16 @@ impl App {
             inputs.len() as i32 - 1
         };
         v.voice_inputs = inputs;
+        v.voice_enabled = gs.bool("voice", true);
         self.settings_key = key;
+    }
+
+    /// Voice chat on or off (the game's `voice`, which its F1 menu also switches).
+    fn set_voice_enabled(&mut self, on: bool) {
+        let s = self.game_settings();
+        s.set_bool("voice", on);
+        let saved = s.save();
+        self.saved_voice_setting(saved);
     }
 
     /// Voice chat's microphone, picked in Settings: 0 is the Windows default.
@@ -1630,6 +1641,10 @@ impl App {
         let s = self.game_settings();
         s.set_str("voice_input_device", &name);
         let saved = s.save();
+        self.saved_voice_setting(saved);
+    }
+
+    fn saved_voice_setting(&mut self, saved: bool) {
         self.settings_at = Instant::now();
         self.settings_key.clear();
         let running = self.game_running();
