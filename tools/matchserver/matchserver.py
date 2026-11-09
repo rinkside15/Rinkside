@@ -4007,6 +4007,13 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     return Handler
 
 
+class HttpServer(ThreadingHTTPServer):
+    """The API's HTTP server. socketserver listens with a queue of 5 waiting connections: when the
+    server was busy (a restart, a burst of launchers and league requests) more were refused (the
+    kernel logged SYN flooding on :8470 and ListenOverflows climbed past a thousand)."""
+    request_queue_size = 256
+
+
 class MatchServer:
     """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
 
@@ -4072,7 +4079,7 @@ class MatchServer:
         self.restart.clear()
         self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
                                     self.restart)
-        self.http = ThreadingHTTPServer((host, http_port), make_handler(
+        self.http = HttpServer((host, http_port), make_handler(
             self.accounts, self.matchmaker, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
@@ -4082,7 +4089,7 @@ class MatchServer:
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
-        self.league_http = (ThreadingHTTPServer((host, league_port), self.http.RequestHandlerClass)
+        self.league_http = (HttpServer((host, league_port), self.http.RequestHandlerClass)
                             if league_port else None)
 
     def start(self) -> None:

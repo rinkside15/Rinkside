@@ -712,11 +712,46 @@ REX_HOOK_RAW(__imp__NetDll_send) {
   if (Cfg().trace >= 2) TraceCall("NetDll_send", a, ctx.r3.u32);
 }
 
+bool IsLoopbackOrAny(uint32_t net) {
+  return net == 0 || (ntohl(net) >> 24) == 127;
+}
+
+// GM Connected's league requests go to 127.0.0.1:80, a stand-in: NetConn names the XLSP site's
+// address 127.0.0.1 (SocketControl 'xdns', sub_825782B0) and, once its XLSP lookup is done, adds
+// a DirtySock remap {any address -> the site's address} (table at *0x83D93B08 + 8, applied by
+// SocketConnect sub_82587210 / sub_825860E0 before the connect). A player's game lost that
+// remap after an advance's requests timed out, and every league request after it went to the
+// player's own PC: refused in 2 s, three times, then "This RinkSide server is currently not
+// available (error: connection)", on every league and on Create, until a restart (seen in the
+// game's memory: an empty remap table; rig: clearing the entry gives exactly that). The league
+// service is never on the player's PC unless the server is: a port-80 connect to loopback (or
+// to no address) goes to the server.
+uint32_t LeagueTarget(const uint8_t* sa) {
+  uint32_t ip;
+  std::memcpy(&ip, sa + 4, 4);
+  const uint16_t port = uint16_t((sa[2] << 8) | sa[3]);
+  if (port != 80 || !IsLoopbackOrAny(ip) || IsLoopbackOrAny(Cfg().server)) return 0;
+  return Cfg().server;
+}
+
 // sendto/connect: also log the destination (guest sockaddr_in: be16 family,
 // be16 port, in_addr).
 REX_HOOK_RAW(__imp__NetDll_connect) {
   NHL_SDK(NetDll_connect);
   const uint32_t sock = ctx.r4.u32, name = ctx.r5.u32;
+  uint32_t moved_from = 0;
+  bool moved = false;
+  if (Cfg().enabled && name) {
+    if (const uint32_t to = LeagueTarget(base + name)) {
+      std::memcpy(&moved_from, base + name + 4, 4);
+      std::memcpy(base + name + 4, &to, 4);
+      moved = true;
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 20)
+        REXLOG_WARN("[online] league connect to {}:80 (from {:08X}) sent to the server {} instead",
+                    IpStr(moved_from), uint32_t(ctx.lr), IpStr(to));
+    }
+  }
   if (Cfg().enabled && name) {
     // A socket handle is used again after a close: one connected elsewhere is no longer the service's.
     std::lock_guard lock(g_league_mutex);
@@ -726,6 +761,8 @@ REX_HOOK_RAW(__imp__NetDll_connect) {
   WSASetLastError(0);
   CallSdk();
   ForwardWsaError(ctx, base, WSAGetLastError());
+  // The game's own sockaddr keeps what it asked for.
+  if (moved) std::memcpy(base + name + 4, &moved_from, 4);
   if (Cfg().trace && name) {
     const uint8_t* sa = base + name;
     uint32_t ip;
@@ -887,10 +924,14 @@ REX_HOOK_RAW(__imp__NetDll_XNetServerToInAddr) {
   // The server's own address (an Online Team Play dedicated server runs on the Blaze
   // server's machine too); no address: the Blaze server.
   const uint32_t ina = ctx.r4.u32, svc = ctx.r5.u32;
-  const uint32_t out = ina ? std::byteswap(ina) : Cfg().server;
+  uint32_t out = ina ? std::byteswap(ina) : Cfg().server;
+  // A site on loopback is the server's own address only when the server is on this PC (the
+  // XLSP remap the league service needs comes from these lookups: see LeagueTarget).
+  if (IsLoopbackOrAny(out) && !IsLoopbackOrAny(Cfg().server)) out = Cfg().server;
   if (ctx.r6.u32) std::memcpy(base + ctx.r6.u32, &out, 4);
-  if (Cfg().trace)
-    REXLOG_INFO("[online] XNetServerToInAddr({:08X}, svc {:08X}) -> {}", ina, svc, IpStr(out));
+  // Rare (a lookup per XLSP site and session), and what a "not available" report needs.
+  REXLOG_INFO("[online] XNetServerToInAddr({:08X}, svc {:08X}) -> {} (from {:08X})", ina, svc, IpStr(out),
+              uint32_t(ctx.lr));
   ctx.r3.u64 = 0;
 }
 

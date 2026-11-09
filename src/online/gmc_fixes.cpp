@@ -7,6 +7,7 @@
 // one just created never does (it stays -1), so its first advance always failed and restored.
 // With no date, the advance starts on the period's start (what the server's state 0 says).
 
+#include <chrono>
 #include <cstdint>
 
 #include <rex/logging.h>
@@ -191,3 +192,29 @@ extern "C" REX_FUNC(sub_8316D6B8) {
   REXLOG_WARN("[gmc] league service error {} shown (caller {:08X})", int32_t(ctx.r3.u32), uint32_t(ctx.lr));
   __imp__sub_8316D6B8(ctx, base);
 }
+
+// The league service request itself: sub_83193BA0 sends one and waits for it (r3 -> 0 when a
+// reply came, else the transport failed: no connection, the 15 s timeout, an HTTP error). Its
+// caller (sub_82B08600) tries three times, then shows error 2. A failure, or a slow reply, is
+// logged with how long it took, so a player's log says which way it went.
+REX_EXTERN(__imp__sub_83193BA0);
+extern "C" REX_FUNC(sub_83193BA0) {
+  const auto started = std::chrono::steady_clock::now();
+  const uint32_t lr = uint32_t(ctx.lr);
+  __imp__sub_83193BA0(ctx, base);
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+  if (ctx.r3.u32 != 0 || ms >= 3000)
+    REXLOG_WARN("[gmc] league request -> {} after {} ms (caller {:08X})", int32_t(ctx.r3.u32), ms, lr);
+}
+
+// The two reply handlers' failure callbacks that say "not available (error: connection)" on
+// their own (vtable slots at 0x8217593C and 0x8217ACE4, not through sub_8316D6B8).
+void GmcLogFailureCallback(uint8_t* base, const char* name, uint32_t self, uint32_t lr);
+#define GMC_FAILURE_CALLBACK(fn)                                   \
+  REX_EXTERN(__imp__##fn);                                         \
+  extern "C" REX_FUNC(fn) {                                        \
+    GmcLogFailureCallback(base, #fn, ctx.r3.u32, uint32_t(ctx.lr));\
+    __imp__##fn(ctx, base);                                        \
+  }
+GMC_FAILURE_CALLBACK(sub_831A9920)
+GMC_FAILURE_CALLBACK(sub_831F6388)

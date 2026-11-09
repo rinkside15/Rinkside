@@ -366,3 +366,8 @@ extern "C" REX_FUNC(sub_82B7D790) {
     REXLOG_INFO("[gmc] lines unfit group {}:{}", g, out);
   }
 }
+
+void GmcLogFailureCallback(uint8_t* base, const char* name, uint32_t self, uint32_t lr) {
+  REXLOG_WARN("[gmc] {} (connection error shown): this {:08X} vtable {:08X} lr {:08X} {}", name, self,
+              self ? REX_LOAD_U32(self) : 0, lr, nhl::dev::GuestCallers(12));
+}
