@@ -1103,6 +1103,9 @@ struct Slot {
   unsigned clip[4] = {}; // x0, y0, x1, y1: only this part holds the logo
   unsigned area[4] = {}; // kBackdrop: the picture the clip sits in (default: all)
   uint32_t fill = 0;     // kDisc: 0xRRGGBB repaint colour (0: sample the rim)
+  unsigned grow = 0;     // kContain: art at this % of the old logo's size (0: 100),
+                         // left edge kept, within the clip
+  bool lossless = false; // store the texture uncompressed (8888, no DXT blocks)
 };
 constexpr const char *kPause = "fe/ion/game/components/dataviz/pausemenuheader.big",
                      *kMatchup = "fe/ion/game/components/nhlmatchuppanel.big",
@@ -1121,9 +1124,15 @@ const Slot kSlots[] = {
     {"fe/ion/game/components/menu.big", "118", kTitle, Fit::kClear},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "3", kEmblem, Fit::kStretch},
     {"fe/ion/external/ion_sports07/components/ticker/logo/logo_ea.big", "7", kEmblem, Fit::kStretch},
-    // Menu footer "EA SPORTS" (and its reflection): left empty.
-    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kEmblem, Fit::kErase,
-     false, {0, 0, 128, 32}},
+    // Menu footer "EA SPORTS": the text fills the top 16 rows, a faded
+    // reflection of it the rest. The RinkSide wordmark goes where the text
+    // was, as tall as the menu shows (rows 0-17, 18 rows); the reflection is
+    // cleared. (kErase smeared the text: it touches the texture's edges, which
+    // kErase fills from.)
+    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kContain,
+     false, {0, 0, 128, 18}, {}, 0, 113, true},
+    {"fe/ion/external/ion_sports07/components/stdticker.big", "64", kWordmark, Fit::kClear,
+     false, {0, 18, 128, 32}},
     {kPause, "111", kEmblem, Fit::kStretch}, {kPause, "119", kEmblem, Fit::kStretch},
     {kPause, "123", kEmblem, Fit::kStretch}, {kPause, "127", kEmblem, Fit::kStretch},
     {kPause, "131", kEmblem, Fit::kStretch}, {kPause, "135", kEmblem, Fit::kStretch},
@@ -1383,6 +1392,14 @@ std::array<unsigned, 4> Paint(Image &img, const Slot &slot, const Art &art) {
     else
       h = std::max(1u, unsigned(w / art.aspect() + 0.5));
   }
+  if (slot.grow) {
+    // Scaled from the old logo's left edge and vertical centre, kept in the clip.
+    const unsigned cy = (ry0 + ry1) / 2;
+    h = std::min({h * slot.grow / 100, 2 * (cy - ry0), 2 * (ry1 - cy)});
+    w = std::min(unsigned(h * art.aspect() + 0.5), rx1 - x0);
+    h = std::min(h, unsigned(w / art.aspect() + 0.5));
+    x1 = x0 + w, y0 = cy - h / 2, y1 = y0 + h;
+  }
   Over(img, art.Draw(w, h, slot.white), x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2);
   return {rx0, ry0, rx1, ry1};
 }
@@ -1449,6 +1466,25 @@ void EncodeMips(Bytes &t, const Layout &l, const Image &base, unsigned x0, unsig
 void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &art) {
   auto img = Decode(texture, layout);
   const auto r = Paint(img, slot, art);
+  if (slot.lossless && layout.blocks()) {
+    // A small logo shows DXT's 4x4 block artifacts: rewrite the whole XPR2
+    // texture as tiled 8888 (fetch format and endianness, data size).
+    if (layout.mips || layout.data != 96)
+      throw std::runtime_error("lossless: unsupported texture layout");
+    Layout argb = layout;
+    argb.format = kArgb;
+    argb.pitch = std::max(layout.pitch_div32 * 32, (layout.w + 31) & ~31u);
+    const size_t size = size_t(argb.pitch) * ((layout.h + 31) & ~31u) * 4;
+    texture.resize(std::max(texture.size(), 96 + size), 0);
+    Store(texture, 8, uint32_t(std::max<size_t>(Word(texture, 8), size)));
+    Store(texture, 0x48 + 4, (Word(texture, 0x48 + 4) & ~0xFFu) | kArgb | 2u << 6);
+    // The fetch constant's swizzle (kept from the DXT texture) reads 8888 texels
+    // with red and blue the other way round from Encode's order.
+    for (size_t i = 0; i < img.rgba.size(); i += 4)
+      std::swap(img.rgba[i], img.rgba[i + 2]);
+    Encode(texture, argb, img, 0, 0, img.w, img.h);
+    return;
+  }
   Encode(texture, layout, img, r[0], r[1], r[2], r[3]);
   EncodeMips(texture, layout, img, r[0], r[1], r[2], r[3]);
 }
