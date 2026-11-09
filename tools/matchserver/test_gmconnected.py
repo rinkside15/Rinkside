@@ -6,8 +6,10 @@
 import gzip
 import json
 import os
+import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -430,3 +432,70 @@ class ServedPlayerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class StoreLockTest(unittest.TestCase):
+    """A league transaction that fails, in its body or at COMMIT, leaves the store's lock free (a
+    failed COMMIT once kept it held and every league request waited until a server restart)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = gmconnected.Store(os.path.join(self.dir.name, "g.db"))
+
+    def tearDown(self):
+        self.store.db.close()
+        self.dir.cleanup()
+
+    def in_thread(self, fn):
+        """Runs fn on another thread (the lock is an RLock: a leak shows from a second thread)."""
+        errors = []
+
+        def go():
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        t = threading.Thread(target=go)
+        t.start()
+        t.join()
+        return errors
+
+    def assert_lock_free(self):
+        self.assertTrue(self.store.lock.acquire(timeout=0.5))
+        self.store.lock.release()
+
+    def test_error_in_body_rolls_back_and_releases(self):
+        def body():
+            with self.store.tx() as db:
+                db.execute("INSERT INTO gmc_states VALUES (1, 0, 0, 1)")
+                raise ValueError("boom")
+        self.assertEqual(len(self.in_thread(body)), 1)
+        self.assert_lock_free()
+        n = self.store.db.execute("SELECT COUNT(*) FROM gmc_states").fetchone()[0]
+        self.assertEqual(n, 0)
+
+    def test_failed_commit_releases(self):
+        real = self.store.db
+
+        class FailingCommit:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def execute(self, sql, *args):
+                if sql == "COMMIT":
+                    raise sqlite3.OperationalError("database or disk is full")
+                return real.execute(sql, *args)
+
+        self.store.db = FailingCommit()
+
+        def body():
+            with self.store.tx() as db:
+                db.execute("INSERT INTO gmc_states VALUES (1, 0, 0, 1)")
+        errors = self.in_thread(body)
+        self.store.db = real
+        self.assertEqual([type(e) for e in errors], [sqlite3.OperationalError])
+        self.assert_lock_free()
+        self.assertFalse(real.in_transaction)
+        with self.store.tx() as db:  # the next request works
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM gmc_states").fetchone()[0], 0)

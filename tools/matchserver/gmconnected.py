@@ -117,16 +117,35 @@ class _Tx:
     def __init__(self, store):
         self.store = store
 
+    # The one lock every league request waits on: a BEGIN or COMMIT that raised (a full disk, a
+    # transaction left open) once kept it held, and GM Connected answered no one again until the
+    # server restarted. It is released whatever happens, and a failed COMMIT is rolled back.
     def __enter__(self):
         self.store.lock.acquire()
-        self.store.db.execute("BEGIN")
+        try:
+            if self.store.db.in_transaction:
+                self.store.db.execute("ROLLBACK")
+            self.store.db.execute("BEGIN")
+        except BaseException:
+            self.store.lock.release()
+            raise
         return self.store.db
 
     def __exit__(self, kind, *_):
-        if kind:
-            self.store.cache.clear()
-        self.store.db.execute("ROLLBACK" if kind else "COMMIT")
-        self.store.lock.release()
+        try:
+            if kind:
+                self.store.cache.clear()
+                self.store.db.execute("ROLLBACK")
+            else:
+                try:
+                    self.store.db.execute("COMMIT")
+                except BaseException:
+                    self.store.cache.clear()
+                    if self.store.db.in_transaction:
+                        self.store.db.execute("ROLLBACK")
+                    raise
+        finally:
+            self.store.lock.release()
 
 
 # The league's record collections: the endpoint name -> the records' root key (the game's descriptor;
