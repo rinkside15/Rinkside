@@ -803,7 +803,7 @@
   function paintNameButton() {
     if (!S) return;
     const name = $("#nameNew").value.trim();
-    $("#nameBtn").disabled = S.rename_busy || $("#nameNew").disabled || !/^[A-Za-z0-9_]{3,15}$/.test(name) || name === S.username;
+    $("#nameBtn").disabled = S.rename_busy || $("#nameNew").disabled || !/^(?=.*[A-Za-z])(?!_)(?!.*__)(?!.*_$)[A-Za-z0-9_]{3,15}$/.test(name) || name === S.username;
     setText($("#nameBtn"), S.rename_busy ? "Changing..." : "Change");
   }
   $("#nameNew").addEventListener("input", paintNameButton);

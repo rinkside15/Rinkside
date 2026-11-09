@@ -25,7 +25,8 @@ foreach ($rid in "linux-arm64", "linux-x64") {
 New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
 # Every module matchserver.py imports.
 Copy-Item tools\matchserver\matchserver.py, tools\matchserver\gmconnected.py, tools\matchserver\telemetry.py,
-    tools\matchserver\discordbot.py, tools\matchserver\spectate.py, tools\matchserver\ticklogs.py (Join-Path $stage "matchserver")
+    tools\matchserver\discordbot.py, tools\matchserver\spectate.py, tools\matchserver\ticklogs.py,
+    tools\matchserver\namefilter.py (Join-Path $stage "matchserver")
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }
 Copy-Item -Recurse tools\matchserver\web (Join-Path $stage "matchserver\web")

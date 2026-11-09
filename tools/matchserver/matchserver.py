@@ -8,7 +8,9 @@ installed, also draws the picture a shared profile link previews with):
 Control plane (HTTP + JSON; put it behind a TLS reverse proxy such as Caddy in
 production - passwords and tokens travel in request bodies/headers):
 
-    POST   /api/register      {"username", "password"}  -> {"token", "username"}
+    POST   /api/register      {"username", "password"}  -> {"token", "username"}; a username
+           follows namefilter.py (3-15 letters, digits or _, and no swearing, slurs or sexual
+           words however spelled), as does a rename and one made from a Discord name
     POST   /api/login         {"username", "password"}  -> {"token", "username"}
     POST   /api/logout        (auth)                     -> this sign-in ends
     POST   /api/game-ticket   (auth) {"version", "platform"} -> {"ticket"}: the game's proof of
@@ -208,11 +210,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
                       SPECTATE_RESULTS)
+from namefilter import USERNAME_RE, name_problem
 
 log = logging.getLogger("matchserver")
 
 MODES = ("versus", "ranked_versus")
-USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,15}$")  # 15 = Xbox gamertag limit
 RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
@@ -454,6 +456,13 @@ class Accounts:
             self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         return row[0]
 
+    def refused_names(self) -> list[str]:
+        """Accounts whose username the current rules would refuse (made before them): an admin
+        renames them; logged at startup."""
+        with self._lock:
+            names = [r[0] for r in self._db.execute("SELECT username FROM users WHERE main_id IS NULL")]
+        return [n for n in names if name_problem(n) and n.lower() != "rinkside"]
+
     def role(self, user_id: int) -> str:
         with self._lock:
             row = self._db.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -470,8 +479,8 @@ class Accounts:
     def register(self, username: str, password: str, ip: str = "") -> str:
         if wait := self.register_by_ip.wait(ip):
             raise _too_many(wait)
-        if not USERNAME_RE.match(username or ""):
-            raise ApiError(400, "username must be 3-15 letters, digits or _")
+        if problem := name_problem(username):  # characters, length, and the word filter
+            raise ApiError(400, problem)
         if username.lower() == "rinkside":  # the server's own lines in the chat (GlobalChat.announce)
             raise ApiError(409, "username taken")
         if len(password or "") < MIN_PASSWORD:
@@ -538,8 +547,8 @@ class Accounts:
         """A new username. A change of capitals only is free; any other waits RENAME_COOLDOWN
         after the last, and the old name is held that long (then free to take)."""
         new_name = (new_name or "").strip()
-        if not USERNAME_RE.match(new_name):
-            raise ApiError(400, "username must be 3-15 letters, digits or _")
+        if problem := name_problem(new_name):  # a change of capitals only is checked too
+            raise ApiError(400, problem)
         if new_name.lower() == "rinkside":
             raise ApiError(409, "username is taken")
         now = time.time()
@@ -722,13 +731,18 @@ class Accounts:
         USERNAME_RE, with digits added when taken) and no password until one is set."""
         if wait := self.register_by_ip.wait(ip):
             raise _too_many(wait)
-        base = re.sub(r"[^A-Za-z0-9_]", "", (profile.get("username") or "").replace(".", "_"))[:15]
+        base = re.sub(r"[^A-Za-z0-9_]", "", (profile.get("username") or "").replace(".", "_"))
+        base = re.sub(r"_{2,}", "_", base).strip("_")[:15].rstrip("_")
         if len(base) < 3 or base.lower() == "rinkside":
-            base = ("player_" + base)[:15]
+            base = ("player_" + base)[:15].rstrip("_")
+        if name_problem(base) or name_problem(base[:11]):
+            base = "player"  # nothing of a refused Discord name is kept
         salt = secrets.token_bytes(16)
         unusable = self._hash_password(secrets.token_urlsafe(32), salt)  # no password works
         for attempt in range(20):
             name = base if attempt == 0 else f"{base[:11]}{secrets.randbelow(10000):04d}"
+            if name_problem(name):  # the digits can spell a word too ("sh" + "17..")
+                continue
             try:
                 with self._lock, self._db:
                     if self._name_held_locked(name):
@@ -2385,7 +2399,7 @@ def main_server_dev(main_url: str, token: str) -> tuple[int, str]:
     except (OSError, ValueError, KeyError, TypeError) as e:  # unreachable, timed out, or not its answer
         log.warning("main server sign-in check failed: %s", e)
         raise ApiError(502, "can't check the sign-in with the main server")
-    if type(uid) is not int or not isinstance(name, str) or not USERNAME_RE.match(name):
+    if type(uid) is not int or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", name):
         raise ApiError(502, "the main server's answer made no sense")
     return uid, name
 
@@ -4168,6 +4182,10 @@ class MatchServer:
                  rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
                  league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None):
         self.accounts = Accounts(db)
+        def warn_refused_names():  # off the start: ~2 ms a name
+            if refused := self.accounts.refused_names():
+                log.warning("%d username(s) break the username rules: %s", len(refused), ", ".join(refused[:50]))
+        threading.Thread(target=warn_refused_names, name="name-check", daemon=True).start()
         self._stopped = threading.Event()  # ends the online sampler on stop()
         # The watchable games; asked of Blaze only while its presence report lists any game.
         self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
