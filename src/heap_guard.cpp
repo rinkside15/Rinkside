@@ -12,9 +12,12 @@
 //
 // - free(NULL) returns at once, as the original does after the walk;
 // - every free first checks the allocator table; the first corrupt entry it finds is logged
-//   once with the bytes at and before the object, so a report shows what wrote over it.
-//   (A corrupt entry is still called for a non-null pointer: there is no safe owner to skip
-//   to, and the log line is then the crash report's last.)
+//   once with the bytes at and before the object, so a report shows what wrote over it;
+// - with a corrupt entry in the table, a non-null pointer is freed by our own walk that
+//   skips the corrupt allocators (same owns/free calls as the original); a pointer nobody
+//   healthy owns is leaked instead of crashing. Prod 2026-11-10 (D95, single copy): the same
+//   null call in this walk from sub_8272BAD0, a non-null free, so the NULL return alone
+//   does not cover it.
 
 #include <atomic>
 #include <cstdint>
@@ -33,6 +36,32 @@ constexpr uint32_t kCount = 0x23C9C;         // i32: allocators
 constexpr uint32_t kList = 0x211C8;          // u32[count]: allocator objects
 
 bool VtableOk(uint32_t vt) { return vt >= 0x82000000u && vt < 0x82400000u && (vt & 3) == 0; }
+bool CodeOk(uint32_t fn) { return fn - uint32_t(REX_CODE_BASE) < uint32_t(REX_CODE_SIZE) && (fn & 3) == 0; }
+
+// An allocator the walk can call: object, vtable in .rdata, owns (+32) and free (+28) in code.
+bool AllocatorOk(uint8_t* base, uint32_t obj) {
+  if (!obj) return false;
+  const uint32_t vt = REX_LOAD_U32(obj);
+  return VtableOk(vt) && CodeOk(REX_LOAD_U32(vt + 32)) && CodeOk(REX_LOAD_U32(vt + 28));
+}
+
+// r3 of a guest call fn(r3..r5) made on a copy of ctx with its own 192-byte frame (the
+// original's free passes r4 = its frame + 96 as scratch).
+uint32_t GuestCall(PPCContext& outer, uint8_t* base, uint32_t fn, uint32_t r3, uint32_t r4, uint32_t r5,
+                   bool frame_r4) {
+  PPCContext c = outer;
+  c.r1.u64 = (outer.r1.u32 - 192u) & ~15u;
+  c.r3.u64 = r3;
+  c.r4.u64 = frame_r4 ? c.r1.u32 + 96u : r4;
+  c.r5.u64 = r5;
+  {
+    PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+    REX_CALL_INDIRECT_FUNC(fn);
+  }
+  return c.r3.u32;
+}
+
+std::atomic<bool> g_leak_reported{false};
 
 std::atomic<bool> g_reported{false};
 
@@ -52,17 +81,36 @@ void Report(uint8_t* base, int index, uint32_t obj, uint32_t vt) {
 
 extern "C" REX_FUNC(sub_82714390) {
   const uint32_t ptr = ctx.r3.u32;
-  if (const uint32_t g = REX_LOAD_U32(kFramework); g && !REX_LOAD_U8(g + kShutdown)) {
-    const int32_t count = int32_t(REX_LOAD_U32(g + kCount));
-    for (int32_t i = 0; i < count && i < 64; ++i) {
+  bool corrupt = false;
+  const uint32_t g = REX_LOAD_U32(kFramework);
+  int32_t count = 0;
+  if (g && !REX_LOAD_U8(g + kShutdown)) {
+    count = int32_t(REX_LOAD_U32(g + kCount));
+    if (count > 64) count = 64;
+    for (int32_t i = 0; i < count; ++i) {
       const uint32_t obj = REX_LOAD_U32(g + kList + 4 * uint32_t(i));
-      const uint32_t vt = obj ? REX_LOAD_U32(obj) : 0;
-      if (!obj || !VtableOk(vt)) {
-        Report(base, i, obj, vt);
+      if (!AllocatorOk(base, obj)) {
+        Report(base, i, obj, obj ? REX_LOAD_U32(obj) : 0);
+        corrupt = true;
         break;
       }
     }
   }
   if (ptr == 0) return;
-  __imp__sub_82714390(ctx, base);
+  if (!corrupt) {
+    __imp__sub_82714390(ctx, base);
+    return;
+  }
+  // The original would call through the corrupt entry unless an earlier allocator owns ptr.
+  for (int32_t i = 0; i < count; ++i) {
+    const uint32_t obj = REX_LOAD_U32(g + kList + 4 * uint32_t(i));
+    if (!AllocatorOk(base, obj)) continue;
+    const uint32_t vt = REX_LOAD_U32(obj);
+    if (GuestCall(ctx, base, REX_LOAD_U32(vt + 32), obj, ptr, 0, false) & 0xFF) {
+      GuestCall(ctx, base, REX_LOAD_U32(vt + 28), obj, 0, ptr, true);
+      return;
+    }
+  }
+  if (!g_leak_reported.exchange(true))
+    REXLOG_ERROR("[heap] free({:08X}): no healthy allocator owns it; leaked (lr {:08X})", ptr, uint32_t(ctx.lr));
 }
