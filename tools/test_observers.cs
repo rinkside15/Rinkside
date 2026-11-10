@@ -29,6 +29,7 @@ internal static class ObserverTests
     {
         Tickets();
         GameWatchers();
+        SharedKey();
         Console.WriteLine(_failures == 0 ? "all passed" : $"{_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -168,6 +169,32 @@ internal static class ObserverTests
         catch (NullReferenceException) { }
         Check(game.Observers.TryGetValue(10, out var alias) && alias.Entry.mSlotId == 12 && game.PlayerCapacity() == 3,
               "with the alias the observer is index 12 and every slot stays the players'");
+    }
+
+    // Blaze mints tickets with its config's ObserverKey; its relays (ObserverStream.Open) read only
+    // NHL_DEDICATED_OBSERVER_KEY. A key in the file alone left every relay without a spectator
+    // port, so spectators hung on Loading (production, 2026-11-07).
+    private static void SharedKey()
+    {
+        const string Var = "NHL_DEDICATED_OBSERVER_KEY";
+        Environment.SetEnvironmentVariable(Var, null);
+        var fromFile = new ZamboniConfig { ObserverKey = "file-key" };
+        Observers.ShareKey(fromFile);
+        var stream = ObserverStream.Open(IPAddress.Loopback, 0, 0, System.Diagnostics.Stopwatch.StartNew(), null, "");
+        Check(stream != null && Environment.GetEnvironmentVariable(Var) == "file-key",
+              "a key in the config file reaches the relays: they open a spectator port");
+        stream?.Close();
+
+        Environment.SetEnvironmentVariable(Var, "env-key");
+        var fromEnv = new ZamboniConfig();
+        Observers.ShareKey(fromEnv);
+        Check(fromEnv.ObserverKey == "env-key", "no key in the file: Blaze takes the relays' variable");
+
+        Environment.SetEnvironmentVariable(Var, "stale-key");
+        var both = new ZamboniConfig { ObserverKey = "file-key" };
+        Observers.ShareKey(both);
+        Check(Environment.GetEnvironmentVariable(Var) == "file-key", "both set: the relays use the key Blaze mints with");
+        Environment.SetEnvironmentVariable(Var, null);
     }
 
     private static Blaze3RpcError? Refused(Action action)
