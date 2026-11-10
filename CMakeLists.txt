@@ -9,6 +9,15 @@ project(nhllegacy LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# HTTPS downloads (FetchContent: Opus): a CMake built with GnuTLS and no trust store
+# (WinLibs/MinGW) fails every certificate check ("no trust anchors configured") and
+# leaves an empty archive. Git for Windows ships Mozilla's CA bundle; use it unless
+# the configure names one.
+file(TO_CMAKE_PATH "$ENV{ProgramFiles}/Git/mingw64/etc/ssl/certs/ca-bundle.crt" _git_ca)
+if(NOT CMAKE_TLS_CAINFO AND EXISTS "${_git_ca}")
+  set(CMAKE_TLS_CAINFO "${_git_ca}")
+endif()
+
 # Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
 # built in another checkout is byte-identical and ccache can reuse it and every
 # object compiled against it (docs/build-speed.md). Code is unaffected.
