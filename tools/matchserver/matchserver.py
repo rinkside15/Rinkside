@@ -1638,6 +1638,13 @@ class Matchmaker:
 #                       game, 3 left, 4 the match isn't on: voice is for the match, not its
 #                       lobby), u8 count, count x (u64 xuid, char name[16], u8 side, u8 voice on):
 #                       the other players of the match, both sides
+#  14 MESSAGE   out: u32 id, u64 to xuid, u16 n, text[n] (UTF-8): a message to a friend or
+#               league mate, as the Guide's message composer sent one (GM Connected's Invite
+#               Friends: "Join my league ...")
+#               in (15): u32 id, u64 from xuid, char from name[16], u16 n, text[n], u8 m,
+#                        league[m] (UTF-8: the GM Connected league it invites to, or m 0)
+#               -> 9 INVITE-ACK u32 id, u8 status (as INVITE's). A GM Connected invite is kept
+#               (GmConnected.note_invite) whether or not the friend is in the game now.
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
@@ -1788,6 +1795,28 @@ class Tunnel(threading.Thread):
                 log.info("tunnel: %s invited %s%s", sender[1], target[1], f" to {what}" if what else "")
         self._send(9, struct.pack("<IB", invite_id, status), endpoint)
 
+    def _message(self, data: bytes, endpoint) -> None:
+        message_id, to_xuid, n = struct.unpack_from("<IQH", data, 8)
+        text = data[22:22 + min(n, 1000)].decode("utf-8", "replace")
+        from_xuid = self._xuid_of.get(endpoint, 0)
+        sender = self._verified.get(endpoint)
+        target = self.friends.user_for_xuid(to_xuid) if self.friends else None
+        status = 2
+        mates = self.gmc is not None and from_xuid and self.gmc.league_mates(from_xuid, to_xuid)
+        if sender and target and (mates or self.friends.are_friends(sender[0], target[0])):
+            status = 1
+            leagues = self.gmc.note_invite(from_xuid, to_xuid, text) if self.gmc is not None else []
+            if self.online(to_xuid):
+                body = text.encode()[:1000]
+                league = (leagues[0] if leagues else "").encode()[:255]
+                self._send(15, struct.pack("<IQ", message_id, from_xuid) + _name16(sender[1])
+                           + struct.pack("<H", len(body)) + body + bytes((len(league),)) + league,
+                           self._endpoint_of[to_xuid])
+                status = 0
+            log.info("tunnel: %s sent %s a message%s%s", sender[1], target[1],
+                     f" (GM Connected league {leagues[0]!r})" if leagues else "", "" if status == 0 else " (offline)")
+        self._send(9, struct.pack("<IB", message_id, status), endpoint)
+
     def _voice_players(self, game_id: int) -> frozenset[str] | None:
         return self.presence.game_players(game_id) if self.presence is not None else None
 
@@ -1933,6 +1962,9 @@ class Tunnel(threading.Thread):
             return
         if kind == 7 and len(data) >= 21:
             self._invite(data, endpoint)
+            return
+        if kind == 14 and len(data) >= 22:
+            self._message(data, endpoint)
             return
         if kind == 12:
             self._voice_join(data, endpoint, now)

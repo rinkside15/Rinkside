@@ -28,3 +28,9 @@ inline PlayState ReadPlayState(const uint8_t* base) {
 // AI0's update (sub_8340A670, hooked in src/sim_sync_jobs.cpp) ran an A tick. The tick
 // clock (src/det_clock.cpp) starts on the first one after a match load.
 void OnATick();
+
+// Online matches: the main RNG re-seeded at every A tick from shared values (src/sim_rng.cpp).
+namespace nhl::det {
+void SimRngStartMatch();   // the netcode's StartMatch, every copy
+void SimRngBeforeATick();  // start of an A tick (AI0's Module::Update)
+}  // namespace nhl::det

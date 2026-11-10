@@ -260,6 +260,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
     # Netcode determinism: cut-in input gate on sim-only state (on online, NHL_DET_CAMGATE=0/1).
     target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
+    # Netcode determinism: main RNG re-seeded per A tick in online matches (NHL_DET_SIMRNG=0 off).
+    target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
+    # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
+    target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3

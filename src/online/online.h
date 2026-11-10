@@ -53,9 +53,12 @@ void OnAssetOpen(std::string_view path);
 namespace nhl::online {
 
 // A game invite from a friend waiting for an answer (the F1 Friends tab asks): who sent it,
-// and what to, when the server knows the sender's mode ("a Versus game"; else "").
-bool PendingInvite(std::string* from, std::string* what = nullptr);
-// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED).
+// and what to, when the server knows the sender's mode ("a Versus game"; else ""). `league`:
+// a GM Connected league invite (what = "their GM Connected league <name>"), which is only
+// shown: the league is joined from GM Connected > Search Leagues.
+bool PendingInvite(std::string* from, std::string* what = nullptr, bool* league = nullptr);
+// Accepting tells the game, which then joins the inviter (XN_LIVE_INVITE_ACCEPTED); a
+// league invite is only taken off the screen.
 void AnswerInvite(bool accept);
 // The same accepted-invite flow, for Blaze game `game_id` with no inviter: the game's own
 // invite handling sends the JoinGame (src/online/observer_session.cpp, RequestSpectate).

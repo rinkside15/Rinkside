@@ -299,6 +299,7 @@ extern "C" REX_FUNC(sub_83371880) {
 
 // Module::Update(module): pre-update, message drain, update, post-update.
 extern "C" REX_FUNC(sub_83438728) {
+  if (REX_LOAD_U32(ctx.r3.u32) == kAiModule0) nhl::det::SimRngBeforeATick();
   if (!g_on) return __imp__sub_83438728(ctx, base);
   const uint32_t vtable = REX_LOAD_U32(ctx.r3.u32);
   if (vtable == kAiModule0) nhl::dev::BenchSeedBeforeATick(base);

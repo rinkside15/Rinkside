@@ -98,6 +98,10 @@ class Store:
             -- Leagues whose records have had a one-time fix (name: e.g. 'years').
             CREATE TABLE IF NOT EXISTS gmc_fixes (league INTEGER NOT NULL, name TEXT NOT NULL,
                 PRIMARY KEY (league, name));
+            -- A member's invite to a friend (League Invite Friends): the friend joins at once, even
+            -- when the league takes join requests only.
+            CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
+                sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
         """)
 
     def tx(self):
@@ -357,6 +361,41 @@ class GmConnected:
                 "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
                 "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
 
+    def note_invite(self, sender, invitee, text):
+        """A member's GM Connected invite to a friend (the game's Invite Friends sends a message that
+        names the league: TXT_MUD_FRIEND_INVITE_BODY). Records it for the sender's leagues the text
+        names (the sender's only league when it names none) and returns their names."""
+        text = (text or "").casefold()
+        with self.store.tx() as db:
+            rows = db.execute("SELECT l.id, l.info, m.doc FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
+                              "WHERE m.persona = ?", (sender,)).fetchall()
+            mine = [(league, json.loads(info).get("name") or "") for league, info, doc in rows
+                    if json.loads(doc).get("role") != "pending"]
+            named = [(league, name) for league, name in mine if name and name.casefold() in text]
+            # The longest name the text holds ("Pros" and "Pros 2" both match "... Pros 2 ...").
+            if named:
+                longest = max(len(name) for _, name in named)
+                named = [(league, name) for league, name in named if len(name) == longest]
+            elif len(mine) == 1:
+                named = mine
+            for league, _ in named:
+                db.execute("INSERT OR REPLACE INTO gmc_invites VALUES (?, ?, ?, ?)",
+                           (league, invitee, sender, time.time()))
+                # A join request already waiting is taken.
+                row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?",
+                                 (league, invitee)).fetchone()
+                if row and json.loads(row[0]).get("role") == "pending":
+                    self.save_member(db, league, dict(json.loads(row[0]), role="gm"))
+                    info = db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
+                    self.recount(db, league, json.loads(info[0]))
+        if named:
+            log.info("gmc: %d invited %d to league %s", sender, invitee, ", ".join(str(league) for league, _ in named))
+        return [name for _, name in named]
+
+    def invited(self, db, league, persona):
+        return db.execute("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?",
+                          (league, persona)).fetchone() is not None
+
     # --- HTTP ------------------------------------------------------------------------------------
     def handle(self, method, path, headers, raw, ip):
         """(status, JSON-able or str) for one request."""
@@ -442,8 +481,10 @@ class GmConnected:
             if member_only:
                 rows = db.execute("SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
                                   "WHERE m.persona = ?", (me,)).fetchall()
-            else:
-                rows = db.execute("SELECT info FROM gmc_leagues").fetchall()
+            else:  # Search Leagues: the leagues the player was invited to first
+                rows = db.execute("SELECT l.info FROM gmc_leagues l LEFT JOIN gmc_invites i "
+                                  "ON i.league = l.id AND i.persona = ? ORDER BY i.at IS NULL, i.at DESC, l.id",
+                                  (me,)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
     def create(self, b, me):
@@ -907,9 +948,10 @@ class GmConnected:
             if mine is None:
                 settings = self.settings_of(db, league)
                 team = int(m.group(1))
+                open_to_me = settings.get("ispublic", True) or self.invited(db, league, me)
                 mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
                         "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
-                        "counthumangameended": 0, "role": "gm" if settings.get("ispublic", True) else "pending"}
+                        "counthumangameended": 0, "role": "gm" if open_to_me else "pending"}
                 self.save_member(db, league, mine)
                 self.recount(db, league, info)
                 log.info("gmc: %d joined league %d (%s)", me, league, mine["role"])
