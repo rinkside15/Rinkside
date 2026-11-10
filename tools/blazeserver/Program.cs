@@ -137,10 +137,7 @@ internal class Program
 
         var yamlText = File.ReadAllText(configFile);
         ZamboniConfig = deserializer.Deserialize<ZamboniConfig>(yamlText);
-        // No ObserverKey in the file: the key this process's relays use, if set (one variable
-        // turns observers on for a same-PC test: scripts/otp_match.ps1 -Observer).
-        if (string.IsNullOrEmpty(ZamboniConfig.ObserverKey))
-            ZamboniConfig.ObserverKey = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY") ?? "";
+        Observers.ShareKey(ZamboniConfig);
     }
 
     private static void InitDatabase()

@@ -30,6 +30,18 @@ public sealed class ObserverTicket(string name, string token, ulong gameId, Date
 
 public static class Observers
 {
+    // One key for Blaze's tickets and its relays, which read only NHL_DEDICATED_OBSERVER_KEY
+    // (ObserverStream.Open): the file's ObserverKey goes into the variable, or with none in the
+    // file the variable is the key (one variable turns observers on for a same-PC test:
+    // scripts/otp_match.ps1 -Observer).
+    public static void ShareKey(ZamboniConfig config)
+    {
+        if (string.IsNullOrEmpty(config.ObserverKey))
+            config.ObserverKey = Environment.GetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY") ?? "";
+        else
+            Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", config.ObserverKey);
+    }
+
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(6);
     // An unused ticket holds a place in its game's cap this long: the copy starts and walks its menus.
     public static readonly TimeSpan PendingWindow = TimeSpan.FromMinutes(5);
