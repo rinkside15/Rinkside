@@ -17,6 +17,13 @@ public sealed class ReportLines
     public static IEnumerable<ulong> Leavers(IEnumerable<(ulong Id, bool Left)> lines, long reporter, bool enforce) =>
         lines.Where(l => l.Left && (!enforce || (long)l.Id == reporter)).Select(l => l.Id);
 
+    // True when the reporter's game lost its link to the other player: its report marks another
+    // line DISC and its own line not QUIT. A Versus link that drops for both games at once
+    // (each game marks the other DISC) is nobody's quit, whoever's game told the server first.
+    public static bool LostLink(IEnumerable<(ulong Id, bool Disc, bool Quit)> lines, long reporter) =>
+        lines.Any(l => (long)l.Id != reporter && l.Disc) &&
+        !lines.Any(l => (long)l.Id == reporter && l.Quit);
+
     // The reporter's side ("home" or "away") from its own line, for telemetry's slot-to-team
     // mapping. Only the own line: the others' copies may be partial.
     public static string? Side(IEnumerable<(ulong Id, bool Home)> lines, long reporter) =>

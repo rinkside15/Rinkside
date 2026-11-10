@@ -55,6 +55,17 @@ internal static class ResultTrustTests
         Check(ReportLines.Leavers(flags, 11, true).Single() == 11, "enforce: a player's own flag counts");
         Check(ReportLines.Leavers(flags, 10, false).Single() == 11, "log: any line's flag counts, as before");
 
+        // A link lost for both games (game 2839): each game marks the other DISC, nobody quit.
+        var host = new (ulong, bool, bool)[] { (10, false, false), (11, true, false) };
+        var guest = new (ulong, bool, bool)[] { (10, true, false), (11, false, false) };
+        Check(ReportLines.LostLink(host, 10) && ReportLines.LostLink(guest, 11), "each game lost the link to the other");
+        Check(!ReportLines.LostLink(new (ulong, bool, bool)[] { (10, false, false), (11, false, true) }, 10),
+              "an opponent who quit from the menu is no lost link");
+        Check(!ReportLines.LostLink(new (ulong, bool, bool)[] { (10, true, false), (11, false, true) }, 11),
+              "a player whose own line says QUIT did quit");
+        Check(!ReportLines.LostLink(new (ulong, bool, bool)[] { (10, false, false), (11, false, false) }, 10),
+              "a finished game without flags is no lost link");
+
         // Telemetry's slot-to-team mapping: the side of the reporter's own line, never another's.
         var sides = new (ulong, bool)[] { (10, true), (11, false) };
         Check(ReportLines.Side(sides, 10) == "home" && ReportLines.Side(sides, 11) == "away", "the reporter's own side");

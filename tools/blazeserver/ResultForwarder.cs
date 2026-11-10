@@ -45,6 +45,8 @@ public static class ResultForwarder
         public ServerGame? ForfeitGame;
         public ServerPlayer? ForfeitOpponent;
         public bool GraceStarted;
+        // Players whose own game reported losing the link to the other (ReportLines.LostLink).
+        public readonly HashSet<string> LostLink = new(StringComparer.OrdinalIgnoreCase);
         public DateTime Seen = DateTime.UtcNow;
     }
 
@@ -93,6 +95,9 @@ public static class ResultForwarder
         object? payload;
         lock (pending)
         {
+            if (ReportLines.LostLink(report.mPlayerReports.Select(l => (l.Key, l.Value.mDISC != 0, l.Value.mQUIT != 0)), reporter) &&
+                report.mPlayerReports.TryGetValue((ulong)reporter, out var own) && !string.IsNullOrEmpty(own.mGTAG))
+                pending.LostLink.Add(own.mGTAG);
             if (trust != ReportTrustMode.Off && foreignFlags.Count > 0)
                 Logger.Info($"game {gameId} ({Mode(pending)}): a quit flag on another player's line " +
                             (enforce ? "ignored" : "(Enforce would ignore it)"));
@@ -277,6 +282,10 @@ public static class ResultForwarder
                 pending.Sent = true;       // a late second report must not count it again
                 // A report that only says the player left is no finished game.
                 if (!pending.Interrupted && pending.Lines.Players.Count > 0) noForfeit = "the game had finished";
+                // The "quitter's" own game says the opponent dropped: the link went down for both
+                // games at once and the other game only told the server first (the host's, as a
+                // rule, so its opponent always lost).
+                else if (pending.LostLink.Contains(quitter)) noForfeit = "both games lost the link";
             }
         }
         if (noForfeit == null &&
