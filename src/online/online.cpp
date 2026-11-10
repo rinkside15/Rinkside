@@ -1251,7 +1251,7 @@ void TunnelReceive() {
       OnTunnelWelcome(buf.data(), n);
       continue;
     }
-    if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9) {
+    if (buf[4] == 6 || buf[4] == 8 || buf[4] == 9 || buf[4] == 15) {
       OnTunnelLive(buf.data(), n);
       continue;
     }
@@ -1316,6 +1316,9 @@ struct Invite {
   std::string name;
   std::vector<uint8_t> info;  // the inviter's XSESSION_INFO
   std::string what;           // "a Team Play lobby" (the server: the inviter's mode), or ""
+  // A GM Connected invite (tunnel kind 15, the inviter's Invite Friends message): nothing to
+  // join from here; the league is joined from GM Connected > Search Leagues.
+  bool league = false;
 };
 
 std::mutex g_live_mutex;
@@ -1361,7 +1364,7 @@ void TunnelSend(uint8_t kind, const void* body, size_t len) {
   ::send(Cfg().tunnel, packet.data(), int(packet.size()), 0);
 }
 
-// Tunnel kinds 6, 8 and 9 (TunnelReceive hands them here).
+// Tunnel kinds 6, 8, 9 and 15 (TunnelReceive hands them here).
 void OnTunnelLive(const char* p, int n) {
   const uint8_t kind = uint8_t(p[4]);
   std::lock_guard lock(g_live_mutex);
@@ -1402,6 +1405,26 @@ void OnTunnelLive(const char* p, int n) {
     uint32_t id;
     std::memcpy(&id, p + 8, 4);
     g_invite_acks[id] = uint8_t(p[12]);
+  } else if (kind == 15 && n >= 38) {
+    // A message from a friend or league mate: GM Connected's Invite Friends.
+    Invite inv;
+    inv.league = true;
+    std::memcpy(&inv.id, p + 8, 4);
+    std::memcpy(&inv.from, p + 12, 8);
+    inv.name.assign(p + 20, strnlen(p + 20, 16));
+    uint16_t len;
+    std::memcpy(&len, p + 36, 2);
+    len = uint16_t(std::min<int>(len, n - 38));
+    std::string league;
+    if (const int at = 38 + len; at < n) {
+      const int m = std::min(uint8_t(p[at]), uint8_t(n - at - 1));
+      league.assign(p + at + 1, p + at + 1 + m);
+    }
+    inv.what = league.empty() ? "their GM Connected league" : "their GM Connected league " + league;
+    if (g_seen_invites.insert(inv.from ^ (uint64_t(inv.id) << 32)).second) {
+      REXLOG_INFO("[online] {} invited you to {}", inv.name, inv.what);
+      g_invites.push_back(std::move(inv));
+    }
   }
   g_live_cv.notify_all();
 }
@@ -1607,6 +1630,66 @@ void SendInvite(uint64_t to, uint32_t id = std::random_device{}()) {
   }).detach();
 }
 
+// Sends a friend a message through the server (tunnel kind 14), as the Guide's message
+// composer would: GM Connected's Invite Friends ("join my league ...").
+void SendMessageTo(uint64_t to, std::string text, uint32_t id = std::random_device{}()) {
+  if (text.size() > 1000) text.resize(1000);
+  std::vector<char> body(14 + text.size());
+  std::memcpy(body.data(), &id, 4);
+  std::memcpy(body.data() + 4, &to, 8);
+  const uint16_t len = uint16_t(text.size());
+  std::memcpy(body.data() + 12, &len, 2);
+  std::memcpy(body.data() + 14, text.data(), text.size());
+  std::thread([id, to, body = std::move(body)] {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      TunnelSend(14, body.data(), body.size());
+      std::unique_lock lock(g_live_mutex);
+      if (g_live_cv.wait_for(lock, std::chrono::milliseconds(700), [&] { return g_invite_acks.count(id) != 0; })) {
+        static const char* const kStatus[] = {"delivered", "kept (not in the game now)", "not a friend"};
+        const uint8_t status = g_invite_acks[id];
+        REXLOG_INFO("[online] message to {:016X}: {}", to, status < 3 ? kStatus[status] : "refused");
+        return;
+      }
+    }
+    REXLOG_WARN("[online] message to {:016X}: no answer from the server", to);
+  }).detach();
+}
+
+// DWORD XamShowMessageComposeUI(user, const XUID* recipients, count, LPCWSTR text): the
+// Guide's message composer (an SDK stub). GM Connected's Invite Friends sends the chosen
+// friend "join my league" with it; the server delivers it (the friend's game shows it as a
+// GM Connected invite) and lets the friend into the league.
+REX_HOOK_RAW(__imp__XamShowMessageComposeUI) {
+  NHL_SDK(XamShowMessageComposeUI);
+  const uint32_t count = ctx.r5.u32, xuids = ctx.r4.u32, wtext = ctx.r6.u32;
+  if (Cfg().trace)
+    REXLOG_INFO("[online] XamShowMessageComposeUI(user {}, recipients {:08X} x{}, text {:08X}, r7 {:08X}, r8 {:08X})",
+                ctx.r3.u32, xuids, count, wtext, ctx.r7.u32, ctx.r8.u32);
+  if (!Cfg().enabled || !Tunneled() || !xuids || !count || count > 100) {
+    CallSdk();
+    return;
+  }
+  StartTunnelReceiver();
+  std::string text;
+  for (uint32_t i = 0; wtext && i < 1000; ++i) {
+    const uint16_t c = uint16_t(base[wtext + i * 2] << 8 | base[wtext + i * 2 + 1]);
+    if (!c) break;
+    if (c < 0x80) {
+      text += char(c);
+    } else if (c < 0x800) {
+      text += char(0xC0 | (c >> 6));
+      text += char(0x80 | (c & 0x3F));
+    } else {
+      text += char(0xE0 | (c >> 12));
+      text += char(0x80 | ((c >> 6) & 0x3F));
+      text += char(0x80 | (c & 0x3F));
+    }
+  }
+  for (uint32_t i = 0; i < count; ++i) SendMessageTo(LoadBE64(base + xuids + i * 8), text);
+  REXLOG_INFO("[online] message to {} player(s): {}", count, text);
+  ctx.r3.u64 = 0;
+}
+
 REX_EXTERN(__imp__sub_830D75F0);
 extern "C" REX_FUNC(sub_830D75F0) {
   if (!Cfg().enabled || !Tunneled()) return __imp__sub_830D75F0(ctx, base);
@@ -1691,11 +1774,12 @@ REX_HOOK_RAW(__imp__XamShowFriendsUI) {
 
 namespace nhl::online {
 
-bool PendingInvite(std::string* from, std::string* what) {
+bool PendingInvite(std::string* from, std::string* what, bool* league) {
   std::lock_guard lock(g_live_mutex);
   if (g_invites.empty()) return false;
   if (from) *from = g_invites.front().name;
   if (what) *what = g_invites.front().what;
+  if (league) *league = g_invites.front().league;
   return true;
 }
 
@@ -1706,10 +1790,10 @@ void AnswerInvite(bool accept) {
     if (g_invites.empty()) return;
     chosen = std::move(g_invites.front());
     g_invites.pop_front();
-    if (accept) g_accepted = chosen;
+    if (accept && !chosen->league) g_accepted = chosen;
   }
   REXLOG_INFO("[online] invite from {} {}", chosen->name, accept ? "accepted" : "declined");
-  if (accept) {
+  if (accept && !chosen->league) {  // a league invite has no game to join
     MarkFriendGame();
     REX_KERNEL_STATE()->BroadcastNotification(kNotifyInviteAccepted, 0);
   }

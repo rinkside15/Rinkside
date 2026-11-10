@@ -314,6 +314,32 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", f"member/{joined['id']}/delete")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 1)
 
+    def test_invited_friend_joins_a_league_that_takes_requests(self):
+        self.svc.store.db.execute("UPDATE gmc_leagues SET settings = ? WHERE id = ?",
+                                  (json.dumps({"ispublic": False}), self.league))
+        other = self.call("POST", "protected/global/competition/add", {"name": "Other", "teamid": 1},
+                          who=5)[1]["competitionId"]
+        # Not invited: a join request (pending).
+        self.assertEqual(self.league_call("GET", "member/2/join", who=8)[1]["member"][0]["role"], "pending")
+        # The commissioner (7) invites 8 and 9 with the game's message, which names the league:
+        # 8's waiting request is taken, 9 joins as a GM at once.
+        text = "I would like to notify you to play NHL GM Connected with me by joining my new league L."
+        self.assertEqual(self.svc.note_invite(7, 8, text), ["L"])
+        self.assertEqual(self.svc.note_invite(7, 9, text), ["L"])
+        roles = {m["personaid"]: m["role"] for m in self.league_call("GET", "member/list")[1]["member"]}
+        self.assertEqual(roles[8], "gm")
+        self.assertEqual(self.league_call("GET", "member/3/join", who=9)[1]["member"][0]["role"], "gm")
+        self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 3)
+        # Search Leagues lists the leagues a player was invited to first.
+        self.assertEqual([c["competitionId"] for c in self.call("GET", "global/competition/list", who=9)[1]["competition"]],
+                         [self.league, other])
+        # A text that names none of the sender's leagues: the sender's only league.
+        self.assertEqual(self.svc.note_invite(5, 10, text), ["Other"])
+        self.assertEqual([c["competitionId"] for c in self.call("GET", "global/competition/list", who=10)[1]["competition"]][0],
+                         other)
+        # Someone who isn't a member invites nobody anywhere.
+        self.assertEqual(self.svc.note_invite(11, 12, text), [])
+
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
                 "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}

@@ -1060,7 +1060,8 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   static bool answered = false;   // waiting for the buttons to be let go
   static uint16_t prev = 0xFFFF;  // a button held when the invite arrives doesn't answer it
   std::string from, what;
-  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what);
+  bool league = false;  // a GM Connected league invite: only shown (A or B takes it away)
+  const bool pending = nhl::online::Enabled() && nhl::online::PendingInvite(&from, &what, &league);
   if (!pending && !answered) {
     prev = 0xFFFF;
     return false;
@@ -1095,11 +1096,16 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
                    ImGuiWindowFlags_NoNav);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImGui::PushFont(g_menu_semibold, 14.0f * s);
-  ImGui::TextColored(pal.ink3, "GAME INVITE");
+  ImGui::TextColored(pal.ink3, league ? "GM CONNECTED INVITE" : "GAME INVITE");
   ImGui::PopFont();
   ImGui::PushFont(g_menu_bold, 34.0f * s);
   ImGui::Text("%s invited you to %s", from.c_str(), what.empty() ? "play" : what.c_str());
   ImGui::PopFont();
+  if (league) {
+    ImGui::PushFont(g_menu_font, 20.0f * s);
+    ImGui::TextColored(pal.ink3, "Join it from GM Connected > Search Leagues: it's at the top.");
+    ImGui::PopFont();
+  }
   ImGui::Dummy(ImVec2(0, 6.0f * s));
   // (A) Accept   (B) Decline, as the pad's buttons.
   const auto hint = [&](const char* key, const char* action, const char* alt, const ImVec4& color) {
@@ -1125,9 +1131,13 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
     ImGui::TextColored(pal.ink3, "%s", alt);
     ImGui::PopFont();
   };
-  hint("A", "Accept", "or Enter", pal.good);
-  ImGui::SameLine(0, 34.0f * s);
-  hint("B", "Decline", "or Esc", pal.bad);
+  if (league) {
+    hint("A", "OK", "or Enter", pal.good);
+  } else {
+    hint("A", "Accept", "or Enter", pal.good);
+    ImGui::SameLine(0, 34.0f * s);
+    hint("B", "Decline", "or Esc", pal.bad);
+  }
   ImGui::End();
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(4);
@@ -1461,7 +1471,8 @@ void NhlEnhancementsDialog::DrawMatchTab() {
 void NhlEnhancementsDialog::DrawFriendsTab() {
   const rinkside::Palette& pal = rinkside::P();
   std::string inviter, what;
-  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what)) {
+  bool league = false;
+  if (nhl::online::Enabled() && nhl::online::PendingInvite(&inviter, &what, &league)) {
     ImGui::Dummy(ImVec2(0, U(8)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.ground2);
     ImGui::BeginChild("##invite", ImVec2(0, 0),
@@ -1471,9 +1482,14 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
     ImGui::Text("%s invited you to %s", inviter.c_str(), what.empty() ? "play" : what.c_str());
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, U(2)));
-    if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);
-    ImGui::SameLine();
-    if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::online::AnswerInvite(false);
+    if (league) {
+      ImGui::TextWrapped("Join it from GM Connected > Search Leagues: it's at the top.");
+      if (rinkside::Button("OK", rinkside::Kind::Solid)) nhl::online::AnswerInvite(false);
+    } else {
+      if (rinkside::Button("Accept", rinkside::Kind::Solid)) nhl::online::AnswerInvite(true);
+      ImGui::SameLine();
+      if (rinkside::Button("Decline", rinkside::Kind::Line)) nhl::online::AnswerInvite(false);
+    }
     ImGui::EndChild();
     ImGui::PopStyleColor();
   }
