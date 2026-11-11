@@ -67,7 +67,7 @@ class GmConnectedTest(unittest.TestCase):
                                 {"name": "L", "teamid": 0, "settings": {"gametimeticklength": 2}})[1]["competitionId"]
 
     def tearDown(self):
-        self.svc.store.db.close()
+        self.svc.store.close()
         self.tmp.cleanup()
 
     def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1", conn=None):
@@ -367,6 +367,38 @@ class GmConnectedTest(unittest.TestCase):
         # Someone who isn't a member invites nobody anywhere.
         self.assertEqual(self.svc.note_invite(11, 12, text), [])
 
+    def test_tunnel_calls_never_wait_for_a_league_request(self):
+        # the tunnel thread asks league_mates and note_invite: a long league request holding the
+        # store must not freeze every tunneled game
+        self.league_call("GET", "member/2/join", who=8)
+        held, release = threading.Event(), threading.Event()
+
+        def long_request():
+            with self.svc.store.tx():
+                held.set()
+                release.wait(10)
+        t = threading.Thread(target=long_request)
+        t.start()
+        held.wait(5)
+        try:
+            answers = []
+            caller = threading.Thread(target=lambda: answers.append(
+                (self.svc.league_mates(8, 7), self.svc.note_invite(7, 9, "join my league L"))))
+            caller.start()
+            caller.join(2)
+            self.assertEqual(answers, [(True, ["L"])])
+        finally:
+            release.set()
+            t.join(5)
+        def invites():
+            with self.svc.store.lock:
+                return self.svc.store.db.execute("SELECT sender FROM gmc_invites WHERE persona = 9").fetchall()
+        for _ in range(50):  # recorded once the request is done
+            if invites():
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(invites(), [(7,)])
+
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
                 "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}
@@ -426,7 +458,7 @@ class MatchServerLeagueTest(unittest.TestCase):
         finally:
             server.stop()
             server.accounts._db.close()
-            server.gmc.store.db.close()
+            server.gmc.store.close()
             tmp.cleanup()
 
 
@@ -507,7 +539,7 @@ class StoreLockTest(unittest.TestCase):
         self.store = gmconnected.Store(os.path.join(self.dir.name, "g.db"))
 
     def tearDown(self):
-        self.store.db.close()
+        self.store.close()
         self.dir.cleanup()
 
     def in_thread(self, fn):

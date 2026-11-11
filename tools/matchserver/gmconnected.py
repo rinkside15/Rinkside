@@ -103,6 +103,13 @@ class Store:
             CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
                 sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
         """)
+        # The game tunnel's reads (GmConnected.league_mates, note_invite) on a connection of their own:
+        # WAL lets it read while a league request writes, so no invite waits on the lock.
+        self.reader = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+
+    def close(self):
+        self.reader.close()
+        self.db.close()
 
     def tx(self):
         return _Tx(self)
@@ -357,28 +364,42 @@ class GmConnected:
     def league_mates(self, a, b):
         """Whether two players (XUIDs) are members of one league: a GM's head-to-head game
         invites the other team's GM (XInviteSend), friends or not (matchserver.Tunnel)."""
-        with self.store.lock:
-            return self.store.db.execute(
-                "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
-                "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
+        return self.store.reader.execute(
+            "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
+            "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
 
     def note_invite(self, sender, invitee, text):
         """A member's GM Connected invite to a friend (the game's Invite Friends sends a message that
         names the league: TXT_MUD_FRIEND_INVITE_BODY). Records it for the sender's leagues the text
-        names (the sender's only league when it names none) and returns their names."""
+        names (the sender's only league when it names none) and returns their names. Never waits for
+        a league request (the tunnel calls it): one in progress, it is recorded on a thread once done."""
         text = (text or "").casefold()
+        rows = self.store.reader.execute(
+            "SELECT l.id, l.info, m.doc FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
+            "WHERE m.persona = ?", (sender,)).fetchall()
+        mine = [(league, json.loads(info).get("name") or "") for league, info, doc in rows
+                if json.loads(doc).get("role") != "pending"]
+        named = [(league, name) for league, name in mine if name and name.casefold() in text]
+        # The longest name the text holds ("Pros" and "Pros 2" both match "... Pros 2 ...").
+        if named:
+            longest = max(len(name) for _, name in named)
+            named = [(league, name) for league, name in named if len(name) == longest]
+        elif len(mine) == 1:
+            named = mine
+        if not named:
+            return []
+        if self.store.lock.acquire(blocking=False):
+            try:
+                self.record_invite(sender, invitee, named)
+            finally:
+                self.store.lock.release()
+        else:
+            threading.Thread(target=self.record_invite, args=(sender, invitee, named), daemon=True,
+                             name="gmc-invite").start()
+        return [name for _, name in named]
+
+    def record_invite(self, sender, invitee, named):
         with self.store.tx() as db:
-            rows = db.execute("SELECT l.id, l.info, m.doc FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
-                              "WHERE m.persona = ?", (sender,)).fetchall()
-            mine = [(league, json.loads(info).get("name") or "") for league, info, doc in rows
-                    if json.loads(doc).get("role") != "pending"]
-            named = [(league, name) for league, name in mine if name and name.casefold() in text]
-            # The longest name the text holds ("Pros" and "Pros 2" both match "... Pros 2 ...").
-            if named:
-                longest = max(len(name) for _, name in named)
-                named = [(league, name) for league, name in named if len(name) == longest]
-            elif len(mine) == 1:
-                named = mine
             for league, _ in named:
                 db.execute("INSERT OR REPLACE INTO gmc_invites VALUES (?, ?, ?, ?)",
                            (league, invitee, sender, time.time()))
@@ -389,9 +410,7 @@ class GmConnected:
                     self.save_member(db, league, dict(json.loads(row[0]), role="gm"))
                     info = db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
                     self.recount(db, league, json.loads(info[0]))
-        if named:
-            log.info("gmc: %d invited %d to league %s", sender, invitee, ", ".join(str(league) for league, _ in named))
-        return [name for _, name in named]
+        log.info("gmc: %d invited %d to league %s", sender, invitee, ", ".join(str(league) for league, _ in named))
 
     def invited(self, db, league, persona):
         return db.execute("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?",
