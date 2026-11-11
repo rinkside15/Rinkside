@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// What a request returned.
@@ -45,13 +46,17 @@ pub enum Body<'a> {
     Raw(&'a [u8], &'a str),
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(5))
-        .timeout_read(Duration::from_secs(60))
-        .timeout_write(Duration::from_secs(60))
-        .user_agent("RinkSide/1")
-        .build()
+/// One agent for every request, so its connections (and their TLS sessions) are reused.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(60))
+            .timeout_write(Duration::from_secs(60))
+            .user_agent("RinkSide/1")
+            .build()
+    })
 }
 
 /// `method` is "GET", "POST" or "DELETE"; `base` "http(s)://host[:port]";
