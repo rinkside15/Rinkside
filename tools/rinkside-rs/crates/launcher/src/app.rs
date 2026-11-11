@@ -1320,7 +1320,7 @@ impl App {
         self.view.game_running = self.game_running();
         self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
-        self.view.server_host = self.cfg.server_host();
+        self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
         if let Some(r) = self.report.take() {
             if !self.signed_out(&r) {
                 let msg = if r.ok() { format!("Report sent ({}) - thanks!", r.str("report")) } else { r.error };
@@ -1387,8 +1387,9 @@ impl App {
         }
         self.view.staging_on = !self.cfg.main_server.is_empty();
         self.view.staging_available = self.view.staging_on || !self.staging_url.is_empty();
-        self.view.main_server = self.cfg.main_server.clone();
-        self.view.server = self.cfg.server.clone();
+        self.view.main_server = rinkside_core::config::shown_server(&self.cfg.main_server);
+        // Shown as zamboni.gg for the default server (it still connects to the server itself).
+        self.view.server = rinkside_core::config::shown_server(&self.cfg.server);
 
         // Profile: loaded on the Profile page (and Play, which shows the
         // rating), again after Refresh.
@@ -1832,7 +1833,7 @@ fn demo(v: &mut View) {
         v.incoming_requests = 0;
         v.installed = true;
         v.current_install = r"D:\Games\NHL Legacy".into();
-        v.server = "https://nhllegacy.duckdns.org".into();
+        v.server = rinkside_core::config::WEBSITE.into();
         v.discord_busy = mode == "discordwait";
         v.discord_code = if mode == "discordwait" { "K7P-4QX".into() } else { String::new() };
         return;
@@ -1856,7 +1857,7 @@ fn demo(v: &mut View) {
         v.classic_rosters = true;
         v.rosters_in_use = "the game's own (2014-15)".into();
     }
-    v.server_host = "nhllegacy.duckdns.org".into();
+    v.server_host = "zamboni.gg".into();
     v.profile = Profile {
         loaded: true,
         username: "RinkRat".into(),

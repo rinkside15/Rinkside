@@ -13,6 +13,20 @@ pub const DEFAULT_SERVER: &str = "https://nhllegacy.duckdns.org";
 /// The website players visit (stats, leaderboard): it forwards to DEFAULT_SERVER.
 pub const WEBSITE: &str = "https://zamboni.gg/rinkside";
 
+/// How the default server is shown to players: its zamboni.gg address. The
+/// launcher and the game still connect to DEFAULT_SERVER itself: zamboni.gg
+/// only forwards the website (big downloads time out there after 60 s, and the
+/// game's Blaze server and tunnel ports aren't forwarded at all).
+pub fn shown_server(url: &str) -> String {
+    if url.trim_end_matches('/') == DEFAULT_SERVER { WEBSITE.to_string() } else { url.to_string() }
+}
+
+/// The host name to show for an address on a server (zamboni.gg for the default server's).
+pub fn shown_host(url: &str) -> String {
+    let host = host_of(url);
+    if host == host_of(DEFAULT_SERVER) { host_of(WEBSITE) } else { host }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// The RinkSide community server.
@@ -298,6 +312,10 @@ mod tests {
     #[test]
     fn host_of_urls() {
         assert_eq!(host_of("https://nhllegacy.duckdns.org"), "nhllegacy.duckdns.org");
+        assert_eq!(super::shown_host("https://nhllegacy.duckdns.org/"), "zamboni.gg");
+        assert_eq!(super::shown_server("https://nhllegacy.duckdns.org"), "https://zamboni.gg/rinkside");
+        assert_eq!(super::shown_host("https://nhllegacy.duckdns.org/updates/download/x.zip"), "zamboni.gg");
+        assert_eq!(super::shown_host("http://10.0.0.5:8080"), "10.0.0.5");
         assert_eq!(host_of("http://10.0.0.5:8080/x"), "10.0.0.5");
         assert_eq!(host_of("http://[::1]:80"), "::1");
     }
