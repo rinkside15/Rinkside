@@ -207,9 +207,10 @@ extern "C" REX_FUNC(sub_83170368) {
 GMC_TRACE_B(sub_82B5FDF8, "salary sum A")
 GMC_TRACE_B(sub_82B5FEB0, "salary sum B")
 GMC_TRACE_B(sub_82B58148, "days left")
-REX_EXTERN(__imp__sub_82B5F478);
+// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/gmc32_gen.py).
+REX_EXTERN(gmc32_sub_82B5F478);
 extern "C" REX_FUNC(sub_82B5F478) {
-  __imp__sub_82B5F478(ctx, base);
+  gmc32_sub_82B5F478(ctx, base);
   if (Tracing() && g_in_check_b && ctx.r3.u32) {
     std::string f;
     for (uint32_t off = 0; off < 48; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r3.u32 + off)));

@@ -214,6 +214,9 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
+    # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
+    # docs/gmc-32-teams.md) and the switch they read.
+    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).

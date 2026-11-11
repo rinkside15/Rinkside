@@ -10,6 +10,7 @@
 #include "src/lobby_pictures.h"
 #include "src/voice.h"
 #include "src/frame_pacing.h"
+#include "src/online/gmc32.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -666,7 +667,9 @@ bool IsLeagueService(const uint8_t* sa) {
 }
 
 std::string LeagueHeaders() {
-  std::string h = fmt::format("X-RinkSide-Xuid: {}\r\n", nhl::online::TunnelXuid());
+  // X-RinkSide-Gmc: this build runs GM Connected leagues of 32 NHL teams (src/online/gmc32.h); the
+  // league service keeps those leagues from games without it.
+  std::string h = fmt::format("X-RinkSide-Xuid: {}\r\nX-RinkSide-Gmc: 32\r\n", nhl::online::TunnelXuid());
   if (const char* t = std::getenv("NHL_ONLINE_TICKET"); t && *t) h += fmt::format("X-RinkSide-Ticket: {}\r\n", t);
   return h;
 }
@@ -757,8 +760,13 @@ REX_HOOK_RAW(__imp__NetDll_connect) {
   if (Cfg().enabled && name) {
     // A socket handle is used again after a close: one connected elsewhere is no longer the service's.
     std::lock_guard lock(g_league_mutex);
-    if (IsLeagueService(base + name)) g_league_sockets.insert(sock);
-    else g_league_sockets.erase(sock);
+    if (IsLeagueService(base + name)) {
+      g_league_sockets.insert(sock);
+      // GM Connected is on: its league code counts 32 NHL teams (src/online/gmc32.cpp).
+      nhl_gmc32_enter();
+    } else {
+      g_league_sockets.erase(sock);
+    }
   }
   WSASetLastError(0);
   CallSdk();
