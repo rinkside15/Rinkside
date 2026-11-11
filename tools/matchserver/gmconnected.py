@@ -1343,7 +1343,9 @@ IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later tick
 CONN_IDENTITY_SECONDS = 15 * 60
 MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
 TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
-MAX_BODY = 16 << 20        # a request inflated (an advance uploads every team's players)
+# A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
+# stored (2026-11-11), so this leaves room for growth while still stopping a deflate bomb.
+MAX_BODY = 64 << 20
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
 # the GM, waiting for the next advance), and processed (the advance carries it out).
