@@ -12,6 +12,8 @@
 #include <winhttp.h>
 #include <wrl/client.h>
 
+#include "src/http_session.h"
+
 #include <algorithm>
 #include <cctype>
 #include <array>
@@ -147,14 +149,13 @@ std::vector<uint8_t> Download(const std::string& url) {
   if (const size_t q = path.find('?'); q != std::string::npos) path.resize(q);
   path += "?size=64";
   const std::wstring wpath(path.begin(), path.end());
-  HINTERNET session = WinHttpOpen(L"Rinkside-Pictures/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  const HINTERNET session = HttpSession();
   if (!session) return out;
-  WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
   HINTERNET connection = WinHttpConnect(session, L"cdn.discordapp.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
   HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", wpath.c_str(), nullptr, WINHTTP_NO_REFERER,
                                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                                  : nullptr;
+  if (request) WinHttpSetTimeouts(request, 5000, 5000, 5000, 5000);
   DWORD status = 0, size = sizeof(status);
   if (request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
       WinHttpReceiveResponse(request, nullptr) &&
@@ -174,7 +175,6 @@ std::vector<uint8_t> Download(const std::string& url) {
   }
   if (request) WinHttpCloseHandle(request);
   if (connection) WinHttpCloseHandle(connection);
-  WinHttpCloseHandle(session);
   return out;
 }
 

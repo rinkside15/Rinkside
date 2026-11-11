@@ -15,6 +15,8 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "src/http_session.h"
+
 namespace nhl::name_tags {
 namespace {
 using Json = nlohmann::json;
@@ -99,16 +101,15 @@ std::wstring Escaped(const std::string &name) {
 
 // GET <path> on the match server -> its JSON object, or nothing.
 std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWORD timeout_ms) {
-  Internet session(WinHttpOpen(L"Rinkside-NameTags/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  const HINTERNET session = HttpSession();
   if (!session) return {};
-  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
   Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
   if (!connection) return {};
   Internet request(WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr,
                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                       server.secure ? WINHTTP_FLAG_SECURE : 0));
   if (!request) return {};
+  WinHttpSetTimeouts(request, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
   DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
   WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
   DWORD status = 0, size = sizeof(status);

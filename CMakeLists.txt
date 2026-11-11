@@ -33,6 +33,7 @@ set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
     src/account.cpp
+    src/http_session.cpp
     src/name_tags.cpp
     src/name_tag_hooks.cpp
     src/lobby_pictures.cpp
