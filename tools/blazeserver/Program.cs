@@ -73,16 +73,21 @@ internal class Program
     private static void StartLogger()
     {
         var logLevel = LogLevel.FromString(ZamboniConfig.LogLevel);
-        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
+        // No callsite: it walks the stack for every line.
+        var layout = new SimpleLayout("[${longdate}][${logger:shortName=true}][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
         LogManager.Setup().LoadConfiguration(builder =>
         {
+            // At Info, BlazeUtils' line for every RPC request, reply and ping was most of the log.
+            if (logLevel >= LogLevel.Info) builder.ForLogger("BlazeCommon.BlazeUtils").WriteToNil(LogLevel.Warn);
             builder.ForLogger().FilterMinLevel(logLevel)
                 // Chat lines are never written down: drop the messaging
                 // component's packet dumps (at Debug they contain the text).
                 .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
                                           e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
-                .WriteToFile("logs/server-${shortdate}.log", layout);
+                // 14 days: today's file and the 13 before it (by name, so a copied file's dates don't matter).
+                .WriteToFile("logs/server-${shortdate}.log", layout, maxArchiveFiles: 13)
+                .WithAsync();
         });
     }
 

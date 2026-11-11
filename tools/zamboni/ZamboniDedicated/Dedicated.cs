@@ -619,9 +619,10 @@ public sealed class Dedicated
                             _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
                             var ready = _lobbyGrouper?.Add(player.Slot, lobby, lobby.Payload.Length, now) ?? [(player.Slot, lobby)];
                             // Experiment D3: fragment order and framing. The header layout is unknown, so its first bytes.
-                            Logger.Info($"LOBBYFRAG slot {player.Slot} seq {effectiveSeq} entry {j}/{packet.SubPackets.Count} " +
-                                        $"len {lobby.Payload.Length} head {Convert.ToHexString(lobby.Payload, 0, Math.Min(16, lobby.Payload.Length))} " +
-                                        $"{(ready.Count == 0 ? $"held ({_lobbyGrouper!.HeldCount})" : "forwarded")}");
+                            if (Logger.IsDebugEnabled)
+                                Logger.Debug($"LOBBYFRAG slot {player.Slot} seq {effectiveSeq} entry {j}/{packet.SubPackets.Count} " +
+                                             $"len {lobby.Payload.Length} head {Convert.ToHexString(lobby.Payload, 0, Math.Min(16, lobby.Payload.Length))} " +
+                                             $"{(ready.Count == 0 ? $"held ({_lobbyGrouper!.HeldCount})" : "forwarded")}");
                             ForwardLobbyFragments(ready);
                             break;
                         }
