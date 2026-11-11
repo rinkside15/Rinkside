@@ -222,7 +222,7 @@ def doc_key(coll, doc, fallback):
     if coll == "playerstats":
         return (f"{doc.get('playerId')}|{doc.get('team')}|{doc.get('year')}|{doc.get('league')}|"
                 f"{doc.get('type')}|{doc.get('periodType')}")
-    if coll in ("gamestats", "boxscores"):
+    if coll == "gamestats":
         return str(doc.get("gameId"))
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
@@ -1112,7 +1112,6 @@ class GmConnected:
                         self.put(db, league, "gamestats", [dict(g, gameId=g.get("gameId", game), competitionid=league)])
             self.put(db, league, "teamstats", teams)
             self.put(db, league, "playerstats", players)
-            self.put(db, league, "boxscores", [{"gameId": game, "periodType": period, "box": b}])
             return 200, {}
         m = re.match(r"stats/team/key(?:/(\d+))?/periodType/(\w+)$", rest)
         if m:
