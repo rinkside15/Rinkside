@@ -262,6 +262,8 @@ class Telemetry:
         with self._lock:
             self._append("netstats", [json.dumps(line, separators=(",", ":"))], now)
             self._netstats.append(line)
+            while now * 1000 - self._netstats[0]["ts"] > NETSTATS_TTL * 1000:  # admin() reads the last day only
+                self._netstats.popleft()
         return len(stats)
 
     def admin(self, now: float | None = None) -> dict:

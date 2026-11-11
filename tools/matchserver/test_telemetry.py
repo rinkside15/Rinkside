@@ -73,6 +73,15 @@ class TelemetryTest(unittest.TestCase):
             body = json.dumps(dict(ev, detail={"x": 1})).replace('"x": 1', '"x": NaN').encode()
             self.assertEqual(t.ingest(body), (0, 1))
 
+    def test_netstats_past_a_day_are_dropped_from_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = telemetry.Telemetry(pathlib.Path(tmp))
+            now = 1_700_000_000.0
+            t.netstats(1, {"rtt_ms": 90}, now - telemetry.NETSTATS_TTL - 1)
+            t.netstats(1, {"rtt_ms": 50}, now - 60)
+            t.netstats(2, {"rtt_ms": 40}, now)
+            self.assertEqual([line["stats"]["rtt_ms"] for line in t._netstats], [50, 40])
+
     def test_retention_only_own_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             other = pathlib.Path(tmp, "backup-2000-01-01.jsonl")
