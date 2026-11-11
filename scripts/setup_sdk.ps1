@@ -129,21 +129,46 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"),
              (Join-Path $repo "sdk\rexglue-xma-zero-output-buffer.patch"),
              (Join-Path $repo "sdk\rexglue-intel-no-dynamic-rendering.patch"))
-foreach ($p in $patches) {
-    $pname = Split-Path -Leaf $p
-    git -C $SdkDir apply --ignore-whitespace --check $p 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        git -C $SdkDir apply --ignore-whitespace $p
-        if ($LASTEXITCODE -ne 0) { throw "$pname apply failed" }
-        Write-Host "[sdk] $pname applied"
-    } else {
-        git -C $SdkDir apply --ignore-whitespace --check --reverse $p 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "[sdk] $pname already applied - OK"
-        } else {
-            throw "[sdk] $pname does not apply (tree modified?). Reset with: git -C `"$SdkDir`" checkout -- . ; then re-run."
-        }
+# The patches stack on the same files, so they can't be checked one by one
+# against a partly patched tree. Build the patched tree in a scratch index (the
+# real index stays at the pin) and write only the files that differ from it: a
+# top-up rewrites just what changed, and the SDK rebuild stays incremental.
+$env:GIT_INDEX_FILE = Join-Path ([IO.Path]::GetTempPath()) "setup_sdk-$PID.index"
+try {
+    git -C $SdkDir read-tree $Pin
+    if ($LASTEXITCODE -ne 0) { throw "git read-tree $Pin failed" }
+    # Each step's tree, to tell a partly patched file from a local edit.
+    $trees = @(git -C $SdkDir write-tree)
+    foreach ($p in $patches) {
+        git -C $SdkDir apply --cached --ignore-whitespace $p
+        if ($LASTEXITCODE -ne 0) { throw "[sdk] $(Split-Path -Leaf $p) does not apply to $Pin plus the patches listed before it." }
+        $trees += git -C $SdkDir write-tree
     }
+    $patched = @(git -C $SdkDir diff --name-only $Pin $trees[-1])
+    git -C $SdkDir update-index -q --refresh 2>$null | Out-Null  # nonzero when files differ
+    $stale = @(git -C $SdkDir diff-files --name-only -- $patched)
+    if ($stale.Count -eq 0) {
+        Write-Host "[sdk] all $($patches.Count) patches already applied - OK"
+    } else {
+        # Only overwrite files that hold the pin's or some patch step's content.
+        # (git diff, not hash-object: under autocrlf a CRLF patch checkout adds
+        # CRLF lines, and only a comparison against the patched index keeps them.)
+        $edited = @($stale | Where-Object { Test-Path -LiteralPath (Join-Path $SdkDir $_) })
+        foreach ($t in $trees) {
+            if ($edited.Count -eq 0) { break }
+            $differ = @(git -C $SdkDir diff --name-only $t -- $edited)
+            $edited = @($edited | Where-Object { $differ -contains $_ })
+        }
+        if ($edited.Count) {
+            throw "[sdk] these files have changes that are not from the patches:`n  $($edited -join "`n  ")`nKeep them elsewhere, or discard them with: git -C `"$SdkDir`" checkout -- <file> ; then re-run."
+        }
+        git -C $SdkDir checkout-index -f -- $stale
+        if ($LASTEXITCODE -ne 0) { throw "git checkout-index failed" }
+        $stale | ForEach-Object { Write-Host "[sdk] patched $_" }
+    }
+} finally {
+    Remove-Item -ErrorAction SilentlyContinue $env:GIT_INDEX_FILE
+    Remove-Item Env:GIT_INDEX_FILE
 }
 
 # 3. Materialize git symlinks that Windows git checks out as plain text files.
