@@ -81,6 +81,8 @@ class Store:
         self.recent = collections.OrderedDict()  # league -> None, the least recently used first
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            -- The WAL file shrinks back to this after a checkpoint (an advance's writes grew it).
+            PRAGMA journal_size_limit=67108864;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
                 settings TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS gmc_members (league INTEGER NOT NULL, persona INTEGER NOT NULL,
