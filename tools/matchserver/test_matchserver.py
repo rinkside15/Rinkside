@@ -1144,6 +1144,21 @@ class MatchServerTest(unittest.TestCase):
         silent(a, b)
         for s in (a, b, c, d, u):
             s.close()
+        # The fan-out's index by game holds exactly the joined endpoints.
+        by_game = {}
+        for endpoint, entry in self.server.tunnel._voice.items():
+            by_game.setdefault(entry[0], set()).add(endpoint)
+        self.assertEqual(self.server.tunnel._voice_games, by_game)
+
+    def test_voice_index_follows_games(self):
+        t = self.server.tunnel
+        t._voice_set("p1", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p2", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p1", (78, 0.0, 20.0, 0.0, 0, 0))  # moved to another game
+        self.assertEqual(t._voice_games, {77: {"p2"}, 78: {"p1"}})
+        self.assertEqual(t._voice_drop("p2")[0], 77)
+        self.assertIsNone(t._voice_drop("p2"))
+        self.assertEqual(t._voice_games, {78: {"p1"}})
 
     def test_invite_what(self):
         self.assertEqual(matchserver.invite_what("Lobby: Team Play"), "a Team Play lobby")

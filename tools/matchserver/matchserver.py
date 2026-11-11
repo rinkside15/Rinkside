@@ -1701,6 +1701,7 @@ class Tunnel(threading.Thread):
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
         self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
+        self._voice_games = {}  # game id -> its endpoints in _voice (a voice packet's fan-out)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1824,6 +1825,22 @@ class Tunnel(threading.Thread):
     def _voice_playing(self, game_id: int) -> bool:
         return self.presence is not None and self.presence.game_playing(game_id)
 
+    def _voice_set(self, endpoint, entry: tuple) -> None:
+        old = self._voice.get(endpoint)
+        if old and old[0] != entry[0]:
+            self._voice_drop(endpoint)
+        self._voice[endpoint] = entry
+        self._voice_games.setdefault(entry[0], set()).add(endpoint)
+
+    def _voice_drop(self, endpoint) -> tuple | None:
+        old = self._voice.pop(endpoint, None)
+        if old:
+            game = self._voice_games[old[0]]
+            game.discard(endpoint)
+            if not game:
+                del self._voice_games[old[0]]
+        return old
+
     def _voice_join(self, data: bytes, endpoint, now: float) -> None:
         if len(data) < 17:
             return
@@ -1833,9 +1850,9 @@ class Tunnel(threading.Thread):
         side = data[17] if len(data) > 17 else 255
         user = self._verified.get(endpoint)
         for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
-            del self._voice[stale]  # games that went quiet without leaving
+            self._voice_drop(stale)  # games that went quiet without leaving
         if flags & 1:
-            old = self._voice.pop(endpoint, None)
+            old = self._voice_drop(endpoint)
             status = 3
             if old and user:
                 log.info("tunnel: voice: %s left game %s", user[1], old[0])
@@ -1851,24 +1868,25 @@ class Tunnel(threading.Thread):
         elif not self._voice_playing(game_id):
             # Voice is for the match only, in every mode: not the lobby before it (nor after it,
             # should the game go back to one). The game asks again every 2 s.
-            if self._voice.pop(endpoint, None):
+            if self._voice_drop(endpoint):
                 log.info("tunnel: voice: %s left game %s (not being played)", user[1], game_id)
             status = 4
         else:
             # A re-join (every 2 s) keeps the rate limit's tokens; only a new join is logged.
             old = self._voice.get(endpoint)
             if old and old[0] == game_id:
-                self._voice[endpoint] = (game_id, now, old[2], old[3], side, flags)
+                self._voice_set(endpoint, (game_id, now, old[2], old[3], side, flags))
             else:
-                self._voice[endpoint] = (game_id, now, 20.0, now, side, flags)
+                self._voice_set(endpoint, (game_id, now, 20.0, now, side, flags))
                 log.info("tunnel: voice: %s joined game %s", user[1], game_id)
             status = 0
         entries = []
         if status == 0:
             # Everyone else of the match: the in-match players list (both sides, voice on or off).
-            for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+            for other in self._voice_games.get(game_id, ()):
+                _, seen, _, _, other_side, other_flags = self._voice[other]
                 other_user = self._verified.get(other)
-                if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+                if (other != endpoint and now - seen <= VOICE_TTL
                         and other_user and other_user[1].lower() in players):
                     entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1])
                                    + bytes((other_side, 0 if other_flags & 2 else 1)))
@@ -1892,9 +1910,10 @@ class Tunnel(threading.Thread):
             return
         self._voice[endpoint] = (entry[0], entry[1], tokens - 1, now, entry[4], entry[5])
         body = struct.pack("<QQ", game_id, self._xuid(user[1])) + _name16(user[1]) + struct.pack("<HBB", seq, flags, 0) + payload
-        for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+        for other in self._voice_games.get(game_id, ()):
+            _, seen, _, _, other_side, other_flags = self._voice[other]
             other_user = self._verified.get(other)
-            if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+            if (other != endpoint and now - seen <= VOICE_TTL
                     and other_user and other_user[1].lower() in players
                     and _hears(entry[4], entry[5], other_side, other_flags)):
                 self._send(11, body, other)
