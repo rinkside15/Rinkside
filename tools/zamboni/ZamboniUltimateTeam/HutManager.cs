@@ -916,7 +916,6 @@ public static class HutManager
 
         var deckType = DeckType.CARDHOUSE_DECK_STICKERBOOK;
 
-        sql.Append(" AND h.deck_type = @deck_type");
         switch (request.mCollectionSearchCardType)
         {
             case CollectionSearchType.COLLECTION_SEARCH_TYPE_ALL: break;
