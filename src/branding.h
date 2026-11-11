@@ -4,6 +4,9 @@
 #include <memory>
 #include <vector>
 namespace nhl::branding {
+// Starts fetching the player's latest ranked game for the menu notification, so
+// PrepareAssets need not wait for the match server. Call once, early.
+void StartWelcomeFetch();
 void PrepareAssets(const std::filesystem::path &compiled_root,
                    const std::filesystem::path &writable_cache);
 // An arena .rx2 (rendering/ stadium, jumbotron, icesurface, puck, banner) with the EA logos in
