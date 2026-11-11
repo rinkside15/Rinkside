@@ -912,12 +912,33 @@ def teams_ready_without_players(script, const):
     return bytes(out)
 
 
+# When an unranked Team Play session (a lobby session with OTP Club Rules off) is ready, the side
+# select opens Position Lock if ION_GameSetup.IsClubRulesEnabled() == true and Starting Lineups
+# otherwise. Position Lock is where Club Rules off lists "Any" (control any player) before the
+# positions (the custom library's NPlayerStrategy.GetPositionNames, from the same native, which
+# src/online/match_rules.cpp makes every copy answer from the session's ClubRules), so the test
+# never holds: `IsClubRulesEnabled() == true` (push true, Equals2, Not, If) becomes `pop, push
+# true, Not, If`, which never jumps to Starting Lineups. Ranked sessions (Club Rules on) leave
+# the side select through their captains' path above it.
+SIDE_SELECT_POSITION_LOCK = (bytes.fromhex("59b903af5ba25c52 7349 12 9d".replace(" ", "")),
+                             bytes.fromhex("59b903af5ba25c52 1773 12 9d".replace(" ", "")))
+
+
+def always_position_lock(script):
+    """The side select script always going on to Position Lock (see SIDE_SELECT_POSITION_LOCK)."""
+    old, new = SIDE_SELECT_POSITION_LOCK
+    if script.count(old) != 1:
+        raise ValueError("the side select's next screen test was not found (unexpected game version?)")
+    return script.replace(old, new)
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
     script = teams_ready_without_players(script, entry_data(raw, "1"))
+    script = always_position_lock(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 2, how
+    return out, count + 3, how
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -1017,7 +1038,7 @@ PATCHES = (
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
-                                     "a team nobody is on needs no captain"),
+                                     "a team nobody is on needs no captain, unranked sessions go on to Position Lock"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),

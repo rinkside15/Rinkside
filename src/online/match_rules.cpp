@@ -46,6 +46,8 @@ constexpr int32_t kModeTeamPlay = 3, kModeClub = 5;
 std::atomic<bool> g_eashl{false};
 std::atomic<bool> g_relay_game{false};
 std::atomic<bool> g_eashl_fights{false};
+// A lobby Team Play session's OTP Club Rules (its ClubRules attribute "0" / "1"), -1 otherwise.
+std::atomic<int> g_session_club_rules{-1};
 
 std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
   std::string s;
@@ -99,6 +101,8 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   g_eashl_fights.store(m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain" &&
                                           club_rules != "0"),
                        std::memory_order_relaxed);
+  g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
+                             std::memory_order_relaxed);
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
 }
@@ -117,4 +121,29 @@ extern "C" REX_FUNC(sub_83481650) {
     return;
   }
   __imp__sub_83481650(ctx, base);
+}
+
+// OTP Club Rules as the game's setup reports it (ION_GameSetup.IsClubRulesEnabled, sub_832EFF40,
+// calls this method of the game setup service: vtable 0x8207D7A0 +56). Team Play's screens
+// decide by it: with it on, the side select lists the positions without "Any" and goes on to
+// Position Lock; with it off, the list starts with "Any" (control any player) and the side select
+// goes straight to Starting Lineups (custom library NPlayerStrategy GetPositionNames /
+// GetNextScreen, nhlsideselectscreen). It answers from the copy's own setup, not from the
+// session, and in a lobby session made with Club Rules off a joining copy could still say on:
+// one player was sent to Position Lock (no "Any") while the other waited on Starting Lineups'
+// "Loading" for good. In a lobby session every copy now answers from the session's own
+// ClubRules attribute, which they all share.
+REX_EXTERN(__imp__sub_82AB7AE0);
+extern "C" REX_FUNC(sub_82AB7AE0) {
+  __imp__sub_82AB7AE0(ctx, base);
+  const int session = g_session_club_rules.load(std::memory_order_relaxed);
+  if (session < 0) return;
+  const bool own = (ctx.r3.u32 & 0xFF) != 0;
+  if (own != (session == 1)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 20)
+      REXLOG_INFO("[match-rules] OTP Club Rules: the game's setup says {}, the session {}: {}", own ? "on" : "off",
+                  session ? "on" : "off", session ? "on" : "off");
+  }
+  ctx.r3.u64 = session == 1 ? 1 : 0;
 }
