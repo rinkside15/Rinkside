@@ -94,7 +94,7 @@ class Store:
                 doc TEXT NOT NULL, PRIMARY KEY (league, coll, key));
             CREATE TABLE IF NOT EXISTS gmc_tick_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
                 tier INTEGER NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (league, type, tier));
-            CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL, at REAL);
             -- Leagues whose records have had a one-time fix (name: e.g. 'years').
             CREATE TABLE IF NOT EXISTS gmc_fixes (league INTEGER NOT NULL, name TEXT NOT NULL,
                 PRIMARY KEY (league, name));
@@ -103,9 +103,29 @@ class Store:
             CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
                 sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
         """)
+        if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
+            self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
+        self.drop_stale_snapshots()
         # The game tunnel's reads (GmConnected.league_mates, note_invite) on a connection of their own:
         # WAL lets it read while a league request writes, so no invite waits on the lock.
         self.reader = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+
+    def drop_stale_snapshots(self):
+        """An advance's snapshot (tick_route) is only read by a restore of that advance, and the next
+        advance's start replaces it: one whose advance never ended (the commissioner's game closed)
+        and that is TICK_SNAPSHOT_DAYS old goes. One kept from before the snapshots had a time is
+        given the time now."""
+        now = time.time()
+        with self.tx() as db:
+            db.execute("UPDATE gmc_tick_info SET at = ? WHERE at IS NULL", (now,))
+            stale = [r[0] for r in db.execute("SELECT league FROM gmc_tick_info WHERE at < ?",
+                                              (now - TICK_SNAPSHOT_DAYS * 86400,))]
+            for league in stale:
+                for t in ("docs", "states", "info"):
+                    db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+        if stale:
+            log.info("gmc: dropped the advance snapshots of leagues %s (older than %d days)",
+                     ", ".join(map(str, stale)), TICK_SNAPSHOT_DAYS)
 
     def close(self):
         self.reader.close()
@@ -1037,7 +1057,7 @@ class GmConnected:
             for t in ("docs", "states"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
-            db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
+            db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)", (league, json.dumps(info), time.time()))
             log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
@@ -1321,7 +1341,8 @@ IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later tick
 # idle timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.
 CONN_IDENTITY_SECONDS = 15 * 60
 MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
-MAX_BODY = 16 << 20         # a request inflated (an advance uploads every team's players)
+TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
+MAX_BODY = 16 << 20        # a request inflated (an advance uploads every team's players)
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
 # the GM, waiting for the next advance), and processed (the advance carries it out).

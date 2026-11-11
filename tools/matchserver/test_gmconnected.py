@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -398,6 +399,28 @@ class GmConnectedTest(unittest.TestCase):
                 break
             threading.Event().wait(0.05)
         self.assertEqual(invites(), [(7,)])
+
+    def test_advance_snapshots_go_once_they_cannot_be_needed(self):
+        def snapshot_rows(league):
+            return self.svc.store.db.execute("SELECT COUNT(*) FROM gmc_tick_docs WHERE league = ?",
+                                             (league,)).fetchone()[0]
+        self.league_call("GET", "tickprocessing/start")
+        self.assertGreater(snapshot_rows(self.league), 0)
+        self.league_call("GET", "tickprocessing/end")  # done: nothing to restore
+        self.assertEqual(snapshot_rows(self.league), 0)
+        # An advance that never ended (the commissioner's game closed): its snapshot is kept for a
+        # restore, until it is a week old at a start.
+        other = self.call("POST", "protected/global/competition/add", {"name": "O", "teamid": 0})[1]["competitionId"]
+        for league in (self.league, other):
+            self.call("GET", API.format(league) + "tickprocessing/start")
+        self.svc.store.db.execute("UPDATE gmc_tick_info SET at = ? WHERE league = ?",
+                                  (time.time() - 8 * 86400, self.league))
+        self.svc.store.close()
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), self.svc.template_path,
+                                           self.svc.identify)
+        self.assertEqual(snapshot_rows(self.league), 0)
+        self.assertGreater(snapshot_rows(other), 0)
+        self.assertEqual(self.svc.store.db.execute("SELECT league FROM gmc_tick_info").fetchall(), [(other,)])
 
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
