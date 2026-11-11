@@ -33,12 +33,13 @@ PORTRAITS_PER_CHUNK = 400
 
 def chunk_of(rel):
     """The chunk a picture file belongs to: portraits by id range, the jerseys, pants and
-    socks by team (texlib_<n>_<team>_<n>.rx2; a jersey edit then costs a player one team's
+    socks by team (<kind>_<n>_<team>_<n>[_cm].rx2: texlib_1_10_0, sock_1_10_0_cm, the
+    2026-27 name masks name_1_10_0_cm; a jersey edit then costs a player one team's
     textures, not every team's), logos and other 3D textures (ice) by kind."""
     m = re.fullmatch(r"fe/ion/artassets/(playerheads(?:small)?)/[^/]+/p(\d+)\.big", rel)
     if m:
         return f"{m.group(1)}-{int(m.group(2)) // PORTRAITS_PER_CHUNK:03d}"
-    m = re.fullmatch(r"rendering/(jersey|pant|sock)/texlib_\d+_(\d+)(?:_\d+)*\.rx2", rel)
+    m = re.fullmatch(r"rendering/(jersey|pant|sock)/[a-z]+_\d+_(\d+)(?:_\d+)*(?:_[a-z]+)?\.rx2", rel)
     if m:
         return f"3d-{m.group(1)}-{int(m.group(2)):03d}"
     if rel.startswith("rendering/"):

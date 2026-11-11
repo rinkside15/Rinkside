@@ -48,6 +48,10 @@ class ArtPackTest(unittest.TestCase):
     def test_chunk_names(self):
         self.assertEqual(art_pack.chunk_of("rendering/jersey/texlib_1_10_0.rx2"), "3d-jersey-010")
         self.assertEqual(art_pack.chunk_of("rendering/pant/texlib_1_10.rx2"), "3d-pant-010")
+        # The names the served packs hold for socks and the 2026-27 name masks.
+        self.assertEqual(art_pack.chunk_of("rendering/sock/sock_1_10_0_cm.rx2"), "3d-sock-010")
+        self.assertEqual(art_pack.chunk_of("rendering/jersey/name_1_10_2_cm.rx2"), "3d-jersey-010")
+        self.assertEqual(art_pack.chunk_of("rendering/icesurface/centerlogo_3_cm.rx2"), "3d-icesurface")
         self.assertEqual(art_pack.chunk_of("rendering/ice/ice.rx2"), "3d-ice")
         self.assertEqual(art_pack.chunk_of("rendering/jersey/other.rx2"), "3d-jersey")
         self.assertEqual(art_pack.chunk_of("fe/ion/artassets/playerheads/p0_4000/p401.big"), "playerheads-001")
