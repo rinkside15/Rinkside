@@ -478,7 +478,6 @@ public class Database
         cmd.Parameters.AddWithValue("game_id", (decimal)report.mGameReportingId);
         cmd.Parameters.AddWithValue("fnsh", report.mFinished);
         cmd.Parameters.AddWithValue("gtyp", (long)report.mGameTypeId);
-        cmd.Parameters.AddWithValue("prcs", report.mProcess);
         await cmd.ExecuteNonQueryAsync();
 
         var gameAttributeMap = report.mAttributeMap;
