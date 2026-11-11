@@ -275,10 +275,17 @@ public static class EashlStats
         string Cond(string condition) => System.Text.RegularExpressions.Regex.Replace(condition, "[a-z]+(?=,)", m => Col(m.Value));
         // An EASHL game's report counts for every pro in it, won or lost (club games, Drop-In and
         // lobby games with club rules on, ranked or not), once it has the pro's position (post)
-        // and the game has a result: someone in it won, or it was played to the end (gendphase 0,
-        // on the rows of the players who sent the report). A game dropped before anything was
-        // decided counts for no one.
-        var ended = columns.Contains("gendphase") ? " OR gendphase = 0" : "";
+        // and the game was played to the end: gendphase 0 on the rows of the players who sent the
+        // report. A game that never reached its end (a crash or a desync wrecking the lobby: only
+        // gendphase 1 or 3, gresult 11/12) counts for no one: its reports give the copies still
+        // connected a win (or everyone, after a desync) and every pro who dropped a loss.
+        // Reports from before gendphase was stored: someone in the game won.
+        var result = columns.Contains("gendphase")
+            ? "gendphase = 0"
+            : $"COALESCE({Col("swin")}, 0) + COALESCE({Col("gwin")}, 0) >= 1";
+        // A pro who dropped out of a game that went on (quit or disc: crashes show up as either)
+        // has no result in it, even when their club won, so the game does not count for them.
+        var finished = $" AND COALESCE({Col("quit")}, 0) = 0 AND COALESCE({Col("disc")}, 0) = 0";
         // A game is ranked by its report (games.rank).
         var rankedGames = "SELECT game_id FROM games WHERE COALESCE(rank, FALSE)";
         if (group.Ranked != null)
@@ -293,9 +300,8 @@ public static class EashlStats
             false => $" AND game_id NOT IN ({rankedGames})",
             _ => ""
         };
-        var played = "game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL AND game_id IN " +
-                     "(SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND " +
-                     $"(COALESCE({Col("swin")}, 0) + COALESCE({Col("gwin")}, 0) >= 1{ended})){rankFilter}";
+        var played = $"game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL{finished} AND game_id IN " +
+                     $"(SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND {result}){rankFilter}";
 
         var select = group.Stats.Select(s => s.Kind switch
         {
