@@ -345,8 +345,11 @@ std::vector<Label> Current() {
     const float area = std::max(1.0f, (seen.x1 - seen.x0) * (seen.y1 - seen.y0));
     float most = 0;
     int same_frame = 0;
-    for (const Drawn& d : g_drawn) {
-      if (d.frame != seen.frame || d.seq <= seen.seq || d.name == seen.label.name) continue;
+    // Newest first: the ring is in draw order, so the draws after this label end at its seq.
+    for (size_t k = 1; k <= g_drawn.size(); ++k) {
+      const Drawn& d = g_drawn[(g_drawn_next + g_drawn.size() - k) % g_drawn.size()];
+      if (d.seq <= seen.seq) break;
+      if (d.frame != seen.frame || d.name == seen.label.name) continue;
       ++same_frame;
       const float w = std::min(d.x1, seen.x1) - std::max(d.x0, seen.x0);
       const float h = std::min(d.y1, seen.y1) - std::max(d.y0, seen.y0);
