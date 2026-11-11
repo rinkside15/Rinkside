@@ -3618,10 +3618,26 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             target = (WEB_ROOT / rel).resolve()
             if WEB_ROOT not in target.parents or not target.is_file():
                 return False
+            st = target.stat()
+            etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            # A page is checked on every visit; the files it loads have no version in their names,
+            # so a changed one shows within the hour.
+            cache = "no-cache" if target.suffix == ".html" else "public, max-age=3600"
+            # Caddy's encode answers with "<etag>-gzip" (or -zstd), which comes back as is.
+            given = {re.sub(r'-(gzip|zstd)"$', '"', t.strip().removeprefix("W/"))
+                     for t in self.headers.get("If-None-Match", "").split(",")}
+            if etag in given:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                return True
             raw = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", WEB_TYPES.get(target.suffix, "application/octet-stream"))
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(raw)
             return True

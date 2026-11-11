@@ -1816,6 +1816,29 @@ class MatchServerTest(unittest.TestCase):
         # No escaping the web root.
         self.assertEqual(self.call("GET", "/..%2fmatchserver.py")[0], 404)
 
+    def test_website_files_revalidate(self):
+        import http.client
+
+        def get(path, etag=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+            try:
+                conn.request("GET", path, headers={"If-None-Match": etag} if etag else {})
+                r = conn.getresponse()
+                return r.status, r.getheader("ETag"), r.getheader("Cache-Control"), r.read()
+            finally:
+                conn.close()
+        status, etag, cache, body = get("/ranks/rookie.png")
+        self.assertEqual((status, cache), (200, "public, max-age=3600"))
+        self.assertTrue(etag and body)
+        self.assertEqual(get("/ranks/rookie.png", etag)[::3], (304, b""))
+        # As Caddy's encode passes it back for a compressed answer, and weak.
+        self.assertEqual(get("/ranks/rookie.png", etag[:-1] + '-gzip"')[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", "W/" + etag)[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", '"other"')[0], 200)
+        status, etag, cache, _ = get("/")
+        self.assertEqual((status, cache), (200, "no-cache"))  # the page itself is checked every time
+        self.assertEqual(get("/", etag)[0], 304)
+
     def get(self, path):
         try:
             with urllib.request.urlopen(self.base + path, timeout=10) as r:
