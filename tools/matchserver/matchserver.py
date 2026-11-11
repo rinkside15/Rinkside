@@ -227,7 +227,10 @@ LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every vis
 # Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 # The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
 LOBBIES_INPUTS = ("/api/server/presence", "/api/live", "/api/server/telemetry")
-ONLINE_CACHE_TTL = 2.0  # /api/online is rebuilt at most this often (every game polls it every 10 s)
+# scrypt's n for the account passwords: the stored hashes were made with it, so it never changes
+# (the tests lower it).
+PASSWORD_COST = 2**14
+ONLINE_CACHE_TTL = 2.0 # /api/online is rebuilt at most this often (every game polls it every 10 s)
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
@@ -471,7 +474,7 @@ class Accounts:
 
     @staticmethod
     def _hash_password(password: str, salt: bytes) -> bytes:
-        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+        return hashlib.scrypt(password.encode(), salt=salt, n=PASSWORD_COST, r=8, p=1, dklen=32)
 
     @staticmethod
     def _hash_token(token: str) -> bytes:

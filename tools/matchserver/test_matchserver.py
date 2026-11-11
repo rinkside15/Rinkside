@@ -24,6 +24,8 @@ import matchserver  # noqa: E402
 matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
 matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
 matchserver.ONLINE_CACHE_TTL = 0  # and /api/online
+matchserver.PASSWORD_COST = 2**4  # scrypt's real cost takes ~70 ms a register or login
+QUIET = 0.1  # how long a loopback socket waits to show that nothing arrives
 
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
@@ -271,7 +273,7 @@ class MatchServerTest(unittest.TestCase):
 
             # A forged packet (wrong key) is dropped, not forwarded.
             b.sendto(matchserver.relay_packet(b"\0" * 16, mid, 1, b"forged"), relay)
-            a.settimeout(0.5)
+            a.settimeout(QUIET)
             with self.assertRaises(socket.timeout):
                 a.recv(2048)
         finally:
@@ -1042,8 +1044,10 @@ class MatchServerTest(unittest.TestCase):
 
         def silent(*socks):
             for s in socks:
+                s.settimeout(QUIET)
                 with self.assertRaises(socket.timeout):
                     s.recvfrom(512)
+                s.settimeout(1)
 
         # The game is in its lobby: voice waits for the match.
         presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": False}])
@@ -1086,12 +1090,14 @@ class MatchServerTest(unittest.TestCase):
         for i in range(40):
             a.sendto(voice(100 + i), ("127.0.0.1", port))
         got = 0
+        b.settimeout(QUIET)
         try:
             while True:
                 b.recvfrom(512)
                 got += 1
         except socket.timeout:
             pass
+        b.settimeout(1)
         self.assertGreaterEqual(got, 19)
         self.assertLess(got, 40)
         # A player who leaves the game (presence) is heard no more.
@@ -1220,6 +1226,8 @@ class MatchServerTest(unittest.TestCase):
             self.assertFalse(os.path.exists(db + ".restart"))
         finally:
             started.http.server_close()
+            started.relay.sock.close()
+            started.tunnel.sock.close()
             started.accounts._db.close()
 
     def test_server_result_chunked(self):
@@ -1705,7 +1713,7 @@ class MatchServerTest(unittest.TestCase):
         bot = discordbot.DiscordBot(data, "1", "token", "https://example.org")
         bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
         http = discordbot.ThreadingHTTPServer(("127.0.0.1", 0), discordbot.make_handler(bot))
-        threading.Thread(target=http.serve_forever, daemon=True).start()
+        threading.Thread(target=http.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         try:
             base = f"http://127.0.0.1:{http.server_address[1]}"
 
@@ -1737,6 +1745,9 @@ class MatchServerTest(unittest.TestCase):
                                         discord_client_id="1", discord_bot_token="t", discord_bot=False)
         self.assertFalse(quiet.bot.enabled)
         self.assertTrue(quiet.pictures.enabled)  # the picture refresh keeps the token
+        quiet.http.server_close()
+        quiet.relay.sock.close()
+        quiet.tunnel.sock.close()
         quiet.accounts._db.close()
 
     def test_discord_cancel_and_reuse(self):
@@ -1931,7 +1942,7 @@ class MainServerSignInTest(unittest.TestCase):
     def setUp(self):
         self.main = ThreadingHTTPServer(("127.0.0.1", 0), FakeMainServer)
         self.main.users = {"dev-tok": [7, "Dev_1", "dev"], "player-tok": [8, "Player_1", ""]}
-        threading.Thread(target=self.main.serve_forever, daemon=True).start()
+        threading.Thread(target=self.main.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.server = matchserver.MatchServer(
             os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
