@@ -140,6 +140,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawMatchTab();  // in a match: its players, to mute (voice and chat)
   // Prompts shown while the menu is closed; true while they hold the controller.
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);
+  static bool InMatch();
+  void DrawInviteCard(ImGuiIO& io, const std::string& from, const std::string& what, bool league);
   bool DrawInvitePicker(ImGuiIO& io, const PadState& pad);
   void DrawGamePopupList(ImGuiIO& io, const std::vector<nhl::online::InviteFriend>& friends,
                          bool loaded, int selected, int first);

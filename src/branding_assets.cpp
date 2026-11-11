@@ -245,31 +245,11 @@ void WithoutCopyright(std::vector<Entry> &entries) {
       entry.bytes = Pack(constants);
     }
 }
-// The EA SPORTS logo movie between LEGAL and PRESS START is the only entry
-// GeneralHelpers.UpdateBootflowMoviePaths stores in _global.BOOTFLOW_MOVIES.
-// Renaming that constant (same length) leaves BOOTFLOW_MOVIES unset, so the
-// bootflow takes its own "no bootflow movies" path straight to PRESS START.
-Bytes WithoutIntroMovie(const Bytes &original) {
-  auto entries = Parse(original);
-  const std::string from("BOOTFLOW_MOVIES\0", 16), to("BOOTFLOW_MOVIEX\0", 16);
-  bool replaced = false;
-  for (auto &entry : entries)
-    if (entry.name == "1" && !entry.marker) {
-      auto constants = Unpack(entry.bytes);
-      auto found = std::search(constants.begin(), constants.end(), from.begin(),
-                               from.end());
-      if (found == constants.end() ||
-          std::search(found + 1, constants.end(), from.begin(), from.end()) !=
-              constants.end())
-        throw std::runtime_error("bootflow movie binding not found");
-      std::copy(to.begin(), to.end(), found);
-      entry.bytes = Pack(constants);
-      replaced = true;
-    }
-  if (!replaced)
-    throw std::runtime_error("bootflow helper constants missing");
-  return Repack(original, entries);
-}
+// The EA SPORTS logo movie between LEGAL and PRESS START stays: the menus' music
+// starts on the bootflow's movie path. Unbinding BOOTFLOW_MOVIES (the bootflow's
+// "no bootflow movies" path straight to PRESS START) left the title and menus
+// silent until a game had been played; a missing or cut-down movie hangs the
+// bootflow instead.
 
 // Main-menu notification copy is supplied by tips and online dynamic messages.
 // Normalize it at UpdateBanner, before either source can display a promotion.
@@ -2266,15 +2246,6 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   } catch (const std::exception &e) {
     complete = false;
     REXLOG_WARN("[branding] title overlay unavailable: {}", e.what());
-  }
-  try {
-    const std::filesystem::path helpers =
-        "fe/ion/game/pods/helpers/generalhelpers.big";
-    Write(cache / helpers, WithoutIntroMovie(Source(root, helpers)));
-    REXLOG_INFO("[branding] EA intro movie removed from the bootflow");
-  } catch (const std::exception &e) {
-    complete = false;
-    REXLOG_WARN("[branding] EA intro movie kept: {}", e.what());
   }
   try {
     const unsigned redrawn = RedrawMenuLogos(root, cache);

@@ -9,6 +9,7 @@
 #include "src/dev_watch.h"
 #include "src/lobby_pictures.h"
 #include "src/voice.h"
+#include "src/frame_pacing.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -1847,6 +1848,17 @@ void InviteToGame(uint64_t xuid) {
 }
 
 void CloseInvitePicker() { g_picker_open.store(false); }
+
+bool LeftStickInvites() {
+  return Cfg().enabled && Tunneled() && !nhl::frame_pacing::InGameplay();
+}
+
+bool HasInviteSession() {
+  std::lock_guard lock(g_live_mutex);
+  return g_presence_session != 0 && g_sessions.count(g_presence_session) != 0;
+}
+
+void OpenInvites() { OpenInvitePicker(); }
 
 bool InFriendGame() { return Cfg().enabled && g_friend_game.load(); }
 

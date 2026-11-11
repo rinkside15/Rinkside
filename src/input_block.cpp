@@ -116,10 +116,21 @@ uint32_t SystemGetState(uint32_t user_index, rex::input::X_INPUT_STATE* out) {
 
 // The game is handed a right-stick press ("Invite Friends" in an online lobby):
 // its friends-list call that follows opens the invite list (src/online).
-void NoteInviteButton(u32 result, const rex::input::X_INPUT_STATE* state) {
-  if (result == kXErrorSuccess &&
-      (uint16_t(state->gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB))
-    nhl::online::NoteInviteButton();
+// A left-stick press in an online lobby's menus opens the invite list at once and
+// never reaches the game: the game's own friends screen (Online Versus) has no
+// RinkSide friends to show, its rows draw empty.
+thread_local bool t_left_stick_down[4];
+void NoteInviteButton(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE* state) {
+  if (result != kXErrorSuccess) return;
+  const uint16_t buttons = uint16_t(state->gamepad.buttons);
+  if (buttons & rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB) nhl::online::NoteInviteButton();
+  bool& was_down = t_left_stick_down[user_index & 3];
+  const bool down = (buttons & rex::input::X_INPUT_GAMEPAD_LEFT_THUMB) != 0;
+  if (down && nhl::online::LeftStickInvites()) {
+    if (!was_down) nhl::online::OpenInvites();
+    state->gamepad.buttons = uint16_t(buttons & ~rex::input::X_INPUT_GAMEPAD_LEFT_THUMB);
+  }
+  was_down = down;
 }
 
 // A spectator's intermission screens wait for A (nhl::observer::AutoConfirm): pad 0 taps it,
@@ -162,7 +173,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
         std::memset(dst, 0, sizeof(*dst));
       }
       TapSpectatorConfirm(actual_user_index, result, dst);
-      NoteInviteButton(result, dst);
+      NoteInviteButton(actual_user_index, result, dst);
       return result;
     }
   }
@@ -181,7 +192,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   }
   if (input_state) {
     TapSpectatorConfirm(actual_user_index, result, input_state);
-    NoteInviteButton(result, input_state);
+    NoteInviteButton(actual_user_index, result, input_state);
   }
   return result;
 }

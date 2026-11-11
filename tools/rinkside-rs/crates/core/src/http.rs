@@ -117,7 +117,7 @@ pub fn download_to(
         Err(ureq::Error::Status(code, _)) => {
             return Err(format!("the server has no release to download right now (HTTP {code})"))
         }
-        Err(_) => return Err(format!("couldn't reach {}. Check your internet connection", crate::config::host_of(url))),
+        Err(_) => return Err(format!("couldn't reach {}. Check your internet connection", crate::config::shown_host(url))),
     };
     let total: u64 = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut reader = response.into_reader();
