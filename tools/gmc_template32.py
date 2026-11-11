@@ -41,6 +41,7 @@ SLOT = {"ANA": 0, "WPG": 1, "BOS": 2, "BUF": 3, "CGY": 4, "CAR": 5, "CHI": 6, "C
         "NYR": 19, "OTT": 20, "PHI": 21, "UTA": 22, "PIT": 23, "STL": 24, "SJS": 25, "TBL": 26, "TOR": 27,
         "VAN": 28, "WSH": 29, "SEA": 30, "VGK": 31}
 PICKS_PER_ROUND = NHL
+NHL_ROSTER = 23
 FARM_SIZE = {"G": 3, "D": 8, "C": 5, "LW": 5, "RW": 5}  # Coachella Valley's / Henderson's free-agent rosters
 POSITION = {0: "C", 1: "LW", 2: "RW", 3: "D", 4: "G"}
 FARM_NAMES = {COACHELLA: ("COACHELLA VALLEY FIREBIRDS", "COACHELLA VALLEY", "CVF"),
@@ -83,59 +84,95 @@ def position(p):
     return POSITION.get(p["bio"]["position"], "C")
 
 
-def roster_of(team_key, players, lines=None):
-    """A team's roster record: `players` (player records) all on it, the first 18 skaters and 2 goalies dressed;
-    `lines` {slot name: playerId} or a lineup made from the players' positions and overalls."""
+def dress(players):
+    """The 20 a team dresses: 2 goalies, 6 defencemen and 12 forwards, the best of each (a position short is
+    filled by the best of the rest)."""
+    by = collections.defaultdict(list)
+    for p in sorted(players, key=overall, reverse=True):
+        by["G" if position(p) == "G" else "D" if position(p) == "D" else "F"].append(p)
+    out = by["G"][:2] + by["D"][:6] + by["F"][:12]
+    rest = [p for p in sorted(players, key=overall, reverse=True) if p not in out and position(p) != "G"]
+    return out + rest[:20 - len(out)]
+
+
+def roster_of(team_key, players, lines=None, dressed=None):
+    """A team's roster record: `players` (player records) all on it, `dressed` (or dress()) dressed; `lines`
+    {slot name: playerId} or a lineup made from the dressed players' positions and overalls."""
     ROSTER = gt.ROSTER_SIZE
     goalies = sorted((p for p in players if position(p) == "G"), key=overall, reverse=True)
     skaters = sorted((p for p in players if position(p) != "G"), key=overall, reverse=True)
-    dressed = {p["bio"]["playerId"] for p in goalies[:2] + skaters[:18]}
     order = goalies + skaters
+    dressed_players = dressed if dressed is not None else dress(players)
+    ids = {p["bio"]["playerId"] for p in dressed_players}
     pad = lambda vals, fill=0: vals + [fill] * (ROSTER - len(vals))  # noqa: E731
     roster = {"numPlayers": len(order), "teamId": team_key,
               "playerID": pad([p["bio"]["playerId"] for p in order], -1),
-              "rosterStatus": pad([1 if p["bio"]["playerId"] in dressed else 0 for p in order]),
+              "rosterStatus": pad([1 if p["bio"]["playerId"] in ids else 0 for p in order]),
               "jerseys": pad([p["bio"]["jersey"] for p in order]),
               "playerStyles": pad([(p.get("attributesSkater") or {}).get("p_style",
                                    (p.get("attributesGoalie") or {}).get("g_style", 0)) for p in order]),
               "isCaptain": pad([0] * len(order)), "isAssistant": pad([0] * len(order))}
     if lines is None:
-        lines = lineup([p for p in order if p["bio"]["playerId"] in dressed])
+        lines = lineup(dressed_players)
     for slot in gt.LINE_SLOTS:
         roster[slot] = lines.get(slot, -1)
     return roster
 
 
 def lineup(dressed):
-    """Line slots for 18 skaters + 2 goalies by position and overall (a farm team's)."""
-    by = collections.defaultdict(list)
-    for p in sorted(dressed, key=overall, reverse=True):
-        by[position(p)].append(p["bio"]["playerId"])
-    fwd = by["C"] + by["LW"] + by["RW"]
-    take = lambda pos, k: (by[pos] + fwd + by["D"])[k] if k < len(by[pos] + fwd + by["D"]) else -1  # noqa: E731
-    out = {"g1": take("G", 0), "g2": take("G", 1)}
+    """Line slots for 18 skaters + 2 goalies: four lines and three pairs without a player twice (a centre
+    short is played by another forward), the special teams and shootout from them."""
+    pid = lambda p: p["bio"]["playerId"]  # noqa: E731
+    best = sorted(dressed, key=overall, reverse=True)
+    goalies = [p for p in best if position(p) == "G"]
+    defence = [p for p in best if position(p) == "D"]
+    forwards = [p for p in best if position(p) not in ("G", "D")]
+    left = list(forwards)
+
+    def pick(pos):
+        for p in left:
+            if position(p) == pos:
+                left.remove(p)
+                return p
+        return left.pop(0)
+    centres = [pick("C") for _ in range(4)]
+    wings_l = [pick("LW") for _ in range(4)]
+    wings_r = [pick("RW") for _ in range(4)]
+    out = {"g1": pid(goalies[0]), "g2": pid(goalies[1])}
     for n in range(4):
-        out[f"l{n + 1}c"], out[f"l{n + 1}lw"], out[f"l{n + 1}rw"] = take("C", n), take("LW", n), take("RW", n)
+        out[f"l{n + 1}c"], out[f"l{n + 1}lw"], out[f"l{n + 1}rw"] = pid(centres[n]), pid(wings_l[n]), pid(wings_r[n])
     for n in range(3):
-        out[f"l{n + 1}ld"], out[f"l{n + 1}rd"] = take("D", 2 * n), take("D", 2 * n + 1)
+        out[f"l{n + 1}ld"], out[f"l{n + 1}rd"] = pid(defence[2 * n]), pid(defence[2 * n + 1])
+    c, lw, rw, d = ([pid(p) for p in x] for x in (centres, wings_l, wings_r, defence))
     for n, u in enumerate(("pp1", "pp2")):
-        out[f"{u}c"], out[f"{u}lw"], out[f"{u}rw"] = take("C", n), take("LW", n), take("RW", n)
-        out[f"{u}ld"], out[f"{u}rd"] = take("D", 2 * n), take("D", 2 * n + 1)
+        out[f"{u}c"], out[f"{u}lw"], out[f"{u}rw"], out[f"{u}ld"], out[f"{u}rd"] = c[n], lw[n], rw[n], d[2 * n], d[2 * n + 1]
     for n, u in enumerate(("pp4_1", "pp4_2")):
-        out[f"{u}c"], out[f"{u}lw"] = take("C", n), take("LW", n)
-        out[f"{u}ld"], out[f"{u}rd"] = take("D", 2 * n), take("D", 2 * n + 1)
+        out[f"{u}c"], out[f"{u}lw"], out[f"{u}ld"], out[f"{u}rd"] = c[n], lw[n], d[2 * n], d[2 * n + 1]
     for n, u in enumerate(("pk3_1", "pk3_2")):
-        out[f"{u}c"], out[f"{u}ld"], out[f"{u}rd"] = take("C", n + 1), take("D", 2 * n), take("D", 2 * n + 1)
+        out[f"{u}c"], out[f"{u}ld"], out[f"{u}rd"] = c[n + 1], d[2 * n], d[2 * n + 1]
     for n, u in enumerate(("pk4_1", "pk4_2")):
-        out[f"{u}c"], out[f"{u}lw"] = take("C", n + 1), take("LW", n + 1)
-        out[f"{u}ld"], out[f"{u}rd"] = take("D", 2 * n), take("D", 2 * n + 1)
+        out[f"{u}c"], out[f"{u}lw"], out[f"{u}ld"], out[f"{u}rd"] = c[n + 1], rw[n + 1], d[2 * n], d[2 * n + 1]
     for n, u in enumerate(("ot_1", "ot_2", "ot_3")):
-        out[f"{u}c"], out[f"{u}lw"], out[f"{u}ld"], out[f"{u}rd"] = take("C", n), take("LW", n), take("D", 2 * n), \
-            take("D", 2 * n + 1)
-    for n in range(5):
-        out[f"s{n + 1}"] = (fwd + by["D"])[n] if n < len(fwd + by["D"]) else -1
-    out["x1"], out["x2"] = take("C", 0), take("LW", 0)
+        out[f"{u}c"], out[f"{u}lw"], out[f"{u}ld"], out[f"{u}rd"] = c[n], lw[n], d[2 * n], d[2 * n + 1]
+    for n, p in enumerate((c[0], lw[0], rw[0], c[1], lw[1])):
+        out[f"s{n + 1}"] = p
+    out["x1"], out["x2"] = c[0], lw[0]
     return out
+
+
+REGULAR = [f"l{n}{s}" for n in range(1, 5) for s in ("c", "lw", "rw")] + \
+    [f"l{n}{s}" for n in range(1, 4) for s in ("ld", "rd")] + ["g1", "g2"]
+
+
+def lines_ok(lines, dressed, positions):
+    """Lines a GM's game takes: 20 dressed (2 goalies), every slot one of them, the four lines, three pairs and
+    two goalies 20 different players, the goalies in goal."""
+    if len(dressed) != 20 or sum(positions.get(i) == "G" for i in dressed) != 2:
+        return False
+    if any(lines.get(s, -1) not in dressed for s in gt.LINE_SLOTS):
+        return False
+    regular = [lines[s] for s in REGULAR]
+    return len(set(regular)) == 20 and positions[lines["g1"]] == positions[lines["g2"]] == "G"
 
 
 def add_nhl_teams(tpl, E):
@@ -152,6 +189,7 @@ def add_nhl_teams(tpl, E):
     for slot in (SEATTLE, VEGAS):
         rows = sorted((r for r in E["exhibitionrostertable"] if r["team"] == slot), key=lambda r: r["key"])
         new_id, players = {}, []
+        all_new = players
         for r in rows:
             p = players_tab[r["playerindex"]]
             b = bio.get(p["playerid"])
@@ -171,16 +209,29 @@ def add_nhl_teams(tpl, E):
             new_id[r["playerindex"]] = next_id
             next_id += 1
             players.append(rec)
+        # an NHL roster holds 23 (more and the game's roster check stops the GM's games): the rest play for the
+        # farm club (Seattle's 25 on the roster: 2 to Coachella Valley)
+        if len(players) > NHL_ROSTER:
+            keep_g = sorted((p for p in players if position(p) == "G"), key=overall, reverse=True)[:3]
+            rest = sorted((p for p in players if position(p) != "G"), key=overall, reverse=True)
+            keep = keep_g + rest[:NHL_ROSTER - len(keep_g)]
+            for p in players:
+                if p not in keep:
+                    p["bio"]["teamID"] = FARM_OF[slot]
+            players = [p for p in players if p in keep]
+            tpl["players"] += [p for p in all_new if p not in players]
         tpl["players"] += players
         # the roster's own lines (rows mark their slot with 1), else made up
         lines = {s: next((new_id[r["playerindex"]] for r in rows if r.get(s) and r["playerindex"] in new_id), -1)
                  for s in gt.LINE_SLOTS}
         dressed_ids = {new_id[r["playerindex"]] for r in rows if r["rosterstatus"] == 1 and r["playerindex"] in new_id}
-        roster = roster_of(slot, players, lines if all(v >= 0 for k, v in lines.items() if k in ("g1", "l1c")) else None)
-        if len(dressed_ids) == 20:  # the roster's own dressed players
-            roster["rosterStatus"] = [1 if pid in dressed_ids else 0 for pid in roster["playerID"]]
+        kept = {p["bio"]["playerId"] for p in players}
+        own = dressed_ids <= kept and lines_ok(lines, dressed_ids, {p["bio"]["playerId"]: position(p) for p in players})
+        # the roster's own lines when they are whole, else made from the players' positions
+        roster = roster_of(slot, players, lines if own else None,
+                           [p for p in players if p["bio"]["playerId"] in dressed_ids] if own else None)
         for r in rows:  # captains
-            if r["playerindex"] in new_id and r["captain"] in (1, 2):
+            if r["playerindex"] in new_id and new_id[r["playerindex"]] in kept and r["captain"] in (1, 2):
                 k = roster["playerID"].index(new_id[r["playerindex"]])
                 roster["isCaptain" if r["captain"] == 1 else "isAssistant"][k] = 1
         team = gt.team_of(teams[slot], roster)
@@ -208,7 +259,7 @@ def add_farm_teams(tpl):
     free = free[20:]  # the best free agents stay free (for the GMs)
     used = set()
     for farm, parent in ((COACHELLA, SEATTLE), (HENDERSON, VEGAS)):
-        team_players = []
+        team_players = [p for p in tpl["players"] if p["bio"]["teamID"] == farm]  # sent down from the NHL roster
         for pos, n in FARM_SIZE.items():
             pick = [p for p in free if position(p) == pos and id(p) not in used][:n]
             for p in pick:
@@ -218,6 +269,10 @@ def add_farm_teams(tpl):
             team_players += pick
         team = json.loads(json.dumps(base))
         full, city, abbr = FARM_NAMES[farm]
+        # no Coachella Valley / Henderson art in the game: the parent club's logo and colours, not another club's
+        parent_team = next(t for t in tpl["teams"] if t["teamId"] == parent)
+        team.update({k: parent_team[k] for k in ("artID", "priClrR", "priClrG", "priClrB", "secClrR", "secClrG",
+                                                 "secClrB")})
         team.update(teamId=farm, worldTeamID=farm, fullname=full, cityname=city, artabbr=abbr, ahlAffiliate=-1,
                     rivalTeamWorldID=-1, roster=roster_of(farm, team_players))
         tpl["teams"].append(team)

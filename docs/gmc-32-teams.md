@@ -1,0 +1,40 @@
+# GM Connected with 32 teams
+
+GM Connected leagues have the 32 NHL teams of 2026-27 (Utah in the Central, Seattle and Vegas in the Pacific) and
+the real 2026-27 schedule (84 games a team). The game's league code (shared with offline Season, Be a GM and Be a
+Pro) has room for 30 NHL teams; the Puck Peak Legacy Updater's PS3 game patch (github.com/MatusRiedl, MIT,
+`legacy_roster/gamepatch.py`, docs/GAME_PATCH.md) found every place that needs more, and the same objects have the
+same layout in this Xbox 360 build.
+
+## The parts
+
+- **Game code** (`tools/gmc32_gen.py`, `tools/gmc32_sites.py` -> `src/online/gmc32_patched.gen.cpp`): copies of
+  the recompiled functions with single instructions changed. Room for 32 is always there (bigger objects, fields
+  moved to their new ends, bigger stack frames); counts (30 or 32 NHL teams, 60 or 64 league teams) follow
+  `nhl_gmc32` (`src/online/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
+  the game talks to the league service; off for any other mode and when an offline league is set up. Offline
+  modes keep 30 teams. Regenerate with `python tools/gmc32_gen.py` after changing the sites.
+- **Database files** (`tools/gmc32_db.py`): `_mods/db/nhlng-meta.xml` and `_mods/db/nhlng.db` with the league
+  tables' team fields wide enough for team 31 and the AHL keys up to 63, and room for 32 teams' GM data, staff
+  and draft picks. Only league tables change, so roster saves are untouched. The roster pack ships both.
+- **League template** (`tools/gmc_template32.py`): the 30-team template (`tools/gmc_template.py`) turned into
+  keys 0-31 NHL, 32-61 the AHL (the roster's slots), 62 Coachella Valley (Seattle's farm club), 63 Henderson
+  (Vegas's), the other leagues 4 later; Seattle and Vegas with the roster's players and lines (23 on the NHL
+  roster), the farm clubs with free agents, the real schedule (`tools/data/nhl_schedule_2026_27.json`).
+- **League service** (`tools/matchserver/gmconnected.py`): a 32-team template gives new leagues 32-team states
+  (`STATES_32`), refuses games without `X-RinkSide-Gmc: 32` (an older game would break the league), and at start
+  restarts leagues made on a 30-team template (`restart_for_template`: name, settings, GMs and their teams,
+  invites and news kept; the season starts again).
+
+## Found on this build (beyond the PS3 stages)
+
+- GM Connected's Team Select lists teams from a list written in code (0x831FA2E0).
+- The league's team count is league state 20 (from the server), not code.
+- 0x82B78AD8 (a league day's teams) keeps up to 30 teams on its stack under its saved registers: team 31
+  overwrote the advance's calendar register and every advance was undone.
+
+## Not done / to watch
+
+- Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
+- Draft (stages K, U), the next season's schedule (R, I) and roster upkeep (O, P, Q, V) are ported only where
+  GM Connected runs them so far; a whole season and an off-season have not been played on the rig yet.

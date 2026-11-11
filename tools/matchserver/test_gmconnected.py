@@ -404,6 +404,86 @@ class MatchServerLeagueTest(unittest.TestCase):
             tmp.cleanup()
 
 
+class ThirtyTwoTeamTest(unittest.TestCase):
+    """A 32-team template (tools/gmc_template32.py): only games that run 32 teams, its states, and the
+    leagues made on a 30-team template starting again on it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.db = os.path.join(self.tmp.name, "gmc.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def service(self):
+        return gmconnected.GmConnected(self.db, self.path, lambda h, ip: int(h.get("X-Who") or 0) or None)
+
+    def call(self, svc, path, body=None, gmc=None):
+        headers = {"X-Who": "7"}
+        if gmc:
+            headers["X-RinkSide-Gmc"] = gmc
+        data = json.dumps(body).encode() if body is not None else b""
+        return svc.handle("POST" if body is not None else "GET", "/nhl16_hm/2016/" + path, headers, data, "127.0.0.1")
+
+    def make_32(self):
+        tpl = template()
+        tpl["nhlTeams"] = 32
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(tpl, f)
+
+    def test_old_games_are_kept_out_of_32_team_leagues(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(self.call(svc, "global/competition/list")[0], 426)
+            self.assertEqual(self.call(svc, "global/competition/list", gmc="32")[0], 200)
+        finally:
+            svc.store.db.close()
+
+    def test_32_team_states(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            league = self.call(svc, "protected/global/competition/add", {"name": "L", "teamid": 30}, gmc="32")[1]["competitionId"]
+            states = dict(((t, tier), v) for _, t, tier, v in svc.store.db.execute(
+                "SELECT * FROM gmc_states WHERE league = ?", (league,)))
+            self.assertEqual((states[20, 0], states[20, 1], states[21, 1]), (32, 32, 32))
+        finally:
+            svc.store.db.close()
+
+    def test_leagues_of_30_teams_start_again_with_32(self):
+        svc = self.service()  # a 30-team template
+        league = self.call(svc, "protected/global/competition/add", {"name": "Old", "teamid": 1})[1]["competitionId"]
+        svc.store.db.execute("UPDATE gmc_states SET value = 99999 WHERE league = ? AND type = 0", (league,))
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'newsItems', '1', '{\"id\": 1}')", (league,))
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'tradeblock', '1', '{}')", (league,))
+        svc.store.db.commit()
+        svc.store.db.close()
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(svc.restart_for_template(), [league])
+            self.assertEqual(svc.restart_for_template(), [])  # once
+            db = svc.store.db
+            info = json.loads(db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()[0])
+            self.assertEqual((info["name"], info["teams"]), ("Old", 32))
+            member = json.loads(db.execute("SELECT doc FROM gmc_members WHERE league = ?", (league,)).fetchone()[0])
+            self.assertEqual(member["teamid"], 1)
+            today = db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0",
+                               (league,)).fetchone()[0]
+            self.assertEqual(today, gmconnected.DEFAULT_STATES[0, 0])
+            colls = {r[0] for r in db.execute("SELECT DISTINCT coll FROM gmc_docs WHERE league = ?", (league,))}
+            self.assertIn("newsItems", colls)
+            self.assertNotIn("tradeblock", colls)
+            self.assertEqual(db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 20 AND tier = 0",
+                                        (league,)).fetchone()[0], 32)
+        finally:
+            svc.store.db.close()
+
+
 class ServedRosterTest(unittest.TestCase):
     def test_slots_off_the_team_get_a_dressed_player(self):
         roster = {"numPlayers": 7, "teamId": 0, "playerID": [10, 11, 12, 13, 14, 15, 16],

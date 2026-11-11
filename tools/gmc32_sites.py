@@ -261,6 +261,7 @@ STAGE_C = [
     count(0x82A1A270, "cmpwi cr6,r4,30", 30, 32, "an NHL team: keys 0-31"),
     count(0x82B4E870, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
     count(0x82B5DAAC, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x83175900, "cmpwi cr6,r31,30", 30, 32, "an advance's end: every NHL team's salary record (32)"),
 ]
 STAGES["C"] = STAGE_C
 
@@ -293,11 +294,48 @@ STAGE_TEAM_SELECT = [
 ]
 STAGES["team select"] = STAGE_TEAM_SELECT
 
+
+# --- A league day's teams (0x82B78AD8, run by every advance): a byte per team at r1+176 (30), and the teams that
+# play that day, up to 30 words at r1+336 right under its saved registers (r1+456). With 32 teams the list ran past
+# 30 and wrote team 31 over the saved r20, the advance's calendar: every advance of a 32-team league was undone.
+# The frame grows by 0x80, every list holds 32.
+STAGE_DAY_TEAMS = [
+    imm(0x82B78AE0, "stwu r1,-560(r1)", -560, -688, "a day's teams: 0x80 bytes more stack"),
+    imm(0x82B78E98, "addi r1,r1,560", 560, 688, "a day's teams: give the bigger frame back"),
+    imm(0x82B78BAC, "li r11,30", 30, 32, "a day's teams: clear a byte for 32 teams"),
+    imm(0x82B78C94, "li r6,30", 30, 32, "a day's teams: up to 32 teams"),
+    imm(0x82B78D4C, "li r11,30", 30, 32, "a day's teams: clear 32 words"),
+    imm(0x82B78D68, "li r6,30", 30, 32, "a day's teams: up to 32 teams"),
+]
+STAGES["day teams"] = STAGE_DAY_TEAMS
+
 # Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
 import os  # noqa: E402
 if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dropping
     STAGES["notes"] = [
         before(0x82A732F8, "mflr r12", "nhl_gmc32_note(0x82A732F8, ctx.r3.u32, uint32_t(ctx.lr));"),
+        before(0x83175858, "cmplwi cr6,r29,0", "nhl_gmc32_note(0x83175858, ctx.r29.u32, ctx.r11.u32);"),
+        before(0x8317589C, "cmplw cr6,r11,r10", "nhl_gmc32_note(0x8317589C, ctx.r11.u32, ctx.r10.u32);"),
+        before(0x83175894, "lwz r11,16(r20)", "nhl_gmc32_note(0x83175894, ctx.r20.u32, REX_LOAD_U32(0x83BDC000));"),
+        before(0x83174898, "lwz r11,16(r20)", "nhl_gmc32_note(0x83174898, ctx.r20.u32, REX_LOAD_U32(ctx.r20.u32 + 16));"),
+        before(0x83175728, "beq 0x831757f8", "nhl_gmc32_note(0x83175728, ctx.r29.u32, 0);"),
+        before(0x83174A3C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174A3C, ctx.r20.u32, 0);"),
+        before(0x83174A9C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174A9C, ctx.r20.u32, 0);"),
+        before(0x83174EC4, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174EC4, ctx.r20.u32, 0);"),
+        before(0x83174F84, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174F84, ctx.r20.u32, 0);"),
+        before(0x83175020, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175020, ctx.r20.u32, 0);"),
+        before(0x831750BC, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831750BC, ctx.r20.u32, 0);"),
+        before(0x83175158, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175158, ctx.r20.u32, 0);"),
+        before(0x831751F0, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831751F0, ctx.r20.u32, 0);"),
+        before(0x83175330, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175330, ctx.r20.u32, 0);"),
+        before(0x8317549C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x8317549C, ctx.r20.u32, 0);"),
+        before(0x831755B8, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831755B8, ctx.r20.u32, 0);"),
+        before(0x8317566C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x8317566C, ctx.r20.u32, 0);"),
+        before(0x83175714, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175714, ctx.r20.u32, 0);"),
+        before(0x8317532C, "bl 0x831726f8", "nhl_gmc32_note(0x8317532C, ctx.r1.u32, ctx.r20.u32);"),
+        before(0x8295B7A8, "stw r3,668(r30)", "nhl_gmc32_note(0x8295B7A8, ctx.r3.u32, ctx.r28.u32);"),
+        before(0x82940164, "stw r30,668(r31)", "nhl_gmc32_note(0x82940164, ctx.r30.u32, 0);"),
+        before(0x82B09ED8, "mr r28,r3", "nhl_gmc32_note(0x82B09ED8, ctx.r3.u32, ctx.r11.u32);"),
         before(0x82A1E910, "mflr r12", "nhl_gmc32_note(0x82A1E910, ctx.r5.u32, uint32_t(ctx.lr));"),
         before(0x82A2F2B8, "mflr r12", "nhl_gmc32_note(0x82A2F2B8, ctx.r3.u32 << 16 | ctx.r4.u32, uint32_t(ctx.lr));"),
         before(0x82A783D8, "mflr r12", "nhl_gmc32_note(0x82A783D8, ctx.r4.u32, uint32_t(ctx.lr));"),

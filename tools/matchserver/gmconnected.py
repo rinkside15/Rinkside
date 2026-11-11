@@ -59,6 +59,11 @@ DEFAULT_STATES = {
     (102, 0): 0, (102, 1): 0, (103, 0): 1055424512, (103, 1): 1055424512, (104, 0): 0, (104, 1): 0,
     (105, 0): 0, (105, 1): 0,
 }
+# A league of 32 NHL and 32 AHL teams (tools/gmc_template32.py, a game with src/online/gmc32.h): the
+# NHL's and the AHL's team counts (20), the AHL's first key (21), the creating team's AHL key (4, tier 1:
+# Anaheim's San Diego, key 51 + 2), the All-Star and Top Prospects keys (55-58, 4 later), 84 games (23 / 24).
+STATES_32 = {(20, 0): 32, (20, 1): 32, (21, 1): 32, (4, 1): 53, (55, 0): 64, (56, 0): 65, (57, 0): 66,
+             (58, 0): 67, (23, 0): 84, (24, 0): 84}
 
 
 class Store:
@@ -421,6 +426,13 @@ class GmConnected:
         if me is None:
             log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
             return 401, {"error": "not signed in"}
+        # A league of 32 NHL teams needs a game that runs them (src/online/gmc32.h): an older one would
+        # break it. It says the RinkSide server is not available until it is updated.
+        teams = self.template().get("nhlTeams", 30)
+        if teams > 30 and (headers.get("X-RinkSide-Gmc") or "") != str(teams):
+            log.info("gmc: %s %s from %d refused: the game has no %d-team GM Connected", method,
+                     path.split("?", 1)[0], me, teams)
+            return 426, {"error": "update the game"}
         self._active[me] = time.time()
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
@@ -496,6 +508,14 @@ class GmConnected:
                                   (me,)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def default_states(self):
+        """A new league's states for the template: DEFAULT_STATES, with a 32-team template's counts and keys
+        (STATES_32)."""
+        states = dict(DEFAULT_STATES)
+        if self.template().get("nhlTeams", 30) == 32:
+            states.update(STATES_32)
+        return states
+
     def create(self, b, me):
         tpl = self.template()
         with self.store.tx() as db:
@@ -506,23 +526,62 @@ class GmConnected:
                     "mbrs": 1, "teams": tpl.get("nhlTeams", 30), "season": 0}
             db.execute("UPDATE gmc_leagues SET info = ?, settings = ? WHERE id = ?",
                        (json.dumps(info), json.dumps(settings), league))
-            db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
-                           [(league, t, tier, v) for (t, tier), v in DEFAULT_STATES.items()])
             member = {"competitionid": league, "id": 1, "teamid": b.get("teamid", 0), "personaid": me,
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
             db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", (league, me, json.dumps(member)))
-            for name, records in tpl.items():  # the schedule: made on the first schedule/list
-                if name == "schedule" or not isinstance(records, list):
-                    continue
-                coll = TEMPLATE_COLLECTIONS.get(name, name)
-                rows = [(league, coll, doc_key(coll, d, i), json.dumps(d, ensure_ascii=False))
-                        for i, d in enumerate(records)]
-                db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
-                self.store.cache.pop((league, coll), None)
-            db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
+            self.fill_league(db, league)
         log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
         return league
+
+    def fill_league(self, db, league):
+        """A league's states and records as the template starts them (the schedule is made on the first
+        schedule/list)."""
+        tpl = self.template()
+        db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
+                       [(league, t, tier, v) for (t, tier), v in self.default_states().items()])
+        for name, records in tpl.items():
+            if name == "schedule" or not isinstance(records, list):
+                continue
+            coll = TEMPLATE_COLLECTIONS.get(name, name)
+            rows = [(league, coll, doc_key(coll, d, i), json.dumps(d, ensure_ascii=False))
+                    for i, d in enumerate(records)]
+            db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
+            self.store.cache.pop((league, coll), None)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
+
+    def restart_for_template(self):
+        """Leagues made with a 30-team template when the template has 32 (a game with 32 NHL teams cannot
+        run them: their AHL keys, team counts and draft picks are the old ones): each starts again from the
+        template's first day, with its name, settings, GMs and their teams (NHL keys 0-29 are the same),
+        invites and news kept; its season so far (results, trades, signings, mail) is gone. Run at start,
+        once per league. Returns the leagues restarted."""
+        teams = self.template().get("nhlTeams", 30)
+        if teams != 32:
+            return []
+        done = []
+        with self.store.tx() as db:
+            for league, info in db.execute("SELECT id, info FROM gmc_leagues").fetchall():
+                info = json.loads(info)
+                if info.get("teams", 30) == teams:
+                    continue
+                news = db.execute("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'newsItems'",
+                                  (league,)).fetchall()
+                for table in ("gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
+                              "gmc_fixes"):
+                    db.execute(f"DELETE FROM {table} WHERE league = ?", (league,))
+                self.fill_league(db, league)
+                db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'newsItems', ?, ?)",
+                               [(league, k, d) for k, d in news])
+                info.update(teams=teams, season=0)
+                db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+                for coll in list(self.store.cache):
+                    if coll[0] == league:
+                        self.store.cache.pop(coll, None)
+                done.append(league)
+        if done:
+            log.warning("gmc: %d leagues restarted with %d NHL teams: %s", len(done), teams, done)
+        return done
 
     def team_meta(self, b):
         """Team Select's summary of each NHL team (the template's)."""

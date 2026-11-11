@@ -15,7 +15,8 @@
 
 #include "generated/default/nhllegacy_init.h"
 
-REX_EXTERN(__imp__sub_831746E0);
+// gmc32_sub_831746E0: the game's, with the 32-team change (tools/gmc32_gen.py).
+REX_EXTERN(gmc32_sub_831746E0);
 void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
 
 namespace {
@@ -55,7 +56,7 @@ extern "C" REX_FUNC(sub_831746E0) {
     }
   }
   GmcTraceAdvance(base, info, false);
-  __imp__sub_831746E0(ctx, base);
+  gmc32_sub_831746E0(ctx, base);
   GmcTraceAdvance(base, info, true);
 }
 

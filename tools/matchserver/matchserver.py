@@ -4258,6 +4258,8 @@ class MatchServer:
                 return xuid_for(user[1]) if user else None
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
+            self.gmc.restart_for_template()
             self.tunnel.gmc = self.gmc
         self.telemetry = None
         if telemetry_dir != "off":
