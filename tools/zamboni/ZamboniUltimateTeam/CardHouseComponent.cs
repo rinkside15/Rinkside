@@ -542,38 +542,35 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         if (request.mContextId == RequestContext.CARDHOUSE_STICKERBOOK_STATS_REQUEST_CONTEXT_YEAR)
         {
+            var leagueCounts = await HutManager.GetLeagueCardCountsAsync(userId, DeckType.CARDHOUSE_DECK_STICKERBOOK, PlayerTypes);
             foreach (var leagueId in await HutHelper.GetAllLeagueIds())
             {
                 var correction = 0;
                 if (leagueId is 0 or 1 or 2) correction = 2; //why? that's what I am wondering too
-                var playerCounts = await HutManager.GetTeamCardCountsAsync(userId, leagueId, DeckType.CARDHOUSE_DECK_STICKERBOOK, PlayerTypes);
+                leagueCounts.TryGetValue(leagueId, out var counts);
 
                 stats.Add(new StickerBookStatResult
                 {
                     mContextId = ResultContext.CARDHOUSE_STICKERBOOK_STAT_RESULT_CONTEXT_YEAR,
                     mContextValue = leagueId,
                     mTypeId = ResultType.CARDHOUSE_STICKERBOOK_STAT_RESULT_TYPE_PLAYERS_BRONZE,
-                    mValue = playerCounts.Values.Sum() + correction
+                    mValue = counts.Players + correction
                 });
-
-                var jerseyCounts = await HutManager.GetTeamCardCountsAsync(userId, leagueId, DeckType.CARDHOUSE_DECK_STICKERBOOK, CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT);
 
                 stats.Add(new StickerBookStatResult
                 {
                     mContextId = ResultContext.CARDHOUSE_STICKERBOOK_STAT_RESULT_CONTEXT_YEAR,
                     mContextValue = leagueId,
                     mTypeId = ResultType.CARDHOUSE_STICKERBOOK_STAT_RESULT_TYPE_KITS,
-                    mValue = jerseyCounts.Values.Sum()
+                    mValue = counts.Kits
                 });
-
-                var badgeCounts = await HutManager.GetTeamCardCountsAsync(userId, leagueId, DeckType.CARDHOUSE_DECK_STICKERBOOK, CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE);
 
                 stats.Add(new StickerBookStatResult
                 {
                     mContextId = ResultContext.CARDHOUSE_STICKERBOOK_STAT_RESULT_CONTEXT_YEAR,
                     mContextValue = leagueId,
                     mTypeId = ResultType.CARDHOUSE_STICKERBOOK_STAT_RESULT_TYPE_BADGES,
-                    mValue = badgeCounts.Values.Sum()
+                    mValue = counts.Badges
                 });
             }
 

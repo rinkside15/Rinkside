@@ -801,6 +801,41 @@ public static class HutManager
         return counts;
     }
 
+    // Each league's player, kit and badge cards at once (a league with none is missing).
+    public static async Task<Dictionary<int, (int Players, int Kits, int Badges)>> GetLeagueCardCountsAsync(long userId, DeckType deckType, CardSubType[] playerTypes)
+    {
+        var counts = new Dictionary<int, (int, int, int)>();
+
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        const string sql = @"
+            SELECT l.leagueid,
+                COUNT(*) FILTER (WHERE h.sub_type = ANY(@player_types)),
+                COUNT(*) FILTER (WHERE h.sub_type = @kit),
+                COUNT(*) FILTER (WHERE h.sub_type = @badge)
+            FROM hut_cards h
+            INNER JOIN fcc_leagues l ON h.team_id = l.teamid
+            WHERE h.user_id = @user_id
+            AND h.deck_type = @deck_type
+            GROUP BY l.leagueid";
+
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("user_id", userId);
+        cmd.Parameters.AddWithValue("deck_type", (int)deckType);
+        cmd.Parameters.AddWithValue("player_types", playerTypes.Select(s => (short)s).ToArray());
+        cmd.Parameters.AddWithValue("kit", (short)CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT);
+        cmd.Parameters.AddWithValue("badge", (short)CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE);
+
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            counts[reader.GetInt32(0)] = ((int)reader.GetInt64(1), (int)reader.GetInt64(2), (int)reader.GetInt64(3));
+        }
+
+        return counts;
+    }
+
     public static async Task<int> GetCardCountAsync(long userId, DeckType deckType, byte? formationId = null, bool onlyLegends = false, params CardSubType[] subTypes)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
