@@ -63,16 +63,10 @@ def check(game, cache):
             assert b"txtCopyright\0" in constants and b"TitleScreen_Copyright\0" not in constants
         print("PASS:", relative, "texture and untouched UI entries")
 
+    # The EA intro movie stays bound (the menus' music starts on the bootflow's movie path).
     relative = "fe/ion/game/pods/helpers/generalhelpers.big"
-    original = entries(game / "_compiled" / relative)
-    overlay = entries(cache / "guest" / relative)
-    assert original.keys() == overlay.keys()
-    for name in original.keys() - {"1"}:
-        assert original[name] == overlay[name], (relative, name)
-    before, after = unpack(original["1"]), unpack(overlay["1"])
-    assert before.replace(b"BOOTFLOW_MOVIES\0", b"BOOTFLOW_MOVIEX\0") == after
-    assert b"BOOTFLOW_MOVIES\0" not in after and b"EAlogo.vp6\0" in after
-    print("PASS:", relative, "EA intro movie unbound, everything else untouched")
+    assert not (cache / "guest" / relative).exists() or         entries(cache / "guest" / relative) == entries(game / "_compiled" / relative)
+    print("PASS:", relative, "untouched (EA intro movie and the menus' music)")
 
     relative = "fe/ion/game/components/nhl_proshopnotification.big"
     original = entries(game / "_compiled" / relative)
