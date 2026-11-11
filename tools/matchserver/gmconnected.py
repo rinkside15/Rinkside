@@ -340,6 +340,7 @@ class GmConnected:
         self._template = None
         self.identify = identify
         self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
+        self._by_conn = {}  # connection (ip:port) -> (persona, last request)
 
     def template(self):
         if self._template is None:
@@ -397,22 +398,23 @@ class GmConnected:
                           (league, persona)).fetchone() is not None
 
     # --- HTTP ------------------------------------------------------------------------------------
-    def handle(self, method, path, headers, raw, ip):
-        """(status, JSON-able or str) for one request."""
+    def handle(self, method, path, headers, raw, ip, conn=None):
+        """(status, JSON-able or str) for one request. `conn`: the game's connection (ip:port)
+        when known (identify_request)."""
+        me = self.identify_request(headers, ip, conn)
+        if me is None:
+            log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
+            return 401, {"error": "not signed in"}
         body = raw or b""
         if body and (headers.get("Content-Encoding") or "").lower() == "deflate":
-            try:
-                body = zlib.decompress(body)
-            except zlib.error:
-                body = zlib.decompress(body, -15)
+            body = inflate(body, MAX_BODY)
+            if body is None:
+                log.warning("gmc: %s %s from %d refused: over %d bytes inflated", method, path, me, MAX_BODY)
+                return 413, {"error": "too large"}
         try:
             b = json.loads(body) if body else {}
         except ValueError:
             b = {}
-        me = self.identify_request(headers, ip)
-        if me is None:
-            log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
-            return 401, {"error": "not signed in"}
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
@@ -430,17 +432,28 @@ class GmConnected:
             if took >= SLOW_REQUEST_SECONDS:
                 log.warning("gmc: slow request (%.1f s) %s %s", took, method, p)
 
-    def identify_request(self, headers, ip):
+    def identify_request(self, headers, ip, conn=None):
         """The request's player. The game sends its ticket on the first request of each connection only
         (src/online/online.cpp adds it as it goes out), and the proxy in front keeps a connection open, so
-        a later request on it carries none: that is the player whose ticket last came from that address.
+        a later request on it carries none: that is the player whose ticket last came on that connection.
         Answering it "not signed in" made the game say the RinkSide server is not available, until a
-        restart gave it new connections."""
+        restart gave it new connections. Without `conn` (a proxy that does not pass it) it is the player
+        whose ticket last came from that address, which players behind one address share."""
         me = self.identify(headers, ip)
         now = time.time()
         if me is not None:
             self._by_ip[ip] = (me, now)
+            if conn:
+                if len(self._by_conn) > MAX_CONNS:
+                    self._by_conn = {c: v for c, v in self._by_conn.items() if now - v[1] < CONN_IDENTITY_SECONDS}
+                self._by_conn[conn] = (me, now)
             return me
+        if conn:
+            seen = self._by_conn.get(conn)
+            if seen and now - seen[1] < CONN_IDENTITY_SECONDS:
+                self._by_conn[conn] = (seen[0], now)
+                return seen[0]
+            return None
         seen = self._by_ip.get(ip)
         if seen and now - seen[1] < IP_IDENTITY_SECONDS:
             return seen[0]
@@ -1210,6 +1223,15 @@ class GmConnected:
         return 200, {}
 
 
+def inflate(data, limit):
+    """zlib (or raw deflate) data inflated; None past `limit` bytes (a few KB can inflate to gigabytes)."""
+    try:
+        out = zlib.decompressobj().decompress(data, limit + 1)
+    except zlib.error:
+        out = zlib.decompressobj(-zlib.MAX_WBITS).decompress(data, limit + 1)
+    return out if len(out) <= limit else None
+
+
 def game_date(year, month, day):
     """A date in the game's terms (month and day count from 0)."""
     return datetime.date(year, month + 1, day + 1)
@@ -1272,6 +1294,11 @@ POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posT
 MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
+# A connection's ticket names its ticketless requests until it has been idle this long: past Caddy's
+# idle timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.
+CONN_IDENTITY_SECONDS = 15 * 60
+MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
+MAX_BODY = 16 << 20         # a request inflated (an advance uploads every team's players)
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
 # the GM, waiting for the next advance), and processed (the advance carries it out).

@@ -70,18 +70,45 @@ class GmConnectedTest(unittest.TestCase):
         self.svc.store.db.close()
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1"):
+    def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1", conn=None):
         data = json.dumps(body).encode() if body is not None else b""
         headers = {"X-Who": str(who)}
         if raw:  # as the game sends it
             data, headers["Content-Encoding"] = zlib.compress(data), "deflate"
-        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, ip)
+        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, ip, conn)
 
     def league_call(self, method, rest, body=None, **kw):
         return self.call(method, API.format(self.league) + rest, body, **kw)
 
     def test_needs_a_player(self):
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.9")[0], 401)
+
+    def test_body_is_inflated_only_for_a_player_and_within_the_cap(self):
+        # not inflated before the sender is known: garbage from nobody is refused, not parsed
+        headers = {"X-Who": "0", "Content-Encoding": "deflate"}
+        self.assertEqual(self.svc.handle("POST", "/nhl16_hm/2016/global/competition/list", headers,
+                                         b"not deflate", "10.0.0.9")[0], 401)
+        bomb = zlib.compress(b"[" + b" " * (gmconnected.MAX_BODY + 1) + b"]")
+        self.assertLess(len(bomb), 64 << 10)
+        headers["X-Who"] = "7"
+        self.assertEqual(self.svc.handle("POST", "/nhl16_hm/2016/" + API.format(self.league) + "team/info",
+                                         headers, bomb, "10.0.0.9")[0], 413)
+        raw_deflate = zlib.compressobj(wbits=-15)
+        body = raw_deflate.compress(json.dumps({"listTeamId": [1]}).encode()) + raw_deflate.flush()
+        teams = self.svc.handle("POST", "/nhl16_hm/2016/" + API.format(self.league) + "team/info",
+                                headers, body, "10.0.0.9")[1]["teams"]
+        self.assertEqual([t["teamId"] for t in teams], [1])
+
+    def test_ticketless_request_is_its_connections_player(self):
+        # behind one address, a ticketless request is the player whose ticket came on its connection
+        self.call("GET", "global/competition/list", who=8, ip="10.0.0.5", conn="10.0.0.5:4001")
+        self.call("GET", "global/competition/list", who=9, ip="10.0.0.5", conn="10.0.0.5:4002")
+        self.call("POST", "protected/global/competition/add", {"name": "Eight", "teamid": 1}, who=0,
+                  ip="10.0.0.5", conn="10.0.0.5:4001")
+        mine = self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"]
+        self.assertEqual([c["name"] for c in mine], ["Eight"])
+        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.5",
+                                   conn="10.0.0.5:4003")[0], 401)
 
     def test_ticketless_request_on_a_kept_connection(self):
         # the game sends its ticket on a connection's first request only: a later one from that
@@ -386,6 +413,16 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call({})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": "nope"})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": ticket}), (200, {"competition": []}))
+            # Through Caddy: the game's connection (X-RinkSide-Conn) names its ticketless requests'
+            # player; another connection from the same address is nobody, and so is a header that
+            # does not match the forwarded address.
+            proxied = {"X-Forwarded-For": "192.0.2.5", "X-RinkSide-Conn": "192.0.2.5:4001"}
+            self.assertEqual(call(dict(proxied, **{"X-RinkSide-Ticket": ticket}))[0], 200)
+            self.assertEqual(call(proxied)[0], 200)
+            self.assertEqual(call(dict(proxied, **{"X-RinkSide-Conn": "192.0.2.5:4002"}))[0], 401)
+            self.assertEqual(call({"X-Forwarded-For": "192.0.2.6", "X-RinkSide-Conn": "192.0.2.5:4001"})[0], 401)
+            # Without the header (a Caddy not yet updated): the address's last ticket, as before.
+            self.assertEqual(call({"X-Forwarded-For": "192.0.2.5"})[0], 200)
         finally:
             server.stop()
             server.accounts._db.close()

@@ -3728,6 +3728,16 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 return forwarded.split(",")[-1].strip()
             return peer
 
+        def _conn(self) -> str | None:
+            """The client's connection (ip:port): this one, or behind the local reverse proxy the one
+            it passes (X-RinkSide-Conn, tools/deploy/setup.sh) when its address is the forwarded one;
+            None from a proxy that does not pass it."""
+            peer, port = self.client_address[:2]
+            if peer not in ("127.0.0.1", "::1"):
+                return f"{peer}:{port}"
+            conn = self.headers.get("X-RinkSide-Conn", "")
+            return conn if conn and conn.rsplit(":", 1)[0].strip("[]") == self._ip() else None
+
         def _token(self) -> str:
             auth = self.headers.get("Authorization", "")
             return auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
@@ -3761,7 +3771,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
             <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
             raw = self._raw_body(MAX_LEAGUE_BODY)
-            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip())
+            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip(), self._conn())
             out = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
