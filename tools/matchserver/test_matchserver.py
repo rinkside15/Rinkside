@@ -23,6 +23,7 @@ import matchserver  # noqa: E402
 
 matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
 matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
+matchserver.ONLINE_CACHE_TTL = 0  # and /api/online
 
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
@@ -665,6 +666,31 @@ class MatchServerTest(unittest.TestCase):
         self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
                                       for k, (n, t) in self.server.accounts._seen.items()}
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+
+    def test_online_is_cached(self):
+        self.addCleanup(setattr, matchserver, "ONLINE_CACHE_TTL", matchserver.ONLINE_CACHE_TTL)
+        matchserver.ONLINE_CACHE_TTL = 60
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+        self.call("GET", "/api/online", token=self.register("Alice"))
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])  # the answer built before
+        self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)  # counted now
+        matchserver.ONLINE_CACHE_TTL = 0
+        self.assertEqual([p["username"] for p in self.call("GET", "/api/online")[1]["players"]], ["Alice"])
+
+    def test_avatars_query_uses_the_username_index(self):
+        db = self.server.accounts._db
+        self.register("MixedCase")
+        db.execute("UPDATE users SET discord_avatar = 'pic' WHERE username = 'MixedCase'")
+        db.commit()
+        ran = []
+        db.set_trace_callback(ran.append)
+        try:
+            self.assertEqual(self.server.accounts.avatars(["mixedcase", "MIXEDCASE", "nobody"]), {"mixedcase": "pic"})
+        finally:
+            db.set_trace_callback(None)
+        query = next(q for q in ran if "discord_avatar FROM users" in q)
+        plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query))
+        self.assertNotIn("SCAN", plan)
 
     def test_lobbies(self):
         # This test changes the server's state behind its back (scores, presence age): no cached answer.

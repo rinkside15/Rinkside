@@ -227,6 +227,7 @@ LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every vis
 # Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 # The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
 LOBBIES_INPUTS = ("/api/server/presence", "/api/live", "/api/server/telemetry")
+ONLINE_CACHE_TTL = 2.0  # /api/online is rebuilt at most this often (every game polls it every 10 s)
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
@@ -848,7 +849,7 @@ class Accounts:
                 chunk = names[i:i + 500]
                 rows = self._db.execute(
                     "SELECT username, discord_avatar FROM users WHERE discord_avatar IS NOT NULL "
-                    "AND lower(username) IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()
+                    "AND username IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()  # NOCASE: its index
                 out.update((r[0].lower(), r[1]) for r in rows)
         return out
 
@@ -3449,11 +3450,26 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 players_cache[:] = [time.monotonic(), seen, rows]
             return rows
 
-    def online_listing() -> dict:
-        """Who is online: signed in recently (RinkSide or the game's menus) or in a game
-        through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
+    # /api/online, as /api/lobbies: [built at (monotonic), JSON bytes]
+    online_cache: list = [float("-inf"), b""]
+    online_lock = threading.Lock()
+
+    def online_raw() -> bytes:
+        with online_lock:
+            if time.monotonic() - online_cache[0] >= ONLINE_CACHE_TTL:
+                online_cache[:] = [time.monotonic(), json.dumps(online_listing()).encode()]
+            return online_cache[1]
+
+    def online_names() -> tuple[set[str], set[str]]:
+        """(in a game through the tunnel, online): online is signed in recently (RinkSide or the
+        game's menus) or in a game."""
         playing = set(tunnel.online_users()) if tunnel else set()
-        names = sorted(set(accounts.seen_recently()) | playing, key=str.lower)
+        return playing, set(accounts.seen_recently()) | playing
+
+    def online_listing() -> dict:
+        """Who is online (online_names). `in_game` counts every game in the tunnel, signed in or not."""
+        playing, names = online_names()
+        names = sorted(names, key=str.lower)
         pics = accounts.avatars(names)
         return {"players": [{"username": n, "in_game": n in playing, "avatar": pics.get(n.lower(), ""),
                              "status": status_of(n, n in playing, True)} for n in names],
@@ -3990,7 +4006,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
                     out["online"] = tunnel.online_count() if tunnel else 0
-                    out["players_online"] = len(online_listing()["players"])
+                    out["players_online"] = len(online_names()[1])
                     self._send(200, out)
                 elif method == "POST" and path == "/api/live":
                     _, name = self._user()
@@ -4051,7 +4067,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                             self._user()
                         except ApiError:
                             pass
-                    self._send(200, online_listing())
+                    self._send_raw(200, online_raw())
                 elif method == "GET" and path.startswith("/api/players/"):
                     parts = [urllib.parse.unquote(p) for p in path[len("/api/players/"):].split("/")]
                     if len(parts) == 1:
