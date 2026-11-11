@@ -130,7 +130,9 @@ public class Database
                     user_id NUMERIC(20,0) NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (game_id, user_id)
-                );";
+                );
+                -- The EASHL stats read one player's rows (EashlStats).
+                CREATE INDEX IF NOT EXISTS reports_otp_user ON reports_otp (user_id);";
 
         using var cmd = new NpgsqlCommand(createTableQuery, conn);
         cmd.ExecuteNonQuery();
