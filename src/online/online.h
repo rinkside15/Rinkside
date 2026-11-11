@@ -77,6 +77,13 @@ bool InvitePickerOpen();
 // The game was handed a right-stick press (src/input_block.cpp): only a friends
 // list the game asks for right after opens.
 void NoteInviteButton();
+// The left stick in the online menus (not in gameplay) opens the invite list itself
+// instead of the game's own friends screen, whose rows draw empty
+// (src/input_block.cpp keeps the press from the game).
+bool LeftStickInvites();
+void OpenInvites();
+// Whether there is a game session to invite friends to (the list says to create one first).
+bool HasInviteSession();
 // False while the server is still sending the list.
 bool InvitePickerFriends(std::vector<InviteFriend>* out);
 void InviteToGame(uint64_t xuid);
