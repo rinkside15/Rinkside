@@ -104,7 +104,7 @@ public sealed class Dedicated
     private static readonly bool CatchUpEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_CATCHUP") != "0";
     private const int CatchUpBacklog = 4;
     // NHL_DEDICATED_TICKCLOCK=1: ticks on TickClock (30.000 Hz, no back-to-back ticks after a
-    // stall) from a thread above normal priority. Off: the Sleep(1) loop below.
+    // stall) from a thread above normal priority. Off: the Sleep loop below.
     private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
     private long _matchStartedMs = -1;
     private readonly SyncVote _syncVote = new();
@@ -216,7 +216,9 @@ public sealed class Dedicated
             }
             else
             {
-                Thread.Sleep(1);
+                // Wake about 1 ms before the deadline, then in 1 ms steps: as late as the old
+                // Sleep(1) loop, with a few wakes a tick instead of ~30.
+                Thread.Sleep(Math.Max(1, (int)(_nextTickDeadlineMs - _clock.Elapsed.TotalMilliseconds) - 1));
             }
         }
 
