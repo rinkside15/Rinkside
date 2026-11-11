@@ -1267,12 +1267,21 @@ void TunnelReceive() {
     std::memcpy(&packet.port, buf.data() + 12, 2);
     std::memcpy(&dport, buf.data() + 14, 2);
     packet.data.assign(buf.data() + 16, buf.data() + n);
+    // Wake the receives waiting on this port now, as WatchPendingRecvs would after its
+    // select (up to 5 ms later). It still catches a receive posted after this.
+    std::vector<uint32_t> events;
     {
       std::lock_guard lock(g_dgram_mutex);
       auto& queue = g_tunnel_in[dport];
       if (queue.size() < 512) queue.push_back(std::move(packet));
+      for (auto& [overlapped, op] : g_pending_recvs) {
+        if (!op.signaled && op.port && op.port == dport) {
+          op.signaled = true;
+          events.push_back(op.event);
+        }
+      }
     }
-    g_dgram_cv.notify_one();
+    for (uint32_t event : events) SignalEvent(event);
   }
 }
 
