@@ -340,6 +340,7 @@ class GmConnected:
         self._template = None
         self.identify = identify
         self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
+        self._active = {}  # persona -> when it last asked the league service (in_league)
 
     def template(self):
         if self._template is None:
@@ -352,6 +353,13 @@ class GmConnected:
                 pick_years(d)
             self._template = tpl
         return self._template
+
+    def in_league(self, persona, now=None):
+        """Whether a player (XUID) is in GM Connected: the game asks the league service on every
+        screen of it, so a request within ACTIVE_SECONDS means they are still there (RinkSide and
+        the website show "Playing GM Connected" instead of "In menus")."""
+        when = self._active.get(persona)
+        return when is not None and (now or time.time()) - when < ACTIVE_SECONDS
 
     def league_mates(self, a, b):
         """Whether two players (XUIDs) are members of one league: a GM's head-to-head game
@@ -413,6 +421,7 @@ class GmConnected:
         if me is None:
             log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
             return 401, {"error": "not signed in"}
+        self._active[me] = time.time()
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
@@ -1271,6 +1280,7 @@ GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posType (forward, defense, goalie)
 MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
+ACTIVE_SECONDS = 10 * 60  # a GM Connected request this recent: the player is in GM Connected (in_league)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or

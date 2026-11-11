@@ -92,6 +92,11 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual([c["name"] for c in mine], ["Mine"])
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
 
+    def test_in_league_while_asking(self):
+        self.assertTrue(self.svc.in_league(7))  # created the league in setUp
+        self.assertFalse(self.svc.in_league(9))
+        self.assertFalse(self.svc.in_league(7, now=self.svc._active[7] + gmconnected.ACTIVE_SECONDS + 1))
+
     def test_league_length_choices(self):
         reply = self.call("GET", "protected/global/yeartunable")[1]
         self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
@@ -386,6 +391,12 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call({})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": "nope"})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": ticket}), (200, {"competition": []}))
+            # a player using GM Connected shows as playing it, not "In menus"
+            self.assertTrue(server.gmc.in_league(server.accounts.xuid("Alice_1")))
+            server.accounts._seen[uid] = ("Alice_1", __import__("time").time())  # signed in
+            with urllib.request.urlopen(base + "/api/online", timeout=5) as r:
+                online = {p["username"]: p["status"] for p in json.loads(r.read())["players"]}
+            self.assertEqual(online["Alice_1"], "Playing GM Connected")
         finally:
             server.stop()
             server.accounts._db.close()
