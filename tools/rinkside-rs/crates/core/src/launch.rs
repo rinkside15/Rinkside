@@ -35,6 +35,12 @@ pub fn game_env(cfg: &Config) -> BTreeMap<String, String> {
     if !cfg.token.is_empty() {
         env.insert("NHL_ACCOUNT_TOKEN".into(), cfg.token.clone());
     }
+    // Cheat Happens' "Aurora" trainer puts a Vulkan layer into every Vulkan program; its own
+    // manifest turns it off with this variable. Every crash of one player's game, AMD RX 7800 XT
+    // with the layer loaded, was the GPU hanging and Windows resetting it ("device lost", four
+    // times on 2026-11-09/10), while a player with the same card, driver and settings and no
+    // layer never had one. A trainer has no place in an online game anyway.
+    env.insert("DISABLE_CH_LAYER".into(), "1".into());
     env
 }
 
@@ -151,6 +157,7 @@ mod env_tests {
         assert_eq!(cfg.id_name(), "Alice_1");
         // Offline, no account: the game's own default.
         assert!(!game_env(&Config::default()).contains_key("NHL_PROFILE_ID"));
+        assert_eq!(game_env(&Config::default())["DISABLE_CH_LAYER"], "1");
     }
 }
 

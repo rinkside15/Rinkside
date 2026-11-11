@@ -48,9 +48,12 @@ public sealed class SyncVote
     {
         if (!HasRecord(input)) return;
         var record = input.Payload.AsSpan(input.Payload.Length - RecordSize);
-        byte tag = record[0];
-        uint state = BinaryPrimitives.ReadUInt32BigEndian(record[4..]);
-        uint time = BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
+        Add(slot, record[0], BinaryPrimitives.ReadUInt32BigEndian(record[4..]),
+            BinaryPrimitives.ReadUInt32BigEndian(record[8..]), nowMs);
+    }
+
+    public void Add(byte slot, byte tag, uint state, uint time, long nowMs)
+    {
         if (!_byTime.TryGetValue(time, out var entry))
             _byTime[time] = entry = (nowMs, new Dictionary<byte, (byte, uint)>());
         entry.Records[slot] = (tag, state);
@@ -88,21 +91,34 @@ public sealed class SyncVote
             }
             foreach (var (slot, _) in groups.Skip(1).SelectMany(g => g))
             {
-                if (!_outOfStep.TryGetValue(slot, out var run))
+                if (!_outOfStep.ContainsKey(slot))
                 {
-                    run = (time, nowMs, 0);
+                    _outOfStep[slot] = (time, nowMs, 0);
                     Changed?.Invoke(slot, "out of step");
                     Logger.Warn($"DESYNC {name(slot)} out of step with {groups[0].Count()} of {voters} at game time {time} " +
                                 $"(slot tag/state: {Slots()})");
                 }
+                StillOut(slot, $"at game time {time} slot tag/state: {Slots()}");
+            }
+            // A player already out of step whose game sent nothing for this time has gone its own
+            // way: after a whistle or a goal its records come at other game times than everyone
+            // else's, so it is never outvoted again and was never dropped (prod 2026-11-11, game
+            // 2901: two players out of step from the opening faceoff played a game of their own
+            // for 2.5 minutes, their skaters wandering on everyone else's screen, until the lobby
+            // quit). It stays out of step until a record of its own agrees again. (Only a player
+            // already outvoted on its own state counts here, not one whose records are just late.)
+            if (groups[0].Count() >= 3)
+                foreach (var slot in _outOfStep.Keys.Where(s => players.Contains(s) && !records.ContainsKey(s)).ToList())
+                    StillOut(slot, $"no record of its own at game time {time}, which {groups[0].Count()} others agree on");
+
+            void StillOut(byte slot, string detail)
+            {
+                var run = _outOfStep[slot];
                 _outOfStep[slot] = run = (run.Time, run.Ms, run.Records + 1);
-                if (OutOfStepKickMs > 0 && nowMs - run.Ms >= OutOfStepKickMs)
-                {
-                    _outOfStep.Remove(slot);
-                    drop.Add((slot, $"its game is out of step with the other {groups[0].Count()} of {voters} " +
-                                    $"since game time {run.Time} ({run.Records} records, {nowMs - run.Ms} ms; at game time {time} " +
-                                    $"slot tag/state: {Slots()})"));
-                }
+                if (OutOfStepKickMs <= 0 || nowMs - run.Ms < OutOfStepKickMs) return;
+                _outOfStep.Remove(slot);
+                drop.Add((slot, $"its game is out of step with the other {groups[0].Count()} of {voters} " +
+                                $"since game time {run.Time} ({run.Records} records, {nowMs - run.Ms} ms; {detail})"));
             }
         }
 

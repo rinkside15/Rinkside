@@ -101,6 +101,10 @@ public sealed class ObserverStream
     private const int SnapLimit = 64 * 1024;
     // Is this the address of one of the match's players (Dedicated)? Checkpoints come only from them.
     public Func<IPAddress, bool>? IsPlayer { get; set; }
+    // For CheckpointCompare: the players at an address ("[id][ip][slot n]"), and how many play.
+    public Func<IPAddress, string>? PlayersAt { get; set; }
+    public Func<int>? PlayerCount { get; set; }
+    private readonly CheckpointCompare _compare = new();
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
     public static event Action<ulong, string, IPAddress>? Hello;
@@ -167,7 +171,7 @@ public sealed class ObserverStream
     private readonly AutoResetEvent _wake = new(false);
     // Checkpoints received, for the tick thread to append; the newest appended (its whole frame)
     // and its faceoff's record index.
-    private readonly ConcurrentQueue<byte[]> _snaps = new();
+    private readonly ConcurrentQueue<(byte[] Checkpoint, string Who)> _snaps = new();
     private volatile byte[]? _latestSnap;
     private uint _latestSnapX;
     private Thread? _fanOut;
@@ -236,7 +240,12 @@ public sealed class ObserverStream
     // Tick thread, once per tick after the round's frames: wakes the fan-out if anything is new.
     public void Kick()
     {
-        while (_snaps.TryDequeue(out var snap)) AppendSnap(snap);
+        while (_snaps.TryDequeue(out var snap))
+        {
+            _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
+            AppendSnap(snap.Checkpoint);
+        }
+        _compare.Judge(PlayerCount?.Invoke() ?? 0, _clock.ElapsedMilliseconds);
         if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
     }
 
@@ -565,7 +574,7 @@ public sealed class ObserverStream
         early.Slice(got, have).CopyTo(checkpoint);
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
-        _snaps.Enqueue(checkpoint);
+        _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
         await stream.WriteAsync("OK\n"u8.ToArray());
         tcp.Close();
     }
