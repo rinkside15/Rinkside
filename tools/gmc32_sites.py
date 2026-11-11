@@ -267,12 +267,40 @@ STAGES["C"] = STAGE_C
 
 # --- The mode switch: an offline league's set-up (its NHL list written in code) turns 32-team mode off. --------
 STAGE_MODE = [
+    before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",
+           "the front end opens a mode: GM Connected's series (kind 5) has 32 NHL teams"),
     before(0x82B28FB0, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
     before(0x82B3DFC8, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
 ]
 STAGES["mode"] = STAGE_MODE
 
+
+# --- Stage G: CNHLSeries::GetTeamIDsForDivisionId (0x82A783D8, the team pickers: GM Connected's Team Select) -----
+# It copies the division's teams onto its stack, 200 bytes each, room for 30 right under its saved registers: two
+# more teams would write over them. The frame grows by two teams.
+STAGE_G = [
+    imm(0x82A783E4, "stwu r1,-6160(r1)", -6160, -6560, "team picker: room for 32 teams on the stack"),
+    imm(0x82A786A4, "addi r1,r1,6160", 6160, 6560, "team picker: give the bigger frame back"),
+]
+STAGES["G"] = STAGE_G
+
+
+# --- GM Connected's Team Select (0x831FA2E0): its teams are a list written in code, 0, 2-29, 1 (Anaheim first,
+# Winnipeg in slot 1 last). With 32: 0, 2-31, 1 (Seattle and Vegas after Washington).
+STAGE_TEAM_SELECT = [
+    # GM Connected's own code (it is made before the front end opens GM Connected's series): always 32
+    imm(0x831FA378, "li r28,28", 28, 30, "Team Select: teams 2-31"),
+]
+STAGES["team select"] = STAGE_TEAM_SELECT
+
 # Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
 import os  # noqa: E402
+if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dropping
+    STAGES["notes"] = [
+        before(0x82A732F8, "mflr r12", "nhl_gmc32_note(0x82A732F8, ctx.r3.u32, uint32_t(ctx.lr));"),
+        before(0x82A1E910, "mflr r12", "nhl_gmc32_note(0x82A1E910, ctx.r5.u32, uint32_t(ctx.lr));"),
+        before(0x82A2F2B8, "mflr r12", "nhl_gmc32_note(0x82A2F2B8, ctx.r3.u32 << 16 | ctx.r4.u32, uint32_t(ctx.lr));"),
+        before(0x82A783D8, "mflr r12", "nhl_gmc32_note(0x82A783D8, ctx.r4.u32, uint32_t(ctx.lr));"),
+    ]
 if os.environ.get("GMC32_PROBES"):
     STAGES["probes"] = [probe(int(a, 16)) for a in open(os.environ["GMC32_PROBES"]).read().split()]
