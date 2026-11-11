@@ -207,10 +207,11 @@ public sealed class Dedicated
         {
             if (_clock.Elapsed.TotalMilliseconds >= _nextTickDeadlineMs)
             {
-                Logger.Trace($"ServerTick: {_ticksRun} Starts");
+                // NLog builds an interpolated message even with Trace off.
+                if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Starts");
                 Tick();
                 _nextTickDeadlineMs += _tickPeriodMs;
-                Logger.Trace($"ServerTick: {_ticksRun} Ends");
+                if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Ends");
                 _ticksRun++;
             }
             else
@@ -249,9 +250,9 @@ public sealed class Dedicated
                 worstLateMs = 0;
                 lastReanchorLogMs = _clock.ElapsedMilliseconds;
             }
-            Logger.Trace($"ServerTick: {_ticksRun} Starts");
+            if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Starts");
             Tick();
-            Logger.Trace($"ServerTick: {_ticksRun} Ends");
+            if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Ends");
             _ticksRun++;
         }
 
@@ -477,7 +478,7 @@ public sealed class Dedicated
                     lagSim.Pass(result.RemoteEndPoint, true, () => _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds)));
                 else
                     _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds));
-                Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
+                if (Logger.IsTraceEnabled) Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
             }
             catch (Exception ex)
             {
@@ -657,7 +658,7 @@ public sealed class Dedicated
                         case PlayerInputSubPacket playerInput:
                             // Test rigs: every input (Guaranteed ones end with the sender's
                             // sync-check record: tag byte, then two 32-bit values).
-                            if (LagSim.Instance is not null)
+                            if (LagSim.Instance is not null && Logger.IsDebugEnabled)
                                 Logger.Debug($"INPUTDUMP slot {player.Slot} t {_ticksRun} q {player.PendingInputCount} {playerInput.InputKind} {Convert.ToHexString(playerInput.Payload)}");
                             if (_matchStartedMs >= 0) _syncVote.Add(player.Slot, playerInput, now);
                             if (_matchStartedMs >= 0 && !_playStarted && SyncVote.HasRecord(playerInput))
