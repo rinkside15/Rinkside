@@ -15,7 +15,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <thread>
 #include <vector>
 
 #include <imgui.h>
@@ -48,12 +47,16 @@ class NhlRatingCard : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  private:
-  void Poll();
+  // Shared with the poller, which is not waited for: it may be in a request of up
+  // to 6 s, and finishes it after the card is gone.
+  struct Shared {
+    std::atomic<bool> stop{false};
+    std::mutex mutex;
+    std::optional<nhl::name_tags::RankedResult> pending;  // set by the poller
+  };
+  static void Poll(std::shared_ptr<Shared> shared);
 
-  std::thread poller_;
-  std::atomic<bool> stop_{false};
-  std::mutex mutex_;
-  std::optional<nhl::name_tags::RankedResult> pending_;  // set by the poller
+  std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
   std::optional<nhl::name_tags::RankedResult> shown_;
   double shown_at_ = 0;
 };
