@@ -56,22 +56,33 @@ impl HashCache {
 
     fn sha(&mut self, p: &Path) -> String {
         let Ok(meta) = std::fs::metadata(p) else { return String::new() };
-        let stamp = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos().to_string())
-            .unwrap_or_default();
         let key = p.to_string_lossy().into_owned();
         if let Some(hit) = self.cache.get(&key) {
-            if hit["size"].as_u64() == Some(meta.len()) && hit["time"].as_str() == Some(stamp.as_str()) {
+            if hit["size"].as_u64() == Some(meta.len()) && hit["time"].as_str() == Some(stamp(&meta).as_str()) {
                 return hit["sha"].as_str().unwrap_or("").to_string();
             }
         }
         let Ok(sha) = crate::sha256_file(p) else { return String::new() };
-        self.cache.insert(key, json!({"size": meta.len(), "time": stamp, "sha": sha}));
+        self.seed(p, &sha);
         sha
     }
+
+    /// Records the SHA-256 of a file just written (checked as it arrived), so
+    /// the next start doesn't hash it again.
+    fn seed(&mut self, p: &Path, sha: &str) {
+        if let Ok(meta) = std::fs::metadata(p) {
+            let entry = json!({"size": meta.len(), "time": stamp(&meta), "sha": sha});
+            self.cache.insert(p.to_string_lossy().into_owned(), entry);
+        }
+    }
+}
+
+fn stamp(meta: &std::fs::Metadata) -> String {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().to_string())
+        .unwrap_or_default()
 }
 
 impl Drop for HashCache {
@@ -152,7 +163,7 @@ pub fn run_update(
     let self_is_legacy = self_path.file_name().map(|n| n == LEGACY_LAUNCHER).unwrap_or(false);
 
     // 1. Download what differs, next to its target as <name>.new, checked.
-    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut staged: Vec<(PathBuf, PathBuf, &str)> = Vec::new();
     let count = files.len().max(1);
     for (i, f) in files.iter().enumerate() {
         progress.store((i * 1000 / count) as u32, Ordering::Relaxed);
@@ -178,11 +189,11 @@ pub fn run_update(
         }
         std::fs::write(&staged_file, &d.raw).map_err(|_| format!("can't write {rel}"))?;
         mark_executable(&staged_file);
-        staged.push((staged_file, target));
+        staged.push((staged_file, target, sha));
     }
 
     // 2. Swap them in. A running program (this launcher) is renamed, not overwritten.
-    for (from, to) in &staged {
+    for (from, to, sha) in &staged {
         let to_canonical = std::fs::canonicalize(to).unwrap_or(to.clone());
         if to_canonical == self_canonical {
             let _ = std::fs::rename(to, with_suffix(to, ".old"));
@@ -194,6 +205,7 @@ pub fn run_update(
                 to.file_name().unwrap_or_default().to_string_lossy()
             )
         })?;
+        hashes.seed(to, sha);
         r.changed += 1;
     }
 
@@ -202,7 +214,11 @@ pub fn run_update(
         for (from_rel, to_rel) in map {
             let to_rel = to_rel.as_str().unwrap_or("");
             let (Some(from), Some(to)) = (join_rel(app_dir, from_rel), join_rel(install, to_rel)) else { continue };
-            if !from.is_file() || hashes.sha(&from) == hashes.sha(&to) {
+            if !from.is_file() {
+                continue;
+            }
+            let sha = hashes.sha(&from);
+            if sha == hashes.sha(&to) {
                 continue;
             }
             let tmp = with_suffix(&to, ".new");
@@ -211,6 +227,7 @@ pub fn run_update(
                 let _ = std::fs::remove_file(&tmp);
                 return Err(format!("can't update the game's {to_rel} (close the game and try again)"));
             }
+            hashes.seed(&to, &sha);
             r.changed += 1;
         }
     }
