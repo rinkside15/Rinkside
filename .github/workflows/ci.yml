@@ -1,8 +1,8 @@
 # Checks on pushes to and pull requests into staging and master (GitHub-hosted
 # runners): the match server's tests, the tools' tests, the Blaze server build, the
-# deploy scripts, the Linux launcher, setup and installer. Feature branches get
-# their checks when they open a pull request into staging. The game is built by
-# hand (its recompiled code and SDK build are not in git).
+# deploy scripts (the Linux launcher, setup and installer are in ci-linux.yml).
+# Feature branches get their checks when they open a pull request into staging.
+# The game is built by hand (its recompiled code and SDK build are not in git).
 name: CI
 
 on:
@@ -82,32 +82,3 @@ jobs:
         run: |
           dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/x64
           dotnet publish BlazeServer.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/arm64
-
-  # The Linux programs (launcher and setup as AppImages, and the installer), on
-  # the oldest system they should run on.
-  rinkside-linux:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build libraries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config file libfuse2 \
-            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
-      - name: Rust and the Tauri CLI
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          cargo install tauri-cli --version "^2" --locked
-      - name: Build and test
-        run: bash tools/rinkside-rs/build-linux.sh
-      # Kept a week (each one is ~165 MB: 90 days of them filled the account's
-      # artifact storage and every upload failed). Releases don't need these:
-      # release.yml builds the Linux programs and attaches them to the release. A full
-      # storage quota must not fail the build and tests above.
-      - uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: rinkside-linux
-          path: tools/rinkside-rs/target/linux/
-          retention-days: 7
