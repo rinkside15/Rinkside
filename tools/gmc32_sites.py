@@ -262,6 +262,7 @@ STAGE_C = [
     count(0x82B4E870, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
     count(0x82B5DAAC, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
     count(0x83175900, "cmpwi cr6,r31,30", 30, 32, "an advance's end: every NHL team's salary record (32)"),
+    count(0x8317499C, "cmpwi cr6,r31,60", 60, 64, "an advance: the rosters of league teams 0-63"),
 ]
 STAGES["C"] = STAGE_C
 
@@ -309,6 +310,56 @@ STAGE_DAY_TEAMS = [
 ]
 STAGES["day teams"] = STAGE_DAY_TEAMS
 
+
+# --- Stage E: the calendar loader (0x82A0DB08) takes a league's team count from 0x82A07C78 (30 for the NHL kinds)
+# and reads every game whose home team is at or above it as the All-Star game (0x82A0E0C4): Vegas's and Seattle's
+# home games became an empty All-Star game and the advance's simulation never ended.
+STAGE_E = [
+    count(0x82A07C7C, "li r11,30", 30, 32, "calendar loader: 32 NHL teams (a home team past them is the All-Star game)"),
+    count(0x82A07CB4, "li r11,30", 30, 32, "calendar loader: 32 NHL teams (a home team past them is the All-Star game)"),
+]
+STAGES["E"] = STAGE_E
+
+
+# --- Stage P: roster upkeep. Loops of the league's daily work over NHL teams 0-29 and "an NHL team is below 30":
+# Seattle's and Vegas's rosters and lines were never checked, and a game of theirs ran short of players for ever.
+STAGE_P = [
+    count(0x82B4136C, "cmpwi cr6,r30,30", 30, 32, "daily roster and line check: 32 NHL teams"),
+    count(0x82BE04A0, "cmpwi cr6,r30,30", 30, 32, "teams to load: 32 NHL teams"),
+    count(0x829CA6F0, "cmpwi cr6,r3,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x829CA70C, "cmpwi cr6,r31,30", 30, 32, "32 NHL teams"),
+    count(0x829A88AC, "cmpwi cr6,r11,30", 30, 32, "roster clean-up: an NHL team, keys 0-31"),
+    count(0x829B1A24, "cmpwi cr6,r11,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x829AC228, "cmpwi cr6,r26,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82A6CCBC, "cmpwi cr6,r26,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B8EB60, "cmpwi cr6,r25,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B95790, "cmpwi cr6,r5,30", 30, 32, "an NHL team: keys 0-31"),
+]
+STAGES["P"] = STAGE_P
+
+
+# --- The team cache (*0x83BC7188, 92 bytes, made at 0x82A142D0): a "players loaded" flag per organisation at +60,
+# for -1 (free agents) and keys 0-29, and the loader asks for the next one not loaded among those 31: Seattle's and
+# Vegas's players were never loaded, their rosters came up empty, an advance wrote them back empty and their games
+# never ended. The cache grows by 4 bytes and keeps 33 flags.
+STAGE_TEAM_CACHE = [
+    imm(0x82A14308, "li r3,92", 92, 96, "team cache: flags for keys -1-31"),
+    imm(0x82A13B70, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A13834, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A14B08, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A079F8, "cmpwi cr6,r11,31", 31, 33, "team cache: the next organisation to load among -1-31"),
+]
+STAGES["team cache"] = STAGE_TEAM_CACHE
+
+
+# --- A league's load (0x82B4A540): after the NHL teams it loads the other league teams' rosters up to key 59
+# (0x82B4B704 / 0x82B4B7D8): 64 with 32 NHL and 32 AHL teams.
+STAGE_LOAD = [
+    count(0x82B4B704, "cmpwi cr6,r21,60", 60, 64, "league load: the league's teams up to key 63"),
+    count(0x82B4B7D8, "cmpwi cr6,r30,60", 60, 64, "league load: the league's teams up to key 63"),
+]
+STAGES["load"] = STAGE_LOAD
+
 # Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
 import os  # noqa: E402
 if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dropping
@@ -336,6 +387,8 @@ if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dro
         before(0x8295B7A8, "stw r3,668(r30)", "nhl_gmc32_note(0x8295B7A8, ctx.r3.u32, ctx.r28.u32);"),
         before(0x82940164, "stw r30,668(r31)", "nhl_gmc32_note(0x82940164, ctx.r30.u32, 0);"),
         before(0x82B09ED8, "mr r28,r3", "nhl_gmc32_note(0x82B09ED8, ctx.r3.u32, ctx.r11.u32);"),
+        before(0x82B28E08, "bl 0x82997bf0", "nhl_gmc32_note(0x82B28E08, ctx.r25.u32, ctx.r22.u32);"),
+        before(0x82B4B5A0, "cmpwi cr6,r21,0", "nhl_gmc32_note(0x82B4B5A0, ctx.r21.u32, 0);"),
         before(0x82A1E910, "mflr r12", "nhl_gmc32_note(0x82A1E910, ctx.r5.u32, uint32_t(ctx.lr));"),
         before(0x82A2F2B8, "mflr r12", "nhl_gmc32_note(0x82A2F2B8, ctx.r3.u32 << 16 | ctx.r4.u32, uint32_t(ctx.lr));"),
         before(0x82A783D8, "mflr r12", "nhl_gmc32_note(0x82A783D8, ctx.r4.u32, uint32_t(ctx.lr));"),
