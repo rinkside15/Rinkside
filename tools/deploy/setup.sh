@@ -258,6 +258,17 @@ $domain {
 		}
 	}
 	${bot_route}handle {
+		# Pages and the API's JSON go out compressed; not the rink's event stream, which is
+		# sent as it happens.
+		encode zstd gzip {
+			match {
+				header Content-Type text/html*
+				header Content-Type text/css*
+				header Content-Type text/javascript*
+				header Content-Type application/json*
+				header Content-Type image/svg+xml*
+			}
+		}
 		reverse_proxy 127.0.0.1:8470
 	}
 }
@@ -267,7 +278,11 @@ $domain {
 # is not the site above.
 :80 {
 	handle /nhl16_hm/* {
-		reverse_proxy 127.0.0.1:8470
+		# The game's connection (ip:port): the game sends its ticket on a connection's first
+		# request only, and the match server knows the later ones' player by it.
+		reverse_proxy 127.0.0.1:8470 {
+			header_up X-RinkSide-Conn {http.request.remote}
+		}
 	}
 	handle {
 		respond 404
@@ -277,6 +292,14 @@ EOF
   systemctl enable caddy >/dev/null 2>&1 || true
   # A reload keeps open connections; a restart only when Caddy isn't running.
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
+fi
+
+# The services log to the journal: at most 1 GB of it is kept (it grew past 3 GB).
+journald_conf="$(printf '[Journal]\nSystemMaxUse=1G')"
+if [ "$(cat /etc/systemd/journald.conf.d/rinkside.conf 2>/dev/null)" != "$journald_conf" ]; then
+  mkdir -p /etc/systemd/journald.conf.d
+  printf '%s\n' "$journald_conf" > /etc/systemd/journald.conf.d/rinkside.conf
+  systemctl restart systemd-journald
 fi
 
 systemctl daemon-reload
