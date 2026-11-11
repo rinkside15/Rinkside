@@ -83,12 +83,12 @@ if ($LASTEXITCODE) { throw "tar failed" }
 scp @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
 # Unpack the version first; replacing manifest.json is the switch to it.
-# Old versions are removed (all but the previous one); the download, picture and
-# Linux folders are not versions.
+# Old versions are removed (all but the newest other one, by version order); only
+# folders named like a version count, not download, art or linux.
 ssh @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
     "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d $remote/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | grep -v '/linux/' | head -n -1 | xargs -r rm -rf")
+    "rm -rf $Version.new ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {
