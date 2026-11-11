@@ -30,11 +30,34 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config file libfuse2 \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
-      - name: Rust and the Tauri CLI
+      - name: Rust
+        id: rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          cargo install tauri-cli --version "^2" --locked
+          v=$(cargo search tauri-cli --limit 1 | sed -n 's/^tauri-cli = "\([^"]*\)".*/\1/p')
+          test -n "$v"
+          echo "tauri=$v" >> "$GITHUB_OUTPUT"
+      # The newest 2.x tauri-cli, as `cargo install --version ^2` picks; built
+      # once per version instead of every run (~5 minutes).
+      - uses: actions/cache@v4
+        id: tauri-cli
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-${{ runner.os }}-${{ steps.rust.outputs.tauri }}
+      - name: Tauri CLI
+        if: steps.tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "=${{ steps.rust.outputs.tauri }}" --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/rinkside-rs/target
+            !tools/rinkside-rs/target/linux
+            !tools/rinkside-rs/target/release/bundle
+          key: cargo-${{ runner.os }}-${{ hashFiles('tools/rinkside-rs/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
       - name: Build and test
         run: bash tools/rinkside-rs/build-linux.sh
       # Kept a week (each one is ~165 MB: 90 days of them filled the account's
