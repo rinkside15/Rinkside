@@ -418,7 +418,8 @@ class GmConnected:
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
-        log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])  # matchserver.py -v
+        if log.isEnabledFor(logging.DEBUG):  # matchserver.py -v; str() of a big upload takes 100+ ms
+            log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])
         started = time.monotonic()
         try:
             return self.route(method, p, q, b, me)
