@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using Blaze3SDK.Blaze.GameReporting;
@@ -16,7 +17,7 @@ public class Database
     public readonly static string ConnectionString = Program.ZamboniConfig.DatabaseConnectionString;
     public readonly bool isEnabled;
 
-    private static readonly Dictionary<string, HashSet<string>> _knownColumns = new();
+    private static readonly ConcurrentDictionary<string, HashSet<string>> _knownColumns = new();
     private static readonly Dictionary<string, string> ColumnRenames = new() { ["ctid"] = "ct_id" };
 
     private ulong fallbackGameIdCounter = 1;
@@ -576,19 +577,22 @@ public class Database
         _ => "TEXT",
     };
 
+    // A table's columns, read once; only EnsureColumn adds any. A set handed out never changes (an
+    // added column replaces it), so the EASHL stats can read one while a report is written.
+    public static async Task<IReadOnlySet<string>> Columns(NpgsqlConnection conn, string table)
+    {
+        if (_knownColumns.TryGetValue(table, out var cols)) return cols;
+        return _knownColumns.GetOrAdd(table, await LoadColumns(conn, table));
+    }
+
     private static async Task EnsureColumn(NpgsqlConnection conn, string table, string column, object? sampleValue)
     {
-        if (!_knownColumns.TryGetValue(table, out var cols))
-        {
-            _knownColumns[table] = cols = await LoadColumns(conn, table);
-        }
-
-        if (cols.Contains(column)) return;
+        if ((await Columns(conn, table)).Contains(column)) return;
 
         string type = InferType(sampleValue);
         await using var cmd = new NpgsqlCommand($"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"{column}\" {type}", conn);
         await cmd.ExecuteNonQueryAsync();
-        cols.Add(column);
+        _knownColumns.AddOrUpdate(table, _ => new HashSet<string> { column }, (_, cols) => new HashSet<string>(cols) { column });
     }
 
     private static async Task<HashSet<string>> LoadColumns(NpgsqlConnection conn, string table)
