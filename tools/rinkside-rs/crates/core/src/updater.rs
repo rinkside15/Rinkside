@@ -7,12 +7,13 @@
 //! the install folder ("install" in the manifest).
 
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::http;
 use crate::paths;
-use crate::sha256_hex;
 
 /// The server folder this system's releases are published in.
 pub fn channel() -> &'static str {
@@ -109,6 +110,42 @@ fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Downloads `path` into `file`, hashing it on the way (the game program is
+/// 100+ MB): its SHA-256, or what went wrong. Network failures are retried.
+fn download(server: &str, path: &str, token: &str, file: &Path) -> Result<String, String> {
+    let file = std::fs::File::create(file).map_err(|_| "can't write it".to_string())?;
+    let mut out = Hashing { file, hasher: Sha256::new() };
+    let d = http::retrying(|| {
+        // A retry starts the file over.
+        let _ = out.file.set_len(0);
+        let _ = out.file.rewind();
+        out.hasher = Sha256::new();
+        http::get_to(server, path, token, &mut out)
+    });
+    if d.ok() {
+        Ok(crate::hex(&out.hasher.finalize()))
+    } else {
+        Err(d.error)
+    }
+}
+
+struct Hashing {
+    file: std::fs::File,
+    hasher: Sha256,
+}
+
+impl Write for Hashing {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.file.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Programs and scripts a Linux release carries need the executable bit; the
 /// download doesn't keep it.
 #[cfg(unix)]
@@ -174,20 +211,26 @@ pub fn run_update(
         }
         let Some(target) = join_rel(app_dir, rel) else { continue };
         if hashes.sha(&target) == sha {
+            let _ = std::fs::remove_file(with_suffix(&target, ".new"));
             continue;
         }
-        let d = get(&format!("{}/{}", channel(), http::url_path(&format!("{}/{rel}", r.version))));
-        if !d.ok() {
-            return Err(format!("downloading {rel}: {}", d.error));
-        }
-        if sha256_hex(&d.raw) != sha {
-            return Err(format!("{rel} arrived damaged; try again"));
-        }
         let staged_file = with_suffix(&target, ".new");
-        if let Some(parent) = staged_file.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        // A download an earlier start finished but couldn't swap in (the game
+        // was running) is used again; a partial or outdated one is replaced.
+        if crate::sha256_file(&staged_file).ok().as_deref() != Some(sha) {
+            if let Some(parent) = staged_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let path = format!("{}/{}", channel(), http::url_path(&format!("{}/{rel}", r.version)));
+            let got = download(server, &path, token, &staged_file);
+            if got.as_deref() != Ok(sha) {
+                let _ = std::fs::remove_file(&staged_file);
+                return Err(match got {
+                    Ok(_) => format!("{rel} arrived damaged; try again"),
+                    Err(e) => format!("downloading {rel}: {e}"),
+                });
+            }
         }
-        std::fs::write(&staged_file, &d.raw).map_err(|_| format!("can't write {rel}"))?;
         mark_executable(&staged_file);
         staged.push((staged_file, target, sha));
     }
@@ -272,52 +315,44 @@ pub fn packaged_release(app_dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
+    use crate::http::serve;
+    use crate::sha256_hex;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicU32;
 
-    /// Serves `answers` (body bytes, one connection each) and hands back each request's head.
-    fn serve(answers: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<Vec<String>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let t = std::thread::spawn(move || {
-            let mut heads = Vec::new();
-            for body in answers {
-                let (mut s, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(s.try_clone().unwrap());
-                let mut head = String::new();
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                        break;
-                    }
-                    head.push_str(&line.to_ascii_lowercase());
-                }
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = s.write_all(&body);
-                heads.push(head);
-            }
-            heads
-        });
-        (base, t)
+    fn manifest() -> Vec<u8> {
+        serde_json::json!({"version": "1.0", "files": [{"path": "a.txt", "sha256": sha256_hex(b"hi")}]})
+            .to_string()
+            .into_bytes()
     }
 
-    fn update(token: &str) -> Vec<String> {
-        let dir = std::env::temp_dir().join(format!("rinkside-update-test-{}-{}", std::process::id(), token.len()));
-        let _ = std::fs::create_dir_all(&dir);
-        let manifest = serde_json::json!({"version": "1.0", "files": [{"path": "a.txt", "sha256": crate::sha256_hex(b"hi")}]});
-        let (base, server) = serve(vec![manifest.to_string().into_bytes(), b"hi".to_vec()]);
-        let r = super::run_update(&base, &dir, None, dir.join("hashes.json"), &AtomicU32::new(0), token);
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rinkside-update-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Runs an update of a.txt ("hi") against `answers`: the result and the requests' heads.
+    fn update(dir: &Path, answers: Vec<(u16, Vec<u8>)>, token: &str) -> (Result<super::UpdateResult, String>, Vec<String>) {
+        let (base, server) = serve(answers);
+        let r = super::run_update(&base, dir, None, dir.join("hashes.json"), &AtomicU32::new(0), token);
+        (r, server.join().unwrap())
+    }
+
+    fn updated(token: &str) -> Vec<String> {
+        let dir = test_dir(&format!("token{}", token.len()));
+        let (r, heads) = update(&dir, vec![(200, manifest()), (200, b"hi".to_vec())], token);
         assert_eq!(r.unwrap().changed, 1);
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hi");
         let _ = std::fs::remove_dir_all(&dir);
-        server.join().unwrap()
+        heads
     }
 
     #[test]
     fn sends_the_token_with_the_manifest_and_files() {
         // The staging server serves updates to signed-in devs only.
-        let heads = update("tok123");
+        let heads = updated("tok123");
         assert_eq!(heads.len(), 2);
         assert!(heads.iter().all(|h| h.contains("authorization: bearer tok123\r\n")), "{heads:?}");
     }
@@ -325,6 +360,70 @@ mod tests {
     #[test]
     fn works_signed_out() {
         // Production serves updates to anyone.
-        assert!(update("").iter().all(|h| !h.contains("authorization")));
+        assert!(updated("").iter().all(|h| !h.contains("authorization")));
+    }
+
+    #[test]
+    fn retries_a_dropped_download() {
+        let dir = test_dir("retry");
+        let (r, heads) = update(&dir, vec![(200, manifest()), (0, vec![]), (200, b"hi".to_vec())], "");
+        assert_eq!(r.unwrap().changed, 1);
+        assert_eq!(heads.len(), 3);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hi");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_file_fails_without_retrying_and_leaves_no_new_file() {
+        let dir = test_dir("missing");
+        let (r, heads) = update(&dir, vec![(200, manifest()), (404, vec![])], "");
+        assert!(r.unwrap_err().contains("a.txt"));
+        assert_eq!(heads.len(), 2);
+        assert!(!dir.join("a.txt.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reuses_a_finished_new_file() {
+        let dir = test_dir("reuse");
+        std::fs::write(dir.join("a.txt.new"), b"hi").unwrap();
+        let (r, heads) = update(&dir, vec![(200, manifest())], "");
+        assert_eq!(r.unwrap().changed, 1);
+        assert_eq!(heads.len(), 1, "downloaded again: {heads:?}");
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hi");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replaces_a_stale_new_file() {
+        let dir = test_dir("stale");
+        std::fs::write(dir.join("a.txt.new"), b"half").unwrap();
+        let (r, _) = update(&dir, vec![(200, manifest()), (200, b"hi".to_vec())], "");
+        assert_eq!(r.unwrap().changed, 1);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hi");
+        assert!(!dir.join("a.txt.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removes_a_new_file_left_for_a_current_file() {
+        let dir = test_dir("current");
+        std::fs::write(dir.join("a.txt"), b"hi").unwrap();
+        std::fs::write(dir.join("a.txt.new"), b"half").unwrap();
+        let (r, _) = update(&dir, vec![(200, manifest())], "");
+        assert_eq!(r.unwrap().changed, 0);
+        assert!(!dir.join("a.txt.new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembers_the_hash_of_what_it_swapped_in() {
+        let dir = test_dir("seed");
+        let (r, _) = update(&dir, vec![(200, manifest()), (200, b"hi".to_vec())], "");
+        r.unwrap();
+        let cache: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("hashes.json")).unwrap()).unwrap();
+        let key = dir.join("a.txt").to_string_lossy().into_owned();
+        assert_eq!(cache[&key]["sha"], sha256_hex(b"hi"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
