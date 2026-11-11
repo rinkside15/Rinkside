@@ -35,11 +35,13 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          v=$(cargo search tauri-cli --limit 1 | sed -n 's/^tauri-cli = "\([^"]*\)".*/\1/p')
+          v=$(cargo info tauri-cli@2 | sed -n 's/^version: \([^ ]*\).*/\1/p')
           test -n "$v"
           echo "tauri=$v" >> "$GITHUB_OUTPUT"
-      # The newest 2.x tauri-cli, as `cargo install --version ^2` picks; built
-      # once per version instead of every run (~5 minutes).
+          echo "rustc=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # The newest 2.x tauri-cli, as `cargo install --version ^2` picks (cargo
+      # search would give a 3.0 alpha); built once per version instead of every
+      # run (~5 minutes).
       - uses: actions/cache@v4
         id: tauri-cli
         with:
@@ -56,8 +58,9 @@ jobs:
             tools/rinkside-rs/target
             !tools/rinkside-rs/target/linux
             !tools/rinkside-rs/target/release/bundle
-          key: cargo-${{ runner.os }}-${{ hashFiles('tools/rinkside-rs/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          # A new rustc rebuilds everything: don't restore another one's target.
+          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/rinkside-rs/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-
       - name: Build and test
         run: bash tools/rinkside-rs/build-linux.sh
       # Only master's, kept a day (each is ~165 MB: 90 days of them filled the
