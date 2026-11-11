@@ -295,7 +295,7 @@ class GmConnectedTest(unittest.TestCase):
 
     def test_only_a_few_leagues_stay_parsed(self):
         leagues = [self.league] + [self.call("POST", "protected/global/competition/add", {"name": f"L{n}", "teamid": 0})[1]
-                                   ["competitionId"] for n in range(4)]
+                                   ["competitionId"] for n in range(gmconnected.Store.CACHED_LEAGUES + 1)]
         for league in leagues:
             self.call("GET", API.format(league) + "team/0/players")
         cached = {key[0] for key in self.svc.store.cache}

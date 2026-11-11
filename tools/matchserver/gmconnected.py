@@ -65,9 +65,9 @@ class Store:
     """The leagues, in SQLite: leagues (info, settings), members, states, and every other record
     as a JSON document in a collection (players by playerId, teams by teamId, ...)."""
 
-    # Leagues whose records stay parsed in memory: a league's players alone are ~60 MB parsed, and
-    # the server (2 GB, shared with Blaze) swapped with every league ever opened kept.
-    CACHED_LEAGUES = 3
+    # Leagues whose records stay parsed in memory: a league is ~30 MB parsed (doc_map), and the
+    # server (2 GB, shared with Blaze) swapped with every league ever opened kept.
+    CACHED_LEAGUES = 6
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -622,8 +622,11 @@ class GmConnected:
         key = (league, coll)
         self.store.used(league)
         if key not in self.store.cache:
-            self.store.cache[key] = {k: json.loads(d) for k, d in db.execute(
-                "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))}
+            rows = db.execute("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchall()
+            # One parse for the collection: its records then share their field names' strings (parsed
+            # one by one, a league's players took 52 MB instead of 22).
+            docs = json.loads("[" + ",".join(d for _, d in rows) + "]")
+            self.store.cache[key] = dict(zip((k for k, _ in rows), docs))
         return self.store.cache[key]
 
     def docs(self, db, league, coll):
