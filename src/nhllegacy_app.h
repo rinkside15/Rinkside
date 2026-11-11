@@ -20,6 +20,7 @@
 #include "branding.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1108,8 +1109,17 @@ class NhllegacyApp : public rex::ReXApp {
     }
   }
 
+  // The SDK flushes the log file after every info line: ~20 us on whichever thread
+  // logs, the sim and GPU threads included. Flush on warnings and once a second
+  // instead; the crash report flushes the log first (src/crash_report.cpp).
+  void OnPostInitLogging() override {
+    spdlog::apply_all([](const std::shared_ptr<spdlog::logger>& logger) {
+      logger->flush_on(spdlog::level::warn);
+    });
+    spdlog::flush_every(std::chrono::seconds(1));
+  }
+
   // Other available hooks:
-  // void OnPostInitLogging() override {}
   // void OnLoadXexImage(std::string& xex_image) override {}
   // void OnCreateDialogs(ui::ImGuiDrawer* drawer) override {}
 
