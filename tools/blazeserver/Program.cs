@@ -26,7 +26,10 @@ internal class Program
     public static ZamboniConfig ZamboniConfig;
     public static Database Database;
 
-    public static readonly string PublicIp = new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim();
+    // Asked of an outside service only when CoreServerIp is auto: with an address set by hand
+    // Blaze starts with no internet.
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    public static string PublicIp => publicIp.Value;
     public static string GameServerIp;
 
     private static ZamboniCoreServer core;
@@ -234,7 +237,7 @@ internal class Program
 
                 case "status":
                     Logger.Info(Name);
-                    Logger.Info("Server running on ip: " + GameServerIp + " (" + PublicIp + ")");
+                    Logger.Info("Server running on ip: " + GameServerIp);
                     Logger.Info("GameServerPort port: " + ZamboniConfig.CoreServerPort);
                     Logger.Info("Redirector port: " + RedirectorPort);
                     Logger.Info("Online Players: " + ServerManager.GetServerPlayers().Count);

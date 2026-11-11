@@ -15,7 +15,9 @@ namespace ZamboniGameServerProvider;
 public class GameServerProvider
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
-    public static readonly string PublicIp = new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim();
+    // Asked of an outside service only when Config.PublicIp is auto (as Program.PublicIp in Blaze).
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    public static string PublicIp => publicIp.Value;
 
     public static GameServerProviderConfig Config = null!;
 
