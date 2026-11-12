@@ -124,8 +124,11 @@ production - passwords and tokens travel in request bodies/headers):
            (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
            "rooms": the lobby rooms and their members' names)
-           {"players": {username: status}} -> {"players": count}; shown as "status" in
-           /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
+           {"players": {username: status}} -> {"players": count, "outdated": [lower-case usernames
+           whose game is on an older release]}; shown as "status" in /api/online, /api/players and
+           /api/friends ("In launcher" / "In menus" otherwise). A Blaze slot (blue/green deploys)
+           names itself with X-Blaze-Slot (or "slot") and says "draining": true while it lets its
+           matches finish; each slot's report is kept apart and merged for every reader
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
     POST   /api/ticklog/<uuid>?offset=N (X-Node, X-Node-Mac; whole JSON lines <= 64 KB) -> {"size"}: a
@@ -2027,18 +2030,18 @@ class Relay(threading.Thread):
 
 class Presence:
     """What each player is doing, as the Blaze server last said ("In menus", "Queue: Ranked",
-    "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only."""
+    "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only. With several Blaze slots
+    (blue/green deploys) each reports apart (X-Blaze-Slot) and every reader sees them merged;
+    a slot that stops reporting drops out after PRESENCE_TTL. No slot is the slot ""."""
 
     ROOM_KINDS = ("versus", "team_play", "player")
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._statuses: dict[str, str] = {}  # lower-case username -> status
-        self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
-        self._games: list[dict] = []         # the games going on, likewise
-        self._game_players: dict[int, frozenset[str]] = {}
-        self._games_playing: set[int] = set()  # being played (Blaze IN_GAME), not in their lobby
-        self._at = 0.0
+        # slot -> {"statuses": lower-case username -> status, "rooms", "games", "game_players":
+        # game id -> lower-case names, "playing": game ids being played (Blaze IN_GAME, not their
+        # lobby), "draining": the slot takes no new games, "at": when it reported}
+        self._slots: dict[str, dict] = {}
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
 
@@ -2072,7 +2075,7 @@ class Presence:
     def _names(value, limit=24) -> list[str]:
         return [str(n)[:40] for n in value or [] if isinstance(n, str) and n][:limit] if isinstance(value, list) else []
 
-    def update(self, players, rooms=None, games=None) -> int:
+    def update(self, players, rooms=None, games=None, slot: str = "", draining: bool = False) -> int:
         if not isinstance(players, dict):
             raise ApiError(400, "players must be an object of username -> status")
         statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
@@ -2112,56 +2115,80 @@ class Presence:
                          "capacity": g["capacity"] if isinstance(g.get("capacity"), int) and 0 < g["capacity"] <= 64 else 0,
                          "players": names, "clubs": clubs})
         with self._lock:
-            self._statuses, self._at = statuses, time.time()
-            if rooms is not None:
-                self._rooms = kept[:100]
-            if games is not None:
-                self._games = live[:100]
-                self._game_players = game_players
-                self._games_playing = playing
+            old = self._slots.get(slot) or {"rooms": [], "games": [], "game_players": {}, "playing": set()}
+            self._slots[slot] = {"statuses": statuses, "at": time.time(), "draining": draining is True,
+                                 "rooms": kept[:100] if rooms is not None else old["rooms"],
+                                 "games": live[:100] if games is not None else old["games"],
+                                 "game_players": game_players if games is not None else old["game_players"],
+                                 "playing": playing if games is not None else old["playing"]}
         return len(statuses)
 
-    def any_games(self) -> bool:
-        """Whether the Blaze server lists any game now (no copying)."""
+    def _fresh(self) -> list[dict]:
+        """The slots still reporting, the latest report last (it wins a player two slots list:
+        one moving to the new slot). Called holding the lock."""
+        now = time.time()
+        return sorted((s for s in self._slots.values() if now - s["at"] <= PRESENCE_TTL), key=lambda s: s["at"])
+
+    def snapshot(self) -> dict:
+        """The slots' reports as JSON, ages instead of times (clocks differ between machines):
+        a tunnel process (--role tunnel) pulls them for invites and voice."""
+        now = time.time()
         with self._lock:
-            return bool(self._games) and time.time() - self._at <= PRESENCE_TTL
+            return {k: dict(s, at=None, age=now - s["at"], playing=sorted(s["playing"]),
+                            game_players={str(g): sorted(p) for g, p in s["game_players"].items()})
+                    for k, s in self._slots.items()}
+
+    def load(self, snapshot: dict) -> None:
+        """Takes the api process's snapshot() in place of its own reports."""
+        now = time.time()
+        slots = {str(k): dict(s, at=now - float(s["age"]), playing=set(s["playing"]),
+                              game_players={int(g): frozenset(p) for g, p in s["game_players"].items()})
+                 for k, s in snapshot.items()}
+        with self._lock:
+            self._slots = slots
+
+    def _statuses(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for s in self._fresh():
+            out.update(s["statuses"])
+        return out
+
+    def any_games(self, slot: str | None = None) -> bool:
+        """Whether the Blaze server (one slot, or any) lists any game now (no copying)."""
+        with self._lock:
+            return any(s["games"] for k, s in self._slots.items()
+                       if (slot is None or k == slot) and time.time() - s["at"] <= PRESENCE_TTL)
 
     def games(self) -> list[dict]:
         """The games going on; none once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return []
             return [dict(g, players=list(g["players"]),
                          clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
-                    for g in self._games]
+                    for s in self._fresh() for g in s["games"]]
 
     def game_players(self, game_id: int) -> frozenset[str] | None:
         """The players in a game, or None once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return self._game_players.get(game_id)
+            return next((s["game_players"][game_id] for s in reversed(self._fresh())
+                         if game_id in s["game_players"]), None)
 
     def game_playing(self, game_id: int) -> bool:
         """The game's match is on (from loading to the end; not its lobby)."""
         with self._lock:
-            return time.time() - self._at <= PRESENCE_TTL and game_id in self._games_playing
+            return any(game_id in s["playing"] for s in self._fresh())
 
     def game_of(self, username: str) -> int | None:
         """The game a player is in (the first, should the Blaze server list them in two)."""
         name = username.lower()
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return next((g for g, players in self._game_players.items() if name in players), None)
+            return next((g for s in reversed(self._fresh()) for g, players in s["game_players"].items()
+                         if name in players), None)
 
     def queues(self) -> dict[str, int]:
         """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return {}
             counts: dict[str, int] = {}
-            for status in self._statuses.values():
+            for status in self._statuses().values():
                 if status.startswith("Queue: "):
                     counts[status[7:]] = counts.get(status[7:], 0) + 1
             return counts
@@ -2171,23 +2198,24 @@ class Presence:
         game session, friends or not: EASHL > Lobby's Invite to Game)."""
         a, b = a.lower(), b.lower()
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return False
-            return any(a in names and b in names
-                       for names in ({m.lower() for m in r["members"]} for r in self._rooms))
+            return any(a in names and b in names for s in self._fresh()
+                       for names in ({m.lower() for m in r["members"]} for r in s["rooms"]))
 
     def rooms(self) -> list[dict]:
         """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return []
-            return [dict(r, members=list(r["members"])) for r in self._rooms]
+            return [dict(r, members=list(r["members"])) for s in self._fresh() for r in s["rooms"]]
 
     def get(self, username: str) -> str | None:
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return self._statuses.get(username.lower())
+            return self._statuses().get(username.lower())
+
+    def draining(self, username: str) -> bool:
+        """The player is on a slot that is draining (an update waits for its matches to end):
+        the slot reporting them last says so."""
+        name = username.lower()
+        with self._lock:
+            return next((s["draining"] for s in reversed(self._fresh()) if name in s["statuses"]), False)
 
 
 class GlobalChat:
@@ -4136,12 +4164,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"))
+                    slot = str(self.headers.get("X-Blaze-Slot") or b.get("slot") or "")[:16]
+                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"), slot,
+                                            b.get("draining") is True)
                     for notice in (releases.announcement(), restart.announcement()):
                         if notice:
                             chat.announce(notice)
                     self._send(200, {"players": count,
-                                     "outdated": tunnel.outdated_users() if tunnel else []})
+                                     "outdated": [n.lower() for n in tunnel.outdated_users()] if tunnel else []})
                 elif method == "POST" and path == "/api/server/forfeit":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")

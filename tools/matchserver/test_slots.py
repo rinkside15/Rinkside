@@ -1,0 +1,122 @@
+"""Blaze slots (blue/green deploys): presence per slot, watcher lists per slot, the update notice.
+
+    python -B -m unittest discover -s tools/matchserver
+"""
+
+import os
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import matchserver  # noqa: E402
+import test_matchserver  # noqa: E402
+
+GAME = {"id": "501", "mode": "Versus", "players": ["Ann_1", "Ben_1"], "playing": True}
+
+
+class PresenceSlotsTest(unittest.TestCase):
+    def test_slots_merge(self):
+        p = matchserver.Presence()
+        p.update({"Ann_1": "Playing Versus", "Ben_1": "Playing Versus"},
+                 [{"name": "Old room", "members": ["Ann_1"]}], [GAME], slot="a", draining=True)
+        p.update({"Cal_1": "Queue: Ranked", "Ann_1": "In menus"},
+                 [{"name": "New room", "members": ["Cal_1", "Ben_1"]}],
+                 [dict(GAME, id="502", players=["Cal_1"], playing=False)], slot="b")
+        self.assertEqual(p.get("cal_1"), "Queue: Ranked")
+        self.assertEqual(p.get("ann_1"), "In menus")  # the newer report wins a player both list
+        self.assertEqual(p.get("ben_1"), "Playing Versus")
+        self.assertEqual(sorted(g["id"] for g in p.games()), ["501", "502"])
+        self.assertEqual(sorted(r["name"] for r in p.rooms()), ["New room", "Old room"])
+        self.assertEqual(p.game_players(501), frozenset({"ann_1", "ben_1"}))
+        self.assertEqual(p.game_of("Cal_1"), 502)
+        self.assertTrue(p.game_playing(501))
+        self.assertFalse(p.game_playing(502))
+        self.assertTrue(p.room_mates("Cal_1", "Ben_1"))
+        self.assertEqual(p.queues(), {"Ranked": 1})
+        self.assertTrue(p.any_games("a") and p.any_games("b") and p.any_games())
+        self.assertFalse(p.any_games("c"))
+        # Draining: the slot that reports the player last.
+        self.assertTrue(p.draining("BEN_1"))
+        self.assertFalse(p.draining("Ann_1"))  # moved to slot b
+        self.assertFalse(p.draining("Cal_1"))
+        self.assertFalse(p.draining("nobody"))
+
+    def test_a_quiet_slot_expires(self):
+        p = matchserver.Presence()
+        p.update({"Ann_1": "Playing Versus"}, [], [GAME], slot="a", draining=True)
+        p.update({"Cal_1": "In menus"}, [], [], slot="b")
+        p._slots["a"]["at"] -= matchserver.PRESENCE_TTL + 1  # slot a exited
+        self.assertIsNone(p.get("Ann_1"))
+        self.assertEqual(p.games(), [])
+        self.assertIsNone(p.game_players(501))
+        self.assertFalse(p.draining("Ann_1"))
+        self.assertFalse(p.any_games())
+        self.assertEqual(p.get("Cal_1"), "In menus")
+
+    def test_rooms_and_games_kept_per_slot(self):
+        # A report without rooms or games keeps that slot's last ones, not another slot's.
+        p = matchserver.Presence()
+        p.update({}, [{"name": "A room", "members": []}], [GAME], slot="a")
+        p.update({}, [{"name": "B room", "members": []}], [], slot="b")
+        p.update({"Ann_1": "In menus"}, slot="a")
+        self.assertEqual(sorted(r["name"] for r in p.rooms()), ["A room", "B room"])
+        self.assertEqual([g["id"] for g in p.games()], ["501"])
+
+    def test_snapshot_round_trip(self):
+        p = matchserver.Presence()
+        p.update({"Ann_1": "Playing Versus"}, [{"name": "R", "members": ["Ann_1", "Ben_1"]}], [GAME],
+                 slot="a", draining=True)
+        q = matchserver.Presence()
+        import json
+        q.load(json.loads(json.dumps(p.snapshot())))
+        self.assertEqual(q.game_players(501), frozenset({"ann_1", "ben_1"}))
+        self.assertTrue(q.game_playing(501) and q.draining("Ann_1") and q.room_mates("ann_1", "BEN_1"))
+        self.assertEqual(q.games(), p.games())
+        snap = p.snapshot()
+        snap["a"]["age"] = matchserver.PRESENCE_TTL + 1  # as old on the tunnel as in the api
+        q.load(snap)
+        self.assertIsNone(q.game_players(501))
+
+
+class ServerTest(unittest.TestCase):
+    """A match server on loopback, as test_matchserver's (its tests not run again here)."""
+    setUp = test_matchserver.MatchServerTest.setUp
+    tearDown = test_matchserver.MatchServerTest.tearDown
+    call = test_matchserver.MatchServerTest.call
+    register = test_matchserver.MatchServerTest.register
+
+
+class PresenceRouteSlotsTest(ServerTest):
+    def post(self, body, slot=None):
+        headers = {"X-Server-Key": "blaze-key"}
+        if slot:
+            headers["X-Blaze-Slot"] = slot
+        status, out = self.call("POST", "/api/server/presence", body, headers=headers)
+        self.assertEqual(status, 200, out)
+        return out
+
+    def test_slot_from_header_or_body(self):
+        self.register("Ann_1")
+        self.register("Cal_1")
+        self.post({"players": {"Ann_1": "Playing Versus"}, "games": [GAME], "draining": True}, slot="a")
+        self.post({"players": {"Cal_1": "In menus"}, "games": [], "slot": "b", "draining": False})
+        statuses = {p["username"]: p["status"] for p in self.call("GET", "/api/players")[1]["players"]}
+        self.assertEqual(statuses, {"Ann_1": "Playing Versus", "Cal_1": "In menus"})
+        self.assertEqual(sorted(self.server.presence._slots), ["a", "b"])
+        self.assertTrue(self.server.presence.draining("Ann_1"))
+        # Slot b's next report leaves slot a's game alone.
+        self.post({"players": {}, "games": []}, slot="b")
+        self.assertEqual([g["id"] for g in self.call("GET", "/api/lobbies")[1]["games"]], ["501"])
+
+    def test_no_slot_is_todays_behaviour(self):
+        self.register("Ann_1")
+        self.post({"players": {"Ann_1": "Playing Versus"}, "games": [GAME]})
+        self.post({"players": {}, "games": []})
+        self.assertEqual(self.server.presence.get("Ann_1"), None)
+        self.assertEqual(self.call("GET", "/api/lobbies")[1]["games"], [])
+        self.assertEqual(list(self.server.presence._slots), [""])
+
+
+if __name__ == "__main__":
+    unittest.main()
