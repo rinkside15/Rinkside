@@ -4,8 +4,10 @@ One Linux VM runs everything online play needs:
 
 | Service | Ports | What |
 | --- | --- | --- |
-| `nhl-blaze` | TCP 42124, 16767 | Blaze server (`tools/blazeserver`): the game's own online mode, matchmaking |
-| `nhl-match` | TCP 8470, UDP 47801 | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, and the game tunnel that carries players' game traffic (no router setup for anyone) |
+| `nhl-redirector` | TCP 42124 | Blaze redirector: sends each game that signs in to the active Blaze slot |
+| `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP 17600-17700 | Blaze server (`tools/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
+| `nhl-match` | TCP 8470 | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, the website |
+| `nhl-tunnel` | UDP 47801 | The match server's UDP side: the game tunnel that carries players' game traffic (no router setup for anyone), voice, relay matches |
 
 Traffic is small (about 10 KB/s per match through the tunnel); a 1-CPU VM holds
 roughly 100+ matches at once. Pick a region near the players: every packet goes
@@ -30,7 +32,8 @@ linux-x64 (self-contained, no .NET on the VM), the match server, the roster pack
    Under *Add SSH keys* paste the public key. Keep the public IPv4 address.
    ("Out of capacity": try another availability domain, or again later.)
 3. **Networking > Virtual cloud networks > (the VCN) > Security Lists > Default**:
-   add ingress rules from `0.0.0.0/0`: TCP 8470, TCP 42124, TCP 16767, UDP 47801.
+   add ingress rules from `0.0.0.0/0`: TCP 8470, TCP 42124, TCP 16767, TCP 16768,
+   UDP 47801, UDP 17600-17700.
 4. Upload and install (the VM's user is `ubuntu`):
 
 ```
@@ -55,9 +58,67 @@ at the new VM. Live: `https://nhllegacy.duckdns.org` (the server the launcher an
 the game connect to); the website players visit is `https://zamboni.gg/rinkside`,
 which forwards to it.
 
-Logs: `journalctl -u nhl-blaze -f`, `journalctl -u nhl-match -f`.
-Config: `/opt/nhl/blaze/zamboni-config.yml` (news text...), then
-`sudo systemctl restart nhl-blaze`.
+Logs: `journalctl -u nhl-blaze@a -f` (or `@b`, the active slot: `cat /opt/nhl/slots/active`,
+16767 is a), `journalctl -u nhl-match -f`, `journalctl -u nhl-redirector -f`.
+Config: each slot's `/opt/nhl/slots/<slot>/zamboni-config.yml` (news text...); it takes effect
+when that slot starts, so change both and run a Blaze update (below) rather than restarting
+the active slot, which ends its matches.
+
+## Updating the Blaze server without ending a match (blue/green slots)
+
+Blaze runs in two slots, `/opt/nhl/slots/a` and `/opt/nhl/slots/b`, each with its own config,
+result queue, HUT files and copy of the build (`build/`), on the same database.
+`/opt/nhl/slots/active` holds the active slot's core port (16767 = a, 16768 = b), and the
+redirector (`nhl-redirector`, port 42124) sends every game that signs in there; it reads the
+file each time, so nothing restarts to switch. An update goes to the other slot:
+
+```
+scp out/server-package/nhl-server.tar.gz root@<name>:
+ssh root@<name> "nhl-blaze-deploy nhl-server.tar.gz"
+```
+
+`nhl-blaze-deploy` (`blaze_deploy.sh`, installed by `setup.sh`) checks the package like the
+staging deploy (size, paths, no links, a `blazeserver-<arch>/blazeserver`), installs it in
+the idle slot, starts it and waits until its API answers and its presence reached the match
+server. Then it points the redirector at it and creates the old slot's `drain` file: the old
+slot starts no new game, keeps every match (and its game server) to the end, and exits 0 when
+nothing is left, or after `DrainMaxMinutes` (180). systemd leaves it down
+(`Restart=on-failure`). It prints which slot is active and how many games the old one still
+has. An unhealthy new slot is stopped again and players stay where they are.
+
+Two updates in a row are refused while the old slot still drains: wait until
+`systemctl is-active nhl-blaze@<slot>` says inactive. **Rollback:** `nhl-blaze-deploy --rollback`
+sends sign-ins back to the other slot and its build (the one before). If that slot still
+drains, it simply takes games again (its drain file is removed); otherwise it starts first.
+The slot rolled away from drains.
+
+What players see:
+- In a match on the old slot: nothing; the match plays to its end and its result counts.
+  The top-right corner says "Update ready: Finish your match, then restart RinkSide."
+  (the game asks every minute) and so does the menus' ticker.
+- In the menus of the old slot: creating, joining or searching for a game is refused with
+  the game's own error, under the same notice. When the old slot exits (its last match
+  over), the game loses its connection to the online servers. Restarting RinkSide signs in
+  to the new slot.
+- Starting the game after the switch: the new slot; nothing to notice.
+- The website's Watch button leaves out the old slot's games (a watcher's game signs in to
+  the new slot and could not join them); a player still on the old slot can watch them
+  from the game's own list.
+
+**The first switch from the single `nhl-blaze`** (this `setup.sh` on a server installed
+before slots) is the one disruptive step: it copies `/opt/nhl/blaze`'s config (ObserverKey,
+database, news), HUT files and certificate, moves its result queue into slot a, then stops
+and disables `nhl-blaze`, which ends the matches on it, and starts `nhl-redirector` and
+`nhl-blaze@a`. Warn players first (below). `/opt/nhl/blaze` stays as it was: to go back to
+one Blaze, `systemctl disable --now nhl-redirector nhl-blaze@a nhl-blaze@b`, then run the
+`setup.sh` of before. Re-running this `setup.sh` later installs no Blaze build where one is
+and restarts neither slot nor the redirector: Blaze updates go through `nhl-blaze-deploy`.
+The redirector's own build (`/opt/nhl/redirector/build`) changes only by hand (copy a build,
+`systemctl restart nhl-redirector`: sign-ins fail for a few seconds, no match ends).
+
+**Firewall:** slot b's core port, TCP 16768, must be open in the cloud firewall (the VM's
+own is opened by `setup.sh`). UDP 17600-17700 already is: slot a's game servers use
+17600-17649, slot b's 17650-17699.
 
 ## Updating only the Discord bot
 
@@ -94,11 +155,10 @@ under "Server restart".
 
 ## Updating the match server alone
 
-`setup.sh` stops and starts both servers. When only the match server (or its website)
-changed, copy `tools/matchserver/matchserver.py` and `tools/matchserver/web/` to
-`/opt/nhl/match/` and `systemctl restart nhl-match`. The Blaze server keeps running,
-but the game tunnel is in the match server: do it when no one is playing
-(`https://<name>/api/lobbies`). Pages in `web/` alone need no restart at all.
+`setup.sh` restarts the match server (`nhl-match`), not Blaze or the game tunnel. When only
+the match server (or its website) changed, copy `tools/matchserver/matchserver.py` and
+`tools/matchserver/web/` to `/opt/nhl/match/` and `systemctl restart nhl-match`; matches
+go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart at all.
 
 ## Releasing an update (players update automatically)
 
