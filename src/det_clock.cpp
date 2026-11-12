@@ -27,6 +27,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "sim_pass.h"
+#include "src/menu_probe.h"
 #include "src/online/c1.h"
 #include "src/online/probe.h"
 
@@ -71,6 +72,7 @@ bool TickClock() {
 REX_HOOK_RAW(sub_828A0360) {
   if (TickClock()) g_ticks.fetch_add(1, std::memory_order_relaxed);
   nhl::probe::OnSimFrame();  // one hook per guest function: the probe counts frames here
+  nhl::menu_probe::Log("tick");
   nhl::c1::OnSkipCheck(ctx, base);  // faceoff checkpoints: X's first-frame inputs
   __imp__sub_828A0360(ctx, base);
 }
