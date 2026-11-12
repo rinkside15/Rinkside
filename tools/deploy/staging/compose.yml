@@ -45,6 +45,8 @@ services:
               "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}",
               "--main-server-url", "${MAIN_SERVER_URL:-}",
               "--blaze-api", "http://blaze:8082/nhl14", "--observer-key-file", "/config/observer.key"]
+    environment:
+      MALLOC_ARENA_MAX: "2"             # as production's unit (setup.sh): less memory kept after big uploads
     volumes:
       - ./current/match:/app/match:ro
       - ./data/match:/data

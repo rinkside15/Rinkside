@@ -174,6 +174,9 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
+# glibc gives each thread its own heap and seldom returns freed memory from them; two heaps kept
+# tens of MB less after big GM Connected uploads (2026-11-12 measurement), at no measured speed cost.
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
 Restart=always
 RestartSec=3
