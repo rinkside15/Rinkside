@@ -71,6 +71,21 @@ std::string Attribute(uint8_t *base, uint32_t game, const char *name) {
 
 int32_t Number(const std::string &s) { return s.empty() ? -1 : int32_t(std::strtol(s.c_str(), nullptr, 10)); }
 
+// The game's own OTP Club Rules (see the end of this file): bytes +8 (the setting) and +9 (on once
+// it has been on: only boot clears it) of the setup at 0x83C172E0.
+constexpr uint32_t kSetupClubRules = 0x83C172E0 + 8, kSetupClubRulesSeen = 0x83C172E0 + 9;
+
+// A lobby session's copies all take its Club Rules as their own.
+void SetOwnClubRules(uint8_t *base, int session) {
+  if (session < 0) return;
+  const uint8_t on = session == 1 ? 1 : 0;
+  if (REX_LOAD_U8(kSetupClubRules) == on && REX_LOAD_U8(kSetupClubRulesSeen) == on) return;
+  REXLOG_INFO("[match-rules] OTP Club Rules: the game's own setting {}/{} becomes the session's {}",
+              REX_LOAD_U8(kSetupClubRules), REX_LOAD_U8(kSetupClubRulesSeen), on);
+  REX_STORE_U8(kSetupClubRules, on);
+  REX_STORE_U8(kSetupClubRulesSeen, on);
+}
+
 }  // namespace
 
 namespace nhl::online {
@@ -108,6 +123,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   SetThreeOnThreeSession(m == kModeTeamPlay && club_rules == "1" && skaters == "3");
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);
+  SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
 }
@@ -128,19 +144,35 @@ extern "C" REX_FUNC(sub_83481650) {
   __imp__sub_83481650(ctx, base);
 }
 
-// OTP Club Rules as the game's setup reports it (ION_GameSetup.IsClubRulesEnabled, sub_832EFF40,
-// calls this method of the game setup service: vtable 0x8207D7A0 +56). Team Play's screens
-// decide by it: with it on, the side select lists the positions without "Any" and goes on to
-// Position Lock; with it off, the list starts with "Any" (control any player) and the side select
-// goes straight to Starting Lineups (custom library NPlayerStrategy GetPositionNames /
-// GetNextScreen, nhlsideselectscreen). It answers from the copy's own setup, not from the
-// session, and in a lobby session made with Club Rules off a joining copy could still say on:
-// one player was sent to Position Lock (no "Any") while the other waited on Starting Lineups'
-// "Loading" for good. In a lobby session every copy now answers from the session's own
-// ClubRules attribute, which they all share.
-REX_EXTERN(__imp__sub_82AB7AE0);
-extern "C" REX_FUNC(sub_82AB7AE0) {
-  __imp__sub_82AB7AE0(ctx, base);
+// OTP Club Rules, the game's own: the setup at 0x83C172E0, byte +8 (the setting) and +9 (on once it
+// has been on; only boot clears it). sub_8313A340(_, on) sets them as a copy makes or joins a
+// session, from the copy's own state, not from the session, so copies in one lobby session can
+// disagree: one that ever had Club Rules on (the Create Game Session screen starts with it on)
+// keeps +9 on, one that never did has it off.
+// Readers: the method at +40 of the setup object at u32[0x83B6DD60] (sub_831408C0: +9), behind
+// ION_GameSetup.IsClubRulesEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and
+// called straight by sub_82A712C0 and sub_834544B0; and native code that reads the bytes itself.
+// Team Play's screens decide by it: with it on, the side select lists the positions without "Any";
+// with it off, the list starts with "Any" (control any player) (custom library NPlayerStrategy
+// GetPositionNames / GetNextScreen, nhlsideselectscreen). The native lobby code decides by the
+// bytes: a copy with Club Rules on sends the others a 653-byte lobby message after Position Lock
+// and waits for theirs before it reports itself loaded.
+// 0.24.1 overrode only sub_82AB7AE0, so the screens agreed but the native code did not: in every
+// Club Rules off session since (11-11/12), the host had it on, sent its message and sat on "Please
+// Wait" for the guests' (they had it off and sent none) until "You have lost your connection to
+// the other player(s)", while the guests loaded and waited for the host (rig: forcing a guest's
+// bytes off reproduces it). In a lobby session every copy now takes the session's ClubRules
+// attribute, which they all share, as its own: the bytes are set to it when the session is known
+// (UpdateMatchRules) and after the game's own setter, and the method answers from it.
+REX_EXTERN(__imp__sub_8313A340);
+extern "C" REX_FUNC(sub_8313A340) {
+  __imp__sub_8313A340(ctx, base);
+  SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
+}
+
+REX_EXTERN(__imp__sub_831408C0);
+extern "C" REX_FUNC(sub_831408C0) {
+  __imp__sub_831408C0(ctx, base);
   const int session = g_session_club_rules.load(std::memory_order_relaxed);
   if (session < 0) return;
   const bool own = (ctx.r3.u32 & 0xFF) != 0;
