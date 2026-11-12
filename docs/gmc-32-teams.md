@@ -53,6 +53,27 @@ the template's first day. The first period and date are written as a new league'
   Puck Peak's stage S), the roster's league fields for Seattle / Vegas / their farm clubs, and the offline-only
   stages (F, H, I, J, K, O, Q, R, U, V, W, X, Y).
 - Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
-- The league service does not run GM Connected's draft (draftlist, rookies/promoterookies are unhandled), with 30
-  teams as with 32: no league on the server has reached June yet. Rig: a 32-team season played to the end of the
-  playoffs (Stanley Cup Toronto), 224 picks a year in place, the draft day passed without picks.
+## The Entry Draft
+
+GM Connected's draft was never served (the league service had none, with 30 teams as with 32). Now:
+
+- The game: the draft object, its lottery and order for 32 teams (stage K: 16 teams miss the playoffs; in GM
+  Connected no team is flagged "in the playoffs", so the 16 worst of the standings are the lottery's and the 16
+  best pick 17-32), 7 x 32 picks, pick keys (year mod 6) x 224 (stage U), every team's draft list of 32. A guard
+  fills a draft order's empty places (`gmc_fixes.cpp`, sub_82A2ED68: such a place wrote past a table and crashed).
+- The service (`gmconnected.py`): `player/draftable/<year>` (the class, player ids), `team/<n>/draftpick/update`
+  (the order the game posts when a GM opens View Draft Order), each team's draft list (Set Draft Priority;
+  a default one, the class best first, for a team without), and the draft itself when the season ends
+  (`player/rookies/<year>/promoterookies`, `run_draft`): each pick in order takes the first player of its owner's
+  list still there, else the best left; the drafted player gets his team's rights on an entry deal (3 seasons,
+  with his junior club: as the league's own prospects are; one with no contract failed the off-season's roster
+  check and every advance after the draft was undone); a team drafts at most one goalie a draft and none past
+  five in its organisation; without the game's order the standings decide (worst first).
+- Rig: a 32-team season played to the end of the playoffs, Draft Priority and View Draft Order opened (lottery,
+  Cup winner last), the draft day advanced (224 picks, 7 each, Seattle and Vegas too), then the off-season.
+- A new season's prospects (the game makes them at the season's rollover: `player/skater/add`, `player/goalie/add`
+  with playerId 0) each get the next free id, read back as `{"playerIds": [...]}`; the service stored them all
+  as player 0 before (overwriting him) and the rollover's advance failed on an id of 65535.
+- Rig: the off-season after the draft and the rollover into season 2 (15 Sep: 32 teams' new picks, rosters
+  20-26) advanced.
+

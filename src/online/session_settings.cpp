@@ -60,6 +60,7 @@ REX_EXTERN(__imp__sub_831E99E8);
 namespace {
 
 constexpr uint32_t kEjections = 21;      // godTournyRND
+constexpr uint32_t kSkaters = 20;        // godTournyID: Skaters (5 or 3 a side, src/online/three_on_three.cpp)
 constexpr uint32_t kCreatedPlays = 6;
 constexpr uint32_t kClubRules = 8;    // registered before it, values 0/1 labelled TXT_OFF/TXT_ON
 constexpr uint32_t kKeys = 0x83A968C8, kLabels = 0x82179FC0, kHelp = 0x8217A030, kDefaults = 0x82179F50;
@@ -69,6 +70,7 @@ constexpr uint32_t kAttributeTables[] = {0x839ACBC8, 0x839C99B0, 0x839CEC40, 0x8
 
 thread_local bool g_otp_views = false;
 std::atomic<bool> g_ready{false};       // setting 21 is Ejections
+std::atomic<bool> g_skaters_ready{false};  // setting 20 is Skaters
 uint32_t g_off = 0, g_on = 0;           // the TXT_OFF / TXT_ON keys (Created Plays' labels)
 
 bool Trace() {
@@ -150,6 +152,26 @@ bool DefineEjections(uint8_t *base) {
   return true;
 }
 
+// Setting 20 (Arena's tournament id) becomes Skaters: 5 or 3 a side, its texts TXT_SKATERS /
+// TXT_SKATERS_HELP, values labelled TXT_SKATERS_5 / TXT_SKATERS_3 (tools/roster_default.py),
+// attribute "Skaters", default 5.
+bool DefineSkaters(uint8_t *base) {
+  if (!IsText(base, LoadWord(base, kKeys + 4 * kSkaters), "godTournyID")) {
+    REXLOG_WARN("[session-settings] setting {} is not Arena's tournament id: no Skaters row", kSkaters);
+    return false;
+  }
+  const uint32_t attribute = GuestText("Skaters"), label = GuestText("TXT_SKATERS"), help = GuestText("TXT_SKATERS_HELP");
+  if (!attribute || !label || !help) return false;
+  for (const uint32_t table : kAttributeTables)
+    if (IsText(base, LoadWord(base, table + 4 * kSkaters), "GodMatchupTournyID") &&
+        IsText(base, LoadWord(base, table + 4 * 8), "ClubRules"))
+      StoreImage(base, table + 4 * kSkaters, attribute);
+  StoreImage(base, kLabels + 4 * kSkaters, label);
+  StoreImage(base, kHelp + 4 * kSkaters, help);
+  StoreImage(base, kDefaults + 4 * kSkaters, 5);
+  return true;
+}
+
 }  // namespace
 
 namespace nhl::online {
@@ -166,6 +188,24 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base) {
       LoadWord(base, values + 4) == 1) {
     g_off = LoadWord(base, labels);
     g_on = LoadWord(base, labels + 4);
+    return;
+  }
+  if (id == kSkaters) {
+    if (!DefineSkaters(base)) return;
+    const uint32_t list = GuestAlloc(16), five = GuestText("TXT_SKATERS_5"), three = GuestText("TXT_SKATERS_3");
+    if (!list || !five || !three) return;
+    uint8_t *p = base + list;
+    StoreWord(p, 5);
+    StoreWord(p + 4, 3);
+    StoreWord(p + 8, five);
+    StoreWord(p + 12, three);
+    ctx.r5.u64 = 2;
+    ctx.r6.u64 = list;
+    ctx.r7.u64 = list + 8;
+    ctx.r8.u64 = 0;  // a list of values, no "any"
+    ctx.r9.u64 = 0;
+    g_skaters_ready = true;
+    REXLOG_INFO("[session-settings] setting {} registered as Skaters (5 / 3)", kSkaters);
     return;
   }
   if (id != kEjections || !g_off || !g_on || !DefineEjections(base)) return;
@@ -232,6 +272,17 @@ extern "C" REX_FUNC(sub_831E76E0) {
     REXLOG_INFO("[session-settings] view {:08X}: OTP Club Rules on by default", view);
   }
   __imp__sub_831E76E0(ctx, base);
+  if (session && g_skaters_ready && IsText(base, key, "CLBRULE")) {
+    ctx.r3.u64 = view;
+    ctx.r4.u64 = LoadWord(base, kKeys + 4 * kSkaters);
+    ctx.r5.u64 = r5;
+    ctx.r6.u64 = r6;
+    ctx.r7.u64 = r7;
+    ctx.r8.u64 = 0;
+    ctx.r9.u64 = 5;
+    __imp__sub_831E76E0(ctx, base);
+    REXLOG_INFO("[session-settings] view {:08X}: Skaters (5) under OTP Club Rules", view);
+  }
   if (session && g_ready && IsText(base, key, "GPEN")) {
     ctx.r3.u64 = view;
     ctx.r4.u64 = LoadWord(base, kKeys + 4 * kEjections);
@@ -318,9 +369,71 @@ void ShowEjections(uint8_t *base, uint32_t adaptor_settings) {
   if (Trace()) REXLOG_INFO("[session-settings] {}: Ejections flagged as Penalties", name);
 }
 
+// A setting's current value (its value object at +52: +48 the number of values, +52 the current
+// one, +56 the default).
+uint32_t SettingValue(uint32_t setting, uint8_t *base) {
+  const uint32_t value = setting ? REX_LOAD_U32(setting + 52) : 0;
+  return value ? REX_LOAD_U32(value + 52) : 0;
+}
+
+// Skaters (setting 20) in a Team Play session's settings: shown, changeable and sent as the game's
+// "Skaters" attribute only while OTP Club Rules is on (it gets Club Rules' flags); with Club Rules
+// off it is hidden, not sent, and back to 5.
+void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
+  if (!Enabled() || !g_skaters_ready || !adaptor_settings) return;
+  const uint32_t g = REX_LOAD_U32(adaptor_settings + 24), v = REX_LOAD_U32(adaptor_settings + 28);
+  const std::string name = v ? Text(base, v + 52) : "";
+  if (!g || (name != "O_V_ROOM" && name != "OCS")) return;
+  const uint32_t n = REX_LOAD_U32(g + 36), data = REX_LOAD_U32(g + 32);
+  uint32_t rules = 0, skaters = 0, max_players = 0;
+  for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
+    const uint32_t e = REX_LOAD_U32(data + 4 * i);
+    if (IsText(base, e + 20, "CLBRULE")) rules = e;
+    if (IsText(base, e + 20, "godTournyID")) skaters = e;
+    if (IsText(base, e + 20, "O_MAX")) max_players = e;
+  }
+  if (Trace())
+    for (uint32_t i = 0; i < n && i < 64 && data; ++i) {
+      const uint32_t e = REX_LOAD_U32(data + 4 * i), value = REX_LOAD_U32(e + 52);
+      REXLOG_INFO("[session-settings] {} setting {} '{}' value {} (of {}) flags {} {} {}", name, i, Text(base, e + 20),
+                  value ? int32_t(REX_LOAD_U32(value + 52)) : -1, value ? REX_LOAD_U32(value + 48) : 0,
+                  REX_LOAD_U8(e + 12), REX_LOAD_U8(e + 13), REX_LOAD_U8(e + 57));
+    }
+  if (!rules || !skaters) return;
+  // The screen lists the group's settings in their order: Skaters (registered 20th, after Penalties'
+  // group) moves to right after OTP Club Rules, the settings between them one place down.
+  {
+    uint32_t at_rules = n, at_skaters = n;
+    for (uint32_t i = 0; i < n && i < 64; ++i) {
+      const uint32_t e = REX_LOAD_U32(data + 4 * i);
+      if (e == rules) at_rules = i;
+      if (e == skaters) at_skaters = i;
+    }
+    if (at_rules < n && at_skaters < n && at_skaters > at_rules + 1) {
+      for (uint32_t i = at_skaters; i > at_rules + 1; --i) REX_STORE_U32(data + 4 * i, REX_LOAD_U32(data + 4 * (i - 1)));
+      REX_STORE_U32(data + 4 * (at_rules + 1), skaters);
+      if (Trace()) REXLOG_INFO("[session-settings] {}: Skaters moved under OTP Club Rules", name);
+    }
+  }
+  const bool on = SettingValue(rules, base) == 1;
+  for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(skaters + at, on ? REX_LOAD_U8(rules + at) : 0);
+  const uint32_t value = REX_LOAD_U32(skaters + 52);
+  if (!on && value) REX_STORE_U32(value + 52, REX_LOAD_U32(value + 56));
+  // 3 on 3: 8 players at most (Max Number of Players, O_MAX), so the session is made for 8 and each side
+  // holds 4 (Team Play's sides are half the session: G, C, D and one wing).
+  const uint32_t max_value = max_players ? REX_LOAD_U32(max_players + 52) : 0;
+  if (on && value && REX_LOAD_U32(value + 52) == 3 && max_value && int32_t(REX_LOAD_U32(max_value + 52)) > 8) {
+    REX_STORE_U32(max_value + 52, 8);
+    REXLOG_INFO("[session-settings] {}: 3 on 3, Max Number of Players 8", name);
+  }
+  if (Trace())
+    REXLOG_INFO("[session-settings] {}: Skaters {} (value {})", name, on ? "shown" : "hidden", SettingValue(skaters, base));
+}
+
 REX_EXTERN(__imp__sub_8327BE20);
 extern "C" REX_FUNC(sub_8327BE20) {
   ShowEjections(base, ctx.r3.u32);
+  ShowSkaters(base, ctx.r3.u32);
   __imp__sub_8327BE20(ctx, base);
 }
 
@@ -336,6 +449,7 @@ extern "C" REX_FUNC(sub_8326AAB0) {
   // Right before the session is made, as when its settings were listed.
   const uint32_t settings_adaptor = REX_LOAD_U32(0x83C1AB7C);
   ShowEjections(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
+  ShowSkaters(base, settings_adaptor ? REX_LOAD_U32(settings_adaptor + 96) : 0);
   __imp__sub_8326AAB0(ctx, base);
 }
 

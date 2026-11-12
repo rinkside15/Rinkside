@@ -95,7 +95,7 @@ DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
 ))
 # objMainMenu.arrRootMenu.push(item) of one item object (the object's code, then this).
 ROOT_PUSH = bytes.fromhex("5aae2ca3019d4ea3018c5d")
-# The main menu: Play, Leaderboards, Customize, then the Featured header and its modes.
+# The main menu: Play, Leaderboards, Lobby, Customize, then the Featured header and its modes.
 # Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) becomes Leaderboards ({name:
 # Leaderboards, screenID: "$online$"}, as Community > Leaderboards was; the menu callback
 # goes by the name). Featured's Hockey Ultimate Team, the rivalry item (only shown while a
@@ -118,13 +118,29 @@ NEW_FEATURED_ITEMS = (
     bytes.fromhex("a200a231a201ae2caf32b50243") + ROOT_PUSH)  # TXT_UNICORN_MODE (GM Connected)
 
 
+# Under Leaderboards, the lobby: {name: OSDK_LOBBY, screenID: "$online$"}, the item Community > Lobby
+# was and EASHL > Lobby opens (the menu callback goes by the name: gLoginMenuAction with
+# gLoadRoomListCb). Both are pushed by one arrRootMenu.push(Leaderboards, Lobby) (arguments last
+# first, then their count), and the items after them move down into the Featured items' spare bytes.
+LOBBY_ITEM = bytes.fromhex("a200a302d1a20ea20fb50243")
+LEADERBOARDS_AND_LOBBY = (LOBBY_ITEM + bytes.fromhex("a200a302d0a20ea20fb50243") +
+                          bytes.fromhex("b502ae2ca3019d4ea3018c5d"))
+
+
 def root_menu_items(script):
-    """The main menu script with Leaderboards for Community and the new Featured modes."""
+    """The main menu script with Leaderboards and Lobby for Community and the new Featured modes."""
     if script.count(COMMUNITY_ITEM + ROOT_PUSH) != 1 or script.count(FEATURED_ITEMS) != 1:
         raise ValueError("the main menu's items were not found (unexpected game version?)")
-    featured = NEW_FEATURED_ITEMS + no_op(len(FEATURED_ITEMS) - len(NEW_FEATURED_ITEMS))
-    script = script.replace(COMMUNITY_ITEM + ROOT_PUSH, LEADERBOARDS_ITEM + ROOT_PUSH)
-    return script.replace(FEATURED_ITEMS, featured)
+    start = script.index(COMMUNITY_ITEM + ROOT_PUSH)
+    middle_at = start + len(COMMUNITY_ITEM + ROOT_PUSH)
+    featured_at = script.index(FEATURED_ITEMS)
+    end = featured_at + len(FEATURED_ITEMS)
+    if featured_at < middle_at:
+        raise ValueError("the main menu's items are not in the expected order (unexpected game version?)")
+    code = LEADERBOARDS_AND_LOBBY + script[middle_at:featured_at] + NEW_FEATURED_ITEMS
+    if len(code) > end - start:
+        raise ValueError("the main menu's Lobby does not fit")
+    return script[:start] + code + no_op(end - start - len(code)) + script[end:]
 
 LEADERBOARD = "fe/ion/online/screens/stats/leaderboardscreen.big"
 # The leaderboard's input handler: `input == INPUTCODE.SELECT` (a row's player popup,
@@ -963,13 +979,62 @@ def no_minimum_users(script):
     return script
 
 
+# EASHL 3 on 3 (src/online/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
+# goalie a side): C, D and one wing. Team Play's groups decide whether a position is free with
+# NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
+# Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
+# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes, when the native
+# ION_GameSetup.IsSelectPlayNowOnBoot() says so (src/online/three_on_three.cpp answers it for a 3 on
+# 3 session; the game itself only reads it at boot):
+#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = 3 - position; }
+#   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
+#   return true;
+# (3 - RW is LW and 3 - LW is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are no position). The function's unreachable jump before the loop (after a return) holds the two
+# returns. Two trace texts of its constant block (base 3648) become the names it calls.
+CL_POOL = 3648
+CL_POSITIONS = (0x14DFE, bytes.fromhex(
+    "990000000066b907af1987000000000000051776870000000006175987000000000317b903b90548129d0000003cae01af03"
+    "af04af05af06af14b907b9034e2b87000000000617b908b9034eb90449129d0000000002743eb90350870000000000031799"
+    "0000ffffffb9733e"))
+CL_POSITION_NAMES = ((0x27, "::RequestLockTeam_Async!!!", "IsSelectPlayNowOnBoot"),
+                     (0x2F, "::RequestUnlockTeam_Async!!!", "ION_GameSetup"))
+
+
+def three_on_three_positions(script, const):
+    """(script, constant file) with Team Play's positions for 3 on 3 (see CL_POSITIONS)."""
+    at, old = CL_POSITIONS
+    if script[at:at + len(old)] != old or any(const_string(const, CL_POOL + i) != was
+                                              for i, was, _ in CL_POSITION_NAMES):
+        raise ValueError("Team Play's IsPositionAvailableByCache was not found (unexpected game version?)")
+    for i, _, text in CL_POSITION_NAMES:
+        const = set_string(const, CL_POOL + i, text)
+    B = bytes.fromhex
+    items = [("label", "no"), B("743e"), ("label", "done"), B("733e"), no_op(2),
+             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "init"),
+             B("b904b50349"), ("if", "no"),                       # position == RD (3): taken
+             B("b503b9040b"), ("store", 6),                       # other = 3 - position
+             ("label", "init"), B("59"), ("store", 3),
+             ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
+             B("b908b9034e4c"), B("b90449"), ("if", "no"),       # userPositions[i] == position
+             B("b90649"), ("if", "no"),                           # ... == other
+             B("b90350"), ("store", 3), ("jump", "top")]
+    code = assemble(items, at)
+    if len(code) > len(old):
+        raise ValueError("the 3 on 3 positions do not fit")
+    out = bytearray(script)
+    out[at:at + len(old)] = code + no_op(len(old) - len(code))
+    return bytes(out), const
+
+
 def patch_custom_library(raw):
     script = no_minimum_users(entry_data(raw, "0"))
     # The arbitrator the game runs is this library's copy of NHLRankedOTPArbitrator (the side
     # select script has the same class, patched alike).
     script = teams_ready_without_players(script, entry_data(raw, "1"))
+    script, const = three_on_three_positions(script, entry_data(raw, "1"))
     out, how = replace_entry(raw, "0", script)
-    return out, len(MIN_USERS_IS_RANKED) + 1, how
+    out, how_const = replace_entry(out, "1", const)
+    return out, len(MIN_USERS_IS_RANKED) + 2, f"{how}, constants {how_const}"
 
 
 def patch_club_campus_menu(raw):
@@ -1030,7 +1095,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus with Quick Match and Play a Friend only"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "main menu Play, Leaderboards, Customize, Featured: Online Versus, EASHL, HUT, "
+    (MAIN_MENU, patch_main_menu, "main menu Play, Leaderboards, Lobby, Customize, Featured: Online Versus, EASHL, HUT, "
                                 "GM Connected; Play > Online without Arena and Online Team Play"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
@@ -1040,7 +1105,7 @@ PATCHES = (
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
                                      "a team nobody is on needs no captain, unranked sessions go on to Position Lock"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
-                                           "a team nobody is on needs no captain"),
+                                           "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),
