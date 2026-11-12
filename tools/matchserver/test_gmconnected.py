@@ -92,6 +92,11 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual([c["name"] for c in mine], ["Mine"])
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
 
+    def test_in_league_while_asking(self):
+        self.assertTrue(self.svc.in_league(7))  # created the league in setUp
+        self.assertFalse(self.svc.in_league(9))
+        self.assertFalse(self.svc.in_league(7, now=self.svc._active[7] + gmconnected.ACTIVE_SECONDS + 1))
+
     def test_league_length_choices(self):
         reply = self.call("GET", "protected/global/yeartunable")[1]
         self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
@@ -386,11 +391,101 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call({})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": "nope"})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": ticket}), (200, {"competition": []}))
+            # a player using GM Connected shows as playing it, not "In menus"
+            self.assertTrue(server.gmc.in_league(server.accounts.xuid("Alice_1")))
+            server.accounts._seen[uid] = ("Alice_1", __import__("time").time())  # signed in
+            with urllib.request.urlopen(base + "/api/online", timeout=5) as r:
+                online = {p["username"]: p["status"] for p in json.loads(r.read())["players"]}
+            self.assertEqual(online["Alice_1"], "Playing GM Connected")
         finally:
             server.stop()
             server.accounts._db.close()
             server.gmc.store.db.close()
             tmp.cleanup()
+
+
+class ThirtyTwoTeamTest(unittest.TestCase):
+    """A 32-team template (tools/gmc_template32.py): only games that run 32 teams, its states, and the
+    leagues made on a 30-team template starting again on it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.db = os.path.join(self.tmp.name, "gmc.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def service(self):
+        return gmconnected.GmConnected(self.db, self.path, lambda h, ip: int(h.get("X-Who") or 0) or None)
+
+    def call(self, svc, path, body=None, gmc=None):
+        headers = {"X-Who": "7"}
+        if gmc:
+            headers["X-RinkSide-Gmc"] = gmc
+        data = json.dumps(body).encode() if body is not None else b""
+        return svc.handle("POST" if body is not None else "GET", "/nhl16_hm/2016/" + path, headers, data, "127.0.0.1")
+
+    def make_32(self):
+        tpl = template()
+        tpl["nhlTeams"] = 32
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(tpl, f)
+
+    def test_old_games_are_kept_out_of_32_team_leagues(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(self.call(svc, "global/competition/list")[0], 426)
+            self.assertEqual(self.call(svc, "global/competition/list", gmc="32")[0], 200)
+        finally:
+            svc.store.db.close()
+
+    def test_32_team_states(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            league = self.call(svc, "protected/global/competition/add", {"name": "L", "teamid": 30}, gmc="32")[1]["competitionId"]
+            states = dict(((t, tier), v) for _, t, tier, v in svc.store.db.execute(
+                "SELECT * FROM gmc_states WHERE league = ?", (league,)))
+            self.assertEqual((states[20, 0], states[20, 1], states[21, 1]), (32, 32, 32))
+        finally:
+            svc.store.db.close()
+
+    def test_leagues_of_30_teams_start_again_with_32(self):
+        svc = self.service()  # a 30-team template
+        league = self.call(svc, "protected/global/competition/add", {"name": "Old", "teamid": 1})[1]["competitionId"]
+        svc.store.db.execute("UPDATE gmc_states SET value = 99999 WHERE league = ? AND type = 0", (league,))
+        self.call(svc, f"protected/competition/{league}/update",
+                  {"tickStartYear": 2015, "tickStartMonth": 9, "tickStartDay": 11})  # the game's posted period
+        self.assertIn("tickStartDay", self.call(svc, f"protected/competition/{league}/info")[1]["competition"])
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'newsItems', '1', '{\"id\": 1}')", (league,))
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'tradeblock', '1', '{}')", (league,))
+        svc.store.db.commit()
+        svc.store.db.close()
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(svc.restart_for_template(), [league])
+            self.assertEqual(svc.restart_for_template(), [])  # once
+            db = svc.store.db
+            info = json.loads(db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()[0])
+            self.assertEqual((info["name"], info["teams"]), ("Old", 32))
+            member = json.loads(db.execute("SELECT doc FROM gmc_members WHERE league = ?", (league,)).fetchone()[0])
+            self.assertEqual(member["teamid"], 1)
+            today = db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0",
+                               (league,)).fetchone()[0]
+            self.assertEqual(today, 42271)  # 26 Sep 2015, as a new league's Create League screen sets it
+            self.assertEqual((info["tickStartMonth"], info["tickStartDay"]), (8, 25))
+            colls = {r[0] for r in db.execute("SELECT DISTINCT coll FROM gmc_docs WHERE league = ?", (league,))}
+            self.assertIn("newsItems", colls)
+            self.assertNotIn("tradeblock", colls)
+            self.assertEqual(db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 20 AND tier = 0",
+                                        (league,)).fetchone()[0], 32)
+        finally:
+            svc.store.db.close()
 
 
 class ServedRosterTest(unittest.TestCase):

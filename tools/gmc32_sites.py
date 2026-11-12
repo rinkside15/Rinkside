@@ -1,0 +1,473 @@
+"""The instructions tools/gmc32_gen.py changes for GM Connected's 32 teams, at this build's addresses.
+
+Each stage is the Puck Peak Legacy Updater's PS3 stage of the same letter (its legacy_roster/gamepatch.py; the
+objects have the same layout on the Xbox 360, so the same sizes and displacements, at other addresses and with
+other inlining). docs/gmc-32-teams.md has the whole list with the reasons.
+
+Two kinds of change:
+- room: an object or table grows, or a field moves to its new end. Always on: in every mode the object is then
+  bigger and the field is somewhere else, and every instruction that reaches it moves with it.
+- count: "30 NHL teams" (or 60 league teams) becomes 32 (64), only while a 32-team league is loaded:
+  GMC32(30, 32) in the C++ (src/online/gmc32.h). Offline Season, Be a GM and Be a Pro keep 30.
+"""
+from collections import namedtuple
+
+Change = namedtuple("Change", "addr asm kind old new why")
+
+
+def imm(addr, asm, old, new, why=""):
+    """The instruction's immediate / displacement `old` becomes the C++ expression `new`."""
+    return Change(addr, asm, "imm", old, new, why)
+
+
+def count(addr, asm, old, new, why=""):
+    """A team count: `old` in a 30-team league, `new` in a 32-team one."""
+    return Change(addr, asm, "imm", old, f"GMC32({old}, {new})", why)
+
+
+def probe(func):
+    """Dev: log the function's first call (NHL_GMC32_PROBE=1)."""
+    return Change(func, "", "probe", None, None, "")
+
+
+def replace(addr, asm, code, why=""):
+    return Change(addr, asm, "replace", None, code, why)
+
+
+def before(addr, asm, code, why=""):
+    return Change(addr, asm, "before", None, code, why)
+
+
+# --- Stage A: Be a GM's per-team objects ------------------------------------------------------------------
+# GmLogic (*0x83BD8330, 0x3e4c bytes, made at 0x82A622B8, constructor 0x82A5E938): 30 team flags at +0x3dc9.
+# With 32 the object is 0x20 bytes longer and the flags move to its old end (+0x3e4c).
+GMLOGIC_FLAGS, GMLOGIC_FLAGS_NEW = 15817, 15948
+STAGE_A = [
+    imm(0x82A622F0, "li r3,15948", 15948, 15980, "GmLogic: 0x20 bytes more"),
+    imm(0x82A5905C, "lbz r3,15817(r11)", GMLOGIC_FLAGS, GMLOGIC_FLAGS_NEW, "GmLogic: a team's flag, new place"),
+    imm(0x82A59084, "stb r10,15817(r11)", GMLOGIC_FLAGS, GMLOGIC_FLAGS_NEW, "GmLogic: set a team's flag, new place"),
+    imm(0x82A59090, "li r10,30", 30, 32, "GmLogic: clear 32 flags"),
+    imm(0x82A59098, "addi r9,r3,15817", GMLOGIC_FLAGS, GMLOGIC_FLAGS_NEW, "GmLogic: clear the flags, new place"),
+    imm(0x82A5E9BC, "li r10,30", 30, 32, "GmLogic constructor: clear 32 flags"),
+    imm(0x82A5E9C4, "addi r9,r31,15817", GMLOGIC_FLAGS, GMLOGIC_FLAGS_NEW, "GmLogic constructor: the flags, new place"),
+]
+# SalaryCapManager (*0x83BE..., 0x270c bytes, made at 0x82B63768, constructor 0x82B63708): 30 money records of
+# 0x14c, 30 flags at +0x26e8, the team count at +0x2708. With 32: records to +0x2980, flags +0x2980, count +0x29a0.
+SCM_FLAGS, SCM_FLAGS_NEW, SCM_COUNT, SCM_COUNT_NEW = 9960, 10624, 9992, 10656
+STAGE_A += [
+    imm(0x82B637A0, "li r3,9996", 9996, 10660, "SalaryCapManager: 32 records, the flags and the count after them"),
+    imm(0x82B6371C, "li r30,29", 29, 31, "SalaryCapManager constructor: build 32 records"),
+    imm(0x82B63734, "li r10,30", 30, 32, "SalaryCapManager constructor: clear 32 flags"),
+    imm(0x82B6373C, "addi r9,r31,9960", SCM_FLAGS, SCM_FLAGS_NEW),
+    imm(0x82B63744, "stw r8,9992(r31)", SCM_COUNT, SCM_COUNT_NEW),
+    imm(0x82B57FC8, "li r10,30", 30, 32, "SalaryCapManager: clear 32 flags"),
+    imm(0x82B57FD0, "addi r9,r3,9960", SCM_FLAGS, SCM_FLAGS_NEW),
+    imm(0x82B5F464, "stb r10,9960(r11)", SCM_FLAGS, SCM_FLAGS_NEW),
+    imm(0x82B5F498, "lbz r11,9960(r11)", SCM_FLAGS, SCM_FLAGS_NEW),
+    imm(0x82B63874, "stw r29,9992(r31)", SCM_COUNT, SCM_COUNT_NEW),
+] + [imm(a, f"lwz {r},9992({b})", SCM_COUNT, SCM_COUNT_NEW, "SalaryCapManager: the team count, new place")
+     for a, r, b in ((0x82B5F4FC, "r9", "r30"), (0x82B5F534, "r11", "r30"), (0x82B5F64C, "r11", "r30"),
+                     (0x82B5F680, "r11", "r30"), (0x82B5FA90, "r11", "r3"), (0x82B5FABC, "r11", "r30"),
+                     (0x82B638B0, "r11", "r31"), (0x82B638CC, "r11", "r31"), (0x82B69930, "r11", "r30"),
+                     (0x82B6997C, "r11", "r30"), (0x82B6E038, "r11", "r28"), (0x82B6E080, "r11", "r28"))]
+
+
+STAGES = {"A": STAGE_A}
+
+
+def changes():
+    out = []
+    for stage in STAGES.values():
+        out += stage
+    return out
+
+
+
+# --- Stage D: the league simulator (*0x83BC72E8, 0xfa54 bytes, made at 0x82962EB0, constructor 0x8295F820) -----
+# List A (+0x2b0, a team's working object) and list B (+0x328, a word per team) hold 30; the team count is +0x29c
+# (from the league). List A grows in place over list B's old room; list B moves to the object's old end (+0xfa54,
+# the object grows by 0x80). The block (*(+8), 0x10d08 bytes): 30 team records of 0x14 bytes at 0, a byte per team
+# at +0x258, fields at +0x276..+0x281, a table by player number at +0x282 (0xffff bytes) up to +0x10281. With 32
+# records the bytes move 0x28 up and the fields and the table 0x2c, the table 0x2c shorter (its end stays).
+SIM_LIST_B, SIM_LIST_B_NEW = 808, 64084
+_BLOCK = {600: 640, 630: 674, 632: 676, 636: 680, 640: 684, 641: 685, 642: 686}
+_BLOCK_SITES = (  # (address, instruction): every instruction that reaches a block field through *(sim + 8)
+    (0x829555F4, "lwz r9,632(r10)"), (0x829555F8, "sth r9,630(r10)"), (0x82955600, "stb r11,641(r10)"),
+    (0x82955650, "stb r24,600(r11)"), (0x82955714, "addi r3,r11,642"),
+    (0x82955238, "stb r10,600(r11)"), (0x8295526C, "stw r4,636(r11)"), (0x82955370, "stb r11,642(r10)"),
+    (0x829553C4, "stb r10,642(r11)"), (0x82955424, "addi r3,r11,642"), (0x829554A4, "stb r9,642(r11)"),
+    (0x829554C0, "lbz r11,642(r11)"), (0x829554E8, "lbz r10,642(r11)"), (0x829554F4, "lbz r10,642(r11)"),
+    (0x8295550C, "lbz r10,642(r11)"), (0x82955514, "stb r10,642(r11)"),
+    (0x82955FB0, "stb r9,600(r10)"), (0x82955FF4, "addi r10,r11,600"), (0x82955FF8, "lbz r10,600(r9)"),
+    (0x82955FFC, "lbz r9,600(r11)"), (0x82956004, "stb r10,600(r11)"), (0x82956014, "stb r9,600(r11)"),
+    (0x82956058, "addi r9,r11,600"), (0x8295605C, "lbz r9,600(r11)"), (0x82956064, "stb r9,600(r11)"),
+    (0x82956070, "lbz r9,600(r9)"),
+    (0x8295B80C, "stw r31,636(r11)"), (0x8295B828, "stw r10,636(r11)"), (0x8295BA30, "stb r10,640(r11)"),
+    (0x829602C8, "lwz r4,636(r11)"),
+    (0x82962F80, "sth r11,630(r9)"), (0x82962F88, "stw r11,632(r9)"), (0x82962F90, "stw r10,636(r11)"),
+    (0x8296ED98, "stb r19,642(r11)"), (0x8296EF48, "stb r19,642(r11)"),
+    (0x82973134, "lwz r4,636(r11)"), (0x829740BC, "stb r9,641(r11)"), (0x82974220, "lwz r27,636(r10)"),
+    (0x829743E0, "lbz r11,640(r10)"), (0x829743EC, "stb r25,640(r10)"), (0x8297440C, "stb r25,600(r10)"),
+    (0x82974430, "lbz r11,640(r10)"), (0x8297443C, "stb r25,640(r10)"), (0x8297445C, "stb r25,600(r10)"),
+    (0x82974490, "lha r10,630(r11)"), (0x829744A4, "sth r10,630(r11)"), (0x829744B0, "lha r11,630(r10)"),
+    (0x829744B4, "lwz r9,632(r10)"), (0x829744C4, "stb r8,641(r10)"), (0x829744E0, "lbz r4,641(r10)"),
+    (0x82974568, "lbz r11,600(r11)"), (0x82974588, "stb r25,600(r11)"), (0x829745D8, "lbz r6,641(r11)"),
+)
+
+
+def _block(addr, asm):
+    old = next(d for d in _BLOCK if f",{d}(" in asm or asm.endswith(f",{d}"))
+    return imm(addr, asm, old, _BLOCK[old], f"simulator block: +{old:#x} is +{_BLOCK[old]:#x} with 32 teams")
+
+
+# A day's run (0x82973050) keeps the teams' numbers in a stack table of 30 words at r1+144, right under its saved
+# registers (r1+264): its frame grows by 0x80 and the caller's words it reads (r1+444 / 452) move with it.
+_DAY_FRAME = ((0x82973058, "stwu r1,-416(r1)", -416, -544), (0x82973060, "stw r4,444(r1)", 444, 572),
+              (0x82973068, "stw r5,452(r1)", 452, 580), (0x8297308C, "stw r28,444(r1)", 444, 572),
+              (0x82973274, "lwz r11,444(r1)", 444, 572), (0x82973590, "lwz r18,444(r1)", 444, 572),
+              (0x82973710, "lwz r10,452(r1)", 452, 580), (0x82973764, "addi r1,r1,416", 416, 544))
+
+STAGE_D = [
+    imm(0x82962EF4, "ori r3,r3,64084", 64084, 64212, "simulator: 0x80 bytes more, list B of 32 at the end"),
+    imm(0x8295F8F4, "li r4,120", 120, 128, "simulator constructor: clear list B of 32"),
+    imm(0x8295F8F8, "addi r3,r31,808", SIM_LIST_B, SIM_LIST_B_NEW, "simulator constructor: list B at its new place"),
+    imm(0x8295F998, "li r4,120", 120, 128, "simulator constructor: clear list A of 32"),
+    imm(0x8294010C, "addi r10,r4,202", 202, SIM_LIST_B_NEW // 4, "list B: a team's word, new place"),
+    imm(0x82940134, "addi r11,r4,202", 202, SIM_LIST_B_NEW // 4, "list B: set a team's word, new place"),
+    imm(0x829730E8, "li r4,120", 120, 128, "a day's run: clear list A of 32"),
+    imm(0x829731BC, "li r4,120", 120, 128, "a day's run: clear its stack table of 32 teams"),
+] + [_block(a, s) for a, s in _BLOCK_SITES] + [
+    imm(0x82955710, "ori r5,r5,65535", 65535, 65535 - 0x2c, "simulator block: the player table is 0x2c shorter"),
+    imm(0x82955420, "ori r5,r5,65535", 65535, 65535 - 0x2c, "simulator block: the player table is 0x2c shorter"),
+    imm(0x829554D8, "ori r11,r11,65535", 65535, 65535 - 0x2c, "simulator block: the player table is 0x2c shorter"),
+] + [imm(a, s, old, new, "a day's run: 0x80 bytes more stack for the table of 32") for a, s, old, new in _DAY_FRAME]
+STAGES["D"] = STAGE_D
+
+
+# --- Stage T: the league's team rankings (StatsCache, 0xf674 bytes) --------------------------------------------
+# 0x829886B0 ranks the teams in each team stat: a query's row count (one row per team, 0x82B56D80) becomes the
+# block's count, and one entry of 0x1c bytes per row goes into a block with room for 30 (the flags and the count
+# follow at +0x348 / +0x35c). With 32 teams the 31st and 32nd entries lay over them. The count is kept at 30, as
+# Puck Peak's stage T does (the menus read these blocks, so they do not grow): every ranking shows 30 teams.
+STAGE_T = [
+    replace(0x82988718, "mr. r29,r3",
+            "ctx.r29.u64 = ctx.r3.s32 > 30 ? 30 : ctx.r3.u64;\n"
+            "ctx.cr0.compare<int32_t>(ctx.r29.s32, 0, ctx.xer);",
+            "team rankings: at most 30 teams in a block of 30"),
+]
+STAGES["T"] = STAGE_T
+
+
+# --- Stage B: the League object's lists (0x5704 bytes, constructor 0x82B0BD18; one per competition, one in the
+# LeagueManager at +0x80, made at boot) --------------------------------------------------------------------------
+# List A (+0x208, by NHL key: the team's farm key), list B (+0x284, the competition's teams) and list C (+0x304, by
+# farm place: the farm club's roster info) hold 30 words each. All three move to the object's new end with room for
+# 32 (A +0x5704, B +0x5784, C +0x5804; 0x180 bytes more). The byte at +0x280 between A and B stays. The game also
+# reaches them as (team + 130) * 4 (A), (place + 193) * 4 (C).
+LEAGUE_SIZE, LEAGUE_SIZE_NEW = 22276, 22276 + 0x180
+LIST_A, LIST_B, LIST_C = 520, 644, 772
+LIST_A_NEW, LIST_B_NEW, LIST_C_NEW = 22276, 22404, 22532
+STAGE_B = [
+    imm(0x82B27DA8, "li r3,22404", 22404, 22404 + 0x180, "LeagueManager: 0x180 bytes more (its own League grows)"),
+    imm(0x82B1AC14, "li r3,22276", LEAGUE_SIZE, LEAGUE_SIZE_NEW, "a League: lists A, B and C of 32 at the end"),
+    imm(0x82B20D64, "li r3,22276", LEAGUE_SIZE, LEAGUE_SIZE_NEW, "a League: lists A, B and C of 32 at the end"),
+    imm(0x82B0BE48, "li r5,120", 120, 128, "League constructor: list A holds 32"),
+    imm(0x82B0BE50, "addi r3,r31,520", LIST_A, LIST_A_NEW, "League constructor: list A at its new place"),
+    imm(0x82B0BE58, "li r5,120", 120, 128, "League constructor: list B holds 32"),
+    imm(0x82B0BE60, "addi r3,r31,644", LIST_B, LIST_B_NEW, "League constructor: list B at its new place"),
+    imm(0x82B0BE68, "li r5,120", 120, 128, "League constructor: list C holds 32"),
+    imm(0x82B0BE70, "addi r3,r31,772", LIST_C, LIST_C_NEW, "League constructor: list C at its new place"),
+    # list A: a team's farm key
+    imm(0x82AFC2AC, "addi r10,r4,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    count(0x82AFC2D4, "li r10,30", 30, 32, "list A: the NHL teams with this farm team, among 32"),
+    imm(0x82AFC2E0, "addi r11,r11,520", LIST_A, LIST_A_NEW, "list A, new place"),
+    imm(0x82AFC3E8, "addi r11,r30,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B0A2A8, "addi r10,r27,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B0B800, "addi r10,r29,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B0C32C, "addi r11,r24,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B0C334, "addi r11,r25,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    count(0x82B0C33C, "li r10,50", 50, 52, "the fixed farm team Chicago Wolves: key 52 with 32 NHL teams"),
+    imm(0x82B29198, "addi r11,r29,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B3E2E0, "addi r11,r14,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    imm(0x82B3E468, "addi r10,r15,130", 130, LIST_A_NEW // 4, "list A, new place"),
+    count(0x82B3E480, "addi r24,r11,-30", -30, -32, "farm key to farm place"),
+    # list B: the competition's teams (Season set-up)
+    imm(0x82B29044, "addi r27,r30,644", LIST_B, LIST_B_NEW, "list B, new place"),
+    count(0x82B2905C, "cmplwi cr6,r11,30", 30, 32, "list B: teams 30 and 31 are NHL teams too"),
+    count(0x82B29074, "cmpwi cr6,r29,30", 30, 32, "list B for 32 teams"),
+    imm(0x82B3E12C, "addi r30,r23,644", LIST_B, LIST_B_NEW, "list B, new place"),
+    count(0x82B3E144, "cmplwi cr6,r11,30", 30, 32, "list B: teams 30 and 31 are NHL teams too"),
+    count(0x82B3E15C, "cmpwi cr6,r31,30", 30, 32, "list B for 32 teams"),
+    # list C: a farm club's roster info, by farm place (farm key - 30, - 32 with 32 NHL teams)
+    imm(0x82B3BCB4, "addi r11,r29,193", 193, LIST_C_NEW // 4, "list C, new place"),
+    count(0x82B3EA30, "addi r11,r3,-30", -30, -32, "farm key to farm place"),
+    imm(0x82B3EA34, "addi r11,r11,193", 193, LIST_C_NEW // 4, "list C, new place"),
+    count(0x82B3EF34, "addi r11,r3,-30", -30, -32, "farm key to farm place"),
+    imm(0x82B3EF3C, "addi r11,r11,193", 193, LIST_C_NEW // 4, "list C, new place"),
+]
+STAGES["B"] = STAGE_B
+
+
+# --- Stage N: the NHL competition, written in code (0x82A1E910; GM Connected builds its league with it) -------------
+# Slots 0-29 and four divisions of 7 / 7 / 8 / 8. With 32: slots 0-31, Seattle (30) in Utah's (22) place in the
+# Pacific and Vegas (31) as its 8th team, Utah the Central's 8th (the 2026-27 divisions). A team's key is its place.
+STAGE_N = [
+    count(0x82A1E984, "cmpwi cr6,r29,29", 29, 31, "the NHL list: slots 0-31"),
+    count(0x82A1E98C, "li r11,22", 22, 30, "Pacific: Seattle (30) in Utah's (22) place"),
+    count(0x82A1E9CC, "li r4,7", 7, 8, "Pacific: 8 teams"),
+    before(0x82A1E9CC, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 31);", "Pacific: Vegas (31) 8th"),
+    count(0x82A1EA10, "li r4,7", 7, 8, "Central: 8 teams"),
+    before(0x82A1EA10, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 22);", "Central: Utah (22) 8th"),
+]
+STAGES["N"] = STAGE_N
+
+# --- Stage L: the farm league, written in code (0x82A1EE18): AHL slots 32-61 in four divisions, then each slot
+# mapped to its farm place (slot - 32). With 32 it lists numbers 32-63; 62 / 63 are Seattle's and Vegas's farm
+# clubs (Coachella Valley, Henderson: GM Connected's league has them under those keys), the 8th clubs of the two
+# divisions of 7 (Pacific 13, North 11), and farm places 30 / 31.
+STAGE_L = [
+    count(0x82A1EE88, "cmpwi cr6,r31,61", 61, 63, "farm list: numbers 32-63"),
+    count(0x82A1EF3C, "li r4,7", 7, 8, "farm Pacific: 8 clubs"),
+    before(0x82A1EF3C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 62);", "farm Pacific: 62 8th"),
+    count(0x82A1F00C, "li r4,7", 7, 8, "farm North: 8 clubs"),
+    before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 63);", "farm North: 63 8th"),
+    count(0x82A1F068, "cmpwi cr6,r31,61", 61, 63, "farm places 0-31"),
+]
+STAGES["L"] = STAGE_L
+
+# --- Stage C / M: team numbers ("keys"). NHL keys 0-29 and the farm league's 30-59 become 0-31 and 32-63 (a farm
+# key - 32 is its farm place); every "60 league teams" becomes 64.
+STAGE_C = [
+    count(0x82974F28, "cmpwi cr6,r3,30", 30, 32, "is NHL team: keys 0-31"),
+    count(0x82AFC3C0, "cmpwi cr6,r4,60", 60, 64, "a club's farm team: league keys below 64"),
+    count(0x82AFBF0C, "cmpwi cr6,r31,30", 30, 32, "list A: 32 teams' farm keys"),
+    imm(0x82AFBEEC, "addi r30,r29,516", 516, LIST_A_NEW - 4, "list A, new place (stwu fills from +4)"),
+    count(0x82AE9D30, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
+    count(0x82AE9D3C, "cmplwi cr6,r10,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
+    count(0x82AE9D44, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
+    count(0x82AE9D50, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
+    count(0x82AF8658, "cmpwi cr6,r30,60", 60, 64, "GM Connected: ask for league teams 0-63"),
+    count(0x82AF8690, "cmpwi cr6,r11,30", 30, 32, "GM Connected: at least 32 teams"),
+    count(0x831F9D84, "cmpwi cr6,r31,29", 29, 31, "GM Connected: NHL teams 0-31"),
+    count(0x831F9DC4, "li r31,30", 30, 32, "GM Connected: farm teams from 32"),
+    count(0x831F9E08, "cmpwi cr6,r31,59", 59, 63, "GM Connected: farm teams to 63"),
+    count(0x831C1824, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
+    count(0x831C1A34, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
+    count(0x831C2000, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
+    count(0x831C21A8, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
+    count(0x82AF9414, "cmpwi cr6,r31,30", 30, 32, "salary cap: 32 teams"),
+    count(0x829CCAFC, "addi r5,r29,30", 30, 32, "farm key of NHL team k: k + 32"),
+    count(0x829CCB10, "cmpwi cr6,r29,30", 30, 32, "32 NHL teams"),
+    count(0x82A1A270, "cmpwi cr6,r4,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B4E870, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B5DAAC, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x83175900, "cmpwi cr6,r31,30", 30, 32, "an advance's end: every NHL team's salary record (32)"),
+    count(0x8317499C, "cmpwi cr6,r31,60", 60, 64, "an advance: the rosters of league teams 0-63"),
+    # the list's 32 ids fill 480-607(r1) of the 2800-byte frame (608 is the next thing on it)
+    count(0x831749E0, "li r11,30", 30, 32, "an advance: the strategies of NHL teams 0-31 (teamstrategy/list)"),
+    count(0x83174A28, "li r6,30", 30, 32, "an advance: the strategies of NHL teams 0-31 (teamstrategy/list)"),
+    count(0x83172AEC, "cmpwi cr6,r31,30", 30, 32, "an advance's end: the season stats of NHL teams 0-31"),
+    count(0x83172B8C, "cmpwi cr6,r31,30", 30, 32, "an advance's end: the season stats of the 32 AHL clubs (list A)"),
+]
+STAGES["C"] = STAGE_C
+
+
+# --- The mode switch: an offline league's set-up (its NHL list written in code) turns 32-team mode off. --------
+STAGE_MODE = [
+    before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",
+           "the front end opens a mode: GM Connected's series (kind 5) has 32 NHL teams"),
+    before(0x82B28FB0, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
+    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
+]
+STAGES["mode"] = STAGE_MODE
+
+
+# --- Stage G: CNHLSeries::GetTeamIDsForDivisionId (0x82A783D8, the team pickers: GM Connected's Team Select) -----
+# It copies the division's teams onto its stack, 200 bytes each, room for 30 right under its saved registers: two
+# more teams would write over them. The frame grows by two teams.
+STAGE_G = [
+    imm(0x82A783E4, "stwu r1,-6160(r1)", -6160, -6560, "team picker: room for 32 teams on the stack"),
+    imm(0x82A786A4, "addi r1,r1,6160", 6160, 6560, "team picker: give the bigger frame back"),
+]
+STAGES["G"] = STAGE_G
+
+
+# --- GM Connected's Team Select (0x831FA2E0): its teams are a list written in code, 0, 2-29, 1 (Anaheim first,
+# Winnipeg in slot 1 last). With 32: 0, 2-31, 1 (Seattle and Vegas after Washington).
+STAGE_TEAM_SELECT = [
+    # GM Connected's own code (it is made before the front end opens GM Connected's series): always 32
+    imm(0x831FA378, "li r28,28", 28, 30, "Team Select: teams 2-31"),
+]
+STAGES["team select"] = STAGE_TEAM_SELECT
+
+
+# --- A league day's teams (0x82B78AD8, run by every advance): a byte per team at r1+176 (30), and the teams that
+# play that day, up to 30 words at r1+336 right under its saved registers (r1+456). With 32 teams the list ran past
+# 30 and wrote team 31 over the saved r20, the advance's calendar: every advance of a 32-team league was undone.
+# The frame grows by 0x80, every list holds 32.
+STAGE_DAY_TEAMS = [
+    imm(0x82B78AE0, "stwu r1,-560(r1)", -560, -688, "a day's teams: 0x80 bytes more stack"),
+    imm(0x82B78E98, "addi r1,r1,560", 560, 688, "a day's teams: give the bigger frame back"),
+    imm(0x82B78BAC, "li r11,30", 30, 32, "a day's teams: clear a byte for 32 teams"),
+    imm(0x82B78C94, "li r6,30", 30, 32, "a day's teams: up to 32 teams"),
+    imm(0x82B78D4C, "li r11,30", 30, 32, "a day's teams: clear 32 words"),
+    imm(0x82B78D68, "li r6,30", 30, 32, "a day's teams: up to 32 teams"),
+]
+STAGES["day teams"] = STAGE_DAY_TEAMS
+
+
+# --- Stage E: the calendar loader (0x82A0DB08) takes a league's team count from 0x82A07C78 (30 for the NHL kinds)
+# and reads every game whose home team is at or above it as the All-Star game (0x82A0E0C4): Vegas's and Seattle's
+# home games became an empty All-Star game and the advance's simulation never ended.
+STAGE_E = [
+    count(0x82A07C7C, "li r11,30", 30, 32, "calendar loader: 32 NHL teams (a home team past them is the All-Star game)"),
+    count(0x82A07CB4, "li r11,30", 30, 32, "calendar loader: 32 NHL teams (a home team past them is the All-Star game)"),
+]
+STAGES["E"] = STAGE_E
+
+
+# --- Stage P: roster upkeep. Loops of the league's daily work over NHL teams 0-29 and "an NHL team is below 30":
+# Seattle's and Vegas's rosters and lines were never checked, and a game of theirs ran short of players for ever.
+STAGE_P = [
+    count(0x82B4136C, "cmpwi cr6,r30,30", 30, 32, "daily roster and line check: 32 NHL teams"),
+    count(0x82BE04A0, "cmpwi cr6,r30,30", 30, 32, "teams to load: 32 NHL teams"),
+    count(0x829CA6F0, "cmpwi cr6,r3,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x829CA70C, "cmpwi cr6,r31,30", 30, 32, "32 NHL teams"),
+    count(0x829A88AC, "cmpwi cr6,r11,30", 30, 32, "roster clean-up: an NHL team, keys 0-31"),
+    count(0x829B1A24, "cmpwi cr6,r11,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x829AC228, "cmpwi cr6,r26,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82A6CCBC, "cmpwi cr6,r26,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B8EB60, "cmpwi cr6,r25,30", 30, 32, "an NHL team: keys 0-31"),
+    count(0x82B95790, "cmpwi cr6,r5,30", 30, 32, "an NHL team: keys 0-31"),
+]
+STAGES["P"] = STAGE_P
+
+
+# --- The team cache (*0x83BC7188, 92 bytes, made at 0x82A142D0): a "players loaded" flag per organisation at +60,
+# for -1 (free agents) and keys 0-29, and the loader asks for the next one not loaded among those 31: Seattle's and
+# Vegas's players were never loaded, their rosters came up empty, an advance wrote them back empty and their games
+# never ended. The cache grows by 4 bytes and keeps 33 flags.
+STAGE_TEAM_CACHE = [
+    imm(0x82A14308, "li r3,92", 92, 96, "team cache: flags for keys -1-31"),
+    imm(0x82A13B70, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A13834, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A14B08, "li r10,31", 31, 33, "team cache: clear 33 flags"),
+    imm(0x82A079F8, "cmpwi cr6,r11,31", 31, 33, "team cache: the next organisation to load among -1-31"),
+]
+STAGES["team cache"] = STAGE_TEAM_CACHE
+
+
+# --- A league's load (0x82B4A540): after the NHL teams it loads the other league teams' rosters up to key 59
+# (0x82B4B704 / 0x82B4B7D8): 64 with 32 NHL and 32 AHL teams.
+STAGE_LOAD = [
+    count(0x82B4B704, "cmpwi cr6,r21,60", 60, 64, "league load: the league's teams up to key 63"),
+    count(0x82B4B7D8, "cmpwi cr6,r30,60", 60, 64, "league load: the league's teams up to key 63"),
+]
+STAGES["load"] = STAGE_LOAD
+
+
+# --- Stage M: 64 league teams. 0x82B2D740 (a league's team table, *(league + 80)): 60 words by key, built from two
+# stack lists of 30 (NHL teams at r1+544, their farm clubs at r1+784, 8 bytes each, right under its saved registers):
+# with 32 the NHL list ran into the farm list. The frame grows by 0x80, the farm list moves to r1+800, the table holds
+# 64 and its loops count 32 NHL and 32 farm clubs (keys 32-63). The other "key below 60" checks become 64.
+STAGE_M = [
+    imm(0x82B2D748, "stwu r1,-1120(r1)", -1120, -1248, "league team table: 0x80 bytes more stack"),
+    imm(0x82B2DCC8, "addi r1,r1,1120", 1120, 1248, "league team table: give the bigger frame back"),
+    imm(0x82B2DA88, "addi r30,r1,788", 788, 804, "league team table: the farm list at r1+800"),
+    imm(0x82B2DC04, "addi r10,r1,784", 784, 800, "league team table: the farm list at r1+800"),
+    imm(0x82B2D780, "li r3,240", 240, 256, "league team table: 64 keys"),
+    imm(0x82B2D78C, "li r10,60", 60, 64, "league team table: clear 64 keys"),
+    count(0x82B2D890, "cmpwi cr6,r31,30", 30, 32, "league team table: 32 NHL teams"),
+    count(0x82B2D9B0, "cmpwi cr6,r29,30", 30, 32, "league team table: 32 NHL teams"),
+    count(0x82B2D9F4, "li r31,30", 30, 32, "league team table: farm clubs from key 32"),
+    count(0x82B2D9F8, "li r30,30", 30, 32, "league team table: 32 farm clubs"),
+    count(0x82B2DA84, "li r28,30", 30, 32, "league team table: farm clubs from key 32"),
+    count(0x82B2DA8C, "li r26,30", 30, 32, "league team table: 32 farm clubs"),
+    count(0x82B2DC58, "cmpwi cr6,r31,30", 30, 32, "league team table: an NHL key below 32"),
+    count(0x82B2DC70, "cmpwi cr6,r30,30", 30, 32, "league team table: a farm key from 32"),
+    count(0x82B2DC78, "cmpwi cr6,r30,60", 60, 64, "league team table: a farm key below 64"),
+    count(0x82B34778, "cmpwi cr6,r30,60", 60, 64, "league team table: keys below 64"),
+    count(0x82A1A21C, "cmpwi cr6,r30,60", 60, 64, "league keys below 64"),
+    count(0x82A1AF6C, "cmpwi cr6,r10,60", 60, 64, "league keys below 64"),
+    count(0x82A1AFDC, "cmpwi cr6,r10,60", 60, 64, "league keys below 64"),
+    count(0x82A4899C, "cmpwi cr6,r29,60", 60, 64, "a farm team: keys below 64"),
+    count(0x82B07C74, "cmpwi cr6,r31,60", 60, 64, "look through league keys 0-63"),
+    count(0x82B68818, "cmpwi cr6,r11,60", 60, 64, "league keys below 64"),
+    count(0x82B85930, "cmpwi cr6,r30,60", 60, 64, "the All-Star teams are keys 64 / 65"),
+    count(0x82B85938, "cmpwi cr6,r30,61", 61, 65, "the All-Star teams are keys 64 / 65"),
+]
+STAGES["M"] = STAGE_M
+
+
+# --- Stage P/H, more: roster upkeep loops over NHL teams 0-29 and "an NHL team is a key below 30" (Seattle and
+# Vegas lost their rosters in an advance's clean-up), the staff counts (stage H), list A's other filler.
+STAGE_P2 = [
+    count(0x82B52520, "cmplwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B87A7C, "cmplwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3DDF8, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B50FB4, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B5B900, "cmpwi cr6,r4,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B76364, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B8F104, "cmpwi cr6,r4,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B98C44, "cmpwi cr6,r3,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A4B914, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82AFBF8C, "cmpwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B0C258, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B0C2DC, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A4422C, "cmpwi cr6,r24,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B2166C, "cmpwi cr6,r28,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B2178C, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B28734, "cmpwi cr6,r29,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3F37C, "cmpwi cr6,r29,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3F598, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B66408, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B66530, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A1CFB4, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A358B0, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A35978, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B607A8, "cmpwi cr6,r28,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    imm(0x82B606DC, "li r3,360", 360, 384, "staff counts: room for 32 teams"),
+    imm(0x82B606E8, "li r4,360", 360, 384, "staff counts: clear 32 teams"),
+    imm(0x82B0C230, "addi r30,r29,516", 516, 22272, "list A, new place (stwu fills from +4)"),
+]
+STAGES["P2"] = STAGE_P2
+
+# Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
+import os  # noqa: E402
+if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dropping
+    STAGES["notes"] = [
+        before(0x82A732F8, "mflr r12", "nhl_gmc32_note(0x82A732F8, ctx.r3.u32, uint32_t(ctx.lr));"),
+        before(0x83175858, "cmplwi cr6,r29,0", "nhl_gmc32_note(0x83175858, ctx.r29.u32, ctx.r11.u32);"),
+        before(0x8317589C, "cmplw cr6,r11,r10", "nhl_gmc32_note(0x8317589C, ctx.r11.u32, ctx.r10.u32);"),
+        before(0x83175894, "lwz r11,16(r20)", "nhl_gmc32_note(0x83175894, ctx.r20.u32, REX_LOAD_U32(0x83BDC000));"),
+        before(0x83174898, "lwz r11,16(r20)", "nhl_gmc32_note(0x83174898, ctx.r20.u32, REX_LOAD_U32(ctx.r20.u32 + 16));"),
+        before(0x83175728, "beq 0x831757f8", "nhl_gmc32_note(0x83175728, ctx.r29.u32, 0);"),
+        before(0x83174A3C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174A3C, ctx.r20.u32, 0);"),
+        before(0x83174A9C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174A9C, ctx.r20.u32, 0);"),
+        before(0x83174EC4, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174EC4, ctx.r20.u32, 0);"),
+        before(0x83174F84, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83174F84, ctx.r20.u32, 0);"),
+        before(0x83175020, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175020, ctx.r20.u32, 0);"),
+        before(0x831750BC, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831750BC, ctx.r20.u32, 0);"),
+        before(0x83175158, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175158, ctx.r20.u32, 0);"),
+        before(0x831751F0, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831751F0, ctx.r20.u32, 0);"),
+        before(0x83175330, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175330, ctx.r20.u32, 0);"),
+        before(0x8317549C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x8317549C, ctx.r20.u32, 0);"),
+        before(0x831755B8, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x831755B8, ctx.r20.u32, 0);"),
+        before(0x8317566C, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x8317566C, ctx.r20.u32, 0);"),
+        before(0x83175714, "clrlwi. r11,r3,24", "nhl_gmc32_note(0x83175714, ctx.r20.u32, 0);"),
+        before(0x8317532C, "bl 0x831726f8", "nhl_gmc32_note(0x8317532C, ctx.r1.u32, ctx.r20.u32);"),
+        before(0x8295B7A8, "stw r3,668(r30)", "nhl_gmc32_note(0x8295B7A8, ctx.r3.u32, ctx.r28.u32);"),
+        before(0x82940164, "stw r30,668(r31)", "nhl_gmc32_note(0x82940164, ctx.r30.u32, 0);"),
+        before(0x82B09ED8, "mr r28,r3", "nhl_gmc32_note(0x82B09ED8, ctx.r3.u32, ctx.r11.u32);"),
+        before(0x82B28E08, "bl 0x82997bf0", "nhl_gmc32_note(0x82B28E08, ctx.r25.u32, ctx.r22.u32);"),
+        before(0x82B4B5A0, "cmpwi cr6,r21,0", "nhl_gmc32_note(0x82B4B5A0, ctx.r21.u32, 0);"),
+        before(0x82A31110, "lwz r11,0(r26)", "nhl_gmc32_note(0x82A31110, ctx.r31.u32, ctx.r3.u32);"),
+        before(0x82A310FC, "divw. r29,r11,r10", "nhl_gmc32_note(0x82A310FC, ctx.r11.u32, 0);"),
+        before(0x82A30BE0, "mflr r12", "if (ctx.r4.u32 == 30 || ctx.r4.u32 == 31 || ctx.r4.u32 == 61) nhl_gmc32_note(0x82A30BE0, ctx.r4.u32 << 16 | REX_LOAD_U8(ctx.r5.u32 + 1), uint32_t(ctx.lr));"),
+        before(0x82A32880, "mflr r12", "if (ctx.r4.u32 == 30) nhl_gmc32_note(0x82A32880, REX_LOAD_U8(ctx.r5.u32 + 1), uint32_t(ctx.lr));"),
+        before(0x82A1E910, "mflr r12", "nhl_gmc32_note(0x82A1E910, ctx.r5.u32, uint32_t(ctx.lr));"),
+        before(0x82A2F2B8, "mflr r12", "nhl_gmc32_note(0x82A2F2B8, ctx.r3.u32 << 16 | ctx.r4.u32, uint32_t(ctx.lr));"),
+        before(0x82A783D8, "mflr r12", "nhl_gmc32_note(0x82A783D8, ctx.r4.u32, uint32_t(ctx.lr));"),
+    ]
+if os.environ.get("GMC32_PROBES"):
+    STAGES["probes"] = [probe(int(a, 16)) for a in open(os.environ["GMC32_PROBES"]).read().split()]
