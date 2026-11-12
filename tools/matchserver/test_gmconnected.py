@@ -295,6 +295,14 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0)) for t in teams), [(0, 2), (1, 0)])
         self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1], {})
         self.assertEqual(self.league_call("GET", "stats/team/key/150/periodType/season")[1]["team_id"], 1)
+        # season 2 (year 1): keys + 6, and season 1's records are not in its reply
+        box2 = {"hometeamstats": {"team_id": 0, "year": 1, "league": 0, "reg_w": 7},
+                "awayteamstats": {"team_id": 1, "year": 1, "league": 0, "reg_l": 7}}
+        self.league_call("POST", "periodType/season/game/2/boxscore/update", box2)
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [6, 156]})[1]["stats"]
+        self.assertEqual(sorted((t["team_id"], t["year"], t.get("reg_w", 0)) for t in teams), [(0, 1, 7), (1, 1, 0)])
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [0, 150]})[1]["stats"]
+        self.assertEqual(sorted((t["team_id"], t["year"]) for t in teams), [(0, 0), (1, 0)])
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 

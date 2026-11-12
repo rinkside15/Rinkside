@@ -1136,9 +1136,12 @@ class GmConnected:
         m = re.match(r"stats/team/key(?:/(\d+))?/periodType/(\w+)$", rest)
         if m:
             keys = [int(m.group(1))] if m.group(1) else (b.get("consoleKeys") or [])
-            teams = {k // TEAM_STATS_KEY for k in keys}
+            # a key is team x 150 + season x 6 + league: season 2's records (year 1) are keys + 6
+            wanted = {(k // TEAM_STATS_KEY, k % TEAM_STATS_KEY // TEAM_STATS_SEASON, k % TEAM_STATS_SEASON)
+                      for k in keys}
             out = [{k: v for k, v in d.items() if k != "periodType"} for d in self.docs(db, league, "teamstats")
-                   if d.get("periodType") == m.group(2) and (not teams or d.get("team_id") in teams)]
+                   if d.get("periodType") == m.group(2) and
+                   (not wanted or (d.get("team_id"), d.get("year", 0), d.get("league", 0)) in wanted)]
             if m.group(1):  # one team (stats/team/key/<key>/...): its record alone, as for one arena
                 return 200, out[0] if out else {}
             return 200, {"stats": out} if out else {}
@@ -1498,6 +1501,7 @@ GAME_RESULT = {"gameid": "gameId", "engoalsaway": "engaway", "engoalshome": "eng
                "ppchancesaway": "ppcaway", "ppchanceshome": "pphome", "ppgoalsaway": "ppgaway",
                "ppgoalshome": "ppghome", "shgoalsaway": "shgaway", "shgoalshome": "shghome"}
 TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id times this
+TEAM_STATS_SEASON = 6       # ... plus its season (year 0, 1, ...) times this, plus its league
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
