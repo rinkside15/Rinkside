@@ -37,18 +37,28 @@ elseif (-not $NoJerseys2627) { throw "$jerseys is missing: build it (see the top
 python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art" @options
 if ($LASTEXITCODE) { throw "picture packs failed" }
 
-# Pictures first: a roster that names new photos arrives after them.
+# Pictures first: a roster that names new photos arrives after them. A chunk's name
+# carries its SHA-256, so only chunks (and .gz copies) the server lacks are uploaded;
+# art_install.sh switches the index files last.
+$art = Join-Path $out "art"
+$onServer = @(ssh @opts $Ssh "ls -1 /opt/nhl/updates/art 2>/dev/null || true")
+$chunks = @(Get-ChildItem -File $art -Filter *.nhlpack* | ForEach-Object Name)
+$newChunks = @($chunks | Where-Object { $onServer -cnotcontains $_ })
+$upload = $newChunks + @(Get-ChildItem -File $art -Filter *.json | ForEach-Object Name)
+Copy-Item (Join-Path $PSScriptRoot "art_install.sh") $art
+$list = Join-Path $out "art-upload.txt"
+[IO.File]::WriteAllText($list, (($upload + "art_install.sh") -join "`n") + "`n")
 $tar = Join-Path $out "art.tar"
 Remove-Item $tar -ErrorAction SilentlyContinue
-tar -cf $tar -C $out art
+tar -cf $tar -C $art -T $list
 if ($LASTEXITCODE) { throw "tar failed" }
 scp @opts $tar "${Ssh}:art.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
-ssh @opts $Ssh ("rm -rf ~/art && tar -xf ~/art.tar -C ~ && rm ~/art.tar && " +
-    "rm -rf /opt/nhl/updates/art.old && (mv /opt/nhl/updates/art /opt/nhl/updates/art.old 2>/dev/null || true) && " +
-    "mv ~/art /opt/nhl/updates/art && rm -rf /opt/nhl/updates/art.old")
+ssh @opts $Ssh ("rm -rf ~/art && mkdir ~/art && tar -xf ~/art.tar -C ~/art && rm ~/art.tar && " +
+    "sh ~/art/art_install.sh /opt/nhl/updates/art ~/art && rm -rf ~/art")
 if ($LASTEXITCODE) { throw "installing the pictures on the server failed" }
-Remove-Item $tar
+Remove-Item $tar, $list
+Write-Host "Pictures: uploaded $($newChunks.Count) of $($chunks.Count) chunk files."
 
 scp @opts "$out\latest.nhlpack" "${Ssh}:latest.nhlpack"
 if ($LASTEXITCODE) { throw "upload failed" }

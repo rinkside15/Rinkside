@@ -236,7 +236,7 @@ for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt 
   fi
 done
 
-# The Discord bot (/leaderboard, /stats, /lobbies) runs as a service of its own, nhl-bot
+# The Discord bot (/leaderboard, /stats, /lobbies, /status) runs as a service of its own, nhl-bot
 # (discordbot.py), when there's a domain and a bot token: it can then be updated and
 # restarted without the match server (and the game tunnel in it). The match server leaves
 # the commands to it, and Caddy sends Discord's requests to it.
@@ -292,7 +292,7 @@ EOF
 if [ -n "$bot" ]; then
 cat > /etc/systemd/system/nhl-bot.service <<EOF
 [Unit]
-Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies)
+Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies, /status)
 After=network-online.target nhl-match.service
 Wants=network-online.target
 

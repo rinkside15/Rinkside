@@ -234,11 +234,13 @@ public static class EashlStats
         if (!Program.Database.isEnabled) return values;
         await using var conn = new NpgsqlConnection(Database.ConnectionString);
         await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand(
-            "SELECT CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'reports_otp' AND column_name = 'post') " +
-            "THEN (SELECT COUNT(DISTINCT game_id) FROM reports_otp WHERE post IS NOT NULL " +
-            "AND game_id IN (SELECT game_id FROM eashl_games)) ELSE 0 END", conn);
-        values[0] = Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L);
+        if ((await Database.Columns(conn, "reports_otp")).Contains("post"))
+        {
+            await using var cmd = new NpgsqlCommand(
+                "SELECT COUNT(DISTINCT game_id) FROM reports_otp WHERE post IS NOT NULL " +
+                "AND game_id IN (SELECT game_id FROM eashl_games)", conn);
+            values[0] = Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L);
+        }
         values[1] = Clubs.Counts().Clubs;
         return values;
     }
@@ -264,11 +266,7 @@ public static class EashlStats
         if (!Program.Database.isEnabled) return values;
         await using var conn = new NpgsqlConnection(Database.ConnectionString);
         await conn.OpenAsync();
-        var columns = new HashSet<string>();
-        await using (var cmd = new NpgsqlCommand(
-                         "SELECT column_name FROM information_schema.columns WHERE table_name = 'reports_otp'", conn))
-        await using (var reader = await cmd.ExecuteReaderAsync())
-            while (await reader.ReadAsync()) columns.Add(reader.GetString(0));
+        var columns = await Database.Columns(conn, "reports_otp");
         // No game has reported these yet: nothing to count.
         if (!columns.Contains("post") || !columns.Contains("swin")) return values;
         string Col(string c) => columns.Contains(c) ? c : "0";
@@ -288,12 +286,8 @@ public static class EashlStats
         var finished = $" AND COALESCE({Col("quit")}, 0) = 0 AND COALESCE({Col("disc")}, 0) = 0";
         // A game is ranked by its report (games.rank).
         var rankedGames = "SELECT game_id FROM games WHERE COALESCE(rank, FALSE)";
-        if (group.Ranked != null)
-        {
-            await using var hasRank = new NpgsqlCommand(
-                "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'games' AND column_name = 'rank'", conn);
-            if (Convert.ToInt64(await hasRank.ExecuteScalarAsync() ?? 0L) == 0) rankedGames = "SELECT NULL::numeric WHERE FALSE";
-        }
+        if (group.Ranked != null && !(await Database.Columns(conn, "games")).Contains("rank"))
+            rankedGames = "SELECT NULL::numeric WHERE FALSE";
         var rankFilter = group.Ranked switch
         {
             true => $" AND game_id IN ({rankedGames})",

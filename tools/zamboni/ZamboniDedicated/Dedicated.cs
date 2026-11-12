@@ -104,7 +104,7 @@ public sealed class Dedicated
     private static readonly bool CatchUpEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_CATCHUP") != "0";
     private const int CatchUpBacklog = 4;
     // NHL_DEDICATED_TICKCLOCK=1: ticks on TickClock (30.000 Hz, no back-to-back ticks after a
-    // stall) from a thread above normal priority. Off: the Sleep(1) loop below.
+    // stall) from a thread above normal priority. Off: the Sleep loop below.
     private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
     private long _matchStartedMs = -1;
     private readonly SyncVote _syncVote = new();
@@ -207,15 +207,18 @@ public sealed class Dedicated
         {
             if (_clock.Elapsed.TotalMilliseconds >= _nextTickDeadlineMs)
             {
-                Logger.Trace($"ServerTick: {_ticksRun} Starts");
+                // NLog builds an interpolated message even with Trace off.
+                if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Starts");
                 Tick();
                 _nextTickDeadlineMs += _tickPeriodMs;
-                Logger.Trace($"ServerTick: {_ticksRun} Ends");
+                if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Ends");
                 _ticksRun++;
             }
             else
             {
-                Thread.Sleep(1);
+                // Wake about 1 ms before the deadline, then in 1 ms steps: as late as the old
+                // Sleep(1) loop, with a few wakes a tick instead of ~30.
+                Thread.Sleep(Math.Max(1, (int)(_nextTickDeadlineMs - _clock.Elapsed.TotalMilliseconds) - 1));
             }
         }
 
@@ -249,9 +252,9 @@ public sealed class Dedicated
                 worstLateMs = 0;
                 lastReanchorLogMs = _clock.ElapsedMilliseconds;
             }
-            Logger.Trace($"ServerTick: {_ticksRun} Starts");
+            if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Starts");
             Tick();
-            Logger.Trace($"ServerTick: {_ticksRun} Ends");
+            if (Logger.IsTraceEnabled) Logger.Trace($"ServerTick: {_ticksRun} Ends");
             _ticksRun++;
         }
 
@@ -477,7 +480,7 @@ public sealed class Dedicated
                     lagSim.Pass(result.RemoteEndPoint, true, () => _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds)));
                 else
                     _incomingPacketQueue.Enqueue((result.RemoteEndPoint, packet, _clock.Elapsed.TotalMilliseconds));
-                Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
+                if (Logger.IsTraceEnabled) Logger.Trace($"Received from: {result.RemoteEndPoint.Address} {packet}");
             }
             catch (Exception ex)
             {
@@ -619,9 +622,10 @@ public sealed class Dedicated
                             _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
                             var ready = _lobbyGrouper?.Add(player.Slot, lobby, lobby.Payload.Length, now) ?? [(player.Slot, lobby)];
                             // Experiment D3: fragment order and framing. The header layout is unknown, so its first bytes.
-                            Logger.Info($"LOBBYFRAG slot {player.Slot} seq {effectiveSeq} entry {j}/{packet.SubPackets.Count} " +
-                                        $"len {lobby.Payload.Length} head {Convert.ToHexString(lobby.Payload, 0, Math.Min(16, lobby.Payload.Length))} " +
-                                        $"{(ready.Count == 0 ? $"held ({_lobbyGrouper!.HeldCount})" : "forwarded")}");
+                            if (Logger.IsDebugEnabled)
+                                Logger.Debug($"LOBBYFRAG slot {player.Slot} seq {effectiveSeq} entry {j}/{packet.SubPackets.Count} " +
+                                             $"len {lobby.Payload.Length} head {Convert.ToHexString(lobby.Payload, 0, Math.Min(16, lobby.Payload.Length))} " +
+                                             $"{(ready.Count == 0 ? $"held ({_lobbyGrouper!.HeldCount})" : "forwarded")}");
                             ForwardLobbyFragments(ready);
                             break;
                         }
@@ -656,7 +660,7 @@ public sealed class Dedicated
                         case PlayerInputSubPacket playerInput:
                             // Test rigs: every input (Guaranteed ones end with the sender's
                             // sync-check record: tag byte, then two 32-bit values).
-                            if (LagSim.Instance is not null)
+                            if (LagSim.Instance is not null && Logger.IsDebugEnabled)
                                 Logger.Debug($"INPUTDUMP slot {player.Slot} t {_ticksRun} q {player.PendingInputCount} {playerInput.InputKind} {Convert.ToHexString(playerInput.Payload)}");
                             if (_matchStartedMs >= 0) _syncVote.Add(player.Slot, playerInput, now);
                             if (_matchStartedMs >= 0 && !_playStarted && SyncVote.HasRecord(playerInput))

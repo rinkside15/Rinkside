@@ -28,6 +28,20 @@ internal static class ObserverRelayTests
         else Console.WriteLine("ok   " + what);
     }
 
+    // Polls (running each first) until the condition holds or the time is up: a fixed sleep
+    // before a check failed when the machine was busy.
+    private static bool Until(Func<bool> condition, Action? each = null, int timeoutMs = 5000, int pollMs = 20)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            each?.Invoke();
+            if (condition()) return true;
+            if (clock.ElapsedMilliseconds > timeoutMs) return false;
+            Thread.Sleep(pollMs);
+        }
+    }
+
     private static int Main()
     {
         Vectors();
@@ -122,9 +136,7 @@ internal static class ObserverRelayTests
             // Its game connects before the players, while their reservations wait: it must not take one.
             earlyGame = new RawGame(IPAddress.Parse("127.0.0.4"), server);
             earlyGame.Connect();
-            Thread.Sleep(300);
-            earlyGame.Pump();
-            Check(earlyGame.Accepted, "the observer's game is accepted from the observer's address");
+            Check(Until(() => earlyGame.Accepted, earlyGame.Pump), "the observer's game is accepted from the observer's address");
         }
 
         // Play: the players join, get ready and send inputs at 30 Hz for 6 s of match.
@@ -219,9 +231,11 @@ internal static class ObserverRelayTests
             var other = (byte)(1 - o.Slot);
             var fromLog = ticks.SelectMany(t => t.Entries.Where(e => e.Slot == other && e.Kind == 2).Select(e => Convert.ToHexString(e.P))).ToList();
             Check(fromLog.Take(og.Count).SequenceEqual(og) && fromLog.Count - og.Count <= 3, $"slot {o.Slot}: its records are the tick log's");
+            // The two runs are seconds apart: a busy machine moves both, so the margins grow with the baseline.
             double bp = Pct(b.TickIntervalsMs, 0.5), op = Pct(o.TickIntervalsMs, 0.5);
-            Check(Math.Abs(bp - op) < 3 && o.TickIntervalsMs.Max() < 250,
-                  $"slot {o.Slot}: tick timing as without observers (p50 {op:F1} vs {bp:F1} ms, max {o.TickIntervalsMs.Max():F0} ms)");
+            double bMax = b.TickIntervalsMs.Max(), oMax = o.TickIntervalsMs.Max();
+            Check(Math.Abs(bp - op) < Math.Max(3, bp * 0.15) && oMax < Math.Max(250, bMax * 2),
+                  $"slot {o.Slot}: tick timing as without observers (p50 {op:F1} vs {bp:F1} ms, max {oMax:F0} vs {bMax:F0} ms)");
         }
         // After the kill: rounds every tick on, no gap.
         var after = ticks.Where(t => t.N > observed.KillAtTick).Select(t => t.N).ToList();
@@ -241,36 +255,39 @@ internal static class ObserverRelayTests
         var server = new IPEndPoint(IPAddress.Loopback, port);
         var a = new RawGame(IPAddress.Parse("127.0.0.1"), server);
         var b = new RawGame(IPAddress.Parse("127.0.0.2"), server);
+        void PumpAll() { foreach (var g in new[] { a, b }) g.Pump(); }
         a.Connect();
-        Thread.Sleep(100);
+        Until(() => a.Accepted, PumpAll);
         b.Connect();
-        Thread.Sleep(200);
+        Until(() => b.Accepted && a.Rosters == 2, PumpAll);
         a.Send(LobbyMessage([0xAB, 0xCD]));
-        Thread.Sleep(200);
+        Until(() => b.Lobby.Contains("ABCD"), PumpAll);
         var stream = Open(port, "@Observer1", out _, IPAddress.Parse("127.0.0.4"));
         var obs = new RawGame(IPAddress.Parse("127.0.0.4"), server);
         obs.Connect();
-        Thread.Sleep(300);
-        foreach (var g in new[] { a, b, obs }) g.Pump();
+        void PumpWithObserver() { PumpAll(); obs.Pump(); }
+        Until(() => obs.Accepted, PumpWithObserver);
         Check(obs.Accepted && obs.Lobby.Count == 0, "no lobby before the observer's game sends one (its streams may not be up)");
         b.Send(LobbyMessage([0xEF]));
         obs.Send(LobbyMessage([0x11]));
-        Thread.Sleep(300);
-        foreach (var g in new[] { a, b, obs }) g.Pump();
+        Until(() => obs.Lobby.Count >= 2, PumpWithObserver);
         Check(obs.Lobby.SequenceEqual(["ABCD", "EF"]), "then the lobby so far, in order (" + string.Join(",", obs.Lobby) + ")");
         a.Send(LobbyMessage([0x22]));
-        Thread.Sleep(300);
-        foreach (var g in new[] { a, b, obs }) g.Pump();
+        Until(() => obs.Lobby.Count >= 3, PumpWithObserver);
         Check(obs.Lobby.SequenceEqual(["ABCD", "EF", "22"]), "and each new one (" + string.Join(",", obs.Lobby) + ")");
-        Check(obs.Mask == 0b11, "the observer's roster is the players'");
+        Check(Until(() => obs.Mask == 0b11, PumpWithObserver), "the observer's roster is the players'");
         Check(!a.Lobby.Contains("11") && !b.Lobby.Contains("11") && a.Rosters == 2 && b.Rosters == 1, "nothing from the observer reaches a player");
         var more = Enumerable.Range(2, 3).Select(k => Open(port, "@Observer" + k, out var ok) is var s && ok == "OK" ? s : null).ToList();
         Check(more.All(s => s is not null), "four observers at once");
         Check(Hello(port, "RSOBS 1 " + ObserverToken.Make(Key, Game, Unix() + 600, "@Observer5")) == "NO full", "a fifth is refused: full");
         // A byte after the hello ends that observer's stream; a new one then fits.
         stream.WriteByte(1);
-        Thread.Sleep(300);
-        Check(Open(port, "@Observer6", out var sixth) is not null && sixth == "OK", "a byte after the hello drops that observer");
+        // Its stream ends, then its place is free. Hellos are rate limited: poll slowly.
+        try { stream.ReadTimeout = 5000; var sink = new byte[4096]; while (stream.Read(sink) > 0) { } }
+        catch (IOException) { }
+        var sixth = "";
+        Until(() => Open(port, "@Observer6", out sixth) is not null && sixth == "OK", timeoutMs: 3000, pollMs: 300);
+        Check(sixth == "OK", "a byte after the hello drops that observer");
         relay.Stop();
         foreach (var g in new[] { a, b, obs }) g.Close();
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
@@ -294,10 +311,11 @@ internal static class ObserverRelayTests
         var tcp = Open(port, "@Observer1", out var answer);
         Check(answer == "OK", "OK");
         var got = Collect(tcp, clock);
-        Thread.Sleep(300);
+        int Ticks() { lock (got) return got.Count(f => f.Type == ObserverStream.TickType); }
+        Until(() => Ticks() >= 3);
         stream.Tick(4, false, 1, [(0, Input(4))]);
         stream.Kick();
-        Thread.Sleep(300);
+        Until(() => Ticks() >= 4);
         lock (got)
         {
             Check(got.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual([1u, 2u, 3u, 4u]),
@@ -309,8 +327,7 @@ internal static class ObserverRelayTests
         }
         stream.Tick(5, false, 1, [(0, Input(5))]);
         stream.Close();
-        Thread.Sleep(300);
-        lock (got) Check(got.Any(f => f.Type == ObserverStream.TickType && f.N == 5), "at the stop what is left still goes out");
+        Check(Until(() => { lock (got) return got.Any(f => f.Type == ObserverStream.TickType && f.N == 5); }), "at the stop what is left still goes out");
 
         // Past the memory cap (32 MB) the oldest blocks go to the spill file; a late joiner still
         // gets the whole match, read back in order.
@@ -374,7 +391,7 @@ internal static class ObserverRelayTests
         stream.Tick(2, false, 1, [(0, Input(2))]);
         stream.Kick();
         var got = Collect(Open(port, "@Observer1", out var answer), clock);
-        Thread.Sleep(300);
+        Until(() => { lock (got) return got.Count(f => f.Type != ObserverStream.LiveType) >= 5; });
         lock (got)
             Check(answer == "OK" && string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "4:40,1:1,4:10,1:2,4:40",
                   "the newest checkpoint first, then the log with one per faceoff: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));

@@ -1,3 +1,4 @@
+using Blaze3SDK;
 using Blaze3SDK.Blaze.GameReporting;
 using Blaze3SDK.Components;
 using BlazeCommon;
@@ -12,7 +13,9 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
 
     public override async Task<NullStruct> SubmitGameReportAsync(SubmitGameReportRequest request, BlazeRpcContext context)
     {
-        var reporter = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        // A report can arrive after its sender's player is gone (disconnected).
+        var reporter = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ??
+                       throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
         var reporterUserId = reporter.UserIdentification.mAccountId;
         var trust = Program.ZamboniConfig.GameReportTrust;
         // An observer gets a player's answer; its report is neither stored, forwarded nor counted.

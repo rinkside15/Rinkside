@@ -1,4 +1,4 @@
-"""RinkSide's Discord bot: /leaderboard, /stats and /lobbies, answered as embeds.
+"""RinkSide's Discord bot: /leaderboard, /stats, /lobbies and /status, answered as embeds.
 
 Discord sends each slash command to https://<site>/api/discord/interactions, signed with the
 application's key; the reply goes back as the answer, so there's no connection to keep open.
@@ -130,7 +130,12 @@ BOT_COMMANDS = [
     {"name": "stats", "type": 1, "description": "A RinkSide player's rating and record (yours, without a name)",
      "options": [{"type": 3, "name": "player", "description": "Their RinkSide username", "required": False,
                   "max_length": 40}]},
+    {"name": "status", "type": 1, "description": "Whether RinkSide's servers are up, and how they're doing"},
 ]
+BOT_GREEN, BOT_AMBER = 0x127A55, 0xA07000
+STATUS_TTL = 20  # seconds /status's answer is reused, so a crowd asking doesn't load the match server
+SLOW_MS = 1500   # the match server answering slower than this is "degraded"
+POOR_RTT_MS, POOR_LOSS_PCT = 150, 3  # telemetry.grade's "fair" limits: past them players' games suffer
 
 
 class DiscordBot:
@@ -154,6 +159,8 @@ class DiscordBot:
         self.app_id, self.token = app_id, token
         self.site = (public_url or "").rstrip("/")
         self.public_key = bytes.fromhex(public_key) if public_key else None
+        self._status: tuple[float, dict] | None = None  # (monotonic time, embed)
+        self._status_lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -204,10 +211,12 @@ class DiscordBot:
                 embed, private = self.leaderboard(), False
             elif data.get("name") == "lobbies":
                 embed, private = self.lobbies(), False
+            elif data.get("name") == "status":
+                embed, private = self.status(), False
             elif data.get("name") == "stats":
                 embed, private = self.stats(str(options.get("player") or "").strip(), str(user.get("id", "")))
             else:
-                embed, private = self.note("Unknown command", "Try /leaderboard, /stats or /lobbies.", BOT_GREY), True
+                embed, private = self.note("Unknown command", "Try /leaderboard, /stats, /lobbies or /status.", BOT_GREY), True
         except Exception as e:  # an answer even when something broke
             log.exception("discord bot: %s", e)
             embed, private = self.note("Something went wrong", "RinkSide couldn't answer that. Try again soon.", BOT_RED), True
@@ -370,6 +379,73 @@ class DiscordBot:
         embed["footer"] = {"text": footer}
         return embed
 
+    def status(self) -> dict:
+        """Whether the servers are healthy, from the match server's /api/status; reused for
+        STATUS_TTL seconds. Answers even when the match server can't be reached."""
+        with self._status_lock:  # askers wait for one fetch instead of each making their own
+            if self._status and time.monotonic() - self._status[0] < STATUS_TTL:
+                return self._status[1]
+            if not hasattr(self.data, "status"):
+                return self.note("Status unavailable", "This bot can't check the servers.", BOT_GREY)
+            embed = self._status_embed(*self.data.status())
+            self._status = (time.monotonic(), embed)
+            return embed
+
+    def _status_embed(self, s: dict | None, ms: int) -> dict:
+        """`s`: /api/status, None when the match server didn't answer; `ms`: how long it took."""
+        down, degraded = [], []
+        fields = []
+        if s is None:
+            down.append("Match server")
+            fields.append({"name": "Match server", "value": "Not reachable", "inline": True})
+            for name in ("Blaze (login and lobbies)", "Game tunnel"):
+                fields.append({"name": name, "value": "Unknown while the match server is down", "inline": True})
+        else:
+            if ms > SLOW_MS:
+                degraded.append("Match server is slow")
+            fields.append({"name": "Match server", "inline": True,
+                           "value": f"Up {_span(s['uptime_s'])}\nAnswered in {ms} ms"})
+            blaze = s["blaze"]
+            if blaze["up"]:
+                text = (f"Up, reporting for {_span(blaze['reporting_s'])}\n"
+                        f"{blaze['players']} players online, {s['matches']} "
+                        f"{'match' if s['matches'] == 1 else 'matches'} in progress")
+            else:
+                down.append("Blaze (login and lobbies)")
+                text = "Not responding: no report from it lately"
+            fields.append({"name": "Blaze (login and lobbies)", "value": text, "inline": True})
+            fields.append({"name": "Game tunnel", "value": f"{s['tunnel_games']} {'game' if s['tunnel_games'] == 1 else 'games'} connected", "inline": True})
+        lat = (s or {}).get("latency")
+        if lat:
+            if lat["rtt_ms"] >= POOR_RTT_MS or lat["loss_pct"] >= POOR_LOSS_PCT:
+                degraded.append("Players' connections are poor")
+            ping = (f"**{lat['rtt_ms']} ms** average ping, {lat['jitter_ms']} ms jitter, {lat['loss_pct']}% loss\n"
+                    f"{lat['players']} players in games, last {lat['window_s'] // 60} min"
+                    + (f", {lat['poor']} poor" if lat["poor"] else ""))
+        else:
+            ping = "No ping data (no games in the last 5 min)" if s else "Unknown"
+        fields.append({"name": "Latency", "value": ping, "inline": True})
+        release = (s or {}).get("release")
+        notes = [f"Release {self._md(release)}" if release else "Release unknown"]
+        if s and s.get("restart_at"):
+            notes.append(f"Restart announced for <t:{int(s['restart_at'])}:R>")
+        fields.append({"name": "Release", "value": "\n".join(notes), "inline": True})
+        if down:
+            head, color = "Down: " + ", ".join(down), BOT_RED
+        elif degraded:
+            head, color = "Degraded: " + ", ".join(degraded), BOT_AMBER
+        else:
+            head, color = "All systems normal", BOT_GREEN
+        return {"title": "RinkSide servers", "description": f"**{head}**", "color": color, "fields": fields,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "footer": {"text": "Data taken at the time shown. If this command doesn't answer at all, the whole server is down."}}
+
+
+def _span(seconds: int) -> str:
+    d, rest = divmod(max(0, int(seconds)), 86400)
+    h, m = rest // 3600, rest % 3600 // 60
+    return " ".join(p for p in (f"{d}d" if d else "", f"{h}h" if h or d else "", f"{m}m") if p)
+
 
 class RemoteBotData:
     """The bot's answers from the match server's public API, and the database (read-only)
@@ -410,6 +486,16 @@ class RemoteBotData:
 
     def lobbies(self) -> dict:
         return self._get("/api/lobbies") or {}
+
+    def status(self) -> tuple[dict | None, int]:
+        """(/api/status or None if the match server didn't answer, milliseconds it took)."""
+        t = time.monotonic()
+        try:
+            out = self._get("/api/status")
+        except Exception as e:
+            log.warning("discord bot: match server status: %s", e)
+            out = None
+        return out, round((time.monotonic() - t) * 1000)
 
 
 def make_handler(bot: DiscordBot):

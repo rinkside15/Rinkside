@@ -20,6 +20,7 @@
 #include "branding.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -188,6 +189,7 @@ class NhllegacyApp : public rex::ReXApp {
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
     nhl::schedule::Initialize(user_data_root());
+    nhl::branding::StartWelcomeFetch();  // answered while the runtime sets up
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
     rex_pin_pcores_if_hybrid();
@@ -1107,8 +1109,17 @@ class NhllegacyApp : public rex::ReXApp {
     }
   }
 
+  // The SDK flushes the log file after every info line: ~20 us on whichever thread
+  // logs, the sim and GPU threads included. Flush on warnings and once a second
+  // instead; a crash flushes it once the crash report is written (src/crash_report.cpp).
+  void OnPostInitLogging() override {
+    spdlog::apply_all([](const std::shared_ptr<spdlog::logger>& logger) {
+      logger->flush_on(spdlog::level::warn);
+    });
+    spdlog::flush_every(std::chrono::seconds(1));
+  }
+
   // Other available hooks:
-  // void OnPostInitLogging() override {}
   // void OnLoadXexImage(std::string& xex_image) override {}
   // void OnCreateDialogs(ui::ImGuiDrawer* drawer) override {}
 
