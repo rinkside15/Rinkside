@@ -378,7 +378,7 @@ class MatchServerLeagueTest(unittest.TestCase):
         path = os.path.join(tmp.name, "tpl.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(template(), f)
-        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                          gmc_template=path)
         server.start()
         try:

@@ -1,9 +1,9 @@
-"""NHL Legacy Recomp match server: accounts, mode queues, and a UDP relay.
+"""NHL Legacy Recomp match server: accounts, stats, roster packs, and the game tunnel.
 
 One process, Python standard library only, so it runs on any small VPS (Pillow, if
 installed, also draws the picture a shared profile link previews with):
 
-    python matchserver.py --db matchserver.db --http-port 8470 --relay-port 47800
+    python matchserver.py --db matchserver.db --http-port 8470
 
 Control plane (HTTP + JSON; put it behind a TLS reverse proxy such as Caddy in
 production - passwords and tokens travel in request bodies/headers):
@@ -53,13 +53,6 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /auth/discord      state=&answer=yes|no       -> the confirm page's answer: only now is the
                                                             account signed in to, made or linked
     GET    /api/modes                                    -> {"modes": [...]}
-    POST   /api/queue         {"mode", "can_host"}       -> {"ticket"}
-    GET    /api/queue/<ticket>                           -> {"status": "waiting"}
-                                                          | {"status": "matched", "match": {...}}
-    DELETE /api/queue/<ticket>                           -> {"status": "cancelled"}
-
-    POST   /api/matches/<id>/result  {"host_score", "guest_score"}   host reports
-    POST   /api/matches/<id>/confirm {"agree": bool}                  guest answers
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
     GET    /api/eashl                                    -> {"clubs": [by record], "games": [latest club games]}
@@ -164,26 +157,10 @@ production - passwords and tokens travel in request bodies/headers):
 
     Authenticated calls send "Authorization: Bearer <token>".
 
-Results: only the host's game can read the score, so the host reports it and
-the guest confirms or disputes. A confirmed result (or a report the guest
-leaves unanswered for RESULT_CONFIRM_TTL) counts: wins/losses/goals for every
-mode, Elo rating only for ranked modes. Disputed results count for nothing.
-
-Matches are played by host streaming: one player runs the game (slot 0, needs
-it installed: "can_host": true), the other watches the stream and sends input
-(slot 1). Two players are only paired if at least one of them can host; that
-one hosts (the earlier-queued one if both can).
-
-Data plane (UDP relay). Both players send to the relay; neither needs an open
-port. Every datagram is
-
-    b"NHLR" | match_id (8) | slot (1) | tag (8) | payload
-
-where tag = HMAC-SHA256(match_key, match_id | slot | payload)[:8]. The relay
-checks the tag (so only the two matched players can use a match), remembers the
-sender's address for that slot, and forwards the datagram unchanged to the
-other slot. The receiver checks the tag again with the same key, so the relay
-cannot inject traffic. An empty payload is a keepalive / address registration.
+Results: only the Blaze server reports them (POST /api/server/results and
+/api/server/forfeit, with its X-Server-Key), and they count at once. Ranked
+modes move the rating and the record; other modes are in the history only.
+No player-facing route reports or confirms a result.
 """
 
 from __future__ import annotations
@@ -209,7 +186,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
@@ -235,8 +211,6 @@ MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's play
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
 TICKET_TTL_GAME = 3 * 24 * 3600
-TICKET_TTL = 10 * 60        # a queued ticket expires if not polled for this long
-MATCH_IDLE_TTL = 2 * 60     # a relay match is dropped after this long without traffic
 RESULT_CONFIRM_TTL = 10 * 60  # unanswered host reports count after this long
 RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
@@ -319,17 +293,6 @@ TELEMETRY_POSTS_PER_MIN = 600
 # running game out of its menus.
 SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW = 10, 300
 MAX_SERVER_POSTS = 10000  # result posts whose answers a retry gets back
-
-RELAY_MAGIC = b"NHLR"
-RELAY_HEADER = len(RELAY_MAGIC) + 8 + 1 + 8
-
-
-def relay_tag(key: bytes, match_id: bytes, slot: int, payload: bytes) -> bytes:
-    return hmac.new(key, match_id + bytes([slot]) + payload, hashlib.sha256).digest()[:8]
-
-
-def relay_packet(key: bytes, match_id: bytes, slot: int, payload: bytes) -> bytes:
-    return RELAY_MAGIC + match_id + bytes([slot]) + relay_tag(key, match_id, slot, payload) + payload
 
 
 # --------------------------------------------------------------------------
@@ -1092,12 +1055,6 @@ class Records:
                 f"SUM({theirs}) AS ga FROM matches WHERE status = 'confirmed' AND mode IN ({marks}) "
                 f"GROUP BY {side}) AS t WHERE stats.user_id = t.uid", RANKED_MODES)
 
-    def create_match(self, match_id: str, mode: str, host_id: int, guest_id: int) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                "INSERT INTO matches (id, mode, host_id, guest_id, created) VALUES (?, ?, ?, ?, ?)",
-                (match_id, mode, host_id, guest_id, time.time()))
-
     def _row(self, match_id: str):
         row = self._db.execute(
             "SELECT id, mode, host_id, guest_id, status, host_score, guest_score FROM matches "
@@ -1105,35 +1062,6 @@ class Records:
         if not row:
             raise ApiError(404, "no such match")
         return row
-
-    def report(self, match_id: str, user_id: int, host_score, guest_score) -> None:
-        if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 99
-                   for v in (host_score, guest_score)):
-            raise ApiError(400, "scores must be integers 0-99")
-        with self._lock, self._db:
-            m = self._row(match_id)
-            if m[2] != user_id:
-                raise ApiError(403, "only the host reports results")
-            if m[4] != "playing":
-                raise ApiError(409, f"result already {m[4]}")
-            self._db.execute(
-                "UPDATE matches SET status='reported', host_score=?, guest_score=?, reported_at=? "
-                "WHERE id=?", (host_score, guest_score, time.time(), match_id))
-
-    def confirm(self, match_id: str, user_id: int, agree: bool) -> str:
-        with self._lock, self._db:
-            m = self._row(match_id)
-            if m[3] != user_id:
-                raise ApiError(403, "only the guest confirms results")
-            if m[4] != "reported":
-                raise ApiError(409, "no result reported yet" if m[4] == "playing"
-                               else f"result already {m[4]}")
-            if agree:
-                self._apply_locked(m)
-                return "confirmed"
-            self._db.execute("UPDATE matches SET status='disputed', resolved_at=? WHERE id=?",
-                             (time.time(), match_id))
-            return "disputed"
 
     def server_result(self, match_id: str, mode: str, host: str, guest: str, host_score, guest_score) -> str:
         """A result the Blaze server took from the game's own end-of-match reports (both
@@ -1486,125 +1414,6 @@ class Records:
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
         }
-
-
-# --------------------------------------------------------------------------
-# Matchmaking
-# --------------------------------------------------------------------------
-
-@dataclass
-class Ticket:
-    id: str
-    user_id: int
-    username: str
-    mode: str
-    last_poll: float
-    can_host: bool = True
-    match: dict | None = None
-
-
-@dataclass
-class Match:
-    id: bytes
-    key: bytes
-    mode: str
-    usernames: tuple[str, str]
-    addrs: list = field(default_factory=lambda: [None, None])
-    last_seen: float = field(default_factory=time.time)
-
-
-class Matchmaker:
-    def __init__(self, relay_port: int, records: Records | None = None):
-        self._relay_port = relay_port
-        self._records = records
-        self._lock = threading.Lock()
-        self._tickets: dict[str, Ticket] = {}
-        self._queues: dict[str, collections.deque[str]] = {m: collections.deque() for m in MODES}
-        self.matches: dict[bytes, Match] = {}
-
-    def enqueue(self, user_id: int, username: str, mode: str, can_host: bool = True) -> str:
-        if mode not in MODES:
-            raise ApiError(400, f"unknown mode; one of {', '.join(MODES)}")
-        with self._lock:
-            self._expire_locked()
-            # One live ticket per user: re-queueing replaces the old one.
-            for t in list(self._tickets.values()):
-                if t.user_id == user_id and t.match is None:
-                    self._remove_locked(t.id)
-            ticket = Ticket(secrets.token_urlsafe(16), user_id, username, mode, time.time(),
-                            bool(can_host))
-            self._tickets[ticket.id] = ticket
-            queue = self._queues[mode]
-            opponent = next((tid for tid in queue
-                             if self._tickets[tid].user_id != user_id
-                             and (can_host or self._tickets[tid].can_host)), None)
-            if opponent is None:
-                queue.append(ticket.id)
-            else:
-                queue.remove(opponent)
-                other = self._tickets[opponent]
-                # The earlier-queued player hosts if they can; otherwise we do.
-                if other.can_host:
-                    self._pair_locked(other, ticket)
-                else:
-                    self._pair_locked(ticket, other)
-            return ticket.id
-
-    def _pair_locked(self, host: Ticket, guest: Ticket) -> None:
-        match = Match(secrets.token_bytes(8), secrets.token_bytes(16), host.mode,
-                      (host.username, guest.username))
-        self.matches[match.id] = match
-        if self._records:
-            self._records.create_match(match.id.hex(), match.mode, host.user_id, guest.user_id)
-        for slot, (me, them) in enumerate(((host, guest), (guest, host))):
-            me.match = {
-                "match_id": match.id.hex(),
-                "key": match.key.hex(),
-                "mode": match.mode,
-                "slot": slot,
-                "role": "host" if slot == 0 else "guest",
-                "opponent": them.username,
-                "relay_port": self._relay_port,
-            }
-        log.info("matched %s vs %s in %s (match %s)", host.username, guest.username,
-                 match.mode, match.id.hex())
-
-    def poll(self, ticket_id: str, user_id: int) -> dict:
-        with self._lock:
-            self._expire_locked()
-            t = self._tickets.get(ticket_id)
-            if not t or t.user_id != user_id:
-                raise ApiError(404, "no such ticket")
-            t.last_poll = time.time()
-            if t.match is None:
-                position = list(self._queues[t.mode]).index(t.id) + 1
-                return {"status": "waiting", "mode": t.mode, "position": position}
-            # Hand the match over once; the ticket is done.
-            del self._tickets[t.id]
-            return {"status": "matched", "match": t.match}
-
-    def cancel(self, ticket_id: str, user_id: int) -> None:
-        with self._lock:
-            t = self._tickets.get(ticket_id)
-            if not t or t.user_id != user_id:
-                raise ApiError(404, "no such ticket")
-            self._remove_locked(ticket_id)
-
-    def _remove_locked(self, ticket_id: str) -> None:
-        t = self._tickets.pop(ticket_id, None)
-        if t and ticket_id in self._queues[t.mode]:
-            self._queues[t.mode].remove(ticket_id)
-
-    def _expire_locked(self) -> None:
-        now = time.time()
-        for t in [t for t in self._tickets.values() if now - t.last_poll > TICKET_TTL]:
-            self._remove_locked(t.id)
-        for mid in [m.id for m in self.matches.values() if now - m.last_seen > MATCH_IDLE_TTL]:
-            del self.matches[mid]
-
-    def queue_sizes(self) -> dict:
-        with self._lock:
-            return {m: len(q) for m, q in self._queues.items()}
 
 
 # --------------------------------------------------------------------------
@@ -1982,47 +1791,6 @@ class Tunnel(threading.Thread):
                 dport, sport = struct.unpack_from("<HH", data, 12)
                 self.sock.sendto(TUNNEL_MAGIC + bytes((4, 0, 0, 0)) + vip + struct.pack("<HH", sport, dport)
                                  + data[16:], dest[0])
-
-
-# --------------------------------------------------------------------------
-# UDP relay
-# --------------------------------------------------------------------------
-
-class Relay(threading.Thread):
-    def __init__(self, matchmaker: Matchmaker, host: str, port: int):
-        super().__init__(daemon=True, name="relay")
-        self._mm = matchmaker
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind((host, port))
-        self.port = self.sock.getsockname()[1]
-
-    def run(self) -> None:
-        while True:
-            try:
-                data, addr = self.sock.recvfrom(MAX_DATAGRAM + RELAY_HEADER)
-            except OSError:
-                if self.sock.fileno() < 0:
-                    return  # stop() closed the socket
-                continue  # e.g. WSAECONNRESET from an ICMP unreachable
-            self.handle(data, addr)
-
-    def handle(self, data: bytes, addr) -> None:
-        if len(data) < RELAY_HEADER or not data.startswith(RELAY_MAGIC):
-            return
-        match_id = data[4:12]
-        slot = data[12]
-        tag = data[13:21]
-        payload = data[21:]
-        match = self._mm.matches.get(match_id)
-        if match is None or slot > 1:
-            return
-        if not hmac.compare_digest(tag, relay_tag(match.key, match_id, slot, payload)):
-            return
-        match.addrs[slot] = addr
-        match.last_seen = time.time()
-        peer = match.addrs[1 - slot]
-        if payload and peer is not None:
-            self.sock.sendto(data, peer)
 
 
 # --------------------------------------------------------------------------
@@ -3408,7 +3176,7 @@ class AdminDashboard:
         raise ApiError(404, "not found")
 
 
-def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: str | None = None,
+def make_handler(accounts: Accounts, records: Records, rosters: str | None = None,
                  server_key: str | None = None, reports_dir: pathlib.Path | None = None,
                  friends: Friends | None = None, tunnel: Tunnel | None = None,
                  chat: GlobalChat | None = None, presence: Presence | None = None,
@@ -3949,29 +3717,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     status, page = discord.confirm(form, given)
                     self._discord_page(status, page, "" if status != 403 else None)
                 elif method == "GET" and path == "/api/modes":
-                    self._send(200, {"modes": list(MODES), "queued": mm.queue_sizes()})
-                elif method == "POST" and path == "/api/queue":
-                    uid, name = self._user()
-                    b = self._body()
-                    self._send(200, {"ticket": mm.enqueue(uid, name, b.get("mode"),
-                                                          b.get("can_host", True))})
-                elif path.startswith("/api/queue/") and method in ("GET", "DELETE"):
-                    uid, _ = self._user()
-                    ticket = path[len("/api/queue/"):]
-                    if method == "GET":
-                        self._send(200, mm.poll(ticket, uid))
-                    else:
-                        mm.cancel(ticket, uid)
-                        self._send(200, {"status": "cancelled"})
-                elif path.startswith("/api/matches/") and method == "POST" and path.endswith("/result"):
-                    uid, _ = self._user()
-                    b = self._body()
-                    records.report(path.split("/")[3], uid, b.get("host_score"), b.get("guest_score"))
-                    self._send(200, {"status": "reported"})
-                elif path.startswith("/api/matches/") and method == "POST" and path.endswith("/confirm"):
-                    uid, _ = self._user()
-                    status = records.confirm(path.split("/")[3], uid, bool(self._body().get("agree")))
-                    self._send(200, {"status": status})
+                    self._send(200, {"modes": list(MODES)})
                 elif path.startswith("/api/matches/") and method == "GET":
                     self._send(200, records.match_info(path.split("/")[3]))
                 elif method == "GET" and path == "/api/leaderboard":
@@ -4232,10 +3978,10 @@ class HttpServer(ThreadingHTTPServer):
 
 
 class MatchServer:
-    """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
+    """Accounts, records and the game tunnel; start() runs the HTTP server on a thread."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
-                 relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
+                 rosters: str | None = None, server_key: str | None = None,
                  tunnel_port: int = 47801, updates: str | None = None,
                  discord_client_id: str | None = None, discord_secret: str | None = None,
                  public_url: str | None = None, discord_bot_token: str | None = None,
@@ -4264,13 +4010,10 @@ class MatchServer:
                               discord_bot_token if discord_bot else None, public_url, discord_public_key)
         self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
-        self.matchmaker = Matchmaker(relay_port, self.records)
-        self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.friends)
         self.tunnel.presence = self.presence
         self.releases = ReleaseGate(updates)
         self.tunnel.gate = self.releases if updates else None
-        self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.gmc = None
         if gmc_template:
             from gmconnected import GmConnected
@@ -4303,7 +4046,7 @@ class MatchServer:
         self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
                                     self.restart)
         self.http = HttpServer((host, http_port), make_handler(
-            self.accounts, self.matchmaker, self.records, rosters, server_key,
+            self.accounts, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
@@ -4316,7 +4059,6 @@ class MatchServer:
                             if league_port else None)
 
     def start(self) -> None:
-        self.relay.start()
         self.tunnel.start()
         self.observers.start()
         if self.pictures.enabled:
@@ -4345,7 +4087,6 @@ class MatchServer:
         if self.league_http:
             self.league_http.shutdown()
             self.league_http.server_close()
-        self.relay.sock.close()
         self.tunnel.sock.close()
 
 
@@ -4354,7 +4095,6 @@ def main() -> None:
     ap.add_argument("--db", default="matchserver.db")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8470)
-    ap.add_argument("--relay-port", type=int, default=47800)
     ap.add_argument("--tunnel-port", type=int, default=47801, help="UDP port of the game tunnel")
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
@@ -4458,7 +4198,7 @@ def main() -> None:
     staging_url = None
     if args.staging_url_file and pathlib.Path(args.staging_url_file).is_file():
         staging_url = pathlib.Path(args.staging_url_file).read_text().strip() or None
-    server = MatchServer(args.db, args.host, args.http_port, args.relay_port, args.rosters,
+    server = MatchServer(args.db, args.host, args.http_port, args.rosters,
                          args.server_key, args.tunnel_port, args.updates,
                          args.discord_client_id, discord_secret, args.public_url, bot_token,
                          args.discord_public_key, args.gmc_template, args.telemetry_dir, args.telemetry_days,
@@ -4477,8 +4217,8 @@ def main() -> None:
     if not server.pictures.enabled:
         log.info("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)")
     server.start()
-    log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
-             server.relay.port, server.tunnel.port, ", ".join(MODES))
+    log.info("http on :%d, game tunnel on udp :%d, modes %s", server.http_port,
+             server.tunnel.port, ", ".join(MODES))
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

@@ -139,7 +139,7 @@ class SpectateRoutesTest(unittest.TestCase):
         import tempfile
         import matchserver
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                               blaze_api="http://192.0.2.1:8082/nhl14",
                                               observer_key="YOUR_OBSERVER_KEY_HERE")
         self.server.observers.poll = lambda: None  # no Blaze server here: the list is set below
