@@ -35,8 +35,14 @@ internal class Program
     {
         InitConfig();
         StartLogger();
-        InitDatabase();
         GameServerIp = ZamboniConfig.CoreServerIp.Equals("auto") ? PublicIp : ZamboniConfig.CoreServerIp;
+        if (ZamboniConfig.RedirectorOnly)
+        {
+            Logger.Warn(Name + " started: redirector only");
+            await StartRedirectorServer();
+            return;
+        }
+        InitDatabase();
 
         var tasks = new List<Task>();
 
@@ -55,8 +61,11 @@ internal class Program
             // Relays in this process say which address an observer's hello came from.
             ZamboniDedicated.ObserverStream.Hello += Observers.NoteHello;
             var gameServerProvider = new GameServerProvider();
+            Slots.RelaysAlive = () => gameServerProvider.Servers.Count;
             tasks.Add(gameServerProvider.Start());
         }
+        Slots.DrainStarted += GameManager.EndSearches;
+        if (!string.IsNullOrEmpty(ZamboniConfig.DrainFile)) Slots.WatchDrain(ZamboniConfig.DrainFile, ZamboniConfig.DrainMaxMinutes);
 
         if (ZamboniConfig.ProviderLink == ProviderLinkMode.NodeLink)
         {
@@ -82,7 +91,9 @@ internal class Program
                 .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
                                           e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
-                .WriteToFile("logs/server-${shortdate}.log", layout);
+                // A slot or redirector beside another server on the host writes its own log.
+                .WriteToFile("logs/server-" + (ZamboniConfig.RedirectorOnly ? "redirector-" : ZamboniConfig.Slot is { Length: > 0 } slot ? slot + "-" : "") +
+                             "${shortdate}.log", layout);
         });
     }
 

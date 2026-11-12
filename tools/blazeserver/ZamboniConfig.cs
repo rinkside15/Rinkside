@@ -25,6 +25,19 @@ public class ZamboniConfig
     public ushort NodeLinkPort { get; set; } = 3940;
     public string NodeKeysFile { get; set; } = "node-keys.txt";
 
+    // Blue/green slots (Slots.cs): "a" or "b", sent to the match server; "": no slots. Each slot
+    // runs from its own folder (this file, game-server-provider-config.yml, ResultQueuePath, logs)
+    // with its own CoreServerPort, ApiServerPort, CoreServerZProtocolPort and relay ports.
+    public string Slot { get; set; } = "";
+    // While this file exists the server drains: no new games; it exits 0 once its games, relays
+    // and result posts are done, or DrainMaxMinutes after the file appeared. "": never.
+    public string DrainFile { get; set; } = "";
+    public int DrainMaxMinutes { get; set; } = 180;
+    // Only the redirector (port 42124), answering with the core address in RedirectTargetFile
+    // ("16768" or "ip:16768"), read on every redirect; missing or unreadable: CoreServerPort.
+    public bool RedirectorOnly { get; set; } = false;
+    public string RedirectTargetFile { get; set; } = "";
+
     public Dictionary<string, GameServerProviderConfig> GameServerProviders { get; set; } = new()
     {
         {
