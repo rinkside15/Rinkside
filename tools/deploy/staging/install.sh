@@ -11,7 +11,7 @@ pubkey="${2:?deploy public key file}"
 here="$(cd "$(dirname "$0")" && pwd)"
 dir=/srv/rinkside-staging
 
-mkdir -p "$dir"/config "$dir"/data/blaze "$dir"/data/match "$dir"/data/pg "$dir"/releases "$dir"/updates
+mkdir -p "$dir"/config "$dir"/data/slots/a "$dir"/data/slots/b "$dir"/data/redirector "$dir"/data/match "$dir"/data/pg "$dir"/releases "$dir"/updates
 chown -R "${SUDO_USER:-root}" "$dir"/updates  # launcher updates are uploaded as the SSH user, as on production
 chmod 755 "$dir"/updates
 install -m 644 "$here/compose.yml" "$dir/compose.yml"
@@ -29,9 +29,15 @@ chmod 600 "$dir/.env"
 # shellcheck disable=SC1091
 . "$dir/.env"
 
-# Blaze's configs live in its working directory (data/blaze), as on production.
-if [ ! -f "$dir/data/blaze/zamboni-config.yml" ]; then
-  cat > "$dir/data/blaze/zamboni-config.yml" <<EOF
+# Blaze's configs live in each slot's working directory (data/slots/<slot>), as on production.
+# Slot a takes the single Blaze's of before (data/blaze, left in place).
+sa="$dir/data/slots/a"
+if [ ! -f "$sa/zamboni-config.yml" ] && [ -f "$dir/data/blaze/zamboni-config.yml" ]; then
+  for f in "$dir"/data/blaze/*.yml; do cp -p "$f" "$sa/"; done
+  if [ -d "$dir/data/blaze/result-queue" ]; then mv "$dir/data/blaze/result-queue" "$sa/"; fi
+fi
+if [ ! -f "$sa/zamboni-config.yml" ]; then
+  cat > "$sa/zamboni-config.yml" <<EOF
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
@@ -44,8 +50,8 @@ NewsText: Staging server for builds under test.
 DatabaseConnectionString: Host=db;Port=5432;Username=nhl;Password=$DB_PASSWORD;Database=rinkside
 EOF
 fi
-if [ ! -f "$dir/data/blaze/game-server-provider-config.yml" ]; then
-  cat > "$dir/data/blaze/game-server-provider-config.yml" <<EOF
+if [ ! -f "$sa/game-server-provider-config.yml" ]; then
+  cat > "$sa/game-server-provider-config.yml" <<EOF
 MatchmakingServers:
 - 127.0.0.1
 PublicIp: auto
@@ -55,10 +61,41 @@ PortRangeEnd: 17619
 EOF
 fi
 # Added to configs made before spectating.
-grep -q '^ObserverKey:' "$dir/data/blaze/zamboni-config.yml" ||
-  echo "ObserverKey: $(cat "$dir/config/observer.key")" >> "$dir/data/blaze/zamboni-config.yml"
-chown -R 10001:10001 "$dir/data/blaze" "$dir/data/match" "$dir/config/server.key" "$dir/config/observer.key"
-chmod 600 "$dir/config/server.key" "$dir/config/observer.key" "$dir/data/blaze/zamboni-config.yml"
+grep -q '^ObserverKey:' "$sa/zamboni-config.yml" ||
+  echo "ObserverKey: $(cat "$dir/config/observer.key")" >> "$sa/zamboni-config.yml"
+# The slots' own settings (tools/blazeserver/Slots.cs), set again on every run; slot b starts from
+# a copy of slot a's files. Paths are the containers' (compose.yml).
+setkey() {  # <file> <key> <value>
+  if grep -q "^$2:" "$1"; then sed -i "s|^$2:.*|$2: $3|" "$1"; else echo "$2: $3" >> "$1"; fi
+}
+slot_config() {  # <slot> <core port> <API port> <relay callback port> <provider port> <relay ports from> <to>
+  local d="$dir/data/slots/$1"
+  [ -f "$d/zamboni-config.yml" ] || cp -p "$sa"/*.yml "$d/"
+  local c="$d/zamboni-config.yml" g="$d/game-server-provider-config.yml"
+  setkey "$c" Slot "$1"
+  setkey "$c" CoreServerPort "$2"
+  setkey "$c" ApiServerPort "'$3'"
+  setkey "$c" CoreServerZProtocolPort "$4"
+  setkey "$c" HostRedirectorInstance false
+  setkey "$c" DrainFile /work/drain
+  if grep -q '^GameServerProviders:' "$c"; then
+    sed -i "s/^    ZProtocolPort:.*/    ZProtocolPort: $5/" "$c"
+  else
+    printf 'GameServerProviders:\n  this:\n    Ip: auto\n    PingSitePort: 17502\n    ZProtocolPort: %s\n' "$5" >> "$c"
+  fi
+  setkey "$g" ZProtocolPort "$5"
+  setkey "$g" PortRangeStart "$6"
+  setkey "$g" PortRangeEnd "$7"
+}
+slot_config a 16767 8082 3939 3737 17600 17610
+slot_config b 16768 8083 3941 3738 17610 17620
+if [ ! -f "$dir/data/redirector/zamboni-config.yml" ]; then
+  printf 'CoreServerIp: auto\nLogLevel: Info\nRedirectorOnly: true\nRedirectTargetFile: /slots/active\n' > "$dir/data/redirector/zamboni-config.yml"
+fi
+[ -f "$dir/data/slots/active" ] || echo 16767 > "$dir/data/slots/active"
+chmod 644 "$dir/data/slots/active"
+chown -R 10001:10001 "$dir/data/slots" "$dir/data/redirector" "$dir/data/match" "$dir/config/server.key" "$dir/config/observer.key"
+chmod 600 "$dir/config/server.key" "$dir/config/observer.key" "$dir/data/slots/a/zamboni-config.yml" "$dir/data/slots/b/zamboni-config.yml"
 
 # The CI deploy user: its key can only run the deploy command.
 id rinkside-deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/sh rinkside-deploy
@@ -110,6 +147,15 @@ fi
 systemctl reload caddy
 
 cd "$dir"
-docker compose pull -q db blaze match tunnel
-docker compose up -d db
-echo "Installed. Deploys arrive through rinkside-staging-deploy (the CI); until the first one, blaze, match and tunnel have no code."
+docker compose pull -q db blaze-a match tunnel
+# The single blaze service of before is gone from compose.yml (--remove-orphans stops it):
+# slot a, the redirector and the game tunnel run the deployed release until the next deploy.
+if [ -e current ]; then
+  for l in slot-a redirector-release tunnel-release; do [ -e "$l" ] || ln -sfn "$(readlink current)" "$l"; done
+  docker compose up -d --remove-orphans db blaze-a redirector match
+  docker compose up -d --no-recreate tunnel
+  echo "Installed; Blaze runs in slot a. Deploys arrive through rinkside-staging-deploy (the CI)."
+else
+  docker compose up -d --remove-orphans db
+  echo "Installed. Deploys arrive through rinkside-staging-deploy (the CI); until the first one, Blaze, match and tunnel have no code."
+fi
