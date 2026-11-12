@@ -11,6 +11,7 @@ the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, League
 A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
 """
 import collections
+import ctypes
 import datetime
 import gzip
 import json
@@ -145,10 +146,31 @@ class Store:
         """Keep the most recently used leagues' records parsed; forget the others'."""
         self.recent[league] = None
         self.recent.move_to_end(league)
+        evicted = False
         while len(self.recent) > self.CACHED_LEAGUES:
             old, _ = self.recent.popitem(last=False)
             for key in [k for k in self.cache if k[0] == old]:
                 del self.cache[key]
+            evicted = True
+        if evicted:
+            release_memory()
+
+
+_malloc_trim = None
+
+
+def release_memory():
+    """Hands memory that big requests and dropped caches freed back to the OS. glibc keeps freed
+    heap memory for reuse, so without this the process only ever grows (measured on Linux,
+    2026-11-12: everything six league uploads freed came back). A no-op off glibc."""
+    global _malloc_trim
+    if _malloc_trim is None:
+        try:
+            _malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+        except OSError:
+            _malloc_trim = False
+    if _malloc_trim:
+        _malloc_trim(0)
 
 
 class _Tx:
@@ -375,26 +397,54 @@ class GmConnected:
         self.store = Store(store_path)
         self.template_path = template_path
         self._template = None
+        self._template_used = 0.0
+        self._template_lock = threading.Lock()
+        self._nhl_teams = None  # kept when the template is dropped: every request checks it
         self.identify = identify
         self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
         self._by_conn = {}  # connection (ip:port) -> (persona, last request)
         self._active = {}  # persona -> when it last asked the league service (in_league)
 
     def template(self):
-        if self._template is None:
-            opener = gzip.open if str(self.template_path).endswith(".gz") else open
-            with opener(self.template_path, "rt", encoding="utf-8") as f:
-                tpl = json.load(f)
-            for p in tpl.get("players", []):
-                player_years(p)
-            for d in tpl.get("draftpicks", []):
-                pick_years(d)
-            self._template = tpl
-        return self._template
+        """The league template, parsed. Only league creation, Team Select and a new season's schedule
+        read it, so it is dropped after TEMPLATE_IDLE_SECONDS unused and parsed again (~0.3 s) when next
+        needed, instead of holding tens of MB for good."""
+        with self._template_lock:
+            self._template_used = time.monotonic()
+            if self._template is None:
+                opener = gzip.open if str(self.template_path).endswith(".gz") else open
+                with opener(self.template_path, "rt", encoding="utf-8") as f:
+                    tpl = json.load(f)
+                for p in tpl.get("players", []):
+                    player_years(p)
+                for d in tpl.get("draftpicks", []):
+                    pick_years(d)
+                self._template = tpl
+                self._nhl_teams = tpl.get("nhlTeams", 30)
+                self._drop_template_later(TEMPLATE_IDLE_SECONDS)
+            return self._template
+
+    def _drop_template_later(self, delay):
+        timer = threading.Timer(delay, self._drop_idle_template)
+        timer.daemon = True
+        timer.start()
+
+    def _drop_idle_template(self):
+        with self._template_lock:
+            if self._template is None:
+                return
+            idle = time.monotonic() - self._template_used
+            if idle < TEMPLATE_IDLE_SECONDS:
+                self._drop_template_later(TEMPLATE_IDLE_SECONDS - idle)
+                return
+            self._template = None
+        release_memory()
 
     def nhl_teams(self):
         """The template's NHL team count (30, or 32 with Seattle and Vegas)."""
-        return self.template().get("nhlTeams", 30)
+        if self._nhl_teams is None:
+            self.template()
+        return self._nhl_teams
 
     def in_league(self, persona, now=None):
         """Whether a player (XUID) is in GM Connected: the game asks the league service on every
@@ -574,7 +624,7 @@ class GmConnected:
         """A new league's states for the template: DEFAULT_STATES, with a 32-team template's counts and keys
         (STATES_32)."""
         states = dict(DEFAULT_STATES)
-        if self.template().get("nhlTeams", 30) == 32:
+        if self.nhl_teams() == 32:
             states.update(STATES_32)
         return states
 
@@ -618,7 +668,7 @@ class GmConnected:
         template's first day, with its name, settings, GMs and their teams (NHL keys 0-29 are the same),
         invites and news kept; its season so far (results, trades, signings, mail) is gone. Run at start,
         once per league. Returns the leagues restarted."""
-        teams = self.template().get("nhlTeams", 30)
+        teams = self.nhl_teams()
         if teams != 32:
             return []
         done = []
@@ -1595,6 +1645,8 @@ TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is
 # stored (2026-11-11), so this leaves room for growth while still stopping a deflate bomb.
 MAX_BODY = 64 << 20
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
+TRIM_AFTER_BYTES = 256 << 10  # a league request this big (compressed) frees enough to hand back (release_memory)
+TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped after this long unused
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
 # the GM, waiting for the next advance), and processed (the advance carries it out).
 TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", "trade_accept"

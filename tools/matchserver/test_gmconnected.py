@@ -806,3 +806,90 @@ class StoreLockTest(unittest.TestCase):
         self.assertFalse(real.in_transaction)
         with self.store.tx() as db:  # the next request works
             self.assertEqual(db.execute("SELECT COUNT(*) FROM gmc_states").fetchone()[0], 0)
+
+
+class MemoryTest(unittest.TestCase):
+    """What GM Connected hands back to the OS (release_memory): the idle template, evicted leagues,
+    and big league requests."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), self.path,
+                                           lambda h, ip: int(h.get("X-Who") or 0) or None)
+        self.trims = 0
+        self.real_release = gmconnected.release_memory
+        self.real_idle = gmconnected.TEMPLATE_IDLE_SECONDS
+        gmconnected.release_memory = self.count_trim
+
+    def tearDown(self):
+        gmconnected.release_memory = self.real_release
+        gmconnected.TEMPLATE_IDLE_SECONDS = self.real_idle
+        self.svc.store.close()
+        self.tmp.cleanup()
+
+    def count_trim(self):
+        self.trims += 1
+
+    def wait_for(self, done, seconds=5):
+        deadline = time.time() + seconds
+        while not done() and time.time() < deadline:
+            time.sleep(0.02)
+        return done()
+
+    def test_release_memory_is_safe_anywhere(self):
+        self.assertIsNone(self.real_release())  # malloc_trim on glibc, nothing elsewhere
+        self.assertIsNone(self.real_release())
+
+    def test_idle_template_is_dropped_and_its_team_count_kept(self):
+        gmconnected.TEMPLATE_IDLE_SECONDS = 0.05
+        self.assertEqual(self.svc.nhl_teams(), 2)
+        self.assertTrue(self.wait_for(lambda: self.svc._template is None))
+        self.assertEqual(self.trims, 1)
+        self.assertEqual(self.svc.nhl_teams(), 2)
+        self.assertIsNone(self.svc._template)  # every request checks the team count: no parse for it
+        self.assertEqual(len(self.svc.template()["teams"]), 4)  # parsed again when it is needed
+
+    def test_template_in_use_is_kept(self):
+        gmconnected.TEMPLATE_IDLE_SECONDS = 0.3
+        for _ in range(8):  # 0.8 s of use, more than twice the idle limit
+            self.assertIsNotNone(self.svc.template())
+            time.sleep(0.1)
+        self.assertEqual(self.trims, 0)
+        self.assertTrue(self.wait_for(lambda: self.svc._template is None))
+
+    def test_evicting_a_league_hands_memory_back(self):
+        store = self.svc.store
+        store.CACHED_LEAGUES = 1
+        store.used(1)
+        store.used(1)
+        self.assertEqual(self.trims, 0)
+        store.used(2)
+        self.assertEqual(self.trims, 1)
+
+    def test_big_league_requests_hand_memory_back(self):
+        server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                         gmc_template=self.path)
+        server.start()
+        try:
+            server.accounts.register("Alice_1", "correct horse", "127.0.0.1")
+            uid = server.accounts._db.execute("SELECT id FROM users WHERE username = 'Alice_1'").fetchone()[0]
+            ticket = server.accounts.new_game_ticket(uid)
+            url = f"http://127.0.0.1:{server.http_port}/nhl16_hm/2016/global/competition/list"
+
+            def post(size):
+                body = json.dumps({"pad": "x" * size}).encode()
+                req = urllib.request.Request(url, data=body, method="POST", headers={"X-RinkSide-Ticket": ticket})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+
+            self.assertEqual(post(1000), 200)
+            self.assertEqual(self.trims, 0)
+            self.assertEqual(post(gmconnected.TRIM_AFTER_BYTES), 200)
+            self.assertEqual(self.trims, 1)
+        finally:
+            server.stop()
+            server.accounts._db.close()
+            server.gmc.store.close()

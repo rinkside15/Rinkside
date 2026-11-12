@@ -3831,14 +3831,20 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
         def _league(self, method: str) -> None:
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
             <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
+            import gmconnected  # only with a league template (MatchServer imports it then)
             raw = self._raw_body(MAX_LEAGUE_BODY)
+            big = len(raw or b"") >= gmconnected.TRIM_AFTER_BYTES
             status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip(), self._conn())
+            raw = None
             out = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+            obj = None
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
             self.wfile.write(out)
+            if big:  # the upload and everything parsed from it are gone now
+                gmconnected.release_memory()
 
         def _rink_stream(self, game_id: str) -> None:
             """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
