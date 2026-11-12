@@ -5,7 +5,6 @@
 
 import os
 import sys
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -116,6 +115,39 @@ class PresenceRouteSlotsTest(ServerTest):
         self.assertEqual(self.server.presence.get("Ann_1"), None)
         self.assertEqual(self.call("GET", "/api/lobbies")[1]["games"], [])
         self.assertEqual(list(self.server.presence._slots), [""])
+
+    def test_outdated_in_the_answer(self):
+        self.server.tunnel.outdated_users = lambda: ["Ben_1", "cal_1"]
+        self.assertEqual(self.post({"players": {}}, slot="a")["outdated"], ["ben_1", "cal_1"])
+
+
+class UpdateNoticeTest(ServerTest):
+    def notice(self, token=None):
+        status, out = self.call("GET", "/api/release?version=0.1.0&platform=windows", token=token)
+        self.assertEqual(status, 200, out)
+        return out["title"], out["notice"]
+
+    def test_draining_and_outdated_players(self):
+        ann, ben, cal = self.register("Ann_1"), self.register("Ben_1"), self.register("Cal_1")
+        self.call("POST", "/api/server/presence", {"players": {"Ann_1": "Playing Versus"}, "draining": True},
+                  headers={"X-Server-Key": "blaze-key", "X-Blaze-Slot": "a"})
+        self.call("POST", "/api/server/presence", {"players": {"Ben_1": "In menus", "Cal_1": "In menus"}},
+                  headers={"X-Server-Key": "blaze-key", "X-Blaze-Slot": "b"})
+        self.server.tunnel.outdated_users = lambda: ["Cal_1"]
+        ready = ("Update ready", "Finish your match, then restart RinkSide.")
+        self.assertEqual(self.notice(ann), ready)   # on the draining slot
+        self.assertEqual(self.notice(cal), ready)   # outdated game
+        self.assertEqual(self.notice(ben), ("", ""))
+        self.assertEqual(self.notice(), ("", ""))    # no sign-in: today's answer
+        self.assertEqual(self.notice("not-a-token"), ("", ""))
+        # Slot a exits: Ann is no longer on a draining slot.
+        self.server.presence._slots["a"]["at"] -= matchserver.PRESENCE_TTL + 1
+        self.assertEqual(self.notice(ann), ("", ""))
+        # A restart warning still adds its sentence.
+        self.server.restart.set(10)
+        title, text = self.notice(cal)
+        self.assertEqual((title, text), ("Update ready", "Finish your match, then restart RinkSide. "
+                                                         "The servers restart in 10 minutes."))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             sign-in ends
     GET    /api/release?version=&platform=               -> {"latest", "notice", "title", "restart_at"}:
                                                             what a running game on that release shows
-                                                            ("" when current and no restart is coming)
+                                                            ("" when current and no restart is coming);
+                                                            with a sign-in (optional), also "Update ready"
+                                                            for a player on a draining Blaze slot or
+                                                            with an outdated game
     GET    /api/me                                       -> {"username", "user_id", "discord", "has_password",
                                                             "id_name", "next_rename"}
     POST   /api/account/username {"username"}  (auth)    -> {"username", "id_name", "next_rename"}: a new
@@ -2411,14 +2414,14 @@ class RestartWarning:
             return None
         return self.text()[:-1] + ". Finish your games before then."
 
-    def notice(self, required: str | None) -> tuple[str, str]:
-        """(title, text) of the games' corner notice: a release to update to, a restart
-        coming, or both; ("", "") for neither."""
+    def notice(self, required: str | None, update: bool = False) -> tuple[str, str]:
+        """(title, text) of the games' corner notice: a release to update to (or `update`: the
+        player's Blaze slot is draining, or their game is outdated), a restart coming, or both;
+        ("", "") for neither."""
         restart = self.text()
-        if required:
-            text = (f"RinkSide {required} is out. Close the game and restart RinkSide to update "
-                    "and keep playing online.")
-            return "New update available", text + (" " + restart if restart else "")
+        if required or update:
+            text = (f"RinkSide {required} is ready. " if required else "") + "Finish your match, then restart RinkSide."
+            return "Update ready", text + (" " + restart if restart else "")
         if restart:
             return "Server restart", restart + (" Finish your games before then." if "restart in" in restart else "")
         return "", ""
@@ -3865,8 +3868,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     q = self._query()
                     platform = "linux" if q.get("platform") == "linux" else "windows"
                     required = releases.required(q.get("version", ""), platform)
+                    # The player, when the game signs the request (src/account.cpp sends none yet).
+                    try:
+                        name = accounts.authenticate(self._token())[1] if self._token() else None
+                    except ApiError:
+                        name = None
+                    update = bool(name) and (presence.draining(name) or name.lower() in {
+                        n.lower() for n in (tunnel.outdated_users() if tunnel else [])})
                     # Games before "title" show any notice under "New update available".
-                    title, notice = restart.notice(required)
+                    title, notice = restart.notice(required, update)
                     self._send(200, {"latest": releases.latest(platform)[1], "notice": notice, "title": title,
                                      "restart_at": restart.at()})
                 elif method == "POST" and path == "/api/game-ticket":

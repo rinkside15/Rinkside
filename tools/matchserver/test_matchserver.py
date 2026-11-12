@@ -1166,9 +1166,9 @@ class MatchServerTest(unittest.TestCase):
         warning = matchserver.RestartWarning(os.path.join(self.tmp.name, "w.restart"))
         warning.set(15)
         title, text = warning.notice("0.22.0")
-        self.assertEqual(title, "New update available")
-        self.assertEqual(text, "RinkSide 0.22.0 is out. Close the game and restart RinkSide to update and keep "
-                               "playing online. The servers restart in 15 minutes.")
+        self.assertEqual(title, "Update ready")
+        self.assertEqual(text, "RinkSide 0.22.0 is ready. Finish your match, then restart RinkSide. The servers "
+                               "restart in 15 minutes.")
         self.assertEqual(matchserver.RestartWarning(None).notice(None), ("", ""))
         # A match server starting clears it: the restart happened.
         db = os.path.join(self.tmp.name, "r.db")
