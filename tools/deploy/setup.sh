@@ -14,10 +14,13 @@
 #            own online mode; TCP 42124 (redirector) and 16767, and the Online
 #            Team Play game servers it starts on UDP 17600-17700
 #   match/   the match server (tools/matchserver): launcher accounts, stats,
-#            roster packs on TCP 8470, the game tunnel on UDP 47801
-# as the systemd services nhl-blaze and nhl-match (restart on failure, start at
-# boot), run by the system user "nhl". Re-running updates the programs and keeps
-# the data (accounts database, config, shared key).
+#            roster packs on TCP 8470 (nhl-match), and its UDP side, the game
+#            tunnel on UDP 47801 and the relay (nhl-tunnel)
+# as the systemd services nhl-blaze, nhl-match and nhl-tunnel (restart on failure,
+# start at boot), run by the system user "nhl". Re-running updates the programs and
+# keeps the data (accounts database, config, shared key). It leaves a running
+# nhl-tunnel alone, so matches through it go on: restart it by hand when its code
+# (tunnelsplit.py, the Tunnel and Relay in matchserver.py) changes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 domain="${1:-}"
@@ -165,16 +168,37 @@ if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
 	"
 fi
 
-cat > /etc/systemd/system/nhl-match.service <<EOF
+# The match server's UDP side (game tunnel, voice, relay matches) runs apart, so restarting
+# nhl-match (every deploy) never drops a match. It looks up tickets, friends and leagues in
+# nhl-match over HTTP (--api-url, default 127.0.0.1:8470), and nhl-match reads its state
+# from its control port (--control, default 127.0.0.1:47802; loopback only).
+cat > /etc/systemd/system/nhl-tunnel.service <<EOF
 [Unit]
-Description=NHL Legacy match server (accounts, stats, rosters, game tunnel)
+Description=NHL Legacy game tunnel (the match server's UDP side)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role tunnel --server-key-file /opt/nhl/server.key
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/nhl-match.service <<EOF
+[Unit]
+Description=NHL Legacy match server (accounts, stats, rosters; the game tunnel is nhl-tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/match
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
 Restart=always
 RestartSec=3
 
@@ -280,13 +304,15 @@ EOF
 fi
 
 systemctl daemon-reload
+# nhl-tunnel first: it takes UDP 47801 from a match server of before the split (stopped above).
+systemctl enable --now nhl-tunnel
 systemctl enable --now nhl-match nhl-blaze
 if [ -n "$bot" ]; then
   systemctl enable nhl-bot >/dev/null 2>&1
   systemctl restart nhl-bot
 fi
 sleep 3
-systemctl --no-pager --lines=0 status nhl-match nhl-blaze || true
+systemctl --no-pager --lines=0 status nhl-tunnel nhl-match nhl-blaze || true
 ip="$(curl -s https://checkip.amazonaws.com || true)"
 echo
 if [ -n "$domain" ]; then
@@ -294,6 +320,7 @@ if [ -n "$domain" ]; then
 else
   echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 fi
-echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-bot -f"
+echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-tunnel -f"
+echo "      journalctl -u nhl-bot -f"
 echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 8470 (or 80/443),"
 echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."

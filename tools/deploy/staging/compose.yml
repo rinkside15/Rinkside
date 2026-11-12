@@ -41,9 +41,10 @@ services:
     working_dir: /data
     # MAIN_SERVER_URL (.env): the main server whose dev sessions sign in here (/api/auth/main);
     # empty leaves that off. Blaze's API and ObserverKey: watcher lists and website Watch.
-    command: ["python3", "/app/match/matchserver.py", "--db", "/data/matchserver.db",
+    # --role api: the game tunnel is the tunnel service, read at its control port.
+    command: ["python3", "/app/match/matchserver.py", "--role", "api", "--db", "/data/matchserver.db",
               "--server-key-file", "/config/server.key", "--public-url", "https://${STAGING_DOMAIN}",
-              "--main-server-url", "${MAIN_SERVER_URL:-}",
+              "--main-server-url", "${MAIN_SERVER_URL:-}", "--tunnel-url", "http://tunnel:47802",
               "--blaze-api", "http://blaze:8082/nhl14", "--observer-key-file", "/config/observer.key"]
     volumes:
       - ./current/match:/app/match:ro
@@ -52,4 +53,19 @@ services:
       - ./config/observer.key:/config/observer.key:ro
     ports:
       - "127.0.0.1:8470:8470/tcp"       # Caddy serves it at https://<staging domain>
+
+  # The match server's UDP side (game tunnel, voice, relay matches), apart so a deploy (which
+  # recreates blaze and match only) never drops a match through it. Restart it by hand when
+  # its code (tunnelsplit.py, Tunnel and Relay in matchserver.py) changes. Its control port
+  # stays on the compose network.
+  tunnel:
+    image: python:3.12-slim
+    restart: unless-stopped
+    user: "10001:10001"
+    command: ["python3", "/app/match/matchserver.py", "--role", "tunnel", "--server-key-file", "/config/server.key",
+              "--control", "0.0.0.0:47802", "--api-url", "http://match:8470"]
+    volumes:
+      - ./current/match:/app/match:ro
+      - ./config/server.key:/config/server.key:ro
+    ports:
       - "47801:47801/udp"               # game tunnel

@@ -28,6 +28,8 @@ switch() { ln -sfn "$1" current.tmp && mv -T current.tmp current; }
 prev="$(readlink current || true)"
 switch "$new"
 docker compose up -d --force-recreate blaze match
+# The game tunnel starts once and is never recreated here: matches through it go on.
+docker compose up -d --no-recreate tunnel
 
 # Healthy: the match server answers and Blaze is still running 10 s later.
 ok=""

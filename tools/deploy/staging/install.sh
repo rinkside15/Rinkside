@@ -110,6 +110,6 @@ fi
 systemctl reload caddy
 
 cd "$dir"
-docker compose pull -q db blaze match
+docker compose pull -q db blaze match tunnel
 docker compose up -d db
-echo "Installed. Deploys arrive through rinkside-staging-deploy (the CI); until the first one, blaze and match have no code."
+echo "Installed. Deploys arrive through rinkside-staging-deploy (the CI); until the first one, blaze, match and tunnel have no code."
