@@ -16,7 +16,7 @@ public static class TelemetryForwarder
         if (!config.Telemetry || string.IsNullOrEmpty(config.MatchServerUrl) || string.IsNullOrEmpty(config.MatchServerKey)) return;
         TelemetrySink.Enabled = true;
         var uploader = new TelemetryUploader(config.MatchServerUrl.TrimEnd('/') + "/api/server/telemetry", config.MatchServerKey,
-            new HttpClient { Timeout = TimeSpan.FromSeconds(5) });
+            Slots.MatchServerHttp(TimeSpan.FromSeconds(5), config.Slot));
         _ = Task.Run(uploader.Run);
     }
 

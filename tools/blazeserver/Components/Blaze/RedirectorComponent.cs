@@ -9,7 +9,8 @@ internal class RedirectorComponent : RedirectorComponentBase.Server
 {
     public override Task<ServerInstanceInfo> GetServerInstanceAsync(ServerInstanceRequest request, BlazeRpcContext context)
     {
-        var host = CoreServerHost(context);
+        var target = Slots.RedirectTarget(Program.ZamboniConfig.RedirectTargetFile);
+        var host = target?.Ip ?? CoreServerHost(context);
         var responseData = new ServerInstanceInfo
         {
             mAddress = new ServerAddress
@@ -18,7 +19,7 @@ internal class RedirectorComponent : RedirectorComponentBase.Server
                 {
                     mHostname = host,
                     mIp = Util.GetIPAddressAsUInt(host),
-                    mPort = Program.ZamboniConfig.CoreServerPort
+                    mPort = target?.Port ?? Program.ZamboniConfig.CoreServerPort
                 }
             },
             mSecure = false,
