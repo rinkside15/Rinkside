@@ -263,6 +263,11 @@ STAGE_C = [
     count(0x82B5DAAC, "cmpwi cr6,r31,30", 30, 32, "an NHL team: keys 0-31"),
     count(0x83175900, "cmpwi cr6,r31,30", 30, 32, "an advance's end: every NHL team's salary record (32)"),
     count(0x8317499C, "cmpwi cr6,r31,60", 60, 64, "an advance: the rosters of league teams 0-63"),
+    # the list's 32 ids fill 480-607(r1) of the 2800-byte frame (608 is the next thing on it)
+    count(0x831749E0, "li r11,30", 30, 32, "an advance: the strategies of NHL teams 0-31 (teamstrategy/list)"),
+    count(0x83174A28, "li r6,30", 30, 32, "an advance: the strategies of NHL teams 0-31 (teamstrategy/list)"),
+    count(0x83172AEC, "cmpwi cr6,r31,30", 30, 32, "an advance's end: the season stats of NHL teams 0-31"),
+    count(0x83172B8C, "cmpwi cr6,r31,30", 30, 32, "an advance's end: the season stats of the 32 AHL clubs (list A)"),
 ]
 STAGES["C"] = STAGE_C
 
@@ -360,6 +365,73 @@ STAGE_LOAD = [
 ]
 STAGES["load"] = STAGE_LOAD
 
+
+# --- Stage M: 64 league teams. 0x82B2D740 (a league's team table, *(league + 80)): 60 words by key, built from two
+# stack lists of 30 (NHL teams at r1+544, their farm clubs at r1+784, 8 bytes each, right under its saved registers):
+# with 32 the NHL list ran into the farm list. The frame grows by 0x80, the farm list moves to r1+800, the table holds
+# 64 and its loops count 32 NHL and 32 farm clubs (keys 32-63). The other "key below 60" checks become 64.
+STAGE_M = [
+    imm(0x82B2D748, "stwu r1,-1120(r1)", -1120, -1248, "league team table: 0x80 bytes more stack"),
+    imm(0x82B2DCC8, "addi r1,r1,1120", 1120, 1248, "league team table: give the bigger frame back"),
+    imm(0x82B2DA88, "addi r30,r1,788", 788, 804, "league team table: the farm list at r1+800"),
+    imm(0x82B2DC04, "addi r10,r1,784", 784, 800, "league team table: the farm list at r1+800"),
+    imm(0x82B2D780, "li r3,240", 240, 256, "league team table: 64 keys"),
+    imm(0x82B2D78C, "li r10,60", 60, 64, "league team table: clear 64 keys"),
+    count(0x82B2D890, "cmpwi cr6,r31,30", 30, 32, "league team table: 32 NHL teams"),
+    count(0x82B2D9B0, "cmpwi cr6,r29,30", 30, 32, "league team table: 32 NHL teams"),
+    count(0x82B2D9F4, "li r31,30", 30, 32, "league team table: farm clubs from key 32"),
+    count(0x82B2D9F8, "li r30,30", 30, 32, "league team table: 32 farm clubs"),
+    count(0x82B2DA84, "li r28,30", 30, 32, "league team table: farm clubs from key 32"),
+    count(0x82B2DA8C, "li r26,30", 30, 32, "league team table: 32 farm clubs"),
+    count(0x82B2DC58, "cmpwi cr6,r31,30", 30, 32, "league team table: an NHL key below 32"),
+    count(0x82B2DC70, "cmpwi cr6,r30,30", 30, 32, "league team table: a farm key from 32"),
+    count(0x82B2DC78, "cmpwi cr6,r30,60", 60, 64, "league team table: a farm key below 64"),
+    count(0x82B34778, "cmpwi cr6,r30,60", 60, 64, "league team table: keys below 64"),
+    count(0x82A1A21C, "cmpwi cr6,r30,60", 60, 64, "league keys below 64"),
+    count(0x82A1AF6C, "cmpwi cr6,r10,60", 60, 64, "league keys below 64"),
+    count(0x82A1AFDC, "cmpwi cr6,r10,60", 60, 64, "league keys below 64"),
+    count(0x82A4899C, "cmpwi cr6,r29,60", 60, 64, "a farm team: keys below 64"),
+    count(0x82B07C74, "cmpwi cr6,r31,60", 60, 64, "look through league keys 0-63"),
+    count(0x82B68818, "cmpwi cr6,r11,60", 60, 64, "league keys below 64"),
+    count(0x82B85930, "cmpwi cr6,r30,60", 60, 64, "the All-Star teams are keys 64 / 65"),
+    count(0x82B85938, "cmpwi cr6,r30,61", 61, 65, "the All-Star teams are keys 64 / 65"),
+]
+STAGES["M"] = STAGE_M
+
+
+# --- Stage P/H, more: roster upkeep loops over NHL teams 0-29 and "an NHL team is a key below 30" (Seattle and
+# Vegas lost their rosters in an advance's clean-up), the staff counts (stage H), list A's other filler.
+STAGE_P2 = [
+    count(0x82B52520, "cmplwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B87A7C, "cmplwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3DDF8, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B50FB4, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B5B900, "cmpwi cr6,r4,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B76364, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B8F104, "cmpwi cr6,r4,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B98C44, "cmpwi cr6,r3,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A4B914, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82AFBF8C, "cmpwi cr6,r11,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B0C258, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B0C2DC, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A4422C, "cmpwi cr6,r24,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B2166C, "cmpwi cr6,r28,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B2178C, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B28734, "cmpwi cr6,r29,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3F37C, "cmpwi cr6,r29,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B3F598, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B66408, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B66530, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A1CFB4, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A358B0, "cmpwi cr6,r31,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82A35978, "cmpwi cr6,r30,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    count(0x82B607A8, "cmpwi cr6,r28,30", 30, 32, "an NHL team (keys 0-31) / 32 NHL teams"),
+    imm(0x82B606DC, "li r3,360", 360, 384, "staff counts: room for 32 teams"),
+    imm(0x82B606E8, "li r4,360", 360, 384, "staff counts: clear 32 teams"),
+    imm(0x82B0C230, "addi r30,r29,516", 516, 22272, "list A, new place (stwu fills from +4)"),
+]
+STAGES["P2"] = STAGE_P2
+
 # Dev: GMC32_PROBES=<file of function addresses> logs which of them run (NHL_GMC32_PROBE=1).
 import os  # noqa: E402
 if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dropping
@@ -389,6 +461,10 @@ if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dro
         before(0x82B09ED8, "mr r28,r3", "nhl_gmc32_note(0x82B09ED8, ctx.r3.u32, ctx.r11.u32);"),
         before(0x82B28E08, "bl 0x82997bf0", "nhl_gmc32_note(0x82B28E08, ctx.r25.u32, ctx.r22.u32);"),
         before(0x82B4B5A0, "cmpwi cr6,r21,0", "nhl_gmc32_note(0x82B4B5A0, ctx.r21.u32, 0);"),
+        before(0x82A31110, "lwz r11,0(r26)", "nhl_gmc32_note(0x82A31110, ctx.r31.u32, ctx.r3.u32);"),
+        before(0x82A310FC, "divw. r29,r11,r10", "nhl_gmc32_note(0x82A310FC, ctx.r11.u32, 0);"),
+        before(0x82A30BE0, "mflr r12", "if (ctx.r4.u32 == 30 || ctx.r4.u32 == 31 || ctx.r4.u32 == 61) nhl_gmc32_note(0x82A30BE0, ctx.r4.u32 << 16 | REX_LOAD_U8(ctx.r5.u32 + 1), uint32_t(ctx.lr));"),
+        before(0x82A32880, "mflr r12", "if (ctx.r4.u32 == 30) nhl_gmc32_note(0x82A32880, REX_LOAD_U8(ctx.r5.u32 + 1), uint32_t(ctx.lr));"),
         before(0x82A1E910, "mflr r12", "nhl_gmc32_note(0x82A1E910, ctx.r5.u32, uint32_t(ctx.lr));"),
         before(0x82A2F2B8, "mflr r12", "nhl_gmc32_note(0x82A2F2B8, ctx.r3.u32 << 16 | ctx.r4.u32, uint32_t(ctx.lr));"),
         before(0x82A783D8, "mflr r12", "nhl_gmc32_note(0x82A783D8, ctx.r4.u32, uint32_t(ctx.lr));"),

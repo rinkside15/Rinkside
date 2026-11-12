@@ -458,6 +458,9 @@ class ThirtyTwoTeamTest(unittest.TestCase):
         svc = self.service()  # a 30-team template
         league = self.call(svc, "protected/global/competition/add", {"name": "Old", "teamid": 1})[1]["competitionId"]
         svc.store.db.execute("UPDATE gmc_states SET value = 99999 WHERE league = ? AND type = 0", (league,))
+        self.call(svc, f"protected/competition/{league}/update",
+                  {"tickStartYear": 2015, "tickStartMonth": 9, "tickStartDay": 11})  # the game's posted period
+        self.assertIn("tickStartDay", self.call(svc, f"protected/competition/{league}/info")[1]["competition"])
         svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'newsItems', '1', '{\"id\": 1}')", (league,))
         svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'tradeblock', '1', '{}')", (league,))
         svc.store.db.commit()
@@ -474,7 +477,8 @@ class ThirtyTwoTeamTest(unittest.TestCase):
             self.assertEqual(member["teamid"], 1)
             today = db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0",
                                (league,)).fetchone()[0]
-            self.assertEqual(today, gmconnected.DEFAULT_STATES[0, 0])
+            self.assertEqual(today, 42271)  # 26 Sep 2015, as a new league's Create League screen sets it
+            self.assertEqual((info["tickStartMonth"], info["tickStartDay"]), (8, 25))
             colls = {r[0] for r in db.execute("SELECT DISTINCT coll FROM gmc_docs WHERE league = ?", (league,))}
             self.assertIn("newsItems", colls)
             self.assertNotIn("tradeblock", colls)

@@ -32,6 +32,19 @@ same layout in this Xbox 360 build.
 - The league's team count is league state 20 (from the server), not code.
 - 0x82B78AD8 (a league day's teams) keeps up to 30 teams on its stack under its saved registers: team 31
   overwrote the advance's calendar register and every advance was undone.
+- An advance asked the service for the strategies of teams 0-29 (0x831749E0 / 0x83174A28, a list of 30 on the
+  stack with room for exactly 32) and, at its end, the season stats of NHL teams 0-29 and AHL clubs 32-61
+  (0x83172AEC / 0x83172B8C).
+- The roster's Seattle and Vegas players are unsigned (`contStatus` -1). In the template they were kept that way
+  and the league's first day took them all off their teams (rosters of 0, then the farm clubs called up whole);
+  the template signs them (0).
+
+## Leagues made before (30 teams)
+
+At start the service restarts every league made on the 30-team template (`restart_for_template`): its name,
+settings, GMs with their teams (keys 0-29 are the same teams), invites and news stay; its season starts again from
+the template's first day. The first period and date are written as a new league's Create League screen posts them
+(`FIRST_PERIOD`, 26 Sep): entering a league does not post them, and without them the hub showed no dates.
 
 ## Not done / to watch
 

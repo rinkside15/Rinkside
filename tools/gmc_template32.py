@@ -196,7 +196,9 @@ def add_nhl_teams(tpl, E):
             if b is None:
                 continue
             rec = {"bio": gt.bio_of(b, next_id, None)}
-            rec["bio"].update(teamID=slot, proTeamID=slot,
+            # under contract (the roster's Seattle / Vegas players are unsigned, -1: the league's first day
+            # took them all off the team and called the farm club up in their place)
+            rec["bio"].update(teamID=slot, proTeamID=slot, contStatus=max(rec["bio"]["contStatus"], 0),
                               draftTeam=b["draftteam"] if 0 <= b["draftteam"] < 62 else -1)
             if (b["position"] == gt.GOALIE_POSITION or p["table"] == gt.GOALIE) and p["playerid"] in goalies:
                 rec["attributesGoalie"] = gt.goalie_of(goalies[p["playerid"]])

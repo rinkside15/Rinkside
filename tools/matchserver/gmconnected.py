@@ -573,7 +573,11 @@ class GmConnected:
                 self.fill_league(db, league)
                 db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'newsItems', ?, ?)",
                                [(league, k, d) for k, d in news])
-                info.update(teams=teams, season=0)
+                # the first period and date, as the game's Create League screen posts them for a new league
+                # (update, states/update): entering a league does not, and the old season's period would stay
+                info = {k: v for k, v in info.items() if not k.startswith("tick")}
+                info.update(FIRST_PERIOD, teams=teams, season=0)
+                db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, day_number(game_date(2015, 8, 25))))
                 db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
                 for coll in list(self.store.cache):
                     if coll[0] == league:
@@ -1339,6 +1343,10 @@ GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posType (forward, defense, goalie)
 MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
+# A new league's first period (26-27 Sep 2015, month and day from 0): what the game's Create League screen
+# posts (update) before its date (state 0, 42271)
+FIRST_PERIOD = {"tickStartYear": 2015, "tickStartMonth": 8, "tickStartDay": 25,
+                "tickEndYear": 2015, "tickEndMonth": 8, "tickEndDay": 26}
 ACTIVE_SECONDS = 10 * 60  # a GM Connected request this recent: the player is in GM Connected (in_league)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
