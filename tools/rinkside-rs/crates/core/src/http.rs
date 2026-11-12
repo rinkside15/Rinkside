@@ -2,7 +2,8 @@
 //! from worker threads, never the UI thread.
 
 use serde_json::Value;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// What a request returned.
@@ -45,40 +46,29 @@ pub enum Body<'a> {
     Raw(&'a [u8], &'a str),
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(5))
-        .timeout_read(Duration::from_secs(60))
-        .timeout_write(Duration::from_secs(60))
-        .user_agent("RinkSide/1")
-        .build()
+/// One agent for every request, so its connections (and their TLS sessions) are reused.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(60))
+            .timeout_write(Duration::from_secs(60))
+            .user_agent("RinkSide/1")
+            .build()
+    })
 }
 
 /// `method` is "GET", "POST" or "DELETE"; `base` "http(s)://host[:port]";
 /// `path` "/api/...".
 pub fn request(method: &str, base: &str, path: &str, body: Body, token: &str) -> HttpResult {
-    let url = format!("{}{}", base.trim_end_matches('/'), path);
-    let mut req = agent().request(method, &url);
-    if !token.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {token}"));
+    match send(method, base, path, body, token) {
+        Ok(r) => read_response(r),
+        Err(e) => e,
     }
-    let response = match body {
-        Body::None if method == "GET" || method == "DELETE" => req.call(),
-        Body::None => req.set("Content-Type", "application/json").send_bytes(&[]),
-        Body::Json(v) => req.set("Content-Type", "application/json").send_string(&v.to_string()),
-        Body::Raw(bytes, content_type) => req.set("Content-Type", content_type).send_bytes(bytes),
-    };
-    let response = match response {
-        Ok(r) => r,
-        Err(ureq::Error::Status(_, r)) => r,
-        Err(ureq::Error::Transport(t)) => {
-            let error = match t.kind() {
-                ureq::ErrorKind::InvalidUrl | ureq::ErrorKind::UnknownScheme => "bad server address",
-                _ => "can't reach the server",
-            };
-            return HttpResult { error: error.into(), ..Default::default() };
-        }
-    };
+}
+
+fn read_response(response: ureq::Response) -> HttpResult {
     let status = response.status();
     let mut raw = Vec::new();
     let read = response.into_reader().take(2 << 30).read_to_end(&mut raw);
@@ -100,8 +90,73 @@ pub fn request(method: &str, base: &str, path: &str, body: Body, token: &str) ->
     result
 }
 
+/// The response, whatever its status; Err when the server couldn't be reached.
+fn send(method: &str, base: &str, path: &str, body: Body, token: &str) -> Result<ureq::Response, HttpResult> {
+    let url = format!("{}{}", base.trim_end_matches('/'), path);
+    let mut req = agent().request(method, &url);
+    if !token.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    let response = match body {
+        Body::None if method == "GET" || method == "DELETE" => req.call(),
+        Body::None => req.set("Content-Type", "application/json").send_bytes(&[]),
+        Body::Json(v) => req.set("Content-Type", "application/json").send_string(&v.to_string()),
+        Body::Raw(bytes, content_type) => req.set("Content-Type", content_type).send_bytes(bytes),
+    };
+    match response {
+        Ok(r) => Ok(r),
+        Err(ureq::Error::Status(_, r)) => Ok(r),
+        Err(ureq::Error::Transport(t)) => {
+            let error = match t.kind() {
+                ureq::ErrorKind::InvalidUrl | ureq::ErrorKind::UnknownScheme => "bad server address",
+                _ => "can't reach the server",
+            };
+            Err(HttpResult { error: error.into(), ..Default::default() })
+        }
+    }
+}
+
 pub fn get(base: &str, path: &str) -> HttpResult {
     request("GET", base, path, Body::None, "")
+}
+
+/// A GET whose body goes to `out` as it arrives (`raw` stays empty), for
+/// downloads too big to hold. An error answer's body is not written.
+pub fn get_to(base: &str, path: &str, token: &str, out: &mut dyn Write) -> HttpResult {
+    let response = match send("GET", base, path, Body::None, token) {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    if !(200..300).contains(&response.status()) {
+        return read_response(response);
+    }
+    let status = response.status();
+    let mut reader = response.into_reader();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => return HttpResult { status, ..Default::default() },
+            Ok(n) => n,
+            Err(_) => return HttpResult { error: "the download stopped".into(), ..Default::default() },
+        };
+        if out.write_all(&buf[..n]).is_err() {
+            return HttpResult { error: "couldn't save the download (disk full?)".into(), ..Default::default() };
+        }
+    }
+}
+
+/// Tries `attempt` up to three times while the server can't be reached, the
+/// download stops or the server fails (5xx); a 4xx answer is final.
+pub fn retrying(mut attempt: impl FnMut() -> HttpResult) -> HttpResult {
+    let mut r = attempt();
+    for wait in [1, 3] {
+        if r.status != 0 && r.status < 500 {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(wait));
+        r = attempt();
+    }
+    r
 }
 
 /// Streams `url` into `out`, calling `progress(done, total)` as it goes (total
@@ -155,10 +210,74 @@ pub fn url_path(path: &str) -> String {
     out
 }
 
+/// A local server for tests: answers one connection per (status, body), status 0
+/// closing the connection unanswered, and hands back each request's head.
+#[cfg(test)]
+pub(crate) fn serve(answers: Vec<(u16, Vec<u8>)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{BufRead, BufReader};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let t = std::thread::spawn(move || {
+        let mut heads = Vec::new();
+        for (status, body) in answers {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(s.try_clone().unwrap());
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line.to_ascii_lowercase());
+            }
+            heads.push(head);
+            if status == 0 {
+                continue;
+            }
+            let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all(&body);
+        }
+        heads
+    });
+    (base, t)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn url_path_escapes() {
-        assert_eq!(super::url_path("0.9.0/NHL Legacy Online.exe"), "0.9.0/NHL%20Legacy%20Online.exe");
+        assert_eq!(url_path("0.9.0/NHL Legacy Online.exe"), "0.9.0/NHL%20Legacy%20Online.exe");
+    }
+
+    fn tries(statuses: &[u16]) -> (u16, usize) {
+        let mut n = 0;
+        let r = retrying(|| {
+            n += 1;
+            HttpResult { status: statuses[n - 1], ..Default::default() }
+        });
+        (r.status, n)
+    }
+
+    #[test]
+    fn retries_network_and_server_errors_only() {
+        assert_eq!(tries(&[0, 503, 200]), (200, 3));
+        assert_eq!(tries(&[0, 0, 0]), (0, 3));
+        assert_eq!(tries(&[404]), (404, 1));
+        assert_eq!(tries(&[200]), (200, 1));
+    }
+
+    #[test]
+    fn get_to_streams_the_body_and_keeps_error_answers_out() {
+        let (base, server) = serve(vec![(200, b"payload".to_vec()), (404, br#"{"error": "gone"}"#.to_vec())]);
+        let mut out = Vec::new();
+        let r = get_to(&base, "/a", "", &mut out);
+        assert!(r.ok() && r.raw.is_empty());
+        assert_eq!(out, b"payload");
+        let mut out = Vec::new();
+        let r = get_to(&base, "/b", "", &mut out);
+        assert_eq!((r.status, r.error.as_str(), out.len()), (404, "gone", 0));
+        server.join().unwrap();
     }
 }

@@ -185,7 +185,7 @@ pub fn sync_roster_pack(server: &str, install: &Path) -> Result<bool, String> {
     if s(&info.body, "sha256") == s(&installed_pack_info(install), "sha256") {
         return Ok(false);
     }
-    let pack = http::get(server, "/rosters/latest.nhlpack");
+    let pack = http::retrying(|| http::get(server, "/rosters/latest.nhlpack"));
     if !pack.ok() {
         return Err(pack.error);
     }
@@ -195,7 +195,7 @@ pub fn sync_roster_pack(server: &str, install: &Path) -> Result<bool, String> {
 
 /// Downloads and applies the server's pack whether or not it changed.
 pub fn download_roster_pack(server: &str, install: &Path) -> HttpResult {
-    let mut r = http::get(server, "/rosters/latest.nhlpack");
+    let mut r = http::retrying(|| http::get(server, "/rosters/latest.nhlpack"));
     if r.status == 404 {
         r.error = "the server has no rosters to offer".into();
     }
@@ -322,16 +322,22 @@ pub fn sync_art_packs(
         if file.is_empty() || file.contains('/') || file.contains("..") {
             continue;
         }
-        let pack = http::get(server, &format!("/updates/art/{file}"));
-        if !pack.ok() {
+        // Sized from the index up front (the body arrives gzipped, without a length).
+        let size = c["size"].as_u64().unwrap_or(0).min(1 << 30) as usize;
+        let mut pack = Vec::with_capacity(size);
+        let got = http::retrying(|| {
+            pack.clear();
+            http::get_to(server, &format!("/updates/art/{file}"), "", &mut pack)
+        });
+        if !got.ok() {
             save(&state);
-            return Err(format!("downloading pictures: {}", pack.error));
+            return Err(format!("downloading pictures: {}", got.error));
         }
-        if sha256_hex(&pack.raw) != s(c, "sha256") {
+        if sha256_hex(&pack) != s(c, "sha256") {
             save(&state);
             return Err("a picture pack arrived damaged; try again".into());
         }
-        let (outputs, header) = match read_pack(&pack.raw, install) {
+        let (outputs, header) = match read_pack(&pack, install) {
             Ok(r) => r,
             Err(e) => {
                 save(&state);
@@ -407,6 +413,30 @@ mod tests {
         let mut damaged = pack.clone();
         *damaged.last_mut().unwrap() = 7;
         assert!(apply_roster_pack(&damaged, &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_chunk_takes_the_old_ones_place() {
+        // Picture chunks split per team: "3d-jersey" -> "3d-jersey-010".
+        let dir = std::env::temp_dir().join(format!("rinkside-art-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("game/_compiled/db")).unwrap();
+        std::fs::create_dir_all(dir.join("game/_mods/db")).unwrap();
+        std::fs::write(dir.join("game/_compiled/db/a.bin"), b"ABCDEFGH").unwrap();
+        std::fs::write(dir.join("game/_mods/db/old.bin"), b"old").unwrap();
+        let state = json!({"3d-jersey": {"sha256": "x", "files": ["db/old.bin"]}});
+        std::fs::write(dir.join("game/_mods/artpacks.json"), state.to_string()).unwrap();
+        let pack = make_pack(b"ABCDEFGH", "3d-jersey-010");
+        let index = json!({"chunks": [{"name": "3d-jersey-010", "file": "3d-jersey-010-0123.nhlpack",
+                                       "sha256": sha256_hex(&pack), "size": pack.len()}]});
+        let (base, server) = crate::http::serve(vec![(200, index.to_string().into_bytes()), (200, pack)]);
+        sync_art_packs(&base, &dir, &[], &AtomicI32::new(0), &AtomicI32::new(0)).unwrap();
+        server.join().unwrap();
+        assert!(!dir.join("game/_mods/db/old.bin").exists());
+        assert_eq!(std::fs::read(dir.join("game/_mods/db/a.bin")).unwrap(), b"ABCDXY");
+        let state = read_json(&dir.join("game/_mods/artpacks.json"));
+        assert_eq!(state.as_object().unwrap().keys().collect::<Vec<_>>(), ["3d-jersey-010"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
