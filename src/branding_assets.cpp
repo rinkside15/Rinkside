@@ -245,11 +245,53 @@ void WithoutCopyright(std::vector<Entry> &entries) {
       entry.bytes = Pack(constants);
     }
 }
-// The EA SPORTS logo movie between LEGAL and PRESS START stays: the menus' music
-// starts on the bootflow's movie path. Unbinding BOOTFLOW_MOVIES (the bootflow's
-// "no bootflow movies" path straight to PRESS START) left the title and menus
-// silent until a game had been played; a missing or cut-down movie hangs the
-// bootflow instead.
+// The menus' music only starts once a movie has played (the EA SPORTS logo movie
+// between LEGAL and PRESS START, else a game's matchup intro), so that movie step
+// stays but shows nothing: the logo movie file is replaced by the 1.7 s replay
+// wipe (no sound) and the bootflow plays it at _alpha 0. An unbound movie (the
+// "no bootflow movies" path) left the title and menus silent until a game; a
+// hidden (_visible false) player never starts its movie; a missing movie file or
+// one cut to a few frames hangs the bootflow before PRESS START.
+//
+// bootflowEventHandler's Handle_AdvanceBootflowScreen, after
+// mcMoviePlayer.playVideo(...):  m_bootflowLevel.mcMoviePlayer._visible = true;
+// becomes                        m_bootflowLevel.mcMoviePlayer._alpha = 0;
+Bytes WithInvisibleBootMovie(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("bootflow framework scripts missing");
+  auto actions = Unpack(apt->bytes);
+  const auto pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x8A, "_alpha"}, {0xE2, "_visible"}, {0x2A0, "m_bootflowLevel"},
+           {0x2B1, "mcMoviePlayer"}, {0x2C6, "playVideo"}}) {
+    const size_t record = 32 + index * 8;
+    if (record + 8 > pool.size())
+      throw std::runtime_error("unexpected bootflow dictionary");
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected bootflow dictionary");
+  }
+  // PushConstW playVideo, CallMethodPop, PushConstW m_bootflowLevel, GetVariable,
+  // PushConstW mcMoviePlayer, GetMember, PushConst _visible, PushTrue, SetMember, Jump
+  const Bytes visible = {0xA3, 0x02, 0xC6, 0x5D, 0xA3, 0x02, 0xA0, 0x1C, 0xA3,
+                         0x02, 0xB1, 0x4E, 0xA2, 0xE2, 0x73, 0x4F, 0x99};
+  const auto found = std::search(actions.begin(), actions.end(), visible.begin(), visible.end());
+  if (found == actions.end() ||
+      std::search(found + 1, actions.end(), visible.begin(), visible.end()) != actions.end())
+    throw std::runtime_error("bootflow movie visibility not found");
+  // PushConst _alpha, PushZero (same length as PushConst _visible, PushTrue)
+  found[13] = 0x8A;
+  found[14] = 0x59;
+  apt->bytes = Pack(actions);
+  return Repack(original, entries);
+}
 
 // Main-menu notification copy is supplied by tips and online dynamic messages.
 // Normalize it at UpdateBanner, before either source can display a promotion.
@@ -2246,6 +2288,22 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   } catch (const std::exception &e) {
     complete = false;
     REXLOG_WARN("[branding] title overlay unavailable: {}", e.what());
+  }
+  {
+    const std::filesystem::path framework = "fe/ion/external/ion_sports07/fw/main.big";
+    const std::filesystem::path intro = "fe/movies/ntsc/ealogo.vp6";
+    try {
+      // The script first: the replay wipe shows the EA SPORTS logo if played visibly.
+      Write(cache / framework, WithInvisibleBootMovie(Source(root, framework)));
+      Write(cache / intro, Source(root, "fe/movies/ntsc/replaywipe.vp6"));
+      REXLOG_INFO("[branding] EA intro movie hidden (menus' music starts at launch)");
+    } catch (const std::exception &e) {
+      complete = false;
+      std::error_code ec;
+      std::filesystem::remove(cache / framework, ec);
+      std::filesystem::remove(cache / intro, ec);
+      REXLOG_WARN("[branding] EA intro movie kept: {}", e.what());
+    }
   }
   try {
     const unsigned redrawn = RedrawMenuLogos(root, cache);
