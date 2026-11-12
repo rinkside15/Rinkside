@@ -48,6 +48,11 @@ the template's first day. The first period and date are written as a new league'
 
 ## Not done / to watch
 
+- Offline Season / Be a GM / Be a Pro keep 30 teams (by choice for now). Doing them needs more than the code: the
+  shipped roster's calendar has room for 1,231 games (32 x 84 is 1,344, a change of the roster save's layout, as
+  Puck Peak's stage S), the roster's league fields for Seattle / Vegas / their farm clubs, and the offline-only
+  stages (F, H, I, J, K, O, Q, R, U, V, W, X, Y).
 - Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
-- Draft (stages K, U), the next season's schedule (R, I) and roster upkeep (O, P, Q, V) are ported only where
-  GM Connected runs them so far; a whole season and an off-season have not been played on the rig yet.
+- The league service does not run GM Connected's draft (draftlist, rookies/promoterookies are unhandled), with 30
+  teams as with 32: no league on the server has reached June yet. Rig: a 32-team season played to the end of the
+  playoffs (Stanley Cup Toronto), 224 picks a year in place, the draft day passed without picks.
