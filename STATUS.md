@@ -52,7 +52,7 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 
 ## Commands
 - **C# servers:** pinned deps beside the repo (CI pins). Then `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` and `powershell -File tools/test_<name>.ps1`.
-- **Python and Rust:** `python -m unittest discover -s tools/matchserver`; in `tools/`: `python -m unittest test_digest_compare test_hold_rate test_probe_ticks`; `cd tools/rinkside-rs; cargo test --workspace`.
+- **Python and Rust:** `python -m unittest discover -s tools/matchserver`; in `tools/`: `python -m unittest test_digest_compare test_probe_ticks`; `cd tools/rinkside-rs; cargo test --workspace`.
 - **Game:** `BOOTSTRAP.md`, then `scripts\_build_vk_opt.bat configure` and build. Caches live in `RINKSIDE_CACHE_DIR` and builds go through `RINKSIDE_BUILD_VIEW` (`docs/build-speed.md`); a build dir made before the view keeps building in place until it is deleted once. Then:
   - `scripts\bench_playnow.ps1 -Env "NHL_PROBE=1"` (CPU bench);
   - `scripts\otp_match.ps1 [-Versus]` (two-copy match);

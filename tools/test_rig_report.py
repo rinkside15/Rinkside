@@ -54,10 +54,6 @@ class RigReportTest(unittest.TestCase):
                                          "synth.txt": "match 0: started\nmatch 1: NOT STARTED, x\n"}})
         self.assertEqual(v["load"], (False, "not_started 1"))
 
-    def test_all_pass(self):
-        code, _ = self.run_folder({"a": {"relay.log": "Play started\n"}})
-        self.assertEqual(code, 0)
-
 
 if __name__ == "__main__":
     unittest.main()

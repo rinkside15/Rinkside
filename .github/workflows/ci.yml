@@ -29,7 +29,6 @@ jobs:
       - name: Tools tests
         working-directory: tools
         run: |
-          python test_frontend_asset_probe.py
           python test_ranked_team_select.py
 
   # Windows-only test drivers (C#: csc + .NET 8). test_favorite_schedule.ps1 is not

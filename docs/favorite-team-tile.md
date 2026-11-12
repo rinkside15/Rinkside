@@ -51,7 +51,7 @@ Standalone tests compile the unchanged production schedule source with only logg
 .\tools\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
 ```
 
-These cover invalid dates/times, finished/postponed entries, out-of-order games, wrong-club entries, unknown opponents, live requests for both clubs, and offline disk-cache reuse. They use a temporary cache, not the player's profile. `tools/test_frontend_asset_probe.py` covers BIG/RefPack parsing and the read-only stdout CLI. No game-derived assets or captured memory are committed.
+These cover invalid dates/times, finished/postponed entries, out-of-order games, wrong-club entries, unknown opponents, live requests for both clubs, and offline disk-cache reuse. They use a temporary cache, not the player's profile. No game-derived assets or captured memory are committed.
 
 ## Diagnostics and further testing
 
