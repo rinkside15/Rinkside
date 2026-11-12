@@ -1168,6 +1168,25 @@ class GmConnected:
         return 200, {}
 
     # --- players ---------------------------------------------------------------------------------
+    def add_players(self, db, league, records):
+        """Players the game made (playerId 0, or no id: 65535 / -1): each the next free id (below 65535,
+        the game's "no player"); ids it sent keep theirs. The ids in the records' order."""
+        known = self.doc_map(db, league, "players")
+        top = max((int(k) for k in known if k.isdigit()), default=0)
+        ids, out = [], []
+        for rec in records:
+            if not isinstance(rec, dict) or not isinstance(rec.get("bio"), dict):
+                continue
+            pid = rec["bio"].get("playerId", 0)
+            if not isinstance(pid, int) or not 0 < pid < NO_PLAYER:
+                top += 1
+                pid = top
+                rec = dict(rec, bio=dict(rec["bio"], playerId=pid))
+            ids.append(pid)
+            out.append(rec)
+        self.put_players(db, league, out)
+        return ids
+
     def put_players(self, db, league, records):
         """Add or update players (a record's sections replace the stored ones)."""
         known = self.doc_map(db, league, "players")  # stored by str(playerId) (doc_key)
@@ -1197,7 +1216,12 @@ class GmConnected:
         if m:
             rec = next((x for x in self.docs(db, league, "players") if x["bio"]["playerId"] == int(m.group(1))), None)
             return 200, served_player(rec) if rec else {}
-        if re.match(r"player/(\d+)/update$", rest) or re.match(r"player/[^/]+/add$", rest):
+        if re.match(r"player/[^/]+/add$", rest):
+            # new players (a new season's prospects: playerId 0): each gets the next free id, and the game
+            # reads the ids back in the order it sent them ({"playerIds": [...]}, LeaguePlayerInfoWriter)
+            records = b.get("players") if isinstance(b.get("players"), list) else [b]
+            return 200, {"playerIds": self.add_players(db, league, records)}
+        if re.match(r"player/(\d+)/update$", rest):
             self.put_players(db, league, b.get("players") if isinstance(b.get("players"), list) else [b])
             return 200, {}
         if rest.startswith("player/update/"):
@@ -1445,6 +1469,7 @@ def org_page(players, org, q):
 # player/draftable/<year>: the game reads the class into an 8,000-byte reply (sub_82B2F0B0, descriptor
 # DraftablePlayers: "players", ids 1-65534) and asks for each prospect's record itself (player/<id>/info).
 DRAFT_CLASS_SIZE = 1000
+NO_PLAYER = 65535           # the game's "no player" id (16 bits)
 ENTRY_LEVEL_SEASONS = 3     # a drafted player's entry deal
 DRAFT_GOALIES = 1           # goalies a team drafts in one draft at most
 ORG_GOALIES = 5             # ... and none past this many in its organisation

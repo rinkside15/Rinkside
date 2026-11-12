@@ -71,3 +71,9 @@ GM Connected's draft was never served (the league service had none, with 30 team
   five in its organisation; without the game's order the standings decide (worst first).
 - Rig: a 32-team season played to the end of the playoffs, Draft Priority and View Draft Order opened (lottery,
   Cup winner last), the draft day advanced (224 picks, 7 each, Seattle and Vegas too), then the off-season.
+- A new season's prospects (the game makes them at the season's rollover: `player/skater/add`, `player/goalie/add`
+  with playerId 0) each get the next free id, read back as `{"playerIds": [...]}`; the service stored them all
+  as player 0 before (overwriting him) and the rollover's advance failed on an id of 65535.
+- Rig: the off-season after the draft and the rollover into season 2 (15 Sep: 32 teams' new picks, rosters
+  20-26) advanced.
+

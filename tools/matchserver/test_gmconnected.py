@@ -556,6 +556,24 @@ class DraftOrderTest(EntryDraftTest):
         self.assertEqual((picks[1]["playerIndex"], picks[2]["playerIndex"], picks[0]["playerIndex"]), (905, 904, 903))
 
 
+class NewPlayersTest(EntryDraftTest):
+    def test_draft(self):  # (the parent's, run there)
+        pass
+
+    def test_new_players_get_ids(self):
+        """A new season's prospects (player/skater/add, playerId 0) each get the next free id, read back
+        in order; a player 0 already there stays."""
+        base = f"protected/competition/{self.league}/"
+        db = self.svc.store.db
+        before = {p["bio"]["playerId"] for p in self.svc.docs(db, self.league, "players")}
+        new = [{"bio": {"playerId": 0, "firstname": n, "lastname": "X"}} for n in ("A", "B")]
+        ids = self.call(base + "player/skater/add", {"players": new})[1]["playerIds"]
+        self.assertEqual(ids, [max(before) + 1, max(before) + 2])
+        after = {p["bio"]["playerId"]: p["bio"] for p in self.svc.docs(db, self.league, "players")}
+        self.assertEqual((after[ids[0]]["firstname"], after[ids[1]]["firstname"]), ("A", "B"))
+        self.assertEqual(len(after), len(before) + 2)
+
+
 class ServedRosterTest(unittest.TestCase):
     def test_slots_off_the_team_get_a_dressed_player(self):
         roster = {"numPlayers": 7, "teamId": 0, "playerID": [10, 11, 12, 13, 14, 15, 16],
