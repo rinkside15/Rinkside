@@ -132,6 +132,8 @@ production - passwords and tokens travel in request bodies/headers):
            /api/friends ("In launcher" / "In menus" otherwise). A Blaze slot (blue/green deploys)
            names itself with X-Blaze-Slot (or "slot") and says "draining": true while it lets its
            matches finish; each slot's report is kept apart and merged for every reader
+    POST   /api/server/tunnel  (X-Server-Key) {"op", ...} -> a tunnel process's lookup (--role tunnel:
+           tickets, friends, GM Connected, the presence it pulls; tunnelsplit.py)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
     POST   /api/ticklog/<uuid>?offset=N (X-Node, X-Node-Mac; whole JSON lines <= 64 KB) -> {"size"}: a
@@ -206,6 +208,7 @@ import secrets
 import socket
 import sqlite3
 import struct
+import sys
 import threading
 import time
 import urllib.error
@@ -1523,6 +1526,7 @@ class Matchmaker:
         self._tickets: dict[str, Ticket] = {}
         self._queues: dict[str, collections.deque[str]] = {m: collections.deque() for m in MODES}
         self.matches: dict[bytes, Match] = {}
+        self.relay_to = None  # --role api: hands each new match to the tunnel processes' relays
 
     def enqueue(self, user_id: int, username: str, mode: str, can_host: bool = True) -> str:
         if mode not in MODES:
@@ -1556,6 +1560,8 @@ class Matchmaker:
         match = Match(secrets.token_bytes(8), secrets.token_bytes(16), host.mode,
                       (host.username, guest.username))
         self.matches[match.id] = match
+        if self.relay_to:  # off the matchmaking lock
+            threading.Thread(target=self.relay_to, args=(match,), daemon=True, name="relay-match").start()
         if self._records:
             self._records.create_match(match.id.hex(), match.mode, host.user_id, guest.user_id)
         for slot, (me, them) in enumerate(((host, guest), (guest, host))):
@@ -1706,20 +1712,52 @@ class Tunnel(threading.Thread):
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
         self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
+        # --role tunnel: tickets, friends and invites are looked up in the api process over HTTP,
+        # on these threads (a ThreadPoolExecutor), so a slow or restarting api never holds up
+        # the forwarding. None: looked up here, as the datagram comes.
+        self.later = None
+        self._checking: set = set()  # endpoints whose ticket is being looked up (self.later)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
         if endpoint in self._verified or len(data) <= 20 or not self.friends:
             return
-        info = self.friends.accounts.ticket_info(data[20:84].decode("ascii", "ignore").strip("\0"))
+        ticket = data[20:84].decode("ascii", "ignore").strip("\0")
+        if self.later is None:
+            self._verify_ticket(ticket, xuid, endpoint)
+        elif endpoint not in self._checking:  # else the game's next HELLO (every few seconds) asks again
+            self._checking.add(endpoint)
+            self._run(self._verify_ticket, ticket, xuid, endpoint)
+
+    def _verify_ticket(self, ticket: str, xuid: int, endpoint) -> None:
+        try:
+            info = self.friends.accounts.ticket_info(ticket)
+        finally:
+            self._checking.discard(endpoint)
         user = (info[0], info[1]) if info else None
-        if user and self._xuid(user[1]) == xuid:
+        # Looked up off this thread: the endpoint may have registered as someone else meanwhile.
+        if user and self._xuid(user[1]) == xuid and (self.later is None or self._xuid_of.get(endpoint) == xuid):
             self._verified[endpoint] = user
             self._release[endpoint] = (info[2], info[3])
             log.info("tunnel: %s is %s (verified)", endpoint, user[1])
 
     def _xuid(self, username: str) -> int:
         return self.friends.accounts.xuid(username) if self.friends else xuid_for(username)
+
+    def _run(self, lookup, *args) -> None:
+        """A datagram's lookup: at once, or on self.later's threads (--role tunnel)."""
+        if self.later is None:
+            lookup(*args)
+            return
+
+        def job():
+            try:
+                lookup(*args)
+            except OSError as e:  # the api process is restarting or unreachable: the game asks again
+                log.warning("tunnel: lookup failed: %s", e)
+            except Exception:  # noqa: BLE001 - one bad lookup must not stop the next
+                log.exception("tunnel lookup")
+        self.later.submit(job)
 
     def renamed(self, user_id: int, username: str) -> None:
         """An account's games in the tunnel go by its new name."""
@@ -1755,6 +1793,10 @@ class Tunnel(threading.Thread):
         """Usernames of the verified games in the tunnel right now."""
         return sorted({user[1] for user in list(self._verified.values()) if self.online(self._xuid(user[1]))},
                       key=str.lower)
+
+    def online_xuids(self) -> list[int]:
+        """The XUIDs of the games in the tunnel right now (online())."""
+        return [x for x in list(self._endpoint_of) if self.online(x)]
 
     def online_count(self) -> int:
         """Games in the tunnel right now (registered within TUNNEL_ONLINE_TTL)."""
@@ -1964,13 +2006,13 @@ class Tunnel(threading.Thread):
             return
         self._by_addr[vip][1] = now
         if kind == 5 and len(data) >= 12:
-            self._friends_reply(struct.unpack_from("<I", data, 8)[0], endpoint)
+            self._run(self._friends_reply, struct.unpack_from("<I", data, 8)[0], endpoint)
             return
         if kind == 7 and len(data) >= 21:
-            self._invite(data, endpoint)
+            self._run(self._invite, data, endpoint)
             return
         if kind == 14 and len(data) >= 22:
-            self._message(data, endpoint)
+            self._run(self._message, data, endpoint)
             return
         if kind == 12:
             self._voice_join(data, endpoint, now)
@@ -3540,6 +3582,31 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             return "Playing GM Connected"
         return status
 
+    def tunnel_lookup(b: dict) -> dict:
+        """A tunnel process's lookup (--role tunnel, tunnelsplit.ApiLink)."""
+        op = b.get("op")
+        if op == "ticket":
+            info = accounts.ticket_info(str(b["ticket"]))
+            return {"user": info and {"id": info[0], "username": info[1], "version": info[2], "platform": info[3],
+                                      "xuid": accounts.xuid(info[1])}}
+        if op == "friends":
+            names = friends.listing(int(b["user_id"]))["friends"] if friends else []
+            return {"friends": [{"username": n, "xuid": accounts.xuid(n)} for n in names]}
+        if op == "user_for_xuid":
+            user = friends.user_for_xuid(int(b["xuid"])) if friends else None
+            return {"user": user and {"id": user[0], "username": user[1]}}
+        if op == "are_friends":
+            return {"friends": bool(friends) and friends.are_friends(int(b["a"]), int(b["b"]))}
+        if op == "league_mates":
+            return {"mates": gmc is not None and gmc.league_mates(int(b["a"]), int(b["b"]))}
+        if op == "note_invite":
+            return {"leagues": gmc.note_invite(int(b["sender"]), int(b["invitee"]), str(b["text"]))
+                    if gmc is not None else []}
+        if op == "presence":
+            return {"presence": presence.snapshot(),
+                    "releases": {platform: releases.latest(platform)[1] for platform in ("windows", "linux")}}
+        raise ValueError(op)
+
     def status_now(name: str) -> str | None:
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
         return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
@@ -4169,6 +4236,15 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     self._server_post(path, lambda: records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score")))
+                elif method == "POST" and path == "/api/server/tunnel":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    try:
+                        self._send(200, tunnel_lookup(b))
+                    except (KeyError, TypeError, ValueError):
+                        raise ApiError(400, "bad lookup")
                 elif method == "POST" and path == "/api/server/presence":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -4247,7 +4323,8 @@ class HttpServer(ThreadingHTTPServer):
 
 
 class MatchServer:
-    """Accounts + matchmaker + relay; start() runs the HTTP server on a thread."""
+    """Accounts + matchmaker + relay; start() runs the HTTP server on a thread. role "api": no UDP
+    side here; the tunnel processes at tunnel_urls (tunnelsplit.py, --role tunnel) have it."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  relay_port: int = 47800, rosters: str | None = None, server_key: str | None = None,
@@ -4259,7 +4336,8 @@ class MatchServer:
                  node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
                  ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
                  rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
-                 league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None):
+                 league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None,
+                 role: str = "all", tunnel_urls: list[str] | None = None):
         self.accounts = Accounts(db)
         def warn_refused_names():  # off the start: ~2 ms a name
             if refused := self.accounts.refused_names():
@@ -4284,12 +4362,18 @@ class MatchServer:
         self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
         self.matchmaker = Matchmaker(relay_port, self.records)
-        self.relay = Relay(self.matchmaker, host, relay_port)
-        self.tunnel = Tunnel(host, tunnel_port, self.friends)
-        self.tunnel.presence = self.presence
         self.releases = ReleaseGate(updates)
-        self.tunnel.gate = self.releases if updates else None
-        self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
+        if role == "api":
+            from tunnelsplit import TunnelClient
+            self.relay = None
+            self.tunnel = TunnelClient(tunnel_urls or [], server_key or "", self.accounts.xuid)
+            self.matchmaker.relay_to = self.tunnel.match
+        else:
+            self.relay = Relay(self.matchmaker, host, relay_port)
+            self.tunnel = Tunnel(host, tunnel_port, self.friends)
+            self.tunnel.presence = self.presence
+            self.tunnel.gate = self.releases if updates else None
+            self.matchmaker._relay_port = self.relay.port  # resolved if 0 was asked for
         self.gmc = None
         if gmc_template:
             from gmconnected import GmConnected
@@ -4304,7 +4388,8 @@ class MatchServer:
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
             self.gmc.restart_for_template()
-            self.tunnel.gmc = self.gmc
+            if role != "api":
+                self.tunnel.gmc = self.gmc
         self.telemetry = None
         if telemetry_dir != "off":
             from telemetry import Telemetry
@@ -4335,8 +4420,9 @@ class MatchServer:
                             if league_port else None)
 
     def start(self) -> None:
-        self.relay.start()
-        self.tunnel.start()
+        if self.relay:
+            self.relay.start()
+            self.tunnel.start()
         self.observers.start()
         if self.pictures.enabled:
             self.pictures.start()
@@ -4364,8 +4450,9 @@ class MatchServer:
         if self.league_http:
             self.league_http.shutdown()
             self.league_http.server_close()
-        self.relay.sock.close()
-        self.tunnel.sock.close()
+        if self.relay:
+            self.relay.sock.close()
+            self.tunnel.sock.close()
 
 
 def main() -> None:
@@ -4375,6 +4462,16 @@ def main() -> None:
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--relay-port", type=int, default=47800)
     ap.add_argument("--tunnel-port", type=int, default=47801, help="UDP port of the game tunnel")
+    ap.add_argument("--role", choices=("all", "tunnel", "api"), default="all",
+                    help="all (default): one process; tunnel: only the UDP side (game tunnel, voice, relay "
+                    "matches; tunnelsplit.py), which a deploy of the api never restarts; api: everything "
+                    "else. Both split roles need the server key")
+    ap.add_argument("--control", default="127.0.0.1:47802", metavar="HOST:PORT",
+                    help="--role tunnel: where its control HTTP for the api process listens (server key; "
+                    "off loopback, keep it on a private network or behind TLS)")
+    ap.add_argument("--tunnel-url", default="http://127.0.0.1:47802",
+                    help="--role api: the tunnel processes' control addresses, comma-separated")
+    ap.add_argument("--api-url", help="--role tunnel: the api process (default http://127.0.0.1:<--http-port>)")
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
@@ -4463,6 +4560,22 @@ def main() -> None:
         return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
+    if args.role != "all" and not args.server_key:
+        ap.error(f"--role {args.role} needs --server-key or --server-key-file")
+    # tunnelsplit imports this file by name: the same module, not a second copy of __main__.
+    sys.modules.setdefault("matchserver", sys.modules[__name__])
+    if args.role == "tunnel":
+        from tunnelsplit import TunnelServer
+        udp = TunnelServer(args.host, args.tunnel_port, args.relay_port, args.control,
+                           args.api_url or f"http://127.0.0.1:{args.http_port}", args.server_key)
+        udp.start()
+        log.info("game tunnel on udp :%d, relay on udp :%d, control on %s, api %s", udp.tunnel.port,
+                 udp.relay.port, args.control, udp.link.url)
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            udp.stop()
+        return
     discord_secret = None
     if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
         discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
@@ -4487,7 +4600,8 @@ def main() -> None:
                          secret(args.observer_key_file, "RINKSIDE_OBSERVER_KEY"),
                          secret(args.rink_key_file, "RINKSIDE_RINK_KEY"), args.admins_file,
                          discord_bot=not args.no_discord_bot, league_port=args.league_port,
-                         staging_url=staging_url, main_server_url=args.main_server_url or None)
+                         staging_url=staging_url, main_server_url=args.main_server_url or None,
+                         role=args.role, tunnel_urls=[u.strip() for u in args.tunnel_url.split(",") if u.strip()])
     if not server.observers.enabled:
         log.info("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
     if not server.rink.enabled:
@@ -4497,8 +4611,12 @@ def main() -> None:
     if not server.pictures.enabled:
         log.info("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)")
     server.start()
-    log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
-             server.relay.port, server.tunnel.port, ", ".join(MODES))
+    if server.relay:
+        log.info("http on :%d, relay on udp :%d, game tunnel on udp :%d, modes %s", server.http_port,
+                 server.relay.port, server.tunnel.port, ", ".join(MODES))
+    else:
+        log.info("http on :%d, modes %s; tunnels at %s", server.http_port, ", ".join(MODES),
+                 ", ".join(server.tunnel.urls))
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
