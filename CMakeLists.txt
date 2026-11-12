@@ -210,6 +210,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
+    # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
+    target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).

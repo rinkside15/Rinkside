@@ -179,7 +179,8 @@ COLLECTIONS = {
     "rfa": ("rfa", ("playerId",)),
     "rfas": ("rfa", ("playerId",)),
     "tradeblock": ("tradeblock", ("consoleKey",)),
-    "draftlist": ("draftList", ("consoleKey",)),
+    # a team's draft priorities: {consoleKey (the prospect's player id), rank, teamId}, one list per team
+    "draftlist": ("draftList", ("teamId", "consoleKey")),
     "newsitem": ("newsItems", None),
     "leaguetweet": ("tweets", None),
     "mailboxitem": ("mailBoxItem", None),
@@ -206,6 +207,8 @@ def doc_key(coll, doc, fallback):
         return str(doc.get("bio", {}).get("playerId", fallback))
     if coll in ("teams", "strategies"):
         return str(doc["teamId"])
+    if coll == "draftOrder":
+        return str(doc["year"])
     ids = ROOT_IDS.get(coll)
     if ids and all(k in doc for k in ids):
         return "|".join(str(doc[k]) for k in ids)
@@ -1210,15 +1213,120 @@ class GmConnected:
         m = re.fullmatch(r"player/contract/remaining/(\d+)/list", rest)
         if m:
             return 200, {"players": contract_remaining(self.docs(db, league, "players"), int(m.group(1)))}
+        m = re.fullmatch(r"player/rookies/(\d+)/promoterookies", rest)
+        if m:  # the season's end (its first year): the Entry Draft of the year after is made now
+            self.run_draft(db, league, int(m.group(1)) + 1 - 1900)
+            return 200, {}
+        m = re.fullmatch(r"player/draftable/(\d+)", rest)
+        if m:  # the Entry Draft's class (the year as the game keeps it, years since 1900): player ids
+            return 200, {"players": [x["bio"]["playerId"] for x in draft_class(self.docs(db, league, "players"),
+                                                                                int(m.group(1)))]}
         if rest == "player/injured/list":
             return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
         log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
 
+    def run_draft(self, db, league, year):
+        """The Entry Draft of `year` (years since 1900), made by the service as EA's was: each pick in order
+        (draftpick pickOverAll) takes the first player of its owner's draft list (draftlist: the game posts
+        every team's, the CPU teams' too) still there, else the best of the class (draft_class). A drafted
+        player: the owner's rights (proTeamID), draftTeam / draftYear / draftRound / draftPosition, no
+        longer draftable. Made once (a pick with a player means it was)."""
+        picks = [d for d in self.docs(db, league, "draftPick") if d.get("year") == year]
+        if not picks or any(d.get("playerIndex", -1) >= 0 for d in picks):
+            return []
+        if not any(d.get("year") == year for d in self.docs(db, league, "draftOrder")):
+            picks = self.standings_order(db, league, picks)  # nobody opened the order: worst team first
+        picks.sort(key=lambda d: d.get("pickOverAll", 0))
+        board = [p["bio"]["playerId"] for p in draft_class(self.docs(db, league, "players"), year)]
+        left = set(board)
+        lists = collections.defaultdict(list)
+        for d in sorted(self.docs(db, league, "draftList"), key=lambda d: d.get("rank", 0)):
+            lists[d.get("teamId")].append(d.get("consoleKey"))
+        players = self.doc_map(db, league, "players")
+        # goalies an organisation holds (its own and its prospects): the off-season's roster check releases
+        # goalies past 6 and fails on a drafted one, which undid every advance after the draft
+        goalies = collections.Counter(p["bio"].get("proTeamID") for p in players.values()
+                                      if p["bio"].get("position") == GOALIE and p["bio"].get("proTeamID", -1) >= 0)
+        drafted_goalies = collections.Counter()
+
+        def allowed(owner, pid):
+            rec = players.get(str(pid))
+            if not rec or rec["bio"].get("position") != GOALIE:
+                return True
+            return drafted_goalies[owner] < DRAFT_GOALIES and goalies[owner] < ORG_GOALIES
+
+        made, changed = [], []
+        for pick in picks:
+            owner = pick.get("owner", pick.get("origTeamId"))
+            choice = next((i for i in lists.get(owner, []) if i in left and allowed(owner, i)), None)
+            if choice is None:
+                choice = next((i for i in board if i in left and allowed(owner, i)), None)
+            if choice is None:
+                break
+            left.discard(choice)
+            made.append(dict(pick, playerIndex=choice))
+            rec = players.get(str(choice))
+            if rec and rec["bio"].get("position") == GOALIE:
+                drafted_goalies[owner] += 1
+                goalies[owner] += 1
+            if rec:
+                # as the league's drafted prospects are: the owner's rights on an entry deal (3 seasons),
+                # still with their junior club (teamID -1); a prospect without a contract (contStatus 1, no
+                # length) failed the off-season's roster check and every advance after the draft was undone
+                bio = dict(rec["bio"], proTeamID=owner, draftTeam=owner, draftYear=year, draftRound=pick.get("round", 1),
+                           draftPosition=pick.get("pickOverAll", 0) + 1, isDraftable=0, contStatus=0,
+                           contCurrLen=ENTRY_LEVEL_SEASONS, contCurrVal=max(rec["bio"].get("contCurrVal", 0),
+                                                                            MIN_CONTRACT_UNITS),
+                           contCurr2Way=1, wiYearFirstSigned=year - 1)
+                changed.append(dict(rec, bio=bio))
+        self.put(db, league, "draftPick", made)
+        self.put(db, league, "players", changed)
+        rookies = [dict(r, draftTeam=next(p["bio"]["draftTeam"] for p in changed if p["bio"]["playerId"] == r["playerId"]))
+                   for r in self.docs(db, league, "rookies") if r.get("playerId") in {p["bio"]["playerId"] for p in changed}]
+        self.put(db, league, "rookies", rookies)
+        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'draftList'", (league,))
+        self.store.cache.pop((league, "draftList"), None)
+        log.info("gmc: league %d Entry Draft %d: %d picks made", league, 1900 + year, len(made))
+        return made
+
+    def standings_order(self, db, league, picks):
+        """The picks numbered by the season's standings, worst team first in every round (the game posts
+        its own order, with its lottery, when a GM opens View Draft Order: team/-1/draftpick/update)."""
+        points = {}
+        for d in self.docs(db, league, "teamstats"):
+            if d.get("periodType") == "season" and d.get("league", 0) == 0 and d.get("year", 0) == 0:
+                wins = d.get("homewins", 0) + d.get("awaywins", 0)
+                extra = sum(d.get(k, 0) for k in ("homeotlosses", "awayotlosses", "homesolosses", "awaysolosses"))
+                points[d.get("team_id")] = 2 * wins + extra
+        teams = sorted({d.get("origTeamId") for d in picks}, key=lambda t: (points.get(t, 0), t))
+        rank = {t: n for n, t in enumerate(teams)}
+        out = [dict(d, pickOverAll=(d.get("round", 1) - 1) * len(teams) + rank[d.get("origTeamId")]) for d in picks]
+        self.put(db, league, "draftPick", out)
+        return out
+
+    def default_draft_list(self, db, league, team):
+        """A team's draft priorities when it has none (the game makes every team's once a season, at the
+        draft lists' period; a league whose lists were lost before teamId was part of a list's identity
+        kept the last team's only): the coming draft's class (its earliest year with picks to make), best
+        first (draft_class)."""
+        years = [d.get("year") for d in self.docs(db, league, "draftPick") if d.get("playerIndex", -1) < 0]
+        if not years:
+            return []
+        year = min(years)  # the draft that comes next
+        return [{"consoleKey": p["bio"]["playerId"], "rank": n + 1, "teamId": team}
+                for n, p in enumerate(draft_class(self.docs(db, league, "players"), year))]
+
     # --- every other collection ------------------------------------------------------------------
     def collection_route(self, db, league, rest, q, b, me=None):
         parts = rest.split("/")
+        # team/<n>/draftpick/<verb> (the draft's order, its picks): the draft picks themselves
+        if len(parts) == 4 and parts[0] == "team" and parts[2].lower() == "draftpick":
+            parts = parts[2:]
+            if parts[-1] == "update" and isinstance(b, dict):  # the game's own order of these years' drafts
+                years = {x.get("year") for x in b.get("draftPick") or [] if isinstance(x, dict)}
+                self.put(db, league, "draftOrder", [{"year": y} for y in years if y is not None])
         name = parts[0].lower()
         if name not in COLLECTIONS:
             log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
@@ -1231,6 +1339,8 @@ class GmConnected:
             q = dict(q, teamid=str(team))
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
+            if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
+                records = self.default_draft_list(db, league, int(q["teamId"]))
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
@@ -1246,6 +1356,11 @@ class GmConnected:
             if items is None and isinstance(b, dict):
                 items = next((v for v in b.values() if isinstance(v, list)), [b] if b else [])
             items = [dict(x, competitionId=league) if "competitionId" in x else x for x in items if isinstance(x, dict)]
+            if root == "draftPick":  # the game keys picks its own way: a pick is its year, round and team
+                stored = {(d.get("year"), d.get("round"), d.get("origTeamId")): d for d in self.docs(db, league, root)}
+                items = [dict(x, consoleKey=stored[k]["consoleKey"]) if (k := (x.get("year"), x.get("round"),
+                                                                                x.get("origTeamId"))) in stored else x
+                         for x in items]
             if ids:  # an update changes the stored record's fields
                 known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
@@ -1325,6 +1440,29 @@ def org_page(players, org, q):
     mine = sorted((x for x in players if x["bio"].get("proTeamID", -1) == org), key=lambda x: x["bio"]["playerId"])
     first = int(q.get("firstResult", 0))
     return [served_player(x) for x in mine[first:first + int(q.get("maxResults", 100))]]
+
+
+# player/draftable/<year>: the game reads the class into an 8,000-byte reply (sub_82B2F0B0, descriptor
+# DraftablePlayers: "players", ids 1-65534) and asks for each prospect's record itself (player/<id>/info).
+DRAFT_CLASS_SIZE = 1000
+ENTRY_LEVEL_SEASONS = 3     # a drafted player's entry deal
+DRAFT_GOALIES = 1           # goalies a team drafts in one draft at most
+ORG_GOALIES = 5             # ... and none past this many in its organisation
+DRAFT_CLASS_YEARS = 3       # prospects first eligible up to this many drafts back who were never drafted
+
+
+def draft_class(players, year):
+    """player/draftable/<year>: the players the Entry Draft of `year` (years since 1900) can pick: draftable
+    prospects nobody holds the rights to (bio isDraftable, proTeamID -1, draftTeam -1) eligible by then
+    (draftYear from year - DRAFT_CLASS_YEARS to year), the best first. The game
+    makes the picks itself (its draft lists, then the CPU's choices) and posts them (draftpick/update,
+    player updates)."""
+    def eligible(p):
+        b = p["bio"]
+        return (b.get("isDraftable") and b.get("proTeamID", -1) < 0 and b.get("draftTeam", -1) < 0
+                and year - DRAFT_CLASS_YEARS <= b.get("draftYear", -1) <= year)
+
+    return sorted((p for p in players if eligible(p)), key=overall, reverse=True)[:DRAFT_CLASS_SIZE]
 
 
 OVERALLS = ("p_overall", "g_overall")

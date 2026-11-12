@@ -29,6 +29,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/online.h"
 
 namespace {
 
@@ -102,12 +103,18 @@ extern "C" REX_FUNC(sub_8331E470) {
   __imp__sub_8331E470(ctx, base);
 }
 
-// Test: NHL_OT_TEST_START=1 plays the game with the overtime strength from the
-// first time lines are chosen (sub_833C25B8, at faceoffs and line changes).
+// EASHL 3 on 3 (src/online/three_on_three.cpp, a lobby session made with Skaters 3): the whole
+// game at the overtime strength. Lines are chosen (sub_833C25B8) at every faceoff and line change;
+// each time the strength is set again from the counts (sub_8331B508): a penalty that ended (4 on 4,
+// 5 on 4) goes back to 3 on 3 plus what the penalties still give, and a new period's 5 on 5 (the
+// reset) back to 3 on 3.
+// Test: NHL_OT_TEST_START=1 plays the game with the overtime strength from the first time lines
+// are chosen.
 REX_EXTERN(__imp__sub_833C25B8);
 extern "C" REX_FUNC(sub_833C25B8) {
   static const bool test_start = std::getenv("NHL_OT_TEST_START") != nullptr;
-  if (test_start && !g_three_on_three) {
+  const bool whole_game = nhl::online::ThreeOnThree();
+  if ((test_start && !g_three_on_three) || whole_game) {
     const PPCContext saved = ctx;
     sub_8331B508(ctx, base);
     ctx = saved;

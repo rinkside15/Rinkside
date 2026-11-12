@@ -272,6 +272,49 @@ STAGE_C = [
 STAGES["C"] = STAGE_C
 
 
+# --- Stage K / U: the draft. The draft object (*0x83BDC408, made by 0x82B74D98) keeps round 1's order (+316),
+# the later rounds' (+320) and the number of teams (+336). 0x82B741E8 makes a new draft: the team count (30), the
+# lottery (the 14 worst teams that missed the playoffs into r1+384, from the last place up; a draw among them with
+# the 2014 odds; the winner first), the 16 playoff teams' records (r1+96, 12 bytes each) picking after them, and
+# posts the 30 picks a round (0x82A2ED68 -> team/N/draftpick/update). With 32 teams 16 miss the playoffs: all 16 go
+# into r1+384 (64 bytes, the query object starts at r1+448) and pick 1-16 (the draw among the worst 14, picks 15 and
+# 16 by their records), the playoff teams 17-32. The CPU draft (0x82B6F488) makes 7 x 30 picks (each through
+# 0x82B686C8 -> draftpick/update); the new year's picks (0x82A356F0: GM Connected posts draftpick/add for every
+# team and round) and a league's set-up (0x82A1CC78) number a year's picks (year mod 6) x 210 + pick, which the
+# 32-team template numbers x 224 (tools/gmc_template32.py).
+STAGE_K = [
+    count(0x82B74248, "li r11,30", 30, 32, "draft: 32 teams"),
+    count(0x82B744E8, "li r31,29", 29, 31, "draft lottery: from the last of 32 up"),
+    count(0x82B74534, "cmpwi cr6,r30,14", 14, 16, "draft lottery: all 16 teams that missed the playoffs"),
+    count(0x82B74548, "li r10,14", 14, 16, "draft: later rounds' order of all 16"),
+    count(0x82B74754, "cmpwi cr6,r30,30", 30, 32, "draft: playoff teams among 32"),
+    count(0x82B74CCC, "li r10,14", 14, 16, "draft: round 1's picks 1-16"),
+    count(0x82B74CF4, "li r11,56", 56, 64, "draft: the playoff teams pick 17-32"),
+    count(0x82B74D68, "li r7,30", 30, 32, "draft: post 32 picks a round"),
+    # The order goes by the standings query (ranks 0-31, best first) and its "in the playoffs" stat (137):
+    # the lottery takes the worst teams without it, the playoff teams pick after them. In GM Connected
+    # that stat is set for one team at most once the playoffs are over (the league has no such field):
+    # the lottery got the 16 worst teams, the playoff teams' 16 places one team and stack garbage, and the
+    # order's post (0x82A2ED68) wrote past its table and crashed. In GM Connected the 16 worst teams of
+    # the standings are the lottery's and the 16 best pick 17-32 (in the game's own order of them).
+    replace(0x82B74514, "bne cr6,0x82b74540",
+            "if (!nhl_gmc32 && !ctx.cr6.eq) goto loc_82B74540;",
+            "GM Connected's draft lottery: the 16 worst teams of the standings"),
+    replace(0x82B74778, "beq cr6,0x82b747f4",
+            "if (!nhl_gmc32 && ctx.cr6.eq) goto loc_82B747F4;",
+            "GM Connected's draft: the 16 best teams of the standings pick 17-32"),
+    count(0x82B6F4EC, "li r28,210", 210, 224, "CPU draft: 7 x 32 picks"),
+    count(0x82B6AAF0, "li r4,30", 30, 32, "a team flag per team (r1+160, room for 32 before r1+192)"),
+    count(0x82A35738, "mulli r26,r11,210", 210, 224, "new year's picks: (year mod 6) x 224"),
+    count(0x82A358B0, "cmpwi cr6,r31,30", 30, 32, "new year's picks: 32 teams"),
+    count(0x82A35978, "cmpwi cr6,r30,30", 30, 32, "GM Connected: the new year's picks of 32 teams (draftpick/add)"),
+    count(0x82A1CD14, "mulli r26,r11,210", 210, 224, "a league's set-up: picks (year mod 6) x 224"),
+    count(0x82A1CFB4, "cmpwi cr6,r31,30", 30, 32, "a league's set-up: picks of 32 teams"),
+    count(0x83139B00, "cmpwi cr6,r28,30", 30, 32, "GM Connected: every team's draft list (draftlist/list, 32 teams)"),
+    count(0x82B7010C, "cmpwi cr6,r29,30", 30, 32, "the draft lists (draft priorities) of 32 teams (draftlist/add)"),
+]
+STAGES["K"] = STAGE_K
+
 # --- The mode switch: an offline league's set-up (its NHL list written in code) turns 32-team mode off. --------
 STAGE_MODE = [
     before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",

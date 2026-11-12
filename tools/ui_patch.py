@@ -963,13 +963,62 @@ def no_minimum_users(script):
     return script
 
 
+# EASHL 3 on 3 (src/online/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
+# goalie a side): C, D and one wing. Team Play's groups decide whether a position is free with
+# NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
+# Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
+# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes, when the native
+# ION_GameSetup.IsSelectPlayNowOnBoot() says so (src/online/three_on_three.cpp answers it for a 3 on
+# 3 session; the game itself only reads it at boot):
+#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = 3 - position; }
+#   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
+#   return true;
+# (3 - RW is LW and 3 - LW is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are no position). The function's unreachable jump before the loop (after a return) holds the two
+# returns. Two trace texts of its constant block (base 3648) become the names it calls.
+CL_POOL = 3648
+CL_POSITIONS = (0x14DFE, bytes.fromhex(
+    "990000000066b907af1987000000000000051776870000000006175987000000000317b903b90548129d0000003cae01af03"
+    "af04af05af06af14b907b9034e2b87000000000617b908b9034eb90449129d0000000002743eb90350870000000000031799"
+    "0000ffffffb9733e"))
+CL_POSITION_NAMES = ((0x27, "::RequestLockTeam_Async!!!", "IsSelectPlayNowOnBoot"),
+                     (0x2F, "::RequestUnlockTeam_Async!!!", "ION_GameSetup"))
+
+
+def three_on_three_positions(script, const):
+    """(script, constant file) with Team Play's positions for 3 on 3 (see CL_POSITIONS)."""
+    at, old = CL_POSITIONS
+    if script[at:at + len(old)] != old or any(const_string(const, CL_POOL + i) != was
+                                              for i, was, _ in CL_POSITION_NAMES):
+        raise ValueError("Team Play's IsPositionAvailableByCache was not found (unexpected game version?)")
+    for i, _, text in CL_POSITION_NAMES:
+        const = set_string(const, CL_POOL + i, text)
+    B = bytes.fromhex
+    items = [("label", "no"), B("743e"), ("label", "done"), B("733e"), no_op(2),
+             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "init"),
+             B("b904b50349"), ("if", "no"),                       # position == RD (3): taken
+             B("b503b9040b"), ("store", 6),                       # other = 3 - position
+             ("label", "init"), B("59"), ("store", 3),
+             ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
+             B("b908b9034e4c"), B("b90449"), ("if", "no"),       # userPositions[i] == position
+             B("b90649"), ("if", "no"),                           # ... == other
+             B("b90350"), ("store", 3), ("jump", "top")]
+    code = assemble(items, at)
+    if len(code) > len(old):
+        raise ValueError("the 3 on 3 positions do not fit")
+    out = bytearray(script)
+    out[at:at + len(old)] = code + no_op(len(old) - len(code))
+    return bytes(out), const
+
+
 def patch_custom_library(raw):
     script = no_minimum_users(entry_data(raw, "0"))
     # The arbitrator the game runs is this library's copy of NHLRankedOTPArbitrator (the side
     # select script has the same class, patched alike).
     script = teams_ready_without_players(script, entry_data(raw, "1"))
+    script, const = three_on_three_positions(script, entry_data(raw, "1"))
     out, how = replace_entry(raw, "0", script)
-    return out, len(MIN_USERS_IS_RANKED) + 1, how
+    out, how_const = replace_entry(out, "1", const)
+    return out, len(MIN_USERS_IS_RANKED) + 2, f"{how}, constants {how_const}"
 
 
 def patch_club_campus_menu(raw):
@@ -1040,7 +1089,7 @@ PATCHES = (
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
                                      "a team nobody is on needs no captain, unranked sessions go on to Position Lock"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
-                                           "a team nobody is on needs no captain"),
+                                           "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),

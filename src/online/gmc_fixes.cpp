@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -219,3 +220,45 @@ void GmcLogFailureCallback(uint8_t* base, const char* name, uint32_t self, uint3
   }
 GMC_FAILURE_CALLBACK(sub_831A9920)
 GMC_FAILURE_CALLBACK(sub_831F6388)
+
+// The draft's order (sub_82B741E8 makes a new draft, then sub_82A2ED68(r4 year, r5 round 1's order,
+// r6 the later rounds', r7 the number of teams) posts it): it indexes a table per team by each
+// place's team, so a place left unfilled (an order of fewer teams than the count: teams that
+// missed the playoffs and playoff teams not adding up to it) wrote past the table and crashed the
+// game. Each order is logged; a place holding no team, or a team twice, gets the teams missing from
+// it, in team order.
+REX_EXTERN(__imp__sub_82A2ED68);
+namespace {
+void FillOrder(uint8_t* base, uint32_t order, uint32_t teams, const char* which) {
+  if (!order || teams == 0 || teams > 64) return;
+  bool seen[64] = {};
+  std::string list;
+  int bad = 0;
+  for (uint32_t i = 0; i < teams; ++i) {
+    const int32_t t = int32_t(REX_LOAD_U32(order + 4 * i));
+    list += fmt::format(" {}", t);
+    if (t < 0 || uint32_t(t) >= teams || seen[t]) {
+      ++bad;
+      REX_STORE_U32(order + 4 * i, 0xFFFFFFFFu);
+    } else {
+      seen[t] = true;
+    }
+  }
+  REXLOG_INFO("[gmc] draft order ({}, {} teams):{}", which, teams, list);
+  if (!bad) return;
+  uint32_t next = 0;
+  for (uint32_t i = 0; i < teams; ++i) {
+    if (REX_LOAD_U32(order + 4 * i) != 0xFFFFFFFFu) continue;
+    while (next < teams && seen[next]) ++next;
+    if (next >= teams) break;
+    REX_STORE_U32(order + 4 * i, next);
+    seen[next] = true;
+  }
+  REXLOG_WARN("[gmc] draft order ({}): {} places without a team filled with the teams missing from it", which, bad);
+}
+}  // namespace
+extern "C" REX_FUNC(sub_82A2ED68) {
+  FillOrder(base, ctx.r5.u32, ctx.r7.u32, "round 1");
+  FillOrder(base, ctx.r6.u32, ctx.r7.u32, "later rounds");
+  __imp__sub_82A2ED68(ctx, base);
+}

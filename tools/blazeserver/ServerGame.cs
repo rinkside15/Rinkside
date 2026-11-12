@@ -555,7 +555,11 @@ public class ServerGame
     public int PlayerCapacity()
     {
         int capacity = ReplicatedGameData.mSlotCapacities.Sum(x => x);
-        return capacity - ObserverSlots().Count(s => s < capacity);
+        int players = capacity - ObserverSlots().Count(s => s < capacity);
+        // EASHL 3 on 3 (GameManager.IsThreeOnThree): 8 players at most, whatever the slots (the game made
+        // the session for its own count, and its slots stay as it made them).
+        return GameManager.IsThreeOnThree(ReplicatedGameData.mGameAttribs)
+            ? Math.Min(players, GameManager.ThreeOnThreePlayers) : players;
     }
 
     public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)

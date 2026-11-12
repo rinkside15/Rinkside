@@ -77,21 +77,23 @@ namespace nhl::online {
 
 void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   (void)ctx;
-  std::string mode, club_rules, ejections;
+  std::string mode, club_rules, ejections, skaters;
   if (game) {
     mode = Attribute(base, game, "OSDK_gameMode");
     club_rules = Attribute(base, game, "ClubRules");
     ejections = Attribute(base, game, "Ejections");
+    skaters = Attribute(base, game, "Skaters");
   }
   const int32_t m = Number(mode);
   // As the server tells them apart (tools/blazeserver/ResultForwarder.cs IsEashl).
   bool eashl = m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain");
   if (m == kModeTeamPlay && (ejections == "0" || ejections == "1")) eashl = ejections == "0";
   static std::string logged = "?";
-  const std::string now = mode + "/" + club_rules + "/" + ejections;
+  const std::string now = mode + "/" + club_rules + "/" + ejections + "/" + skaters;
   if (now != logged) {
-    REXLOG_INFO("[match-rules] game {:08X}: OSDK_gameMode '{}', ClubRules '{}', Ejections '{}' -> {}", game, mode,
-                club_rules, ejections, eashl ? "majors without game misconducts" : "standard rules");
+    REXLOG_INFO("[match-rules] game {:08X}: OSDK_gameMode '{}', ClubRules '{}', Ejections '{}', Skaters '{}' -> {}",
+                game, mode, club_rules, ejections, skaters,
+                eashl ? "majors without game misconducts" : "standard rules");
     logged = now;
   }
   g_eashl.store(eashl, std::memory_order_relaxed);
@@ -101,6 +103,9 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   g_eashl_fights.store(m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain" &&
                                           club_rules != "0"),
                        std::memory_order_relaxed);
+  // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
+  // and Skaters 3 (the setting is only offered, and only sent, with Club Rules on).
+  SetThreeOnThreeSession(m == kModeTeamPlay && club_rules == "1" && skaters == "3");
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
