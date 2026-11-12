@@ -43,6 +43,9 @@ internal class Program
             return;
         }
         InitDatabase();
+        // Game ids come from the shared database's sequence; without it each process counts from 1.
+        if (!string.IsNullOrEmpty(ZamboniConfig.Slot) && !Database.isEnabled)
+            Logger.Error("slot without a database: its game ids repeat the other slot's");
 
         var tasks = new List<Task>();
 
