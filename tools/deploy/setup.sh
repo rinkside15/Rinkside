@@ -10,17 +10,26 @@
 # tools/deploy/publish_update.ps1) at https://<domain>/updates/.
 #
 # Installs into /opt/nhl:
-#   blaze/   the Blaze server (tools/blazeserver, self-contained build): the game's
-#            own online mode; TCP 42124 (redirector) and 16767, and the Online
-#            Team Play game servers it starts on UDP 17600-17700
+#   slots/a, slots/b  the Blaze server (tools/blazeserver, self-contained build in build/):
+#            the game's own online mode, in two slots (blue/green, README.md): one takes
+#            the players, the other is idle or lets its last matches finish after an
+#            update. Each has its own folder (config, result queue, HUT files) and core port
+#            (TCP 16767 / 16768); their Online Team Play game servers use UDP 17600-17700.
+#            slots/active names the active slot's core port.
+#   redirector/  the Blaze redirector (TCP 42124): sends every sign-in to the active slot
 #   match/   the match server (tools/matchserver): launcher accounts, stats,
 #            roster packs on TCP 8470 (nhl-match), and its UDP side, the game
 #            tunnel on UDP 47801 and the relay (nhl-tunnel)
-# as the systemd services nhl-blaze, nhl-match and nhl-tunnel (restart on failure,
-# start at boot), run by the system user "nhl". Re-running updates the programs and
-# keeps the data (accounts database, config, shared key). It leaves a running
-# nhl-tunnel alone, so matches through it go on: restart it by hand when its code
-# (tunnelsplit.py, the Tunnel and Relay in matchserver.py) changes.
+# as the systemd services nhl-blaze@a / nhl-blaze@b, nhl-redirector, nhl-match and
+# nhl-tunnel (start at boot), run by the system user "nhl". Re-running updates the match
+# server and keeps the data (accounts database, config, shared key). It installs a Blaze
+# build only where there is none: Blaze updates go through nhl-blaze-deploy
+# (blaze_deploy.sh), which never ends a match. It leaves a running nhl-tunnel alone, so
+# matches through it go on: restart it by hand when its code (tunnelsplit.py, the Tunnel and
+# Relay in matchserver.py) changes.
+# The single nhl-blaze of before (/opt/nhl/blaze) becomes slot a on the first run: its
+# config, HUT files and result queue are copied over and it is stopped, which ends the
+# matches on it (once). Its files stay, so the setup.sh of before still works with them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 domain="${1:-}"
@@ -36,11 +45,28 @@ command -v python3 >/dev/null || { apt-get update && apt-get install -y python3;
 python3 -c "import PIL" 2>/dev/null || { apt-get update -qq && apt-get install -y python3-pil; }
 
 id nhl >/dev/null 2>&1 || useradd --system --home-dir /opt/nhl --shell /usr/sbin/nologin nhl
-mkdir -p /opt/nhl/blaze /opt/nhl/match
-systemctl stop nhl-blaze nhl-match 2>/dev/null || true
-
-cp -r "$here/blazeserver-$rid/." /opt/nhl/blaze/
-chmod +x /opt/nhl/blaze/blazeserver
+sa=/opt/nhl/slots/a
+mkdir -p /opt/nhl/match $sa /opt/nhl/slots/b /opt/nhl/redirector
+systemctl stop nhl-match 2>/dev/null || true
+if systemctl is-enabled nhl-blaze >/dev/null 2>&1 || systemctl is-active nhl-blaze >/dev/null 2>&1; then
+  systemctl disable --now nhl-blaze
+fi
+if [ ! -f $sa/zamboni-config.yml ] && [ -f /opt/nhl/blaze/zamboni-config.yml ]; then
+  echo "Moving the Blaze server of /opt/nhl/blaze into slot a"
+  for f in /opt/nhl/blaze/*.yml /opt/nhl/blaze/*.txt; do [ -f "$f" ] && cp -p "$f" $sa/; done
+  for f in /opt/nhl/blaze/*.pfx; do [ -f "$f" ] && cp -p "$f" /opt/nhl/redirector/; done
+  # Moved, not copied: posts still waiting are sent once, by slot a.
+  if [ -d /opt/nhl/blaze/result-queue ]; then mv /opt/nhl/blaze/result-queue $sa/; fi
+fi
+install_build() {  # <folder>: the package's Blaze build into <folder>/build, unless one is there
+  [ -x "$1/build/blazeserver" ] && return
+  mkdir -p "$1/build"
+  cp -r "$here/blazeserver-$rid/." "$1/build/"
+  chmod +x "$1/build/blazeserver"
+}
+install_build $sa
+install_build /opt/nhl/redirector
+install -m 755 "$here/blaze_deploy.sh" /usr/local/sbin/nhl-blaze-deploy
 cp -r "$here/matchserver/." /opt/nhl/match/
 # Only a first install takes the package's roster pack: tools/deploy/publish_rosters.ps1
 # keeps the live one current, and a server update must not roll it back.
@@ -49,8 +75,8 @@ cp -r "$here/matchserver/." /opt/nhl/match/
 # The key the Blaze server reports finished games to the match server with.
 [ -f /opt/nhl/server.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/server.key
 key="$(cat /opt/nhl/server.key)"
-if [ ! -f /opt/nhl/blaze/zamboni-config.yml ]; then
-  cat > /opt/nhl/blaze/zamboni-config.yml <<EOF
+if [ ! -f $sa/zamboni-config.yml ]; then
+  cat > $sa/zamboni-config.yml <<EOF
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
@@ -64,9 +90,9 @@ EOF
 fi
 # Online Team Play runs on dedicated game servers this machine starts per game
 # (tools/zamboni); older configs had them off.
-sed -i 's/^StartLocalGameServerProvider: false$/StartLocalGameServerProvider: true/' /opt/nhl/blaze/zamboni-config.yml
-if [ ! -f /opt/nhl/blaze/game-server-provider-config.yml ]; then
-  cat > /opt/nhl/blaze/game-server-provider-config.yml <<EOF
+sed -i 's/^StartLocalGameServerProvider: false$/StartLocalGameServerProvider: true/' $sa/zamboni-config.yml
+if [ ! -f $sa/game-server-provider-config.yml ]; then
+  cat > $sa/game-server-provider-config.yml <<EOF
 MatchmakingServers:
 - 127.0.0.1
 PublicIp: auto
@@ -77,7 +103,7 @@ EOF
 fi
 # Players reach the Online Team Play game servers at this machine's public address
 # ("auto": the provider looks it up); older configs said 127.0.0.1.
-sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' /opt/nhl/blaze/game-server-provider-config.yml
+sed -i 's/^PublicIp: 127\.0\.0\.1$/PublicIp: auto/' $sa/game-server-provider-config.yml
 
 # Small VMs (1 GB, the free tiers) need swap for PostgreSQL and the game servers.
 if [ -z "$(swapon --show)" ] && [ ! -f /swapfile ]; then
@@ -94,22 +120,79 @@ sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname='nhl'" | grep 
   sudo -u postgres psql -qc "CREATE ROLE nhl LOGIN PASSWORD '$dbkey'"
 sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='rinkside'" | grep -q 1 ||
   sudo -u postgres psql -qc "CREATE DATABASE rinkside OWNER nhl"
-grep -q '^DatabaseConnectionString:' /opt/nhl/blaze/zamboni-config.yml ||
-  echo "DatabaseConnectionString: Host=127.0.0.1;Port=5432;Username=nhl;Password=$dbkey;Database=rinkside" >> /opt/nhl/blaze/zamboni-config.yml
+grep -q '^DatabaseConnectionString:' $sa/zamboni-config.yml ||
+  echo "DatabaseConnectionString: Host=127.0.0.1;Port=5432;Username=nhl;Password=$dbkey;Database=rinkside" >> $sa/zamboni-config.yml
+
+# The slots' own settings (tools/blazeserver/Slots.cs; set again on every run). Slot b starts
+# from a copy of slot a's files (both use the database above).
+setkey() {  # <file> <key> <value>
+  if grep -q "^$2:" "$1"; then sed -i "s|^$2:.*|$2: $3|" "$1"; else echo "$2: $3" >> "$1"; fi
+}
+slot_config() {  # <slot> <core port> <API port> <relay callback port> <provider port> <relay ports from> <to>
+  local d=/opt/nhl/slots/$1
+  [ -f $d/zamboni-config.yml ] || cp -p $sa/*.yml $d/
+  local c=$d/zamboni-config.yml g=$d/game-server-provider-config.yml
+  setkey $c Slot "$1"
+  setkey $c CoreServerPort "$2"
+  setkey $c ApiServerPort "'$3'"
+  setkey $c CoreServerZProtocolPort "$4"
+  setkey $c HostRedirectorInstance false
+  setkey $c DrainFile "$d/drain"
+  # Each slot resets only its own game server provider at start: one shared would end the
+  # other slot's relays.
+  if grep -q '^GameServerProviders:' $c; then
+    sed -i "s/^    ZProtocolPort:.*/    ZProtocolPort: $5/" $c
+  else
+    printf 'GameServerProviders:\n  this:\n    Ip: auto\n    PingSitePort: 17502\n    ZProtocolPort: %s\n' "$5" >> $c
+  fi
+  setkey $g ZProtocolPort "$5"
+  setkey $g PortRangeStart "$6"
+  setkey $g PortRangeEnd "$7"
+}
+slot_config a 16767 8082 3939 3737 17600 17650
+slot_config b 16768 8083 3941 3738 17650 17700
+# The redirector answers every sign-in with the core port in slots/active (read each time).
+if [ ! -f /opt/nhl/redirector/zamboni-config.yml ]; then
+  { printf 'LogLevel: Info\nRedirectorOnly: true\nRedirectTargetFile: /opt/nhl/slots/active\n'
+    grep -E '^(CoreServerIp|ListenIp|CertPath|CertPassword):' $sa/zamboni-config.yml || true
+  } > /opt/nhl/redirector/zamboni-config.yml
+fi
+[ -f /opt/nhl/slots/active ] || echo 16767 > /opt/nhl/slots/active
 
 chown -R nhl:nhl /opt/nhl
-chmod 600 /opt/nhl/server.key /opt/nhl/db.key
+chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml
+chmod 644 /opt/nhl/slots/active
 
-cat > /etc/systemd/system/nhl-blaze.service <<EOF
+# A slot that drained exits 0 and stays down (Restart=on-failure); nhl-blaze-deploy starts it.
+cat > /etc/systemd/system/nhl-blaze@.service <<EOF
 [Unit]
-Description=NHL Legacy Blaze server
+Description=NHL Legacy Blaze server, slot %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/slots/%i
+ExecStart=/opt/nhl/slots/%i/build/blazeserver
+Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+StandardInput=null
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/nhl-redirector.service <<EOF
+[Unit]
+Description=NHL Legacy Blaze redirector (sends sign-ins to the active slot)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=nhl
-WorkingDirectory=/opt/nhl/blaze
-ExecStart=/opt/nhl/blaze/blazeserver
+WorkingDirectory=/opt/nhl/redirector
+ExecStart=/opt/nhl/redirector/build/blazeserver
 Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
 StandardInput=null
 Restart=always
@@ -232,11 +315,14 @@ open_port() {
 open_port tcp 8470
 open_port tcp 42124
 open_port tcp 16767
+open_port tcp 16768
 open_port udp 47801
 open_port udp 17600:17700
 # The game server provider's control port (ZProtocolPort) is for the Blaze server on
 # this machine only.
-iptables -C INPUT -p tcp --dport 3737 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 3737 ! -i lo -j DROP
+for p in 3737 3738; do
+  iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP
+done
 if [ -n "$domain" ]; then
   open_port tcp 80
   open_port tcp 443
@@ -306,13 +392,17 @@ fi
 systemctl daemon-reload
 # nhl-tunnel first: it takes UDP 47801 from a match server of before the split (stopped above).
 systemctl enable --now nhl-tunnel
-systemctl enable --now nhl-match nhl-blaze
+systemctl enable --now nhl-match nhl-redirector
+# The active slot: started if it isn't running; a running one keeps its matches.
+active=a
+[ "$(cat /opt/nhl/slots/active)" = 16768 ] && active=b
+systemctl enable --now "nhl-blaze@$active"
 if [ -n "$bot" ]; then
   systemctl enable nhl-bot >/dev/null 2>&1
   systemctl restart nhl-bot
 fi
 sleep 3
-systemctl --no-pager --lines=0 status nhl-tunnel nhl-match nhl-blaze || true
+systemctl --no-pager --lines=0 status nhl-tunnel nhl-match nhl-redirector "nhl-blaze@$active" || true
 ip="$(curl -s https://checkip.amazonaws.com || true)"
 echo
 if [ -n "$domain" ]; then
@@ -320,7 +410,8 @@ if [ -n "$domain" ]; then
 else
   echo "Done. Launcher server address: http://${ip:-<public IP of this machine>}:8470"
 fi
-echo "Logs: journalctl -u nhl-blaze -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-tunnel -f"
-echo "      journalctl -u nhl-bot -f"
-echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 8470 (or 80/443),"
+echo "Logs: journalctl -u nhl-blaze@$active -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-tunnel -f"
+echo "      journalctl -u nhl-redirector -f   /   journalctl -u nhl-bot -f"
+echo "Blaze updates: sudo nhl-blaze-deploy <nhl-server.tar.gz> (tools/deploy/README.md)"
+echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 16768, 8470 (or 80/443),"
 echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."

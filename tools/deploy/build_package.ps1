@@ -1,6 +1,6 @@
 # Builds the online server package for a Linux VM: the Blaze server as
 # self-contained builds (linux-arm64 and linux-x64: the VM needs no .NET), the
-# match server, the roster pack and setup.sh. Upload it, unpack, sudo ./setup.sh
+# match server, the roster pack, setup.sh and blaze_deploy.sh. Upload it, unpack, sudo ./setup.sh
 # (tools/deploy/README.md).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-RosterPack <file.nhlpack>]
@@ -33,8 +33,10 @@ Copy-Item -Recurse tools\matchserver\web (Join-Path $stage "matchserver\web")
 if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
 else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
 # LF line endings: bash rejects CRLF scripts.
-$setup = (Get-Content tools\deploy\setup.sh -Raw) -replace "`r`n", "`n"
-[IO.File]::WriteAllText((Join-Path $stage "setup.sh"), $setup)
+foreach ($script in "setup.sh", "blaze_deploy.sh") {
+    $text = (Get-Content (Join-Path tools\deploy $script) -Raw) -replace "`r`n", "`n"
+    [IO.File]::WriteAllText((Join-Path $stage $script), $text)
+}
 
 $tar = Join-Path $OutDir "nhl-server.tar.gz"
 Remove-Item $tar -ErrorAction SilentlyContinue
