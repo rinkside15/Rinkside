@@ -264,6 +264,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
+    # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
+    target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3
