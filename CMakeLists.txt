@@ -160,6 +160,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
+    # Menu latency and pacing probe (NHL_MENU_PROBE=1), off by default.
+    target_sources(nhllegacy PRIVATE src/menu_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
     target_sources(nhllegacy PRIVATE src/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA

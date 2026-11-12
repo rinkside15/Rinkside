@@ -1,5 +1,6 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_present_pacing.h"
+#include "src/menu_probe.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,7 +14,12 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
+#include <cstring>
+
+#include <rex/graphics/register_file.h>
+#include <rex/system/xmemory.h>
 #include <rex/graphics/registers.h>
 #include <rex/graphics/xenos.h>
 #include <rex/logging.h>
@@ -33,6 +39,54 @@ double ThreadCpuMs() {
     return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime;
   };
   return double(ticks(kernel) + ticks(user)) / 10000.0;
+}
+
+// Menu probe (src/menu_probe.h): hashes of the frame's draws, command processor thread
+// only. Consts covers every float shader constant, verts the first 512 bytes of each vertex
+// buffer bound (Apt writes transformed vertices), layout what is drawn (index counts and
+// bound textures). Changed counts the draws whose consts or verts differ from the same draw
+// of the previous frame. Equal hashes on two swaps mean the same image again.
+uint64_t g_probe_consts = 0, g_probe_verts = 0, g_probe_layout = 0;
+std::vector<uint64_t> g_probe_draws, g_probe_prev_draws;
+void ProbeMix(uint64_t& h, uint64_t v) { h = (h ^ v) * 0x100000001B3ull; }
+void ProbeHashDraw(const rex::graphics::RegisterFile& regs, rex::memory::Memory* memory,
+                   uint32_t index_count) {
+  namespace xe = rex::graphics::xenos;
+  constexpr uint32_t kFloatConsts = 0x4000, kFloatConstDwords = 512 * 4;
+  ProbeMix(g_probe_layout, index_count);
+  const auto* c = reinterpret_cast<const uint64_t*>(&regs[kFloatConsts]);
+  uint64_t sum = 0;
+  for (uint32_t i = 0; i < kFloatConstDwords / 2; ++i) sum = (sum ^ c[i]) * 0x100000001B3ull + i;
+  ProbeMix(g_probe_consts, sum);
+  uint64_t draw = sum ^ index_count;
+  for (uint32_t i = 0; i < 96; ++i) {
+    const auto vf = regs.GetVertexFetch(i);
+    if (vf.type != xe::FetchConstantType::kVertex || !vf.size) continue;
+    const uint32_t bytes = std::min<uint32_t>(vf.size * 4, 512);
+    const auto* v = static_cast<const uint8_t*>(memory->TranslatePhysical(vf.address << 2));
+    uint64_t vs = 0;
+    for (uint32_t k = 0; k + 8 <= bytes; k += 8) {
+      uint64_t w;
+      std::memcpy(&w, v + k, 8);
+      vs = (vs ^ w) * 0x100000001B3ull;
+    }
+    ProbeMix(g_probe_verts, vs);
+    ProbeMix(draw, vs);
+  }
+  g_probe_draws.push_back(draw);
+  for (uint32_t i = 0; i < xe::kTextureFetchConstantCount; ++i) {
+    const auto tf = regs.GetTextureFetch(i);
+    if (tf.type == xe::FetchConstantType::kTexture) ProbeMix(g_probe_layout, tf.base_address);
+  }
+}
+// Draws that differ from the previous frame's draw at the same position.
+uint32_t ProbeChangedDraws() {
+  uint32_t n = 0;
+  for (size_t i = 0; i < g_probe_draws.size(); ++i)
+    n += i >= g_probe_prev_draws.size() || g_probe_draws[i] != g_probe_prev_draws[i];
+  g_probe_prev_draws.swap(g_probe_draws);
+  g_probe_draws.clear();
+  return n;
 }
 }  // namespace
 
@@ -130,6 +184,8 @@ bool NhlVkCommandProcessor::IssueDraw(
   ++draws_this_frame_;
   namespace reg = rex::graphics::reg;
   namespace xe = rex::graphics::xenos;
+  if (nhl::menu_probe::g_on && register_file_ && memory_)
+    ProbeHashDraw(*register_file_, memory_, index_count);
   if (!register_file_) {
     return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
         primitive_type, index_count, index_buffer_info, major_mode_explicit);
@@ -245,7 +301,7 @@ bool NhlVkCommandProcessor::IssueDraw(
     (*register_file_)[color_idx] = saved_color;
     return rv;
   }
-  // Forward unchanged — rendering is identical to the stock Vulkan backend.
+  // Forward unchanged â€” rendering is identical to the stock Vulkan backend.
   return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
       primitive_type, index_count, index_buffer_info, major_mode_explicit);
 }
@@ -368,6 +424,12 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   ++window_frames_;
   ++frames_total_;
   const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (nhl::menu_probe::g_on) {
+    const uint32_t changed = ProbeChangedDraws();
+    nhl::menu_probe::Log("swap {} {} {} {:016x} {:016x} {:016x}", swap, last_frame_draws_, changed,
+                         g_probe_consts, g_probe_verts, g_probe_layout);
+    g_probe_consts = g_probe_verts = g_probe_layout = 0;
+  }
   // Hold the game to within a couple of frames of the screen (see
   // nhl_present_pacing.h) before it starts building the next frame.
   WaitForPresenter(swap);
