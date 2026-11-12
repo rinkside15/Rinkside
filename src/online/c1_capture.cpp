@@ -8,6 +8,18 @@
 // - NHL_C1_DIR=<dir>: also written to <dir>\c1_<X>_s<slot>.bin.
 // A spectator never captures.
 //
+// Faceoff agreement (NHL_C1_AGREE=0 turns it off): in a relay game the copy sends its checkpoint
+// before the restore and waits (at most kAgreeWaitMs) for the relay's answer, the first
+// checkpoint the relay got for that X, and loads that archive instead of its own when they
+// differ. Why (prod 2026-11-11, 0.24.1): in 6 of ~27 Team Play games two copies loaded a
+// different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
+// exactly the copies that later went out of step, never in a clean game), so those copies played
+// their own game. The stored milestone can be patched in place during the stoppage at per-copy
+// timing (docs/netcode-research/f1-f2-d10-faceoff.md claim 10; the likely one is the CPU coach,
+// gated on AD+0xA8, which advances with each copy's script timing). In a clean game every copy's archive is
+// identical, so loading the first one changes nothing there; where they differ, every copy now
+// restores the same state. An older relay answers "OK": the copy keeps its own.
+//
 // Capture point: the restore sub_83426430(mgr) calls sub_8341C8C8(mgr, archive) at 0x834264A8,
 // after its archive swap, so r4 there is exactly the archive about to be read. An archive is
 // +4 the buffer and +8 the cursor, which a take or a read leaves at the end: used = +8 - +4.
@@ -17,6 +29,8 @@
 
 #include "src/online/c1.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,6 +61,14 @@ constexpr uint32_t kSyncCounterBase = 0x83C19FD8;    // u32 -> +0x3C0C, +0x3C0D
 constexpr uint32_t kLocalSlot = 0x83D18BF1;          // u8
 constexpr uint32_t kInputSystem = 0x83D18BE8;        // u32: NHLInputSystem
 constexpr uint32_t kOcuq = 0x83C17054;               // u32: the OCUQ
+
+constexpr int kAgreeWaitMs = 1500;
+
+// Faceoff agreement, on unless NHL_C1_AGREE=0.
+const bool g_agree = [] {
+  const char* v = std::getenv("NHL_C1_AGREE");
+  return !(v && v[0] == '0');
+}();
 
 const std::string g_dir = [] {
   const char* v = std::getenv("NHL_C1_DIR");
@@ -100,6 +122,62 @@ void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
   else
     REXLOG_WARN("[c1] checkpoint X {} not taken by the relay (port {}): {}", x, port,
                 answer.empty() ? "no answer" : answer);
+}
+
+// The agreement exchange: "RSC1 2\n", u32 length, the checkpoint; the relay answers
+// "C1 <length>\n" and the first checkpoint it got for that X (or "OK" when it predates this).
+// Synchronous, on the sim thread, kAgreeWaitMs at most. Empty when there is no answer to use.
+std::vector<uint8_t> AgreeWithRelay(uint16_t port, const std::vector<uint8_t>& body, uint32_t x) {
+  std::vector<uint8_t> answer;
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return answer;
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  const DWORD timeout_ms = kAgreeWaitMs;
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
+  const BOOL nodelay = TRUE;
+  setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof nodelay);
+  sockaddr_in relay{}, local{};
+  relay.sin_family = local.sin_family = AF_INET;
+  relay.sin_port = htons(port);
+  relay.sin_addr.s_addr = nhl::online::ServerAddr();
+  const char* local_ip = std::getenv("NHL_ONLINE_IP");
+  const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
+  std::string head = "RSC1 2\n";
+  for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
+  auto send_all = [&](const char* p, size_t n) {
+    for (int k; n; p += k, n -= size_t(k))
+      if ((k = send(s, p, int(n), 0)) <= 0) return false;
+    return true;
+  };
+  std::string line;
+  const auto start = std::chrono::steady_clock::now();
+  if ((!bind_local || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0) &&
+      connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) == 0 && send_all(head.data(), head.size()) &&
+      send_all(reinterpret_cast<const char*>(body.data()), body.size())) {
+    char c;
+    while (line.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') line += c;
+    if (line.rfind("C1 ", 0) == 0) {
+      const long n = std::strtol(line.c_str() + 3, nullptr, 10);
+      if (n > 0 && n <= 64 * 1024) {
+        answer.resize(size_t(n));
+        size_t got = 0;
+        for (int k; got < answer.size() && (k = recv(s, reinterpret_cast<char*>(answer.data() + got),
+                                                      int(answer.size() - got), 0)) > 0;)
+          got += size_t(k);
+        if (got != answer.size()) answer.clear();
+      }
+    }
+  }
+  closesocket(s);
+  WSACleanup();
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  if (answer.empty())
+    REXLOG_WARN("[c1] checkpoint X {}: no agreement from the relay (port {}, {} ms): {}", x, port, ms,
+                line.empty() ? "no answer" : line);
+  else
+    REXLOG_INFO("[c1] checkpoint X {}: relay answered in {} ms", x, ms);
+  return answer;
 }
 
 uint64_t Fnv(const uint8_t* p, size_t n) {
@@ -227,6 +305,28 @@ extern "C" REX_FUNC(sub_8341C8C8) {
   uint32_t used = REX_LOAD_U32(archive + 8) - buffer;
   if (used > kArchiveCapacity) used = kArchiveCapacity;
 
+  // Rig only (NHL_C1_TEST_SKEW=<offset>[:<mask>], hex, mask 1 by default): at the first faceoff
+  // this copy XORs that archive byte and sends 400 ms late, so its archive differs from the first
+  // copy's, as two copies' did in prod. 2026-11-12, two copies, +13A3:01 (the gameplay LCG,
+  // AD+0xAC; prod game 3009's split differed there): agreement off, the copies parted at the
+  // restore (1962 of ~2000 digests differ); on, the skewed copy loaded the first's, 0 differ.
+  static long skew_mask = 1;
+  static const long skew_at = [] {
+    const char* v = std::getenv("NHL_C1_TEST_SKEW");
+    if (!v) return -1L;
+    char* end = nullptr;
+    const long at = std::strtol(v, &end, 16);
+    if (end && *end == ':') skew_mask = std::strtol(end + 1, nullptr, 16);
+    return at;
+  }();
+  static bool skewed = false;
+  if (skew_at >= 0 && !skewed && uint32_t(skew_at) < used) {
+    skewed = true;
+    REX_STORE_U8(buffer + uint32_t(skew_at), uint8_t(REX_LOAD_U8(buffer + uint32_t(skew_at)) ^ uint8_t(skew_mask)));
+    REXLOG_WARN("[c1] test skew: archive byte +{:X} flipped at X {}", skew_at, g_x);
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  }
+
   nhl::c1::Checkpoint c;
   c.x = g_x;
   c.r = nhl::probe::StreamIndex();
@@ -255,7 +355,29 @@ extern "C" REX_FUNC(sub_8341C8C8) {
               c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
   std::vector<uint8_t> out = nhl::c1::Serialize(c);
-  if (const uint16_t port = nhl::observer::RelayPort()) std::thread(SendToRelay, port, out, c.x).detach();
+  if (const uint16_t port = nhl::observer::RelayPort()) {
+    if (!g_agree) {
+      std::thread(SendToRelay, port, out, c.x).detach();
+    } else if (auto first = nhl::c1::Parse(AgreeWithRelay(port, out, c.x))) {
+      // Load the first copy's archive where it differs from ours (see the top of this file).
+      const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
+      if (first->x != c.x || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+        REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
+                    first->archive.size());
+      } else if (!same) {
+        size_t differ = 0;
+        for (size_t i = 0; i < std::min(first->archive.size(), c.archive.size()); ++i)
+          differ += first->archive[i] != c.archive[i];
+        std::memcpy(REX_RAW_ADDR(buffer), first->archive.data(), first->archive.size());
+        REX_STORE_U32(archive + 8, buffer + uint32_t(first->archive.size()));
+        REX_STORE_U32(mgr + 0xC, first->take_tick);
+        REXLOG_WARN("[c1] checkpoint X {}: our archive differed from the first copy's ({} of {} bytes, {} vs {} "
+                    "long, take tick {} vs {}): loading the first copy's (hash {:016x})",
+                    c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
+                    Fnv(first->archive.data(), first->archive.size()));
+      }
+    }
+  }
   if (!g_dir.empty()) {
     const std::string path = g_dir + "\\c1_" + std::to_string(c.x) + "_s" + std::to_string(slot) + ".bin";
     std::thread([path, out = std::move(out)] {
