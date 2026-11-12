@@ -2101,6 +2101,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 }
 
 #include "spectate_ui_assets.inc"
+#include "menu_speed_assets.inc"
 
 } // namespace
 
@@ -2205,8 +2206,10 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
   const char *skip = std::getenv("NHL_BRANDING_SKIP");
   const char *spectate = std::getenv("NHL_SPECTATE_UI");
+  const char *menu_speed = std::getenv("NHL_MENU_SPEED");
   std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
-                      std::string(spectate ? spectate : "") + "\n" + line(exe);
+                      std::string(spectate ? spectate : "") + "\tmenu_speed\t" +
+                      std::string(menu_speed ? menu_speed : "") + "\n" + line(exe);
   for (const auto &p : inputs)
     stamp += line(p);
   return stamp;
@@ -2257,6 +2260,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   }
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
   PrepareSpectateAssets(root, cache);
+  PrepareMenuSpeedAssets(root, cache);
   try {
     // After the menu logos: the card's emblem was redrawn into the generated copy.
     const std::filesystem::path card =
