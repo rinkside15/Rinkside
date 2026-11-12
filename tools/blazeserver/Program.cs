@@ -26,7 +26,10 @@ internal class Program
     public static ZamboniConfig ZamboniConfig;
     public static Database Database;
 
-    public static readonly string PublicIp = new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim();
+    // Asked of an outside service only when CoreServerIp is auto: with an address set by hand
+    // Blaze starts with no internet.
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    public static string PublicIp => publicIp.Value;
     public static string GameServerIp;
 
     private static ZamboniCoreServer core;
@@ -73,16 +76,21 @@ internal class Program
     private static void StartLogger()
     {
         var logLevel = LogLevel.FromString(ZamboniConfig.LogLevel);
-        var layout = new SimpleLayout("[${longdate}][${callsite-filename:includeSourcePath=false}(${callsite-linenumber})][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
+        // No callsite: it walks the stack for every line.
+        var layout = new SimpleLayout("[${longdate}][${logger:shortName=true}][${level:uppercase=true}]: ${scopeproperty:item=relay}${message:withexception=true}");
         LogManager.Setup().LoadConfiguration(builder =>
         {
+            // At Info, BlazeUtils' line for every RPC request, reply and ping was most of the log.
+            if (logLevel >= LogLevel.Info) builder.ForLogger("BlazeCommon.BlazeUtils").WriteToNil(LogLevel.Warn);
             builder.ForLogger().FilterMinLevel(logLevel)
                 // Chat lines are never written down: drop the messaging
                 // component's packet dumps (at Debug they contain the text).
                 .FilterDynamicIgnore(e => e.LoggerName == "BlazeCommon.BlazeUtils" &&
                                           e.FormattedMessage.Contains("MessagingComponent"))
                 .WriteToConsole(layout)
-                .WriteToFile("logs/server-${shortdate}.log", layout);
+                // 14 days: today's file and the 13 before it (by name, so a copied file's dates don't matter).
+                .WriteToFile("logs/server-${shortdate}.log", layout, maxArchiveFiles: 13)
+                .WithAsync();
         });
     }
 
@@ -229,7 +237,7 @@ internal class Program
 
                 case "status":
                     Logger.Info(Name);
-                    Logger.Info("Server running on ip: " + GameServerIp + " (" + PublicIp + ")");
+                    Logger.Info("Server running on ip: " + GameServerIp);
                     Logger.Info("GameServerPort port: " + ZamboniConfig.CoreServerPort);
                     Logger.Info("Redirector port: " + RedirectorPort);
                     Logger.Info("Online Players: " + ServerManager.GetServerPlayers().Count);

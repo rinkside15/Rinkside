@@ -146,7 +146,9 @@ public static class UltimateDatabase
                     list_training_cards INTEGER[] DEFAULT '{}',
                     uses_remaining SMALLINT,
                     deck_type INTEGER DEFAULT 1
-                );";
+                );
+                -- Every query of a player's cards names the player, most the deck and some the sub type.
+                CREATE INDEX IF NOT EXISTS hut_cards_user_deck_sub ON hut_cards (user_id, deck_type, sub_type);";
 
         using var cmd = new NpgsqlCommand(createTableQuery, conn);
         cmd.ExecuteNonQuery();
