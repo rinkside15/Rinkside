@@ -211,7 +211,6 @@ MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's play
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
 TICKET_TTL_GAME = 3 * 24 * 3600
-RESULT_CONFIRM_TTL = 10 * 60  # unanswered host reports count after this long
 RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
 ELO_K = 32.0
@@ -1127,15 +1126,6 @@ class Records:
             self._apply_locked(self._row(match_id))
             return "forfeit"
 
-    def _settle_stale_locked(self) -> None:
-        """Counts host reports the guest never answered."""
-        rows = self._db.execute(
-            "SELECT id, mode, host_id, guest_id, status, host_score, guest_score FROM matches "
-            "WHERE status='reported' AND reported_at < ?",
-            (time.time() - RESULT_CONFIRM_TTL,)).fetchall()
-        for m in rows:
-            self._apply_locked(m)
-
     def _rating_locked(self, user_id: int) -> float:
         self._db.execute("INSERT OR IGNORE INTO stats (user_id, rating) VALUES (?, ?)",
                          (user_id, START_RATING))
@@ -1213,7 +1203,6 @@ class Records:
 
     def match_info(self, match_id: str) -> dict:
         with self._lock, self._db:
-            self._settle_stale_locked()
             row = self._db.execute(MATCH_SELECT + " WHERE m.id = ?", (match_id,)).fetchone()
         if not row:
             raise ApiError(404, "no such match")
@@ -1224,7 +1213,6 @@ class Records:
         order = "s.rating DESC" if ranked else "s.wins DESC, (s.goals_for - s.goals_against) DESC"
         where = f"s.ranked_games >= {PLACEMENT_GAMES}" if ranked else "s.games > 0"
         with self._lock, self._db:
-            self._settle_stale_locked()
             rows = self._db.execute(
                 "SELECT u.username, s.rating, s.games, s.wins, s.losses, s.draws, s.goals_for, "
                 f"s.goals_against, COALESCE(u.discord_avatar, '') FROM stats s JOIN users u ON u.id = s.user_id "
@@ -1237,7 +1225,6 @@ class Records:
         """Every account with its rating and record, best rating first (the game's
         Community leaderboard and player list)."""
         with self._lock, self._db:
-            self._settle_stale_locked()
             rows = self._db.execute(
                 "SELECT u.username, COALESCE(s.rating, ?), COALESCE(s.games, 0), COALESCE(s.wins, 0), "
                 "COALESCE(s.losses, 0), COALESCE(s.draws, 0), COALESCE(s.ranked_games, 0) "
@@ -1309,7 +1296,6 @@ class Records:
     def summary(self) -> dict:
         """Accounts, counted games and the latest results (the website's front page)."""
         with self._lock, self._db:
-            self._settle_stale_locked()
             players = self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             games = self._db.execute("SELECT COUNT(*) FROM matches WHERE status = 'confirmed'").fetchone()[0]
             recent = self._db.execute(MATCH_SELECT + " WHERE m.status = 'confirmed' ORDER BY m.created DESC "
@@ -1325,7 +1311,6 @@ class Records:
     def rating_history(self, username: str, limit: int = 100) -> dict:
         """Rating after each counted ranked game, oldest first (profile graph)."""
         with self._lock, self._db:
-            self._settle_stale_locked()
             uid, name = self._user_id_locked(username)
             rows = self._db.execute(
                 "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
@@ -1341,7 +1326,6 @@ class Records:
     def head_to_head(self, a: str, b: str) -> dict:
         """Counted ranked games between two players, from a's side."""
         with self._lock, self._db:
-            self._settle_stale_locked()
             ida, name_a = self._user_id_locked(a)
             idb, name_b = self._user_id_locked(b)
             rows = self._db.execute(
@@ -1362,7 +1346,6 @@ class Records:
         """The player's latest counted ranked game, for the post-game rating summary
         and rank-up notices: rating change, rank before and after, and the next tier."""
         with self._lock, self._db:
-            self._settle_stale_locked()
             uid, name = self._user_id_locked(username)
             row = self._db.execute(
                 "SELECT m.id, m.resolved_at, CASE WHEN m.host_id = ? THEN m.host_elo_after "
@@ -1390,7 +1373,6 @@ class Records:
 
     def player(self, username: str) -> dict:
         with self._lock, self._db:
-            self._settle_stale_locked()
             found = self.accounts._resolve_locked(username)
             u = found and self._db.execute("SELECT id, username, created, role, discord_avatar FROM users "
                                            "WHERE id = ?", (found[0],)).fetchone()

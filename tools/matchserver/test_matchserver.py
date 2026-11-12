@@ -70,13 +70,6 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return body["token"]
 
-    def test_settle_query_uses_the_status_index(self):
-        db = self.server.records._db
-        plan = " ".join(r[3] for r in db.execute(
-            "EXPLAIN QUERY PLAN SELECT id FROM matches WHERE status='reported' AND reported_at < ?", (0,)))
-        self.assertIn("USING INDEX matches_status", plan)
-        self.assertNotIn("SCAN", plan)
-
     def test_players_list_is_cached(self):
         calls = []
         real = self.server.records.players
@@ -1827,6 +1820,9 @@ class MatchServerTest(unittest.TestCase):
                for n in ("Solo_1", "Solo_2")]
         db.execute("INSERT INTO matches (id, mode, host_id, guest_id, created) VALUES ('m1', 'ranked_versus', ?, ?, 0)",
                    ids)
+        # And one reported by the host but never confirmed: it no longer counts by itself.
+        db.execute("INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, guest_score, "
+                   "reported_at) VALUES ('m2', 'ranked_versus', ?, ?, 0, 'reported', 9, 0, 0)", ids)
         db.commit()
         for method, path, body, token in (("POST", "/api/queue", {"mode": "ranked_versus"}, ta),
                                           ("GET", "/api/queue/anything", None, ta),
