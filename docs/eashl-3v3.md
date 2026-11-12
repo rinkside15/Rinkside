@@ -1,6 +1,6 @@
 # EASHL 3 on 3
 
-A Team Play session made in the EASHL lobby with OTP Club Rules on can be made with **Skaters 3**: three
+A Team Play session made in the EASHL lobby with OTP Club Rules on can be made with **Format: 3 vs 3**: three
 skaters and a goalie a side, 8 players at most, C, D and one wing (left or right), played outdoors with the
 EASHL center ice.
 
@@ -8,7 +8,7 @@ EASHL center ice.
 
 | Piece | Where |
 |---|---|
-| The **Skaters** row (5 / 3) in Create Game Session, under OTP Club Rules; shown, changeable and sent as the game's `Skaters` attribute only while Club Rules is on (off: hidden, back to 5). It is the online setting 20 (EA SPORTS Arena's tournament id, unused since Arena is gone), as Ejections is setting 21. | `src/online/session_settings.cpp` (`DefineSkaters`, `ShowSkaters`) |
+| The **Format** row (5 vs 5 / 3 vs 3, the game's setting "Skaters" 5 / 3) in Create Game Session, right under OTP Club Rules; shown, changeable and sent as the game's `Skaters` attribute only while Club Rules is on (off: hidden, back to 5). It is the online setting 20 (EA SPORTS Arena's tournament id, unused since Arena is gone), as Ejections is setting 21. | `src/online/session_settings.cpp` (`DefineSkaters`, `ShowSkaters`) |
 | Its texts (TXT_SKATERS, TXT_SKATERS_HELP, TXT_SKATERS_5, TXT_SKATERS_3) | `tools/roster_default.py` (`EJECTION_TEXTS`) |
 | Every copy decides from the joined Blaze game's attributes (OSDK_gameMode 3, ClubRules "1", Skaters "3") | `src/online/match_rules.cpp` -> `SetThreeOnThreeSession` |
 | 8 players at most: Skaters 3 sets Max Number of Players to 8, so the game makes an 8-player session and each side holds 4 (NHLOTPSession's mMaxUsersPerGroup is half the game's size); the server also refuses a 9th join (`ServerGame.PlayerCapacity`) | `src/online/session_settings.cpp` (`ShowSkaters`), `tools/blazeserver/ServerGame.cs`, `GameManager.IsThreeOnThree` |

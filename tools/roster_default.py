@@ -174,12 +174,12 @@ EJECTION_TEXTS = {
     "TXT_EJECTIONS": "Ejections",
     "TXT_EJECTIONS_HELP": "Game misconducts. Off: a player who gets a major serves his 5 minutes and "
                           "comes back. On: a game misconduct sends him off for the rest of the game.",
-    # Its Skaters row (OTP Club Rules on only): 5 on 5, or EASHL 3 on 3 (src/online/three_on_three.cpp)
-    "TXT_SKATERS": "Skaters",
-    "TXT_SKATERS_HELP": "Skaters a side. 3: three skaters and a goalie each (8 players at most: C, D and one "
+    # Its Format row (OTP Club Rules on only): 5 vs 5, or EASHL 3 vs 3 (src/online/three_on_three.cpp)
+    "TXT_SKATERS": "Format",
+    "TXT_SKATERS_HELP": "5 vs 5, or 3 vs 3: three skaters and a goalie a side (8 players at most: C, D and one "
                         "wing), played outdoors.",
-    "TXT_SKATERS_5": "5",
-    "TXT_SKATERS_3": "3",
+    "TXT_SKATERS_5": "5 vs 5",
+    "TXT_SKATERS_3": "3 vs 3",
 }
 
 

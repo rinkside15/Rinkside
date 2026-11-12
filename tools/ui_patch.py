@@ -95,7 +95,7 @@ DROPPED_MENU_ITEMS = tuple(bytes.fromhex(h) for h in (
 ))
 # objMainMenu.arrRootMenu.push(item) of one item object (the object's code, then this).
 ROOT_PUSH = bytes.fromhex("5aae2ca3019d4ea3018c5d")
-# The main menu: Play, Leaderboards, Customize, then the Featured header and its modes.
+# The main menu: Play, Leaderboards, Lobby, Customize, then the Featured header and its modes.
 # Community ({name: TXT_COMMUNITY, subMenu: arrCommunity}) becomes Leaderboards ({name:
 # Leaderboards, screenID: "$online$"}, as Community > Leaderboards was; the menu callback
 # goes by the name). Featured's Hockey Ultimate Team, the rivalry item (only shown while a
@@ -118,13 +118,29 @@ NEW_FEATURED_ITEMS = (
     bytes.fromhex("a200a231a201ae2caf32b50243") + ROOT_PUSH)  # TXT_UNICORN_MODE (GM Connected)
 
 
+# Under Leaderboards, the lobby: {name: OSDK_LOBBY, screenID: "$online$"}, the item Community > Lobby
+# was and EASHL > Lobby opens (the menu callback goes by the name: gLoginMenuAction with
+# gLoadRoomListCb). Both are pushed by one arrRootMenu.push(Leaderboards, Lobby) (arguments last
+# first, then their count), and the items after them move down into the Featured items' spare bytes.
+LOBBY_ITEM = bytes.fromhex("a200a302d1a20ea20fb50243")
+LEADERBOARDS_AND_LOBBY = (LOBBY_ITEM + bytes.fromhex("a200a302d0a20ea20fb50243") +
+                          bytes.fromhex("b502ae2ca3019d4ea3018c5d"))
+
+
 def root_menu_items(script):
-    """The main menu script with Leaderboards for Community and the new Featured modes."""
+    """The main menu script with Leaderboards and Lobby for Community and the new Featured modes."""
     if script.count(COMMUNITY_ITEM + ROOT_PUSH) != 1 or script.count(FEATURED_ITEMS) != 1:
         raise ValueError("the main menu's items were not found (unexpected game version?)")
-    featured = NEW_FEATURED_ITEMS + no_op(len(FEATURED_ITEMS) - len(NEW_FEATURED_ITEMS))
-    script = script.replace(COMMUNITY_ITEM + ROOT_PUSH, LEADERBOARDS_ITEM + ROOT_PUSH)
-    return script.replace(FEATURED_ITEMS, featured)
+    start = script.index(COMMUNITY_ITEM + ROOT_PUSH)
+    middle_at = start + len(COMMUNITY_ITEM + ROOT_PUSH)
+    featured_at = script.index(FEATURED_ITEMS)
+    end = featured_at + len(FEATURED_ITEMS)
+    if featured_at < middle_at:
+        raise ValueError("the main menu's items are not in the expected order (unexpected game version?)")
+    code = LEADERBOARDS_AND_LOBBY + script[middle_at:featured_at] + NEW_FEATURED_ITEMS
+    if len(code) > end - start:
+        raise ValueError("the main menu's Lobby does not fit")
+    return script[:start] + code + no_op(end - start - len(code)) + script[end:]
 
 LEADERBOARD = "fe/ion/online/screens/stats/leaderboardscreen.big"
 # The leaderboard's input handler: `input == INPUTCODE.SELECT` (a row's player popup,
@@ -1079,7 +1095,7 @@ def replace_entry(raw, name, patched):
 PATCHES = (
     (MATCHMAKING, patch_matchmaking, "Online Versus with Quick Match and Play a Friend only"),
     (ONLINE_HELPERS, patch_online_helpers, "online period lengths with 3 minutes"),
-    (MAIN_MENU, patch_main_menu, "main menu Play, Leaderboards, Customize, Featured: Online Versus, EASHL, HUT, "
+    (MAIN_MENU, patch_main_menu, "main menu Play, Leaderboards, Lobby, Customize, Featured: Online Versus, EASHL, HUT, "
                                 "GM Connected; Play > Online without Arena and Online Team Play"),
     (FUT_MENU, patch_fut_menu, "Hockey Ultimate Team without Team of the Week, Trading, Stats and Tournaments"),
     (HUT_SELECT_TEAMS, patch_hut_select_teams, "Hockey Ultimate Team's Select Jerseys with the jerseys' own names"),
