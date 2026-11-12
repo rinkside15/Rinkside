@@ -67,7 +67,9 @@ internal static class RelayTelemetryTests
         File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddDays(-15));
         var clock = Stopwatch.StartNew();
         var log = new TickLog(dir, 14, 5, 17600, 2, 30, clock);
-        log.Tick(1, false, 2, new[] { new TickLog.Entry(0, 2, 1, new byte[] { 1, 2 }) });
+        var tick = log.Rent(1, false, 2);
+        tick.Add(new TickLog.Entry(0, 2, 1, new byte[] { 1, 2 }));
+        log.Tick(tick);
         log.Close();
         var lines = WaitForEnd(log.Path);
         Check(!File.Exists(old) && File.Exists(other), "logs past retention are deleted, nothing else");
