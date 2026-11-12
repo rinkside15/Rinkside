@@ -120,6 +120,11 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual([c["name"] for c in mine], ["Mine"])
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
 
+    def test_in_league_while_asking(self):
+        self.assertTrue(self.svc.in_league(7))  # created the league in setUp
+        self.assertFalse(self.svc.in_league(9))
+        self.assertFalse(self.svc.in_league(7, now=self.svc._active[7] + gmconnected.ACTIVE_SECONDS + 1))
+
     def test_league_length_choices(self):
         reply = self.call("GET", "protected/global/yeartunable")[1]
         self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
@@ -318,6 +323,14 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0)) for t in teams), [(0, 2), (1, 0)])
         self.assertEqual(self.league_call("POST", "stats/team/key/periodType/playoffs", {"consoleKeys": [0]})[1], {})
         self.assertEqual(self.league_call("GET", "stats/team/key/150/periodType/season")[1]["team_id"], 1)
+        # season 2 (year 1): keys + 6, and season 1's records are not in its reply
+        box2 = {"hometeamstats": {"team_id": 0, "year": 1, "league": 0, "reg_w": 7},
+                "awayteamstats": {"team_id": 1, "year": 1, "league": 0, "reg_l": 7}}
+        self.league_call("POST", "periodType/season/game/2/boxscore/update", box2)
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [6, 156]})[1]["stats"]
+        self.assertEqual(sorted((t["team_id"], t["year"], t.get("reg_w", 0)) for t in teams), [(0, 1, 7), (1, 1, 0)])
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [0, 150]})[1]["stats"]
+        self.assertEqual(sorted((t["team_id"], t["year"]) for t in teams), [(0, 0), (1, 0)])
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 
@@ -478,11 +491,187 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call({"X-Forwarded-For": "192.0.2.6", "X-RinkSide-Conn": "192.0.2.5:4001"})[0], 401)
             # Without the header (a Caddy not yet updated): the address's last ticket, as before.
             self.assertEqual(call({"X-Forwarded-For": "192.0.2.5"})[0], 200)
+            # a player using GM Connected shows as playing it, not "In menus"
+            self.assertTrue(server.gmc.in_league(server.accounts.xuid("Alice_1")))
+            server.accounts._seen[uid] = ("Alice_1", __import__("time").time())  # signed in
+            with urllib.request.urlopen(base + "/api/online", timeout=5) as r:
+                online = {p["username"]: p["status"] for p in json.loads(r.read())["players"]}
+            self.assertEqual(online["Alice_1"], "Playing GM Connected")
         finally:
             server.stop()
             server.accounts._db.close()
             server.gmc.store.close()
             tmp.cleanup()
+
+
+class ThirtyTwoTeamTest(unittest.TestCase):
+    """A 32-team template (tools/gmc_template32.py): only games that run 32 teams, its states, and the
+    leagues made on a 30-team template starting again on it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.db = os.path.join(self.tmp.name, "gmc.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def service(self):
+        return gmconnected.GmConnected(self.db, self.path, lambda h, ip: int(h.get("X-Who") or 0) or None)
+
+    def call(self, svc, path, body=None, gmc=None):
+        headers = {"X-Who": "7"}
+        if gmc:
+            headers["X-RinkSide-Gmc"] = gmc
+        data = json.dumps(body).encode() if body is not None else b""
+        return svc.handle("POST" if body is not None else "GET", "/nhl16_hm/2016/" + path, headers, data, "127.0.0.1")
+
+    def make_32(self):
+        tpl = template()
+        tpl["nhlTeams"] = 32
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(tpl, f)
+
+    def test_old_games_are_kept_out_of_32_team_leagues(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(self.call(svc, "global/competition/list")[0], 426)
+            self.assertEqual(self.call(svc, "global/competition/list", gmc="32")[0], 200)
+        finally:
+            svc.store.close()
+
+    def test_32_team_states(self):
+        self.make_32()
+        svc = self.service()
+        try:
+            league = self.call(svc, "protected/global/competition/add", {"name": "L", "teamid": 30}, gmc="32")[1]["competitionId"]
+            states = dict(((t, tier), v) for _, t, tier, v in svc.store.db.execute(
+                "SELECT * FROM gmc_states WHERE league = ?", (league,)))
+            self.assertEqual((states[20, 0], states[20, 1], states[21, 1]), (32, 32, 32))
+        finally:
+            svc.store.close()
+
+    def test_leagues_of_30_teams_start_again_with_32(self):
+        svc = self.service()  # a 30-team template
+        league = self.call(svc, "protected/global/competition/add", {"name": "Old", "teamid": 1})[1]["competitionId"]
+        svc.store.db.execute("UPDATE gmc_states SET value = 99999 WHERE league = ? AND type = 0", (league,))
+        self.call(svc, f"protected/competition/{league}/update",
+                  {"tickStartYear": 2015, "tickStartMonth": 9, "tickStartDay": 11})  # the game's posted period
+        self.assertIn("tickStartDay", self.call(svc, f"protected/competition/{league}/info")[1]["competition"])
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'newsItems', '1', '{\"id\": 1}')", (league,))
+        svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'tradeblock', '1', '{}')", (league,))
+        svc.store.db.commit()
+        svc.store.close()
+        self.make_32()
+        svc = self.service()
+        try:
+            self.assertEqual(svc.restart_for_template(), [league])
+            self.assertEqual(svc.restart_for_template(), [])  # once
+            db = svc.store.db
+            info = json.loads(db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()[0])
+            self.assertEqual((info["name"], info["teams"]), ("Old", 32))
+            member = json.loads(db.execute("SELECT doc FROM gmc_members WHERE league = ?", (league,)).fetchone()[0])
+            self.assertEqual(member["teamid"], 1)
+            today = db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0",
+                               (league,)).fetchone()[0]
+            self.assertEqual(today, 42271)  # 26 Sep 2015, as a new league's Create League screen sets it
+            self.assertEqual((info["tickStartMonth"], info["tickStartDay"]), (8, 25))
+            colls = {r[0] for r in db.execute("SELECT DISTINCT coll FROM gmc_docs WHERE league = ?", (league,))}
+            self.assertIn("newsItems", colls)
+            self.assertNotIn("tradeblock", colls)
+            self.assertEqual(db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 20 AND tier = 0",
+                                        (league,)).fetchone()[0], 32)
+        finally:
+            svc.store.close()
+
+
+class EntryDraftTest(unittest.TestCase):
+    """The Entry Draft: the class (player/draftable), the order the game posts (team/-1/draftpick/update),
+    the draft made by the service at the season's end (promoterookies), each owner's own list first."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tpl = template()
+        tpl["players"] = [p for p in tpl["players"] if p["bio"]["teamID"] >= 0][:40]
+        for i in range(6):  # prospects of the 2016 draft (year 116)
+            p = json.loads(json.dumps(tpl["players"][0]))
+            p["bio"].update(playerId=900 + i, teamID=-1, proTeamID=-1, draftTeam=-1, draftYear=116, isDraftable=1)
+            (p.get("attributesSkater") or p.get("attributesGoalie"))["p_overall" if "attributesSkater" in p else "g_overall"] = 10 + i
+            tpl["players"].append(p)
+        tpl["draftpicks"] = [{"competitionId": 0, "consoleKey": 448 + n, "playerIndex": -1, "origTeamId": n,
+                              "year": 116, "round": 1, "pickOverAll": n, "owner": n} for n in range(3)]
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(tpl, f)
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), self.path,
+                                           lambda h, ip: int(h.get("X-Who") or 0) or None)
+        self.league = self.call("protected/global/competition/add", {"name": "D", "teamid": 1})[1]["competitionId"]
+
+    def tearDown(self):
+        self.svc.store.close()
+        self.tmp.cleanup()
+
+    def call(self, path, body=None):
+        data = json.dumps(body).encode() if body is not None else b""
+        return self.svc.handle("POST" if body is not None else "GET", "/nhl16_hm/2016/" + path, {"X-Who": "7"},
+                               data, "127.0.0.1")
+
+    def test_draft(self):
+        base = f"protected/competition/{self.league}/"
+        ids = self.call(base + "player/draftable/116")[1]["players"]
+        self.assertEqual(ids, [905, 904, 903, 902, 901, 900])  # best first
+        # the game's order: team 2 first (its own pick keys), team 1 wants 900
+        self.call(base + "team/-1/draftpick/update", {"draftPick": [
+            {"consoleKey": 9000 + n, "playerIndex": -1, "origTeamId": n, "year": 116, "round": 1,
+             "pickOverAll": (n + 1) % 3, "owner": n} for n in range(3)]})
+        self.call(base + "draftlist/add", {"draftList": [{"consoleKey": 900, "rank": 1, "teamId": 1}]})
+        self.assertEqual(self.call(base + "draftlist/list?teamId=2")[1]["draftList"][0]["consoleKey"], 905)
+        self.call(base + "player/rookies/2015/promoterookies")
+        picks = {d["origTeamId"]: d for d in self.svc.docs(self.svc.store.db, self.league, "draftPick")}
+        self.assertEqual(len(picks), 3)
+        self.assertEqual((picks[2]["playerIndex"], picks[0]["playerIndex"], picks[1]["playerIndex"]), (905, 904, 900))
+        bio = next(p["bio"] for p in self.svc.docs(self.svc.store.db, self.league, "players") if p["bio"]["playerId"] == 900)
+        self.assertEqual((bio["proTeamID"], bio["draftTeam"], bio["draftPosition"], bio["isDraftable"]), (1, 1, 3, 0))
+        self.call(base + "player/rookies/2015/promoterookies")  # once
+        self.assertEqual(picks[1]["playerIndex"], next(d for d in self.svc.docs(self.svc.store.db, self.league,
+                                                                                "draftPick") if d["origTeamId"] == 1)["playerIndex"])
+
+
+class DraftOrderTest(EntryDraftTest):
+    def test_draft(self):  # (the parent's, run there)
+        pass
+
+    def test_standings_order_without_the_games_order(self):
+        """Nobody opened View Draft Order: the draft goes by the standings, worst team first."""
+        base = f"protected/competition/{self.league}/"
+        stats = [{"team_id": t, "year": 0, "league": 0, "periodType": "season", "homewins": w, "awaywins": 0}
+                 for t, w in ((0, 30), (1, 5), (2, 20))]
+        self.svc.put(self.svc.store.db, self.league, "teamstats", stats)
+        self.call(base + "player/rookies/2015/promoterookies")
+        picks = {d["origTeamId"]: d for d in self.svc.docs(self.svc.store.db, self.league, "draftPick")}
+        self.assertEqual((picks[1]["pickOverAll"], picks[2]["pickOverAll"], picks[0]["pickOverAll"]), (0, 1, 2))
+        self.assertEqual((picks[1]["playerIndex"], picks[2]["playerIndex"], picks[0]["playerIndex"]), (905, 904, 903))
+
+
+class NewPlayersTest(EntryDraftTest):
+    def test_draft(self):  # (the parent's, run there)
+        pass
+
+    def test_new_players_get_ids(self):
+        """A new season's prospects (player/skater/add, playerId 0) each get the next free id, read back
+        in order; a player 0 already there stays."""
+        base = f"protected/competition/{self.league}/"
+        db = self.svc.store.db
+        before = {p["bio"]["playerId"] for p in self.svc.docs(db, self.league, "players")}
+        new = [{"bio": {"playerId": 0, "firstname": n, "lastname": "X"}} for n in ("A", "B")]
+        ids = self.call(base + "player/skater/add", {"players": new})[1]["playerIds"]
+        self.assertEqual(ids, [max(before) + 1, max(before) + 2])
+        after = {p["bio"]["playerId"]: p["bio"] for p in self.svc.docs(db, self.league, "players")}
+        self.assertEqual((after[ids[0]]["firstname"], after[ids[1]]["firstname"]), ("A", "B"))
+        self.assertEqual(len(after), len(before) + 2)
 
 
 class ServedRosterTest(unittest.TestCase):

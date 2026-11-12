@@ -210,10 +210,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
+    # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
+    target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
+    # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
+    # docs/gmc-32-teams.md) and the switch they read.
+    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
@@ -264,6 +269,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
     # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
     target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
+    # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
+    target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 
     # Launcher (account, install, play offline / online, rosters, stats). The SDK's
     # SDL3 is input-only, so this links the official prebuilt SDL3

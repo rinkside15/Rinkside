@@ -9,7 +9,7 @@ own and no second matchmaking system.
 
 ## What a player sees
 
-1. **EASHL > Lobby**: the room list. A view ("RinkSide") with one permanent
+1. **EASHL > Lobby** (also the main menu's Lobby, under Leaderboards): the room list. A view ("RinkSide") with one permanent
    room, *Team Play Lobby*, whose population is everyone in Team Play now
    (searching, in a session's lobby or playing: `RoomsComponent.Population`,
    refreshed every 5 s by Presence), with skill / DNF / type (Unranked) / mode

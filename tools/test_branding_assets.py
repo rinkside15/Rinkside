@@ -63,10 +63,21 @@ def check(game, cache):
             assert b"txtCopyright\0" in constants and b"TitleScreen_Copyright\0" not in constants
         print("PASS:", relative, "texture and untouched UI entries")
 
-    # The EA intro movie stays bound (the menus' music starts on the bootflow's movie path).
+    # The bootflow movie step stays (the menus' music starts once a movie has played),
+    # but it plays the silent replay wipe at _alpha 0 instead of the EA SPORTS movie.
     relative = "fe/ion/game/pods/helpers/generalhelpers.big"
     assert not (cache / "guest" / relative).exists() or         entries(cache / "guest" / relative) == entries(game / "_compiled" / relative)
-    print("PASS:", relative, "untouched (EA intro movie and the menus' music)")
+    movies = "fe/movies/ntsc/"
+    assert (cache / "guest" / movies / "ealogo.vp6").read_bytes() == (game / "_compiled" / movies / "replaywipe.vp6").read_bytes()
+    relative = "fe/ion/external/ion_sports07/fw/main.big"
+    original = entries(game / "_compiled" / relative)
+    overlay = entries(cache / "guest" / relative)
+    assert original.keys() == overlay.keys() and original["1"] == overlay["1"]
+    visible = bytes.fromhex("a302c65da302a01ca302b14ea2e2734f99")
+    alpha = bytes.fromhex("a302c65da302a01ca302b14ea28a594f99")
+    before, after = unpack(original["0"]), unpack(overlay["0"])
+    assert before.count(visible) == 1 and after == before.replace(visible, alpha)
+    print("PASS:", relative, "boot movie (replay wipe) plays at _alpha 0")
 
     relative = "fe/ion/game/components/nhl_proshopnotification.big"
     original = entries(game / "_compiled" / relative)

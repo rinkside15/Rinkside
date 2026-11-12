@@ -1,0 +1,79 @@
+# GM Connected with 32 teams
+
+GM Connected leagues have the 32 NHL teams of 2026-27 (Utah in the Central, Seattle and Vegas in the Pacific) and
+the real 2026-27 schedule (84 games a team). The game's league code (shared with offline Season, Be a GM and Be a
+Pro) has room for 30 NHL teams; the Puck Peak Legacy Updater's PS3 game patch (github.com/MatusRiedl, MIT,
+`legacy_roster/gamepatch.py`, docs/GAME_PATCH.md) found every place that needs more, and the same objects have the
+same layout in this Xbox 360 build.
+
+## The parts
+
+- **Game code** (`tools/gmc32_gen.py`, `tools/gmc32_sites.py` -> `src/online/gmc32_patched.gen.cpp`): copies of
+  the recompiled functions with single instructions changed. Room for 32 is always there (bigger objects, fields
+  moved to their new ends, bigger stack frames); counts (30 or 32 NHL teams, 60 or 64 league teams) follow
+  `nhl_gmc32` (`src/online/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
+  the game talks to the league service; off for any other mode and when an offline league is set up. Offline
+  modes keep 30 teams. Regenerate with `python tools/gmc32_gen.py` after changing the sites.
+- **Database files** (`tools/gmc32_db.py`): `_mods/db/nhlng-meta.xml` and `_mods/db/nhlng.db` with the league
+  tables' team fields wide enough for team 31 and the AHL keys up to 63, and room for 32 teams' GM data, staff
+  and draft picks. Only league tables change, so roster saves are untouched. The roster pack ships both.
+- **League template** (`tools/gmc_template32.py`): the 30-team template (`tools/gmc_template.py`) turned into
+  keys 0-31 NHL, 32-61 the AHL (the roster's slots), 62 Coachella Valley (Seattle's farm club), 63 Henderson
+  (Vegas's), the other leagues 4 later; Seattle and Vegas with the roster's players and lines (23 on the NHL
+  roster), the farm clubs with free agents, the real schedule (`tools/data/nhl_schedule_2026_27.json`).
+- **League service** (`tools/matchserver/gmconnected.py`): a 32-team template gives new leagues 32-team states
+  (`STATES_32`), refuses games without `X-RinkSide-Gmc: 32` (an older game would break the league), and at start
+  restarts leagues made on a 30-team template (`restart_for_template`: name, settings, GMs and their teams,
+  invites and news kept; the season starts again).
+
+## Found on this build (beyond the PS3 stages)
+
+- GM Connected's Team Select lists teams from a list written in code (0x831FA2E0).
+- The league's team count is league state 20 (from the server), not code.
+- 0x82B78AD8 (a league day's teams) keeps up to 30 teams on its stack under its saved registers: team 31
+  overwrote the advance's calendar register and every advance was undone.
+- An advance asked the service for the strategies of teams 0-29 (0x831749E0 / 0x83174A28, a list of 30 on the
+  stack with room for exactly 32) and, at its end, the season stats of NHL teams 0-29 and AHL clubs 32-61
+  (0x83172AEC / 0x83172B8C).
+- The roster's Seattle and Vegas players are unsigned (`contStatus` -1). In the template they were kept that way
+  and the league's first day took them all off their teams (rosters of 0, then the farm clubs called up whole);
+  the template signs them (0).
+
+## Leagues made before (30 teams)
+
+At start the service restarts every league made on the 30-team template (`restart_for_template`): its name,
+settings, GMs with their teams (keys 0-29 are the same teams), invites and news stay; its season starts again from
+the template's first day. The first period and date are written as a new league's Create League screen posts them
+(`FIRST_PERIOD`, 26 Sep): entering a league does not post them, and without them the hub showed no dates.
+
+## Not done / to watch
+
+- Offline Season / Be a GM / Be a Pro keep 30 teams (by choice for now). Doing them needs more than the code: the
+  shipped roster's calendar has room for 1,231 games (32 x 84 is 1,344, a change of the roster save's layout, as
+  Puck Peak's stage S), the roster's league fields for Seattle / Vegas / their farm clubs, and the offline-only
+  stages (F, H, I, J, K, O, Q, R, U, V, W, X, Y).
+- Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
+## The Entry Draft
+
+GM Connected's draft was never served (the league service had none, with 30 teams as with 32). Now:
+
+- The game: the draft object, its lottery and order for 32 teams (stage K: 16 teams miss the playoffs; in GM
+  Connected no team is flagged "in the playoffs", so the 16 worst of the standings are the lottery's and the 16
+  best pick 17-32), 7 x 32 picks, pick keys (year mod 6) x 224 (stage U), every team's draft list of 32. A guard
+  fills a draft order's empty places (`gmc_fixes.cpp`, sub_82A2ED68: such a place wrote past a table and crashed).
+- The service (`gmconnected.py`): `player/draftable/<year>` (the class, player ids), `team/<n>/draftpick/update`
+  (the order the game posts when a GM opens View Draft Order), each team's draft list (Set Draft Priority;
+  a default one, the class best first, for a team without), and the draft itself when the season ends
+  (`player/rookies/<year>/promoterookies`, `run_draft`): each pick in order takes the first player of its owner's
+  list still there, else the best left; the drafted player gets his team's rights on an entry deal (3 seasons,
+  with his junior club: as the league's own prospects are; one with no contract failed the off-season's roster
+  check and every advance after the draft was undone); a team drafts at most one goalie a draft and none past
+  five in its organisation; without the game's order the standings decide (worst first).
+- Rig: a 32-team season played to the end of the playoffs, Draft Priority and View Draft Order opened (lottery,
+  Cup winner last), the draft day advanced (224 picks, 7 each, Seattle and Vegas too), then the off-season.
+- A new season's prospects (the game makes them at the season's rollover: `player/skater/add`, `player/goalie/add`
+  with playerId 0) each get the next free id, read back as `{"playerIds": [...]}`; the service stored them all
+  as player 0 before (overwriting him) and the rollover's advance failed on an id of 65535.
+- Rig: the off-season after the draft and the rollover into season 2 (15 Sep: 32 teams' new picks, rosters
+  20-26) advanced.
+

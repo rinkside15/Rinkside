@@ -439,7 +439,12 @@
 
     // What's going on online: an open drop-in first (the one to jump into).
     const live = $("#playLive");
-    const items = supported && S.installed && !S.classic_rosters ? S.live || [] : [];
+    const items = supported && S.installed && !S.classic_rosters ? [...(S.live || [])] : [];
+    // Everyone on RinkSide right now (/api/online: the launcher or the game open), first.
+    const everyone = S.signed_in && S.friends_loaded ? S.online_players.length : 0;
+    if (supported && S.installed && !S.classic_rosters && everyone > 0) {
+      items.unshift({ what: `${everyone} ${everyone === 1 ? "player" : "players"}`, detail: "online", tone: "open" });
+    }
     show(live, items.length > 0);
     rebuild(live, JSON.stringify(items), () => items.map((it) =>
       it.tone === "games"
@@ -851,7 +856,9 @@
     show($("#railAdd"), S.signed_in);
     show($("#railRefresh"), S.signed_in);
     $("#railRefresh").disabled = S.friends_busy;
-    setText($("#railCount"), S.signed_in && S.friends_loaded ? `${S.friends_online} of ${S.friends.length} in the game` : "");
+    const everyone = S.online_players.length;
+    setText($("#railCount"), S.signed_in && S.friends_loaded
+      ? `${S.friends_online} of ${S.friends.length} in the game` + (everyone > 0 ? ` · ${everyone} online` : "") : "");
     const name = $("#railAddName");
     name.disabled = S.friend_action_busy;
     $("#railAddBtn").disabled = S.friend_action_busy || name.value.trim() === "";
@@ -883,7 +890,7 @@
         h.push(`<p class="rail-msg">No friends yet. Add someone by their RinkSide username, or from the players online below.</p>`);
       }
       const others = S.online_players.filter((p) => p.relation !== "Friend");
-      if (S.friends_loaded && S.online_players.length > 0) h.push(group("Online now"));
+      if (S.friends_loaded && S.online_players.length > 0) h.push(group("Online now", S.online_players.length));
       for (const p of others) {
         const status = p.status !== "" ? (p.relation !== "" ? `${p.relation}, ${p.status}` : p.status)
           : p.relation !== "" ? (p.in_game ? `${p.relation}, in a game` : p.relation)

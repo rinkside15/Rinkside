@@ -151,7 +151,15 @@ GMC_TRACE_CALL(sub_83174458, "advance step 83174458")
 GMC_TRACE_CALL(sub_83171070, "advance step 83171070")
 GMC_TRACE_CALL(sub_83174250, "advance step 83174250")
 GMC_TRACE_CALL(sub_83171778, "advance step 83171778 (RFA offers)")
-GMC_TRACE_CALL(sub_831726F8, "advance step 831726F8")
+// gmc32_sub_831726F8: the game's, with the 32-team change (tools/gmc32_gen.py).
+REX_EXTERN(gmc32_sub_831726F8);
+extern "C" REX_FUNC(sub_831726F8) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  const std::string chain = Tracing() ? nhl::dev::GuestCallers(8) : std::string();
+  gmc32_sub_831726F8(ctx, base);
+  if (Tracing())
+    REXLOG_INFO("[gmc] advance step 831726F8 -> {} (lr {:08X}) {}", int32_t(ctx.r3.u32), lr, chain);
+}
 GMC_TRACE_CALL(sub_82A17038, "advance step 82A17038")
 GMC_TRACE_CALL(sub_83159710, "advance step 83159710")
 GMC_TRACE_CALL(sub_8316F7B0, "advance step 8316F7B0")
@@ -207,9 +215,10 @@ extern "C" REX_FUNC(sub_83170368) {
 GMC_TRACE_B(sub_82B5FDF8, "salary sum A")
 GMC_TRACE_B(sub_82B5FEB0, "salary sum B")
 GMC_TRACE_B(sub_82B58148, "days left")
-REX_EXTERN(__imp__sub_82B5F478);
+// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/gmc32_gen.py).
+REX_EXTERN(gmc32_sub_82B5F478);
 extern "C" REX_FUNC(sub_82B5F478) {
-  __imp__sub_82B5F478(ctx, base);
+  gmc32_sub_82B5F478(ctx, base);
   if (Tracing() && g_in_check_b && ctx.r3.u32) {
     std::string f;
     for (uint32_t off = 0; off < 48; off += 4) f += fmt::format(" +{}={}", off, int32_t(REX_LOAD_U32(ctx.r3.u32 + off)));

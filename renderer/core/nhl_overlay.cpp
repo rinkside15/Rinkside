@@ -726,7 +726,38 @@ void NhlEnhancementsDialog::DrawHeader(const std::vector<int>& pages, bool invit
   ImGui::SetCursorPosY(top + row_h + U(10));
   ImGui::PushStyleColor(ImGuiCol_Text, p.ink3);
   ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.82f);
+  const float hint_y = ImGui::GetCursorPosY();
   ImGui::TextUnformatted("The game ignores your controller while this menu is open. LB and RB change the page.");
+  const float hint_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+  // Everyone on RinkSide right now (/api/online: the launcher or the game open), at the
+  // right of the hint. The list is the Friends page's, kept fresh while the menu is open.
+  if (signed_in) {
+    if (ImGui::GetTime() - friends_polled_at_ > 30.0) {
+      nhl::account::RefreshFriends();
+      friends_polled_at_ = ImGui::GetTime();
+    }
+    const nhl::account::Friends f = nhl::account::GetFriends();
+    if (f.loaded && !f.online.empty()) {
+      char online[48];
+      std::snprintf(online, sizeof(online), "%d %s online", int(f.online.size()),
+                    f.online.size() == 1 ? "player" : "players");
+      const float text_w = ImGui::CalcTextSize(online).x, dot = U(8), gap = U(8);
+      const float x = x0 + avail - text_w;
+      if (x - gap - dot - U(16) < hint_end) {
+        // too narrow beside the hint: under it, at the right
+        ImGui::SetCursorPosX(x);
+      } else {
+        ImGui::SameLine(x);
+        ImGui::SetCursorPosY(hint_y);
+      }
+      const ImVec2 at_text = ImGui::GetCursorScreenPos();
+      const float mid = at_text.y + ImGui::GetTextLineHeight() * 0.5f;
+      dl->AddCircleFilled(ImVec2(at_text.x - gap - dot * 0.5f, mid), dot * 0.5f, rinkside::U32(p.good));
+      ImGui::PushStyleColor(ImGuiCol_Text, p.ink2);
+      ImGui::TextUnformatted(online);
+      ImGui::PopStyleColor();
+    }
+  }
   ImGui::PopFont();
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, U(4)));

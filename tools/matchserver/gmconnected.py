@@ -59,6 +59,11 @@ DEFAULT_STATES = {
     (102, 0): 0, (102, 1): 0, (103, 0): 1055424512, (103, 1): 1055424512, (104, 0): 0, (104, 1): 0,
     (105, 0): 0, (105, 1): 0,
 }
+# A league of 32 NHL and 32 AHL teams (tools/gmc_template32.py, a game with src/online/gmc32.h): the
+# NHL's and the AHL's team counts (20), the AHL's first key (21), the creating team's AHL key (4, tier 1:
+# Anaheim's San Diego, key 51 + 2), the All-Star and Top Prospects keys (55-58, 4 later), 84 games (23 / 24).
+STATES_32 = {(20, 0): 32, (20, 1): 32, (21, 1): 32, (4, 1): 53, (55, 0): 64, (56, 0): 65, (57, 0): 66,
+             (58, 0): 67, (23, 0): 84, (24, 0): 84}
 
 
 class Store:
@@ -203,7 +208,8 @@ COLLECTIONS = {
     "rfa": ("rfa", ("playerId",)),
     "rfas": ("rfa", ("playerId",)),
     "tradeblock": ("tradeblock", ("consoleKey",)),
-    "draftlist": ("draftList", ("consoleKey",)),
+    # a team's draft priorities: {consoleKey (the prospect's player id), rank, teamId}, one list per team
+    "draftlist": ("draftList", ("teamId", "consoleKey")),
     "newsitem": ("newsItems", None),
     "leaguetweet": ("tweets", None),
     "mailboxitem": ("mailBoxItem", None),
@@ -230,6 +236,8 @@ def doc_key(coll, doc, fallback):
         return str(doc.get("bio", {}).get("playerId", fallback))
     if coll in ("teams", "strategies"):
         return str(doc["teamId"])
+    if coll == "draftOrder":
+        return str(doc["year"])
     ids = ROOT_IDS.get(coll)
     if ids and all(k in doc for k in ids):
         return "|".join(str(doc[k]) for k in ids)
@@ -370,6 +378,7 @@ class GmConnected:
         self.identify = identify
         self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
         self._by_conn = {}  # connection (ip:port) -> (persona, last request)
+        self._active = {}  # persona -> when it last asked the league service (in_league)
 
     def template(self):
         if self._template is None:
@@ -382,6 +391,17 @@ class GmConnected:
                 pick_years(d)
             self._template = tpl
         return self._template
+
+    def nhl_teams(self):
+        """The template's NHL team count (30, or 32 with Seattle and Vegas)."""
+        return self.template().get("nhlTeams", 30)
+
+    def in_league(self, persona, now=None):
+        """Whether a player (XUID) is in GM Connected: the game asks the league service on every
+        screen of it, so a request within ACTIVE_SECONDS means they are still there (RinkSide and
+        the website show "Playing GM Connected" instead of "In menus")."""
+        when = self._active.get(persona)
+        return when is not None and (now or time.time()) - when < ACTIVE_SECONDS
 
     def league_mates(self, a, b):
         """Whether two players (XUIDs) are members of one league: a GM's head-to-head game
@@ -446,6 +466,14 @@ class GmConnected:
         if me is None:
             log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
             return 401, {"error": "not signed in"}
+        # A league of 32 NHL teams needs a game that runs them (src/online/gmc32.h): an older one would
+        # break it. It says the RinkSide server is not available until it is updated.
+        teams = self.nhl_teams()
+        if teams > 30 and (headers.get("X-RinkSide-Gmc") or "") != str(teams):
+            log.info("gmc: %s %s from %d refused: the game has no %d-team GM Connected", method,
+                     path.split("?", 1)[0], me, teams)
+            return 426, {"error": "update the game"}
+        self._active[me] = time.time()
         body = raw or b""
         if body and (headers.get("Content-Encoding") or "").lower() == "deflate":
             body = inflate(body, MAX_BODY)
@@ -542,6 +570,14 @@ class GmConnected:
                                   (me,)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def default_states(self):
+        """A new league's states for the template: DEFAULT_STATES, with a 32-team template's counts and keys
+        (STATES_32)."""
+        states = dict(DEFAULT_STATES)
+        if self.template().get("nhlTeams", 30) == 32:
+            states.update(STATES_32)
+        return states
+
     def create(self, b, me):
         tpl = self.template()
         with self.store.tx() as db:
@@ -552,23 +588,66 @@ class GmConnected:
                     "mbrs": 1, "teams": tpl.get("nhlTeams", 30), "season": 0}
             db.execute("UPDATE gmc_leagues SET info = ?, settings = ? WHERE id = ?",
                        (json.dumps(info), json.dumps(settings), league))
-            db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
-                           [(league, t, tier, v) for (t, tier), v in DEFAULT_STATES.items()])
             member = {"competitionid": league, "id": 1, "teamid": b.get("teamid", 0), "personaid": me,
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
             db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", (league, me, json.dumps(member)))
-            for name, records in tpl.items():  # the schedule: made on the first schedule/list
-                if name == "schedule" or not isinstance(records, list):
-                    continue
-                coll = TEMPLATE_COLLECTIONS.get(name, name)
-                rows = [(league, coll, doc_key(coll, d, i), json.dumps(d, ensure_ascii=False))
-                        for i, d in enumerate(records)]
-                db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
-                self.store.cache.pop((league, coll), None)
-            db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
+            self.fill_league(db, league)
         log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
         return league
+
+    def fill_league(self, db, league):
+        """A league's states and records as the template starts them (the schedule is made on the first
+        schedule/list)."""
+        tpl = self.template()
+        db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
+                       [(league, t, tier, v) for (t, tier), v in self.default_states().items()])
+        for name, records in tpl.items():
+            if name == "schedule" or not isinstance(records, list):
+                continue
+            coll = TEMPLATE_COLLECTIONS.get(name, name)
+            rows = [(league, coll, doc_key(coll, d, i), json.dumps(d, ensure_ascii=False))
+                    for i, d in enumerate(records)]
+            db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)", rows)
+            self.store.cache.pop((league, coll), None)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'years')", (league,))
+
+    def restart_for_template(self):
+        """Leagues made with a 30-team template when the template has 32 (a game with 32 NHL teams cannot
+        run them: their AHL keys, team counts and draft picks are the old ones): each starts again from the
+        template's first day, with its name, settings, GMs and their teams (NHL keys 0-29 are the same),
+        invites and news kept; its season so far (results, trades, signings, mail) is gone. Run at start,
+        once per league. Returns the leagues restarted."""
+        teams = self.template().get("nhlTeams", 30)
+        if teams != 32:
+            return []
+        done = []
+        with self.store.tx() as db:
+            for league, info in db.execute("SELECT id, info FROM gmc_leagues").fetchall():
+                info = json.loads(info)
+                if info.get("teams", 30) == teams:
+                    continue
+                news = db.execute("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'newsItems'",
+                                  (league,)).fetchall()
+                for table in ("gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
+                              "gmc_fixes"):
+                    db.execute(f"DELETE FROM {table} WHERE league = ?", (league,))
+                self.fill_league(db, league)
+                db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, 'newsItems', ?, ?)",
+                               [(league, k, d) for k, d in news])
+                # the first period and date, as the game's Create League screen posts them for a new league
+                # (update, states/update): entering a league does not, and the old season's period would stay
+                info = {k: v for k, v in info.items() if not k.startswith("tick")}
+                info.update(FIRST_PERIOD, teams=teams, season=0)
+                db.execute("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", (league, day_number(game_date(2015, 8, 25))))
+                db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
+                for coll in list(self.store.cache):
+                    if coll[0] == league:
+                        self.store.cache.pop(coll, None)
+                done.append(league)
+        if done:
+            log.warning("gmc: %d leagues restarted with %d NHL teams: %s", len(done), teams, done)
+        return done
 
     def team_meta(self, b):
         """Team Select's summary of each NHL team (the template's)."""
@@ -1118,9 +1197,12 @@ class GmConnected:
         m = re.match(r"stats/team/key(?:/(\d+))?/periodType/(\w+)$", rest)
         if m:
             keys = [int(m.group(1))] if m.group(1) else (b.get("consoleKeys") or [])
-            teams = {k // TEAM_STATS_KEY for k in keys}
+            # a key is team x 150 + season x 6 + league: season 2's records (year 1) are keys + 6
+            wanted = {(k // TEAM_STATS_KEY, k % TEAM_STATS_KEY // TEAM_STATS_SEASON, k % TEAM_STATS_SEASON)
+                      for k in keys}
             out = [{k: v for k, v in d.items() if k != "periodType"} for d in self.docs(db, league, "teamstats")
-                   if d.get("periodType") == m.group(2) and (not teams or d.get("team_id") in teams)]
+                   if d.get("periodType") == m.group(2) and
+                   (not wanted or (d.get("team_id"), d.get("year", 0), d.get("league", 0)) in wanted)]
             if m.group(1):  # one team (stats/team/key/<key>/...): its record alone, as for one arena
                 return 200, out[0] if out else {}
             return 200, {"stats": out} if out else {}
@@ -1150,6 +1232,25 @@ class GmConnected:
         return 200, {}
 
     # --- players ---------------------------------------------------------------------------------
+    def add_players(self, db, league, records):
+        """Players the game made (playerId 0, or no id: 65535 / -1): each the next free id (below 65535,
+        the game's "no player"); ids it sent keep theirs. The ids in the records' order."""
+        known = self.doc_map(db, league, "players")
+        top = max((int(k) for k in known if k.isdigit()), default=0)
+        ids, out = [], []
+        for rec in records:
+            if not isinstance(rec, dict) or not isinstance(rec.get("bio"), dict):
+                continue
+            pid = rec["bio"].get("playerId", 0)
+            if not isinstance(pid, int) or not 0 < pid < NO_PLAYER:
+                top += 1
+                pid = top
+                rec = dict(rec, bio=dict(rec["bio"], playerId=pid))
+            ids.append(pid)
+            out.append(rec)
+        self.put_players(db, league, out)
+        return ids
+
     def put_players(self, db, league, records):
         """Add or update players (a record's sections replace the stored ones)."""
         known = self.doc_map(db, league, "players")  # stored by str(playerId) (doc_key)
@@ -1179,7 +1280,12 @@ class GmConnected:
         if m:
             rec = next((x for x in self.docs(db, league, "players") if x["bio"]["playerId"] == int(m.group(1))), None)
             return 200, served_player(rec) if rec else {}
-        if re.match(r"player/(\d+)/update$", rest) or re.match(r"player/[^/]+/add$", rest):
+        if re.match(r"player/[^/]+/add$", rest):
+            # new players (a new season's prospects: playerId 0): each gets the next free id, and the game
+            # reads the ids back in the order it sent them ({"playerIds": [...]}, LeaguePlayerInfoWriter)
+            records = b.get("players") if isinstance(b.get("players"), list) else [b]
+            return 200, {"playerIds": self.add_players(db, league, records)}
+        if re.match(r"player/(\d+)/update$", rest):
             self.put_players(db, league, b.get("players") if isinstance(b.get("players"), list) else [b])
             return 200, {}
         if rest.startswith("player/update/"):
@@ -1195,15 +1301,120 @@ class GmConnected:
         m = re.fullmatch(r"player/contract/remaining/(\d+)/list", rest)
         if m:
             return 200, {"players": contract_remaining(self.docs(db, league, "players"), int(m.group(1)))}
+        m = re.fullmatch(r"player/rookies/(\d+)/promoterookies", rest)
+        if m:  # the season's end (its first year): the Entry Draft of the year after is made now
+            self.run_draft(db, league, int(m.group(1)) + 1 - 1900)
+            return 200, {}
+        m = re.fullmatch(r"player/draftable/(\d+)", rest)
+        if m:  # the Entry Draft's class (the year as the game keeps it, years since 1900): player ids
+            return 200, {"players": [x["bio"]["playerId"] for x in draft_class(self.docs(db, league, "players"),
+                                                                                int(m.group(1)))]}
         if rest == "player/injured/list":
             return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
         log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
 
+    def run_draft(self, db, league, year):
+        """The Entry Draft of `year` (years since 1900), made by the service as EA's was: each pick in order
+        (draftpick pickOverAll) takes the first player of its owner's draft list (draftlist: the game posts
+        every team's, the CPU teams' too) still there, else the best of the class (draft_class). A drafted
+        player: the owner's rights (proTeamID), draftTeam / draftYear / draftRound / draftPosition, no
+        longer draftable. Made once (a pick with a player means it was)."""
+        picks = [d for d in self.docs(db, league, "draftPick") if d.get("year") == year]
+        if not picks or any(d.get("playerIndex", -1) >= 0 for d in picks):
+            return []
+        if not any(d.get("year") == year for d in self.docs(db, league, "draftOrder")):
+            picks = self.standings_order(db, league, picks)  # nobody opened the order: worst team first
+        picks.sort(key=lambda d: d.get("pickOverAll", 0))
+        board = [p["bio"]["playerId"] for p in draft_class(self.docs(db, league, "players"), year)]
+        left = set(board)
+        lists = collections.defaultdict(list)
+        for d in sorted(self.docs(db, league, "draftList"), key=lambda d: d.get("rank", 0)):
+            lists[d.get("teamId")].append(d.get("consoleKey"))
+        players = self.doc_map(db, league, "players")
+        # goalies an organisation holds (its own and its prospects): the off-season's roster check releases
+        # goalies past 6 and fails on a drafted one, which undid every advance after the draft
+        goalies = collections.Counter(p["bio"].get("proTeamID") for p in players.values()
+                                      if p["bio"].get("position") == GOALIE and p["bio"].get("proTeamID", -1) >= 0)
+        drafted_goalies = collections.Counter()
+
+        def allowed(owner, pid):
+            rec = players.get(str(pid))
+            if not rec or rec["bio"].get("position") != GOALIE:
+                return True
+            return drafted_goalies[owner] < DRAFT_GOALIES and goalies[owner] < ORG_GOALIES
+
+        made, changed = [], []
+        for pick in picks:
+            owner = pick.get("owner", pick.get("origTeamId"))
+            choice = next((i for i in lists.get(owner, []) if i in left and allowed(owner, i)), None)
+            if choice is None:
+                choice = next((i for i in board if i in left and allowed(owner, i)), None)
+            if choice is None:
+                break
+            left.discard(choice)
+            made.append(dict(pick, playerIndex=choice))
+            rec = players.get(str(choice))
+            if rec and rec["bio"].get("position") == GOALIE:
+                drafted_goalies[owner] += 1
+                goalies[owner] += 1
+            if rec:
+                # as the league's drafted prospects are: the owner's rights on an entry deal (3 seasons),
+                # still with their junior club (teamID -1); a prospect without a contract (contStatus 1, no
+                # length) failed the off-season's roster check and every advance after the draft was undone
+                bio = dict(rec["bio"], proTeamID=owner, draftTeam=owner, draftYear=year, draftRound=pick.get("round", 1),
+                           draftPosition=pick.get("pickOverAll", 0) + 1, isDraftable=0, contStatus=0,
+                           contCurrLen=ENTRY_LEVEL_SEASONS, contCurrVal=max(rec["bio"].get("contCurrVal", 0),
+                                                                            MIN_CONTRACT_UNITS),
+                           contCurr2Way=1, wiYearFirstSigned=year - 1)
+                changed.append(dict(rec, bio=bio))
+        self.put(db, league, "draftPick", made)
+        self.put(db, league, "players", changed)
+        rookies = [dict(r, draftTeam=next(p["bio"]["draftTeam"] for p in changed if p["bio"]["playerId"] == r["playerId"]))
+                   for r in self.docs(db, league, "rookies") if r.get("playerId") in {p["bio"]["playerId"] for p in changed}]
+        self.put(db, league, "rookies", rookies)
+        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'draftList'", (league,))
+        self.store.cache.pop((league, "draftList"), None)
+        log.info("gmc: league %d Entry Draft %d: %d picks made", league, 1900 + year, len(made))
+        return made
+
+    def standings_order(self, db, league, picks):
+        """The picks numbered by the season's standings, worst team first in every round (the game posts
+        its own order, with its lottery, when a GM opens View Draft Order: team/-1/draftpick/update)."""
+        points = {}
+        for d in self.docs(db, league, "teamstats"):
+            if d.get("periodType") == "season" and d.get("league", 0) == 0 and d.get("year", 0) == 0:
+                wins = d.get("homewins", 0) + d.get("awaywins", 0)
+                extra = sum(d.get(k, 0) for k in ("homeotlosses", "awayotlosses", "homesolosses", "awaysolosses"))
+                points[d.get("team_id")] = 2 * wins + extra
+        teams = sorted({d.get("origTeamId") for d in picks}, key=lambda t: (points.get(t, 0), t))
+        rank = {t: n for n, t in enumerate(teams)}
+        out = [dict(d, pickOverAll=(d.get("round", 1) - 1) * len(teams) + rank[d.get("origTeamId")]) for d in picks]
+        self.put(db, league, "draftPick", out)
+        return out
+
+    def default_draft_list(self, db, league, team):
+        """A team's draft priorities when it has none (the game makes every team's once a season, at the
+        draft lists' period; a league whose lists were lost before teamId was part of a list's identity
+        kept the last team's only): the coming draft's class (its earliest year with picks to make), best
+        first (draft_class)."""
+        years = [d.get("year") for d in self.docs(db, league, "draftPick") if d.get("playerIndex", -1) < 0]
+        if not years:
+            return []
+        year = min(years)  # the draft that comes next
+        return [{"consoleKey": p["bio"]["playerId"], "rank": n + 1, "teamId": team}
+                for n, p in enumerate(draft_class(self.docs(db, league, "players"), year))]
+
     # --- every other collection ------------------------------------------------------------------
     def collection_route(self, db, league, rest, q, b, me=None):
         parts = rest.split("/")
+        # team/<n>/draftpick/<verb> (the draft's order, its picks): the draft picks themselves
+        if len(parts) == 4 and parts[0] == "team" and parts[2].lower() == "draftpick":
+            parts = parts[2:]
+            if parts[-1] == "update" and isinstance(b, dict):  # the game's own order of these years' drafts
+                years = {x.get("year") for x in b.get("draftPick") or [] if isinstance(x, dict)}
+                self.put(db, league, "draftOrder", [{"year": y} for y in years if y is not None])
         name = parts[0].lower()
         if name not in COLLECTIONS:
             log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
@@ -1216,6 +1427,8 @@ class GmConnected:
             q = dict(q, teamid=str(team))
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
+            if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
+                records = self.default_draft_list(db, league, int(q["teamId"]))
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
@@ -1231,6 +1444,11 @@ class GmConnected:
             if items is None and isinstance(b, dict):
                 items = next((v for v in b.values() if isinstance(v, list)), [b] if b else [])
             items = [dict(x, competitionId=league) if "competitionId" in x else x for x in items if isinstance(x, dict)]
+            if root == "draftPick":  # the game keys picks its own way: a pick is its year, round and team
+                stored = {(d.get("year"), d.get("round"), d.get("origTeamId")): d for d in self.docs(db, league, root)}
+                items = [dict(x, consoleKey=stored[k]["consoleKey"]) if (k := (x.get("year"), x.get("round"),
+                                                                                x.get("origTeamId"))) in stored else x
+                         for x in items]
             if ids:  # an update changes the stored record's fields
                 known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
@@ -1321,6 +1539,30 @@ def org_page(players, org, q):
     return [served_player(x) for x in mine[first:first + int(q.get("maxResults", 100))]]
 
 
+# player/draftable/<year>: the game reads the class into an 8,000-byte reply (sub_82B2F0B0, descriptor
+# DraftablePlayers: "players", ids 1-65534) and asks for each prospect's record itself (player/<id>/info).
+DRAFT_CLASS_SIZE = 1000
+NO_PLAYER = 65535           # the game's "no player" id (16 bits)
+ENTRY_LEVEL_SEASONS = 3     # a drafted player's entry deal
+DRAFT_GOALIES = 1           # goalies a team drafts in one draft at most
+ORG_GOALIES = 5             # ... and none past this many in its organisation
+DRAFT_CLASS_YEARS = 3       # prospects first eligible up to this many drafts back who were never drafted
+
+
+def draft_class(players, year):
+    """player/draftable/<year>: the players the Entry Draft of `year` (years since 1900) can pick: draftable
+    prospects nobody holds the rights to (bio isDraftable, proTeamID -1, draftTeam -1) eligible by then
+    (draftYear from year - DRAFT_CLASS_YEARS to year), the best first. The game
+    makes the picks itself (its draft lists, then the CPU's choices) and posts them (draftpick/update,
+    player updates)."""
+    def eligible(p):
+        b = p["bio"]
+        return (b.get("isDraftable") and b.get("proTeamID", -1) < 0 and b.get("draftTeam", -1) < 0
+                and year - DRAFT_CLASS_YEARS <= b.get("draftYear", -1) <= year)
+
+    return sorted((p for p in players if eligible(p)), key=overall, reverse=True)[:DRAFT_CLASS_SIZE]
+
+
 OVERALLS = ("p_overall", "g_overall")
 # A box score's gameresult -> the game's gamestats record (stats/game/list).
 GAME_RESULT = {"gameid": "gameId", "engoalsaway": "engaway", "engoalshome": "enghome",
@@ -1329,6 +1571,7 @@ GAME_RESULT = {"gameid": "gameId", "engoalsaway": "engaway", "engoalshome": "eng
                "ppchancesaway": "ppcaway", "ppchanceshome": "pphome", "ppgoalsaway": "ppgaway",
                "ppgoalshome": "ppghome", "shgoalsaway": "shgaway", "shgoalshome": "shghome"}
 TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id times this
+TEAM_STATS_SEASON = 6       # ... plus its season (year 0, 1, ...) times this, plus its league
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
@@ -1337,6 +1580,11 @@ GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posType (forward, defense, goalie)
 MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
+# A new league's first period (26-27 Sep 2015, month and day from 0): what the game's Create League screen
+# posts (update) before its date (state 0, 42271)
+FIRST_PERIOD = {"tickStartYear": 2015, "tickStartMonth": 8, "tickStartDay": 25,
+                "tickEndYear": 2015, "tickEndMonth": 8, "tickEndDay": 26}
+ACTIVE_SECONDS = 10 * 60  # a GM Connected request this recent: the player is in GM Connected (in_league)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
 # A connection's ticket names its ticketless requests until it has been idle this long: past Caddy's
 # idle timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.

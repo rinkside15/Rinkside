@@ -3538,7 +3538,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     def status_of(name: str, game_open: bool, seen: bool) -> str | None:
         """A player's status: the Blaze server's when signed in there, else "In menus" for a
         game open through the tunnel, "In launcher" for RinkSide alone, None when offline."""
-        return presence.get(name) or ("In menus" if game_open else "In launcher" if seen else None)
+        status = presence.get(name) or ("In menus" if game_open else "In launcher" if seen else None)
+        # GM Connected runs in the game's menus (its league service is HTTP, not a Blaze game), and
+        # its head-to-head games are Blaze games of no mode of ours ("Online").
+        # A league request needs the game open, whatever the tunnel says ("In launcher").
+        if status in (None, "In launcher", "In menus", "Playing Online", "Lobby: Online") and gmc is not None \
+                and gmc.in_league(accounts.xuid(name)):
+            return "Playing GM Connected"
+        return status
 
     def status_now(name: str) -> str | None:
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
@@ -4315,6 +4322,8 @@ class MatchServer:
                 return xuid_for(user[1]) if user else None
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
+            # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
+            self.gmc.restart_for_template()
             self.tunnel.gmc = self.gmc
         self.telemetry = None
         if telemetry_dir != "off":
