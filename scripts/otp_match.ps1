@@ -37,6 +37,17 @@
 #                      whole match a few minutes, for period ends and the final horn
 #   -Tunnel            the copies' peer traffic, voice chat and invites through the match
 #                      server's game tunnel, as online (online_test.ps1 -Tunnel)
+#   -Slots             blue/green servers (online_test.ps1 -Slots): a redirector, Blaze slot a,
+#                      the match server's api and tunnel processes
+#   -SwitchAt <s>      with -Slots and -ToEnd (implied): a stand-in game (tools/test_slot_client.cs)
+#                      holds a game on slot a (another match still on); this many seconds into play
+#                      slot b starts, the redirector points at it and slot a drains, as
+#                      tools/deploy/blaze_deploy.sh does. After the match: P1 tries to create a
+#                      session on slot a (refused), the stand-in leaves, slot a exits; then the
+#                      copies close and a fresh one (Player3) signs in, to slot b. Window captures
+#                      (with the corner notice) land in <Out>\shots\p<N>_win_*.png.
+#   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
+#                      -PeriodMinutes 1
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
 #
@@ -61,10 +72,14 @@ param(
     [int]$WatchAt = -1,
     [int]$PeriodMinutes = 0,
     [switch]$Tunnel,
-    [switch]$ClassicMenu
+    [switch]$ClassicMenu,
+    [switch]$Slots,
+    [int]$SwitchAt = -1,
+    [switch]$ToEnd
 )
 $ErrorActionPreference = "Stop"
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
+if ($SwitchAt -ge 0) { $Slots = $true; $ToEnd = $true }
 $watch = $WatchAt -ge 0
 $copies = if ($watch) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
@@ -183,6 +198,131 @@ function Until([string]$what, [int]$max, [scriptblock]$cond) {
     Say $what
 }
 
+# -SwitchAt: what tools/deploy/blaze_deploy.sh does on a server. Slot b starts and is healthy (its
+# presence reached the match server), new sign-ins go to it, slot a drains.
+$test = Join-Path $repo "out\online-test"
+function MatchSlots {
+    try {
+        (Invoke-RestMethod "http://127.0.0.1:8470/api/server/tunnel" -Method Post -TimeoutSec 5 -ContentType "application/json" `
+            -Headers @{ "X-Server-Key" = "online-test-key" } -Body '{"op":"presence"}').presence
+    } catch { $null }
+}
+# The stand-in game: holds a game on slot a until the release file appears.
+$client = Join-Path $test "slotclient"
+$release = Join-Path $test "holder-release"
+function StartHolder {
+    $csc = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
+    $bin = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0"
+    $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
+    $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
+    New-Item -ItemType Directory -Force $client | Out-Null
+    Copy-Item (Join-Path $bin '*.dll') $client
+    $refs = @(Get-ChildItem (Join-Path $Matches[2] $Matches[1]) -Filter '*.dll' | Where-Object { $_.Name -match '^(System|Microsoft|netstandard|mscorlib)' -and $_.Name -notmatch 'Native' } | ForEach-Object { '/r:' + $_.FullName }) +
+            @(Get-ChildItem $client -Filter '*.dll' | ForEach-Object { '/r:' + $_.FullName })
+    & $csc /nologo /noconfig /nostdlib /langversion:latest /nullable:disable /target:exe /nowarn:1701 "/out:$client\slotclient.dll" @refs (Join-Path $repo "tools\test_slot_client.cs") | Out-Null
+    '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $client 'slotclient.runtimeconfig.json')
+    Remove-Item $release -ErrorAction SilentlyContinue
+    $script:holder = Start-Process dotnet -ArgumentList "`"$client\slotclient.dll`"", 'session', '127.0.0.1', '16767', 'Holder1', '9001', 'create', "hold:`"$release`"" `
+        -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $test "holder.log")
+    Until "the stand-in game on slot a" 30 { Has (Join-Path $test "holder.log") "create ok" }
+}
+$holder = $null
+# What a copy's window shows, the host's overlay (corner notice, chat) included: the pad's "shot"
+# has only the game's own picture.
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class RsWin {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+}
+"@
+[RsWin]::SetProcessDPIAware() | Out-Null
+function WindowShot([int]$n, [string]$name) {
+    $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p$n\user*" } | Select-Object -First 1
+    if (-not $p) { return }
+    $h = (Get-Process -Id $p.ProcessId).MainWindowHandle
+    $r = New-Object RsWin+RECT
+    if ($h -eq 0 -or -not [RsWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { return }
+    $bmp = New-Object Drawing.Bitmap $r.R, $r.B
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $dc = $g.GetHdc()
+    [RsWin]::PrintWindow($h, $dc, 3) | Out-Null   # client area, full content (Vulkan/DirectX)
+    $g.ReleaseHdc($dc); $g.Dispose()
+    $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")); $bmp.Dispose()
+}
+function SwitchSlots {
+    StartHolder
+    & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus | Out-Null
+    Until "slot b up" 90 { Has (Join-Path $test "blaze-b\blaze.log") "Zamboni3 rolling started" }
+    Until "slot b's presence at the match server" 30 { $p = MatchSlots; $p -and $p.b -and $p.b.age -lt 10 }
+    Set-Content -Encoding ascii (Join-Path $test "active-slot") "16768"
+    New-Item -ItemType File (Join-Path $test "blaze\drain") -Force | Out-Null
+    Until "slot a draining" 10 { Blaze "drain: started" }
+    $script:switched = $clock.Elapsed.TotalSeconds
+}
+$switched = -1
+# After the match on the draining slot a (the stand-in keeps it running): Player1 goes back to the
+# lobby and tries to create a session, the stand-in leaves and slot a exits, then a fresh copy
+# signs in to slot b.
+function AfterSwitch {
+    $refusals = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: createGame refused" -ErrorAction SilentlyContinue).Count
+    $rooms = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count
+    # The post-game screens (Advance), then back out of the box score to the lobby room.
+    $post = @(); foreach ($i in 1..5) { $post += @("A", "wait 4000", "shot p_11_a$i") }
+    foreach ($i in 1..3) { $post += @("B", "wait 5000", "shot p_11_b$i") }
+    Send 1 $post
+    Pause 40
+    $back = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count -gt $rooms
+    Say "Player1 back in a lobby room: $back"
+    WindowShot 1 "11_back"
+    Send 1 @("X", "wait 5000", "A", "wait 3000", "shot p_12_create")   # Create Session, as before the match
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: createGame refused" -ErrorAction SilentlyContinue).Count -le $refusals) { Pause 0.5 }
+    $script:refused = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: createGame refused" -ErrorAction SilentlyContinue).Count -gt $refusals
+    Say "Player1 new session refused on slot a: $refused"
+    Pause 4
+    WindowShot 1 "12_refused"
+    Pause 6
+    Send 1 @("shot p_13_after_refusal"); WindowShot 1 "13_after_refusal"
+    # The other match on slot a ends: slot a exits.
+    New-Item -ItemType File $release -Force | Out-Null
+    Until "slot a exited" 60 { $slotA.HasExited }
+    $script:slotAExit = $slotA.ExitCode
+    Say "slot a exit code $slotAExit ($((Select-String -Path (Join-Path $test 'blaze\blaze.log') -Pattern 'drain: exiting: .*' | Select-Object -Last 1).Matches[0].Value))"
+    Pause 15
+    foreach ($n in 1, 2) { Send $n @("shot p_14_slot_a_gone"); WindowShot $n "14_slot_a_gone" }
+    Pause 3
+    # The players close the game; a fresh copy signs in through the redirector.
+    Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p[12]\user*" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    $api = "http://127.0.0.1:8470/api"
+    try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
+    $dir3 = Join-Path $ol "p3"
+    Remove-Item (Join-Path $dir3 "*.png"), (Join-Path $dir3 "nhllegacy_p3.log") -ErrorAction SilentlyContinue
+    & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count 3 -Only 3 -DevPad -Accounts ",,$token" | Out-Null
+    Say "fresh copy Player3 started"
+    $b = Join-Path $test "blaze-b\blaze.log"
+    $t3 = @{ last = -9 }
+    Until "Player3 past the title" 150 {
+        if (-not (Has (Join-Path $dir3 "nhllegacy_p3.log") "\[db-open\] db\\nhlng\.db")) { Send 3 @("A 100") }
+        elseif ((Draws 3) -ge 55 -and (Draws 3) -lt 85 -and $clock.Elapsed.TotalSeconds - $t3.last -ge 3) { Send 3 @("START"); $t3.last = $clock.Elapsed.TotalSeconds }
+        (Draws 3) -ge 85
+    }
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and -not (Has $b "Player3: logged in")) { Pause 0.5 }
+    if (-not (Has $b "Player3: logged in")) { Send 3 @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A") }
+    Until "Player3 signed in to slot b" 120 { Has $b "Player3: logged in" }
+    Send 3 @("wait 8000", "shot p_15_fresh_welcome", "A", "wait 5000", "shot p_16_fresh_main")
+    Pause 15
+    WindowShot 3 "16_fresh_main"
+    $script:freshOk = (Has $b "Player3: logged in") -and -not (Has (Join-Path $test "blaze\blaze.log") "Player3")
+    Say "fresh copy on slot b only: $freshOk; slot a exit code: $slotAExit"
+}
+
 if ($Lock) {
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
@@ -209,7 +349,7 @@ try {
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots | Out-Null
     Say "started"
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
@@ -302,10 +442,41 @@ try {
         Blaze "game \d+: play started"
     }
     Shot "p_09_play"
-    Say "on the ice: playing $Seconds s"
+    if ($Slots) {   # slot a's process, for its exit code
+        $slotA = Get-Process -Id ([int](Get-Content (Join-Path $test "blaze\blaze.pid"))); $null = $slotA.Handle
+    }
+    Say "on the ice: playing $(if ($ToEnd) { 'to the end, at most ' })$Seconds s"
     # Each copy skates its player around (different patterns, so the inputs differ).
     $moves = @{ 1 = @("LX 24000 1500", "LY 24000 1500", "A", "LX -24000 1500", "LY -24000 1500", "X")
                 2 = @("LY -24000 1200", "LX -24000 1800", "X", "LY 24000 1200", "LX 24000 1800", "A") }
+    if ($ToEnd) {
+        # 8 s of moves at a time, so little is left queued when the match ends; the A presses take
+        # the intermissions too.
+        $script:sentAt = -99; $script:chunk = 0
+        $playStart = $clock.Elapsed.TotalSeconds
+        $script:noticeShot = @{}
+        $game = [regex]::Match((Get-Content (Join-Path $test "blaze\blaze.log") -Raw), "game (\d+): play started").Groups[1].Value
+        Until "the match's end (both reports in)" ($Seconds + 30) {
+            # The corner notice shows for 15 s once it changes: capture it as it comes.
+            foreach ($n in 1, 2) {
+                if ($switched -ge 0 -and -not $noticeShot[$n] -and (Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[update\] .*restart RinkSide")) {
+                    Start-Sleep -Seconds 2; WindowShot $n "notice"; $noticeShot[$n] = $true
+                    Say "Player$n's corner notice: update ready"
+                }
+            }
+            if ($clock.Elapsed.TotalSeconds - $sentAt -ge 8) {
+                foreach ($n in 1, 2) { Send $n ($moves[$n] + @("wait 1760") + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() })) }
+                $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
+            }
+            if ($SwitchAt -ge 0 -and $switched -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge $SwitchAt) { SwitchSlots }
+            @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "submitGameReport \[" -ErrorAction SilentlyContinue |
+                Where-Object { $_.Line -like "*<- req*" }).Count -ge 2
+        }
+        Pause 10   # the last moves queued run out
+        Shot "p_10_end"
+        foreach ($n in 1, 2) { WindowShot $n "10_end" }
+        if ($SwitchAt -ge 0) { AfterSwitch }
+    } else {
     foreach ($n in 1, 2) {
         $plan = @("mark ingame")
         $loops = [int]($Seconds / 8)
@@ -324,6 +495,7 @@ try {
         ObserverShot
         Marked 1 "done"
     }
+    }
     # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.
     if ($obsStarted) { Pause ([Math]::Min($obsDelay + 20, [Math]::Max(0, $Budget - 30 - [int]$clock.Elapsed.TotalSeconds))) }
     $ok = $true
@@ -334,7 +506,7 @@ try {
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop | Out-Null
     Start-Sleep -Seconds 2
     foreach ($n in 1, 2, 3) {
-        if ($n -eq 3 -and -not ($obsStarted -or $watch)) { continue }
+        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0)) { continue }
         $d = Join-Path $ol "p$n"
         Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
@@ -346,6 +518,11 @@ try {
         }
     }
     Copy-Item (Join-Path $repo "out\online-test\blaze\blaze.log") $Out -ErrorAction SilentlyContinue
+    if ($Slots) {
+        Copy-Item (Join-Path $test "blaze-b\blaze.log") (Join-Path $Out "blaze-b.log") -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $test "redirector\blaze.log") (Join-Path $Out "redirector.log") -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $test "matchserver.log"), (Join-Path $test "tunnel.log") $Out -ErrorAction SilentlyContinue
+    }
     # The observer's digests against the players' (observer-spec section 7), from p1/p2's kickoff.
     $digests = 1..3 | ForEach-Object { Get-ChildItem $Out -Filter "p$($_)_probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1 }
     if ($obsStarted -and @($digests | Where-Object { $_ }).Count -eq 3) {
@@ -361,6 +538,16 @@ try {
             Say "digests $f`: $(if ($first) { $first.Line } else { 'no common ticks' })"
         }
     } elseif ($obsStarted) { Say "digests: not all three copies wrote one (run with -Env NHL_PROBE=1)" }
+    if ($ToEnd -and $digests[0] -and $digests[1]) {
+        py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
+        $first = Select-String -Path (Join-Path $Out "digest_p1_p2.txt") -Pattern "first differing tick|identical on every" | Select-Object -First 1
+        Say "digests p1_p2: $(if ($first) { $first.Line } else { 'no common ticks' })"
+        foreach ($n in 1, 2) {
+            $last = Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] .*" -ErrorAction SilentlyContinue | Select-Object -Last 1
+            Say "Player$n $(if ($last) { $last.Matches[0].Value } else { 'no [sync-check] line' })"
+        }
+    }
+    if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
     Say "stopped; results in $Out"
 }
