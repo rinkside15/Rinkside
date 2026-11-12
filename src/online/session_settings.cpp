@@ -400,6 +400,21 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
                   REX_LOAD_U8(e + 12), REX_LOAD_U8(e + 13), REX_LOAD_U8(e + 57));
     }
   if (!rules || !skaters) return;
+  // The screen lists the group's settings in their order: Skaters (registered 20th, after Penalties'
+  // group) moves to right after OTP Club Rules, the settings between them one place down.
+  {
+    uint32_t at_rules = n, at_skaters = n;
+    for (uint32_t i = 0; i < n && i < 64; ++i) {
+      const uint32_t e = REX_LOAD_U32(data + 4 * i);
+      if (e == rules) at_rules = i;
+      if (e == skaters) at_skaters = i;
+    }
+    if (at_rules < n && at_skaters < n && at_skaters > at_rules + 1) {
+      for (uint32_t i = at_skaters; i > at_rules + 1; --i) REX_STORE_U32(data + 4 * i, REX_LOAD_U32(data + 4 * (i - 1)));
+      REX_STORE_U32(data + 4 * (at_rules + 1), skaters);
+      if (Trace()) REXLOG_INFO("[session-settings] {}: Skaters moved under OTP Club Rules", name);
+    }
+  }
   const bool on = SettingValue(rules, base) == 1;
   for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(skaters + at, on ? REX_LOAD_U8(rules + at) : 0);
   const uint32_t value = REX_LOAD_U32(skaters + 52);
