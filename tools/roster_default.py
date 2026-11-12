@@ -269,6 +269,26 @@ def queue_counts(text):
     return changed
 
 
+# An online lobby's footer shows "LS List members" (OSDK_USER_LIST): the left stick opens
+# RinkSide's invite list there (src/input_block.cpp NoteInviteButton), so the footer says so,
+# with the language's own "Invite Friends" text (OSDK_INVITE_FRIENDS).
+def invite_footer_texts(text):
+    """The left stick's lobby footer text as the language's Invite Friends. The number of
+    texts changed."""
+    invite = text.get("OSDK_INVITE_FRIENDS")
+    if not invite or text.get("OSDK_USER_LIST") in (None, invite):
+        return 0
+    codes = text._codes(text.tree)
+    if not all(c in codes for c in invite.encode("utf-8")):
+        return 0
+    changed = 0
+    for e in text.entries:
+        if e[1] == "OSDK_USER_LIST" and e[2] != invite:
+            e[2] = invite
+            changed += 1
+    return changed
+
+
 # The online texts that name EA's servers ("<0> is connecting to the EA Servers...",
 # "Lost connection to EA Servers"...) name RinkSide's: our servers answer them. The texts
 # are picked in English (an EA server / connection / sign-in line); the terms, account and
@@ -312,7 +332,7 @@ def rinkside_texts(text, keys):
 
 def write_names(game, names):
     """The text databases with the roster's team names, the overtime texts, the menu
-    patches' texts, blank queue player counts and RinkSide for EA in the server texts, into _mods (as Puck Peak's install_names, but written in place:
+    patches' texts, blank queue player counts, the invite footer and RinkSide for EA in the server texts, into _mods (as Puck Peak's install_names, but written in place:
     build_in_place)."""
     from legacy_roster.art import loc
     written = 0
@@ -325,7 +345,7 @@ def write_names(game, names):
         text = loc.LocFile(raw)
         limits = text.limits()
         named = loc.apply_names(text, names)
-        if not (overtime_texts(text) + menu_texts(text) + spectate_texts(text) + queue_counts(text)
+        if not (overtime_texts(text) + menu_texts(text) + spectate_texts(text) + queue_counts(text) + invite_footer_texts(text)
                 + rinkside_texts(text, servers) + server_error_texts(text)
                 + beta_texts(text, betas)) and not named:
             continue
