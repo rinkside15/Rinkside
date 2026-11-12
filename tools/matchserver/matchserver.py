@@ -142,7 +142,7 @@ production - passwords and tokens travel in request bodies/headers):
 
            With --blaze-api and an observer key, /api/lobbies adds to each game "watchable" (the
            in-game lobby lists it) and "watchers" (its in-game spectators), from the Blaze
-           server's spectatable list (spectate.py)
+           server's spectatable list (spectate.py); never "watchable" on a draining Blaze slot
     POST   /api/spectate  (auth) {"gameId"}              -> {"status": "sent" | "no_client", "id"}: the
            website's Watch: the account's running game joins that game as a spectator. One request
            per account, kept SPECTATE_TTL; "no_client" when its game hasn't polled lately (it is kept
@@ -2255,6 +2255,12 @@ class Presence:
         with self._lock:
             return self._statuses().get(username.lower())
 
+    def slot_draining(self, slot: str) -> bool:
+        """The slot still reports and is draining."""
+        with self._lock:
+            s = self._slots.get(slot)
+            return bool(s and s["draining"] and time.time() - s["at"] <= PRESENCE_TTL)
+
     def draining(self, username: str) -> bool:
         """The player is on a slot that is draining (an update waits for its matches to end):
         the slot reporting them last says so."""
@@ -3556,7 +3562,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
             # Whether the in-game lobby lists it as watchable (the website's Watch button), and
             # who is watching it: the Blaze server's spectatable list, polled every few seconds.
             if observers.enabled:
-                g["watchable"] = observers.watchable(g["id"]) is not None
+                g["watchable"] = observers.can_watch(g["id"])
                 g["watchers"] = observers.watchers(g["id"])
             # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
             if rink.enabled:
@@ -3935,7 +3941,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     q = self._query()
                     platform = "linux" if q.get("platform") == "linux" else "windows"
                     required = releases.required(q.get("version", ""), platform)
-                    # The player, when the game signs the request (src/account.cpp sends none yet).
+                    # The player, when the game signs the request (src/account.cpp FetchUpdateNotice).
                     try:
                         name = accounts.authenticate(self._token())[1] if self._token() else None
                     except ApiError:
@@ -4106,7 +4112,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     b = self._body()
                     uid, name = self._user()
                     game_id = str(b.get("gameId", ""))
-                    info = observers.watchable(game_id) if game_id.isdigit() else None
+                    info = observers.watchable(game_id) if game_id.isdigit() and observers.can_watch(game_id) else None
                     if info is None:
                         raise ApiError(404, "that game can't be watched right now")
                     wait = spectate_presses.wait(str(uid))
@@ -4349,7 +4355,8 @@ class MatchServer:
         if set(apis) <= {""}:
             self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
         else:  # Blaze slots: "a=<url>,b=<url>"
-            self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot))
+            self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot),
+                                           draining=lambda slot: self.presence.slot_draining(slot))
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)

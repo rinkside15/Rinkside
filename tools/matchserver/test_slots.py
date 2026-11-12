@@ -189,6 +189,13 @@ class ObserverSlotsTest(unittest.TestCase):
         self.assertEqual(server.observers.watchable("502")["mode"], "teamplay")
         self.assertEqual(server.observers.watchers("501"), ["@O1"])
         self.assertIsNone(server.observers.watchable("503"))
+        # Slot a drains: its game is no longer offered (watchers sign in to slot b), slot b's is.
+        self.assertTrue(server.observers.can_watch("501"))
+        server.presence.update({}, games=[GAME], slot="a", draining=True)
+        self.assertFalse(server.observers.can_watch("501"))
+        self.assertTrue(server.observers.can_watch("502"))
+        self.assertEqual(server.observers.delay("501"), 30)   # the rink keeps its delay
+        self.assertFalse(server.observers.can_watch("503"))
 
     def test_one_url_is_todays_observers(self):
         import tempfile
@@ -202,6 +209,42 @@ class ObserverSlotsTest(unittest.TestCase):
         self.assertIs(type(server.observers), Observers)
         server.presence.update({}, games=[GAME], slot="a")  # a slot's game still turns the poll on
         self.assertTrue(server.observers.active())
+
+
+class WatchDrainingSlotTest(ServerTest):
+    """The Watch button and POST /api/spectate leave a draining slot's games out."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+                                              server_key="blaze-key", tunnel_port=0,
+                                              blaze_api="a=http://192.0.2.1:8082/nhl14,b=http://192.0.2.1:8083/nhl14",
+                                              observer_key="YOUR_OBSERVER_KEY_HERE")
+        lists = {"a": {"501": {"delay": 0, "mode": "teamplay", "watchers": []}},
+                 "b": {"502": {"delay": 0, "mode": "teamplay", "watchers": []}}}
+        for slot, o in self.server.observers.slots.items():
+            o._call = lambda path, slot=slot: (200, lists[slot])
+        self.server.start()
+        self.base = f"http://127.0.0.1:{self.server.http_port}"
+
+    def report(self, slot, game, draining):
+        self.call("POST", "/api/server/presence", {"players": {}, "games": [game], "draining": draining},
+                  headers={"X-Server-Key": "blaze-key", "X-Blaze-Slot": slot})
+        self.server.observers.slots[slot].poll()
+
+    def test_draining_slot_not_offered(self):
+        viewer = self.register("Dee_1")
+        self.report("a", GAME, False)
+        self.report("b", dict(GAME, id="502", players=["Cal_1", "Eve_1"]), False)
+        watchable = lambda: {g["id"]: g["watchable"] for g in self.call("GET", "/api/lobbies")[1]["games"]}
+        self.assertEqual(watchable(), {"501": True, "502": True})
+        self.report("a", GAME, True)
+        self.assertEqual(watchable(), {"501": False, "502": True})
+        status, out = self.call("POST", "/api/spectate", {"gameId": "501"}, token=viewer)
+        self.assertEqual(status, 404, out)
+        status, out = self.call("POST", "/api/spectate", {"gameId": "502"}, token=viewer)
+        self.assertEqual(status, 200, out)
 
 
 if __name__ == "__main__":

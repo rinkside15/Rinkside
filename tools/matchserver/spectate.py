@@ -110,6 +110,10 @@ class Observers:
             g = self._games[game_id]
             return dict(g, watchers=list(g["watchers"]))
 
+    def can_watch(self, game_id: str) -> bool:
+        """The website offers Watch on it."""
+        return self.watchable(game_id) is not None
+
     def watchers(self, game_id: str) -> list[str]:
         g = self.watchable(game_id)
         return g["watchers"] if g else []
@@ -153,8 +157,9 @@ class SlotObservers:
     """Observers per Blaze slot: each slot's spectatable list is polled while that slot's presence
     lists a game, and a game is answered for by the slot that lists it."""
 
-    def __init__(self, apis: dict[str, str], key: str | None, active):
+    def __init__(self, apis: dict[str, str], key: str | None, active, draining=lambda slot: False):
         self.slots = {slot: Observers(url, key, active=lambda s=slot: active(s)) for slot, url in apis.items()}
+        self.draining = draining
 
     @property
     def enabled(self) -> bool:
@@ -166,6 +171,12 @@ class SlotObservers:
     def watchable(self, game_id: str) -> dict | None:
         slot = self.slot_of(game_id)
         return self.slots[slot].watchable(game_id) if slot is not None else None
+
+    def can_watch(self, game_id: str) -> bool:
+        """A watcher's game joins through the Blaze slot it signed in to, which new sign-ins make
+        the active one: a game on a draining slot is offered to nobody."""
+        slot = self.slot_of(game_id)
+        return slot is not None and not self.draining(slot)
 
     def watchers(self, game_id: str) -> list[str]:
         g = self.watchable(game_id)
