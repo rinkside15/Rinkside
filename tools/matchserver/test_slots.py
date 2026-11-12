@@ -150,5 +150,59 @@ class UpdateNoticeTest(ServerTest):
                                                          "The servers restart in 10 minutes."))
 
 
+class ObserverSlotsTest(unittest.TestCase):
+    def test_blaze_apis(self):
+        from spectate import blaze_apis
+        self.assertEqual(blaze_apis("http://192.0.2.1:8082/nhl14"), {"": "http://192.0.2.1:8082/nhl14"})
+        self.assertEqual(blaze_apis("a=http://192.0.2.1:8082/nhl14, b=http://192.0.2.1:8083/nhl14"),
+                         {"a": "http://192.0.2.1:8082/nhl14", "b": "http://192.0.2.1:8083/nhl14"})
+        self.assertEqual(blaze_apis(None), {})
+
+    def test_polled_and_routed_per_slot(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                         blaze_api="a=http://192.0.2.1:8082/nhl14,b=http://192.0.2.1:8083/nhl14",
+                                         observer_key="YOUR_OBSERVER_KEY_HERE")
+        self.addCleanup(server.accounts._db.close)
+        self.addCleanup(server.http.server_close)
+        asked = []
+        lists = {"http://192.0.2.1:8082/nhl14": {"501": {"delay": 30, "mode": "versus", "watchers": ["@O1"]}},
+                 "http://192.0.2.1:8083/nhl14": {"502": {"delay": 0, "mode": "teamplay", "watchers": []}}}
+        for slot, o in server.observers.slots.items():
+            o._call = lambda path, o=o: asked.append(o.base) or (200, lists[o.base])
+        # Only slot a lists a game: only slot a is asked.
+        server.presence.update({}, games=[GAME], slot="a")
+        server.presence.update({}, games=[], slot="b")
+        for o in server.observers.slots.values():
+            if o.active():
+                o.poll()
+        self.assertEqual(asked, ["http://192.0.2.1:8082/nhl14"])
+        server.presence.update({}, games=[dict(GAME, id="502")], slot="b")
+        for o in server.observers.slots.values():
+            if o.active():
+                o.poll()
+        self.assertEqual(server.observers.slot_of("501"), "a")
+        self.assertEqual(server.observers.slot_of("502"), "b")
+        self.assertEqual(server.observers.delay("501"), 30)
+        self.assertEqual(server.observers.watchable("502")["mode"], "teamplay")
+        self.assertEqual(server.observers.watchers("501"), ["@O1"])
+        self.assertIsNone(server.observers.watchable("503"))
+
+    def test_one_url_is_todays_observers(self):
+        import tempfile
+        from spectate import Observers
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                         blaze_api="http://192.0.2.1:8082/nhl14", observer_key="YOUR_OBSERVER_KEY_HERE")
+        self.addCleanup(server.accounts._db.close)
+        self.addCleanup(server.http.server_close)
+        self.assertIs(type(server.observers), Observers)
+        server.presence.update({}, games=[GAME], slot="a")  # a slot's game still turns the poll on
+        self.assertTrue(server.observers.active())
+
+
 if __name__ == "__main__":
     unittest.main()

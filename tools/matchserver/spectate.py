@@ -137,6 +137,53 @@ class Observers:
         self._stopped.set()
 
 
+def blaze_apis(value: str | None) -> dict[str, str]:
+    """--blaze-api: one URL (slot ""), or "a=<url>,b=<url>" for Blaze slots (blue/green deploys)."""
+    out = {}
+    for part in (value or "").split(","):
+        slot, sep, url = part.strip().partition("=")
+        if sep and re.fullmatch(r"\w{1,16}", slot):
+            out[slot] = url.strip()
+        elif part.strip():
+            out[""] = part.strip()
+    return out
+
+
+class SlotObservers:
+    """Observers per Blaze slot: each slot's spectatable list is polled while that slot's presence
+    lists a game, and a game is answered for by the slot that lists it."""
+
+    def __init__(self, apis: dict[str, str], key: str | None, active):
+        self.slots = {slot: Observers(url, key, active=lambda s=slot: active(s)) for slot, url in apis.items()}
+
+    @property
+    def enabled(self) -> bool:
+        return any(o.enabled for o in self.slots.values())
+
+    def slot_of(self, game_id: str) -> str | None:
+        return next((slot for slot, o in self.slots.items() if o.watchable(game_id) is not None), None)
+
+    def watchable(self, game_id: str) -> dict | None:
+        slot = self.slot_of(game_id)
+        return self.slots[slot].watchable(game_id) if slot is not None else None
+
+    def watchers(self, game_id: str) -> list[str]:
+        g = self.watchable(game_id)
+        return g["watchers"] if g else []
+
+    def delay(self, game_id: str) -> int:
+        g = self.watchable(game_id)
+        return g["delay"] if g else 0
+
+    def start(self) -> None:
+        for o in self.slots.values():
+            o.start()
+
+    def stop(self) -> None:
+        for o in self.slots.values():
+            o.stop()
+
+
 class RemoteSpectate:
     """Website Watch -> the account's running game (contract C10). One request per account;
     the game takes it once (GET /api/spectate/pending), then acks the outcome. In memory.

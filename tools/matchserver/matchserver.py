@@ -214,8 +214,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
-                      SPECTATE_RESULTS)
+from spectate import (Observers, RemoteSpectate, RinkFeed, SlotObservers, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
+                      SPECTATE_RESULTS, blaze_apis)
 from namefilter import USERNAME_RE, name_problem
 
 log = logging.getLogger("matchserver")
@@ -4267,7 +4267,11 @@ class MatchServer:
         threading.Thread(target=warn_refused_names, name="name-check", daemon=True).start()
         self._stopped = threading.Event()  # ends the online sampler on stop()
         # The watchable games; asked of Blaze only while its presence report lists any game.
-        self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
+        apis = blaze_apis(blaze_api)
+        if set(apis) <= {""}:
+            self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
+        else:  # Blaze slots: "a=<url>,b=<url>"
+            self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot))
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
@@ -4425,7 +4429,8 @@ def main() -> None:
                     help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
     ap.add_argument("--blaze-api", default=os.environ.get("RINKSIDE_BLAZE_API"),
                     help="the Blaze server's API, http://<host>:<ApiServerPort>/<ApiServerIdentifier> "
-                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key")
+                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key; with Blaze "
+                    "slots, a=<url>,b=<url>")
     ap.add_argument("--observer-key-file", help="file holding the Blaze server's ObserverKey "
                     "(else env RINKSIDE_OBSERVER_KEY); no watcher lists without one")
     ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
