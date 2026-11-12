@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rinkside_core::paths::guest_path;
 use rinkside_core::runner::{self, Runner};
@@ -43,6 +43,29 @@ fn dir_size(dir: &Path) -> u64 {
             _ => 0,
         })
         .sum()
+}
+
+/// The unpacked tree's size for the progress bar. Walking it costs more as it
+/// grows (tens of thousands of files), so it is walked again only once 20 times
+/// as long as the last walk took has passed; until then the last size stands.
+struct TreeSize {
+    size: u64,
+    due: Instant,
+}
+
+impl TreeSize {
+    fn new() -> Self {
+        Self { size: 0, due: Instant::now() }
+    }
+
+    fn get(&mut self, dir: &Path) -> u64 {
+        let start = Instant::now();
+        if start >= self.due {
+            self.size = dir_size(dir);
+            self.due = start + start.elapsed() * 20;
+        }
+        self.size
+    }
 }
 
 /// Payload files that are documentation or metadata, not part of the install.
@@ -249,6 +272,7 @@ fn unpack_archives(opts: &Options, game_dir: &Path) {
     let mut line = ProgressLine::default();
     let (mut done_bytes, mut current_size, mut tree_at_start) = (0u64, 0u64, 0u64);
     let mut current = String::new();
+    let mut tree_size = TreeSize::new();
     loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(text) => {
@@ -257,7 +281,7 @@ fn unpack_archives(opts: &Options, game_dir: &Path) {
                     done_bytes += current_size;
                     current = text[at + 12..].to_string();
                     current_size = big_sizes.get(&current).copied().unwrap_or(0);
-                    tree_at_start = dir_size(&compiled);
+                    tree_at_start = tree_size.get(&compiled);
                 }
                 continue;
             }
@@ -267,7 +291,7 @@ fn unpack_archives(opts: &Options, game_dir: &Path) {
         if big_bytes == 0 {
             continue;
         }
-        let tree = dir_size(&compiled);
+        let tree = tree_size.get(&compiled);
         let grown = tree.saturating_sub(tree_at_start);
         // Archives unpack to several times their size (they're compressed):
         // expect the ratio the finished ones had (2x before any finished).
@@ -304,5 +328,26 @@ fn collect_bigs(dir: &Path, out: &mut BTreeMap<String, u64>) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_size_is_walked_again_only_when_due() {
+        let dir = std::env::temp_dir().join(format!("rinkside-tree-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x"), b"1234").unwrap();
+        let mut t = TreeSize::new();
+        assert_eq!(t.get(&dir), 4);
+        std::fs::write(dir.join("y"), b"56").unwrap();
+        t.due = Instant::now() + Duration::from_secs(60);
+        assert_eq!(t.get(&dir), 4);
+        t.due = Instant::now();
+        assert_eq!(t.get(&dir), 6);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

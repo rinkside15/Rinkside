@@ -210,7 +210,11 @@ extern "C" REX_FUNC(sub_8320EDB0) {
         // A new match: the game time went back, or nothing was recorded for a while.
         if (g_trace.records && (time < g_trace.last_time || now - g_trace.last_ms >= kIdleUploadMs))
           upload = TakeTrace();
-        if (!g_trace.records) g_trace.first_ms = now;
+        if (!g_trace.records) {
+          g_trace.first_ms = now;
+          // Once for the process (clear() keeps it): no regrowth copies on the sim thread.
+          g_trace.body.reserve(kMaxTrace + 2 * kSnapshotBytes);
+        }
         g_trace.last_ms = now;
         g_trace.last_time = time;
         if (!g_trace.full) {

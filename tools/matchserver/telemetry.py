@@ -214,6 +214,20 @@ class Telemetry:
                 return None
             return {"updated_ms": int(max(at for at, _ in g["players"].values()) * 1000), "players": players}
 
+    def recent_quality(self, ttl: float = 300, now: float | None = None) -> dict | None:
+        """GET /api/status's latency: the average of every player's latest relay report from the
+        last `ttl` seconds, or None when there is none. Counts and averages only."""
+        now = time.time() if now is None else now
+        with self._lock:
+            players = [p for g in self._games.values() for p in self._players(g, now, ttl)]
+        if not players:
+            return None
+        n = len(players)
+        return {"players": n, "window_s": int(ttl), "rtt_ms": round(sum(p["rtt_ms"] for p in players) / n),
+                "jitter_ms": round(sum(p["jitter_ms"] for p in players) / n),
+                "loss_pct": round(sum(p["loss_pct"] for p in players) / n, 1),
+                "poor": sum(1 for p in players if p["grade"] == "poor")}
+
     def board(self, username: str, board: dict, now: float | None = None) -> None:
         """A player's scoreboard push (POST /api/live): a goal when exactly one side's score
         rose since that player's previous push. A drop is a new game (or a reset): a new baseline."""

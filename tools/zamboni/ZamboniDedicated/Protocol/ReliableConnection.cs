@@ -178,7 +178,8 @@ public class ReliableConnection
         LastAnySendMs = Clock.ElapsedMilliseconds;
         PacketsSent++;
         SendRaw(bytes);
-        Logger.Trace($"Sending to: {Destination.Address} retransmission: {retransmission} {packet}");
+        // NLog builds the message, a hex dump of the packet, even with Trace off.
+        if (Logger.IsTraceEnabled) Logger.Trace($"Sending to: {Destination.Address} retransmission: {retransmission} {packet}");
     }
 
     private void SendRaw(byte[] bytes)
@@ -233,7 +234,7 @@ public class ReliableConnection
     {
         var packet = signalPacket.ToPacket();
         SendRaw(PacketEncoder.Encode(packet));
-        Logger.Trace("Sending to: " + Destination.Address + " " + packet);
+        if (Logger.IsTraceEnabled) Logger.Trace("Sending to: " + Destination.Address + " " + packet);
     }
 
     public void BuildAndSendSyncPing()

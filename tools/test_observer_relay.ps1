@@ -27,4 +27,6 @@ if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 Copy-Item -LiteralPath $nlog -Destination $build
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
 & dotnet $assembly
-if ($LASTEXITCODE -ne 0) { throw "Relay observer tests failed" }
+$code = $LASTEXITCODE
+Remove-Item -LiteralPath $build -Recurse -Force
+if ($code -ne 0) { throw "Relay observer tests failed" }

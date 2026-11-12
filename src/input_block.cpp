@@ -30,6 +30,7 @@
 #include <chrono>
 
 #include "src/dev_pad.h"
+#include "src/menu_probe.h"
 #include "src/netplay.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
@@ -193,6 +194,8 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   if (input_state) {
     TapSpectatorConfirm(actual_user_index, result, input_state);
     NoteInviteButton(actual_user_index, result, input_state);
+    if (actual_user_index == 0 && result == kXErrorSuccess)
+      nhl::menu_probe::PadSampled(input_state->gamepad.buttons);
   }
   return result;
 }

@@ -36,6 +36,7 @@
 #include "fast_boot.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
+#include "src/menu_probe.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
 #include "src/spectate_ui.h"
@@ -111,7 +112,10 @@ class HostFile final : public fs::File {
  public:
   HostFile(uint32_t access, fs::Entry* entry, const std::filesystem::path& path)
       : fs::File(access, entry), stream_(path, std::ios::binary) {}
-  void Destroy() override { delete this; }
+  void Destroy() override {
+    nhl::menu_probe::Log("close {}", entry()->path());
+    delete this;
+  }
   X_STATUS ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
                     size_t* out) override {
     if (out) *out = 0;
@@ -276,6 +280,7 @@ class LooseTreeEntry final : public fs::Entry {
     if (log_asset_opens) {
       REXLOG_INFO("[asset-open] {} ({} bytes)", path(), size_);
     }
+    nhl::menu_probe::Log("open {} {}", nhl::menu_probe::SinceWaitUs(), path());
     // NHL_TRACE_STICK_OPEN: when a create-player stick thumbnail is opened, walk
     // the host call stack (== guest call chain in the recomp) and log RVAs so the
     // recomp function that enumerates the stick picker can be symbolized offline.

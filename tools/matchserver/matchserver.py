@@ -72,6 +72,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "next_rank", "to_next"}
     GET    /api/summary                                  -> {"players", "games", "online",
                                                             "recent": [last games]} (website)
+    GET    /api/status                                   -> {"uptime_s", "blaze": {"up", "reporting_s",
+                                                            "players"}, "matches", "tunnel_games", "latency":
+                                                            players' average relay rtt/jitter/loss of the last
+                                                            5 min or null, "release", "restart_at"} (the bot's /status)
     GET    /admin                                        -> the admin dashboard (web/admin.html); its
            /api/admin/... answers only accounts whose linked Discord id is in --admins-file:
            overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
@@ -2062,6 +2066,7 @@ class Presence:
         self._game_players: dict[int, frozenset[str]] = {}
         self._games_playing: set[int] = set()  # being played (Blaze IN_GAME), not in their lobby
         self._at = 0.0
+        self._since = 0.0  # when the current run of reports began (a report after a quiet spell)
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
 
@@ -2135,7 +2140,10 @@ class Presence:
                          "capacity": g["capacity"] if isinstance(g.get("capacity"), int) and 0 < g["capacity"] <= 64 else 0,
                          "players": names, "clubs": clubs})
         with self._lock:
-            self._statuses, self._at = statuses, time.time()
+            now = time.time()
+            if now - self._at > PRESENCE_TTL:
+                self._since = now
+            self._statuses, self._at = statuses, now
             if rooms is not None:
                 self._rooms = kept[:100]
             if games is not None:
@@ -2143,6 +2151,14 @@ class Presence:
                 self._game_players = game_players
                 self._games_playing = playing
         return len(statuses)
+
+    def blaze(self) -> dict:
+        """The Blaze server as its reports show it: {"up", "reporting_s"} (how long it has been
+        reporting without a gap, a floor on its uptime), and how many players it lists."""
+        with self._lock:
+            up = self._at > 0 and time.time() - self._at <= PRESENCE_TTL
+            return {"up": up, "reporting_s": int(time.time() - self._since) if up else 0,
+                    "players": len(self._statuses) if up else 0}
 
     def any_games(self) -> bool:
         """Whether the Blaze server lists any game now (no copying)."""
@@ -3437,6 +3453,7 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
     releases = releases or ReleaseGate(None)
     restart = restart or RestartWarning(None)
     presence = presence or Presence()
+    started = time.time()
     # /api/lobbies, built at most once per LOBBIES_CACHE_TTL and sent as the same bytes to
     # every visitor. A post to one of LOBBIES_INPUTS starts a new build, so a caller never
     # misses its own change. [built at (monotonic), writes seen, JSON bytes]
@@ -4059,6 +4076,14 @@ def make_handler(accounts: Accounts, mm: Matchmaker, records: Records, rosters: 
                     out["online"] = tunnel.online_count() if tunnel else 0
                     out["players_online"] = len(online_names()[1])
                     self._send(200, out)
+                elif method == "GET" and path == "/api/status":  # counts only, for the Discord bot's /status
+                    blaze = presence.blaze()
+                    self._send(200, {
+                        "uptime_s": int(time.time() - started), "blaze": blaze,
+                        "matches": sum(1 for g in presence.games() if g["playing"]),
+                        "tunnel_games": tunnel.online_count() if tunnel else 0,
+                        "latency": telemetry.recent_quality() if telemetry else None,
+                        "release": releases.latest("windows")[1], "restart_at": restart.at()})
                 elif method == "POST" and path == "/api/live":
                     _, name = self._user()
                     board = presence.live(name, self._body())

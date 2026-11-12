@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using Blaze3SDK.Blaze.GameReporting;
@@ -16,7 +17,7 @@ public class Database
     public readonly static string ConnectionString = Program.ZamboniConfig.DatabaseConnectionString;
     public readonly bool isEnabled;
 
-    private static readonly Dictionary<string, HashSet<string>> _knownColumns = new();
+    private static readonly ConcurrentDictionary<string, HashSet<string>> _knownColumns = new();
     private static readonly Dictionary<string, string> ColumnRenames = new() { ["ctid"] = "ct_id" };
 
     private ulong fallbackGameIdCounter = 1;
@@ -130,7 +131,9 @@ public class Database
                     user_id NUMERIC(20,0) NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (game_id, user_id)
-                );";
+                );
+                -- The EASHL stats read one player's rows (EashlStats).
+                CREATE INDEX IF NOT EXISTS reports_otp_user ON reports_otp (user_id);";
 
         using var cmd = new NpgsqlCommand(createTableQuery, conn);
         cmd.ExecuteNonQuery();
@@ -328,38 +331,21 @@ public class Database
     private static async Task InsertGameData(SubmitGameReportRequest request)
     {
         await using var conn = new NpgsqlConnection(ConnectionString);
-        conn.Open();
+        await conn.OpenAsync();
 
         var gameId = (decimal)request.mGameReport.mGameReportingId;
         var gameType = request.mGameReport.mGameTypeName;
         var reportData = ((Report)request.mGameReport.mReport).mGameInfoReport;
 
-        const string insertMainQuery = @"
-            INSERT INTO games (game_id, gtyp) VALUES (@game_id, @gtyp)
-            ON CONFLICT (game_id) DO NOTHING;";
-
-        await using (var cmd = new NpgsqlCommand(insertMainQuery, conn))
-        {
-            cmd.Parameters.AddWithValue("game_id", gameId);
-            cmd.Parameters.AddWithValue("gtyp", gameType);
-            cmd.ExecuteNonQuery();
-        }
-
-        await ProcessObject(conn, "games", reportData, gameId);
+        var row = new Dictionary<string, object>();
+        await CollectColumns(conn, "games", reportData, row);
+        await UpsertRow(conn, "games", gameId, null, row, gameType);
     }
 
-    private static async Task ProcessObject(NpgsqlConnection conn, string table, object? obj, decimal gameId, ulong? userId = null, ulong? reporterUserId = null)
+    // A report's fields, and those of the structs and maps in it, as one row's columns: a column
+    // named twice keeps its last value, as one upsert per column left it.
+    private static async Task CollectColumns(NpgsqlConnection conn, string table, object obj, Dictionary<string, object> row)
     {
-        if (obj == null) return;
-        if (userId != null && reporterUserId != null)
-        {
-            if (WhoReportedTuple.Count > 100) WhoReportedTuple.RemoveRange(0, 50);
-            if (WhoReportedTuple.Contains(((ulong GameId, ulong PlayerToBeReported, ulong Reporter))(gameId, userId, userId)))
-            {
-                return;
-            }
-        }
-
         foreach (var field in obj.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
         {
             var value = field.GetValue(obj);
@@ -368,66 +354,64 @@ public class Database
             if (value is IDictionary dict)
             {
                 foreach (DictionaryEntry entry in dict)
-                    await ExecuteDynamicUpsert(conn, table, entry.Key.ToString()!, entry.Value, gameId, userId);
+                    await AddColumn(conn, table, row, entry.Key.ToString()!, entry.Value);
                 continue;
             }
 
             if (!field.FieldType.IsPrimitive && field.FieldType != typeof(string) && field.FieldType != typeof(decimal))
             {
-                await ProcessObject(conn, table, value, gameId, userId);
+                await CollectColumns(conn, table, value, row);
                 continue;
             }
 
             var tag = field.GetCustomAttribute<TdfMember>()?.Tag;
-            if (tag != null) await ExecuteDynamicUpsert(conn, table, tag, value, gameId, userId);
-        }
-
-        if (userId != null && reporterUserId != null)
-        {
-            WhoReportedTuple.Add(((ulong GameId, ulong PlayerToBeReported, ulong Reporter))(gameId, userId, reporterUserId));
+            if (tag != null) await AddColumn(conn, table, row, tag, value);
         }
     }
 
-    private static async Task ExecuteDynamicUpsert(NpgsqlConnection conn, string table, string tag, object? value, decimal game_id, ulong? user_id)
+    private static async Task AddColumn(NpgsqlConnection conn, string table, Dictionary<string, object> row, string tag, object? value)
     {
-        var query = "";
         var column = ToColumn(tag);
         var mapped = MapType(value);
-        EnsureColumn(conn, table, column, mapped);
+        await EnsureColumn(conn, table, column, mapped);
+        row[column] = mapped;
+    }
 
-        if (table.Equals("games"))
-            query = $@"
-                INSERT INTO games (game_id, {column}) VALUES (@game_id, @value)
-                ON CONFLICT (game_id) DO UPDATE SET {column} = EXCLUDED.{column};";
-        else if (table.Equals("reports_vs"))
-            query = $@"
-                INSERT INTO reports_vs (game_id, user_id, {column}) VALUES (@game_id, @user_id, @value)
-                ON CONFLICT (game_id, user_id) DO UPDATE SET {column} = EXCLUDED.{column};";
-        else if (table.Equals("reports_so"))
-            query = $@"
-                INSERT INTO reports_so (game_id, user_id, {column}) VALUES (@game_id, @user_id, @value)
-                ON CONFLICT (game_id, user_id) DO UPDATE SET {column} = EXCLUDED.{column};";
-        else if (table.Equals("reports_otp"))
-            query = $@"
-                INSERT INTO reports_otp (game_id, user_id, {column}) VALUES (@game_id, @user_id, @value)
-                ON CONFLICT (game_id, user_id) DO UPDATE SET {column} = EXCLUDED.{column};";
-        else if (table.Equals("reports_hut"))
-            query = $@"
-                INSERT INTO reports_hut (game_id, user_id, {column}) VALUES (@game_id, @user_id, @value)
-                ON CONFLICT (game_id, user_id) DO UPDATE SET {column} = EXCLUDED.{column};";
+    // One statement per row. The games row's gtyp is set by its first report only.
+    private static async Task UpsertRow(NpgsqlConnection conn, string table, decimal gameId, ulong? userId,
+        Dictionary<string, object> row, string? gameType = null)
+    {
+        var keys = userId.HasValue ? "game_id, user_id" : "game_id";
+        var columns = new List<string> { keys };
+        var values = new List<string> { userId.HasValue ? "@game_id, @user_id" : "@game_id" };
+        await using var cmd = new NpgsqlCommand { Connection = conn };
+        cmd.Parameters.AddWithValue("game_id", gameId);
+        if (userId.HasValue) cmd.Parameters.AddWithValue("user_id", (decimal)userId.Value);
+        if (gameType != null)
+        {
+            columns.Add("gtyp");
+            values.Add("@gtyp");
+            cmd.Parameters.AddWithValue("gtyp", gameType);
+        }
 
-        await using var cmd = new NpgsqlCommand(query, conn);
-        cmd.Parameters.AddWithValue("game_id", game_id);
-        if (user_id.HasValue) cmd.Parameters.AddWithValue("user_id", (decimal)user_id.Value);
-        cmd.Parameters.AddWithValue("value", mapped);
+        var i = 0;
+        foreach (var (column, value) in row)
+        {
+            columns.Add(column);
+            values.Add("@v" + i);
+            cmd.Parameters.AddWithValue("v" + i++, value);
+        }
 
-        cmd.ExecuteNonQuery();
+        var update = row.Count == 0 ? "NOTHING" : "UPDATE SET " + string.Join(", ", row.Keys.Select(c => $"{c} = EXCLUDED.{c}"));
+        cmd.CommandText = $"INSERT INTO {table} ({string.Join(", ", columns)}) VALUES ({string.Join(", ", values)}) " +
+                          $"ON CONFLICT ({keys}) DO {update};";
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private static async Task InsertReportData(SubmitGameReportRequest request, ulong reporterUserId)
     {
         await using var conn = new NpgsqlConnection(ConnectionString);
-        conn.Open();
+        await conn.OpenAsync();
 
         var table = request.mGameReport.mGameTypeName switch
         {
@@ -447,18 +431,13 @@ public class Database
 
         foreach (var user_id in reportData.Keys)
         {
-            var insertMainQuery = $@"
-                INSERT INTO {table} (game_id, user_id) VALUES (@game_id, @user_id)
-                ON CONFLICT (game_id, user_id) DO NOTHING;";
-
-            await using (var cmd = new NpgsqlCommand(insertMainQuery, conn))
-            {
-                cmd.Parameters.AddWithValue("game_id", gameId);
-                cmd.Parameters.AddWithValue("user_id", (decimal)user_id);
-                cmd.ExecuteNonQuery();
-            }
-
-            await ProcessObject(conn, table, reportData[user_id], gameId, user_id, reporterUserId);
+            if (WhoReportedTuple.Count > 100) WhoReportedTuple.RemoveRange(0, 50);
+            // A player's line from their own report is kept: other reports only add a row.
+            var row = new Dictionary<string, object>();
+            var ownLineStored = WhoReportedTuple.Contains(((ulong)gameId, user_id, user_id));
+            if (!ownLineStored) await CollectColumns(conn, table, reportData[user_id], row);
+            await UpsertRow(conn, table, gameId, user_id, row);
+            if (!ownLineStored) WhoReportedTuple.Add(((ulong)gameId, user_id, reporterUserId));
         }
     }
 
@@ -499,7 +478,6 @@ public class Database
         cmd.Parameters.AddWithValue("game_id", (decimal)report.mGameReportingId);
         cmd.Parameters.AddWithValue("fnsh", report.mFinished);
         cmd.Parameters.AddWithValue("gtyp", (long)report.mGameTypeId);
-        cmd.Parameters.AddWithValue("prcs", report.mProcess);
         await cmd.ExecuteNonQueryAsync();
 
         var gameAttributeMap = report.mAttributeMap;
@@ -507,7 +485,7 @@ public class Database
         {
             var column = ToColumn(key);
             var raw = gameAttributeMap[key];
-            EnsureColumn(conn, "games_l", column, ParseLegacy(raw));
+            await EnsureColumn(conn, "games_l", column, ParseLegacy(raw));
             var insertGameAttributeQuery = $@"
                 INSERT INTO games_l (game_id, {column})
                     VALUES (@game_id, @value)
@@ -563,7 +541,7 @@ public class Database
             foreach (var key in mPlayerReportMap[pl].mAttributeMap.Keys)
             {
                 var column = ToColumn(key);
-                EnsureColumn(conn, tableName, column, ParseLegacy(mPlayerReportMap[pl].mAttributeMap[key]));
+                await EnsureColumn(conn, tableName, column, ParseLegacy(mPlayerReportMap[pl].mAttributeMap[key]));
                 var insertPlayerAttributeQuery = $@"
                     INSERT INTO {tableName} (game_id, user_id, {column})
                         VALUES (@game_id, @user_id, @value)
@@ -598,28 +576,31 @@ public class Database
         _ => "TEXT",
     };
 
-    private static void EnsureColumn(NpgsqlConnection conn, string table, string column, object? sampleValue)
+    // A table's columns, read once; only EnsureColumn adds any. A set handed out never changes (an
+    // added column replaces it), so the EASHL stats can read one while a report is written.
+    public static async Task<IReadOnlySet<string>> Columns(NpgsqlConnection conn, string table)
     {
-        if (!_knownColumns.TryGetValue(table, out var cols))
-        {
-            _knownColumns[table] = cols = LoadColumns(conn, table);
-        }
-
-        if (cols.Contains(column)) return;
-
-        string type = InferType(sampleValue);
-        using var cmd = new NpgsqlCommand($"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"{column}\" {type}", conn);
-        cmd.ExecuteNonQuery();
-        cols.Add(column);
+        if (_knownColumns.TryGetValue(table, out var cols)) return cols;
+        return _knownColumns.GetOrAdd(table, await LoadColumns(conn, table));
     }
 
-    private static HashSet<string> LoadColumns(NpgsqlConnection conn, string table)
+    private static async Task EnsureColumn(NpgsqlConnection conn, string table, string column, object? sampleValue)
+    {
+        if ((await Columns(conn, table)).Contains(column)) return;
+
+        string type = InferType(sampleValue);
+        await using var cmd = new NpgsqlCommand($"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"{column}\" {type}", conn);
+        await cmd.ExecuteNonQueryAsync();
+        _knownColumns.AddOrUpdate(table, _ => new HashSet<string> { column }, (_, cols) => new HashSet<string>(cols) { column });
+    }
+
+    private static async Task<HashSet<string>> LoadColumns(NpgsqlConnection conn, string table)
     {
         var cols = new HashSet<string>();
-        using var cmd = new NpgsqlCommand("SELECT column_name FROM information_schema.columns " + "WHERE table_schema = 'public' AND table_name = @t", conn);
+        await using var cmd = new NpgsqlCommand("SELECT column_name FROM information_schema.columns " + "WHERE table_schema = 'public' AND table_name = @t", conn);
         cmd.Parameters.AddWithValue("t", table);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read()) cols.Add(reader.GetString(0));
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) cols.Add(reader.GetString(0));
         return cols;
     }
 

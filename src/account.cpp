@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include "src/http_session.h"
+
 #include <cctype>
 #include <condition_variable>
 #include <cstdio>
@@ -82,16 +84,15 @@ struct Reply {
 Reply Request(const Server& server, const std::string& token, const wchar_t* method,
               const std::wstring& path, const std::string& body = "", DWORD timeout_ms = kTimeoutMs) {
   Reply reply;
-  Internet session(WinHttpOpen(L"Rinkside-Menu/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  const HINTERNET session = HttpSession();
   if (!session) return reply;
-  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
   Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
   if (!connection) return reply;
   Internet request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr,
                                       WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                       server.secure ? WINHTTP_FLAG_SECURE : 0));
   if (!request) return reply;
+  WinHttpSetTimeouts(request, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
   DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
   WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
   std::wstring headers = L"Content-Type: application/json\r\nAuthorization: Bearer ";
