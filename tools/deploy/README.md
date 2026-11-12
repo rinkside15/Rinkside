@@ -114,5 +114,6 @@ powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
 ```
 
 `publish_update.ps1` uploads the release to `/opt/nhl/updates/<version>/` and
-switches `manifest.json` to it last (the two previous versions are kept). The
+switches `manifest.json` to it last (the previous version is kept). Files unchanged
+since the live version are not uploaded but hard-linked from its folder. The
 zip from `package_online.ps1` is only needed for new players.

@@ -51,18 +51,39 @@ $dir = Join-Path $out $Version
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $dir | Out-Null
 
+# A file the live release has with the same SHA-256 is not uploaded again: the server
+# hard-links it from the live release's folder (link_kept.sh). Without a live release
+# (or its folder) everything is uploaded.
+$sshArgs = @($keyArgs) + @("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", $Ssh)
+$live = [Collections.Generic.Dictionary[string, string]]::new()
+$liveVersion = ""
+$liveJson = ssh @sshArgs "cat $remote/manifest.json 2>/dev/null"
+if (-not $LASTEXITCODE -and $liveJson) {
+    $liveManifest = ($liveJson -join "`n") | ConvertFrom-Json
+    if ($liveManifest.version -match '^[0-9A-Za-z.+-]+$') {
+        ssh @sshArgs "test -d $remote/$($liveManifest.version)"
+        if (-not $LASTEXITCODE) {
+            $liveVersion = $liveManifest.version
+            foreach ($f in $liveManifest.files) { $live[$f.path] = $f.sha256 }
+        }
+    }
+}
+
 # server.txt is each player's own setting; everything else is the release.
 $files = @()
+$kept = @()
 foreach ($f in Get-ChildItem -Recurse -File $Stage) {
     $rel = $f.FullName.Substring($Stage.Length + 1).Replace('\', '/')
     if ($rel -eq "server.txt") { continue }
+    $sha = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
+    $files += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
+    if ($live.ContainsKey($rel) -and $live[$rel] -eq $sha) { $kept += $rel; continue }
     $dest = Join-Path $dir $rel
     New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
     Copy-Item $f.FullName $dest
     $in = [IO.File]::OpenRead($f.FullName)
     $gz = [IO.Compression.GZipStream]::new([IO.File]::Create("$dest.gz"), [IO.Compression.CompressionLevel]::Optimal)
     $in.CopyTo($gz); $gz.Dispose(); $in.Dispose()
-    $files += [ordered]@{ path = $rel; sha256 = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower(); size = $f.Length }
 }
 # The launcher sits at the top of every release: anything else means the paths are wrong.
 $launcherName = if ($linux) { "rinkside" } else { "RinkSide.exe" }
@@ -77,18 +98,27 @@ $manifest = [ordered]@{
 }
 [IO.File]::WriteAllText((Join-Path $out "manifest.json"), ($manifest | ConvertTo-Json -Depth 5))
 
+$tarFiles = @($Version, "manifest.json")
+$link = ""
+if ($kept) {
+    # LF and a last newline: the server's `read` takes lines.
+    [IO.File]::WriteAllText((Join-Path $out "kept.txt"), (($kept -join "`n") + "`n"))
+    Copy-Item (Join-Path $PSScriptRoot "link_kept.sh") $out
+    $tarFiles += @("kept.txt", "link_kept.sh")
+    $link = "sh $Version.new/link_kept.sh $liveVersion $Version.new/$Version $Version.new/kept.txt && "
+}
 $tar = Join-Path (Split-Path $out) "update-$Version.tar"
-tar -cf $tar -C $out $Version manifest.json
+tar -cf $tar -C $out @tarFiles
 if ($LASTEXITCODE) { throw "tar failed" }
 scp @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
 # Unpack the version first; replacing manifest.json is the switch to it.
-# Old versions are removed (all but the previous one); the download, picture and
-# Linux folders are not versions.
-ssh @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $Ssh ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
-    "tar -xf ~/update.tar -C $Version.new && rm -rf $Version && mv $Version.new/$Version $Version && " +
+# Old versions are removed (all but the newest other one, by version order); only
+# folders named like a version count, not download, art or linux.
+ssh @sshArgs ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
+    "tar -xf ~/update.tar -C $Version.new && $link" + "rm -rf $Version && mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d $remote/*/ | grep -v '/$Version/' | grep -v '/download/' | grep -v '/art/' | grep -v '/linux/' | head -n -1 | xargs -r rm -rf")
+    "rm -rf $Version.new ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {
@@ -108,4 +138,4 @@ if ($Setup) {
         "mv $Root/download/$setupName.new $Root/download/$setupName")
     if ($LASTEXITCODE) { throw "installing the setup on the server failed" }
 }
-Write-Host "Published $Version for $Platform ($($files.Count) files). Launchers update on their next start."
+Write-Host "Published $Version for $Platform ($($files.Count) files, $($files.Count - $kept.Count) uploaded). Launchers update on their next start."

@@ -7,6 +7,8 @@
         <LangVersion>latest</LangVersion>
         <RootNamespace>Zamboni3</RootNamespace>
         <AssemblyName>blazeserver</AssemblyName>
+        <!-- The Web SDK defaults to server GC (a heap per core); the host has 2 vCPUs and 1.9 GB. -->
+        <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>

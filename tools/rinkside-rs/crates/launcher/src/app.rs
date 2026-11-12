@@ -484,15 +484,25 @@ impl App {
         let install = self.install_path();
         if self.cfg.classic_rosters {
             packs::remove_roster_pack(&install);
-            packs::remove_art_packs(&install);
+            self.remove_art_packs(install);
             return;
         }
         self.sync_rosters_now();
         if self.cfg.wants_art() {
             self.start_art_sync();
         } else {
-            packs::remove_art_packs(&install);
+            self.remove_art_packs(install);
         }
+    }
+
+    /// The picture packs' files (thousands) are removed on the art job's
+    /// thread: on this one the window froze until they were gone.
+    fn remove_art_packs(&mut self, install: PathBuf) {
+        self.art_total.store(0, Ordering::Relaxed);
+        self.art.run(move || {
+            packs::remove_art_packs(&install);
+            Ok(())
+        });
     }
 
     // ------------------------------------------------------------ install --

@@ -976,6 +976,17 @@ internal class GameManager : GameManagerBase.Server
             ? settings | GameSettings.Ranked
             : settings;
 
+    // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
+    // and Skaters "3" has three skaters and a goalie a side, so at most 8 players (ServerGame.PlayerCapacity:
+    // joins past 8 are refused as a full game's; cutting the session's slots instead crashed the host's
+    // game when the next player joined).
+    public const int ThreeOnThreePlayers = 8;
+
+    public static bool IsThreeOnThree(IDictionary<string, string>? attribs) =>
+        attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
+        attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
+        attribs.TryGetValue("Skaters", out var skaters) && skaters == "3";
+
     private static void LogCreate(string rpc, ServerPlayer? host, CreateGameRequest request)
     {
         Logger.Info($"{host?.UserIdentification.mName}: {rpc} (topology {request.mNetworkTopology}, " +

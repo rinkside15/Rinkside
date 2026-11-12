@@ -18,7 +18,10 @@
 //
 // It runs in a crashed process: no heap, no logging library (its lock may be held), only a
 // static buffer, snprintf and WriteFile. The header is written before the stack walk, so a
-// second fault while unwinding a smashed stack still leaves the cause on disk.
+// second fault while unwinding a smashed stack still leaves the cause on disk. Only once the
+// report is closed is the log flushed (it is written to disk on warnings and once a second),
+// on another thread and for at most half a second, so a held lock or a fault there costs
+// the log's last lines, never the report.
 
 #include "src/crash_report.h"
 
@@ -38,6 +41,7 @@
 #include <thread>
 #include <vector>
 
+#include <rex/logging.h>
 #include <rex/ppc/context.h>
 
 namespace nhl::crash {
@@ -188,6 +192,14 @@ void AddStack(CONTEXT c) {
   }
 }
 
+void FlushLog() {
+  if (HANDLE t = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { rex::FlushLogging(); return 0; }, nullptr, 0,
+                              nullptr)) {
+    WaitForSingleObject(t, 500);
+    CloseHandle(t);
+  }
+}
+
 LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
   if (!g_busy.exchange(true) && OpenReport()) {
     const EXCEPTION_RECORD* r = info->ExceptionRecord;
@@ -209,6 +221,7 @@ LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
     Flush();
     CloseHandle(g_file);
     g_file = INVALID_HANDLE_VALUE;
+    FlushLog();
   }
   return g_previous ? g_previous(info) : EXCEPTION_CONTINUE_SEARCH;
 }
@@ -223,6 +236,7 @@ void OnAbort(int) {
     Flush();
     CloseHandle(g_file);
     g_file = INVALID_HANDLE_VALUE;
+    FlushLog();
   }
 }
 

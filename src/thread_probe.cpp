@@ -28,6 +28,7 @@
 #include <tuple>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/menu_probe.h"
 
 #include <rex/hook.h>
 #include <rex/system/xthread.h>
@@ -179,6 +180,7 @@ REX_HOOK_RAW(__imp__KeWaitForSingleObject) {
   uint64_t t = ReadTimeout(ctx, base, ctx.r7.u32, &has);
   Record(ctx, "KeWaitForSingleObject", has ? &t : nullptr);
   rex::ppc::HostToGuestFunction<&kx::KeWaitForSingleObject_entry>(ctx, base);
+  nhl::menu_probe::OnWaitReturned();
 }
 
 REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
@@ -186,6 +188,7 @@ REX_HOOK_RAW(__imp__NtWaitForSingleObjectEx) {
   uint64_t t = ReadTimeout(ctx, base, ctx.r6.u32, &has);
   Record(ctx, "NtWaitForSingleObjectEx", has ? &t : nullptr);
   rex::ppc::HostToGuestFunction<&kx::NtWaitForSingleObjectEx_entry>(ctx, base);
+  nhl::menu_probe::OnWaitReturned();
 }
 
 REX_HOOK_RAW(__imp__KeWaitForMultipleObjects) {
@@ -193,6 +196,7 @@ REX_HOOK_RAW(__imp__KeWaitForMultipleObjects) {
   uint64_t t = ReadTimeout(ctx, base, ctx.r9.u32, &has);
   Record(ctx, "KeWaitForMultipleObjects", has ? &t : nullptr);
   rex::ppc::HostToGuestFunction<&kx::KeWaitForMultipleObjects_entry>(ctx, base);
+  nhl::menu_probe::OnWaitReturned();
 }
 
 REX_HOOK_RAW(__imp__NtYieldExecution) {

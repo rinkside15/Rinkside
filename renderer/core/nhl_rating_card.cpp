@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rex/logging.h>
@@ -138,15 +139,12 @@ void NhlRatingCard::AddIcons(ImFontAtlas* atlas) {
 }
 
 NhlRatingCard::NhlRatingCard(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {
-  poller_ = std::thread([this] { Poll(); });
+  std::thread(Poll, shared_).detach();
 }
 
-NhlRatingCard::~NhlRatingCard() {
-  stop_ = true;
-  if (poller_.joinable()) poller_.join();
-}
+NhlRatingCard::~NhlRatingCard() { shared_->stop = true; }
 
-void NhlRatingCard::Poll() {
+void NhlRatingCard::Poll(std::shared_ptr<Shared> shared) {
   const char* name = std::getenv("NHL_PROFILE_NAME");
   if (!name || !*name) return;
   const std::string user = name;
@@ -154,7 +152,7 @@ void NhlRatingCard::Poll() {
   std::optional<std::string> seen;  // the latest counted game when we started
   auto last_online = std::chrono::steady_clock::time_point{};
   auto next = std::chrono::steady_clock::now();
-  while (!stop_) {
+  while (!shared->stop) {
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const auto now = std::chrono::steady_clock::now();
     if (nhl::chat::Connected()) last_online = now;
@@ -164,6 +162,7 @@ void NhlRatingCard::Poll() {
     const bool active = last_online.time_since_epoch().count() && now - last_online < std::chrono::minutes(3);
     next = now + (active || preview ? std::chrono::seconds(4) : std::chrono::seconds(60));
     const auto result = nhl::name_tags::LastRanked(user, 3000);
+    if (shared->stop) return;
     if (!result) continue;
     if (!seen) {
       seen = result->match_id;
@@ -173,17 +172,17 @@ void NhlRatingCard::Poll() {
     }
     seen = result->match_id;
     REXLOG_INFO("[rating-card] ranked result {}: {:+} to {}", result->match_id, result->change, result->rating);
-    std::lock_guard lock(mutex_);
-    pending_ = result;
+    std::lock_guard lock(shared->mutex);
+    shared->pending = result;
   }
 }
 
 void NhlRatingCard::OnDraw(ImGuiIO& io) {
   {
-    std::lock_guard lock(mutex_);
-    if (pending_) {
-      shown_ = std::move(pending_);
-      pending_.reset();
+    std::lock_guard lock(shared_->mutex);
+    if (shared_->pending) {
+      shown_ = std::move(shared_->pending);
+      shared_->pending.reset();
       shown_at_ = ImGui::GetTime();
     }
   }

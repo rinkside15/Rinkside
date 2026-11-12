@@ -1645,6 +1645,86 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(len(embed["fields"]), bot.MAX_GAMES)
         self.assertEqual(embed["footer"]["text"], "And 3 more on the website.")
 
+    def test_discord_bot_status(self):
+        import discordbot
+        data = discordbot.RemoteBotData(self.base, None)
+        bot = discordbot.DiscordBot(data, "1", "token", None)
+
+        def fields(embed):
+            return {f["name"]: f["value"] for f in embed["fields"]}
+
+        # Blaze never reported: the match server is up but Blaze counts as down.
+        s, _ = data.status()
+        self.assertEqual((s["blaze"]["up"], s["latency"], s["tunnel_games"]), (False, None, 0))
+        embed = bot.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**Down: Blaze (login and lobbies)**", discordbot.BOT_RED))
+        self.assertIn("Not responding", fields(embed)["Blaze (login and lobbies)"])
+        # Healthy: Blaze reports, a relay game with a 40 ms ping.
+        report = {"players": {"Alice": "Playing", "bob": "Playing", "cy": "In menus"}, "rooms": [],
+                  "games": [{"id": "7", "mode": "Ranked", "playing": True, "minutes": 2, "capacity": 2,
+                             "players": ["Alice", "bob"], "clubs": None}]}
+        self.call("POST", "/api/server/presence", report, headers={"X-Server-Key": "blaze-key"})
+
+        def telemetry(rtt, loss_resends=0):
+            now = int(time.time())
+            lines = [{"v": 1, "src": "relay", "game": 7, "ts": now, "kind": "player", "slot": slot, "interval_s": 10,
+                      "rtt_ms": rtt, "jitter_ms": 4, "resend_requests": loss_resends} for slot in (0, 1)]
+            raw = "\n".join(json.dumps(x) for x in lines).encode()
+            req = urllib.request.Request(self.base + "/api/server/telemetry", data=raw, method="POST",
+                                         headers={"X-Server-Key": "blaze-key"})
+            urllib.request.urlopen(req, timeout=5).close()
+
+        telemetry(40)
+        bot._status = None
+        embed = bot.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**All systems normal**", discordbot.BOT_GREEN))
+        f = fields(embed)
+        self.assertIn("3 players online, 1 match in progress", f["Blaze (login and lobbies)"])
+        self.assertIn("**40 ms** average ping", f["Latency"])
+        self.assertIn("Answered in", f["Match server"])
+        self.assertIn("0 games connected", f["Game tunnel"])
+        self.assertIn("Release", f["Release"])
+        self.assertIn("timestamp", embed)
+        self.assertNotIn("Alice", json.dumps(embed))
+        # Cached: a new fact doesn't show until STATUS_TTL passes.
+        telemetry(220)
+        self.assertEqual(bot.status(), embed)
+        bot._status = (time.monotonic() - discordbot.STATUS_TTL - 1, embed)
+        embed = bot.status()
+        self.assertEqual(embed["description"], "**Degraded: Players' connections are poor**")
+        self.assertEqual(embed["color"], discordbot.BOT_AMBER)
+        # A pending restart is a notice, not a fault.
+        self.server.restart.set(10)
+        bot._status = None
+        embed = bot.status()
+        self.assertIn("Restart announced for <t:", fields(embed)["Release"])
+        self.assertEqual(embed["description"], "**Degraded: Players' connections are poor**")
+        # The match server can't be reached: still an answer.
+        down = discordbot.DiscordBot(discordbot.RemoteBotData("http://127.0.0.1:1", None), "1", "token", None)
+        embed = down.status()
+        self.assertEqual((embed["description"], embed["color"]), ("**Down: Match server**", discordbot.BOT_RED))
+        self.assertEqual(fields(embed)["Match server"], "Not reachable")
+        self.assertIn("whole server is down", embed["footer"]["text"])
+
+    def test_discord_bot_status_cache_and_slow(self):
+        import discordbot
+
+        class Data:
+            calls = 0
+
+            def status(self):
+                Data.calls += 1
+                return ({"uptime_s": 90000, "blaze": {"up": True, "reporting_s": 5000, "players": 2}, "matches": 0,
+                         "tunnel_games": 1, "latency": None, "release": "1.2.3", "restart_at": None}, 3000)
+
+        bot = discordbot.DiscordBot(Data(), "1", "token", None)
+        first = bot.status()
+        self.assertEqual(bot.status(), first)
+        self.assertEqual(Data.calls, 1)
+        self.assertEqual(first["description"], "**Degraded: Match server is slow**")
+        self.assertIn("Up 1d 1h 0m", first["fields"][0]["value"])
+        self.assertIn("No ping data", first["fields"][3]["value"])
+
     def test_discord_bot_as_its_own_service(self):
         """discordbot.py against a running match server: its public API and, read-only, its database."""
         import discordbot
