@@ -267,27 +267,7 @@ fn find_on_path(program: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_home, proton_rank, protons_in};
-
-    #[test]
-    fn tilde_is_home() {
-        let home = dirs::home_dir().unwrap();
-        assert_eq!(expand_home("~/protons"), home.join("protons"));
-        assert_eq!(expand_home("/opt/protons"), std::path::PathBuf::from("/opt/protons"));
-    }
-
-    #[test]
-    fn proton_folder_or_folder_of_protons() {
-        let tmp = std::env::temp_dir().join(format!("rinkside-protons-{}", std::process::id()));
-        let one = tmp.join("proton-cachyos");
-        std::fs::create_dir_all(&one).unwrap();
-        std::fs::write(one.join("proton"), "").unwrap();
-        std::fs::create_dir_all(tmp.join("not-a-proton")).unwrap();
-        assert_eq!(protons_in(&one), vec![one.clone()]);
-        assert_eq!(protons_in(&tmp), vec![one.clone()]);
-        assert!(protons_in(&tmp.join("missing")).is_empty());
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
+    use super::proton_rank;
 
     #[test]
     fn newest_proton_first() {

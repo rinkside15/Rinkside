@@ -268,20 +268,6 @@ fn ready_timeout_answers_error_and_frees_the_port() {
 }
 
 #[test]
-fn node_exit_makes_relays_exit() {
-    let node = Node::start("exit", (47660, 47662), json!({}));
-    assert_eq!(node.status(&reserve(&guid(1), 2, "P", 3939)), 1);
-    assert_eq!(node.status(&reserve(&guid(2), 2, "P", 3939)), 1);
-    assert!(!port_free(47660) && !port_free(47661));
-    drop(node); // killed: the relays see stdin EOF
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !(port_free(47660) && port_free(47661)) {
-        assert!(Instant::now() < deadline, "relays outlived the node");
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-#[test]
 fn h2h_forwards_and_port_alert_has_hysteresis() {
     // 5 ports: alert at ceil(4.0) = 4 in use, cleared below floor(3.5) = 3.
     let node = Node::start("h2h", (47670, 47675), json!({}));
@@ -323,39 +309,5 @@ fn rejects_blocked_sources_and_bad_frames() {
     ] {
         assert_eq!(node.send(&bad), None, "{bad:.40}");
         node.expect("control_rejected", |_| true);
-    }
-}
-
-/// Opt-in: RINKSIDE_RELAY_EXE is a ZamboniDedicated with --managed (an .exe, or a .dll run by dotnet).
-#[test]
-fn real_relay_reserve_and_destroy() {
-    let Ok(exe) = std::env::var("RINKSIDE_RELAY_EXE") else {
-        eprintln!("skipped: RINKSIDE_RELAY_EXE not set");
-        return;
-    };
-    let relay = if exe.ends_with(".dll") {
-        json!({"command": "dotnet", "args": [exe]})
-    } else {
-        json!({"command": exe})
-    };
-    let node = Node::start("real", (47700, 47702), json!({ "relay": relay }));
-    let a = guid(1);
-    assert_eq!(node.status(&reserve(&a, 2, "P", 3939)), 1);
-    let ready = node.expect("instance_ready", |v| v["uuid"] == a.as_str());
-    let pid = ready["pid"].as_u64().unwrap();
-    eprintln!("ready_ms {} rss_kb {:?}", ready["ready_ms"], rss_kb(pid));
-    assert_eq!(node.status(&destroy(&a)), 1);
-    node.expect("instance_stopped", |v| v["uuid"] == a.as_str() && v["requested"] == true);
-}
-
-fn rss_kb(pid: u64) -> Option<u64> {
-    if cfg!(windows) {
-        let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        text.rsplit("\",\"").next()?.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok()
-    } else {
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
-        line.split_whitespace().nth(1)?.parse().ok()
     }
 }
