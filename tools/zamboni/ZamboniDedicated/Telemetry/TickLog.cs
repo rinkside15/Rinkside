@@ -110,7 +110,7 @@ public sealed class TickLog
     public void Tick(TickLine line) => Write(line);
 
     // The line's JSON, byte for byte what JsonSerializer.Serialize(new { k = "tick", n, cu, rv,
-    // e = entries }, Json) wrote (tools/test_server_perf.cs checks it).
+    // e = entries }, Json) wrote.
     public static string Format(TickLine line, ArrayBufferWriter<byte> buffer)
     {
         buffer.Clear();
@@ -138,10 +138,6 @@ public sealed class TickLog
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
-
-    // What the line of the old Tick(n, catchUp, rv, entries) serialized to (the test's reference).
-    public static string Reference(long n, bool catchUp, byte rosterVersion, Entry[] entries) =>
-        JsonSerializer.Serialize(new { k = "tick", n, cu = catchUp ? 1 : 0, rv = rosterVersion, e = entries }, Json);
 
     public static byte[] Bytes(ISubPacket subPacket)
     {

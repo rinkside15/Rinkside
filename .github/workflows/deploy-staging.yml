@@ -2,7 +2,8 @@
 # change them: builds the Blaze server, packs it with the match server, and hands the
 # package to the VPS's deploy command over SSH. The key in STAGING_DEPLOY_KEY can only
 # run that command (its authorized_keys line forces it); the container setup stays on
-# the VPS, out of reach of a pushed branch.
+# the VPS, out of reach of a pushed branch. scripts/deploy_staging.ps1 builds the same
+# package by hand: keep the two in step.
 name: Deploy staging
 
 on:

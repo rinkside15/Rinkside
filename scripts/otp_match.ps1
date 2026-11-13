@@ -100,6 +100,7 @@ $ol = Join-Path $repo "out\online-local"
 if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path (Join-Path $repo $Exe)) "game" }
 $shots = Join-Path $Out "shots"
 New-Item -ItemType Directory -Force $shots | Out-Null
+. (Join-Path $PSScriptRoot "logscan.ps1")
 
 $summary = Join-Path $Out "summary.txt"
 function Say([string]$s) {
@@ -124,11 +125,8 @@ function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
 function Shot([string]$name) { Both @("shot $name") }
 # Draw calls per frame from [nhl-vk-fps]: title ~63, menus ~90-180, on the ice 1000+.
 function Draws([int]$n) {
-    $m = try {
-        Select-String -Path (Join-Path $ol "p$n\nhllegacy_p$n.log") -Pattern "draws/frame=(\d+)" -ErrorAction Stop |
-            Select-Object -Last 1
-    } catch { $null }
-    if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
+    $m = LogMatch (Join-Path $ol "p$n\nhllegacy_p$n.log") "draws/frame=(\d+)" -Last
+    if ($m) { [int]$m.Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
 
@@ -187,8 +185,7 @@ function P3ToMenu {
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
 function Watch {
-    $line = Select-String -Path (Join-Path $repo "out\online-test\blaze\blaze.log") -Pattern "game (\d+): play started" | Select-Object -First 1
-    $game = $line.Matches[0].Groups[1].Value
+    $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
     $api = "http://127.0.0.1:8470/api"
     $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
         -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
@@ -201,10 +198,7 @@ function Watch {
 function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
 # The Blaze server's log says when each copy signs in, joins the room, creates or joins
 # the session, and when the game loads and the puck drops.
-# A log being written can fail a read ("Stream was not readable"): that poll counts as not yet.
-function Has([string]$path, [string]$pattern) {
-    try { Select-String -Path $path -Pattern $pattern -Quiet -ErrorAction Stop } catch { $false }
-}
+function Has([string]$path, [string]$pattern) { [bool](LogMatch $path $pattern) }
 function Blaze([string]$pattern) { Has (Join-Path $repo "out\online-test\blaze\blaze.log") $pattern }
 function Marked([int]$n, [string]$text) { Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[dev-pad\] mark $text" }
 # Polls $cond every 0.5 s; after $max seconds takes a screenshot and fails the run.

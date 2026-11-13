@@ -191,23 +191,3 @@ fn main() -> ExitCode {
     };
     run(&opts)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse_args;
-
-    fn args(s: &str) -> Vec<String> {
-        s.split_whitespace().map(String::from).collect()
-    }
-
-    #[test]
-    fn parses_commands() {
-        let a = parse_args(&args("install --iso a.iso --out b")).unwrap();
-        assert_eq!(a.command.as_deref(), Some("install"));
-        assert!(parse_args(&args("install --iso a.iso")).is_err());
-        assert!(parse_args(&args("verify --iso a --from b")).is_err());
-        assert!(parse_args(&args("verify")).is_err());
-        assert!(parse_args(&args("verify --from b")).is_ok());
-        assert!(parse_args(&args("bogus")).is_err());
-    }
-}

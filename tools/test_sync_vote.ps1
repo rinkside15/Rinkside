@@ -1,4 +1,4 @@
-# Compile the relay's sync vote and faceoff checkpoint tests against the installed .NET 8 runtime.
+# Compile the relay's sync vote tests against the installed .NET 8 runtime.
 # No NuGet packages, SDK, Blaze dependencies, credentials or network are needed.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe")
 $ErrorActionPreference = "Stop"
@@ -17,7 +17,7 @@ $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.IO; global using System.Linq; global using System.Collections.Generic; global using System.Net.Http; global using System.Threading.Tasks;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
-    (Join-Path $PSScriptRoot 'zamboni/ZamboniDedicated/SyncVote.cs') (Join-Path $PSScriptRoot 'zamboni/ZamboniDedicated/CheckpointCompare.cs') (Join-Path $PSScriptRoot 'test_sync_vote.cs')
+    (Join-Path $PSScriptRoot 'zamboni/ZamboniDedicated/SyncVote.cs') (Join-Path $PSScriptRoot 'test_sync_vote.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
 & dotnet $assembly

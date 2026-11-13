@@ -1,4 +1,4 @@
-# Compile the isolated relay tests (lobby fragment grouping, RTT resend timers, port pool)
+# Compile the isolated relay tests (lobby fragment grouping, port pool)
 # against the installed .NET 8 runtime. No NuGet packages, SDK, Blaze dependencies or network.
 # -Off runs the lobby case as the relay forwards with grouping off; it must fail.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe", [switch]$Off)
