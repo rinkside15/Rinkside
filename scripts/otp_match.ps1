@@ -53,6 +53,10 @@
 #                      -PeriodMinutes 1
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
+#   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
+#                      menu, the room, side select and the loading screen: RinkSide's invite
+#                      list must open at side select only ("[online] invite friends" in its
+#                      log; B closes it). One verdict per screen, shots p_inv_*.png.
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -81,9 +85,11 @@ param(
     [switch]$ClassicMenu,
     [switch]$Slots,
     [int]$SwitchAt = -1,
-    [switch]$ToEnd
+    [switch]$ToEnd,
+    [switch]$InviteKeyCheck
 )
 $ErrorActionPreference = "Stop"
+if ($InviteKeyCheck) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
 if ($SwitchAt -ge 0) { $Slots = $true }
 # The switch without -ToEnd: -Seconds is the play after the switch.
@@ -129,6 +135,19 @@ function Draws([int]$n) {
     if ($m) { [int]$m.Groups[1].Value } else { 0 }
 }
 function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
+# -InviteKeyCheck: Player1 taps the left stick on screen $where; the invite list must open
+# there ($open) or not. An open list is closed with B.
+function InviteKey([string]$where, [bool]$open) {
+    if (-not $InviteKeyCheck) { return }
+    $from = LogSize 1
+    Send 1 @("LS 300", "wait 1500", "shot p_inv_$where")
+    $end = $clock.Elapsed.TotalSeconds + 3
+    while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom 1 $from) -notmatch "\[online\] invite friends") { Start-Sleep -Milliseconds 100 }
+    $opened = (LogFrom 1 $from) -match "\[online\] invite friends"
+    Say "invite key at $($where): list $(if ($opened) { 'opened' } else { 'stayed shut' })"
+    Verdict "invite list on the left stick at $where" ($opened -eq $open) $(if ($open) { "expected to open" } else { "expected to stay shut" })
+    if ($opened) { Send 1 @("wait 1800", "B", "wait 800"); Pause 3 }
+}
 
 # The observer (-Observer): mint it for Player1's game, then start copy 3 with C4's env (and the
 # -Env already in this session). Its relay is reached on loopback: the answer names the
@@ -313,7 +332,20 @@ function NoticeShots {
 function ToRoom([int[]]$who) {
     # The main menu drops presses for a moment after it shows ("Flow menu change: true").
     foreach ($i in 1..4) { Press $who "DOWN" "mainMenuItems::handleEvent" }
-    Go "EA SPORTS Hockey League" $who @("A") "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true"
+    # The menu can land one short, on Online Versus (its matchmaking screen): back out, one more down.
+    foreach ($n in $who) {
+        for ($try = 1; ; $try++) {
+            $from = LogSize $n
+            Send $n @("A")
+            Until "Player$n past the main menu" 30 { (LogFrom $n $from) -match "\[asset-open\] \S*\\(clubcampusmenu|matchmakingscreen)\.big" }
+            if ((LogFrom $n $from) -match "clubcampusmenu\.big") { break }
+            if ($try -ge 3) { throw "Player$n never reached EA SPORTS Hockey League" }
+            Say "Player$n in Online Versus: back, one more down"
+            Pause 3; Send $n @("B"); Pause 4
+            Press $n "DOWN" "mainMenuItems::handleEvent"
+        }
+    }
+    Until "EA SPORTS Hockey League" 30 { @($who | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true" }).Count -eq 0 }
     Go "the room list" $who @("wait 1200", "DOWN", "wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
@@ -568,8 +600,10 @@ try {
         Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
         Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
         Send 1 @("shot p_03_main"); Send 2 @("shot p_03_main")
+        InviteKey "main_menu" $false
         ToRoom 1, 2
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
+        InviteKey "room" $false
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
         Send 1 @("A")                  # Create Session (defaults: Unranked)
     } else {
@@ -607,6 +641,7 @@ try {
     if ($gated) {
         # Each takes a side (A on it); once both copies heard both picks, Set Ready below.
         Until "both at side select" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        InviteKey "side_select" $true
         $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
         Send 1 @("shot p_06_sides", "LEFT", "wait 800", "A"); Send 2 @("shot p_06_sides", "RIGHT", "wait 800", "A")
         Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
@@ -624,6 +659,10 @@ try {
         Shot "p_08_poslock$try"
         Both @("A")
         for ($i = 0; $i -lt 12 -and -not (Blaze "advanceGameState"); $i++) { Pause 0.5 }
+    }
+    if ($InviteKeyCheck) {
+        Until "Player1's loading screen" 60 { (LogFrom 1 0) -match "\[asset-open\] \S*\\loadingscreenhub\.big" }
+        InviteKey "loading" $false
     }
     if ($SwitchAt -ge 0) { PrepareSlots }
     Until "loaded" 90 { Blaze "All players are done loading" }

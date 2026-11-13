@@ -117,9 +117,10 @@ uint32_t SystemGetState(uint32_t user_index, rex::input::X_INPUT_STATE* out) {
 
 // The game is handed a right-stick press ("Invite Friends" in an online lobby):
 // its friends-list call that follows opens the invite list (src/online).
-// A left-stick press in an online lobby's menus opens the invite list at once and
-// never reaches the game: the game's own friends screen (Online Versus) has no
-// RinkSide friends to show, its rows draw empty.
+// A left-stick press on an online game-setup screen (Team Play / EASHL side select,
+// Versus team select) opens the invite list at once and never reaches the game: the
+// game's own friends screen (Online Versus) has no RinkSide friends, its rows draw
+// empty. Anywhere else (menus, loading screens, a match) the press is the game's.
 thread_local bool t_left_stick_down[4];
 void NoteInviteButton(uint32_t user_index, u32 result, rex::input::X_INPUT_STATE* state) {
   if (result != kXErrorSuccess) return;
