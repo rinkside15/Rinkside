@@ -337,16 +337,35 @@ function LeaveMatch {
     # The online pause menu: Resume Game, Exit; Exit asks "quit the current game?" (Yes, No: No highlighted).
     # The menu drops a press for a moment after it shows (nothing logs when one is taken): a
     # dropped DOWN makes the A resume the game, so then open it again.
-    foreach ($n in 1, 2) {
-        for ($try = 1; ; $try++) {
-            Go "Player$n in the pause menu" $n @("START") "\[asset-open\] \S*\\limitedpausemenu\.big[\s\S]*Flow menu change: true"
-            $from = LogSize $n
-            Send $n @("wait 1000", "DOWN", "wait 500", "A")
-            $end = $clock.Elapsed.TotalSeconds + 4
-            while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $from) -notmatch "Flow popup change: true") { Pause 0.25 }
-            if ((LogFrom $n $from) -match "Flow popup change: true") { Say "Player$n asked to quit"; break }
-            if ($try -ge 3) { Shot "p_99_stuck"; Pause 2; throw "Player$n never reached the quit prompt" }
+    # A stoppage (whistle, replay) as a player pauses makes it the game's shared pause instead:
+    # both copies get the full pause screen with a 30 s countdown (Handle_OnlineOverlay SHOW
+    # "1|..."), which ends by itself (HIDE), and the online pause menu never opens (run
+    # native-2). Then wait that pause out, at most 45 s, and leave again; a second one fails.
+    $shared = "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|"
+    $menu = "\[asset-open\] \S*\\limitedpausemenu\.big[\s\S]*Flow menu change: true"
+    for ($round = 1; ; $round++) {
+        $leaveFrom = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+        $sharedPause = { @(1, 2 | Where-Object { (LogFrom $_ $leaveFrom[$_]) -match $shared }).Count -gt 0 }
+        foreach ($n in 1, 2) {
+            for ($try = 1; -not (& $sharedPause); $try++) {
+                Go "Player$n in the pause menu" $n @("START") "$menu|$shared"
+                if (& $sharedPause) { break }
+                $from = LogSize $n
+                Send $n @("wait 1000", "DOWN", "wait 500", "A")
+                $end = $clock.Elapsed.TotalSeconds + 4
+                while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $from) -notmatch "Flow popup change: true") { Pause 0.25 }
+                if ((LogFrom $n $from) -match "Flow popup change: true") { Say "Player$n asked to quit"; break }
+                if ($try -ge 3) { Shot "p_99_stuck"; Pause 2; throw "Player$n never reached the quit prompt" }
+            }
         }
+        if (-not (& $sharedPause)) { break }
+        Say "a stoppage put both copies in the game's shared pause"
+        if ($round -ge 2) { Shot "p_99_stuck"; Pause 2; throw "the shared pause came again during the leave" }
+        Until "the shared pause ended on both copies" 45 {
+            @(1, 2 | Where-Object { (LogFrom $_ $leaveFrom[$_]) -notmatch "$shared[\s\S]*Handle_OnlineOverlay :: sAction = HIDE" }).Count -eq 0
+        }
+        Pause 3
+        Both @("shot p_17a_after_shared_pause")
     }
     Shot "p_17_quit"
     $script:roomsBefore = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count
