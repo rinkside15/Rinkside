@@ -283,6 +283,12 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
 
 // FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
 extern "C" REX_FUNC(sub_8331E8A8) {
+  {
+    static uint32_t logged_gd = 0;  // each match's first faceoff: the lineups it plays with
+    const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+    if (gd && gd != logged_gd) nhl::online::LogLineup(base, "first faceoff");
+    logged_gd = gd;
+  }
   if (Capturing()) {
     g_x = nhl::probe::StreamIndex();
     g_at_x = g_last;

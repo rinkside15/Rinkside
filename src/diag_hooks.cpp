@@ -15,6 +15,7 @@
 // gated off by default (a guest call-stack sampler and a single-frame GPU
 // trace dumper). Flip their g_* flags + rebuild to use them.
 
+#include "src/online/online.h"
 #include "generated/default/nhllegacy_init.h"
 
 #include "vp6_bridge.h"
@@ -1018,6 +1019,11 @@ REX_HOOK_RAW(sub_833FBEA0) {
     return v && *v && *v != '0';
   }();
   // r4 is the text (char *). Unprintable bytes show as '.'.
+  // Every build hands the lines to src/online/lobby_positions.cpp (the players' picks).
+  if (ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
+    const char* t = reinterpret_cast<const char*>(base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32));
+    nhl::online::OnAptTrace(std::string_view(t, strnlen(t, 400)));
+  }
   if (on && ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const uint8_t* s = base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32);
     std::string text;
