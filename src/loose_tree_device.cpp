@@ -39,6 +39,7 @@
 #include "src/menu_probe.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
+#include "src/online/online.h"
 #include "src/spectate_ui.h"
 
 namespace nhllegacy {
@@ -47,6 +48,11 @@ namespace fs = rex::filesystem;
 using rex::X_STATUS;  // so X_STATUS_* macros resolve outside namespace rex
 
 namespace {
+
+// The ice decals the 3 on 3 outdoor rink serves opaque: the blank ad (the ad slots it uses,
+// src/online/three_on_three.cpp) and its centre-ice logo.
+constexpr const char *kOutdoorIceDecals[] = {"ice_hotspot_0_0_cm.rx2", "ice_hotspot_1_0_cm.rx2",
+                                             "centerlogo_510_cm.rx2"};
 
 bool EndsWithCi(std::string_view s, std::string_view suffix) {
   if (s.size() < suffix.size()) return false;
@@ -356,6 +362,28 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
+    // EASHL 3 on 3's outdoor rink (src/online/three_on_three.cpp): its frost is drawn only
+    // where an ice piece's decal is opaque, so the ad panels' see-through blank ads and the
+    // centre-ice logo's corners showed as clean white rectangles. While a 3 on 3 game is on,
+    // those decals are served opaque, laid onto the ice white; any other game reads them as
+    // they are.
+    if (nhl::online::ThreeOnThree() && StartsWithCi(path(), "rendering\\icesurface\\") &&
+        std::any_of(std::begin(kOutdoorIceDecals), std::end(kOutdoorIceDecals),
+                    [&](const char *n) { return name_.size() == std::strlen(n) && EndsWithCi(name_, n); })) {
+      std::lock_guard<std::mutex> guard(branding_mu_);
+      auto data = outdoor_.lock();
+      if (!data) {
+        const auto raw = ReadFile(host_);
+        const auto branded = nhl::branding::PatchArenaTextures(raw);
+        data = nhl::branding::OntoOutdoorIce(branded ? *branded : raw);
+        outdoor_ = data;
+        if (data) REXLOG_INFO("[3v3] {}: laid onto the outdoor ice", path());
+      }
+      if (data) {
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     // RinkSide branding: arena textures with EA logos are served with the logos
     // redrawn (src/branding_assets.cpp). The patched copy lives while a handle
     // holds it and is rebuilt on a later open; files without EA art are
@@ -393,6 +421,7 @@ class LooseTreeEntry final : public fs::Entry {
   bool registered_ = false;  // Stage-1: registered served bytes with the registry once
   std::mutex branding_mu_;   // guards branded_ / unbranded_
   std::weak_ptr<const std::vector<uint8_t>> branded_;
+  std::weak_ptr<const std::vector<uint8_t>> outdoor_;  // the 3 on 3 rink's copy (guarded too)
   bool unbranded_ = false;   // arena file checked: no EA logos in it
 };
 

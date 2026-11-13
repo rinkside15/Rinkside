@@ -15,4 +15,10 @@ void PrepareAssets(const std::filesystem::path &compiled_root,
 // replaced logos.
 std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector<uint8_t> &rx2,
                                                                unsigned *redrawn = nullptr);
+// An ice decal .rx2 (rendering/icesurface ad or centre-ice texture) laid onto the ice: every
+// texel made opaque, its colour blended over the ice white where it was see-through, base
+// level and mips. For the 3 on 3 outdoor rink (src/online/three_on_three.cpp), whose
+// frost is drawn only where an ice piece's decal is opaque. nullptr when it cannot be done
+// (logged).
+std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2);
 }

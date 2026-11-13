@@ -2514,4 +2514,28 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
     return nullptr;
   }
 }
+std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2) {
+  // The ice white of the ice decals' see-through texels (ice_hotspot_*, centerlogo_*).
+  constexpr uint8_t kIce[3] = {231, 233, 231};
+  try {
+    auto out = std::make_shared<std::vector<uint8_t>>(rx2);
+    for (const auto &layout : Rx2Rasters(rx2)) {
+      if (!layout.size)
+        continue;
+      Image img = Decode(*out, layout);
+      for (size_t i = 0; i < img.rgba.size(); i += 4) {
+        const unsigned a = img.rgba[i + 3];
+        for (unsigned c = 0; c < 3; ++c)
+          img.rgba[i + c] = uint8_t((img.rgba[i + c] * a + kIce[c] * (255 - a) + 127) / 255);
+        img.rgba[i + 3] = 255;
+      }
+      Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+      EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] outdoor ice decal kept: {}", e.what());
+    return nullptr;
+  }
+}
 } // namespace nhl::branding
