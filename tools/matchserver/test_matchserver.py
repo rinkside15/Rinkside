@@ -22,6 +22,9 @@ import matchserver  # noqa: E402
 
 matchserver.HTTP_POLL = 0.02  # stop() waits for serve_forever's next poll
 matchserver.PLAYERS_REBUILD_MIN = 0  # tests read /api/players right after their own writes
+matchserver.ONLINE_CACHE_TTL = 0  # and /api/online
+matchserver.PASSWORD_COST = 2**4  # scrypt's real cost takes ~70 ms a register or login
+QUIET = 0.1  # how long a loopback socket waits to show that nothing arrives
 
 
 def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
@@ -269,7 +272,7 @@ class MatchServerTest(unittest.TestCase):
 
             # A forged packet (wrong key) is dropped, not forwarded.
             b.sendto(matchserver.relay_packet(b"\0" * 16, mid, 1, b"forged"), relay)
-            a.settimeout(0.5)
+            a.settimeout(QUIET)
             with self.assertRaises(socket.timeout):
                 a.recv(2048)
         finally:
@@ -622,6 +625,31 @@ class MatchServerTest(unittest.TestCase):
                                       for k, (n, t) in self.server.accounts._seen.items()}
         self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
 
+    def test_online_is_cached(self):
+        self.addCleanup(setattr, matchserver, "ONLINE_CACHE_TTL", matchserver.ONLINE_CACHE_TTL)
+        matchserver.ONLINE_CACHE_TTL = 60
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])
+        self.call("GET", "/api/online", token=self.register("Alice"))
+        self.assertEqual(self.call("GET", "/api/online")[1]["players"], [])  # the answer built before
+        self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)  # counted now
+        matchserver.ONLINE_CACHE_TTL = 0
+        self.assertEqual([p["username"] for p in self.call("GET", "/api/online")[1]["players"]], ["Alice"])
+
+    def test_avatars_query_uses_the_username_index(self):
+        db = self.server.accounts._db
+        self.register("MixedCase")
+        db.execute("UPDATE users SET discord_avatar = 'pic' WHERE username = 'MixedCase'")
+        db.commit()
+        ran = []
+        db.set_trace_callback(ran.append)
+        try:
+            self.assertEqual(self.server.accounts.avatars(["mixedcase", "MIXEDCASE", "nobody"]), {"mixedcase": "pic"})
+        finally:
+            db.set_trace_callback(None)
+        query = next(q for q in ran if "discord_avatar FROM users" in q)
+        plan = " ".join(r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query))
+        self.assertNotIn("SCAN", plan)
+
     def test_lobbies(self):
         # This test changes the server's state behind its back (scores, presence age): no cached answer.
         self.addCleanup(setattr, matchserver, "LOBBIES_CACHE_TTL", matchserver.LOBBIES_CACHE_TTL)
@@ -955,8 +983,10 @@ class MatchServerTest(unittest.TestCase):
 
         def silent(*socks):
             for s in socks:
+                s.settimeout(QUIET)
                 with self.assertRaises(socket.timeout):
                     s.recvfrom(512)
+                s.settimeout(1)
 
         # The game is in its lobby: voice waits for the match.
         presence.update({}, games=[{"id": "77", "players": ["VoiceA", "VoiceB", "VoiceC"], "playing": False}])
@@ -999,12 +1029,14 @@ class MatchServerTest(unittest.TestCase):
         for i in range(40):
             a.sendto(voice(100 + i), ("127.0.0.1", port))
         got = 0
+        b.settimeout(QUIET)
         try:
             while True:
                 b.recvfrom(512)
                 got += 1
         except socket.timeout:
             pass
+        b.settimeout(1)
         self.assertGreaterEqual(got, 19)
         self.assertLess(got, 40)
         # A player who leaves the game (presence) is heard no more.
@@ -1057,6 +1089,21 @@ class MatchServerTest(unittest.TestCase):
         silent(a, b)
         for s in (a, b, c, d, u):
             s.close()
+        # The fan-out's index by game holds exactly the joined endpoints.
+        by_game = {}
+        for endpoint, entry in self.server.tunnel._voice.items():
+            by_game.setdefault(entry[0], set()).add(endpoint)
+        self.assertEqual(self.server.tunnel._voice_games, by_game)
+
+    def test_voice_index_follows_games(self):
+        t = self.server.tunnel
+        t._voice_set("p1", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p2", (77, 0.0, 20.0, 0.0, 0, 0))
+        t._voice_set("p1", (78, 0.0, 20.0, 0.0, 0, 0))  # moved to another game
+        self.assertEqual(t._voice_games, {77: {"p2"}, 78: {"p1"}})
+        self.assertEqual(t._voice_drop("p2")[0], 77)
+        self.assertIsNone(t._voice_drop("p2"))
+        self.assertEqual(t._voice_games, {78: {"p1"}})
 
     def test_restart_warning(self):
         def release(version=""):
@@ -1587,7 +1634,7 @@ class MatchServerTest(unittest.TestCase):
         bot = discordbot.DiscordBot(data, "1", "token", "https://example.org")
         bot.public_key, _ = ed25519_sign(b"k" * 32, b"")
         http = discordbot.ThreadingHTTPServer(("127.0.0.1", 0), discordbot.make_handler(bot))
-        threading.Thread(target=http.serve_forever, daemon=True).start()
+        threading.Thread(target=http.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         try:
             base = f"http://127.0.0.1:{http.server_address[1]}"
 
@@ -1619,6 +1666,9 @@ class MatchServerTest(unittest.TestCase):
                                         discord_client_id="1", discord_bot_token="t", discord_bot=False)
         self.assertFalse(quiet.bot.enabled)
         self.assertTrue(quiet.pictures.enabled)  # the picture refresh keeps the token
+        quiet.http.server_close()
+        quiet.relay.sock.close()
+        quiet.tunnel.sock.close()
         quiet.accounts._db.close()
 
     def test_discord_cancel_and_reuse(self):
@@ -1687,6 +1737,29 @@ class MatchServerTest(unittest.TestCase):
         # No escaping the web root.
         self.assertEqual(self.call("GET", "/..%2fmatchserver.py")[0], 404)
 
+    def test_website_files_revalidate(self):
+        import http.client
+
+        def get(path, etag=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.http_port, timeout=5)
+            try:
+                conn.request("GET", path, headers={"If-None-Match": etag} if etag else {})
+                r = conn.getresponse()
+                return r.status, r.getheader("ETag"), r.getheader("Cache-Control"), r.read()
+            finally:
+                conn.close()
+        status, etag, cache, body = get("/ranks/rookie.png")
+        self.assertEqual((status, cache), (200, "public, max-age=3600"))
+        self.assertTrue(etag and body)
+        self.assertEqual(get("/ranks/rookie.png", etag)[::3], (304, b""))
+        # As Caddy's encode passes it back for a compressed answer, and weak.
+        self.assertEqual(get("/ranks/rookie.png", etag[:-1] + '-gzip"')[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", "W/" + etag)[0], 304)
+        self.assertEqual(get("/ranks/rookie.png", '"other"')[0], 200)
+        status, etag, cache, _ = get("/")
+        self.assertEqual((status, cache), (200, "no-cache"))  # the page itself is checked every time
+        self.assertEqual(get("/", etag)[0], 304)
+
 
 class FakeMainServer(BaseHTTPRequestHandler):
     """The main server's /api/auth/dev and /api/me, for the accounts in server.users:
@@ -1722,7 +1795,7 @@ class MainServerSignInTest(unittest.TestCase):
     def setUp(self):
         self.main = ThreadingHTTPServer(("127.0.0.1", 0), FakeMainServer)
         self.main.users = {"dev-tok": [7, "Dev_1", "dev"], "player-tok": [8, "Player_1", ""]}
-        threading.Thread(target=self.main.serve_forever, daemon=True).start()
+        threading.Thread(target=self.main.serve_forever, args=(matchserver.HTTP_POLL,), daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.server = matchserver.MatchServer(
             os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
