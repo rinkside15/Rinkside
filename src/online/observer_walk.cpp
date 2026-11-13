@@ -40,7 +40,8 @@ enum class Mode { kTeamPlay, kVersus, kHut };
 
 // The assets that mark a screen (leaf names, lower case).
 constexpr const char* kAnchors[] = {
-    "languageselect.big",         // boot language picker
+    "languageselect.big",         // boot language picker (skipped once a language is remembered)
+    "01_legal.big",               // legal screen, after the picker
     "03_pressstart.big",          // title
     "pressstart.big",             // title overlay
     "nhlmainmenubackground.big",  // main menu
@@ -121,9 +122,14 @@ void Walk() {
   const Clock::time_point boot = g_boot;
   REXLOG_INFO("[observer] walk: mode {}, pad file {}", int(mode), g_pad);
 
-  if (WaitFor({"languageselect.big"}, boot, 90s)) {
-    std::this_thread::sleep_for(2s);
-    Send({"A"});
+  if (WaitFor({"languageselect.big", "01_legal.big"}, boot, 90s)) {
+    std::unique_lock lock(g_mutex);
+    const bool picker = !Seen({"01_legal.big"}, boot);
+    lock.unlock();
+    if (picker) {
+      std::this_thread::sleep_for(2s);
+      Send({"A"});
+    }
   }
   // Title: START is ignored until the game is ready. A fresh profile's first-run prompts come
   // next and ignore START, so they end this loop too.
