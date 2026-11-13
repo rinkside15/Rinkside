@@ -41,6 +41,12 @@ logged() { x "grep -q '$2' /run/fake-systemd/$1.log"; }
 last_run() { x "awk '/^== start/{s=\"\"} {s=s \$0 \"\n\"} END{printf \"%s\", s}' /run/fake-systemd/$1.log"; }  # the unit's last start
 exited0() { [ "$(x "cat /run/fake-systemd/$1.exit 2>/dev/null")" = 0 ]; }
 active_is() { [ "$(x 'cat /opt/nhl/slots/active')" = "$1" ]; }
+slot_report() {  # <slot>: "<games> <draining>" from its latest presence at the match server, or "none"
+  x 'curl -fsS -H "X-Server-Key: $(cat /opt/nhl/server.key)" -d "{\"op\":\"presence\"}" http://127.0.0.1:8470/api/server/tunnel' |
+    python -c 'import json, sys
+s = json.load(sys.stdin)["presence"].get(sys.argv[1])
+print("none" if s is None else "%d %s" % (len(s["games"]), str(s["draining"]).lower()))' "$1"
+}
 presence_has() {
   x 'curl -fsS -H "X-Server-Key: $(cat /opt/nhl/server.key)" -d "{\"op\":\"presence\"}" http://127.0.0.1:8470/api/server/tunnel' | grep -q "\"$1\""
 }
@@ -133,7 +139,7 @@ ObserverKey: $(cat /opt/nhl/observer.key)
 EOF
 printf "MatchmakingServers:\n- 127.0.0.1\nPublicIp: auto\nZProtocolPort: 3737\nPortRangeStart: 17600\nPortRangeEnd: 17700\n" > /opt/nhl/blaze/game-server-provider-config.yml
 cp /opt/nhl/blaze/hut/*.yml /opt/nhl/blaze/ 2>/dev/null || true
-echo "# edited" >> "$(ls /opt/nhl/blaze/*.yml | grep -v -e zamboni -e game-server | head -1)"
+printf "\n# edited\n" >> "$(ls /opt/nhl/blaze/*.yml | grep -v -e zamboni -e game-server | head -1)"
 echo "not a real certificate" > /opt/nhl/blaze/gosredirector_mod.pfx
 chown -R nhl:nhl /opt/nhl
 cat > /etc/systemd/system/nhl-blaze.service <<EOF
@@ -174,6 +180,7 @@ check "nhl-match: both slots' APIs and the observer key (mode 600)" "x 'grep -qF
 check "firewall: relay callback ports 3939 and 3941 loopback only" "x 'grep -q -- \"--dport 3939 ! -i lo -j DROP\" /run/iptables.log && grep -q -- \"--dport 3941 ! -i lo -j DROP\" /run/iptables.log'"
 check "nhl-redirector, nhl-blaze@a, nhl-match, nhl-tunnel running" "x 'systemctl is-active nhl-redirector nhl-blaze@a nhl-match nhl-tunnel'"
 check "slot a started" "until_ 60 'logged nhl-blaze@a \"Zamboni3 rolling started\"'"
+check "slot a: Hockey Ultimate Team on (the edited HUT file loads)" "! logged nhl-blaze@a 'Hockey Ultimate Team off' && ! logged nhl-blaze@a 'Configuration error in hut configs'"
 check "redirector: slot a" "until_ 20 \"client redirect 127.0.0.1 52224 | grep -q ':16767\$'\""
 check "slot a's presence at the match server" "until_ 20 'presence_has a'"
 check "nhl-match: watcher lists on" "! last_run nhl-match | grep -q 'watcher lists are off'"
@@ -204,8 +211,14 @@ x 'nhl-blaze-deploy /pkg/nhl-server.tar.gz' > "$out/deploy3.log" 2>&1
 check "deploy 3 refused while b drains" "[ \$? -ne 0 ] && grep -q 'refused: slot b still drains' '$out/deploy3.log'"
 
 echo "== rollback to slot b while it drains"
+# A slot resends an unchanged presence only every 20 s. Here its last report at the match
+# server says "not draining, no games" (a report from before the drain looks like that): the
+# rollback must wait for one sent after the drain file went, which lists b's game.
+check "slot b reports draining" "until_ 15 '[ \"\$(slot_report b)\" = \"1 true\" ]'"
+x 'curl -fsS -H "X-Server-Key: $(cat /opt/nhl/server.key)" -H "X-Blaze-Slot: b" -d "{\"players\":{},\"rooms\":[],\"games\":[],\"draining\":false}" http://127.0.0.1:8470/api/server/presence > /dev/null'
 x 'nhl-blaze-deploy --rollback' > "$out/rollback1.log" 2>&1
 check "rollback exit 0" "[ \$? -eq 0 ]"
+check "rollback waited for slot b's report after its drain file went (it lists b's game)" "[ \"\$(slot_report b)\" = '1 false' ]"
 check "active is slot b again, it takes games" "x '[ \"\$(cat /opt/nhl/slots/active)\" = 16768 ] && [ ! -f /opt/nhl/slots/b/drain ]' && client session 127.0.0.1 36868 user_3 1003 create | grep -q 'create ok'"
 check "slot a exits 0" "until_ 20 'exited0 nhl-blaze@a'"
 touch "$out/release"
