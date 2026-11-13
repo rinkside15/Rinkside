@@ -32,6 +32,9 @@ TEXTS = {
     # The website's Watch button.
     "RS_JOINING_SPECTATE": "Joining match to spectate...",
     "RS_SPECTATE_FAILED": "The match could not be joined. It may have ended, or it does not allow spectators.",
+    # Blaze refused a new game: a draining slot or an outdated game (src/online/version_refusal.cpp,
+    # whose English fallback must match).
+    "RS_VERSION_OUT_OF_SYNC": "Client version and server version out of sync, please update your game.",
 }
 
 

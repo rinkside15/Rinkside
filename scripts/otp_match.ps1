@@ -741,6 +741,10 @@ try {
         foreach ($n in 1, 2) { Verdict "Player$n corner notice" ([bool]$noticeShot[$n]) "shots\p$($n)_win_notice.png" }
         if (-not $ToEnd) { Verdict "both left the match, Blaze ended game $game" $leftOk }
         Verdict "Player1 refused a new session on draining slot a" ([bool]$refused) "shots\p1_win_12_refused.png"
+        # The refusal's popup says so (src/online/version_refusal.cpp), not the outage text.
+        $versionText = "Client version and server version out of sync, please update your game."
+        $popup = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -SimpleMatch "[stdPopup] showBasic: msg = $versionText" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Verdict "Player1's refusal popup: version out of sync" ([bool]$popup) $(if ($popup) { "nhllegacy_p1.log" } else { "no showBasic line with the text" })
         Verdict "slot a exited 0 once the stand-in left" ($slotAExit -eq 0) "exit code $slotAExit"
         Verdict "fresh Player3 signed in to slot b only" ([bool]$freshOk) "shots\p3_win_16_fresh_main.png"
     }
