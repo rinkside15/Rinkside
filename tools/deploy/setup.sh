@@ -143,7 +143,13 @@ discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
 # it to move staging). The match server hands it to dev accounts only.
 [ -f /opt/nhl/staging.url ] || echo 'https://rinksidestaging.customrl.dev' > /opt/nhl/staging.url
 staging=" --staging-url-file /opt/nhl/staging.url"
-for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url; do
+# Spectating (docs/spectating.md): with Blaze's ObserverKey also in /opt/nhl/observer.key
+# (owner nhl, mode 600), the match server asks Blaze's API for watcher lists and Watch.
+watch=""
+if [ -f /opt/nhl/observer.key ]; then
+  watch=" --blaze-api http://127.0.0.1:8082/nhl14 --observer-key-file /opt/nhl/observer.key"
+fi
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url /opt/nhl/observer.key; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
     chmod 600 "$f"
@@ -177,7 +183,7 @@ WorkingDirectory=/opt/nhl/match
 # glibc gives each thread its own heap and seldom returns freed memory from them; two heaps kept
 # tens of MB less after big GM Connected uploads (2026-11-12 measurement), at no measured speed cost.
 Environment=MALLOC_ARENA_MAX=2
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging$watch
 Restart=always
 RestartSec=3
 

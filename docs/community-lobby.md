@@ -49,7 +49,7 @@ own and no second matchmaking system.
 
 | Piece | Where |
 |---|---|
-| Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/ui_patch.py` (`club_lobby`, `root_menu_items`), test `tools/test_ui_patch_community.py` |
+| Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/ui_patch.py` (`club_lobby`, `root_menu_items`) |
 | Rooms (component 21): views, categories, rooms, members | `tools/blazeserver/Components/Blaze/RoomsComponent.cs` |
 | Room chat (Messaging to component 21) | `MessagingComponent.cs` |
 | A room's games: `getUserSetGameListSubscription` | `GameManager.SubscribeUserSet`, answered in `ZamboniCoreServer.cs` |

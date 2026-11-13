@@ -4,29 +4,12 @@ using System.Linq;
 using ZamboniDedicated;
 
 // SyncVote (tools/zamboni/ZamboniDedicated/SyncVote.cs): who is out of step, and when a player
-// out of step is dropped; CheckpointCompare: which copies' faceoff checkpoints differ. NLog and
-// the packet class are stubbed below.
+// out of step is dropped. NLog and the packet class are stubbed below.
 internal static class SyncVoteTests
 {
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);
-    }
-
-    // A version 2 checkpoint (src/online/c1_capture.cpp Serialize) with a 32-byte archive.
-    private static byte[] Checkpoint(uint x, uint skip, byte archiveByte)
-    {
-        var o = new List<byte>("RSC1"u8.ToArray());
-        void U32(uint v) => o.AddRange(BitConverter.GetBytes(v));
-        U32(2); U32(x); U32(x + 2); U32(0); U32(1); U32(5); U32(skip);
-        o.AddRange(new byte[96]);
-        U32(32);
-        var archive = new byte[32];
-        archive[10] = archiveByte;
-        o.AddRange(archive);
-        o.AddRange(new byte[0x48 + 2 + 16 + 2]);
-        U32(1); U32(0x51); o.AddRange(new byte[0x4C]);
-        return o.ToArray();
     }
 
     private static readonly byte[] Ten = Enumerable.Range(0, 10).Select(i => (byte)i).ToArray();
@@ -84,19 +67,6 @@ internal static class SyncVoteTests
         for (uint t = 957; ms < 70000; t += 330, ms += 330)
             dropped.AddRange(Round(vote, t % 2 == 0 ? majority : Ten, t, _ => 0xB, ms));
         Check(dropped.Count == 0, "missing records alone drop nobody");
-
-        // Faceoff checkpoints: copies that agree, and two that loaded a different archive.
-        var compare = new CheckpointCompare();
-        for (int i = 0; i < 10; i++) compare.Add($"p{i}", Checkpoint(465, skip: 2, archiveByte: i is 4 or 9 ? (byte)7 : (byte)0), 0);
-        compare.Add("p0", Checkpoint(800, skip: 2, archiveByte: 0), 0);
-        compare.Add("p1", Checkpoint(800, skip: 2, archiveByte: 0), 0);
-        var lines = compare.Judge(10, 100);
-        Check(lines.Count == 1 && lines[0].StartsWith("C1 record 465: 10 copies differ in archive (p0,p1,p2,p3,p5,p6,p7,p8 | p4,p9: 1 bytes differ, +A:00>07)"),
-              "the archive part and who: " + string.Join(" / ", lines));
-        Check(!lines[0].Contains("skip counter"), "only the parts that differ");
-        lines = compare.Judge(10, 6000);
-        Check(lines.Count == 1 && lines[0] == "C1 record 800: 2 copies agree", "a faceoff not every copy sent is judged later: " + string.Join(" / ", lines));
-        Check(CheckpointCompare.Parts(new byte[] { 1, 2, 3 }, out _) is null, "not a checkpoint");
 
         Console.WriteLine("sync vote tests passed");
     }

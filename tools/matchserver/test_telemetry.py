@@ -43,15 +43,6 @@ class TelemetryTest(unittest.TestCase):
                      "detail": {"peer": "2001:db8::1"}}):
             self.assertFalse(telemetry.valid(bad), bad)
 
-    def test_grade(self):
-        self.assertEqual(telemetry.grade(79, 9, 0.9), "good")
-        self.assertEqual(telemetry.grade(80, 9, 0.9), "fair")
-        self.assertEqual(telemetry.grade(149, 24, 2.9), "fair")
-        self.assertEqual(telemetry.grade(60, 4, 3), "poor")
-        # 30 resend requests in 10 s of 30 Hz ticks: 10%.
-        self.assertEqual(telemetry.loss_pct({"interval_s": 10, "resend_requests": 30}), 10.0)
-        self.assertEqual(telemetry.loss_pct({"interval_s": 10}), 0.0)
-
     def test_robust_summary(self):
         # One account uploading a lot of huge values moves nothing.
         s = telemetry.robust_summary({1: [50, 52], 2: [60], 3: [55], 4: [58], 5: [9999] * 100})

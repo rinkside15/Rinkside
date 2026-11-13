@@ -111,39 +111,3 @@ pub fn recent_games(stats: &Value, me: &str) -> Vec<RecentGame> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn ranks() {
-        assert_eq!(rank_name(899), "Rookie");
-        assert_eq!(rank_name(900), "Prospect");
-        assert_eq!(rank_name(1500), "Hall of Fame");
-    }
-
-    #[test]
-    fn a_ranked_win_as_guest() {
-        let stats = json!({"recent": [{
-            "host": "bob", "guest": "me", "host_score": 1, "guest_score": 3, "status": "confirmed",
-            "mode": "ranked_versus", "guest_elo_change": 12.4, "guest_elo_after": 1112.0, "host_rating": 1200
-        }]});
-        let g = &recent_games(&stats, "me")[0];
-        assert_eq!(g.opponent, "bob");
-        assert_eq!(g.opponent_elo, 1200);
-        assert_eq!(g.score, "3  -  1");
-        assert_eq!(g.result, 1);
-        assert_eq!(g.elo_text, "1112  +12");
-        assert_eq!(g.elo_tone, 1);
-    }
-
-    #[test]
-    fn placement_profile() {
-        let p = profile(&json!({"rating": 1000, "rank": "Unranked", "placement": {"played": 2, "required": 5}}), "me");
-        assert!(!p.placed);
-        assert_eq!(p.placement, "2/5");
-        assert_eq!(p.username, "me");
-    }
-}

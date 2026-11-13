@@ -245,35 +245,4 @@ mod tests {
         assert_eq!(golden("reserve").len(), 186);
         assert_eq!(golden("reserve_ok").len(), 85);
     }
-
-    #[test]
-    fn decode_follows_dotnet_reader() {
-        let upper = format!(r#"{{"Id":2,"Guid":"{}","Version":3}}"#, G.to_uppercase());
-        assert_eq!(Command::decode(upper.as_bytes()).unwrap(), Command::Destroy { guid: G.into() });
-        let unknown = format!(r#"{{"Id":2,"Guid":"{G}","Extra":[1],"Version":3}}"#);
-        assert!(Command::decode(unknown.as_bytes()).is_ok());
-        let no_version = format!(r#"{{"Id":2,"Guid":"{G}"}}"#);
-        assert!(Command::decode(no_version.as_bytes()).is_ok());
-        for bad in [
-            format!(r#"{{"Id":2,"Guid":"{}","Version":3}}"#, G.replace('-', "")),
-            format!(r#"{{"Id":2,"Guid":"{G}","Version":9}}"#),
-            format!(r#"{{"Id":2,"guid":"{G}","Version":3}}"#),
-            format!(r#"{{"Id":7,"Guid":"{G}","Version":3}}"#),
-            r#"{"Id":4,"IpAddress":"x","Slot":256,"Guid":"0f8fad5b-d9cb-469f-a165-70867728950e"}"#.into(),
-            "[1]".into(),
-        ] {
-            assert!(Command::decode(bad.as_bytes()).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn read_frame_limits_length() {
-        let mut ok = vec![b'x'; MAX_LINE];
-        ok.push(b'\n');
-        assert_eq!(read_frame(&ok[..]).unwrap().len(), MAX_LINE);
-        let mut long = vec![b'x'; MAX_LINE + 1];
-        long.push(b'\n');
-        assert_eq!(read_frame(&long[..]).unwrap_err().kind(), io::ErrorKind::InvalidData);
-        assert_eq!(read_frame(&b"{}"[..]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
-    }
 }

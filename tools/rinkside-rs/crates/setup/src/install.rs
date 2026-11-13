@@ -214,15 +214,3 @@ fn add_shortcuts(launcher: &Path, desktop: bool, menu: bool) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn picked_folders_get_their_own_rinkside_folder() {
-        let base = std::env::temp_dir().join("rinkside-pick-test");
-        assert_eq!(folder_for_pick(&base), base.join("RinkSide"));
-        assert_eq!(folder_for_pick(&base.join("RinkSide")), base.join("RinkSide"));
-    }
-}

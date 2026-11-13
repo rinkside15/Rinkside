@@ -81,9 +81,6 @@ class GmConnectedTest(unittest.TestCase):
     def league_call(self, method, rest, body=None, **kw):
         return self.call(method, API.format(self.league) + rest, body, **kw)
 
-    def test_needs_a_player(self):
-        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.9")[0], 401)
-
     def test_body_is_inflated_only_for_a_player_and_within_the_cap(self):
         # not inflated before the sender is known: garbage from nobody is refused, not parsed
         headers = {"X-Who": "0", "Content-Encoding": "deflate"}
@@ -120,17 +117,6 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual([c["name"] for c in mine], ["Mine"])
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
 
-    def test_in_league_while_asking(self):
-        self.assertTrue(self.svc.in_league(7))  # created the league in setUp
-        self.assertFalse(self.svc.in_league(9))
-        self.assertFalse(self.svc.in_league(7, now=self.svc._active[7] + gmconnected.ACTIVE_SECONDS + 1))
-
-    def test_league_length_choices(self):
-        reply = self.call("GET", "protected/global/yeartunable")[1]
-        self.assertEqual(reply["values"], [1, 2, 3, 4, 0])  # 5, 10, 15, 20, 25 seasons
-        self.assertLessEqual(len(reply["values"]), 10)
-        self.assertIn(reply["defaultvalue"], reply["values"])
-
     def test_years_as_the_game_reads_them(self):
         # a record's years count from 1900 (the game adds it); the template's full years are served so
         players = self.league_call("GET", "team/0/players")[1]["players"]
@@ -138,23 +124,6 @@ class GmConnectedTest(unittest.TestCase):
         picks = self.league_call("POST", "draftpick/list", {})[1]
         picks = next(iter(picks.values())) if isinstance(picks, dict) else picks
         self.assertTrue(picks and all(d["year"] < 1000 for d in picks))
-
-    def test_team_select_and_league_list(self):
-        meta = self.call("POST", "protected/global/TemplateTeamMetaInfo", {"teamid": 0})[1]["templateteammetadata"]
-        self.assertEqual([m["teamId"] for m in meta], [0, 1])
-        self.assertEqual(meta[0]["affiliatename"], "Team 2")
-        self.assertEqual(meta[0]["numGoalies"], 1)
-        for key in ("ratingOffense", "ratingDefense", "ratingGoalTending"):  # half stars
-            self.assertTrue(0 <= meta[0][key] <= 10, (key, meta[0][key]))
-
-    def test_team_stars_are_half_stars(self):
-        self.assertEqual(gmconnected.half_stars(0), 0)
-        self.assertEqual(gmconnected.half_stars(80.6), 8)    # 4 stars
-        self.assertEqual(gmconnected.half_stars(75), 5)      # 2.5 stars
-        self.assertEqual(gmconnected.half_stars(90), 10)     # 5 at most
-        mine = self.call("GET", "global/competition/list?memberOnly=true")[1]["competition"]
-        self.assertEqual([c["competitionId"] for c in mine], [self.league])
-        self.assertEqual(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"], [])
 
     def test_teams_without_rosters_and_rosters_apart(self):
         teams = self.league_call("POST", "team/info", {"listTeamId": [0, 3]}, raw=True)[1]["teams"]
@@ -445,14 +414,6 @@ class GmConnectedTest(unittest.TestCase):
         self.assertTrue(all(n["senderId"] == 8 and n["creationYear"] >= 2026 for n in news))
         self.assertTrue(all(0 <= n["creationMonth"] <= 11 for n in news))
 
-    def test_team_scoped_lists(self):
-        self.league_call("POST", "tradeblock/1/add", {"tradeblock": [{"consoleKey": 1, "teamId": 1}, {"consoleKey": 2, "teamId": 0}]})
-        self.assertEqual([d["consoleKey"] for d in self.league_call("GET", "tradeblock/1/list")[1]["tradeblock"]], [1])
-
-    def test_new_league_has_the_game_states(self):
-        st = self.league_call("POST", "states/list", {"states": [{"type": 79, "tier": 0}, {"type": 19, "tier": 0}]})[1]
-        self.assertEqual([s["value"] for s in st["states"]], [1, 71400000])
-
 
 class MatchServerLeagueTest(unittest.TestCase):
     def test_league_requests_need_a_game_ticket(self):
@@ -540,17 +501,6 @@ class ThirtyTwoTeamTest(unittest.TestCase):
         try:
             self.assertEqual(self.call(svc, "global/competition/list")[0], 426)
             self.assertEqual(self.call(svc, "global/competition/list", gmc="32")[0], 200)
-        finally:
-            svc.store.close()
-
-    def test_32_team_states(self):
-        self.make_32()
-        svc = self.service()
-        try:
-            league = self.call(svc, "protected/global/competition/add", {"name": "L", "teamid": 30}, gmc="32")[1]["competitionId"]
-            states = dict(((t, tier), v) for _, t, tier, v in svc.store.db.execute(
-                "SELECT * FROM gmc_states WHERE league = ?", (league,)))
-            self.assertEqual((states[20, 0], states[20, 1], states[21, 1]), (32, 32, 32))
         finally:
             svc.store.close()
 

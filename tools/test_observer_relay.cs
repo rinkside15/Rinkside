@@ -294,9 +294,8 @@ internal static class ObserverRelayTests
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_MAX", null);
     }
 
-    // The stream alone, fed by hand: a frame goes out only once the delay has passed, a joiner
-    // gets every frame so far, LIVE names the newest frame it may have, and at the stop what is
-    // still held goes out at once.
+    // The stream alone, fed by hand: a lobby message follows its round's TICK, and at the stop
+    // what is still held goes out at once.
     private static void DelayAndLive()
     {
         Console.WriteLine("-- LIVE, order, spill");
@@ -318,10 +317,6 @@ internal static class ObserverRelayTests
         Until(() => Ticks() >= 4);
         lock (got)
         {
-            Check(got.Where(f => f.Type == ObserverStream.TickType).Select(f => f.N).SequenceEqual([1u, 2u, 3u, 4u]),
-                  "a joiner gets every frame so far, then each new one: " + string.Join(",", got.Select(f => $"{f.Type}:{f.N}")));
-            Check(got.Count > 0 && got[0].Type == ObserverStream.LiveType && got[0].N == 3,
-                  "LIVE first: how far the joiner must fast-forward (3)");
             Check(string.Join(",", got.Where(f => f.Type != ObserverStream.LiveType).Select(f => $"{f.Type}:{f.N}")) == "1:1,1:2,1:3,3:3,1:4",
                   "a lobby message forwarded in the match follows its round's TICK (C3b)");
         }

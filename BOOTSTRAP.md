@@ -40,7 +40,10 @@ scripts\_ffx_sdk_configure.bat
 ::    the prebuilt dir the SDK configure looks for.
 scripts\_ffx_dll_build.bat
 
-:: 4. Re-configure (now imports the prebuilt FFX) + build + install the SDK.
+:: 4. Re-configure (now imports the prebuilt FFX) + build + install the SDK
+::    (Release and RelWithDebInfo; "_ffx_sdk_build_install.bat Release" builds
+::    only Release, which is all a release build links). Later configures keep
+::    the CMake cache unless it sets CMAKE_GENERATOR_PLATFORM.
 scripts\_ffx_sdk_configure.bat
 scripts\_ffx_sdk_build_install.bat
 

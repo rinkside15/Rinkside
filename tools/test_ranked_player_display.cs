@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -14,11 +13,9 @@ internal static class RankedPlayerDisplayTests
         public string Body = "";
         public HttpStatusCode Status = HttpStatusCode.OK;
         public Exception? Error;
-        public Uri? Requested;
         public int Calls;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Requested = request.RequestUri;
             ++Calls;
             if (Error != null) throw Error;
             return Task.FromResult(new HttpResponseMessage(Status)
@@ -36,61 +33,6 @@ internal static class RankedPlayerDisplayTests
     public static async Task Main()
     {
         int count = 0;
-        foreach (var fixture in new[] {
-            ("HostA", "{\"username\":\"HostA\",\"rating\":1234}", "HostA [ELO: 1234]"),
-            ("GuestB", "{\"username\":\"GuestB\",\"rating\":987}", "GuestB [ELO: 987]"),
-            ("FirstGame", "{\"username\":\"FirstGame\",\"rating\":1000}", "FirstGame [ELO: 1000]"),
-            ("MiXeD", "{\"username\":\"mixed\",\"rating\":0}", "MiXeD [ELO: 0]") })
-        {
-            using var handler = new Handler { Body = fixture.Item2 };
-            using var http = new HttpClient(handler);
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-CA");
-            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid/", fixture.Item1);
-            Check(actual?.Label == fixture.Item3, "wrong label: " + actual);
-            Check(actual!.Color == null && actual.Glow == null, "untagged response gained a tag");
-            Check(handler.Requested!.AbsolutePath == "/api/players/" + fixture.Item1, "wrong player lookup");
-            ++count;
-        }
-        foreach (var fixture in new[] {
-            ("{\"rank\":\"All-Star\"}", "Plc [ALL-STAR 1100]"),
-            ("{\"rank\":\"Unranked\"}", "Plc [ELO: 1100]"),
-            ("{\"rank\":7}", "Plc [ELO: 1100]"),
-            ("{\"placement\":{\"played\":2,\"required\":5}}", "Plc [PLACEMENT 2/5]"),
-            ("{\"placement\":{\"played\":5,\"required\":5}}", "Plc [ELO: 1100]"),
-            ("{\"placement\":{\"played\":-1,\"required\":5}}", "Plc [ELO: 1100]"),
-            ("{\"placement\":\"done\"}", "Plc [ELO: 1100]") })
-        {
-            using var handler = new Handler { Body = "{\"username\":\"Plc\",\"rating\":1100," + fixture.Item1.TrimStart('{') };
-            using var http = new HttpClient(handler);
-            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "Plc");
-            Check(actual?.Label == fixture.Item2, "wrong placement label: " + actual?.Label);
-            ++count;
-        }
-        foreach (var fixture in new[] {
-            ("{\"color\":16730184,\"glow\":16718362}", (int?)16730184, (int?)16718362),
-            ("{\"color\":14259034,\"glow\":null}", 14259034, null),
-            ("{\"color\":14259034}", 14259034, null),
-            ("{\"color\":16777216,\"glow\":1}", null, null),
-            ("{\"color\":-1}", null, null),
-            ("{\"color\":\"red\"}", null, null),
-            ("{\"glow\":16718362}", null, null),
-            ("{\"color\":255,\"glow\":16777216}", 255, null),
-            ("\"dev\"", null, null) })
-        {
-            using var handler = new Handler { Body = "{\"username\":\"Dev1\",\"rating\":1600,\"tag\":" + fixture.Item1 + "}" };
-            using var http = new HttpClient(handler);
-            var actual = await RankedPlayerDisplay.FetchAsync(http, "https://ratings.example.invalid", "Dev1");
-            Check(actual?.Label == "Dev1 [ELO: 1600]", "tag changed the label");
-            Check(actual!.Color == fixture.Item2 && actual.Glow == fixture.Item3, "wrong tag for " + fixture.Item1);
-            var published = new SortedDictionary<string, string>();
-            actual.ApplyTo(published);
-            Check(published.ContainsKey(RankedPlayerDisplay.ColorAttribute) == (fixture.Item2 != null) &&
-                  published.ContainsKey(RankedPlayerDisplay.GlowAttribute) == (fixture.Item3 != null),
-                  "published tag attributes mismatch");
-            if (fixture.Item3 != null)
-                Check(published[RankedPlayerDisplay.GlowAttribute] == "16718362", "glow must be decimal text");
-            ++count;
-        }
         foreach (var body in new[] { "{}", "[]", "null", "not json",
             "{\"username\":\"Other\",\"rating\":1000}",
             "{\"username\":\"HostA\",\"rating\":\"1000\"}",

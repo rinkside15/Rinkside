@@ -240,7 +240,7 @@ the first leaver a forfeit, which is the bug plan 7.6 describes. M1 only logs. M
 restarted relay has no state.
 
 **C# side, for the parallel track.**
-- Put the stdin-line parsing in a small dependency-free class, for example `ManagedCommand.Parse(string) -> Join(id, slot, ip) | Stop | Invalid(msg)`. Test it with the `tools/test_ranked_player_display.ps1` pattern.
+- Put the stdin-line parsing in a small dependency-free class, for example `ManagedCommand.Parse(string) -> Join(id, slot, ip) | Stop | Invalid(msg)`. `tools/test_managed_relay_smoke.ps1` checks it end to end.
 - Write stdout lines through one lock.
 - The stdin reader is its own background thread.
 - After `stop` or EOF, `Environment.Exit` within 2 s even if `Stopped` never fires.
@@ -351,9 +351,8 @@ Example:
 | Exit check | Evidence |
 |---|---|
 | Golden frames | Rust codec reproduces the section 4 lines byte for byte and parses the Blaze-shaped frames |
-| Supervision | Integration tests with `fake-relay`: reserve, ready, join Ok/Error, destroy frees the port only after exit, reset by protocol, crash holds the port, bind failure moves to the next port, hang killed after 5 s, node exit makes children exit |
-| Alert | 100-port range: alert at the 80th, one alert only, cleared below 70 |
-| Real relay | Opt-in test (`RINKSIDE_RELAY_EXE` set): reserve and destroy against a real managed ZamboniDedicated on loopback; RSS per relay recorded |
+| Supervision | Integration tests with `fake-relay`: reserve, ready, join Ok/Error, destroy frees the port only after exit, reset by protocol, crash holds the port, bind failure moves to the next port, hang killed after 5 s |
+| Real relay | `tools/test_orchestrator_e2e.ps1`: reserve, join and destroy against real managed ZamboniDedicated relays on loopback; node exit makes them exit; one port alert at 80% of the range, cleared after |
 | Rig | One-PC rig with Blaze (section 4 settings): an Online Team Play match plays to the end through the node |
 | Old path | `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` with no new warnings; positional `ZamboniDedicated` args unchanged |
 
@@ -375,7 +374,7 @@ Example:
   - The node reads it every 500 ms and POSTs whole lines (at most 64 KiB) to the match server's `/api/ticklog/<uuid>?offset=N` with `X-Node` and `X-Node-Mac` = HMAC-SHA256(node key, `rinkside-ticklog-v1` || uuid || offset_be64 || body). It uses the node key, not the server key, so a game host cannot post results. The match server reads the same `NodeKeysFile` (`--node-keys`).
   - The store appends at `offset` (a repeat is acknowledged, a gap gets 409 and its size) to `<uuid>.jsonl`, keeps files 14 days and caps a match at 64 MB (`tools/matchserver/ticklogs.py`).
   - The relay never waits: it writes its own file. While the store is down the node retries with backoff up to 30 s. The unshipped part is capped at `backlog_bytes` per match; older lines are skipped, counted, and marked with a `{"k":"ship_gap","dropped":N}` line. After the relay exits, an unreachable store is retried for 10 min, then the log is dropped and counted. The directory is deleted either way.
-  - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by file and by frame; shipping through a store outage), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
+  - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by frame), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
 - Not built: alert frames; Blaze's own drain trigger; shipping logs left on disk by a node that crashed.
 
 **M3: referees (plan Phase 3; needs the client's server mode, plan 2.7).**

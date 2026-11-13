@@ -89,10 +89,10 @@ When the Blaze connection closes, the observer is removed silently. A player nam
 ### 4.5 Blaze check (runnable)
 
 `tools/test_observers.cs` + `tools/test_observers.ps1`, following `test_gm_security`. It must cover:
-- the token vector (section 2);
 - that a mismatched name or gameId is refused;
-- that the roster builder orders players by slot and appends the observer;
 - that `Watchers()` includes observers while the player-only paths do not.
+
+The token vector is checked by the relay check (5.4), and the roster order by `otp_match.ps1 -Observer` (a wrong order desyncs the observer's digests).
 
 ## 5. Relay side (`tools/zamboni/ZamboniDedicated`)
 
