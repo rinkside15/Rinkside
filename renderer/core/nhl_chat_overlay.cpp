@@ -23,6 +23,7 @@
 #include "src/chat.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
+#include "src/spectate_ui.h"
 #include "src/voice.h"
 
 namespace nhl::ui {
@@ -200,6 +201,9 @@ void DrawUpdateNotice(ImGuiIO& io) {
     shown = notice;
     shown_at = now;
   }
+  // In a match the scorebug shows it in its own drop-down message: the card is only the
+  // fallback (menus, the shootout scorebug), and stays away for this text.
+  if (nhl::spectate_ui::HudShowsNotices()) shown_at = -1e9;
   const double age = now - shown_at;
   if (age >= kNoticeSeconds + kFadeSeconds) return;
   const float alpha = age > kNoticeSeconds ? float(1.0 - (age - kNoticeSeconds) / kFadeSeconds) : 1.0f;

@@ -326,6 +326,11 @@ constexpr const char *kStateUrl = "game/rinkside/rsstate.swf";  // fe/ion/game/r
 constexpr const char *kCmdUrl = "game/rinkside/rscmd_";         // + name + ".swf"
 constexpr const char *kHudFont = "EA HelveticaNeue Con Bold";   // the scorebug's own font
 constexpr const char *kMarker = "rsSpecPatched";  // in every patched movie's constants
+// overlay_0 loads the state as rshud.big instead: the host then knows the scorebug is up
+// and showing notices (spectate_ui::HudShowsNotices), so the overlay card stays away.
+constexpr const char *kHudStateUrl = "game/rinkside/rshud.swf";
+constexpr size_t kNoticeBytes = 192;  // the notice's fixed-size record in the state movie
+constexpr int kNoticeTicks = 15;      // seconds (interval ticks) the scorebug holds the notice
 
 using K = Script;
 
@@ -537,10 +542,23 @@ Bytes WithLiveGames(const Bytes &original) {
 //     if (_global.rsHudTimer != undefined) clearInterval(_global.rsHudTimer);
 //     _global.rsHudTimer = setInterval(function () {
 //       var h = _global.rsSpecHud;
-//       if (!_global.isOnline()) { h._visible = false; return; }
-//       h.createEmptyMovieClip("rsLoad", 3).loadMovie(kStateUrl);
+//       if (!_global.isOnline() && !notice) { h._visible = false; return; }
+//       h.createEmptyMovieClip("rsLoad", 3).loadMovie(notice ? kHudStateUrl : kStateUrl);
 //       var st = _global.rsSpec;
-//       if (!st.on) { h._visible = false; return; }
+//       if (notice) {   // overlay_0: the update notice in the scorebug's own drop-down
+//         var o = h._parent.cOverlay, g = _global;
+//         if (st.nid && st.nid != g.rsNoticeId && o.updateClockMessage &&
+//             o.mPanelState != 2 /* PANEL_STATE_MSG: the game's own message */ && !o.m_isHidden) {
+//           g.rsNoticeId = st.nid; g.rsNoticeText = st.notice; g.rsNoticeLeft = kNoticeTicks;
+//           o.updateClockMessage(st.notice, "1");
+//           h.createEmptyMovieClip("rsAck", 4).loadMovie(kCmdUrl + "notice.swf");
+//         } else if (g.rsNoticeLeft) {
+//           g.rsNoticeLeft = g.rsNoticeLeft - 1;
+//           if (!g.rsNoticeLeft && o.mPanelState == 2 && o.mExtendedMessageText == g.rsNoticeText)
+//             o.updateClockMessage("", "0");   // ours still up: the game's own hide
+//         }
+//       }
+//       if (!_global.isOnline() || !st.on) { h._visible = false; return; }
 //       var p = h._parent.bg || h._parent.mcClockText;   // under the scorebug
 //       if (p) { h._x = p._x; h._y = p._y + p._height + 4; }
 //       h.tag.text = ltxt("RS_SPECTATING") + "  " +
@@ -551,9 +569,10 @@ Bytes WithLiveGames(const Bytes &original) {
 //       h._visible = true;
 //     }, 1000);
 //   })(this);
-Bytes WithSpectatingTag(const Bytes &original) {
+Bytes WithSpectatingTag(const Bytes &original, bool notice) {
   AptFile file(original);
   Require(file, {"mcClockText", "updateScore"}, "scorebug");
+  if (notice) Require(file, {"updateClockMessage", "mPanelState", "mExtendedMessageText", "m_isHidden"}, "scorebug");
   const size_t at = file.Aligned();
   Script a(file, at);
   RunOnce(a, true, 6, [&] {
@@ -578,12 +597,49 @@ Bytes WithSpectatingTag(const Bytes &original) {
       const size_t f = a.Begin({}, 7);
       const unsigned hide = a.Label(), have = a.Label(), placed = a.Label(),
                      catching = a.Label(), joined = a.Label();
+      auto offline = [&] {
+        a.Int(0).Reg(2).S("isOnline").Op({K::kCallMethod, K::kNot});
+        a.Branch(K::kIf, hide);
+      };
       a.Reg(2).Mem("rsSpecHud").Set(3);
-      a.Int(0).Reg(2).S("isOnline").Op({K::kCallMethod, K::kNot});
-      a.Branch(K::kIf, hide);
-      a.S(kStateUrl);
+      if (!notice) offline();
+      a.S(notice ? kHudStateUrl : kStateUrl);
       LoadInto(a, "rsLoad", 3, [&] { a.Reg(3); });
       a.Reg(2).Mem("rsSpec").Set(4);
+      if (notice) {
+        const unsigned count = a.Label(), noticed = a.Label();
+        a.Reg(3).Mem("_parent").Mem("cOverlay").Set(5);
+        a.Reg(4).Mem("nid").Op({K::kNot});
+        a.Branch(K::kIf, count);
+        a.Reg(4).Mem("nid").Reg(2).Mem("rsNoticeId").Op({K::kEquals});
+        a.Branch(K::kIf, count);
+        a.Reg(5).Mem("updateClockMessage").Op({K::kNot});
+        a.Branch(K::kIf, count);
+        a.Reg(5).Mem("mPanelState").Int(2).Op({K::kEquals});
+        a.Branch(K::kIf, count);
+        a.Reg(5).Mem("m_isHidden");
+        a.Branch(K::kIf, count);
+        a.Reg(2).S("rsNoticeId").Reg(4).Mem("nid").Op({K::kSetMember});
+        a.Reg(2).S("rsNoticeText").Reg(4).Mem("notice").Op({K::kSetMember});
+        a.Reg(2).S("rsNoticeLeft").Int(kNoticeTicks).Op({K::kSetMember});
+        a.S("1").Reg(4).Mem("notice").Int(2).Reg(5).CallPop("updateClockMessage");
+        a.S(std::string(kCmdUrl) + "notice.swf");
+        LoadInto(a, "rsAck", 4, [&] { a.Reg(3); });
+        a.Branch(K::kJump, noticed);
+        a.Bind(count);
+        a.Reg(2).Mem("rsNoticeLeft").Op({K::kNot});
+        a.Branch(K::kIf, noticed);
+        a.Reg(2).S("rsNoticeLeft").Reg(2).Mem("rsNoticeLeft").Int(-1).Op({K::kAdd, K::kSetMember});
+        a.Reg(2).Mem("rsNoticeLeft");
+        a.Branch(K::kIf, noticed);
+        a.Reg(5).Mem("mPanelState").Int(2).Op({K::kEquals, K::kNot});
+        a.Branch(K::kIf, noticed);
+        a.Reg(5).Mem("mExtendedMessageText").Reg(2).Mem("rsNoticeText").Op({K::kEquals, K::kNot});
+        a.Branch(K::kIf, noticed);
+        a.S("0").S("").Int(2).Reg(5).CallPop("updateClockMessage");
+        a.Bind(noticed);
+        offline();
+      }
       a.Reg(4).Mem("on").Op({K::kNot});
       a.Branch(K::kIf, hide);
       a.Reg(3).Mem("_parent").Set(5);
@@ -934,7 +990,7 @@ Bytes WithWatchRequests(const Bytes &original) {
 }
 
 // rsstate.big: a movie whose one action is
-//   _global.rsSpec = {on, catching, watchers, cam, pending, failed, go};
+//   _global.rsSpec = {on, catching, watchers, cam, pending, failed, go, nid, notice};
 // or, with no state, an inert movie (the command files). Built on a small menu movie
 // (`base`, whose own frame items it drops) so it has the 1:7 format the scripts use.
 // Every state gives the same size (the values are 4-byte pushes): the device reports the
@@ -948,7 +1004,13 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
     a.S("on").Long(state->on).S("catching").Long(state->catching);
     a.S("watchers").Long(state->watchers).S("cam").Long(state->camera);
     a.S("pending").Long(state->pending).S("failed").Long(state->failed).S("go").Long(state->go);
-    a.Int(7).Op({K::kInitObject, K::kSetMember});
+    // The text is a fixed-size record, NUL-padded (Apt reads up to the first NUL), so the
+    // movie keeps its size.
+    std::string notice = state->notice.size() < kNoticeBytes ? state->notice
+                                                              : state->notice.substr(0, kNoticeBytes - 4) + "...";
+    notice.resize(kNoticeBytes, '\0');
+    a.S("nid").Long(state->notice_id).S("notice").S(notice);
+    a.Int(9).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

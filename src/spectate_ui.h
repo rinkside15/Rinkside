@@ -19,4 +19,8 @@ namespace nhl::spectate_ui {
 // serve instead of the file, or nullptr to serve the file.
 std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path);
 
+// True while the match scorebug (overlay_0) is loaded and polling rshud.big: it shows the
+// update notice in its own drop-down message, so the overlay card need not.
+bool HudShowsNotices();
+
 }  // namespace nhl::spectate_ui

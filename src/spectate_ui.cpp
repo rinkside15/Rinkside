@@ -3,7 +3,9 @@
 #include "src/spectate_ui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <mutex>
 #include <string>
 
@@ -11,6 +13,7 @@
 #include <rex/logging.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/chat.h"
 #include "src/online/observer.h"
 #include "src/spectate_ui_assets.h"
 
@@ -23,6 +26,15 @@ bool g_failed = false;       // under g_mutex: a Watch join ended without specta
 // The last state movie built, reused while the state stays the same (opens come every second).
 nhl::branding::SpectateState g_last;
 std::shared_ptr<const std::vector<uint8_t>> g_last_movie;
+std::string g_notice;  // under g_mutex: the last notice text served
+int g_notice_id = 0;   // under g_mutex: grows with each new text
+// When overlay_0 (the match scorebug) last loaded the state, in steady-clock ms.
+std::atomic<int64_t> g_hud_at{INT64_MIN / 2};
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 nhl::branding::SpectateState Current() {
   nhl::branding::SpectateState s;
@@ -39,6 +51,13 @@ nhl::branding::SpectateState Current() {
   g_was_pending = s.pending;
   s.failed = g_failed;
   g_failed = false;
+  std::string title;
+  const std::string text = nhl::chat::UpdateNotice(&title);
+  const std::string notice = text.empty() ? "" : title + ": " + text;
+  if (notice != g_notice && !notice.empty()) ++g_notice_id;
+  g_notice = notice;
+  s.notice = notice;
+  s.notice_id = notice.empty() ? 0 : g_notice_id;
   return s;
 }
 
@@ -53,6 +72,11 @@ std::string Command(const std::string &lower) {
 }
 
 void Run(const std::string &command) {
+  if (command == "notice") {  // the scorebug put the notice in its drop-down
+    std::lock_guard lock(g_mutex);
+    REXLOG_INFO("[native-notice] scorebug shows notice {}: {}", g_notice_id, g_notice);
+    return;
+  }
   if (!nhl::observer::Active()) {
     REXLOG_WARN("[spectate-ui] {} ignored: not spectating", command);
     return;
@@ -113,14 +137,17 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
   std::transform(lower.begin(), lower.end(), lower.begin(),
                  [](unsigned char c) { return char(c == '/' ? '\\' : std::tolower(c)); });
   if (lower.find("rinkside\\rs") == std::string::npos) return nullptr;
-  if (lower.ends_with("rinkside\\rsstate.big")) {
+  const bool hud = lower.ends_with("rinkside\\rshud.big");
+  if (hud) g_hud_at.store(NowMs(), std::memory_order_relaxed);
+  if (hud || lower.ends_with("rinkside\\rsstate.big")) {
     std::lock_guard lock(g_mutex);
     const auto state = Current();
     if (!g_last_movie || !(state == g_last)) {
       auto movie = nhl::branding::SpectateStateMovie(state);
       if (!movie) return nullptr;  // the file on disk: nothing on, nothing pending
-      REXLOG_INFO("[spectate-ui] menus told: on {} go {} catching {} pending {} failed {} watchers {} cam {}",
-                  state.on, state.go, state.catching, state.pending, state.failed, state.watchers, state.camera);
+      REXLOG_INFO("[spectate-ui] menus told: on {} go {} catching {} pending {} failed {} watchers {} cam {} notice {}",
+                  state.on, state.go, state.catching, state.pending, state.failed, state.watchers, state.camera,
+                  state.notice_id);
       g_last = state;
       g_last_movie = std::move(movie);
     }
@@ -129,5 +156,7 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
   if (const std::string command = Command(lower); !command.empty()) Run(command);
   return nullptr;  // the inert movie on disk
 }
+
+bool HudShowsNotices() { return NowMs() - g_hud_at.load(std::memory_order_relaxed) < 3000; }
 
 }  // namespace nhl::spectate_ui

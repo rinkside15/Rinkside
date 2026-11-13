@@ -71,7 +71,32 @@ through file opens, which the loose-tree device sees:
 Off when there is nothing to show: the game browser changes only rows with `RSLIVE="1"`
 (set only by a spectate-capable Blaze); the tag, the spectator items and the watchers line
 show only when `rsSpec` says so, which needs a spectating role or `RSWCH`; offline the
-scorebug does not poll (`_global.isOnline()`).
+scorebug does not poll (`_global.isOnline()`). The match scorebug (overlay_0) is the
+exception: it polls in every match, for the update notice below.
+
+### Update notice on the scorebug (verified, run `native-1`)
+
+In a match the update notice ("Update ready: Finish your match, then restart RinkSide.") shows
+in the scorebug's own drop-down message, the band the game drops under the clock for its
+messages (overlay_0 `cOverlay.updateClockMessage(text, "1")`, what the game's overlay update
+category 7 calls; `"0"` puts it away, restoring a power-play panel if one was up).
+
+- **Trigger.** overlay_0 loads the state as `rshud.big` (not `rsstate.big`); the state
+  carries `nid` (grows with each new notice text, 0 for none) and `notice` (title: text, a
+  fixed 192-byte NUL-padded record so the movie keeps its size). Each second, a new `nid`
+  shows once, when the scorebug is up (`!m_isHidden`) and not showing a message of the
+  game's own (`mPanelState != 2`); it is put away 15 s later only if the band still holds
+  our text. The show loads `rscmd_notice.big`, which logs `[native-notice] scorebug shows
+  notice <id>: <text>`.
+- **Fit.** The band holds ~50 characters; longer text scrolls once, as the game's own long
+  messages do, and ends showing its tail.
+- **Overlay card.** `spectate_ui::HudShowsNotices()` is true while overlay_0 polled in the
+  last 3 s; the card then stays away for that text. It still shows in the menus (where
+  the ticker also carries Blaze's drain message), under the shootout scorebug (overlay_27,
+  which has no drop-down message) and wherever no overlay_0 is loaded.
+- **Determinism.** Only the scorebug's movie clips change. The two copies showed the notice
+  a second apart and stayed identical from kickoff (`runs\native-1\digest_p1_p2.txt`;
+  [sync-check] 0 differed).
 
 ### Texts (`tools/spectate_texts.py`)
 

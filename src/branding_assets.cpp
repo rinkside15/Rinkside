@@ -2177,8 +2177,9 @@ void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesys
   };
   static const Patch kPatches[] = {
       {"fe/ion/online/screens/matchmaking/gamebrowser.big", WithLiveGames, false},
-      {"fe/ion/game/overlays/overlay_0.big", WithSpectatingTag, true},
-      {"fe/ion/game/overlays/overlay_27.big", WithSpectatingTag, true},
+      {"fe/ion/game/overlays/overlay_0.big", [](const Bytes &b) { return WithSpectatingTag(b, true); }, true},
+      // The shootout scorebug has no drop-down message: the overlay card shows notices there.
+      {"fe/ion/game/overlays/overlay_27.big", [](const Bytes &b) { return WithSpectatingTag(b, false); }, true},
       {"fe/ion/game/menus/onlinepauselimited.big",
        [](const Bytes &b) { return WithSpectatorMenu(b, "objOnlineLimitedPauseMenu"); }, false},
       {"fe/ion/game/menus/offlinepause.big",
@@ -2212,7 +2213,8 @@ void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesys
     const auto dir = cache / "fe/ion/game/rinkside";
     const SpectateState none;
     Write(dir / "rsstate.big", StateMovie(base, &none));
-    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave"})
+    Write(dir / "rshud.big", StateMovie(base, &none));
+    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave", "notice"})
       Write(dir / (std::string("rscmd_") + cmd + ".big"), StateMovie(base, nullptr));
   } catch (const std::exception &e) {
     REXLOG_WARN("[spectate-ui] state movies unavailable: {}", e.what());
