@@ -207,6 +207,10 @@ LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every vis
 # Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 # The rest (watchers, the rink flag) may be up to LOBBIES_CACHE_TTL old.
 LOBBIES_INPUTS = ("/api/server/presence", "/api/live", "/api/server/telemetry")
+# scrypt's n for the account passwords: the stored hashes were made with it, so it never changes
+# (the tests lower it).
+PASSWORD_COST = 2**14
+ONLINE_CACHE_TTL = 2.0 # /api/online is rebuilt at most this often (every game polls it every 10 s)
 MAX_LEAGUE_BODY = 16 << 20    # a GM Connected advance uploads every team's players
 # A game ticket lasts three days of play: a game left running past a day lost its league
 # service (GM Connected answered "not signed in": "server not available" until a restart).
@@ -436,7 +440,7 @@ class Accounts:
 
     @staticmethod
     def _hash_password(password: str, salt: bytes) -> bytes:
-        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+        return hashlib.scrypt(password.encode(), salt=salt, n=PASSWORD_COST, r=8, p=1, dklen=32)
 
     @staticmethod
     def _hash_token(token: str) -> bytes:
@@ -814,7 +818,7 @@ class Accounts:
                 chunk = names[i:i + 500]
                 rows = self._db.execute(
                     "SELECT username, discord_avatar FROM users WHERE discord_avatar IS NOT NULL "
-                    "AND lower(username) IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()
+                    "AND username IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()  # NOCASE: its index
                 out.update((r[0].lower(), r[1]) for r in rows)
         return out
 
@@ -1495,6 +1499,7 @@ class Tunnel(threading.Thread):
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
         self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
+        self._voice_games = {}  # game id -> its endpoints in _voice (a voice packet's fan-out)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1618,6 +1623,22 @@ class Tunnel(threading.Thread):
     def _voice_playing(self, game_id: int) -> bool:
         return self.presence is not None and self.presence.game_playing(game_id)
 
+    def _voice_set(self, endpoint, entry: tuple) -> None:
+        old = self._voice.get(endpoint)
+        if old and old[0] != entry[0]:
+            self._voice_drop(endpoint)
+        self._voice[endpoint] = entry
+        self._voice_games.setdefault(entry[0], set()).add(endpoint)
+
+    def _voice_drop(self, endpoint) -> tuple | None:
+        old = self._voice.pop(endpoint, None)
+        if old:
+            game = self._voice_games[old[0]]
+            game.discard(endpoint)
+            if not game:
+                del self._voice_games[old[0]]
+        return old
+
     def _voice_join(self, data: bytes, endpoint, now: float) -> None:
         if len(data) < 17:
             return
@@ -1627,9 +1648,9 @@ class Tunnel(threading.Thread):
         side = data[17] if len(data) > 17 else 255
         user = self._verified.get(endpoint)
         for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
-            del self._voice[stale]  # games that went quiet without leaving
+            self._voice_drop(stale)  # games that went quiet without leaving
         if flags & 1:
-            old = self._voice.pop(endpoint, None)
+            old = self._voice_drop(endpoint)
             status = 3
             if old and user:
                 log.info("tunnel: voice: %s left game %s", user[1], old[0])
@@ -1645,24 +1666,25 @@ class Tunnel(threading.Thread):
         elif not self._voice_playing(game_id):
             # Voice is for the match only, in every mode: not the lobby before it (nor after it,
             # should the game go back to one). The game asks again every 2 s.
-            if self._voice.pop(endpoint, None):
+            if self._voice_drop(endpoint):
                 log.info("tunnel: voice: %s left game %s (not being played)", user[1], game_id)
             status = 4
         else:
             # A re-join (every 2 s) keeps the rate limit's tokens; only a new join is logged.
             old = self._voice.get(endpoint)
             if old and old[0] == game_id:
-                self._voice[endpoint] = (game_id, now, old[2], old[3], side, flags)
+                self._voice_set(endpoint, (game_id, now, old[2], old[3], side, flags))
             else:
-                self._voice[endpoint] = (game_id, now, 20.0, now, side, flags)
+                self._voice_set(endpoint, (game_id, now, 20.0, now, side, flags))
                 log.info("tunnel: voice: %s joined game %s", user[1], game_id)
             status = 0
         entries = []
         if status == 0:
             # Everyone else of the match: the in-match players list (both sides, voice on or off).
-            for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+            for other in self._voice_games.get(game_id, ()):
+                _, seen, _, _, other_side, other_flags = self._voice[other]
                 other_user = self._verified.get(other)
-                if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+                if (other != endpoint and now - seen <= VOICE_TTL
                         and other_user and other_user[1].lower() in players):
                     entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1])
                                    + bytes((other_side, 0 if other_flags & 2 else 1)))
@@ -1686,9 +1708,10 @@ class Tunnel(threading.Thread):
             return
         self._voice[endpoint] = (entry[0], entry[1], tokens - 1, now, entry[4], entry[5])
         body = struct.pack("<QQ", game_id, self._xuid(user[1])) + _name16(user[1]) + struct.pack("<HBB", seq, flags, 0) + payload
-        for other, (other_game, seen, _, _, other_side, other_flags) in list(self._voice.items()):
+        for other in self._voice_games.get(game_id, ()):
+            _, seen, _, _, other_side, other_flags = self._voice[other]
             other_user = self._verified.get(other)
-            if (other != endpoint and other_game == game_id and now - seen <= VOICE_TTL
+            if (other != endpoint and now - seen <= VOICE_TTL
                     and other_user and other_user[1].lower() in players
                     and _hears(entry[4], entry[5], other_side, other_flags)):
                 self._send(11, body, other)
@@ -3216,11 +3239,26 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 players_cache[:] = [time.monotonic(), seen, rows]
             return rows
 
-    def online_listing() -> dict:
-        """Who is online: signed in recently (RinkSide or the game's menus) or in a game
-        through the tunnel. `in_game` counts every game in the tunnel, signed in or not."""
+    # /api/online, as /api/lobbies: [built at (monotonic), JSON bytes]
+    online_cache: list = [float("-inf"), b""]
+    online_lock = threading.Lock()
+
+    def online_raw() -> bytes:
+        with online_lock:
+            if time.monotonic() - online_cache[0] >= ONLINE_CACHE_TTL:
+                online_cache[:] = [time.monotonic(), json.dumps(online_listing()).encode()]
+            return online_cache[1]
+
+    def online_names() -> tuple[set[str], set[str]]:
+        """(in a game through the tunnel, online): online is signed in recently (RinkSide or the
+        game's menus) or in a game."""
         playing = set(tunnel.online_users()) if tunnel else set()
-        names = sorted(set(accounts.seen_recently()) | playing, key=str.lower)
+        return playing, set(accounts.seen_recently()) | playing
+
+    def online_listing() -> dict:
+        """Who is online (online_names). `in_game` counts every game in the tunnel, signed in or not."""
+        playing, names = online_names()
+        names = sorted(names, key=str.lower)
         pics = accounts.avatars(names)
         return {"players": [{"username": n, "in_game": n in playing, "avatar": pics.get(n.lower(), ""),
                              "status": status_of(n, n in playing, True)} for n in names],
@@ -3357,10 +3395,26 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             target = (WEB_ROOT / rel).resolve()
             if WEB_ROOT not in target.parents or not target.is_file():
                 return False
+            st = target.stat()
+            etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            # A page is checked on every visit; the files it loads have no version in their names,
+            # so a changed one shows within the hour.
+            cache = "no-cache" if target.suffix == ".html" else "public, max-age=3600"
+            # Caddy's encode answers with "<etag>-gzip" (or -zstd), which comes back as is.
+            given = {re.sub(r'-(gzip|zstd)"$', '"', t.strip().removeprefix("W/"))
+                     for t in self.headers.get("If-None-Match", "").split(",")}
+            if etag in given:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                return True
             raw = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", WEB_TYPES.get(target.suffix, "application/octet-stream"))
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(raw)
             return True
@@ -3502,6 +3556,16 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 return forwarded.split(",")[-1].strip()
             return peer
 
+        def _conn(self) -> str | None:
+            """The client's connection (ip:port): this one, or behind the local reverse proxy the one
+            it passes (X-RinkSide-Conn, tools/deploy/setup.sh) when its address is the forwarded one;
+            None from a proxy that does not pass it."""
+            peer, port = self.client_address[:2]
+            if peer not in ("127.0.0.1", "::1"):
+                return f"{peer}:{port}"
+            conn = self.headers.get("X-RinkSide-Conn", "")
+            return conn if conn and conn.rsplit(":", 1)[0].strip("[]") == self._ip() else None
+
         def _token(self) -> str:
             auth = self.headers.get("Authorization", "")
             return auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
@@ -3534,14 +3598,20 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         def _league(self, method: str) -> None:
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
             <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
+            import gmconnected  # only with a league template (MatchServer imports it then)
             raw = self._raw_body(MAX_LEAGUE_BODY)
-            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip())
+            big = len(raw or b"") >= gmconnected.TRIM_AFTER_BYTES
+            status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip(), self._conn())
+            raw = None
             out = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+            obj = None
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
             self.wfile.write(out)
+            if big:  # the upload and everything parsed from it are gone now
+                gmconnected.release_memory()
 
         def _rink_stream(self, game_id: str) -> None:
             """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
@@ -3732,7 +3802,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 elif method == "GET" and path == "/api/summary":
                     out = records.summary()
                     out["online"] = tunnel.online_count() if tunnel else 0
-                    out["players_online"] = len(online_listing()["players"])
+                    out["players_online"] = len(online_names()[1])
                     self._send(200, out)
                 elif method == "GET" and path == "/api/status":  # counts only, for the Discord bot's /status
                     blaze = presence.blaze()
@@ -3801,7 +3871,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                             self._user()
                         except ApiError:
                             pass
-                    self._send(200, online_listing())
+                    self._send_raw(200, online_raw())
                 elif method == "GET" and path.startswith("/api/players/"):
                     parts = [urllib.parse.unquote(p) for p in path[len("/api/players/"):].split("/")]
                     if len(parts) == 1:

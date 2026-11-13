@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -67,18 +68,45 @@ class GmConnectedTest(unittest.TestCase):
                                 {"name": "L", "teamid": 0, "settings": {"gametimeticklength": 2}})[1]["competitionId"]
 
     def tearDown(self):
-        self.svc.store.db.close()
+        self.svc.store.close()
         self.tmp.cleanup()
 
-    def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1"):
+    def call(self, method, path, body=None, who=7, raw=False, ip="127.0.0.1", conn=None):
         data = json.dumps(body).encode() if body is not None else b""
         headers = {"X-Who": str(who)}
         if raw:  # as the game sends it
             data, headers["Content-Encoding"] = zlib.compress(data), "deflate"
-        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, ip)
+        return self.svc.handle(method, "/nhl16_hm/2016/" + path, headers, data, ip, conn)
 
     def league_call(self, method, rest, body=None, **kw):
         return self.call(method, API.format(self.league) + rest, body, **kw)
+
+    def test_body_is_inflated_only_for_a_player_and_within_the_cap(self):
+        # not inflated before the sender is known: garbage from nobody is refused, not parsed
+        headers = {"X-Who": "0", "Content-Encoding": "deflate"}
+        self.assertEqual(self.svc.handle("POST", "/nhl16_hm/2016/global/competition/list", headers,
+                                         b"not deflate", "10.0.0.9")[0], 401)
+        bomb = zlib.compress(b"[" + b" " * (gmconnected.MAX_BODY + 1) + b"]")
+        self.assertLess(len(bomb), 64 << 10)
+        headers["X-Who"] = "7"
+        self.assertEqual(self.svc.handle("POST", "/nhl16_hm/2016/" + API.format(self.league) + "team/info",
+                                         headers, bomb, "10.0.0.9")[0], 413)
+        raw_deflate = zlib.compressobj(wbits=-15)
+        body = raw_deflate.compress(json.dumps({"listTeamId": [1]}).encode()) + raw_deflate.flush()
+        teams = self.svc.handle("POST", "/nhl16_hm/2016/" + API.format(self.league) + "team/info",
+                                headers, body, "10.0.0.9")[1]["teams"]
+        self.assertEqual([t["teamId"] for t in teams], [1])
+
+    def test_ticketless_request_is_its_connections_player(self):
+        # behind one address, a ticketless request is the player whose ticket came on its connection
+        self.call("GET", "global/competition/list", who=8, ip="10.0.0.5", conn="10.0.0.5:4001")
+        self.call("GET", "global/competition/list", who=9, ip="10.0.0.5", conn="10.0.0.5:4002")
+        self.call("POST", "protected/global/competition/add", {"name": "Eight", "teamid": 1}, who=0,
+                  ip="10.0.0.5", conn="10.0.0.5:4001")
+        mine = self.call("GET", "global/competition/list?memberOnly=true", who=8)[1]["competition"]
+        self.assertEqual([c["name"] for c in mine], ["Eight"])
+        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.5",
+                                   conn="10.0.0.5:4003")[0], 401)
 
     def test_ticketless_request_on_a_kept_connection(self):
         # the game sends its ticket on a connection's first request only: a later one from that
@@ -242,7 +270,7 @@ class GmConnectedTest(unittest.TestCase):
 
     def test_only_a_few_leagues_stay_parsed(self):
         leagues = [self.league] + [self.call("POST", "protected/global/competition/add", {"name": f"L{n}", "teamid": 0})[1]
-                                   ["competitionId"] for n in range(4)]
+                                   ["competitionId"] for n in range(gmconnected.Store.CACHED_LEAGUES + 1)]
         for league in leagues:
             self.call("GET", API.format(league) + "team/0/players")
         cached = {key[0] for key in self.svc.store.cache}
@@ -322,6 +350,60 @@ class GmConnectedTest(unittest.TestCase):
         # Someone who isn't a member invites nobody anywhere.
         self.assertEqual(self.svc.note_invite(11, 12, text), [])
 
+    def test_tunnel_calls_never_wait_for_a_league_request(self):
+        # the tunnel thread asks league_mates and note_invite: a long league request holding the
+        # store must not freeze every tunneled game
+        self.league_call("GET", "member/2/join", who=8)
+        held, release = threading.Event(), threading.Event()
+
+        def long_request():
+            with self.svc.store.tx():
+                held.set()
+                release.wait(10)
+        t = threading.Thread(target=long_request)
+        t.start()
+        held.wait(5)
+        try:
+            answers = []
+            caller = threading.Thread(target=lambda: answers.append(
+                (self.svc.league_mates(8, 7), self.svc.note_invite(7, 9, "join my league L"))))
+            caller.start()
+            caller.join(2)
+            self.assertEqual(answers, [(True, ["L"])])
+        finally:
+            release.set()
+            t.join(5)
+        def invites():
+            with self.svc.store.lock:
+                return self.svc.store.db.execute("SELECT sender FROM gmc_invites WHERE persona = 9").fetchall()
+        for _ in range(50):  # recorded once the request is done
+            if invites():
+                break
+            threading.Event().wait(0.05)
+        self.assertEqual(invites(), [(7,)])
+
+    def test_advance_snapshots_go_once_they_cannot_be_needed(self):
+        def snapshot_rows(league):
+            return self.svc.store.db.execute("SELECT COUNT(*) FROM gmc_tick_docs WHERE league = ?",
+                                             (league,)).fetchone()[0]
+        self.league_call("GET", "tickprocessing/start")
+        self.assertGreater(snapshot_rows(self.league), 0)
+        self.league_call("GET", "tickprocessing/end")  # done: nothing to restore
+        self.assertEqual(snapshot_rows(self.league), 0)
+        # An advance that never ended (the commissioner's game closed): its snapshot is kept for a
+        # restore, until it is a week old at a start.
+        other = self.call("POST", "protected/global/competition/add", {"name": "O", "teamid": 0})[1]["competitionId"]
+        for league in (self.league, other):
+            self.call("GET", API.format(league) + "tickprocessing/start")
+        self.svc.store.db.execute("UPDATE gmc_tick_info SET at = ? WHERE league = ?",
+                                  (time.time() - 8 * 86400, self.league))
+        self.svc.store.close()
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), self.svc.template_path,
+                                           self.svc.identify)
+        self.assertEqual(snapshot_rows(self.league), 0)
+        self.assertGreater(snapshot_rows(other), 0)
+        self.assertEqual(self.svc.store.db.execute("SELECT league FROM gmc_tick_info").fetchall(), [(other,)])
+
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
                 "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}
@@ -360,6 +442,16 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call({})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": "nope"})[0], 401)
             self.assertEqual(call({"X-RinkSide-Ticket": ticket}), (200, {"competition": []}))
+            # Through Caddy: the game's connection (X-RinkSide-Conn) names its ticketless requests'
+            # player; another connection from the same address is nobody, and so is a header that
+            # does not match the forwarded address.
+            proxied = {"X-Forwarded-For": "192.0.2.5", "X-RinkSide-Conn": "192.0.2.5:4001"}
+            self.assertEqual(call(dict(proxied, **{"X-RinkSide-Ticket": ticket}))[0], 200)
+            self.assertEqual(call(proxied)[0], 200)
+            self.assertEqual(call(dict(proxied, **{"X-RinkSide-Conn": "192.0.2.5:4002"}))[0], 401)
+            self.assertEqual(call({"X-Forwarded-For": "192.0.2.6", "X-RinkSide-Conn": "192.0.2.5:4001"})[0], 401)
+            # Without the header (a Caddy not yet updated): the address's last ticket, as before.
+            self.assertEqual(call({"X-Forwarded-For": "192.0.2.5"})[0], 200)
             # a player using GM Connected shows as playing it, not "In menus"
             self.assertTrue(server.gmc.in_league(server.accounts.xuid("Alice_1")))
             server.accounts._seen[uid] = ("Alice_1", __import__("time").time())  # signed in
@@ -369,7 +461,7 @@ class MatchServerLeagueTest(unittest.TestCase):
         finally:
             server.stop()
             server.accounts._db.close()
-            server.gmc.store.db.close()
+            server.gmc.store.close()
             tmp.cleanup()
 
 
@@ -410,7 +502,7 @@ class ThirtyTwoTeamTest(unittest.TestCase):
             self.assertEqual(self.call(svc, "global/competition/list")[0], 426)
             self.assertEqual(self.call(svc, "global/competition/list", gmc="32")[0], 200)
         finally:
-            svc.store.db.close()
+            svc.store.close()
 
     def test_leagues_of_30_teams_start_again_with_32(self):
         svc = self.service()  # a 30-team template
@@ -422,7 +514,7 @@ class ThirtyTwoTeamTest(unittest.TestCase):
         svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'newsItems', '1', '{\"id\": 1}')", (league,))
         svc.store.db.execute("INSERT INTO gmc_docs VALUES (?, 'tradeblock', '1', '{}')", (league,))
         svc.store.db.commit()
-        svc.store.db.close()
+        svc.store.close()
         self.make_32()
         svc = self.service()
         try:
@@ -443,7 +535,7 @@ class ThirtyTwoTeamTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT value FROM gmc_states WHERE league = ? AND type = 20 AND tier = 0",
                                         (league,)).fetchone()[0], 32)
         finally:
-            svc.store.db.close()
+            svc.store.close()
 
 
 class EntryDraftTest(unittest.TestCase):
@@ -469,7 +561,7 @@ class EntryDraftTest(unittest.TestCase):
         self.league = self.call("protected/global/competition/add", {"name": "D", "teamid": 1})[1]["competitionId"]
 
     def tearDown(self):
-        self.svc.store.db.close()
+        self.svc.store.close()
         self.tmp.cleanup()
 
     def call(self, path, body=None):
@@ -609,7 +701,7 @@ class StoreLockTest(unittest.TestCase):
         self.store = gmconnected.Store(os.path.join(self.dir.name, "g.db"))
 
     def tearDown(self):
-        self.store.db.close()
+        self.store.close()
         self.dir.cleanup()
 
     def in_thread(self, fn):
@@ -664,3 +756,90 @@ class StoreLockTest(unittest.TestCase):
         self.assertFalse(real.in_transaction)
         with self.store.tx() as db:  # the next request works
             self.assertEqual(db.execute("SELECT COUNT(*) FROM gmc_states").fetchone()[0], 0)
+
+
+class MemoryTest(unittest.TestCase):
+    """What GM Connected hands back to the OS (release_memory): the idle template, evicted leagues,
+    and big league requests."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "tpl.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(template(), f)
+        self.svc = gmconnected.GmConnected(os.path.join(self.tmp.name, "gmc.db"), self.path,
+                                           lambda h, ip: int(h.get("X-Who") or 0) or None)
+        self.trims = 0
+        self.real_release = gmconnected.release_memory
+        self.real_idle = gmconnected.TEMPLATE_IDLE_SECONDS
+        gmconnected.release_memory = self.count_trim
+
+    def tearDown(self):
+        gmconnected.release_memory = self.real_release
+        gmconnected.TEMPLATE_IDLE_SECONDS = self.real_idle
+        self.svc.store.close()
+        self.tmp.cleanup()
+
+    def count_trim(self):
+        self.trims += 1
+
+    def wait_for(self, done, seconds=5):
+        deadline = time.time() + seconds
+        while not done() and time.time() < deadline:
+            time.sleep(0.02)
+        return done()
+
+    def test_release_memory_is_safe_anywhere(self):
+        self.assertIsNone(self.real_release())  # malloc_trim on glibc, nothing elsewhere
+        self.assertIsNone(self.real_release())
+
+    def test_idle_template_is_dropped_and_its_team_count_kept(self):
+        gmconnected.TEMPLATE_IDLE_SECONDS = 0.05
+        self.assertEqual(self.svc.nhl_teams(), 2)
+        self.assertTrue(self.wait_for(lambda: self.svc._template is None))
+        self.assertEqual(self.trims, 1)
+        self.assertEqual(self.svc.nhl_teams(), 2)
+        self.assertIsNone(self.svc._template)  # every request checks the team count: no parse for it
+        self.assertEqual(len(self.svc.template()["teams"]), 4)  # parsed again when it is needed
+
+    def test_template_in_use_is_kept(self):
+        gmconnected.TEMPLATE_IDLE_SECONDS = 0.3
+        for _ in range(8):  # 0.8 s of use, more than twice the idle limit
+            self.assertIsNotNone(self.svc.template())
+            time.sleep(0.1)
+        self.assertEqual(self.trims, 0)
+        self.assertTrue(self.wait_for(lambda: self.svc._template is None))
+
+    def test_evicting_a_league_hands_memory_back(self):
+        store = self.svc.store
+        store.CACHED_LEAGUES = 1
+        store.used(1)
+        store.used(1)
+        self.assertEqual(self.trims, 0)
+        store.used(2)
+        self.assertEqual(self.trims, 1)
+
+    def test_big_league_requests_hand_memory_back(self):
+        server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+                                         gmc_template=self.path)
+        server.start()
+        try:
+            server.accounts.register("Alice_1", "correct horse", "127.0.0.1")
+            uid = server.accounts._db.execute("SELECT id FROM users WHERE username = 'Alice_1'").fetchone()[0]
+            ticket = server.accounts.new_game_ticket(uid)
+            url = f"http://127.0.0.1:{server.http_port}/nhl16_hm/2016/global/competition/list"
+
+            def post(size):
+                body = json.dumps({"pad": "x" * size}).encode()
+                req = urllib.request.Request(url, data=body, method="POST", headers={"X-RinkSide-Ticket": ticket})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+
+            self.assertEqual(post(1000), 200)
+            self.assertEqual(self.trims, 0)
+            self.assertEqual(post(gmconnected.TRIM_AFTER_BYTES), 200)
+            self.assertEqual(self.trims, 1)
+        finally:
+            server.stop()
+            server.accounts._db.close()
+            server.gmc.store.close()
