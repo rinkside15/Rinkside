@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace nhl::branding {
@@ -13,6 +14,10 @@ struct SpectateState {
   // go: load the match now (a spectator that joined it in progress skips the lobby screens).
   bool on = false, catching = false, pending = false, failed = false, go = false;
   int watchers = 0, camera = 0;
+  // The update notice for the scorebug's drop-down message (title: text); notice_id grows
+  // with each new text and is 0 while there is none.
+  int notice_id = 0;
+  std::string notice;
   bool operator==(const SpectateState &) const = default;
 };
 
