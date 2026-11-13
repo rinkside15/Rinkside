@@ -1,0 +1,5 @@
+#!/bin/sh
+# iptables for a container test: every rule is missing (-C fails); rules added go to a log.
+for a; do [ "$a" = -C ] && exit 1; done
+echo "$*" >> /run/iptables.log
+exit 0

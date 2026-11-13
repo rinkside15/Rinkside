@@ -1,0 +1,2 @@
+# The stubs run in Linux containers and Git Bash: LF, whatever core.autocrlf says.
+* text eol=lf

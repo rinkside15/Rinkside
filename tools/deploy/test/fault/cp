@@ -1,0 +1,4 @@
+#!/bin/sh
+# cp that fails on a certificate (.pfx): a setup.sh run that dies partway through.
+case "$*" in *.pfx*) echo "cp: injected failure" >&2; exit 1 ;; esac
+exec /bin/cp "$@"

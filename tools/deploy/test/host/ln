@@ -1,0 +1,5 @@
+#!/bin/bash
+# ln -sfn <target> <link> as an NTFS junction: Git Bash can't make symlinks here.
+t="${@: -2:1}"; l="${@: -1}"
+[ -e "$l" ] && MSYS_NO_PATHCONV=1 cmd /c "rmdir $(cygpath -w "$l")" >/dev/null 2>&1
+MSYS_NO_PATHCONV=1 cmd /c "mklink /J $(cygpath -w "$l") $(cygpath -w "$t")" >/dev/null
