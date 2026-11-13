@@ -489,6 +489,8 @@ try {
     # every copy's profile is past the first-run prompts (it never ends before them).
     if ($gated) { $env:NHL_APT_TRACE = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
+    # The corner notice: the game asks every 60 s unless told otherwise (chat.cpp).
+    if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
     foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
