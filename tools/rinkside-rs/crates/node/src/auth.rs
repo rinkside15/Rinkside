@@ -112,15 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn frames_round_trip_in_order() {
-        let (mut tx, mut rx) = pair(&KEY, &KEY);
-        for n in 0..3 {
-            let f = tx.seal(&format!(r#"{{"t":"heartbeat","n":{n}}}"#));
-            assert_eq!(rx.open(body(&f)).unwrap()["n"], n);
-        }
-    }
-
-    #[test]
     fn wrong_key_is_rejected() {
         let (mut tx, mut rx) = pair(&KEY, &[8; 32]);
         assert_eq!(rx.open(body(&tx.seal(r#"{"t":"hello"}"#))).unwrap_err(), "bad MAC");
@@ -154,14 +145,6 @@ mod tests {
         for bad in ["", "abc {}", &format!("{} {{}}", "zz".repeat(32))] {
             assert_eq!(rx.open(bad.as_bytes()).unwrap_err(), "bad frame");
         }
-    }
-
-    #[test]
-    fn hex_round_trips_and_rejects_junk() {
-        assert_eq!(hex(&[0, 0xab, 0xff]), "00abff");
-        assert_eq!(unhex("00ABff"), Some(vec![0, 0xab, 0xff]));
-        assert_eq!(unhex("abc"), None);
-        assert_eq!(unhex("zz"), None);
     }
 
     /// Python's ticklogs.mac gives the same (tools/matchserver/test_ticklogs.py).

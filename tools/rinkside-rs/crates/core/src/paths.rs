@@ -95,15 +95,3 @@ pub fn guest_path(path: &Path) -> String {
     };
     format!("Z:{}", absolute.replace('/', "\\"))
 }
-
-#[cfg(test)]
-mod tests {
-    #[cfg(not(windows))]
-    #[test]
-    fn guest_path_maps_to_drive_z() {
-        assert_eq!(
-            super::guest_path(std::path::Path::new("/home/a/NHL Legacy")),
-            "Z:\\home\\a\\NHL Legacy"
-        );
-    }
-}

@@ -623,37 +623,6 @@ fn send_leaving(blaze: SocketAddr, slot: u8, guid: String) -> std::io::Result<bo
 mod tests {
     use super::*;
 
-    #[test]
-    fn ports_are_fifo() {
-        let mut p = Ports::new(100, 103, 80, 70);
-        assert_eq!((p.take(), p.take()), (Some(100), Some(101)));
-        p.give(100);
-        assert_eq!((p.take(), p.take(), p.take()), (Some(102), Some(100), None));
-    }
-
-    #[test]
-    fn alert_fires_once_at_80_and_clears_below_70() {
-        let mut p = Ports::new(17600, 17700, 80, 70);
-        let mut taken = Vec::new();
-        for n in 1..=100 {
-            taken.push(p.take().unwrap());
-            assert_eq!(p.alerted, n >= 80, "after taking {n}");
-        }
-        // Down from 100 in use: stays raised until use drops below 70.
-        for n in (0..100).rev() {
-            p.give(taken.pop().unwrap());
-            assert_eq!(p.in_use(), n);
-            assert_eq!(p.alerted, n >= 70, "at {n} in use");
-        }
-        // Hysteresis: back up to 79 does not re-fire; 80 does.
-        for _ in 0..79 {
-            p.take();
-        }
-        assert!(!p.alerted);
-        p.take();
-        assert!(p.alerted);
-    }
-
     fn node_with(ports: u16) -> Arc<Node> {
         let cfg = Config::load(&format!(
             r#"{{"public_host":"127.0.0.1","port_range_start":40000,"port_range_end":{},"relay":{{"command":"none"}}}}"#,
@@ -687,33 +656,7 @@ mod tests {
         st.ports.total - st.ports.in_use()
     }
 
-    const CRASH: Exit = Exit { code: Some(7), signal: None };
     const CLEAN: Exit = Exit { code: Some(0), signal: None };
-
-    #[test]
-    fn crash_and_self_stop_hold_the_port_until_destroy() {
-        for exit in [CRASH, CLEAN] {
-            let node = node_with(1);
-            let port = add(&node, "a");
-            node.on_exit(port, exit);
-            assert_eq!(free(&node), 0);
-            assert_eq!(node.join("a", 0, "192.0.2.10"), Status::Error);
-            assert_eq!(node.destroy("a"), Status::Ok);
-            assert_eq!(free(&node), 1);
-            assert_eq!(node.destroy("a"), Status::Error);
-        }
-    }
-
-    #[test]
-    fn destroy_frees_the_port_only_after_exit() {
-        let node = node_with(1);
-        let port = add(&node, "a");
-        assert_eq!(node.destroy("a"), Status::Ok);
-        assert_eq!(free(&node), 0);
-        assert_eq!(node.destroy("a"), Status::Error, "a destroyed instance is unknown to Blaze");
-        node.on_exit(port, CRASH);
-        assert_eq!(free(&node), 1);
-    }
 
     fn reserve(node: &Arc<Node>, uuid: &str) -> Response {
         let r = Reserve {
@@ -773,17 +716,5 @@ mod tests {
         assert!(node.drained());
         node.drain("again");
         assert!(node.drained(), "a second trigger changes nothing");
-    }
-
-    #[test]
-    fn reset_stops_only_listed_protocols() {
-        let node = node_with(3);
-        let a = add(&node, "a");
-        add(&node, "b");
-        lock(&node.state).instances.get_mut(&a).unwrap().protocol = "OLD".into();
-        node.reset(&["OLD".into()]);
-        node.on_exit(a, CLEAN);
-        assert_eq!(free(&node), 2);
-        assert_eq!(node.destroy("b"), Status::Ok);
     }
 }

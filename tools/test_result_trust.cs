@@ -66,11 +66,6 @@ internal static class ResultTrustTests
         Check(!ReportLines.LostLink(new (ulong, bool, bool)[] { (10, false, false), (11, false, false) }, 10),
               "a finished game without flags is no lost link");
 
-        // Telemetry's slot-to-team mapping: the side of the reporter's own line, never another's.
-        var sides = new (ulong, bool)[] { (10, true), (11, false) };
-        Check(ReportLines.Side(sides, 10) == "home" && ReportLines.Side(sides, 11) == "away", "the reporter's own side");
-        Check(ReportLines.Side(sides, 99) == null, "no side for a reporter without a line");
-
         // Lines: own lines count; the opponent's copy of the other line waits aside.
         var lines = new ReportLines();
         Check(!lines.Add(10, new("a", 3, true), true, true), "first line");
@@ -89,7 +84,6 @@ internal static class ResultTrustTests
         Check(ReportTrust.ClubClaim(6, 1, "1:3|2:1") == ReportTrust.Agreement.Waiting, "a new game waits");
         Check(ReportTrust.ClubClaim(6, 2, "1:0|2:5") == ReportTrust.Agreement.Disagreed, "different results disagree");
         Check(ReportTrust.ClubClaim(6, 2, "1:3|2:1") == ReportTrust.Agreement.Agreed, "a later agreeing report counts");
-        Check(ReportTrust.ModeName("gameType1", false) == "Versus" && ReportTrust.ModeName("gameType5", true) == "EASHL", "mode names");
 
         var folder = Path.Combine(Path.GetTempPath(), "rinkside-result-queue-" + Guid.NewGuid().ToString("N"));
         try

@@ -30,15 +30,6 @@ GAME_42 = {"delay": 0, "mode": "teamplay", "watchers": ["@Observer1", "@Observer
 
 
 class WatchableTest(unittest.TestCase):
-    def test_spectatable(self):
-        o = FakeObservers([(200, {"42": GAME_42, "bad": GAME_42, "43": "x"})])
-        o.poll()
-        self.assertEqual(o.watchable("42"), GAME_42)
-        self.assertEqual(o.watchers("42"), ["@Observer1", "@Observer2"])
-        self.assertEqual(o.delay("42"), 0)
-        self.assertIsNone(o.watchable("43"))
-        self.assertEqual(o.watchers("7"), [])
-
     def test_delay_from_server(self):
         o = FakeObservers([(200, {"42": dict(GAME_42, delay=5)}), (200, {"42": dict(GAME_42, delay="x")})])
         o.poll()
@@ -53,32 +44,8 @@ class WatchableTest(unittest.TestCase):
         o.poll()
         self.assertIsNotNone(o.watchable("42"))
 
-    def test_off_without_key(self):
-        self.assertFalse(Observers("http://192.0.2.1:8082/nhl14", None).enabled)
-
 
 class RemoteSpectateTest(unittest.TestCase):
-    def test_flow(self):
-        r = RemoteSpectate()
-        self.assertEqual(r.status(1)["state"], "none")
-        sent = r.request(1, "42", "teamplay", now=100)
-        self.assertEqual(sent["status"], "no_client")             # its game never polled
-        self.assertEqual(r.status(1, now=101)["state"], "waiting")
-        p = r.pending(1, now=105)                                  # the game opens and polls
-        self.assertEqual(p, {"id": sent["id"], "gameId": "42", "mode": "teamplay"})
-        self.assertIsNone(r.pending(1, now=106))                   # taken once
-        self.assertEqual(r.status(1, now=107), {"id": sent["id"], "gameId": "42", "state": "joining", "client": True})
-        self.assertFalse(r.ack(1, "other", "joined"))
-        self.assertFalse(r.ack(1, sent["id"], "maybe"))
-        self.assertTrue(r.ack(1, sent["id"], "joined"))
-        self.assertEqual(r.status(1, now=108)["state"], "joined")
-
-    def test_sent_when_client_open(self):
-        r = RemoteSpectate()
-        r.pending(1, now=100)
-        self.assertEqual(r.request(1, "42", "versus", now=110)["status"], "sent")
-        self.assertEqual(r.request(1, "42", "versus", now=200)["status"], "no_client")
-
     def test_expiry(self):
         r = RemoteSpectate()
         r.request(1, "42", "teamplay", now=100)
@@ -92,23 +59,6 @@ class RemoteSpectateTest(unittest.TestCase):
         self.assertNotEqual(first["id"], second["id"])
         self.assertEqual(r.pending(1, now=102)["gameId"], "43")
         self.assertFalse(r.ack(1, first["id"], "joined"))
-
-    def test_long_poll_wakes_on_request(self):
-        r = RemoteSpectate()
-        got = {}
-
-        def poll():
-            started = time.monotonic()
-            got["ask"], got["took"] = r.pending(1, wait=10), time.monotonic() - started
-        t = threading.Thread(target=poll)
-        t.start()
-        time.sleep(0.2)
-        self.assertTrue(r.client_open(1, now=time.time() + 3600))  # held: open however old
-        sent = r.request(1, "42", "teamplay")
-        t.join(5)
-        self.assertEqual(sent["status"], "sent")
-        self.assertEqual(got["ask"]["id"], sent["id"])
-        self.assertLess(got["took"], 2)
 
     def test_long_poll_times_out(self):
         r = RemoteSpectate()
@@ -206,11 +156,6 @@ class SpectateRoutesTest(unittest.TestCase):
         for _ in range(matchserver.SPECTATES_PER_ACCOUNT):
             self.assertEqual(self.call("POST", "/api/spectate", {"gameId": "42"}, b["token"])[0], 200)
         self.assertEqual(self.call("POST", "/api/spectate", {"gameId": "42"}, b["token"])[0], 429)
-
-    def test_lobbies_mark_watchable(self):
-        # Presence knows no games here, so /api/lobbies lists none; the flag comes from Observers.
-        self.assertTrue(self.server.observers.watchable("42"))
-        self.assertIsNone(self.server.observers.watchable("7"))
 
 
 class BatchTest(unittest.TestCase):

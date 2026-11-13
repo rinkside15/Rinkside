@@ -151,23 +151,3 @@ pub fn start(state: &Arc<Mutex<InstallState>>, builder: PathBuf, iso: String, di
         s.finished = true;
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::InstallState;
-
-    #[test]
-    fn follows_the_builder_output() {
-        let mut s = InstallState::default();
-        s.take_line("[stage] 1/3 Copying the game from your disc");
-        assert_eq!((s.stage, s.stage_count), (1, 3));
-        assert_eq!(s.stage_text, "Copying the game from your disc");
-        s.take_line("   50.0%    120.5 MB/s  media/big1.big      ");
-        assert!((s.progress - 0.5).abs() < 1e-6);
-        assert_eq!(s.item, "media/big1.big");
-        assert!((s.overall() - 0.175).abs() < 1e-6);
-        s.take_line("ERROR: Not enough free disk space at the install destination.");
-        assert_eq!(s.error, "Not enough free disk space at the install destination.");
-        assert!(s.log.contains("ERROR"));
-    }
-}

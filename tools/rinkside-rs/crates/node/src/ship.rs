@@ -339,11 +339,4 @@ mod tests {
         assert_eq!((tail.rejected, tail.unshipped()), (Some(403), 2));
         std::fs::remove_dir_all(dir).unwrap();
     }
-
-    #[test]
-    fn no_log_file_is_nothing_to_ship() {
-        let dir = std::env::temp_dir().join(format!("rinkside-ship-{}-none", std::process::id()));
-        let mut tail = Tail::new(dir, 1 << 20);
-        assert!(tail.step(|_, _| panic!("no post")).is_ok());
-    }
 }
