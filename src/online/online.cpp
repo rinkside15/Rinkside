@@ -61,6 +61,28 @@
 namespace nhl::online {
 namespace {
 
+// The last screen opened is an online game-setup one (OnAssetOpen): the left
+// stick's invite list is for those screens only (LeftStickInvites).
+std::atomic<bool> g_in_inviteable_game_setup{false};
+
+// Case-insensitive, either slash.
+bool PathContains(std::string_view path, std::string_view needle) {
+  if (needle.size() > path.size()) return false;
+  for (size_t i = 0; i <= path.size() - needle.size(); ++i) {
+    size_t j = 0;
+    for (; j < needle.size(); ++j) {
+      char a = path[i + j], b = needle[j];
+      if (a == '/') a = '\\';
+      if (b == '/') b = '\\';
+      if (a >= 'A' && a <= 'Z') a = char(a + ('a' - 'A'));
+      if (b >= 'A' && b <= 'Z') b = char(b + ('a' - 'A'));
+      if (a != b) break;
+    }
+    if (j == needle.size()) return true;
+  }
+  return false;
+}
+
 struct Config {
   bool enabled = false;
   int trace = 0;
@@ -1867,7 +1889,9 @@ void InviteToGame(uint64_t xuid) {
 void CloseInvitePicker() { g_picker_open.store(false); }
 
 bool LeftStickInvites() {
-  return Cfg().enabled && Tunneled() && !nhl::frame_pacing::InGameplay();
+  // Only on an online game-setup screen: not the menus, a loading screen or a match.
+  return Cfg().enabled && Tunneled() && g_in_inviteable_game_setup.load(std::memory_order_relaxed) &&
+         !nhl::frame_pacing::InGameplay();
 }
 
 bool HasInviteSession() {
@@ -2597,10 +2621,18 @@ void RestorePlayerRoster(PPCContext& ctx, uint8_t* base) {
 }  // namespace
 
 namespace nhl::online {
-// From the asset loader's thread: the main menu is showing.
+// From the asset loader's thread, for every loose asset opened. Each screen and
+// background opens as it shows (loading too); a popup shows over the screen.
 void OnAssetOpen(std::string_view path) {
+  if (PathContains(path, "\\screens\\online\\gamesetup\\")) {
+    g_in_inviteable_game_setup.store(true, std::memory_order_relaxed);
+  } else if ((PathContains(path, "\\screens\\") && !PathContains(path, "popup")) ||
+             (PathContains(path, "\\background\\") && PathContains(path, ".big"))) {
+    g_in_inviteable_game_setup.store(false, std::memory_order_relaxed);
+  }
+  // The main menu is showing.
   if (g_has_player_roster.load(std::memory_order_relaxed) &&
-      path.find("nhlmainmenubackground.big") != std::string_view::npos)
+      PathContains(path, "nhlmainmenubackground.big"))
     g_main_menu = true;
 }
 }  // namespace nhl::online
