@@ -79,8 +79,8 @@ ssh root@<name> "nhl-blaze-deploy nhl-server.tar.gz"
 
 `nhl-blaze-deploy` (`blaze_deploy.sh`, installed by `setup.sh`) checks the package like the
 staging deploy (size, paths, no links, a `blazeserver-<arch>/blazeserver`), installs it in
-the idle slot, starts it and waits until its API answers and its presence reached the match
-server. Then it points the redirector at it and creates the old slot's `drain` file: the old
+the idle slot, starts it and waits until its API answers and it reported "not draining" to the
+match server after its drain file was removed (an older report doesn't count). Then it points the redirector at it and creates the old slot's `drain` file: the old
 slot starts no new game, keeps every match (and its game server) to the end, and exits 0 when
 nothing is left, or after `DrainMaxMinutes` (180). systemd leaves it down
 (`Restart=on-failure`). It prints which slot is active and how many games the old one still
