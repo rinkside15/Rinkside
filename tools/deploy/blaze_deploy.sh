@@ -60,11 +60,14 @@ else
   esac
   # As the staging deploy: a size limit, only plain relative paths, no links.
   [ "$(stat -c %s "$pkg_file")" -le 314572800 ] || { echo "refused: over 300 MB"; exit 1; }
-  if tar -tzf "$pkg_file" | grep -qE '(^/|(^|/)\.\.(/|$))'; then echo "refused: unsafe paths"; exit 1; fi
+  # grep without -q reads to the end: -q quits at the first match, and tar's SIGPIPE would then
+  # fail the pipeline (pipefail) and skip the refusal.
+  if tar -tzf "$pkg_file" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then echo "refused: unsafe paths"; exit 1; fi
+  # Only files and folders ("-" and "d" in the long listing), checked before anything is extracted.
+  if tar -tvzf "$pkg_file" | grep -vE '^[-d]' >/dev/null; then echo "refused: links or special files"; exit 1; fi
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   tar -xzf "$pkg_file" -C "$tmp" --no-same-owner
-  if [ -n "$(find "$tmp" -type l)" ]; then echo "refused: links"; exit 1; fi
   pkg="$tmp/nhl-server"
   [ -d "$pkg" ] || pkg="$tmp"
   [ -f "$pkg/blazeserver-$rid/blazeserver" ] || { echo "refused: not a server package (no blazeserver-$rid/blazeserver)"; exit 1; }

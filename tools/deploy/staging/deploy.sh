@@ -25,14 +25,16 @@ fi
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 head -c 314572800 > "$tmp"   # at most 300 MB
-# Only plain relative paths: no absolute names, no "..".
-if tar -tzf "$tmp" | grep -qE '(^/|(^|/)\.\.(/|$))'; then echo "refused: unsafe paths"; exit 1; fi
+# Only plain relative paths: no absolute names, no "..". grep without -q reads to the end: -q
+# quits at the first match, and tar's SIGPIPE would then fail the pipeline and skip the refusal.
+if tar -tzf "$tmp" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then echo "refused: unsafe paths"; exit 1; fi
+# Only files and folders ("-" and "d" in the long listing), checked before anything is extracted.
+if tar -tvzf "$tmp" | grep -vE '^[-d]' >/dev/null; then echo "refused: links or special files"; exit 1; fi
 
 id="$(date -u +%Y%m%d-%H%M%S)"
 new="$dir/releases/$id"
 mkdir -p "$new"
 tar -xzf "$tmp" -C "$new" --no-same-owner
-if [ -n "$(find "$new" -type l)" ]; then rm -rf "$new"; echo "refused: links"; exit 1; fi
 if [ ! -x "$new/blaze/blazeserver" ] || [ ! -f "$new/match/matchserver.py" ]; then
   rm -rf "$new"; echo "refused: not a staging package"; exit 1
 fi
