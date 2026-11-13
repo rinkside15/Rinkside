@@ -3,7 +3,9 @@
 // exactly an online RinkSide player's name (or "name [ELO: ...]"), the label is
 // moved right by about its height and the overlay (renderer/core/
 // nhl_lobby_pictures.cpp) draws their Discord picture, or their first letter, in
-// the gap.
+// the gap. A verified player (the match server's "verified", granted by hand like a
+// role) also gets a badge between the picture and the name, on the menus only: not
+// while a match is on (pause menus included), and never on the on-ice gamertags.
 //
 // The menus lay a text field out once (sub_825AF500, which this file hooks to learn
 // each layout's text and size) and draw the layout every frame (sub_825AF628, with
@@ -23,8 +25,9 @@
 //
 //   NHL_LOBBY_PICTURES=0        off
 //   NHL_LOBBY_PICTURES_LOG=1    log each name's box, draw state and the covered check
-//   NHL_LOBBY_PICTURES_TEST=<label>[=<picture url>][,...]
+//   NHL_LOBBY_PICTURES_TEST=[*]<label>[=<picture url>][,...]
 //                               offline test: treat these menu labels as players
+//                               (* = verified)
 //                               (e.g. COMMUNITY=https://cdn.discordapp.com/embed/avatars/1.png)
 #pragma once
 
@@ -49,6 +52,8 @@ struct Label {
   float size = 0;      // its diameter
   float alpha = 1;     // the label's own opacity (menus fade in and out)
   std::shared_ptr<const Picture> picture;  // null: no picture (or not loaded yet), draw the letter
+  bool verified = false;  // draw the verified badge: left edge badge_x, diameter badge_size, centre y
+  float badge_x = 0, badge_size = 0;
 };
 
 // The labels drawn within the last few frames (the overlay's copy).

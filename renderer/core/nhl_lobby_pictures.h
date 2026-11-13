@@ -28,6 +28,9 @@ bool DrawPicture(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::stri
 void DrawPerson(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::string& name, ImVec2 center,
                 float diameter, float alpha, ImU32 disc, ImU32 ink, ImFont* font);
 
+// The verified badge (a blue seal with a white check), `diameter` across.
+void DrawVerifiedBadge(ImDrawList* draw, ImVec2 center, float diameter, float alpha = 1.0f);
+
 class NhlLobbyPictures : public rex::ui::ImGuiDialog {
  public:
   explicit NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer);

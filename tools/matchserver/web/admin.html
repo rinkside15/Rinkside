@@ -599,18 +599,28 @@
     if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
     call("GET", "/api/admin/players?" + q).then((d) => {
       $("#playerCount").textContent = `${num(d.total)} accounts. Showing up to 200.`;
-      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th></tr></thead><tbody>${
+      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th><th>Verified</th></tr></thead><tbody>${
         d.players.map((p) => `<tr><td><a class="person" href="/#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></td>
           <td>${esc(day(p.joined))}</td><td class="num">${p.placed ? num(p.rating) : `<span class="muted">${num(p.rating)}</span>`}</td>
           <td class="num">${num(p.ranked_games)}</td><td class="num">${num(p.wins)}-${num(p.losses)}-${num(p.draws)}</td>
           <td>${p.discord ? esc(p.discord) : '<span class="muted">-</span>'}</td>
           <td>${p.online ? `<span class="online">${p.online === "game" ? "In the game" : "In RinkSide"}</span>` : ""}</td>
           <td><select class="field" data-role="${esc(p.username)}" aria-label="${esc(p.username)}'s role">${ROLES.map((r) =>
-            `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table>`
+            `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td>
+          <td><input type="checkbox" data-verified="${esc(p.username)}" aria-label="${esc(p.username)} is verified"${p.verified ? " checked" : ""}></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Nobody like that.</p>`;
     }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
   }
   $("#playerTable").addEventListener("change", (e) => {
+    const v = e.target.closest("input[data-verified]");
+    if (v) {
+      v.disabled = true;
+      call("POST", `/api/admin/players/${encodeURIComponent(v.dataset.verified)}/verified`, { verified: v.checked })
+        .then((d) => { $("#playerMsg").textContent = `${d.username} is ${d.verified ? "now verified" : "no longer verified"}.`; $("#playerMsg").className = "msg ok"; })
+        .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; loadPlayers(); })
+        .finally(() => { v.disabled = false; });
+      return;
+    }
     const s = e.target.closest("select[data-role]");
     if (!s) return;
     s.disabled = true;

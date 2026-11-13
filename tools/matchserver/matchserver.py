@@ -59,7 +59,7 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/matches/<id>                             -> match record
     GET    /api/leaderboard?mode=ranked_versus&limit=50  -> {"players": [{"username", "rating", "rank", ...}]}
     GET    /api/eashl                                    -> {"clubs": [by record], "games": [latest club games]}
-    GET    /api/players/<username>                       -> stats, rank, and recent matches
+    GET    /api/players/<username>                       -> stats, rank, verified, and recent matches
     GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
                                                             (ranked rating after each game)
     GET    /api/players/<username>/vs/<opponent>         -> head-to-head {"wins", "losses", "draws"}
@@ -77,7 +77,7 @@ production - passwords and tokens travel in request bodies/headers):
            overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
            {"action": "score", "host_score", "guest_score"} | {"action": "void"} (ratings are
            then counted again from the whole history), club-games, players?q=&sort=, POST
-           players/<name>/role {"role"}, POST restart {"minutes"} (warn the games of a server
+           players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
     POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
@@ -387,6 +387,9 @@ class Accounts:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
             if "role" not in cols:
                 self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
+            # The verified badge beside the gamertag in the game's menus (set_verified).
+            if "verified" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
             # The release the launcher that asked for a ticket runs (ReleaseGate).
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(game_tickets)")}
             if "version" not in cols:
@@ -434,6 +437,30 @@ class Accounts:
                 raise ApiError(404, "no such player")
             self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         return row[0]
+
+    def set_verified(self, username: str, verified: bool) -> str:
+        """Give or take the verified badge (granted by hand, like a role). Returns the stored
+        username."""
+        with self._lock, self._db:
+            row = self._db.execute("SELECT username FROM users WHERE username = ?",
+                                   (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            self._db.execute("UPDATE users SET verified = ? WHERE username = ?", (int(bool(verified)), username))
+        return row[0]
+
+    def verified_names(self, names) -> set[str]:
+        """The lower-cased usernames among `names` that have the verified badge."""
+        names = sorted({n.lower() for n in names if n})
+        out: set[str] = set()
+        with self._lock:
+            for i in range(0, len(names), 500):
+                chunk = names[i:i + 500]
+                rows = self._db.execute(
+                    "SELECT username FROM users WHERE verified != 0 "
+                    "AND username IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall()  # NOCASE: its index
+                out.update(r[0].lower() for r in rows)
+        return out
 
     def refused_names(self) -> list[str]:
         """Accounts whose username the current rules would refuse (made before them): an admin
@@ -1387,7 +1414,7 @@ class Records:
     def player(self, username: str) -> dict:
         with self._lock, self._db:
             found = self.accounts._resolve_locked(username)
-            u = found and self._db.execute("SELECT id, username, created, role, discord_avatar FROM users "
+            u = found and self._db.execute("SELECT id, username, created, role, discord_avatar, verified FROM users "
                                            "WHERE id = ?", (found[0],)).fetchone()
             if not u:
                 raise ApiError(404, "no such player")
@@ -1404,7 +1431,7 @@ class Records:
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
             "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
-            "role": u[3], "tag": name_tag(rank, u[3]), "avatar": u[4] or "",
+            "role": u[3], "tag": name_tag(rank, u[3]), "avatar": u[4] or "", "verified": bool(u[5]),
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
@@ -3183,18 +3210,19 @@ class AdminDashboard:
             rows = self._db.execute(
                 "SELECT u.username, u.created, COALESCE(s.rating, ?), COALESCE(s.ranked_games, 0), "
                 "COALESCE(s.wins, 0), COALESCE(s.losses, 0), COALESCE(s.draws, 0), u.role, u.discord_name, "
-                "u.discord_avatar, COALESCE(s.ranked_games, 0) >= ? FROM users u "
+                "u.discord_avatar, COALESCE(s.ranked_games, 0) >= ?, u.verified FROM users u "
                 "LEFT JOIN stats s ON s.user_id = u.id" + where + f" ORDER BY {order} LIMIT ?",
                 args + [limit]).fetchall()
         in_game = set(n.lower() for n in self.tunnel.online_users()) if self.tunnel else set()
         seen = set(n.lower() for n in self.accounts.seen_recently())
         keys = ("username", "joined", "rating", "ranked_games", "wins", "losses", "draws", "role",
-                "discord", "avatar", "placed")
+                "discord", "avatar", "placed", "verified")
         out = []
         for r in rows:
             p = dict(zip(keys, r))
             p["rating"] = round(p["rating"])
             p["placed"] = bool(p["placed"])
+            p["verified"] = bool(p["verified"])
             p["online"] = "game" if p["username"].lower() in in_game else "launcher" if p["username"].lower() in seen else ""
             out.append(p)
         return {"total": total, "players": out}
@@ -3253,6 +3281,13 @@ class AdminDashboard:
             name = self.accounts.set_role(m.group(1), role)
             self.log(admin, "set role", name, role or "none")
             return 200, {"username": name, "role": role}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/verified", path)
+        if method == "POST" and m:
+            if not isinstance(body.get("verified"), bool):
+                raise ApiError(400, "verified must be true or false")
+            name = self.accounts.set_verified(m.group(1), body["verified"])
+            self.log(admin, "set verified", name, "yes" if body["verified"] else "no")
+            return 200, {"username": name, "verified": body["verified"]}
         raise ApiError(404, "not found")
 
 
@@ -3334,8 +3369,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         """Who is online (online_names). `in_game` counts every game in the tunnel, signed in or not."""
         playing, names = online_names()
         names = sorted(names, key=str.lower)
-        pics = accounts.avatars(names)
+        pics, verified = accounts.avatars(names), accounts.verified_names(names)
         return {"players": [{"username": n, "in_game": n in playing, "avatar": pics.get(n.lower(), ""),
+                             "verified": n.lower() in verified,
                              "status": status_of(n, n in playing, True)} for n in names],
                 "in_game": tunnel.online_count() if tunnel else 0}
 
@@ -4298,6 +4334,8 @@ def main() -> None:
     ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
                     help="give a player a gamertag role (" + ", ".join(ROLES) +
                     ", or none to clear) in --db, then exit")
+    ap.add_argument("--set-verified", nargs=2, metavar=("USERNAME", "ON_OFF"),
+                    help="give (on) or take (off) a player's verified badge in --db, then exit")
     ap.add_argument("--reset-password", metavar="USERNAME",
                     help="give an account a temporary password in --db (printed), then exit")
     ap.add_argument("--announce-restart", type=float, metavar="MINUTES",
@@ -4362,6 +4400,16 @@ def main() -> None:
         except ApiError as e:
             ap.error(e.message)
         print(f"{name}: {role}")
+        return
+    if args.set_verified:
+        username, state = args.set_verified
+        if state not in ("on", "off"):
+            ap.error("--set-verified takes on or off")
+        try:
+            name = Accounts(args.db).set_verified(username, state == "on")
+        except ApiError as e:
+            ap.error(e.message)
+        print(f"{name}: verified {state}")
         return
     if args.announce_restart is not None:
         try:

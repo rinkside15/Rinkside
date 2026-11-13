@@ -79,6 +79,27 @@ void DrawPerson(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const std::strin
                 (ink & ~IM_COL32_A_MASK) | (ImU32(255 * alpha) << IM_COL32_A_SHIFT), letter);
 }
 
+// The verified badge: a blue eight-point seal (a disc and two squares, one turned
+// 45 degrees) with a white check mark, `diameter` across.
+void DrawVerifiedBadge(ImDrawList* draw, ImVec2 center, float diameter, float alpha) {
+  constexpr ImU32 kSeal = IM_COL32(29, 155, 240, 255), kCheck = IM_COL32(255, 255, 255, 255);
+  const ImU32 a = ImU32(255 * std::clamp(alpha, 0.0f, 1.0f)) << IM_COL32_A_SHIFT;
+  const ImU32 seal = (kSeal & ~IM_COL32_A_MASK) | a, check = (kCheck & ~IM_COL32_A_MASK) | a;
+  const float r = diameter / 2;
+  // Squares whose corners reach the seal's points; the disc fills between them.
+  const float h = r * 0.71f;  // half side of each square: corners at h * sqrt(2), about r
+  draw->AddQuadFilled(ImVec2(center.x - h, center.y - h), ImVec2(center.x + h, center.y - h),
+                      ImVec2(center.x + h, center.y + h), ImVec2(center.x - h, center.y + h), seal);
+  const float d = h * 1.4142f;
+  draw->AddQuadFilled(ImVec2(center.x, center.y - d), ImVec2(center.x + d, center.y),
+                      ImVec2(center.x, center.y + d), ImVec2(center.x - d, center.y), seal);
+  draw->AddCircleFilled(center, r * 0.9f, seal, 32);
+  const ImVec2 points[3] = {ImVec2(center.x - r * 0.42f, center.y + r * 0.02f),
+                            ImVec2(center.x - r * 0.12f, center.y + r * 0.32f),
+                            ImVec2(center.x + r * 0.44f, center.y - r * 0.30f)};
+  draw->AddPolyline(points, 3, check, ImDrawFlags_None, std::max(1.0f, r * 0.24f));
+}
+
 NhlLobbyPictures::NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer)
     : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {}
 
@@ -107,6 +128,10 @@ void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
       const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0, letter);
       draw->AddText(font, size, ImVec2(center.x - extent.x / 2, center.y - extent.y / 2),
                     (kLetterInk & ~IM_COL32_A_MASK) | a, letter);
+    }
+    if (label.verified && label.badge_size > 0) {
+      const float bd = label.badge_size * scale;
+      DrawVerifiedBadge(draw, ImVec2(origin.x + label.badge_x * scale + bd / 2, center.y), bd, label.alpha);
     }
   }
 }
