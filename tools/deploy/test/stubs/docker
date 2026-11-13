@@ -1,10 +1,10 @@
 #!/bin/sh
 # docker for the staging deploy.sh cases: compose ps lists nothing running, compose up fails
-# while /run/fail-up exists, the health check (compose exec) always fails.
+# while /run/fail-up exists, the health check (compose exec) passes while /run/healthy exists.
 [ "$1" = compose ] || exit 1
 case "$2" in
   ps) exit 0 ;;
   up) if [ -f /run/fail-up ]; then echo "docker compose up: injected failure" >&2; exit 1; fi ;;
-  exec) exit 1 ;;
+  exec) [ -f /run/healthy ]; exit $? ;;
 esac
 exit 0

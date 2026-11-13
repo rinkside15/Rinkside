@@ -11,8 +11,8 @@
 #     leaves the slot on its build of before; a failed rollback leaves the slot as it was
 #   - a starting slot reloads the HUT card tables without a reader ever finding one missing
 #   - a drained slot's leftover result posts go out when it is started by hand (README.md)
-#   - the staging deploy.sh (stub docker): the same refusals, and links switched back when
-#     docker compose up fails
+#   - the staging deploy.sh (stub docker): the same refusals, links switched back when
+#     docker compose up fails, a healthy deploy switching slots
 # Run from Git Bash on Windows with Docker Desktop: bash tools/deploy/test/slots.sh
 # The first run builds the linux-x64 Blaze (dotnet publish) and the client into out/slots
 # (REBUILD=1 builds again; the client needs tools/blazeserver built -c Debug). Every check's
@@ -294,6 +294,9 @@ x 'touch /run/fail-up'
 stg /tmp/stg.tar.gz > "$out/staging-upfail.log" 2>&1
 check "staging: compose up fails: exit non-zero" "[ \$? -ne 0 ] && grep -q 'injected failure' '$out/staging-upfail.log'"
 check "staging: current and slot-b back on the release of before" "x '[ \"\$(readlink /srv/stg/current)\" = /srv/stg/releases/old ] && [ \"\$(readlink /srv/stg/slot-b)\" = /srv/stg/releases/old ]'"
+x 'rm /run/fail-up; touch /run/healthy; sleep 1'   # sleep: a new release id (it holds the second)
+stg /tmp/stg.tar.gz > "$out/staging-ok.log" 2>&1
+check "staging: a healthy deploy switches to slot b, a drains" "[ \$? -eq 0 ] && x 's=/srv/stg; [ \"\$(cat \$s/data/slots/active)\" = 16768 ] && [ -f \$s/data/slots/a/drain ] && [ \"\$(readlink \$s/slot-b)\" != \$s/releases/old ] && [ \"\$(readlink \$s/current)\" = \"\$(readlink \$s/slot-b)\" ]'"
 
 for u in nhl-blaze@a nhl-blaze@b nhl-match nhl-blaze; do x "cat /run/fake-systemd/$u.log" > "$out/$u.log" 2>&1; done
 echo "failures: $fails"
