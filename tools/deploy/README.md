@@ -107,9 +107,11 @@ What players see:
 
 **The first switch from the single `nhl-blaze`** (this `setup.sh` on a server installed
 before slots) is the one disruptive step: it copies `/opt/nhl/blaze`'s config (ObserverKey,
-database, news), HUT files and certificate, moves its result queue into slot a, then stops
-and disables `nhl-blaze`, which ends the matches on it, and starts `nhl-redirector` and
-`nhl-blaze@a`. Warn players first (below). `/opt/nhl/blaze` stays as it was: to go back to
+database, news), HUT files and certificate (the file `CertPath` names; there is usually none,
+and the redirector then serves without SSL as before), then, after every step that can fail,
+stops and disables `nhl-blaze`, which ends the matches on it, moves its result queue into
+slot a, and starts `nhl-redirector` and `nhl-blaze@a`. A run that fails leaves `nhl-blaze`
+and `nhl-match` running; run it again. `/opt/nhl/slots/migrated` marks the switch as done. Warn players first (below). `/opt/nhl/blaze` stays as it was: to go back to
 one Blaze, `systemctl disable --now nhl-redirector nhl-blaze@a nhl-blaze@b`, then run the
 `setup.sh` of before. Re-running this `setup.sh` later installs no Blaze build where one is
 and restarts neither slot nor the redirector: Blaze updates go through `nhl-blaze-deploy`.
