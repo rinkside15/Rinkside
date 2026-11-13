@@ -19,10 +19,17 @@
 // sub_8331B508 sets the 3 on 3 strength instead, and from then until the next reset
 // a penalty at 3 skaters gives the other team a skater. 5 on 5 overtime (the
 // playoffs' continuous overtime, single OT 5 on 5) never calls it: unchanged.
+//
+// EASHL 3 on 3 (a lobby session made with Skaters 3) plays every penalty the other way: the
+// penalized team plays a skater short (3 on 2, 3 on 1, 3 on 0), so no CPU skater joins the ice;
+// see SetBoxStrength below.
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -47,11 +54,75 @@ void SetSkaters(PPCContext& ctx, uint8_t* base, int team, int count) {
   sub_83381B00(ctx, base);
 }
 
+// EASHL 3 on 3's penalties (src/online/three_on_three.cpp, a lobby session made with Skaters 3).
+// No CPU joins the ice: a team plays its 3 skaters minus the ones in the penalty box (3 on 2,
+// 3 on 1, 3 on 0, 2 on 2, ...), and a skater comes back as each penalty ends. A further
+// penalty when a team has none left waits until one of its penalties ends, as the game's own
+// stacked penalties do.
+//
+// The penalty box (sub_833FBE90: the game state 0x83C87508 + 504): per team 20 roster slots of
+// 4 penalties x 12 bytes at +148 + (team * 20 + slot) * 48; the one a player serves is the
+// first: +0 a flag, +1 counts toward the strength (0: a coincidental or a misconduct), +2 in
+// the box, +3 its place in the team's queue of stacked penalties (0: being served), +4 time
+// left. +2171 + team: how many of the team's penalties are stacked. The box's own clock
+// (sub_8331A180) serves them: an ended penalty starts the team's next stacked one, or else
+// gives a skater back (sub_8330BEA0); a power-play goal ends the shortest one (sub_8331AB60).
+constexpr uint32_t kPenaltyBox = 0x83C87508 + 504;
+constexpr int kTeamSkaters = 3;
+
+uint32_t Penalty(int team, int slot) { return kPenaltyBox + 148 + uint32_t(team * 20 + slot) * 48; }
+
+// Penalties a team serves now that take a skater off.
+int Serving(uint8_t* base, int team) {
+  int n = 0;
+  for (int slot = 0; slot < 20; ++slot) {
+    const uint32_t p = Penalty(team, slot);
+    if (REX_LOAD_U8(p + 2) && REX_LOAD_U8(p + 1) && !REX_LOAD_U8(p + 3)) ++n;
+  }
+  return n;
+}
+
+bool WholeGame() { return nhl::online::ThreeOnThree(); }
+
+// The team's lines again from its roster, trimmed to its strength (sub_833D9E00 -> sub_833CC3E0
+// below), so the next faceoff or line change puts on the skaters it has now.
+void RebuildLines(PPCContext& ctx, uint8_t* base, int team) {
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = uint64_t(team);
+  sub_833D9E00(ctx, base);
+  ctx = saved;
+}
+
+// The strength the box gives: 3 minus the penalties served, never below none. Set at every
+// faceoff and line change and whenever the game would set its own (a new period's 5 on 5,
+// overtime's strength), so nothing else can leave a CPU skater on.
+bool g_releasing = false;  // inside sub_8330BEA0: the box still holds the penalty that ended
+
+void SetBoxStrength(PPCContext& ctx, uint8_t* base, const char* why) {
+  if (g_releasing) return;
+  int now[2], want[2];
+  for (int t = 0; t < 2; ++t) {
+    now[t] = Skaters(ctx, base, t);
+    want[t] = std::clamp(kTeamSkaters - Serving(base, t), 0, kTeamSkaters);
+  }
+  if (now[0] == want[0] && now[1] == want[1]) return;
+  static int logged = 0;
+  if ((now[0] <= kTeamSkaters && now[1] <= kTeamSkaters) || logged++ < 8)
+    REXLOG_INFO("[3v3] {}: {} on {} -> {} on {}", why, now[0], now[1], want[0], want[1]);
+  for (int t = 0; t < 2; ++t) SetSkaters(ctx, base, t, want[t]);
+  for (int t = 0; t < 2; ++t)
+    if (now[t] != want[t]) RebuildLines(ctx, base, t);
+}
+
 }  // namespace
 
 // The overtime strength: 3 on 3, and the team with fewer players in the penalty
 // box gets the difference on top (at most 5).
 extern "C" REX_FUNC(sub_8331B508) {
+  if (WholeGame()) {
+    SetBoxStrength(ctx, base, "overtime");
+    return;
+  }
   const int home = Skaters(ctx, base, 0), away = Skaters(ctx, base, 1);
   const int edge = home - away;  // the power play's size, as the counts show it now
   const int new_home = edge > 0 ? std::min(3 + edge, 5) : 3;
@@ -76,6 +147,34 @@ extern "C" REX_FUNC(sub_8331B508) {
 REX_EXTERN(__imp__sub_83311140);
 extern "C" REX_FUNC(sub_83311140) {
   const int team = ctx.r3.s32;
+  if (WholeGame() && (team == 0 || team == 1)) {
+    // EASHL 3 on 3: the penalized team plays a skater short; with none left the penalty is
+    // stacked (the latest one: the most time to serve) and starts when another one ends.
+    const int mine = std::min(Skaters(ctx, base, team), kTeamSkaters);
+    if (mine > 0) {
+      SetSkaters(ctx, base, team, mine - 1);
+    } else {
+      int latest = -1;
+      uint32_t most = 0;
+      for (int slot = 0; slot < 20; ++slot) {
+        const uint32_t p = Penalty(team, slot);
+        if (!REX_LOAD_U8(p + 2) || !REX_LOAD_U8(p + 1) || REX_LOAD_U8(p + 3)) continue;
+        const uint32_t left = REX_LOAD_U32(p + 4);
+        if (latest < 0 || left >= most) latest = slot, most = left;
+      }
+      if (latest >= 0) {
+        const uint32_t stacked = kPenaltyBox + 2171 + uint32_t(team);
+        const uint8_t place = uint8_t(REX_LOAD_U8(stacked) + 1);
+        REX_STORE_U8(stacked, place);
+        REX_STORE_U8(Penalty(team, latest) + 3, place);
+      }
+      SetSkaters(ctx, base, team, 0);
+    }
+    REXLOG_INFO("[3v3] penalty (team {}): {} on {}, {} stacked", team, Skaters(ctx, base, 0),
+                Skaters(ctx, base, 1), int(REX_LOAD_U8(kPenaltyBox + 2171 + uint32_t(team))));
+    RebuildLines(ctx, base, team);
+    return;
+  }
   if (!g_three_on_three || (team != 0 && team != 1))
     return __imp__sub_83311140(ctx, base);
   const int mine = Skaters(ctx, base, team), theirs = Skaters(ctx, base, 1 - team);
@@ -88,6 +187,156 @@ extern "C" REX_FUNC(sub_83311140) {
     return __imp__sub_83311140(ctx, base);
   }
   REXLOG_INFO("[overtime] penalty: {} on {}", Skaters(ctx, base, 0), Skaters(ctx, base, 1));
+}
+
+// A penalty over (sub_8330BEA0, the box's clock or a power-play goal): its skater comes back.
+// In EASHL 3 on 3 never past 3.
+REX_EXTERN(__imp__sub_8330BEA0);
+extern "C" REX_FUNC(sub_8330BEA0) {
+  const int team = ctx.r3.s32;
+  if (!WholeGame() || (team != 0 && team != 1)) return __imp__sub_8330BEA0(ctx, base);
+  const int now = Skaters(ctx, base, team);
+  const int back = std::min(now + 1, kTeamSkaters);
+  SetSkaters(ctx, base, team, back);
+  REXLOG_INFO("[3v3] penalty over (team {}): {} on {}", team, Skaters(ctx, base, 0), Skaters(ctx, base, 1));
+  // A power-play goal (sub_8331AB60) clears the penalty after this: the box would still count it.
+  g_releasing = true;
+  if (back != now) RebuildLines(ctx, base, team);
+  g_releasing = false;
+}
+
+// "The team is down to 3" (sub_83384D08, asked only when a penalty goes in the box: then the
+// game stacks it, or in its 4 on 4 overtime gives the other team a skater). In EASHL 3 on 3 a
+// penalty always reaches sub_83311140 above, which decides.
+REX_EXTERN(__imp__sub_83384D08);
+extern "C" REX_FUNC(sub_83384D08) {
+  if (!WholeGame()) return __imp__sub_83384D08(ctx, base);
+  ctx.r3.u64 = 0;
+}
+
+// Who is on the ice. At a faceoff or line change the game puts out the line sub_833C25B8 picks
+// (above: in EASHL 3 on 3 always an even-strength line). It rebuilds each team's lines from its roster when the strength changes
+// (sub_833D9E00: per line 7 slots, 0 the goalie, 1 and 2 the defence pair LD, RD, 3 to 5 the
+// forwards LW, C, RW; sub_833B8EE0 reads a slot's player, sub_833B8D30 sets it, -1 none) and then
+// trims a line to the strength (sub_833CC3E0): at 4 it drops a forward, at 3 two (LD, RD and its
+// best forward), at any other count nothing, so 2 on 3 played a full line less the boxed player and
+// a bench player went on for him. In EASHL 3 on 3 the line is the team's 3 positions, C, LD and the
+// wing a human holds (the lineup, game data +0x68 + 4 team: 6 entries of 48 bytes C, RW, LW, RD, LD,
+// G, 0xFFFFFFFF none), less the ones in the box; every other slot is empty, so no CPU fills in.
+// Test: NHL_3V3_TRACE=1 logs each line it sets.
+namespace {
+
+// Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3: C, LD and the
+// wing a human holds (the right one when a human holds it and nobody the left), less the ones in
+// the box, at most the team's strength; then RD and the other wing if the box took one of the
+// three's places without being on this line.
+void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6], bool (&keep)[6]) {
+  auto boxed = [&](int player) {
+    if (player < 0 || player >= 40) return false;
+    const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
+    return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
+  };
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
+  auto held = [&](int entry) { return lineup && REX_LOAD_U32(lineup + 48 * uint32_t(entry)) != 0xFFFFFFFFu; };
+  const bool right_wing = held(1) && !held(2);
+  const int order[5] = {4, 1, right_wing ? 5 : 3, 2, right_wing ? 3 : 5};
+  const int strength = std::clamp(Skaters(ctx, base, team), 0, kTeamSkaters);
+  for (bool& k : keep) k = false;
+  int kept = 0;
+  for (const int slot : order)
+    if (kept < strength && players[slot] >= 0 && !boxed(players[slot])) keep[slot] = true, ++kept;
+}
+
+bool Trace() {
+  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TRACE"); return v && *v == '1'; }();
+  return on;
+}
+
+void TraceLine(const char* what, int team, int line, int strength, const int (&p)[6], const bool (&k)[6]) {
+  REXLOG_INFO("[3v3] {} team {} line {} strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", what, team, line,
+              strength, p[1], k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4], k[4] ? "" : "-",
+              p[5], k[5] ? "" : "-");
+}
+
+}  // namespace
+
+// The player for a line's slot (sub_833CCE18(team, line, slot, flag), from the roster's lines by the
+// unit sub_833C25B8 picks): what a faceoff and a line change put on the ice, and what the stored
+// lines are built from. In EASHL 3 on 3 a slot outside KeepSlots is empty (-1).
+REX_EXTERN(__imp__sub_833CCE18);
+extern "C" REX_FUNC(sub_833CCE18) {
+  const int team = ctx.r3.s32, line = ctx.r4.s32, slot = ctx.r5.s32;
+  if (!WholeGame() || (team != 0 && team != 1) || slot < 1 || slot > 5) return __imp__sub_833CCE18(ctx, base);
+  const PPCContext saved = ctx;
+  int players[6] = {-1, -1, -1, -1, -1, -1};
+  for (int s = 1; s <= 5; ++s) {
+    ctx = saved;
+    ctx.r5.u64 = uint64_t(s);
+    __imp__sub_833CCE18(ctx, base);
+    players[s] = ctx.r3.s32;
+  }
+  bool keep[6];
+  KeepSlots(ctx, base, team, players, keep);
+  ctx = saved;
+  if (Trace() && slot == 1) TraceLine("unit", team, line, std::clamp(Skaters(ctx, base, team), 0, 3), players, keep);
+  ctx.r3.u64 = uint64_t(int64_t(keep[slot] ? players[slot] : -1));
+}
+
+// The stored lines (sub_833D9E00 builds them, then sub_833CC3E0 trims a line to the strength: at 4
+// it drops a forward, at 3 two, at any other count nothing). In EASHL 3 on 3 the same KeepSlots.
+REX_EXTERN(__imp__sub_833CC3E0);
+extern "C" REX_FUNC(sub_833CC3E0) {
+  const int team = ctx.r3.s32, line = ctx.r4.s32;
+  if (!WholeGame() || (team != 0 && team != 1)) return __imp__sub_833CC3E0(ctx, base);
+  const PPCContext saved = ctx;
+  int players[6] = {-1, -1, -1, -1, -1, -1};
+  for (int s = 1; s <= 5; ++s) {
+    ctx.r3.u64 = uint64_t(team);
+    ctx.r4.u64 = uint64_t(int64_t(line));
+    ctx.r5.u64 = uint64_t(s);
+    sub_833B8EE0(ctx, base);
+    players[s] = ctx.r3.s32;
+  }
+  bool keep[6];
+  KeepSlots(ctx, base, team, players, keep);
+  for (int s = 1; s <= 5; ++s) {
+    if (keep[s]) continue;
+    ctx.r3.u64 = uint64_t(team);
+    ctx.r4.u64 = uint64_t(int64_t(line));
+    ctx.r5.u64 = uint64_t(s);
+    ctx.r6.u64 = uint64_t(int64_t(-1));
+    sub_833B8D30(ctx, base);
+  }
+  if (Trace()) TraceLine("stored", team, line, std::clamp(Skaters(ctx, base, team), 0, 3), players, keep);
+  ctx = saved;
+}
+
+// The scorebug's power-play banner. sub_829B6178 picks it (the HUD's penalty object: +252 the team
+// on the power play or -1, +248 the banner: 1 5On3PP, 2 4On4PP, 3 4On3PP, 4 3On3PP, the texts
+// "5-ON-3 PP" ...; any power play that is not 5 on 4 or 5 on 3 is 4On3PP) and sub_829B3BB8(hud,
+// text, size) writes its text, so 3 on 2 showed "4-ON-3 PP". In EASHL 3 on 3 the text's numbers are
+// the skaters on the ice: 3-ON-2, 3-ON-1, 3-ON-0, 2-ON-1 ...
+REX_EXTERN(__imp__sub_829B3BB8);
+extern "C" REX_FUNC(sub_829B3BB8) {
+  const uint32_t out = ctx.r4.u32, size = ctx.r5.u32;
+  __imp__sub_829B3BB8(ctx, base);
+  if (!WholeGame() || !out || size < 8) return;
+  char* text = reinterpret_cast<char*>(REX_RAW_ADDR(out));
+  const size_t n = strnlen(text, size);
+  // The first "<digit>-ON-<digit>" (any case) gets the counts, the larger first.
+  for (size_t i = 0; i + 5 < n; ++i) {
+    if (!(text[i] >= '0' && text[i] <= '9' && text[i + 1] == '-' && (text[i + 2] | 0x20) == 'o' &&
+          (text[i + 3] | 0x20) == 'n' && text[i + 4] == '-' && text[i + 5] >= '0' && text[i + 5] <= '9'))
+      continue;
+    const PPCContext saved = ctx;
+    const int home = Skaters(ctx, base, 0), away = Skaters(ctx, base, 1);
+    ctx = saved;
+    text[i] = char('0' + std::clamp(std::max(home, away), 0, 9));
+    text[i + 5] = char('0' + std::clamp(std::min(home, away), 0, 9));
+    if (Trace()) REXLOG_INFO("[3v3] banner '{}'", std::string(text, n));
+    break;
+  }
 }
 
 // Back to 5 on 5 (a reset, a new game): regulation rules again.
@@ -103,18 +352,28 @@ extern "C" REX_FUNC(sub_8331E470) {
   __imp__sub_8331E470(ctx, base);
 }
 
-// EASHL 3 on 3 (src/online/three_on_three.cpp, a lobby session made with Skaters 3): the whole
-// game at the overtime strength. Lines are chosen (sub_833C25B8) at every faceoff and line change;
-// each time the strength is set again from the counts (sub_8331B508): a penalty that ended (4 on 4,
-// 5 on 4) goes back to 3 on 3 plus what the penalties still give, and a new period's 5 on 5 (the
-// reset) back to 3 on 3.
+// Lines are chosen (sub_833C25B8) at every faceoff and line change. In EASHL 3 on 3 the strength
+// is set there from the penalty box (SetBoxStrength): three a side less the penalties served, so a
+// new period's 5 on 5 (the reset) starts 3 on 3, or 3 on 2 while a penalty carries over.
 // Test: NHL_OT_TEST_START=1 plays the game with the overtime strength from the first time lines
 // are chosen.
 REX_EXTERN(__imp__sub_833C25B8);
 extern "C" REX_FUNC(sub_833C25B8) {
   static const bool test_start = std::getenv("NHL_OT_TEST_START") != nullptr;
-  const bool whole_game = nhl::online::ThreeOnThree();
-  if ((test_start && !g_three_on_three) || whole_game) {
+  if (WholeGame()) {
+    // The even-strength line asked for (sub_833C25B8(team, line, &line, &unit) picks a power-play
+    // or penalty-kill unit of 4 or 5 by the strengths, which nothing trims): the lines are the
+    // team's 3 less the boxed (sub_833CC3E0). A unit asked for (4 and up) is the first line.
+    const PPCContext saved = ctx;
+    SetBoxStrength(ctx, base, "lines");
+    ctx = saved;
+    const int32_t asked = ctx.r4.s32;
+    const int32_t line = asked >= 0 && asked <= 3 ? asked : 0;
+    REX_STORE_U32(ctx.r5.u32, uint32_t(line));
+    REX_STORE_U32(ctx.r6.u32, uint32_t(line));
+    ctx.r3.u64 = 1;
+    return;
+  } else if (test_start && !g_three_on_three) {
     const PPCContext saved = ctx;
     sub_8331B508(ctx, base);
     ctx = saved;
@@ -122,3 +381,55 @@ extern "C" REX_FUNC(sub_833C25B8) {
   __imp__sub_833C25B8(ctx, base);
 }
 
+// Test: NHL_3V3_TEST_PENALTIES=<team><team>... (0 home, 1 away; any separators) calls a minor on that
+// team at each of the next stoppages (sub_83324440 puts the called penalties in the box), on a
+// skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock
+// (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
+namespace {
+uint32_t g_box_ticks = 0;
+}
+
+REX_EXTERN(__imp__sub_8331A180);
+extern "C" REX_FUNC(sub_8331A180) {
+  ++g_box_ticks;
+  __imp__sub_8331A180(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_83324440);
+extern "C" REX_FUNC(sub_83324440) {
+  static const std::vector<int> teams = [] {
+    std::vector<int> v;
+    if (const char* e = std::getenv("NHL_3V3_TEST_PENALTIES"))
+      for (const char* c = e; *c; ++c)
+        if (*c == '0' || *c == '1') v.push_back(*c - '0');
+    return v;
+  }();
+  static const uint32_t gap = [] {
+    const char* e = std::getenv("NHL_3V3_TEST_GAP");
+    return e ? uint32_t(std::atoi(e)) : 1200u;
+  }();
+  static size_t next = 0;
+  static uint32_t last = 0;
+  if (next < teams.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
+    const int team = teams[next];
+    const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));  // the team: +424 its 7 on-ice slots
+    for (uint32_t k = 1; t && k < 7; ++k) {
+      const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k);
+      if (!p) continue;
+      const int slot = int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
+      const PPCContext saved = ctx;
+      ctx.r3.u64 = uint64_t(team);
+      ctx.r4.u64 = uint64_t(slot);
+      ctx.r5.u64 = 1;  // the infraction
+      ctx.r6.u64 = 1;  // a minor
+      sub_83310128(ctx, base);
+      ctx = saved;
+      REXLOG_INFO("[3v3] test: minor on team {} roster slot {}", team, slot);
+      ++next;
+      last = g_box_ticks;
+      break;
+    }
+  }
+  __imp__sub_83324440(ctx, base);
+}
