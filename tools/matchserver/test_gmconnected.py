@@ -219,6 +219,51 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("POST", "freeagent/delete", {"listPlayerId": [100, 101, 102, 103, 104]})
         self.assertEqual(self.league_call("GET", "freeagent/list")[1], {})
 
+    def remake_pool(self, old=None):
+        """The league's free agent pool made again from its players (as a new league's), or `old` records
+        stored as a pool made before free_agent_kind (fixed at the next request)."""
+        with self.svc.store.tx() as db:
+            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'freeagent'", (self.league,))
+            db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name IN ('freeagents', 'freeagentkinds')",
+                       (self.league,))
+            self.svc.store.cache.pop((self.league, "freeagent"), None)
+            if old is not None:
+                self.svc.put(db, self.league, "freeagent", old)
+                db.execute("INSERT INTO gmc_fixes VALUES (?, 'freeagents')", (self.league,))
+        return {f["playerId"]: f for f in self.league_call("GET", "freeagent/list")[1]["freeagent"]}
+
+    def test_free_agents_position_and_status(self):
+        # 100 C, 101 LW, 102 RW, 103 D, 104 G (unsigned: UFAs); 105 an RFA (his team keeps his rights);
+        # 106 a prospect Montreal holds the rights to and 107 one the draft can still pick (both unsigned)
+        self.league_call("POST", "player/update/skaters", {"players": [
+            {"bio": {"playerId": 100 + n, "position": n}} for n in range(5)]})
+        ids = self.league_call("POST", "player/skater/add", {"players": [
+            {"bio": dict(player(0, -1, 1, status=2)["bio"], playerId=0, position=3)},
+            {"bio": dict(player(0, -1, 1, status=-1)["bio"], playerId=0)},
+            {"bio": dict(player(0, -1, -1, status=-1)["bio"], playerId=0, isDraftable=1)}]})[1]["playerIds"]
+        self.assertEqual(ids, [105, 106, 107])
+        # fa/list: the RFA and the UFAs; not the prospects (every team's unsigned prospects were listed)
+        page = self.league_call("GET", "fa/list?ufa=-1&rfa=2&firstResult=0&maxResults=100")[1]["players"]
+        self.assertEqual([p["bio"]["playerId"] for p in page], [100, 101, 102, 103, 104, 105])
+        # posType 0 C / 1 wing / 2 D / 3 G, rightSideFlag the right wing; restrictedStatus the contract status
+        want = {100: (0, 0, -1), 101: (1, 0, -1), 102: (1, 1, -1), 103: (2, 0, -1), 104: (3, 0, -1)}
+        kind = lambda f: tuple(f.get(k, 0) for k in ("posType", "rightSideFlag", "restrictedStatus"))  # noqa: E731
+        # (the list leaves zero fields out: freeagent is COMPACT)
+        pool = self.remake_pool()
+        self.assertEqual({k: kind(f) for k, f in pool.items()}, want)  # an RFA is not in a new pool
+        # a pool made before: fixed once; a status the game gave is kept
+        before = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # forward / defence / goalie
+        old = [dict(f, posType=before[k - 100], rightSideFlag=0, restrictedStatus=0) for k, f in pool.items()]
+        old[0]["restrictedStatus"] = 2
+        old.append(dict(old[1], playerId=105, posType=1, restrictedStatus=2))
+        old.append(dict(old[1], playerId=999))  # a player since deleted: left alone
+        pool = self.remake_pool(old)
+        self.assertEqual({k: kind(f) for k, f in pool.items()},
+                         {**want, 100: (0, 0, 2), 105: (2, 0, 2), 999: (0, 0, 0)})
+        self.league_call("POST", "freeagent/update", {"freeagent": [dict(pool[101], posType=0)]})
+        self.assertEqual({f["playerId"]: f.get("posType", 0) for f in self.league_call(
+            "GET", "freeagent/list")[1]["freeagent"]}.get(101, 0), 0)  # fixed once: what the game writes stays
+
     def test_upcoming_free_agents(self):
         # player/contract/remaining/<years>/list: signed players with that many seasons left
         self.league_call("POST", "player/update/skaters", {"players": [
@@ -256,6 +301,15 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", "mailboxitem/1/delete")  # one item (it once emptied the whole mailbox)
         mail = self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]
         self.assertEqual([m["mailBoxItemId"] for m in mail], [2])
+        # ... and without the time it was sent (the mailbox showed -1073742226): now; a time it has stays
+        self.assertTrue(all(gmconnected.sent_time_ok(m) and m["creationYear"] >= 2026 for m in mail))
+        sent = dict(zip(gmconnected.SENT_FIELDS, (2025, 0, 30, 23, 59, 59)))
+        self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [dict(sent, mailBoxItemType="member_mail")]})
+        self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [dict(sent, mailBoxItemType="x", creationMonth=12)]})
+        mail = self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]
+        self.assertEqual([m["mailBoxItemId"] for m in mail], [2, 3, 4])  # mail 2 kept (a new one replaced it)
+        self.assertEqual(mail[1]["creationYear"], 2025)
+        self.assertGreaterEqual(mail[2]["creationYear"], 2026)  # a month past December: replaced
 
     def test_writes_keep_the_parsed_records(self):
         self.league_call("GET", "team/0/players")  # parsed now
