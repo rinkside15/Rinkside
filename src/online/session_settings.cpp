@@ -419,6 +419,17 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
   for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(skaters + at, on ? REX_LOAD_U8(rules + at) : 0);
   const uint32_t value = REX_LOAD_U32(skaters + 52);
   if (!on && value) REX_STORE_U32(value + 52, REX_LOAD_U32(value + 56));
+  // NHL_TEST_SKATERS=3 (rigs): a session this copy creates is 3 on 3 (once per run, so the row still
+  // changes by hand).
+  {
+    static const bool test_three = [] { const char *v = std::getenv("NHL_TEST_SKATERS"); return v && *v == '3'; }();
+    static bool applied = false;
+    if (test_three && on && value && !applied && REX_LOAD_U32(value + 52) == 5) {
+      applied = true;
+      REX_STORE_U32(value + 52, 3);
+      REXLOG_INFO("[session-settings] {}: NHL_TEST_SKATERS: Skaters 3", name);
+    }
+  }
   // 3 on 3: 8 players at most (Max Number of Players, O_MAX), so the session is made for 8 and each side
   // holds 4 (Team Play's sides are half the session: G, C, D and one wing).
   const uint32_t max_value = max_players ? REX_LOAD_U32(max_players + 52) : 0;

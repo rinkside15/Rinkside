@@ -986,10 +986,13 @@ def no_minimum_users(script):
 # LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes, when the native
 # ION_GameSetup.IsSelectPlayNowOnBoot() says so (src/online/three_on_three.cpp answers it for a 3 on
 # 3 session; the game itself only reads it at boot):
-#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = 3 - position; }
+#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = position ^ 3; }
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
 #   return true;
-# (3 - RW is LW and 3 - LW is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are no position). The function's unreachable jump before the loop (after a return) holds the two
+# (RW ^ 3 is LW and LW ^ 3 is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are 7 and 6, no
+# position. 3 - position made LD's -1, the "no position yet" of every user still choosing: LD was refused
+# while anyone on the side had no position, the asker included, and the side select put them back
+# in the middle). The function's unreachable jump before the loop (after a return) holds the two
 # returns. Two trace texts of its constant block (base 3648) become the names it calls.
 CL_POOL = 3648
 CL_POSITIONS = (0x14DFE, bytes.fromhex(
@@ -1012,7 +1015,7 @@ def three_on_three_positions(script, const):
     items = [("label", "no"), B("743e"), ("label", "done"), B("733e"), no_op(2),
              B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "init"),
              B("b904b50349"), ("if", "no"),                       # position == RD (3): taken
-             B("b503b9040b"), ("store", 6),                       # other = 3 - position
+             B("b503b90462"), ("store", 6),                       # other = position ^ 3 (BitXor)
              ("label", "init"), B("59"), ("store", 3),
              ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
              B("b908b9034e4c"), B("b90449"), ("if", "no"),       # userPositions[i] == position
