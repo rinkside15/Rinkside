@@ -46,7 +46,7 @@
 #                      (default 20) both players leave the match from the pause menu; with -ToEnd
 #                      they play it to the end instead (a release check: 10-30 min). Then P1 tries
 #                      to create a session on slot a (refused), the stand-in leaves, slot a exits,
-#                      the copies close (once both showed the corner notice) and a fresh one
+#                      the copies close (once both showed the scorebug notice) and a fresh one
 #                      (Player3, booted at the switch and held at the title) signs in, to slot b.
 #                      Window captures land in <Out>\shots\p<N>_win_*.png.
 #   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
@@ -298,13 +298,14 @@ function SwitchSlots {
     $script:switched = $clock.Elapsed.TotalSeconds
 }
 $switched = -1
-# The corner notice shows for 15 s once it changes: capture it as it comes.
+# In a match the update notice shows in the scorebug's own drop-down message for 15 s once it
+# changes (src/spectate_ui_assets.inc), and the game logs [native-notice]: capture it as it comes.
 $noticeShot = @{}
 function NoticeShots {
     foreach ($n in 1, 2) {
-        if ($switched -ge 0 -and -not $noticeShot[$n] -and (Has (LogOf $n) "\[update\] .*restart RinkSide")) {
+        if ($switched -ge 0 -and -not $noticeShot[$n] -and (Has (LogOf $n) "\[native-notice\] .*restart RinkSide")) {
             Start-Sleep -Seconds 2; WindowShot $n "notice"; $noticeShot[$n] = $true
-            Say "Player$n's corner notice: update ready"
+            Say "Player$n's scorebug notice: update ready"
         }
     }
 }
@@ -421,7 +422,7 @@ function AfterSwitch {
     Until "slot a exited" 60 { $slotA.HasExited }
     $script:slotAExit = $slotA.ExitCode
     Say "slot a exit code $slotAExit ($((Select-String -Path (Join-Path $test 'blaze\blaze.log') -Pattern 'drain: exiting: .*' | Select-Object -Last 1).Matches[0].Value))"
-    # What the players see once their server is gone (a popup), then the corner notices if the
+    # What the players see once their server is gone (a popup), then the scorebug notices if the
     # game's 60 s poll (chat.cpp UpdateNotice) hasn't shown them yet.
     $end = $clock.Elapsed.TotalSeconds + 15
     while ($clock.Elapsed.TotalSeconds -lt $end -and @(1, 2 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "Flow popup change: true" }).Count) { NoticeShots; Pause 0.25 }
@@ -483,7 +484,7 @@ try {
     # every copy's profile is past the first-run prompts (it never ends before them).
     if ($gated) { $env:NHL_APT_TRACE = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
-    # The corner notice: the game asks every 60 s unless told otherwise (chat.cpp).
+    # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
     foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
         $k, $v = $kv -split "=", 2
@@ -738,7 +739,7 @@ try {
     if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($SwitchAt -ge 0) {
         Verdict "switch mid-match (slot b up, redirect, slot a draining)" ($switched -ge 0) $(if ($switched -ge 0) { "at $([int]$switched) s, $([int]($switched - $playStart)) s into play" })
-        foreach ($n in 1, 2) { Verdict "Player$n corner notice" ([bool]$noticeShot[$n]) "shots\p$($n)_win_notice.png" }
+        foreach ($n in 1, 2) { Verdict "Player$n scorebug notice" ([bool]$noticeShot[$n]) "shots\p$($n)_win_notice.png" }
         if (-not $ToEnd) { Verdict "both left the match, Blaze ended game $game" $leftOk }
         Verdict "Player1 refused a new session on draining slot a" ([bool]$refused) "shots\p1_win_12_refused.png"
         # The refusal's popup says so (src/online/version_refusal.cpp), not the outage text.
