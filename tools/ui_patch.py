@@ -983,22 +983,28 @@ def no_minimum_users(script):
 # goalie a side): C, D and one wing. Team Play's groups decide whether a position is free with
 # NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
 # Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
-# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes, when the native
-# ION_GameSetup.IsSelectPlayNowOnBoot() says so (src/online/three_on_three.cpp answers it for a 3 on
-# 3 session; the game itself only reads it at boot):
+# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes,
+# with the native ION_GameSetup.IsSelectPlayNowOnBoot() answering "3 on 3 session"
+# (src/online/three_on_three.cpp):
+#   other = position;
 #   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = position ^ 3; }
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
 #   return true;
-# (RW ^ 3 is LW and LW ^ 3 is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are 7 and 6, no
-# position. 3 - position made LD's -1, the "no position yet" of every user still choosing: LD was refused
-# while anyone on the side had no position, the asker included, and the side select put them back
-# in the middle). The function's unreachable jump before the loop (after a return) holds the two
-# returns. Two trace texts of its constant block (base 3648) become the names it calls.
+# (RW ^ 3 is LW and LW ^ 3 is RW; C's, LD's and G's are 3, 7 and 6, which nobody holds in 3 on 3. Not
+# 3 - position: LD's would be -1, POSITION_NONE, which a player who has just joined the team holds, so
+# LD could never be taken.) `other` (r6) is written on every path: 0.25.0 left it unset outside 3 on
+# 3 and still compared with it. The stack stays balanced on every return: with a copy of p left under
+# `return false`, the side select's `if (IsPositionAvailable(...))` read a taken position as free.
+# The region runs from the unreachable jump after the POSITION_NONE return (it holds the returns) to
+# the function's end, the AllowMultiplePositionUsers test kept where it was. Two trace texts of its
+# constant block (base 3648) become the names it calls.
 CL_POOL = 3648
-CL_POSITIONS = (0x14DFE, bytes.fromhex(
+CL_POSITIONS = (0x14DD8, bytes.fromhex(
+    "990000000000008ab90459b902a21752b502b901af0aa218527349129d00000000000008733e"
     "990000000066b907af1987000000000000051776870000000006175987000000000317b903b90548129d0000003cae01af03"
     "af04af05af06af14b907b9034e2b87000000000617b908b9034eb90449129d0000000002743eb90350870000000000031799"
     "0000ffffffb9733e"))
+CL_ALLOW_MULTIPLE = bytes.fromhex("b90459b902a21752b502b901af0aa218527349")  # ...AllowMultiplePositionUsers(...) == true
 CL_POSITION_NAMES = ((0x27, "::RequestLockTeam_Async!!!", "IsSelectPlayNowOnBoot"),
                      (0x2F, "::RequestUnlockTeam_Async!!!", "ION_GameSetup"))
 
@@ -1012,16 +1018,21 @@ def three_on_three_positions(script, const):
     for i, _, text in CL_POSITION_NAMES:
         const = set_string(const, CL_POOL + i, text)
     B = bytes.fromhex
-    items = [("label", "no"), B("743e"), ("label", "done"), B("733e"), no_op(2),
-             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "init"),
-             B("b904b50349"), ("if", "no"),                       # position == RD (3): taken
-             B("b503b90462"), ("store", 6),                       # other = position ^ 3 (BitXor)
-             ("label", "init"), B("59"), ("store", 3),
+    items = [("label", "no_pop"), B("17"), ("label", "no"), B("743e"), ("label", "done"), B("733e"), B("171717"),
+             CL_ALLOW_MULTIPLE, B("12"), ("if", "check"), B("733e"),    # as the game's own (the POSITION_NONE
+             ("label", "check"), B("b904"),                             # test jumps here); other = position
+             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "other"),
+             B("b904b50349"), ("if", "no_pop"),                   # position == RD (3): taken
+             B("b50362"),                                         # position ^ 3
+             ("label", "other"), ("store", 6),
+             B("59"), ("store", 3),
              ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
-             B("b908b9034e4c"), B("b90449"), ("if", "no"),       # userPositions[i] == position
+             B("b908b9034e4c"), B("b90449"), ("if", "no_pop"),   # userPositions[i] == position (drop the copy)
              B("b90649"), ("if", "no"),                           # ... == other
              B("b90350"), ("store", 3), ("jump", "top")]
     code = assemble(items, at)
+    if code[8:8 + len(CL_ALLOW_MULTIPLE)] != CL_ALLOW_MULTIPLE:
+        raise ValueError("the AllowMultiplePositionUsers test moved")
     if len(code) > len(old):
         raise ValueError("the 3 on 3 positions do not fit")
     out = bytearray(script)
