@@ -109,8 +109,9 @@ What players see:
   The top-right corner says "Update ready: Finish your match, then restart RinkSide."
   (the game asks every minute) and so does the menus' ticker.
 - In the menus of the old slot: creating, joining or searching for a game is refused with
-  the game's own error ("The RinkSide servers are not available at this time. Please try
-  again later."), under the same notice. When the old slot exits (its last match
+  "Client version and server version out of sync, please update your game."
+  (src/online/version_refusal.cpp; seen for Create Session, the join and search texts are
+  untested), under the same notice. When the old slot exits (its last match
   over), the game loses its connection to the online servers. Restarting RinkSide signs in
   to the new slot.
 - Starting the game after the switch: the new slot; nothing to notice.
