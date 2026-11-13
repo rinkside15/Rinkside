@@ -226,26 +226,65 @@ extern "C" REX_FUNC(sub_83384D08) {
 // Test: NHL_3V3_TRACE=1 logs each line it sets.
 namespace {
 
-// Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3: C, LD and the
-// wing a human holds (the right one when a human holds it and nobody the left), less the ones in
-// the box, at most the team's strength; then RD and the other wing if the box took one of the
-// three's places without being on this line.
+// Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3, at most the
+// team's strength: first the positions humans play, then C, LD, a wing (the one a human plays, else
+// LW), RD, the other wing. A slot whose player is in the box is skipped, and so is a human's
+// position while that human is in the box, so the team's other humans stay on (3 on 2 with the
+// two of them, never a CPU in their place).
+// A human's position comes from the roster player the lineup holds them to (+0x28, the team's
+// roster index; the first line: LW 0, C 1, RW 2, LD 12, RD 13), else from their lineup entry. With
+// OTP Club Rules on the game's own lobby exchange leaves humans in join-order entries (a LW in
+// the RW entry) and holds them to their player, so the entry alone named the wrong wing: the
+// human LW's slot was dropped from every line and a penalty benched him for the CPU RW.
 void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6], bool (&keep)[6]) {
   auto boxed = [&](int player) {
     if (player < 0 || player >= 40) return false;
     const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
     return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
   };
+  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
   const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
   const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
-  auto held = [&](int entry) { return lineup && REX_LOAD_U32(lineup + 48 * uint32_t(entry)) != 0xFFFFFFFFu; };
-  const bool right_wing = held(1) && !held(2);
+  bool human[6] = {}, human_boxed[6] = {};
+  int human_player[6] = {-1, -1, -1, -1, -1, -1};  // by position: the player its human is held to
+  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+    const uint32_t at = lineup + 48 * entry;
+    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
+    const int held = int32_t(REX_LOAD_U32(at + 0x28));
+    int slot = kEntrySlot[entry];
+    if (held >= 0 && held < 20) {
+      const int player = team * 20 + held;
+      // The first line's player for each position, else wherever this line has them.
+      int found = held == 0 ? 3 : held == 1 ? 4 : held == 2 ? 5 : held == 12 ? 1 : held == 13 ? 2 : 0;
+      for (int s = 1; s <= 5 && !found; ++s)
+        if (players[s] == player) found = s;
+      if (!found) continue;  // a goalie or a player off this line
+      slot = found;
+      human_player[slot] = player;
+      if (boxed(player)) human_boxed[slot] = true;
+    }
+    human[slot] = true;
+  }
+  // A human's player in another position's slot (the game's 4th line has the first-line C at LD).
+  auto elsewhere = [&](int slot) {
+    for (int s = 1; s <= 5; ++s)
+      if (s != slot && human_player[s] >= 0 && players[slot] == human_player[s]) return true;
+    return false;
+  };
+  const bool right_wing = human[5] && !human[3];
   const int order[5] = {4, 1, right_wing ? 5 : 3, 2, right_wing ? 3 : 5};
   const int strength = std::clamp(Skaters(ctx, base, team), 0, kTeamSkaters);
   for (bool& k : keep) k = false;
   int kept = 0;
+  auto take = [&](int slot) {
+    if (kept < strength && !keep[slot] && !human_boxed[slot] && players[slot] >= 0 && !boxed(players[slot]) &&
+        !elsewhere(slot))
+      keep[slot] = true, ++kept;
+  };
+  for (int slot = 1; slot <= 5; ++slot)
+    if (human[slot]) take(slot);
   for (const int slot : order)
-    if (kept < strength && players[slot] >= 0 && !boxed(players[slot])) keep[slot] = true, ++kept;
+    if (!human[slot]) take(slot);
 }
 
 bool Trace() {
