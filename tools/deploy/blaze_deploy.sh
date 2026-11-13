@@ -68,14 +68,13 @@ else
   pkg="$tmp/nhl-server"
   [ -d "$pkg" ] || pkg="$tmp"
   [ -f "$pkg/blazeserver-$rid/blazeserver" ] || { echo "refused: not a server package (no blazeserver-$rid/blazeserver)"; exit 1; }
-  # The slot's logs stay; the build is swapped whole.
-  rm -rf "$dir/build.new" "$dir/build.old"
+  # The slot's logs stay; the build is swapped whole. build.old stays until the slot is healthy.
+  rm -rf "$dir/build.new" "$dir/build.old" "$dir/build.bad"
   cp -r "$pkg/blazeserver-$rid" "$dir/build.new"
   chmod +x "$dir/build.new/blazeserver"
   if [ -d "$dir/build/logs" ]; then mv "$dir/build/logs" "$dir/build.new/logs"; fi
   if [ -d "$dir/build" ]; then mv "$dir/build" "$dir/build.old"; fi
   mv "$dir/build.new" "$dir/build"
-  rm -rf "$dir/build.old"
   chown -R nhl:nhl "$dir/build"
   echo "slot $new: build installed"
 fi
@@ -110,8 +109,18 @@ if [ -z "$healthy" ]; then
   else
     systemctl stop "nhl-blaze@$new"
   fi
+  if [ "$1" != --rollback ]; then
+    # The slot goes back to its build of before, so a --rollback never starts the failed one.
+    mv "$dir/build" "$dir/build.bad"
+    if [ -d "$dir/build.old" ]; then
+      mv "$dir/build.old" "$dir/build"
+      if [ -d "$dir/build.bad/logs" ]; then mv "$dir/build.bad/logs" "$dir/build/logs"; fi
+    fi
+    echo "slot $new: back on its build of before; the failed one is in $dir/build.bad"
+  fi
   exit 1
 fi
+rm -rf "$dir/build.old"
 
 # The switch: new sign-ins go to the new slot (the redirector reads the file every time), the
 # old one drains.
