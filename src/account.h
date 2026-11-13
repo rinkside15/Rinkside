@@ -93,9 +93,14 @@ struct UpdateNotice {
 std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const std::string& platform);
 
 // Every active player's Discord picture address (/api/online), by username as
-// spelled ("" without one); nothing when the server can't be reached. Blocks: for
-// the lobby pictures' own thread (src/lobby_pictures.h).
-std::optional<std::vector<std::pair<std::string, std::string>>> FetchOnlinePictures();
+// spelled ("" without one), and whether they have the verified badge; nothing when
+// the server can't be reached. Blocks: for the lobby pictures' own thread
+// (src/lobby_pictures.h).
+struct OnlinePicture {
+  std::string name, avatar;
+  bool verified = false;
+};
+std::optional<std::vector<OnlinePicture>> FetchOnlinePictures();
 
 // The live score of the online game the player is in (src/live_score.h), as JSON for
 // POST /api/live. Blocks: call it from the live score's own thread.

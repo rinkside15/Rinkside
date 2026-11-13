@@ -68,6 +68,20 @@ or `none` to clear). The Blaze server publishes the tag as `RS_nameColor` and
 `RS_nameGlow` (decimal text) beside `RS_displayName`, with the same protection
 from client-supplied values.
 
+### Verified badge
+
+A blue check badge beside the gamertag, granted by hand like a role and independent
+of it (a dev can be verified too): `python matchserver.py --db matchserver.db
+--set-verified <username> on` (`off` to take it back), or the Verified checkbox on the
+admin page's Players tab (`POST /api/admin/players/<name>/verified {"verified": bool}`).
+`/api/players/<name>` and `/api/online` carry `"verified"`. The game draws the badge on
+the menus only, through the lobby pictures overlay (`src/lobby_pictures.h`): between
+the player's picture and their name, wherever a menu label shows an online player's
+name. It is not drawn while a match is on (pause menus included), and the on-ice
+gamertags (`src/name_tag_hooks.cpp`) never get it. End-to-end check:
+`scripts\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>` (server flags, then a
+menu screenshot with the overlay in `<run dir>\verified-window.png`).
+
 The team-select names are set by `_UpdateUserDisplay`, rewritten in the same
 archive with dictionary opcodes (its original behavior kept, including the
 waiting label, guest counts and the `OPPONENT_USERNAME` reset). For each panel it

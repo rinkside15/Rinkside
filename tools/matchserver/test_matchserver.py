@@ -523,7 +523,7 @@ class MatchServerTest(unittest.TestCase):
         self.register("Bob")
         self.call("GET", "/api/online", token=ta)  # RinkSide's poll
         self.assertEqual(self.call("GET", "/api/online")[1],
-                         {"players": [{"username": "Alice", "in_game": False, "avatar": "", "status": "In launcher"}],
+                         {"players": [{"username": "Alice", "in_game": False, "avatar": "", "verified": False, "status": "In launcher"}],
                           "in_game": 0})
         self.assertEqual(self.call("GET", "/api/summary")[1]["players_online"], 1)
         # The Blaze server's statuses: only with its key, and they win over "In launcher".

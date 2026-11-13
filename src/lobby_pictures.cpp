@@ -4,7 +4,9 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/account.h"
+#include "src/frame_pacing.h"
 #include "src/live_score.h"
+#include "src/voice.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -30,6 +32,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 REX_EXTERN(__imp__sub_825AF500);
 REX_EXTERN(__imp__sub_825AF628);
@@ -47,6 +50,7 @@ constexpr auto kSeenFor = std::chrono::minutes(30);  // a name from the Blaze se
 constexpr float kSizeOfFont = 0.8f;   // picture diameter per font size (inside a list row's bar)
 constexpr float kGapOfSize = 0.3f;    // space between picture and name, per diameter
 constexpr float kMiddleOfFont = 0.57f;  // the letters' middle below the line's top, per font size
+constexpr float kBadgeOfSize = 0.8f;    // the verified badge's diameter per picture diameter
 
 bool Enabled() {
   static const bool on = [] {
@@ -82,6 +86,7 @@ struct Drawn {
 std::mutex g_mutex;
 std::unordered_map<uint32_t, LayoutInfo> g_layouts;                      // layout object -> its field
 std::unordered_map<std::string, std::string> g_players;                  // username -> picture url ("" none)
+std::unordered_set<std::string> g_verified;                              // usernames with the verified badge
 std::unordered_map<std::string, std::shared_ptr<const Picture>> g_pictures;  // url -> decoded
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
 std::atomic<bool> g_have_players{false};
@@ -136,6 +141,13 @@ const std::string* PlayerOf(const std::string& text) {
     if (auto it = g_players.find(text.substr(0, cut)); it != g_players.end()) name = &it->first;
   }
   return name && Heard(*name) ? name : nullptr;
+}
+
+// In a match (playing, its voice/Match session, or the scoreboard up): no verified
+// badge then, on the pause menus either; it's for the menus.
+bool InMatch() {
+  return nhl::frame_pacing::InGameplay() || nhl::voice::GetStatus().in_match ||
+         nhl::live_score::Shown().has_value();
 }
 
 // --- pictures --------------------------------------------------------------------------
@@ -203,19 +215,22 @@ std::vector<uint8_t> Decode(const std::vector<uint8_t>& file) {
   return rgba;
 }
 
-// Who is a player, from NHL_LOBBY_PICTURES_TEST ("label[=url],...").
-std::vector<std::pair<std::string, std::string>> TestPlayers() {
-  std::vector<std::pair<std::string, std::string>> out;
+// Who is a player, from NHL_LOBBY_PICTURES_TEST ("[*]label[=url],...", * = verified).
+std::vector<account::OnlinePicture> TestPlayers() {
+  std::vector<account::OnlinePicture> out;
   const char* v = std::getenv("NHL_LOBBY_PICTURES_TEST");
   if (!v) return out;
   std::string list = v;
   for (size_t at = 0; at < list.size();) {
     size_t comma = list.find(',', at);
     if (comma == std::string::npos) comma = list.size();
-    const std::string item = list.substr(at, comma - at);
+    std::string item = list.substr(at, comma - at);
     at = comma + 1;
+    const bool verified = !item.empty() && item[0] == '*';
+    if (verified) item.erase(0, 1);
     const size_t eq = item.find('=');
-    if (!item.empty()) out.emplace_back(item.substr(0, eq), eq == std::string::npos ? "" : item.substr(eq + 1));
+    if (!item.empty())
+      out.push_back({item.substr(0, eq), eq == std::string::npos ? "" : item.substr(eq + 1), verified});
   }
   return out;
 }
@@ -248,11 +263,16 @@ void Worker() {
   for (;;) {
     if (Clock::now() >= next_poll) {
       next_poll = Clock::now() + kPollEvery;
-      std::optional<std::vector<std::pair<std::string, std::string>>> players;
+      std::optional<std::vector<account::OnlinePicture>> players;
       if (!test.empty()) players = test;
       else if (account::Available()) players = account::FetchOnlinePictures();
       if (players) {
-        std::unordered_map<std::string, std::string> next(players->begin(), players->end());
+        std::unordered_map<std::string, std::string> next;
+        std::unordered_set<std::string> verified;
+        for (const auto& p : *players) {
+          next.emplace(p.name, p.avatar);
+          if (p.verified) verified.insert(p.name);
+        }
         for (const auto& [name, url] : next)
           if (wanted(url) && !Fetch(url)) ++failed[url];
         {
@@ -262,6 +282,7 @@ void Worker() {
         }
         std::lock_guard lock(g_mutex);
         g_players = std::move(next);
+        g_verified = std::move(verified);
         g_have_players = !g_players.empty();
       }
     }
@@ -475,15 +496,31 @@ extern "C" REX_FUNC(sub_825AF628) {
       label.name = *name;
       label.alpha = alpha;
       label.size = info.font * kSizeOfFont * sy;
-      shift = label.size * (1 + kGapOfSize);
+      // A verified player's badge sits between the picture and the name (exact there,
+      // where the end of the name is only estimated): [picture] [badge] name, or
+      // name [badge] [picture] when right-aligned.
+      label.verified = g_verified.count(*name) && !InMatch();
+      if (label.verified) {
+        label.badge_size = label.size * kBadgeOfSize;
+        static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
+        static std::unordered_set<std::string> logged;  // under g_mutex
+        if (log && logged.insert(*name).second)
+          REXLOG_INFO("[lobby-pictures] verified badge: {} (align {})", *name, align);
+      }
+      const float picture_step = label.size * (1 + kGapOfSize);
+      const float badge_step = label.verified ? label.badge_size * (1 + kGapOfSize) : 0.0f;
+      shift = picture_step + badge_step;
       if (align == 1) {  // picture after the name, which moves left
         shift = -shift;
         label.x = box_r - label.size;
+        label.badge_x = box_r - picture_step - label.badge_size;
       } else if (align == 2) {  // the name moves right by half, picture before it
         shift /= 2;
         label.x = text_l - std::fabs(shift);
+        label.badge_x = label.x + picture_step;
       } else {
         label.x = text_l;
+        label.badge_x = label.x + picture_step;
       }
       text_l += shift;
       label.y = y0 + info.font * kMiddleOfFont * sy;
