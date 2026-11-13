@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -364,6 +365,14 @@ class NhllegacyApp : public rex::ReXApp {
     REXCVAR_SET(draw_resolution_scale_y, 1);
     REXCVAR_SET(window_width, nhl::LoadWindowWidth(1920));
     REXCVAR_SET(window_height, nhl::LoadWindowHeight(1080));
+    // NHL_VK_WINDOW=<w>x<h> (test rigs): this window size, whatever the launcher saved.
+    if (const char* e = std::getenv("NHL_VK_WINDOW"); e && *e) {
+      int w = 0, h = 0;
+      if (std::sscanf(e, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 180) {
+        REXCVAR_SET(window_width, w);
+        REXCVAR_SET(window_height, h);
+      }
+    }
 
     // Display mode + monitor: apply the persisted overlay choices (and optional
     // dev env overrides) at launch. Both SDK cvars are read once during

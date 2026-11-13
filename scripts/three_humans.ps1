@@ -13,6 +13,11 @@
 #   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\ui_patch.py
 #   -Format 5|3      5 on 5 (default) or 3 on 3 (NHL_TEST_SKATERS=3: the session Player1 makes)
 #   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock; "" = none)
+#   -PlaySeconds <n> seconds of play after the puck drops (default 45); every copy runs NHL_PROBE=1 and
+#                    Players 2 and 3 must match Player1 tick for tick from kickoff (digest_p1_p*.txt)
+#   -Light 0         full speed (default 1: NHL_TEST_LIGHT, 640x360 windows, lowest resolution, below normal priority)
+# Each copy's first-faceoff lineup must put everyone at the position they readied at
+# (src/online/lobby_positions.cpp; players reported picking C and playing goalie).
 # <Out>\summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
@@ -20,7 +25,9 @@ param(
     [string]$GameRoot = "",
     [ValidateSet("5", "3")][string]$Format = "5",
     [string]$Lock = "D:\rinkside-wt\game-run.lock",
-    [int]$Budget = 420
+    [int]$Budget = 420,
+    [int]$Light = 1,
+    [int]$PlaySeconds = 45
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -103,10 +110,13 @@ Set-Content -Path $summary -Value ("three_humans.ps1 -Format {0} at {1:yyyy-MM-d
 $ok = $false
 $pids = @{}
 try {
-    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (LogOf $n) -ErrorAction SilentlyContinue }
+    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_digest_*.csv"), (LogOf $n) -ErrorAction SilentlyContinue }
     $env:NHL_FPS_CAP = "60"
     $env:NHL_APT_TRACE = "1"   # the menu gates and the side select's row trace
     $env:NHL_FAST_BOOT = "4"
+    $env:NHL_LOG_ASSET_OPENS = "1"   # the screens the steps wait for
+    $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\online_local.ps1)
+    $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
@@ -128,6 +138,7 @@ try {
     Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
     Press 1, 2, 3 "DOWN" "mainMenuItems::handleEvent"
+    Pause 1   # a second DOWN sent at once was dropped now and then (the copy opened Leaderboards)
     Press 1, 2, 3 "DOWN" "mainMenuItems::handleEvent"
     Go "the room list" 1, 2, 3 @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     Go "in the room" 1, 2, 3 @("wait 1500", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
@@ -182,16 +193,31 @@ try {
         $down = Down
         if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
         if (-not $loaded -and (Blaze "All players are done loading")) { $loaded = $true; Say "All players are done loading" }
-        if ($loaded -and (Blaze "game \d+: play started")) { $played = $true; Say "play started"; Pause 5; break }
-        if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { Send $n @("A") }; $skip = $clock.Elapsed.TotalSeconds }
+        if ($loaded -and (Blaze "game \d+: play started")) { $played = $true; Say "play started"; break }
+        # A skips the intro, but only on copies not yet at their first faceoff (src/online/lobby_positions.cpp
+        # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
+        $onIce = @(1..3 | Where-Object { (LogFrom $_ 0) -match "\[lineup\] first faceoff" })
+        if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
+        if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
         Pause 1
     }
+    # Play on (the copies skate their CPUs and humans with no input) and stay identical.
+    $playEnd = $clock.Elapsed.TotalSeconds + $(if ($played) { $PlaySeconds } else { 0 })
+    while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
     $down = Down
     Shots "04_end"
     Pause 2
     Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
     Verdict "All players are done loading" $loaded
     Verdict "play started" $played
+    # Each copy's starting lineup (src/online/lineup_trace.cpp): everyone plays the position they
+    # readied at and controls that position's player (players reported picking C and playing G).
+    $want = @{ "LD=Player1" = 12; "LW=Player2" = 0; "C=Player3" = 1 }
+    foreach ($n in 1..3) {
+        $lines = @([regex]::Matches((LogFrom $n 0), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value })
+        $bad = @($want.Keys | Where-Object { -not ($lines -match ([regex]::Escape($_) + "\(owner [0-9A-F]+, held to $($want[$_])\)")) })
+        Verdict "Player$n's lineup (Player1 LD, Player2 LW, Player3 C)" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
+    }
     $ok = $true
 } catch {
     Say "stopped: $_"
@@ -211,6 +237,20 @@ try {
         }
     }
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue
+    # The copies' per-tick digests, each against Player1's, from kickoff (tools\digest_compare.py).
+    $digests = @(1..3 | ForEach-Object { Get-ChildItem (Join-Path $ol "p$_") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 })
+    if ($ok -and @($digests | Where-Object { $_ }).Count -eq 3) {
+        foreach ($n in 2, 3) {
+            $file = Join-Path $Out "digest_p1_p$n.txt"
+            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName | Set-Content $file
+            $text = Get-Content $file
+            $first = $text | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
+            $kick = $text | Select-String -Pattern "kickoff: (\d+)" | Select-Object -First 1
+            $same = [bool]($text -match "identical on every") -or ($kick -and -not @($text | Select-String -Pattern "^\s+(\d+)\.\.\d+: DIFFER" |
+                Where-Object { [int]$_.Matches[0].Groups[1].Value -ge [int]$kick.Matches[0].Groups[1].Value }).Count)
+            Verdict "Player1 and Player$n identical from kickoff ($(Split-Path $file -Leaf))" $same $(if ($first) { $first.Line })
+        }
+    } elseif ($ok) { Verdict "every copy wrote probe digests" $false }
     Verdict "run completed" $ok
     $pass = @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0
     Add-Content -Path $summary -Value (@("", "result: $(if ($pass) { 'PASS' } else { 'FAIL' }) in $([int]$clock.Elapsed.TotalSeconds) s") + $verdicts)
