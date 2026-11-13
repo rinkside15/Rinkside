@@ -948,13 +948,30 @@ def always_position_lock(script):
     return script.replace(old, new)
 
 
+# The side select's _RowNavigation moves the local player's cursor row and empties the row he left
+# only `if (group.IsPositionAvailable(oldRow))`. In 3 on 3 a wing is not available while a teammate
+# holds the other one (and RD never is), so the row he left kept him: the same player in two rows.
+# The row is now always emptied: the _RefreshAllGroupUserLists right after puts back anyone else
+# whose position it is.
+SIDE_SELECT_ROW_CLEAR_TEST = bytes.fromhex(
+    "b9035aae01af03af04af05af06a3011d4eb9062ba301b252129d000000000b")  # through If -> keep the row
+
+
+def always_clear_left_row(script):
+    """The side select script emptying the row the cursor leaves (see SIDE_SELECT_ROW_CLEAR_TEST)."""
+    if script.count(SIDE_SELECT_ROW_CLEAR_TEST) != 1:
+        raise ValueError("the side select's row clear test was not found (unexpected game version?)")
+    return script.replace(SIDE_SELECT_ROW_CLEAR_TEST, no_op(len(SIDE_SELECT_ROW_CLEAR_TEST)))
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
     script = teams_ready_without_players(script, entry_data(raw, "1"))
     script = always_position_lock(script)
+    script = always_clear_left_row(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 3, how
+    return out, count + 4, how
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -983,19 +1000,28 @@ def no_minimum_users(script):
 # goalie a side): C, D and one wing. Team Play's groups decide whether a position is free with
 # NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
 # Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
-# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes, when the native
-# ION_GameSetup.IsSelectPlayNowOnBoot() says so (src/online/three_on_three.cpp answers it for a 3 on
-# 3 session; the game itself only reads it at boot):
-#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = 3 - position; }
+# LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes,
+# with the native ION_GameSetup.IsSelectPlayNowOnBoot() answering "3 on 3 session"
+# (src/online/three_on_three.cpp):
+#   other = position;
+#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = position ^ 3; }
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
 #   return true;
-# (3 - RW is LW and 3 - LW is RW; C's "other" is RD, never held in 3 on 3; LD's and G's are no position). The function's unreachable jump before the loop (after a return) holds the two
-# returns. Two trace texts of its constant block (base 3648) become the names it calls.
+# (RW ^ 3 is LW and LW ^ 3 is RW; C's, LD's and G's are 3, 7 and 6, which nobody holds in 3 on 3. Not
+# 3 - position: LD's would be -1, POSITION_NONE, which a player who has just joined the team holds, so
+# LD could never be taken.) `other` (r6) is written on every path: 0.25.0 left it unset outside 3 on
+# 3 and still compared with it. The stack stays balanced on every return: with a copy of p left under
+# `return false`, the side select's `if (IsPositionAvailable(...))` read a taken position as free.
+# The region runs from the unreachable jump after the POSITION_NONE return (it holds the returns) to
+# the function's end, the AllowMultiplePositionUsers test kept where it was. Two trace texts of its
+# constant block (base 3648) become the names it calls.
 CL_POOL = 3648
-CL_POSITIONS = (0x14DFE, bytes.fromhex(
+CL_POSITIONS = (0x14DD8, bytes.fromhex(
+    "990000000000008ab90459b902a21752b502b901af0aa218527349129d00000000000008733e"
     "990000000066b907af1987000000000000051776870000000006175987000000000317b903b90548129d0000003cae01af03"
     "af04af05af06af14b907b9034e2b87000000000617b908b9034eb90449129d0000000002743eb90350870000000000031799"
     "0000ffffffb9733e"))
+CL_ALLOW_MULTIPLE = bytes.fromhex("b90459b902a21752b502b901af0aa218527349")  # ...AllowMultiplePositionUsers(...) == true
 CL_POSITION_NAMES = ((0x27, "::RequestLockTeam_Async!!!", "IsSelectPlayNowOnBoot"),
                      (0x2F, "::RequestUnlockTeam_Async!!!", "ION_GameSetup"))
 
@@ -1009,16 +1035,21 @@ def three_on_three_positions(script, const):
     for i, _, text in CL_POSITION_NAMES:
         const = set_string(const, CL_POOL + i, text)
     B = bytes.fromhex
-    items = [("label", "no"), B("743e"), ("label", "done"), B("733e"), no_op(2),
-             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "init"),
-             B("b904b50349"), ("if", "no"),                       # position == RD (3): taken
-             B("b503b9040b"), ("store", 6),                       # other = 3 - position
-             ("label", "init"), B("59"), ("store", 3),
+    items = [("label", "no_pop"), B("17"), ("label", "no"), B("743e"), ("label", "done"), B("733e"), B("171717"),
+             CL_ALLOW_MULTIPLE, B("12"), ("if", "check"), B("733e"),    # as the game's own (the POSITION_NONE
+             ("label", "check"), B("b904"),                             # test jumps here); other = position
+             B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "other"),
+             B("b904b50349"), ("if", "no_pop"),                   # position == RD (3): taken
+             B("b50362"),                                         # position ^ 3
+             ("label", "other"), ("store", 6),
+             B("59"), ("store", 3),
              ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
-             B("b908b9034e4c"), B("b90449"), ("if", "no"),       # userPositions[i] == position
+             B("b908b9034e4c"), B("b90449"), ("if", "no_pop"),   # userPositions[i] == position (drop the copy)
              B("b90649"), ("if", "no"),                           # ... == other
              B("b90350"), ("store", 3), ("jump", "top")]
     code = assemble(items, at)
+    if code[8:8 + len(CL_ALLOW_MULTIPLE)] != CL_ALLOW_MULTIPLE:
+        raise ValueError("the AllowMultiplePositionUsers test moved")
     if len(code) > len(old):
         raise ValueError("the 3 on 3 positions do not fit")
     out = bytearray(script)
@@ -1103,7 +1134,8 @@ PATCHES = (
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
-                                     "a team nobody is on needs no captain, unranked sessions go on to Position Lock"),
+                                     "a team nobody is on needs no captain, unranked sessions go on to Position Lock, "
+                                     "the row a player's cursor leaves is emptied"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
