@@ -68,6 +68,9 @@ else
   pkg="$tmp/nhl-server"
   [ -d "$pkg" ] || pkg="$tmp"
   [ -f "$pkg/blazeserver-$rid/blazeserver" ] || { echo "refused: not a server package (no blazeserver-$rid/blazeserver)"; exit 1; }
+  # Not active: it may still be restarting after a crash (systemd), which would run the build
+  # while it is swapped. It takes no players.
+  systemctl stop "nhl-blaze@$new" 2>/dev/null || true
   # The slot's logs stay; the build is swapped whole. build.old stays until the slot is healthy.
   rm -rf "$dir/build.new" "$dir/build.old" "$dir/build.bad"
   cp -r "$pkg/blazeserver-$rid" "$dir/build.new"
