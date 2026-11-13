@@ -75,15 +75,16 @@ int32_t Number(const std::string &s) { return s.empty() ? -1 : int32_t(std::strt
 // it has been on: only boot clears it) of the setup at 0x83C172E0.
 constexpr uint32_t kSetupClubRules = 0x83C172E0 + 8, kSetupClubRulesSeen = 0x83C172E0 + 9;
 
-// In a lobby session every copy keeps the game's own OTP Club Rules off, whatever the session's
-// (see the end of this file).
-void OwnClubRulesOff(uint8_t *base, int session) {
+// In a lobby session every copy gets the same OTP Club Rules bytes, from the session (see the end
+// of this file): Club Rules on = +8 off, +9 on; Club Rules off = both off.
+void SetOwnClubRules(uint8_t *base, int session) {
   if (session < 0) return;
-  if (!REX_LOAD_U8(kSetupClubRules) && !REX_LOAD_U8(kSetupClubRulesSeen)) return;
-  REXLOG_INFO("[match-rules] OTP Club Rules: the game's own setting {}/{} turned off (lobby session, Club Rules {})",
-              REX_LOAD_U8(kSetupClubRules), REX_LOAD_U8(kSetupClubRulesSeen), session ? "on" : "off");
+  const uint8_t seen = session == 1 ? 1 : 0;
+  if (!REX_LOAD_U8(kSetupClubRules) && REX_LOAD_U8(kSetupClubRulesSeen) == seen) return;
+  REXLOG_INFO("[match-rules] OTP Club Rules: the game's own setting {}/{} becomes 0/{} (lobby session, Club Rules {})",
+              REX_LOAD_U8(kSetupClubRules), REX_LOAD_U8(kSetupClubRulesSeen), seen, session ? "on" : "off");
   REX_STORE_U8(kSetupClubRules, 0);
-  REX_STORE_U8(kSetupClubRulesSeen, 0);
+  REX_STORE_U8(kSetupClubRulesSeen, seen);
 }
 
 }  // namespace
@@ -123,7 +124,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   SetThreeOnThreeSession(m == kModeTeamPlay && club_rules == "1" && skaters == "3");
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);
-  OwnClubRulesOff(base, g_session_club_rules.load(std::memory_order_relaxed));
+  SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
 }
@@ -132,6 +133,7 @@ bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
 bool EashlFights() { return g_eashl_fights.load(std::memory_order_relaxed); }
 bool TeamPlayGame() { return g_relay_game.load(std::memory_order_relaxed); }
 bool LobbySession() { return g_session_club_rules.load(std::memory_order_relaxed) >= 0; }
+int LobbySessionClubRules() { return g_session_club_rules.load(std::memory_order_relaxed); }
 
 }  // namespace nhl::online
 
@@ -166,14 +168,25 @@ extern "C" REX_FUNC(sub_83481650) {
 // Club Rules on session every copy had it on, and every match of 3 or more players crashed one or
 // more copies as it loaded (call to 0 in sub_82E78C30, heap faults; prod: no lobby match of 3+
 // loaded after that release; rig: 3 copies, 2 v 1, every run; 2 players still loaded). The game
-// itself turns it off as a copy joins a Club Rules lobby session (its setter gets 0 on every copy,
-// host included), which is how 0.24.1 played those sessions with up to 12 players. So in a lobby
-// session every copy keeps the bytes off, Club Rules on or off: after the game's own setter and
-// when the session is known (UpdateMatchRules). The screens get the session's from the method.
+// itself, as a copy joins a Club Rules on session, calls the setter with 1 then 0 and the vtable
+// +44 setter (sub_8313A320: +9 = on while +8 is off) with 1, so 0.24.1 played those sessions,
+// with up to 12 players, at +8 0 / +9 1 on every copy (prod host log 11-13: 1/1, then 0/1). 0.25.1
+// kept both off in every lobby session: that stopped the crash but also the native EASHL lobby
+// exchange (it goes by +9), so Club Rules on games had no pros (random builds, then roster NHL
+// players once #164 held humans to roster entries), no locked positions (line changes at every
+// whistle) and 3v3 players left in the stands. Now every copy of a lobby session gets 0/1 with Club
+// Rules on and 0/0 with it off, after both setters and when the session is known
+// (UpdateMatchRules). The screens get the session's from the method.
 REX_EXTERN(__imp__sub_8313A340);
 extern "C" REX_FUNC(sub_8313A340) {
   __imp__sub_8313A340(ctx, base);
-  OwnClubRulesOff(base, g_session_club_rules.load(std::memory_order_relaxed));
+  SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
+}
+
+REX_EXTERN(__imp__sub_8313A320);
+extern "C" REX_FUNC(sub_8313A320) {
+  __imp__sub_8313A320(ctx, base);
+  SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
 }
 
 REX_EXTERN(__imp__sub_831408C0);

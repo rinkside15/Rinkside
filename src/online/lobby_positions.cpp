@@ -168,7 +168,7 @@ extern "C" REX_FUNC(sub_8313D6F0) {
   }
   LogLineups(base, "start");
   const uint32_t gd = REX_LOAD_U32(kGameData);
-  if (gd && Enabled() && nhl::online::LobbySession() && !picks.empty())
+  if (gd && Enabled() && nhl::online::LobbySessionClubRules() == 0 && !picks.empty())
     for (uint32_t team = 0; team < 2; ++team)
       if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team)) Place(base, lineup, picks);
   __imp__sub_8313D6F0(ctx, base);

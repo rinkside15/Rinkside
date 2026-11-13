@@ -210,9 +210,10 @@ try {
     Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
     Verdict "All players are done loading" $loaded
     Verdict "play started" $played
-    # Each copy's starting lineup (src/online/lineup_trace.cpp): everyone plays the position they
-    # readied at and controls that position's player (players reported picking C and playing G).
-    $want = @{ "LD=Player1" = 12; "LW=Player2" = 0; "C=Player3" = 1 }
+    # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
+    # the position they readied at (players reported picking C and playing G). With Club Rules on the
+    # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
+    $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = 1 }
     foreach ($n in 1..3) {
         $lines = @([regex]::Matches((LogFrom $n 0), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value })
         $bad = @($want.Keys | Where-Object { -not ($lines -match ([regex]::Escape($_) + "\(owner [0-9A-F]+, held to $($want[$_])\)")) })
