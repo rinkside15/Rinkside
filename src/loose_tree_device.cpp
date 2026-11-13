@@ -367,7 +367,7 @@ class LooseTreeEntry final : public fs::Entry {
     // centre-ice logo's corners showed as clean white rectangles. While a 3 on 3 game is on,
     // those decals are served opaque, laid onto the ice white; any other game reads them as
     // they are.
-    if (nhl::online::ThreeOnThree() && StartsWithCi(path(), "rendering\\icesurface\\") &&
+    if (nhl::online::ThreeOnThreeOutdoorIce() && StartsWithCi(path(), "rendering\\icesurface\\") &&
         std::any_of(std::begin(kOutdoorIceDecals), std::end(kOutdoorIceDecals),
                     [&](const char *n) { return name_.size() == std::strlen(n) && EndsWithCi(name_, n); })) {
       std::lock_guard<std::mutex> guard(branding_mu_);

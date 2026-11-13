@@ -31,6 +31,11 @@ namespace nhl::online {
 
 bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxed); }
 
+bool ThreeOnThreeOutdoorIce() {
+  static const bool off = [] { const char *v = std::getenv("NHL_3V3_OUTDOOR_ICE"); return v && *v == '0'; }();
+  return !off && ThreeOnThree();
+}
+
 void SetThreeOnThreeSession(bool on) {
   if (g_session.exchange(on) != on) REXLOG_INFO("[3v3] session: {} skaters a side", on ? 3 : 5);
 }
@@ -107,7 +112,7 @@ extern "C" REX_FUNC(sub_8369D298) {
   }
   const uint32_t slot = ctx.r3.u32;
   uint32_t ad = 0;  // the slot's ad id in the look, when it has one
-  if (slot >= kFirstAdSlot && slot <= kLastAdSlot) {
+  if (nhl::online::ThreeOnThreeOutdoorIce() && slot >= kFirstAdSlot && slot <= kLastAdSlot) {
     const int32_t index = int32_t(REX_LOAD_U32(kIceSlotIndex + slot * 4));
     if (index >= 0) ad = look + uint32_t(index + 2) * 2;
   }

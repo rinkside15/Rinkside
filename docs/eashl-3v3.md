@@ -38,6 +38,8 @@ called and not yet in the box (`sub_83310128`, put in the box at the stoppage by
   at most one every 20 s (with `NHL_3V3=1` in Play Now: 3 on 2, 3 on 1, 3 on 0, a stacked penalty, 2 on 2).
 - `NHL_3V3_TEST_GAP=<ticks>` the shortest gap between those (default 1200); `NHL_3V3_TRACE=1` logs each line kept and the banner.
 - `NHL_SESSION_TRACE=1` logs the session settings' rows and flags.
+- `scripts/winter_rink_test.ps1 -Open`: the before/after test, two 3 on 3 matches (fix off with `NHL_3V3_OUTDOOR_ICE=0`, then on) and
+  `out/bench/winter-rink-test/before_after.png` side by side; it fails unless only the second run laid the decals.
 - `scripts/rink_shots.ps1 -ThreeOnThree` plays a 3 on 3 Play Now match and saves rink shots as a contact sheet;
   `-Diag "a;b"` steps `NHL_VK_DIAG_FILE` draw skips (by texture size or address) between shots to find which draws paint
   something in one match.

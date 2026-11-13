@@ -108,6 +108,9 @@ bool EashlFights();
 bool TeamPlayGame();
 // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
 bool ThreeOnThree();
+// A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
+// for a before/after look).
+bool ThreeOnThreeOutdoorIce();
 void SetThreeOnThreeSession(bool on);
 // Lobby sessions' positions (src/online/lobby_positions.cpp): the lineups in the log, and the
 // front end's trace lines, which carry each player's pick as the game starts.
