@@ -8,8 +8,8 @@ player's _compiled tree with COPY (a range of the original) and DATA (new
 bytes) steps. The SHA-256 of the original and of the result are checked on
 both ends, so every player who applies a pack ends up with identical files,
 and the same roster version online. The launcher applies packs (Install tab).
-The menu pictures and 3D textures (fe/ion/artassets, rendering) are left to
-tools/art_pack.py.
+The menu pictures and 3D textures (fe/ion/artassets, rendering) and the soundtrack (audio,
+tools/music_pack.py) are left to tools/art_pack.py.
 
   python tools/roster_pack.py --game "<...>/NHL Legacy/game" --name "Puck Peak 2026-27" --out rosters.nhlpack
 
@@ -98,6 +98,11 @@ def template_for(game, rel):
 # The menu pictures and 3D textures (tools/art_x360.py, tools/looks_x360.py) travel in
 # their own packs (tools/art_pack.py), so a roster update stays small.
 PICTURES = ("fe/ion/artassets/", "rendering/")
+# The soundtrack (tools/music_pack.py): shipped with the pictures (tools/art_pack.py), not in the
+# roster pack, and stored whole (it shares nothing with the game's own banks; a byte-level delta
+# of a 400 MB bank would take hours).
+AUDIO = ("audio/",)
+MEDIA = PICTURES + AUDIO
 
 
 def mod_files(game):
@@ -121,7 +126,7 @@ def build(game, rels, name, say=print, mods=None):
             raise SystemExit(f"{rel}: the game has no such file and no template for it")
         old = (game / "_compiled" / source).read_bytes()
         new = (mods / rel).read_bytes()
-        ops = delta(old, new)
+        ops = [(1, new)] if rel.startswith(AUDIO) else delta(old, new)
         assert apply(old, ops) == new
         for op in ops:
             if op[0] == 0:
@@ -146,7 +151,7 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     game = pathlib.Path(args.game)
-    rels = [r for r in mod_files(game) if not r.startswith(PICTURES)]
+    rels = [r for r in mod_files(game) if not r.startswith(MEDIA)]
     data = build(game, rels, args.name)
     pathlib.Path(args.out).write_bytes(data)
     print(f"wrote {args.out} ({len(data)} bytes)")

@@ -1,5 +1,6 @@
-"""The menu pictures in <game>/_mods/fe/ion/artassets (tools/art_x360.py) and the 3D
-textures in <game>/_mods/rendering (tools/looks_x360.py) as
+"""The menu pictures in <game>/_mods/fe/ion/artassets (tools/art_x360.py), the 3D
+textures in <game>/_mods/rendering (tools/looks_x360.py) and the soundtrack in
+<game>/_mods/audio (tools/music_pack.py: chunks "music" and "loadloops") as
 picture packs: chunks, each a roster-pack-format pack (tools/roster_pack.py)
 of the files of one kind and id range (the jerseys, pants and socks: of one kind and team),
 and an index. Launchers download the
@@ -44,6 +45,12 @@ def chunk_of(rel):
         return f"3d-{m.group(1)}-{int(m.group(2)):03d}"
     if rel.startswith("rendering/"):
         return f"3d-{rel.split('/')[1]}"
+    if rel.startswith("audio/music/"):
+        return "music"  # the soundtrack bank (tools/music_pack.py), one chunk: its files go together
+    if rel.startswith("audio/sfx/loadloop"):
+        return "loadloops"
+    if rel.startswith("audio/"):
+        return "audio-" + rel.split("/")[1]
     return rel.split("/")[3]  # the art kind's folder (teamlogos, teamlogossmall, ...)
 
 
@@ -61,7 +68,7 @@ def main():
         old.unlink()
     chunks = {}
     for rel in roster_pack.mod_files(game):
-        if rel.startswith(roster_pack.PICTURES):
+        if rel.startswith(roster_pack.MEDIA):
             chunks.setdefault(chunk_of(rel), []).append(rel)
     index, total = [], 0
     for name in sorted(chunks):
