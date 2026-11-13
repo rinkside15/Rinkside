@@ -214,6 +214,19 @@ extern "C" REX_FUNC(sub_83384D08) {
   ctx.r3.u64 = 0;
 }
 
+// A penalty goes in the box through sub_83322870(team, roster slot, counts toward the strength,
+// time, ...): sub_83324440 calls it with the game-clock seconds, 120 a minor, 300 a major, 600 a
+// misconduct, 99999 a game misconduct (an ejection, served the whole game). In EASHL 3 on 3 every
+// timed penalty is 1 minute; an ejection stays one.
+REX_EXTERN(__imp__sub_83322870);
+extern "C" REX_FUNC(sub_83322870) {
+  if (WholeGame() && ctx.r6.s32 > 60 && ctx.r6.s32 <= 600) {
+    REXLOG_INFO("[3v3] penalty on team {} roster slot {}: {} s -> 60 s", ctx.r3.s32, ctx.r4.s32, ctx.r6.s32);
+    ctx.r6.u64 = 60;
+  }
+  __imp__sub_83322870(ctx, base);
+}
+
 // Who is on the ice. At a faceoff or line change the game puts out the line sub_833C25B8 picks
 // (above: in EASHL 3 on 3 always an even-strength line). It rebuilds each team's lines from its roster when the strength changes
 // (sub_833D9E00: per line 7 slots, 0 the goalie, 1 and 2 the defence pair LD, RD, 3 to 5 the
