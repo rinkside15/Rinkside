@@ -6,10 +6,12 @@ set "BLD=%REXGLUE_SDK_BUILD%"
 :: ALSO build/install RelWithDebInfo so the dev build (win-amd64-vk-ffx, which is
 :: RelWithDebInfo and links snappyrd.lib) keeps working off the same install. Both
 :: configs share REXGLUE_ENABLE_TRACY=OFF from the configure step.
+:: "_ffx_sdk_build_install.bat Release" stops after Release (all a release links).
 cmake --build "%BLD%" --config Release
 if errorlevel 1 exit /b 1
 cmake --install "%BLD%" --config Release
 if errorlevel 1 exit /b 1
+if /i "%~1"=="Release" exit /b 0
 cmake --build "%BLD%" --config RelWithDebInfo
 if errorlevel 1 exit /b 1
 cmake --install "%BLD%" --config RelWithDebInfo

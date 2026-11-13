@@ -1,9 +1,15 @@
 @echo off
 call "%~dp0_env.bat" || exit /b 1
 set "BLD=%REXGLUE_SDK_BUILD%"
-:: Clear the poisoned cache (CMAKE_GENERATOR_PLATFORM) but keep _deps (FidelityFX clone).
-if exist "%BLD%\CMakeCache.txt" del /q "%BLD%\CMakeCache.txt"
-if exist "%BLD%\CMakeFiles" rmdir /s /q "%BLD%\CMakeFiles"
+:: Clear a poisoned cache (one that set CMAKE_GENERATOR_PLATFORM, which Ninja
+:: rejects) but keep _deps (FidelityFX clone). A clean cache stays: wiping it costs
+:: a full configure (~3 minutes).
+if exist "%BLD%\CMakeCache.txt" (
+  findstr /b /c:"CMAKE_GENERATOR_PLATFORM:" "%BLD%\CMakeCache.txt" >nul && (
+    del /q "%BLD%\CMakeCache.txt"
+    if exist "%BLD%\CMakeFiles" rmdir /s /q "%BLD%\CMakeFiles"
+  )
+)
 :: PERF: ship the runtime DLL as a -O3 + ThinLTO build with NO profiling
 :: instrumentation. The release links the Release config (see
 :: _ffx_sdk_build_install.bat) where REXGLUE_ENABLE_PROFILING is already stubbed,

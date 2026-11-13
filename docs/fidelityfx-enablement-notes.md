@@ -18,7 +18,8 @@ Batch files under `scripts/` (run from the repo root) drive each step (Vulkan SD
    `-DREXGLUE_ENABLE_FIDELITYFX=ON -DREXGLUE_FIDELITYFX_BACKEND=vk
    -DREXGLUE_FIDELITYFX_PREBUILT_DIR=...\out\ffx-prebuilt\vk`, install prefix
    `out\install\win-amd64-ffx`.
-3. `scripts\_ffx_sdk_build_install.bat` — builds + installs the SDK (RelWithDebInfo).
+3. `scripts\_ffx_sdk_build_install.bat` — builds + installs the SDK (Release and
+   RelWithDebInfo; pass `Release` for Release only).
 4. `scripts\_game_ffx_build.bat` — configures+builds the game in `out\build\win-amd64-vk-ffx`
    with `CMAKE_PREFIX_PATH` → the FFX SDK prefix. Then copy
    `amd_fidelityfx_vk.dll` next to `nhllegacy.exe` (DELAYLOAD'd at runtime).
