@@ -424,6 +424,7 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // team at each of the next stoppages (sub_83324440 puts the called penalties in the box), on a
 // skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock
 // (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
+// NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only.
 namespace {
 uint32_t g_box_ticks = 0;
 }
@@ -447,6 +448,10 @@ extern "C" REX_FUNC(sub_83324440) {
     const char* e = std::getenv("NHL_3V3_TEST_GAP");
     return e ? uint32_t(std::atoi(e)) : 1200u;
   }();
+  static const int roster = [] {
+    const char* e = std::getenv("NHL_3V3_TEST_ROSTER");
+    return e ? std::atoi(e) : -1;
+  }();
   static size_t next = 0;
   static uint32_t last = 0;
   if (next < teams.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
@@ -457,6 +462,7 @@ extern "C" REX_FUNC(sub_83324440) {
       if (!p) continue;
       const int slot = int8_t(REX_LOAD_U8(p + 57)) % 20;
       if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
+      if (roster >= 0 && slot != roster) continue;
       const PPCContext saved = ctx;
       ctx.r3.u64 = uint64_t(team);
       ctx.r4.u64 = uint64_t(slot);
