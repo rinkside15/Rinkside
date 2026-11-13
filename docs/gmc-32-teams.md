@@ -77,3 +77,20 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - Rig: the off-season after the draft and the rollover into season 2 (15 Sep: 32 teams' new picks, rosters
   20-26) advanced.
 
+
+## Free agents (player reports 2026-11-12)
+
+- A free agent record's `posType` is 0 centre, 1 wing (`rightSideFlag` 1: the right), 2 defence, 3 goalie
+  (`leaguefreeagentdata.postype` is 0-3). The service sent 0 / 1 / 2 for forward / defence / goalie: Free
+  Agents' C tab listed every forward, LW the defencemen, D the goalies, RW and G nobody.
+- `restrictedStatus` is the game's contract status, as bio `contStatus` (sub_82A8F938's status column: -1 and 5
+  UFA, 0 under contract, 1 unsigned rookie, 2 RFA tendered, 3 and 4 RFA). The service sent 0: every free agent
+  listed as an RFA, none as a UFA. Leagues made before get both fixed once (`fix_free_agent_kinds`).
+- `fa/list` and a new pool leave out an unsigned player a team holds the rights to (a drafted prospect) and one
+  the Entry Draft can still pick: every team's unsigned prospects were open to sign.
+- The game's own mail ("I am happy to accept your offer") comes without its creation time; it gets now, as the
+  service's trade mail (the mailbox showed -1073742226). A mail added after one was deleted no longer replaces
+  another (log keys were numbered by count).
+- Not fixed yet: the ROLE column (every forward "1st", D "Top 2", goalie "Elite"). The game keeps one role
+  0-24 (0-9 forward, 10-18 defence, 19-24 goalie; switch in sub_82A8F938 via the player's vtable +176; the
+  NHL-role check sub_829A29C8 reads it at +148): where GM Connected's roles come from is still to find.

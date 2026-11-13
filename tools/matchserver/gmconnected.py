@@ -841,7 +841,13 @@ class GmConnected:
     def put(self, db, league, coll, items):
         if not items:
             return
-        n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
+        if coll in ROOT_IDS and ROOT_IDS[coll] is None:
+            # a log (mail, news): each record a new key "#n" past the last one; past the count, a record added
+            # after a deletion took the key of one still there and replaced it (a mail lost for every one read)
+            n = 1 + db.execute("SELECT COALESCE(MAX(CAST(SUBSTR(key, 2) AS INTEGER)), -1) FROM gmc_docs "
+                               "WHERE league = ? AND coll = ? AND key LIKE '#%'", (league, coll)).fetchone()[0]
+        else:
+            n = db.execute("SELECT COUNT(*) FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchone()[0]
         keys = [doc_key(coll, d, n + i) for i, d in enumerate(items)]
         db.executemany("INSERT OR REPLACE INTO gmc_docs VALUES (?, ?, ?, ?)",
                        [(league, coll, k, json.dumps(d, ensure_ascii=False)) for k, d in zip(keys, items)])
@@ -877,11 +883,37 @@ class GmConnected:
             return
         if not self.docs(db, league, "freeagent"):
             pool = [p for p in self.docs(db, league, "players")
-                    if p["bio"].get("contStatus") == UNSIGNED and p["bio"].get("proTeamID", -1) < 0]
+                    if p["bio"].get("contStatus") == UNSIGNED and signable(p["bio"])]
             pool.sort(key=overall, reverse=True)
             self.put(db, league, "freeagent", [free_agent_record(p, league, n) for n, p in enumerate(pool)])
             log.info("gmc: league %d: %d free agents", league, len(pool))
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'freeagents')", (league,))
+
+    def fix_free_agent_kinds(self, db, league):
+        """A pool made before its records said a player's position and status as the game reads them
+        (free_agent_record), once: posType and rightSideFlag from the player's position (every forward was a
+        centre: the C tab listed them all, the LW tab the defencemen, the D tab the goalies), and an unsigned
+        player's restrictedStatus -1 (0 listed every free agent as an RFA and none as a UFA)."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'freeagentkinds'", (league,)).fetchone():
+            return
+        players = self.doc_map(db, league, "players")
+        fixed = []
+        for rec in self.docs(db, league, "freeagent"):
+            p = players.get(str(rec.get("playerId")))
+            if p is None:
+                continue
+            b = p["bio"]
+            kind = free_agent_kind(b)
+            if rec.get("restrictedStatus") == 0 and b.get("contStatus") == UNSIGNED:
+                kind["restrictedStatus"] = UNSIGNED
+            else:
+                kind.pop("restrictedStatus")
+            if any(rec.get(k) != v for k, v in kind.items()):
+                fixed.append(dict(rec, **kind))
+        self.put(db, league, "freeagent", fixed)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'freeagentkinds')", (league,))
+        if fixed:
+            log.info("gmc: league %d: %d free agent records' position and status fixed", league, len(fixed))
 
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
@@ -889,6 +921,7 @@ class GmConnected:
             return 404, {"error": "no such league"}
         self.fix_years(db, league)
         self.fix_free_agents(db, league)
+        self.fix_free_agent_kinds(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -995,9 +1028,13 @@ class GmConnected:
         """fa/list?ufa=-1&rfa=2&firstResult=&maxResults=: one page of the league's free agents, the
         players whose contract status (bio contStatus) is one of the two asked for (-1: unsigned, 2:
         restricted), by player id. Every Free Agents screen and the trade screens' free agents read
-        this (the game pages it until a page comes back short); unanswered, they were all empty."""
+        this (the game pages it until a page comes back short); unanswered, they were all empty.
+        An unsigned player a team holds the rights to (a drafted prospect: proTeamID) or one the Entry Draft
+        can still pick (isDraftable) is nobody's to sign: they were listed, every team's unsigned prospects
+        open to all (an RFA is listed: his team keeps his rights and may match)."""
         wanted = {int(v) for k, v in q.items() if k in ("ufa", "rfa") and re.fullmatch(r"-?\d+", v)}
-        mine = sorted((p for p in self.docs(db, league, "players") if p["bio"].get("contStatus") in wanted),
+        mine = sorted((p for p in self.docs(db, league, "players")
+                       if p["bio"].get("contStatus") in wanted and signable(p["bio"])),
                       key=lambda p: p["bio"]["playerId"])
         first = int(q.get("firstResult", 0))
         return [served_player(p) for p in mine[first:first + int(q.get("maxResults", 100))]]
@@ -1051,10 +1088,7 @@ class GmConnected:
     def new_mail(self, db, league, item, me, kind):
         """A new mailbox item: its own id, this league's, the time now, the asker as its sender."""
         top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, "mailBoxItem")), default=0)
-        now = datetime.datetime.now(datetime.timezone.utc)
-        item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league,
-                    creationYear=now.year, creationMonth=now.month - 1, creationDay=now.day - 1,
-                    creationHour=now.hour, creationMinute=now.minute, creationSecond=now.second)
+        item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league, **sent_now())
         if item.get("senderId", -1) == -1 and me:
             item["senderId"] = me
         self.put(db, league, "mailBoxItem", [item])
@@ -1328,7 +1362,8 @@ class GmConnected:
     def player_route(self, db, league, rest, q, b):
         m = re.match(r"player/(\d+)/info$", rest)
         if m:
-            rec = next((x for x in self.docs(db, league, "players") if x["bio"]["playerId"] == int(m.group(1))), None)
+            # by key (players are stored by str(playerId)): a draft class's prospects are asked for one by one
+            rec = self.doc_map(db, league, "players").get(str(int(m.group(1))))
             return 200, served_player(rec) if rec else {}
         if re.match(r"player/[^/]+/add$", rest):
             # new players (a new season's prospects: playerId 0): each gets the next free id, and the game
@@ -1512,6 +1547,10 @@ class GmConnected:
                     if x.get("mailBoxItemId", -1) in (-1, None):
                         top += 1
                         x["mailBoxItemId"] = top
+                    # ... and without the time it was sent ("I am happy to accept your offer" showed a date
+                    # of -1073742226): now, as the service's own mail
+                    if verb == "add" and not sent_time_ok(x):
+                        x.update(sent_now())
             self.put(db, league, root, items)
             return 200, {}
         if verb in ("delete", "deleteall", "drop"):
@@ -1627,7 +1666,11 @@ RATING_BASE = 36            # the game's tables (and so these records) keep a ra
 MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
 SALARY_CAP = 71_400_000     # the game's own cap
 GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
-POS_TYPE = {0: 0, 1: 0, 2: 0, 3: 1, 4: 2}  # bio position -> a free agent's posType (forward, defense, goalie)
+# bio position -> a free agent's posType: 0 centre, 1 wing (rightSideFlag 1: the right), 2 defence, 3 goalie
+# (leaguefreeagentdata.postype is 0-3). With 0 / 1 / 2 for forward / defence / goalie, Free Agents' C tab listed
+# every forward, LW the defencemen, D the goalies, RW and G nobody.
+POS_TYPE = {0: 0, 1: 1, 2: 1, 3: 2, 4: 3}
+RIGHT_WING = 2
 MIN_CONTRACT_UNITS = 575_000 // 5000    # the league minimum (state 15), in contract units
 SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
 # A new league's first period (26-27 Sep 2015, month and day from 0): what the game's Create League screen
@@ -1698,6 +1741,7 @@ def overall(p):
 
 AVAILABLE = 1  # a free agent record's availableStatus that Free Agents lists (0, 2, 3: left out; rig-checked)
 UNSIGNED = -1  # bio contStatus of a player with no contract (2: a restricted free agent)
+RESTRICTED = (2, 3, 4)  # bio contStatus of a restricted free agent (2 tendered)
 NHL_TEAM_COUNT = 30  # playerInterestRank / playerInterestInTeam: one per NHL team
 
 
@@ -1718,19 +1762,52 @@ def contract_remaining(players, years):
     return sorted(out, key=lambda r: r["playerId"])
 
 
+SENT_FIELDS = ("creationYear", "creationMonth", "creationDay", "creationHour", "creationMinute", "creationSecond")
+SENT_RANGES = ((2000, 9999), (0, 11), (0, 30), (0, 23), (0, 59), (0, 59))  # month and day count from 0
+
+
+def sent_now():
+    """A mailbox item's creation time: now (UTC; month and day from 0)."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return dict(zip(SENT_FIELDS, (now.year, now.month - 1, now.day - 1, now.hour, now.minute, now.second)))
+
+
+def sent_time_ok(item):
+    """Whether a mailbox item has a creation time the game can show."""
+    return all(isinstance(item.get(k), int) and lo <= item[k] <= hi for k, (lo, hi) in zip(SENT_FIELDS, SENT_RANGES))
+
+
+def signable(b):
+    """A player (bio) other teams may sign: not an unsigned prospect a team holds the rights to, nor one the
+    Entry Draft can still pick."""
+    if b.get("contStatus") != UNSIGNED:
+        return True
+    return b.get("proTeamID", -1) < 0 and not b.get("isDraftable")
+
+
+def free_agent_kind(b):
+    """A free agent record's position and status for a player (bio): posType / rightSideFlag (POS_TYPE), and
+    restrictedStatus, the game's contract status (-1 unrestricted, 2-4 restricted, as bio contStatus and the
+    contract screens read it: sub_82A8F938 labels -1 and 5 UFA, 2 RFA tendered, 3 and 4 RFA)."""
+    status = b.get("contStatus", UNSIGNED)
+    return {"posType": POS_TYPE.get(b.get("position"), 0), "rightSideFlag": int(b.get("position") == RIGHT_WING),
+            "restrictedStatus": status if status in RESTRICTED else UNSIGNED}
+
+
 def free_agent_record(p, league, rank):
     """A freeagent record (the game's descriptor) for an unsigned player: available, signed by nobody,
     asking his last contract's money for a year, equally interested in every team."""
     b = p["bio"]
     asking = max(b.get("contCurrVal", 0), MIN_CONTRACT_UNITS)
     rec = {"playerId": b["playerId"], "competitionId": league, "salary": asking, "adjTradEval": 0,
-           "tradeQualityTier": 0, "tradeAgeTier": 0, "posType": POS_TYPE.get(b.get("position"), 0),
+           "tradeQualityTier": 0, "tradeAgeTier": 0,
            "age": SEASON_YEAR - GAME_YEAR_BASE - record_year(b.get("birthYear", SEASON_YEAR - GAME_YEAR_BASE - 25)),
-           "overallRtg": overall(p), "potentialRtg": overall(p), "rightSideFlag": 0, "fromZone": 0,
-           "restrictedStatus": 0, "expectedCash": asking, "expectedYears": 1, "entryLevelOnly": 0,
+           "overallRtg": overall(p), "potentialRtg": overall(p), "fromZone": 0,
+           "expectedCash": asking, "expectedYears": 1, "entryLevelOnly": 0,
            "twoWayInterest": 0, "originalTeamId": -1, "signedTeamId": -1, "availableStatus": AVAILABLE,
            "seasonCompletionMod": 0, "qualifyDate": 0, "responseReviewDate": 0, "signedDate": 0,
            "hasNonQualifyingOffer": 0, "playerRole": 0, "sortPosition": rank}
+    rec.update(free_agent_kind(b))
     rec.update({f"importanceFactors{n}": 0 for n in range(8)})
     rec.update({f"playerInterestRank{n}": n for n in range(NHL_TEAM_COUNT)})
     rec.update({f"playerInterestInTeam{n}": 50 for n in range(NHL_TEAM_COUNT)})
