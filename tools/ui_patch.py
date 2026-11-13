@@ -948,13 +948,30 @@ def always_position_lock(script):
     return script.replace(old, new)
 
 
+# The side select's _RowNavigation moves the local player's cursor row and empties the row he left
+# only `if (group.IsPositionAvailable(oldRow))`. In 3 on 3 a wing is not available while a teammate
+# holds the other one (and RD never is), so the row he left kept him: the same player in two rows.
+# The row is now always emptied: the _RefreshAllGroupUserLists right after puts back anyone else
+# whose position it is.
+SIDE_SELECT_ROW_CLEAR_TEST = bytes.fromhex(
+    "b9035aae01af03af04af05af06a3011d4eb9062ba301b252129d000000000b")  # through If -> keep the row
+
+
+def always_clear_left_row(script):
+    """The side select script emptying the row the cursor leaves (see SIDE_SELECT_ROW_CLEAR_TEST)."""
+    if script.count(SIDE_SELECT_ROW_CLEAR_TEST) != 1:
+        raise ValueError("the side select's row clear test was not found (unexpected game version?)")
+    return script.replace(SIDE_SELECT_ROW_CLEAR_TEST, no_op(len(SIDE_SELECT_ROW_CLEAR_TEST)))
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
     script = teams_ready_without_players(script, entry_data(raw, "1"))
     script = always_position_lock(script)
+    script = always_clear_left_row(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 3, how
+    return out, count + 4, how
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -1117,7 +1134,8 @@ PATCHES = (
     (CLUB_CAMPUS_MENU, patch_club_campus_menu, "EASHL without Around the League and Club Info's Recent Games; "
                                               "Lobby for Drop-In Game"),
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
-                                     "a team nobody is on needs no captain, unranked sessions go on to Position Lock"),
+                                     "a team nobody is on needs no captain, unranked sessions go on to Position Lock, "
+                                     "the row a player's cursor leaves is emptied"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
