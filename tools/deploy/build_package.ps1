@@ -1,6 +1,6 @@
 # Builds the online server package for a Linux VM: the Blaze server as
 # self-contained builds (linux-arm64 and linux-x64: the VM needs no .NET), the
-# match server, the roster pack and setup.sh. Upload it, unpack, sudo ./setup.sh
+# match server, the roster pack, setup.sh and blaze_deploy.sh. Upload it, unpack, sudo ./setup.sh
 # (tools/deploy/README.md).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-RosterPack <file.nhlpack>]
@@ -26,15 +26,17 @@ New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
 # Every module matchserver.py imports.
 Copy-Item tools\matchserver\matchserver.py, tools\matchserver\gmconnected.py, tools\matchserver\telemetry.py,
     tools\matchserver\discordbot.py, tools\matchserver\spectate.py, tools\matchserver\ticklogs.py,
-    tools\matchserver\namefilter.py (Join-Path $stage "matchserver")
+    tools\matchserver\namefilter.py, tools\matchserver\tunnelsplit.py (Join-Path $stage "matchserver")
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }
 Copy-Item -Recurse tools\matchserver\web (Join-Path $stage "matchserver\web")
 if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
 else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
 # LF line endings: bash rejects CRLF scripts.
-$setup = (Get-Content tools\deploy\setup.sh -Raw) -replace "`r`n", "`n"
-[IO.File]::WriteAllText((Join-Path $stage "setup.sh"), $setup)
+foreach ($script in "setup.sh", "blaze_deploy.sh") {
+    $text = (Get-Content (Join-Path tools\deploy $script) -Raw) -replace "`r`n", "`n"
+    [IO.File]::WriteAllText((Join-Path $stage $script), $text)
+}
 
 $tar = Join-Path $OutDir "nhl-server.tar.gz"
 Remove-Item $tar -ErrorAction SilentlyContinue

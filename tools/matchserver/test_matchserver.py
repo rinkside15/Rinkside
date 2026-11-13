@@ -194,7 +194,7 @@ class MatchServerTest(unittest.TestCase):
             self.assertTrue(verify(xb))
             self.assertEqual(presence(), [])
             publish(updates, "0.17.2")
-            self.assertEqual(presence(), ["Bob_1", "Carl_1"])
+            self.assertEqual(presence(), ["bob_1", "carl_1"])  # lower-case: the slots contract
             self.assertFalse(verify(xb))
             # What the running games show in their corner.
             self.assertIn("0.17.2", self.call("GET", "/api/release?version=0.17.1&platform=windows")[1]["notice"])
@@ -543,7 +543,7 @@ class MatchServerTest(unittest.TestCase):
         presence = matchserver.Presence()
         presence.update({"Alice": "In menus"})
         self.assertEqual(presence.get("ALICE"), "In menus")
-        presence._at -= matchserver.PRESENCE_TTL + 1
+        presence._slots[""]["at"] -= matchserver.PRESENCE_TTL + 1
         self.assertIsNone(presence.get("Alice"))
         self.server.accounts._seen = {k: (n, t - matchserver.ONLINE_TTL - 1)
                                       for k, (n, t) in self.server.accounts._seen.items()}
@@ -636,7 +636,7 @@ class MatchServerTest(unittest.TestCase):
         # An older Blaze server's report (no rooms) keeps the last rooms; a quiet one empties them.
         self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}}, headers=key)
         self.assertEqual(len(self.call("GET", "/api/lobbies")[1]["rooms"]), 2)
-        self.server.presence._at -= matchserver.PRESENCE_TTL + 1
+        self.server.presence._slots[""]["at"] -= matchserver.PRESENCE_TTL + 1
         self.assertEqual(self.call("GET", "/api/lobbies")[1]["rooms"], [])
 
     def test_admin_dashboard(self):

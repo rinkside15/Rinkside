@@ -23,7 +23,10 @@ production - passwords and tokens travel in request bodies/headers):
                                                             sign-in ends
     GET    /api/release?version=&platform=               -> {"latest", "notice", "title", "restart_at"}:
                                                             what a running game on that release shows
-                                                            ("" when current and no restart is coming)
+                                                            ("" when current and no restart is coming);
+                                                            with a sign-in (optional), also "Update ready"
+                                                            for a player on a draining Blaze slot or
+                                                            with an outdated game
     GET    /api/me                                       -> {"username", "user_id", "discord", "has_password",
                                                             "id_name", "next_rename"}
     POST   /api/account/username {"username"}  (auth)    -> {"username", "id_name", "next_rename"}: a new
@@ -121,8 +124,13 @@ production - passwords and tokens travel in request bodies/headers):
            (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
            "rooms": the lobby rooms and their members' names)
-           {"players": {username: status}} -> {"players": count}; shown as "status" in
-           /api/online, /api/players and /api/friends ("In launcher" / "In menus" otherwise)
+           {"players": {username: status}} -> {"players": count, "outdated": [lower-case usernames
+           whose game is on an older release]}; shown as "status" in /api/online, /api/players and
+           /api/friends ("In launcher" / "In menus" otherwise). A Blaze slot (blue/green deploys)
+           names itself with X-Blaze-Slot (or "slot") and says "draining": true while it lets its
+           matches finish; each slot's report is kept apart and merged for every reader
+    POST   /api/server/tunnel  (X-Server-Key) {"op", ...} -> a tunnel process's lookup (--role tunnel:
+           tickets, friends, GM Connected, the presence it pulls; tunnelsplit.py)
     POST   /api/server/club-game  (X-Server-Key)         -> a finished EASHL club game
            {"game_id", "home": {"id", "name", "score"}, "away": {...}, "overtime"} -> {"status"}
     POST   /api/ticklog/<uuid>?offset=N (X-Node, X-Node-Mac; whole JSON lines <= 64 KB) -> {"size"}: a
@@ -131,7 +139,7 @@ production - passwords and tokens travel in request bodies/headers):
 
            With --blaze-api and an observer key, /api/lobbies adds to each game "watchable" (the
            in-game lobby lists it) and "watchers" (its in-game spectators), from the Blaze
-           server's spectatable list (spectate.py)
+           server's spectatable list (spectate.py); never "watchable" on a draining Blaze slot
     POST   /api/spectate  (auth) {"gameId"}              -> {"status": "sent" | "no_client", "id"}: the
            website's Watch: the account's running game joins that game as a spectator. One request
            per account, kept SPECTATE_TTL; "no_client" when its game hasn't polled lately (it is kept
@@ -181,6 +189,7 @@ import secrets
 import socket
 import sqlite3
 import struct
+import sys
 import threading
 import time
 import urllib.error
@@ -188,8 +197,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import (Observers, RemoteSpectate, RinkFeed, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
-                      SPECTATE_RESULTS)
+from spectate import (Observers, RemoteSpectate, RinkFeed, SlotObservers, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
+                      SPECTATE_RESULTS, blaze_apis)
 from namefilter import USERNAME_RE, name_problem
 
 log = logging.getLogger("matchserver")
@@ -1499,21 +1508,53 @@ class Tunnel(threading.Thread):
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
         self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
+        # --role tunnel: tickets, friends and invites are looked up in the api process over HTTP,
+        # on these threads (a ThreadPoolExecutor), so a slow or restarting api never holds up
+        # the forwarding. None: looked up here, as the datagram comes.
+        self.later = None
+        self._checking: set = set()  # endpoints whose ticket is being looked up (self.later)
         self._voice_games = {}  # game id -> its endpoints in _voice (a voice packet's fan-out)
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
         if endpoint in self._verified or len(data) <= 20 or not self.friends:
             return
-        info = self.friends.accounts.ticket_info(data[20:84].decode("ascii", "ignore").strip("\0"))
+        ticket = data[20:84].decode("ascii", "ignore").strip("\0")
+        if self.later is None:
+            self._verify_ticket(ticket, xuid, endpoint)
+        elif endpoint not in self._checking:  # else the game's next HELLO (every few seconds) asks again
+            self._checking.add(endpoint)
+            self._run(self._verify_ticket, ticket, xuid, endpoint)
+
+    def _verify_ticket(self, ticket: str, xuid: int, endpoint) -> None:
+        try:
+            info = self.friends.accounts.ticket_info(ticket)
+        finally:
+            self._checking.discard(endpoint)
         user = (info[0], info[1]) if info else None
-        if user and self._xuid(user[1]) == xuid:
+        # Looked up off this thread: the endpoint may have registered as someone else meanwhile.
+        if user and self._xuid(user[1]) == xuid and (self.later is None or self._xuid_of.get(endpoint) == xuid):
             self._verified[endpoint] = user
             self._release[endpoint] = (info[2], info[3])
             log.info("tunnel: %s is %s (verified)", endpoint, user[1])
 
     def _xuid(self, username: str) -> int:
         return self.friends.accounts.xuid(username) if self.friends else xuid_for(username)
+
+    def _run(self, lookup, *args) -> None:
+        """A datagram's lookup: at once, or on self.later's threads (--role tunnel)."""
+        if self.later is None:
+            lookup(*args)
+            return
+
+        def job():
+            try:
+                lookup(*args)
+            except OSError as e:  # the api process is restarting or unreachable: the game asks again
+                log.warning("tunnel: lookup failed: %s", e)
+            except Exception:  # noqa: BLE001 - one bad lookup must not stop the next
+                log.exception("tunnel lookup")
+        self.later.submit(job)
 
     def renamed(self, user_id: int, username: str) -> None:
         """An account's games in the tunnel go by its new name."""
@@ -1549,6 +1590,10 @@ class Tunnel(threading.Thread):
         """Usernames of the verified games in the tunnel right now."""
         return sorted({user[1] for user in list(self._verified.values()) if self.online(self._xuid(user[1]))},
                       key=str.lower)
+
+    def online_xuids(self) -> list[int]:
+        """The XUIDs of the games in the tunnel right now (online())."""
+        return [x for x in list(self._endpoint_of) if self.online(x)]
 
     def online_count(self) -> int:
         """Games in the tunnel right now (registered within TUNNEL_ONLINE_TTL)."""
@@ -1776,13 +1821,13 @@ class Tunnel(threading.Thread):
             return
         self._by_addr[vip][1] = now
         if kind == 5 and len(data) >= 12:
-            self._friends_reply(struct.unpack_from("<I", data, 8)[0], endpoint)
+            self._run(self._friends_reply, struct.unpack_from("<I", data, 8)[0], endpoint)
             return
         if kind == 7 and len(data) >= 21:
-            self._invite(data, endpoint)
+            self._run(self._invite, data, endpoint)
             return
         if kind == 14 and len(data) >= 22:
-            self._message(data, endpoint)
+            self._run(self._message, data, endpoint)
             return
         if kind == 12:
             self._voice_join(data, endpoint, now)
@@ -1804,19 +1849,19 @@ class Tunnel(threading.Thread):
 
 class Presence:
     """What each player is doing, as the Blaze server last said ("In menus", "Queue: Ranked",
-    "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only."""
+    "Playing Team Play"; tools/blazeserver/Presence.cs). In memory only. With several Blaze slots
+    (blue/green deploys) each reports apart (X-Blaze-Slot) and every reader sees them merged;
+    a slot that stops reporting drops out after PRESENCE_TTL. No slot is the slot ""."""
 
     ROOM_KINDS = ("versus", "team_play", "player")
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._statuses: dict[str, str] = {}  # lower-case username -> status
-        self._rooms: list[dict] = []         # the lobby rooms, as the Blaze server last said
-        self._games: list[dict] = []         # the games going on, likewise
-        self._game_players: dict[int, frozenset[str]] = {}
-        self._games_playing: set[int] = set()  # being played (Blaze IN_GAME), not in their lobby
-        self._at = 0.0
-        self._since = 0.0  # when the current run of reports began (a report after a quiet spell)
+        # slot -> {"statuses": lower-case username -> status, "rooms", "games", "game_players":
+        # game id -> lower-case names, "playing": game ids being played (Blaze IN_GAME, not their
+        # lobby), "draining": the slot takes no new games, "at": when it reported, "since": when
+        # its current run of reports began (a report after a quiet spell starts one)}
+        self._slots: dict[str, dict] = {}
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
 
@@ -1850,7 +1895,7 @@ class Presence:
     def _names(value, limit=24) -> list[str]:
         return [str(n)[:40] for n in value or [] if isinstance(n, str) and n][:limit] if isinstance(value, list) else []
 
-    def update(self, players, rooms=None, games=None) -> int:
+    def update(self, players, rooms=None, games=None, slot: str = "", draining: bool = False) -> int:
         if not isinstance(players, dict):
             raise ApiError(400, "players must be an object of username -> status")
         statuses = {str(n).lower(): str(v)[:40] for n, v in players.items() if n and isinstance(v, str)}
@@ -1890,67 +1935,90 @@ class Presence:
                          "capacity": g["capacity"] if isinstance(g.get("capacity"), int) and 0 < g["capacity"] <= 64 else 0,
                          "players": names, "clubs": clubs})
         with self._lock:
+            old = self._slots.get(slot) or {"rooms": [], "games": [], "game_players": {}, "playing": set(), "at": 0.0}
             now = time.time()
-            if now - self._at > PRESENCE_TTL:
-                self._since = now
-            self._statuses, self._at = statuses, now
-            if rooms is not None:
-                self._rooms = kept[:100]
-            if games is not None:
-                self._games = live[:100]
-                self._game_players = game_players
-                self._games_playing = playing
+            self._slots[slot] = {"statuses": statuses, "at": now, "draining": draining is True,
+                                 "since": old["since"] if now - old["at"] <= PRESENCE_TTL else now,
+                                 "rooms": kept[:100] if rooms is not None else old["rooms"],
+                                 "games": live[:100] if games is not None else old["games"],
+                                 "game_players": game_players if games is not None else old["game_players"],
+                                 "playing": playing if games is not None else old["playing"]}
         return len(statuses)
 
+    def _fresh(self) -> list[dict]:
+        """The slots still reporting, the latest report last (it wins a player two slots list:
+        one moving to the new slot). Called holding the lock."""
+        now = time.time()
+        return sorted((s for s in self._slots.values() if now - s["at"] <= PRESENCE_TTL), key=lambda s: s["at"])
+
     def blaze(self) -> dict:
-        """The Blaze server as its reports show it: {"up", "reporting_s"} (how long it has been
+        """The Blaze server as its reports show it: {"up", "reporting_s"} (how long a slot has been
         reporting without a gap, a floor on its uptime), and how many players it lists."""
         with self._lock:
-            up = self._at > 0 and time.time() - self._at <= PRESENCE_TTL
-            return {"up": up, "reporting_s": int(time.time() - self._since) if up else 0,
-                    "players": len(self._statuses) if up else 0}
+            fresh = self._fresh()
+            return {"up": bool(fresh), "reporting_s": int(time.time() - min(s["since"] for s in fresh)) if fresh else 0,
+                    "players": len(self._statuses())}
 
-    def any_games(self) -> bool:
-        """Whether the Blaze server lists any game now (no copying)."""
+    def snapshot(self) -> dict:
+        """The slots' reports as JSON, ages instead of times (clocks differ between machines):
+        a tunnel process (--role tunnel) pulls them for invites and voice."""
+        now = time.time()
         with self._lock:
-            return bool(self._games) and time.time() - self._at <= PRESENCE_TTL
+            return {k: dict(s, at=None, since=None, age=now - s["at"], playing=sorted(s["playing"]),
+                            game_players={str(g): sorted(p) for g, p in s["game_players"].items()})
+                    for k, s in self._slots.items()}
+
+    def load(self, snapshot: dict) -> None:
+        """Takes the api process's snapshot() in place of its own reports."""
+        now = time.time()
+        slots = {str(k): dict(s, at=now - float(s["age"]), since=now - float(s["age"]), playing=set(s["playing"]),
+                              game_players={int(g): frozenset(p) for g, p in s["game_players"].items()})
+                 for k, s in snapshot.items()}
+        with self._lock:
+            self._slots = slots
+
+    def _statuses(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for s in self._fresh():
+            out.update(s["statuses"])
+        return out
+
+    def any_games(self, slot: str | None = None) -> bool:
+        """Whether the Blaze server (one slot, or any) lists any game now (no copying)."""
+        with self._lock:
+            return any(s["games"] for k, s in self._slots.items()
+                       if (slot is None or k == slot) and time.time() - s["at"] <= PRESENCE_TTL)
 
     def games(self) -> list[dict]:
         """The games going on; none once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return []
             return [dict(g, players=list(g["players"]),
                          clubs=[dict(c, players=list(c["players"])) for c in g["clubs"]] if g["clubs"] else None)
-                    for g in self._games]
+                    for s in self._fresh() for g in s["games"]]
 
     def game_players(self, game_id: int) -> frozenset[str] | None:
         """The players in a game, or None once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return self._game_players.get(game_id)
+            return next((s["game_players"][game_id] for s in reversed(self._fresh())
+                         if game_id in s["game_players"]), None)
 
     def game_playing(self, game_id: int) -> bool:
         """The game's match is on (from loading to the end; not its lobby)."""
         with self._lock:
-            return time.time() - self._at <= PRESENCE_TTL and game_id in self._games_playing
+            return any(game_id in s["playing"] for s in self._fresh())
 
     def game_of(self, username: str) -> int | None:
         """The game a player is in (the first, should the Blaze server list them in two)."""
         name = username.lower()
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return next((g for g, players in self._game_players.items() if name in players), None)
+            return next((g for s in reversed(self._fresh()) for g, players in s["game_players"].items()
+                         if name in players), None)
 
     def queues(self) -> dict[str, int]:
         """How many players are searching in each mode ("Queue: EASHL Drop-In" statuses)."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return {}
             counts: dict[str, int] = {}
-            for status in self._statuses.values():
+            for status in self._statuses().values():
                 if status.startswith("Queue: "):
                     counts[status[7:]] = counts.get(status[7:], 0) + 1
             return counts
@@ -1960,23 +2028,30 @@ class Presence:
         game session, friends or not: EASHL > Lobby's Invite to Game)."""
         a, b = a.lower(), b.lower()
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return False
-            return any(a in names and b in names
-                       for names in ({m.lower() for m in r["members"]} for r in self._rooms))
+            return any(a in names and b in names for s in self._fresh()
+                       for names in ({m.lower() for m in r["members"]} for r in s["rooms"]))
 
     def rooms(self) -> list[dict]:
         """The lobby rooms and their members' names; none once the Blaze server goes quiet."""
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return []
-            return [dict(r, members=list(r["members"])) for r in self._rooms]
+            return [dict(r, members=list(r["members"])) for s in self._fresh() for r in s["rooms"]]
 
     def get(self, username: str) -> str | None:
         with self._lock:
-            if time.time() - self._at > PRESENCE_TTL:
-                return None
-            return self._statuses.get(username.lower())
+            return self._statuses().get(username.lower())
+
+    def slot_draining(self, slot: str) -> bool:
+        """The slot still reports and is draining."""
+        with self._lock:
+            s = self._slots.get(slot)
+            return bool(s and s["draining"] and time.time() - s["at"] <= PRESENCE_TTL)
+
+    def draining(self, username: str) -> bool:
+        """The player is on a slot that is draining (an update waits for its matches to end):
+        the slot reporting them last says so."""
+        name = username.lower()
+        with self._lock:
+            return next((s["draining"] for s in reversed(self._fresh()) if name in s["statuses"]), False)
 
 
 class GlobalChat:
@@ -2172,14 +2247,14 @@ class RestartWarning:
             return None
         return self.text()[:-1] + ". Finish your games before then."
 
-    def notice(self, required: str | None) -> tuple[str, str]:
-        """(title, text) of the games' corner notice: a release to update to, a restart
-        coming, or both; ("", "") for neither."""
+    def notice(self, required: str | None, update: bool = False) -> tuple[str, str]:
+        """(title, text) of the games' corner notice: a release to update to (or `update`: the
+        player's Blaze slot is draining, or their game is outdated), a restart coming, or both;
+        ("", "") for neither."""
         restart = self.text()
-        if required:
-            text = (f"RinkSide {required} is out. Close the game and restart RinkSide to update "
-                    "and keep playing online.")
-            return "New update available", text + (" " + restart if restart else "")
+        if required or update:
+            text = (f"RinkSide {required} is ready. " if required else "") + "Finish your match, then restart RinkSide."
+            return "Update ready", text + (" " + restart if restart else "")
         if restart:
             return "Server restart", restart + (" Finish your games before then." if "restart in" in restart else "")
         return "", ""
@@ -3288,7 +3363,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             # Whether the in-game lobby lists it as watchable (the website's Watch button), and
             # who is watching it: the Blaze server's spectatable list, polled every few seconds.
             if observers.enabled:
-                g["watchable"] = observers.watchable(g["id"]) is not None
+                g["watchable"] = observers.can_watch(g["id"])
                 g["watchers"] = observers.watchers(g["id"])
             # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
             if rink.enabled:
@@ -3313,6 +3388,31 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 and gmc.in_league(accounts.xuid(name)):
             return "Playing GM Connected"
         return status
+
+    def tunnel_lookup(b: dict) -> dict:
+        """A tunnel process's lookup (--role tunnel, tunnelsplit.ApiLink)."""
+        op = b.get("op")
+        if op == "ticket":
+            info = accounts.ticket_info(str(b["ticket"]))
+            return {"user": info and {"id": info[0], "username": info[1], "version": info[2], "platform": info[3],
+                                      "xuid": accounts.xuid(info[1])}}
+        if op == "friends":
+            names = friends.listing(int(b["user_id"]))["friends"] if friends else []
+            return {"friends": [{"username": n, "xuid": accounts.xuid(n)} for n in names]}
+        if op == "user_for_xuid":
+            user = friends.user_for_xuid(int(b["xuid"])) if friends else None
+            return {"user": user and {"id": user[0], "username": user[1]}}
+        if op == "are_friends":
+            return {"friends": bool(friends) and friends.are_friends(int(b["a"]), int(b["b"]))}
+        if op == "league_mates":
+            return {"mates": gmc is not None and gmc.league_mates(int(b["a"]), int(b["b"]))}
+        if op == "note_invite":
+            return {"leagues": gmc.note_invite(int(b["sender"]), int(b["invitee"]), str(b["text"]))
+                    if gmc is not None else []}
+        if op == "presence":
+            return {"presence": presence.snapshot(),
+                    "releases": {platform: releases.latest(platform)[1] for platform in ("windows", "linux")}}
+        raise ValueError(op)
 
     def status_now(name: str) -> str | None:
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
@@ -3674,8 +3774,15 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     q = self._query()
                     platform = "linux" if q.get("platform") == "linux" else "windows"
                     required = releases.required(q.get("version", ""), platform)
+                    # The player, when the game signs the request (src/account.cpp FetchUpdateNotice).
+                    try:
+                        name = accounts.authenticate(self._token())[1] if self._token() else None
+                    except ApiError:
+                        name = None
+                    update = bool(name) and (presence.draining(name) or name.lower() in {
+                        n.lower() for n in (tunnel.outdated_users() if tunnel else [])})
                     # Games before "title" show any notice under "New update available".
-                    title, notice = restart.notice(required)
+                    title, notice = restart.notice(required, update)
                     self._send(200, {"latest": releases.latest(platform)[1], "notice": notice, "title": title,
                                      "restart_at": restart.at()})
                 elif method == "POST" and path == "/api/game-ticket":
@@ -3824,7 +3931,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     b = self._body()
                     uid, name = self._user()
                     game_id = str(b.get("gameId", ""))
-                    info = observers.watchable(game_id) if game_id.isdigit() else None
+                    info = observers.watchable(game_id) if game_id.isdigit() and observers.can_watch(game_id) else None
                     if info is None:
                         raise ApiError(404, "that game can't be watched right now")
                     wait = spectate_presses.wait(str(uid))
@@ -3954,17 +4061,28 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     self._server_post(path, lambda: records.server_result(
                         str(b.get("match_id", "")), b.get("mode", ""), str(b.get("host", "")),
                         str(b.get("guest", "")), b.get("host_score"), b.get("guest_score")))
+                elif method == "POST" and path == "/api/server/tunnel":
+                    b = self._body()
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    try:
+                        self._send(200, tunnel_lookup(b))
+                    except (KeyError, TypeError, ValueError):
+                        raise ApiError(400, "bad lookup")
                 elif method == "POST" and path == "/api/server/presence":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
-                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"))
+                    slot = str(self.headers.get("X-Blaze-Slot") or b.get("slot") or "")[:16]
+                    count = presence.update(b.get("players"), b.get("rooms"), b.get("games"), slot,
+                                            b.get("draining") is True)
                     for notice in (releases.announcement(), restart.announcement()):
                         if notice:
                             chat.announce(notice)
                     self._send(200, {"players": count,
-                                     "outdated": tunnel.outdated_users() if tunnel else []})
+                                     "outdated": [n.lower() for n in tunnel.outdated_users()] if tunnel else []})
                 elif method == "POST" and path == "/api/server/forfeit":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -4030,7 +4148,8 @@ class HttpServer(ThreadingHTTPServer):
 
 
 class MatchServer:
-    """Accounts, records and the game tunnel; start() runs the HTTP server on a thread."""
+    """Accounts, records and the game tunnel; start() runs the HTTP server on a thread. role "api": no UDP
+    side here; the tunnel processes at tunnel_urls (tunnelsplit.py, --role tunnel) have it."""
 
     def __init__(self, db: str, host: str = "0.0.0.0", http_port: int = 8470,
                  rosters: str | None = None, server_key: str | None = None,
@@ -4042,7 +4161,8 @@ class MatchServer:
                  node_keys: str | None = None, ticklog_dir: str | None = None, ticklog_days: int = 14,
                  ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
                  rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
-                 league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None):
+                 league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None,
+                 role: str = "all", tunnel_urls: list[str] | None = None):
         self.accounts = Accounts(db)
         def warn_refused_names():  # off the start: ~2 ms a name
             if refused := self.accounts.refused_names():
@@ -4050,7 +4170,12 @@ class MatchServer:
         threading.Thread(target=warn_refused_names, name="name-check", daemon=True).start()
         self._stopped = threading.Event()  # ends the online sampler on stop()
         # The watchable games; asked of Blaze only while its presence report lists any game.
-        self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
+        apis = blaze_apis(blaze_api)
+        if set(apis) <= {""}:
+            self.observers = Observers(blaze_api, observer_key, active=lambda: self.presence.any_games())
+        else:  # Blaze slots: "a=<url>,b=<url>"
+            self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot),
+                                           draining=lambda slot: self.presence.slot_draining(slot))
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
@@ -4062,10 +4187,15 @@ class MatchServer:
                               discord_bot_token if discord_bot else None, public_url, discord_public_key)
         self.cards = PlayerCards(self.records, public_url)
         self.friends = Friends(self.accounts)
-        self.tunnel = Tunnel(host, tunnel_port, self.friends)
-        self.tunnel.presence = self.presence
         self.releases = ReleaseGate(updates)
-        self.tunnel.gate = self.releases if updates else None
+        self.role = role
+        if role == "api":
+            from tunnelsplit import TunnelClient
+            self.tunnel = TunnelClient(tunnel_urls or [], server_key or "", self.accounts.xuid)
+        else:
+            self.tunnel = Tunnel(host, tunnel_port, self.friends)
+            self.tunnel.presence = self.presence
+            self.tunnel.gate = self.releases if updates else None
         self.gmc = None
         if gmc_template:
             from gmconnected import GmConnected
@@ -4080,7 +4210,8 @@ class MatchServer:
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
             self.gmc.restart_for_template()
-            self.tunnel.gmc = self.gmc
+            if role != "api":
+                self.tunnel.gmc = self.gmc
         self.telemetry = None
         if telemetry_dir != "off":
             from telemetry import Telemetry
@@ -4111,7 +4242,8 @@ class MatchServer:
                             if league_port else None)
 
     def start(self) -> None:
-        self.tunnel.start()
+        if self.role != "api":
+            self.tunnel.start()
         self.observers.start()
         if self.pictures.enabled:
             self.pictures.start()
@@ -4139,7 +4271,8 @@ class MatchServer:
         if self.league_http:
             self.league_http.shutdown()
             self.league_http.server_close()
-        self.tunnel.sock.close()
+        if self.role != "api":
+            self.tunnel.sock.close()
 
 
 def main() -> None:
@@ -4148,6 +4281,16 @@ def main() -> None:
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8470)
     ap.add_argument("--tunnel-port", type=int, default=47801, help="UDP port of the game tunnel")
+    ap.add_argument("--role", choices=("all", "tunnel", "api"), default="all",
+                    help="all (default): one process; tunnel: only the UDP side (game tunnel, voice; "
+                    "tunnelsplit.py), which a deploy of the api never restarts; api: everything "
+                    "else. Both split roles need the server key")
+    ap.add_argument("--control", default="127.0.0.1:47802", metavar="HOST:PORT",
+                    help="--role tunnel: where its control HTTP for the api process listens (server key; "
+                    "off loopback, keep it on a private network or behind TLS)")
+    ap.add_argument("--tunnel-url", default="http://127.0.0.1:47802",
+                    help="--role api: the tunnel processes' control addresses, comma-separated")
+    ap.add_argument("--api-url", help="--role tunnel: the api process (default http://127.0.0.1:<--http-port>)")
     ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
@@ -4202,7 +4345,8 @@ def main() -> None:
                     help="cap on all shipped tick logs together: the oldest go first, then posts get 507 (default 5)")
     ap.add_argument("--blaze-api", default=os.environ.get("RINKSIDE_BLAZE_API"),
                     help="the Blaze server's API, http://<host>:<ApiServerPort>/<ApiServerIdentifier> "
-                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key")
+                    "(env RINKSIDE_BLAZE_API): watcher lists on /api/lobbies, with an observer key; with Blaze "
+                    "slots, a=<url>,b=<url>")
     ap.add_argument("--observer-key-file", help="file holding the Blaze server's ObserverKey "
                     "(else env RINKSIDE_OBSERVER_KEY); no watcher lists without one")
     ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
@@ -4235,6 +4379,22 @@ def main() -> None:
         return
     if args.server_key_file:
         args.server_key = pathlib.Path(args.server_key_file).read_text().strip()
+    if args.role != "all" and not args.server_key:
+        ap.error(f"--role {args.role} needs --server-key or --server-key-file")
+    # tunnelsplit imports this file by name: the same module, not a second copy of __main__.
+    sys.modules.setdefault("matchserver", sys.modules[__name__])
+    if args.role == "tunnel":
+        from tunnelsplit import TunnelServer
+        udp = TunnelServer(args.host, args.tunnel_port, args.control,
+                           args.api_url or f"http://127.0.0.1:{args.http_port}", args.server_key)
+        udp.start()
+        log.info("game tunnel on udp :%d, control on %s, api %s", udp.tunnel.port,
+                 args.control, udp.link.url)
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            udp.stop()
+        return
     discord_secret = None
     if args.discord_secret_file and pathlib.Path(args.discord_secret_file).is_file():
         discord_secret = pathlib.Path(args.discord_secret_file).read_text().strip()
@@ -4259,7 +4419,8 @@ def main() -> None:
                          secret(args.observer_key_file, "RINKSIDE_OBSERVER_KEY"),
                          secret(args.rink_key_file, "RINKSIDE_RINK_KEY"), args.admins_file,
                          discord_bot=not args.no_discord_bot, league_port=args.league_port,
-                         staging_url=staging_url, main_server_url=args.main_server_url or None)
+                         staging_url=staging_url, main_server_url=args.main_server_url or None,
+                         role=args.role, tunnel_urls=[u.strip() for u in args.tunnel_url.split(",") if u.strip()])
     if not server.observers.enabled:
         log.info("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
     if not server.rink.enabled:
@@ -4269,8 +4430,12 @@ def main() -> None:
     if not server.pictures.enabled:
         log.info("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)")
     server.start()
-    log.info("http on :%d, game tunnel on udp :%d, modes %s", server.http_port,
-             server.tunnel.port, ", ".join(MODES))
+    if server.role != "api":
+        log.info("http on :%d, game tunnel on udp :%d, modes %s", server.http_port,
+                 server.tunnel.port, ", ".join(MODES))
+    else:
+        log.info("http on :%d, modes %s; tunnels at %s", server.http_port, ", ".join(MODES),
+                 ", ".join(server.tunnel.urls))
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

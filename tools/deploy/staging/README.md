@@ -5,8 +5,8 @@ machine's own Caddy. Production (`../setup.sh`) is a separate machine and is not
 
 | File | On the VPS | Role |
 |---|---|---|
-| `compose.yml` | `/srv/rinkside-staging/compose.yml` | Postgres, Blaze, match server. Code is mounted read-only from `./current` |
-| `deploy.sh` | `/usr/local/sbin/rinkside-staging-deploy` | Reads a package on stdin, switches `current`, restarts, health-checks, rolls back |
+| `compose.yml` | `/srv/rinkside-staging/compose.yml` | Postgres, Blaze in two slots and its redirector, match server, game tunnel. Code is mounted read-only from releases (`./current`, `./slot-a`, `./slot-b`) |
+| `deploy.sh` | `/usr/local/sbin/rinkside-staging-deploy` | Reads a package on stdin, starts its Blaze in the idle slot, health-checks, switches new sign-ins to it and drains the other slot; rolls back when unhealthy |
 | `install.sh` | run once as root | Folders, secrets (`.env`, `config/server.key`), Blaze configs, deploy user, Caddy site |
 
 ## Launcher updates (devs only)
@@ -41,6 +41,25 @@ that runs but not its user, mounts or ports.
 Repository secrets: `STAGING_DEPLOY_KEY` (private key), `STAGING_KNOWN_HOSTS`
 (`ssh-keyscan` of the VPS), `STAGING_HOST` (the staging domain).
 
+## Blaze slots (blue/green)
+
+As on production (`../README.md`), a deploy never ends a match: Blaze runs as `blaze-a` and
+`blaze-b`, each from `data/slots/<slot>`, and the `redirector` (TCP 42124) sends every
+sign-in to the core port in `data/slots/active` (16767 = a, 16768 = b). A deploy recreates
+`match` and the idle slot from the new release, waits until that slot's API answers and its
+presence reached the match server, writes `data/slots/active` and creates the old slot's
+`data/slots/<slot>/drain`: the old slot finishes its matches, starts no new one and exits 0
+(`restart: on-failure` leaves it down). A deploy while the idle slot still drains is refused.
+The redirector and the game tunnel run the release `./redirector-release` and
+`./tunnel-release` link to (the first after this setup); a deploy never recreates them. To
+update one: `ln -sfn "$(readlink current)" tunnel-release && docker compose up -d
+--force-recreate tunnel` (drops matches through the tunnel). Old releases are pruned, but
+never one a link still names.
+
+Installing this setup over the single `blaze` service of before copies `data/blaze`'s config
+into slot a, removes the old container (`--remove-orphans`, which ends its matches) and starts
+slot a, the redirector and the match server from `./current`.
+
 ## Install or update the setup
 
 ```sh
@@ -54,10 +73,11 @@ through Cloudflare's proxy.
 
 ## Ports
 
-TCP 42124 and 16767 (Blaze), UDP 17600-17619 (Online Team Play relays), TCP 17600-17619
-(each relay's spectator stream, on its relay's port), UDP 47801 (game tunnel), HTTPS on 443
+TCP 42124 (redirector), 16767 and 16768 (Blaze slots a and b), UDP 17600-17619 (Online Team
+Play relays: slot a 17600-17609, slot b 17610-17619), TCP 17600-17619 (each relay's spectator
+stream, on its relay's port), UDP 47801 (game tunnel), HTTPS on 443
 through Caddy (match server, 127.0.0.1:8470). The VPS host's own firewall must allow them too.
 
 ## Logs
 
-`cd /srv/rinkside-staging && docker compose logs --tail 50 blaze match`
+`cd /srv/rinkside-staging && docker compose logs --tail 50 blaze-a blaze-b redirector match`

@@ -11,19 +11,27 @@ namespace Zamboni3.Components.Blaze;
 // zamboni-config.yml.
 internal class TickerComponent : OsdkTicker2ComponentBase.Server
 {
-    private static List<string> Messages() =>
-        Program.ZamboniConfig.TickerMessages.Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
+    // First the update notice (Slots) when this server drains or the player's game is outdated:
+    // new games are refused with an error that carries no text.
+    private static List<string> Messages(BlazeRpcContext context)
+    {
+        var messages = Program.ZamboniConfig.TickerMessages.Where(m => !string.IsNullOrWhiteSpace(m)).ToList();
+        if (Slots.Draining ||
+            Slots.IsOutdated(ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)?.UserIdentification.mName))
+            messages.Insert(0, Slots.UpdateMessage);
+        return messages;
+    }
 
     public override Task<RegisterResponse> RegisterArgsAsync(RegisterArgs request, BlazeRpcContext context)
     {
-        return Task.FromResult(new RegisterResponse { mNumMessages = (uint)Messages().Count });
+        return Task.FromResult(new RegisterResponse { mNumMessages = (uint)Messages(context).Count });
     }
 
     public override Task<GetMessagesResponse> GetMessagesAsync(GetMessagesRequest request, BlazeRpcContext context)
     {
         return Task.FromResult(new GetMessagesResponse
         {
-            mData = Messages().Select(text => new TickerMessage
+            mData = Messages(context).Select(text => new TickerMessage
             {
                 mData = new List<string> { text },
                 mENDT = 10,

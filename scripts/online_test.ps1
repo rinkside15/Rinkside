@@ -25,6 +25,12 @@
 #                                   default out\gmc-template.json.gz when it is there)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
+#   -Slots                          blue/green, as production after it: a redirector-only Blaze
+#                                   (42124, following out\online-test\active-slot), Blaze slot a
+#                                   (out\online-test\blaze, core 16767, drain file blaze\drain),
+#                                   and the match server as --role api plus a --role tunnel process
+#   -StartSlot b                    with -Slots' other switches: start slot b (out\online-test\blaze-b,
+#                                   core 16768) beside a running -Slots rig, and nothing else
 #   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
 #                                   full lobby (Versus, HUT, 12 players) can be watched
 #
@@ -47,12 +53,75 @@ param(
     [string]$Release = "",
     [string]$GmcTemplate = "",
     [switch]$Keep,
-    [switch]$Stop
+    [switch]$Stop,
+    [switch]$Slots,
+    [ValidateSet("", "b")][string]$StartSlot = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $repo "out\online-test"
 $pids = Join-Path $run "pids.txt"
+$api = "http://127.0.0.1:8470"
+$key = "online-test-key"
+$blaze = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
+# The slots contract's ports (tools/blazeserver/Slots.cs).
+$slotPorts = @{ a = @{ Core = 16767; Api = 8082; Callback = 3939; Provider = 3737; From = 17600; To = 17650; Dir = "blaze" }
+                b = @{ Core = 16768; Api = 8083; Callback = 3941; Provider = 3738; From = 17650; To = 17700; Dir = "blaze-b" } }
+
+# A Blaze server in $run\<dir>, its output in blaze.log there; "" is today's single server.
+function StartBlaze([string]$dir, [string]$slot, [string]$extra) {
+    $p = if ($slot) { $slotPorts[$slot] } else { @{ Provider = 3737 } }
+    $work = Join-Path $run $dir
+    New-Item -ItemType Directory -Force $work | Out-Null
+    @"
+CoreServerIp: 127.0.0.1
+ZamboniTopology: PeerHosted
+MatchServerUrl: $api
+MatchServerKey: $key
+"@ + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
+
+StartLocalGameServerProvider: true
+GameServerProviders:
+  this:
+    Ip: auto
+    PingSitePort: 17502
+    ZProtocolPort: $($p.Provider)
+"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) +
+    $(if ($slot) { @"
+
+Slot: $slot
+CoreServerPort: $($p.Core)
+ApiServerPort: '$($p.Api)'
+CoreServerZProtocolPort: $($p.Callback)
+HostRedirectorInstance: false
+DrainFile: '$(Join-Path $work "drain")'
+"@ } else { "" }) + $extra | Set-Content -Encoding ascii (Join-Path $work "zamboni-config.yml")
+    if ($slot) {
+        Remove-Item (Join-Path $work "drain") -ErrorAction SilentlyContinue
+        @"
+MatchmakingServers: ['127.0.0.1']
+PublicIp: 127.0.0.1
+ZProtocolPort: $($p.Provider)
+PortRangeStart: $($p.From)
+PortRangeEnd: $($p.To)
+"@ | Set-Content -Encoding ascii (Join-Path $work "game-server-provider-config.yml")
+    }
+    $proc = Start-Process -FilePath $blaze -WorkingDirectory $work -PassThru -WindowStyle Minimized `
+        -RedirectStandardOutput (Join-Path $work "blaze.log") -RedirectStandardError (Join-Path $work "blaze.err.log")
+    $proc.Id | Set-Content (Join-Path $work "blaze.pid")   # otp_match.ps1 -SwitchAt reads slot a's exit code
+    return $proc.Id
+}
+
+# A per-user .NET install (dotnet-install.ps1 -InstallDir ~\.dotnet) is found through DOTNET_ROOT.
+$userDotnet = Join-Path $env:USERPROFILE ".dotnet"
+if (-not $env:DOTNET_ROOT -and (Test-Path (Join-Path $userDotnet "dotnet.exe"))) { $env:DOTNET_ROOT = $userDotnet }
+
+if ($StartSlot) {
+    $id = StartBlaze $slotPorts[$StartSlot].Dir $StartSlot ""
+    Add-Content $pids $id
+    Write-Host "[online-test] slot $StartSlot started (pid $id), log $run\$($slotPorts[$StartSlot].Dir)\blaze.log"
+    return
+}
 
 if (Test-Path $pids) {
     foreach ($id in Get-Content $pids) { Stop-Process -Id $id -ErrorAction SilentlyContinue }
@@ -63,18 +132,17 @@ Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -li
 if ($Stop) { Write-Host "[online-test] stopped"; return }
 
 if (-not $GameRoot) { $GameRoot = Join-Path $repo "out\build\win-amd64-vk-ffx\game" }
-$blaze = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
 if (-not (Test-Path $blaze)) { throw "Blaze server not built: dotnet build tools\blazeserver" }
 New-Item -ItemType Directory -Force $run, (Join-Path $run "blaze") | Out-Null
 $db = Join-Path $run "matchserver.db"
 if (-not $Keep) { Remove-Item "$db*" -ErrorAction SilentlyContinue }
-$key = "online-test-key"
 $started = @()
 
 # 1. Match server (accounts, ranks, tags, results).
 $matchArgs = @("`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--db", "`"$db`"",
     "--host", "127.0.0.1", "--server-key", $key)
 if ($Updates) { $matchArgs += @("--updates", "`"$Updates`"") }
+if ($Slots) { $matchArgs += @("--role", "api", "--tunnel-url", "http://127.0.0.1:47802") }
 # GM Connected: the game asks for its league service on port 80 of the server (Caddy's online).
 if (-not $GmcTemplate) { $GmcTemplate = Join-Path $repo "out\gmc-template.json.gz" }
 if (Test-Path $GmcTemplate) {
@@ -85,7 +153,13 @@ if (Test-Path $GmcTemplate) {
 $match = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList $matchArgs `
     -RedirectStandardError (Join-Path $run "matchserver.log")
 $started += $match.Id
-$api = "http://127.0.0.1:8470"
+if ($Slots) {
+    # The UDP side apart (production's nhl-tunnel), asking the api above for tickets and presence.
+    $tunnelProc = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList @(
+        "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--role", "tunnel", "--host", "127.0.0.1",
+        "--server-key", $key, "--api-url", $api) -RedirectStandardError (Join-Path $run "tunnel.log")
+    $started += $tunnelProc.Id
+}
 for ($i = 0; $i -lt 50; $i++) {
     try { Invoke-RestMethod "$api/api/modes" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
 }
@@ -120,27 +194,16 @@ $seed | Set-Content -Encoding ascii $seedFile  # (a multi-line -c argument doesn
 py $seedFile $db ($(if ($Role1) { $Role1 } else { "-" })) $Rating1 ($(if ($Role2) { $Role2 } else { "-" })) $Rating2
 if ($LASTEXITCODE -ne 0) { throw "seeding the match server database failed" }
 
-# 2. Blaze server, reporting to that match server. A per-user .NET install
-# (dotnet-install.ps1 -InstallDir ~\.dotnet) is found through DOTNET_ROOT.
-$userDotnet = Join-Path $env:USERPROFILE ".dotnet"
-if (-not $env:DOTNET_ROOT -and (Test-Path (Join-Path $userDotnet "dotnet.exe"))) { $env:DOTNET_ROOT = $userDotnet }
-@"
-CoreServerIp: 127.0.0.1
-ZamboniTopology: PeerHosted
-MatchServerUrl: $api
-MatchServerKey: $key
-"@ + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
-
-StartLocalGameServerProvider: true
-GameServerProviders:
-  this:
-    Ip: auto
-    PingSitePort: 17502
-    ZProtocolPort: 3737
-"@ } else { "" }) + $(if ($VersusRelay) { "`nVersusOnGameServer: true`n" } else { "" }) + $(if ($env:RINKSIDE_OBSERVER_ALIAS -eq "1") { "`nObserverAliasSlot: true`n" } else { "" }) | Set-Content -Encoding ascii (Join-Path $run "blaze\zamboni-config.yml")
-$blazeProc = Start-Process -FilePath $blaze -WorkingDirectory (Join-Path $run "blaze") -PassThru -WindowStyle Minimized `
-    -RedirectStandardOutput (Join-Path $run "blaze\blaze.log") -RedirectStandardError (Join-Path $run "blaze\blaze.err.log")
-$started += $blazeProc.Id
+# 2. Blaze server, reporting to that match server. With -Slots: slot a and the redirector,
+# which sends every sign-in to the core port in active-slot.
+if ($Slots) {
+    $target = Join-Path $run "active-slot"
+    "16767" | Set-Content -Encoding ascii $target
+    $started += StartBlaze "blaze" "a" ""
+    $started += StartBlaze "redirector" "" "`nRedirectorOnly: true`nRedirectTargetFile: '$target'`nLogLevel: Info`n"
+} else {
+    $started += StartBlaze "blaze" "" ""
+}
 Start-Sleep -Seconds 3
 $started | Set-Content $pids
 

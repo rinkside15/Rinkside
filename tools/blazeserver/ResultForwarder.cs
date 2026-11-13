@@ -16,7 +16,7 @@ namespace Zamboni3;
 public static class ResultForwarder
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = Slots.MatchServerHttp(TimeSpan.FromSeconds(10), Program.ZamboniConfig.Slot);
     private static readonly ConcurrentDictionary<ulong, Pending> Games = new();
     // Matches voided by a game server failure (GameServerEvents.ServerFailure).
     private static readonly ServerFailures Failures = new();

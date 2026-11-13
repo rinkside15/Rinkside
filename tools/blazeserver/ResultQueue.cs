@@ -1,5 +1,6 @@
 #nullable enable
 using System.Text.Json;
+using System.Threading;
 
 namespace Zamboni3;
 
@@ -19,6 +20,10 @@ public sealed class ResultQueue
     public TimeSpan MaxDelay = TimeSpan.FromMinutes(5);
 
     public record Entry(string Path, string Key, string Body);
+
+    // Posts not yet answered, in every queue: a draining server waits for them (Slots).
+    private static int _waiting;
+    public static int Waiting => Volatile.Read(ref _waiting);
 
     public ResultQueue(HttpClient http, string url, string serverKey, bool retry, string folder,
                        Action<string> info, Action<string> warn)
@@ -67,12 +72,20 @@ public sealed class ResultQueue
 
     private async Task Deliver(Entry entry, string? file)
     {
-        var delay = FirstDelay;
-        while (!await SendOnce(entry) && _retry)
+        Interlocked.Increment(ref _waiting);
+        try
         {
-            _warn($"result retried in {delay.TotalSeconds:0} s");
-            await Task.Delay(delay);
-            delay = delay * 2 < MaxDelay ? delay * 2 : MaxDelay;
+            var delay = FirstDelay;
+            while (!await SendOnce(entry) && _retry)
+            {
+                _warn($"result retried in {delay.TotalSeconds:0} s");
+                await Task.Delay(delay);
+                delay = delay * 2 < MaxDelay ? delay * 2 : MaxDelay;
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
         }
         if (file == null) return;
         try { File.Delete(file); }

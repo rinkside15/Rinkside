@@ -26,7 +26,7 @@ internal class GameManager : GameManagerBase.Server
 
     private static void OnTimedEvent(object sender, ElapsedEventArgs e)
     {
-        if (ServerManager.GetQueuedPlayers().IsEmpty) return;
+        if (ServerManager.GetQueuedPlayers().IsEmpty || Slots.Draining) return;
 
         // A search first fills an open lobby of its mode (an Online Team Play game
         // takes up to 12; a host can make a Play With Friends lobby public).
@@ -132,6 +132,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
         RefuseObserver(host);
+        Slots.RefuseNewGame(host.UserIdentification.mName, "resetDedicatedServer");
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
 
@@ -234,6 +235,7 @@ internal class GameManager : GameManagerBase.Server
 
         var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         RefuseObserver(serverPlayer);
+        Slots.RefuseNewGame(serverPlayer?.UserIdentification.mName, "startMatchmaking");
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
@@ -267,6 +269,21 @@ internal class GameManager : GameManagerBase.Server
         return Task.FromResult(new NullStruct());
     }
 
+    // Draining (Slots): the searches still waiting end as a cancelled search does.
+    public static void EndSearches()
+    {
+        foreach (var queued in ServerManager.GetQueuedPlayers().Values.ToList())
+        {
+            ServerManager.RemoveQueuedPlayerByUserId(queued.ServerPlayer.UserIdentification.mAccountId);
+            Logger.Info($"{queued.ServerPlayer.UserIdentification.mName}: search ended (draining)");
+            _ = NotifyMatchmakingFailedAsync(queued.ServerPlayer.BlazeServerConnection, new NotifyMatchmakingFailed
+            {
+                mMatchmakingResult = MatchmakingResult.SESSION_TERMINATED,
+                mSessionId = queued.MatchmakingSessionId
+            }, true);
+        }
+    }
+
     public override async Task<JoinGameResponse> JoinGameAsync(JoinGameRequest request, BlazeRpcContext context)
     {
         // An observer joins the game its ticket names, whichever it asked for.
@@ -288,6 +305,7 @@ internal class GameManager : GameManagerBase.Server
             request.mGameProtocolVersionString == serverGame.ReplicatedGameData.mGameProtocolVersionString &&
             Observers.Spectatable(serverGame, Program.ZamboniConfig, DateTimeOffset.UtcNow))
             return Spectate(serverGame, joiner);
+        Slots.RefuseNewGame(joiner?.UserIdentification.mName, "joinGame");
 
         // Joining a match in progress changes a relay game's roster mid-match, re-sends Ready and
         // restarts everyone's lag grace, yet the relay admits such a joiner on purpose (1448ff3).
@@ -944,6 +962,7 @@ internal class GameManager : GameManagerBase.Server
     {
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         RefuseObserver(host);
+        Slots.RefuseNewGame(host?.UserIdentification.mName, "createGame");
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);

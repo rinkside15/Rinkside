@@ -26,3 +26,11 @@ The full protocol is documented at the top of `matchserver.py`.
 Run it on any small VPS. Open TCP 8470 (or whatever fronts it) and UDP 47801.
 The HTTP API carries passwords and tokens, so put it behind a TLS reverse proxy
 (e.g. Caddy: `reverse_proxy localhost:8470`) and only expose the proxy.
+
+Production splits it in two, so a deploy of the API never touches a match:
+`--role tunnel` runs the UDP side (game tunnel and voice; `tunnelsplit.py`)
+and `--role api` everything else. They talk HTTP with the server key: the tunnel looks
+up game tickets, friends and leagues in the api (`--api-url`), the api reads the tunnels'
+state at `--tunnel-url` (comma-separated; each tunnel's `--control`). The tunnel keeps
+no database, so it may run on another machine; keep its control port off the internet
+or behind TLS. `--role all` (the default) is one process, as before.

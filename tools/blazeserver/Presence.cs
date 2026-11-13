@@ -12,7 +12,7 @@ namespace Zamboni3;
 public static class Presence
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Http = Slots.MatchServerHttp(TimeSpan.FromSeconds(5), Program.ZamboniConfig.Slot);
     private static readonly Timer Timer;
     private static string _lastSent = "";
     private static DateTime _lastSentAt = DateTime.MinValue;
@@ -199,7 +199,7 @@ public static class Presence
             // With the lobby rooms and their members and the games going on, for the website.
             var rooms = Components.Blaze.RoomsComponent.Snapshot();
             var games = Games();
-            var body = System.Text.Json.JsonSerializer.Serialize(new { players, rooms, games });
+            var body = System.Text.Json.JsonSerializer.Serialize(new { players, rooms, games, slot = config.Slot, draining = Slots.Draining });
             if (body == _lastSent && DateTime.UtcNow - _lastSentAt < Resend) return;
             using var message = new HttpRequestMessage(HttpMethod.Post,
                 config.MatchServerUrl.TrimEnd('/') + "/api/server/presence")
@@ -215,7 +215,9 @@ public static class Presence
             }
             _lastSent = body;
             _lastSentAt = DateTime.UtcNow;
-            SignOutOutdated(await response.Content.ReadAsStringAsync());
+            var reply = await response.Content.ReadAsStringAsync();
+            Slots.SetOutdated(reply);
+            SignOutOutdated(reply);
         }
         catch (Exception e)
         {
