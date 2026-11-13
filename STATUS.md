@@ -46,7 +46,7 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Pre-existing:** the tunable editor reads record+8 (the type code); a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
 
 ## Next
-1. On a quiet PC: time the merged test-speed build, make the bench and match scripts press A at the language picker (~30 s per launch), then merge. User decisions: fast boot by default, remembering the language, the match's play length. Then the global-lock fix.
+1. On a quiet PC: time the merged test-speed build, then merge. User decisions (2026-11-12): fast boot stays off by default; the language is remembered (branch `feat/remember-language`: `<user data>\language.txt`, picker skipped, RinkSide menu > Graphics > Language > "Ask at launch"; `docs/launch-speed.md`). Open: the match's play length. Then the global-lock fix.
 2. Read the perf roadmap and build the levers that work. Then prototype the sim arena (exact save/restore).
 3. **Needs the user:** a second PC or a Proton machine for cross-PC drift; the blocked V1 note; the other server's CPU (G2); plan decisions (plan section 9).
 
@@ -54,6 +54,6 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **C# servers:** pinned deps beside the repo (CI pins). Then `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` and `powershell -File tools/test_<name>.ps1`.
 - **Python and Rust:** `python -m unittest discover -s tools/matchserver`; in `tools/`: `python -m unittest test_digest_compare test_probe_ticks`; `cd tools/rinkside-rs; cargo test --workspace`.
 - **Game:** `BOOTSTRAP.md`, then `scripts\_build_vk_opt.bat configure` and build. Caches live in `RINKSIDE_CACHE_DIR` and builds go through `RINKSIDE_BUILD_VIEW` (`docs/build-speed.md`); a build dir made before the view keeps building in place until it is deleted once. Then:
-  - `scripts\bench_playnow.ps1 -Env "NHL_PROBE=1"` (CPU bench);
+  - `scripts\bench_playnow.ps1 -Env "NHL_PROBE=1"` (CPU bench); `scripts\language_test.ps1 -GameRoot <game> -Dir <dir>` (language remembered);
   - `scripts\otp_match.ps1 [-Versus]` (two-copy match);
   - `python tools\digest_compare.py a.csv b.csv`.

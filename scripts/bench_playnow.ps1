@@ -72,6 +72,9 @@ if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (ou
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")
+    # English remembered (src/language.cpp): no language picker, which waits ~30 s for a press.
+    $lang = Join-Path $run "user\language.txt"
+    if (-not (Test-Path $lang)) { Set-Content -Path $lang -Value "0" -Encoding ascii }
 }
 $pad = Join-Path $run "pad.txt"
 $log = Join-Path $run "bench.log"
