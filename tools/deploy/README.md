@@ -84,13 +84,25 @@ server. Then it points the redirector at it and creates the old slot's `drain` f
 slot starts no new game, keeps every match (and its game server) to the end, and exits 0 when
 nothing is left, or after `DrainMaxMinutes` (180). systemd leaves it down
 (`Restart=on-failure`). It prints which slot is active and how many games the old one still
-has. An unhealthy new slot is stopped again and players stay where they are.
+has. An unhealthy new slot is stopped again and goes back to its build of before (the failed
+one stays in `build.bad` until the next update); players stay where they are.
 
 Two updates in a row are refused while the old slot still drains: wait until
 `systemctl is-active nhl-blaze@<slot>` says inactive. **Rollback:** `nhl-blaze-deploy --rollback`
 sends sign-ins back to the other slot and its build (the one before). If that slot still
 drains, it simply takes games again (its drain file is removed); otherwise it starts first.
-The slot rolled away from drains.
+The slot rolled away from drains. A rollback that fails its health check leaves that slot as it
+was: draining again if it ran, stopped if it didn't.
+
+**Results a drained slot left behind:** a slot waits for its unsent result posts while it
+drains, but exits after `DrainMaxMinutes` even with some left (the match server down that long),
+and a reboot during a drain stops it for good (only the active slot starts at boot). Those posts
+stay in `/opt/nhl/slots/<slot>/result-queue/` until that slot next starts, which is the next
+update. `ls /opt/nhl/slots/*/result-queue/` shows them; to send them now, start the slot by hand:
+`systemctl start nhl-blaze@<slot>`. Its drain file is still there, so it takes no games, sends
+the posts and exits 0. A post sent twice counts once (the match server keeps each post's key).
+Not automated: the active slot reads its queue folder only when it starts, so moving the files
+there would not send them either.
 
 What players see:
 - In a match on the old slot: nothing; the match plays to its end and its result counts.
