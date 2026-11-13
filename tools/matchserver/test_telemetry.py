@@ -158,7 +158,7 @@ class TelemetryTest(unittest.TestCase):
 class TelemetryServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -234,7 +234,7 @@ class TelemetryServerTest(unittest.TestCase):
         self.server.stop()
         self.server.accounts._db.close()
         with mock.patch.object(matchserver, "TELEMETRY_POSTS_PER_MIN", 2):
-            self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "r.db"), "127.0.0.1", 0, 0,
+            self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "r.db"), "127.0.0.1", 0,
                                                   server_key="blaze-key", tunnel_port=0)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
@@ -260,7 +260,7 @@ class TelemetryServerTest(unittest.TestCase):
     def test_netstats_limited_without_guard(self):
         self.server.stop()
         self.server.accounts._db.close()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "g.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0, upload_guard=False)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"

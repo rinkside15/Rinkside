@@ -111,7 +111,7 @@ class TickLogServerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         keys = os.path.join(self.tmp.name, "node-keys.txt")
         pathlib.Path(keys).write_text(f"node-1 {KEY.hex()}\n")
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                               node_keys=keys)
         self.server.start()
         self.base = f"http://127.0.0.1:{self.server.http_port}"
