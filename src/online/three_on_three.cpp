@@ -40,13 +40,26 @@ void SetThreeOnThreeSession(bool on) {
 // ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game
 // reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/ui_patch.py
 // three_on_three_positions) offers C, D and one wing.
+// In any Team Play session it answers only "3 on 3": the game's own value is a profile setting
+// (the setup service's method +104), and passing it through blocked RD and one wing in 5 on 5
+// sessions for every player who had it on.
 REX_EXTERN(__imp__sub_832F0240);
 extern "C" REX_FUNC(sub_832F0240) {
-  if (!g_session.load(std::memory_order_relaxed)) {
+  if (!nhl::online::TeamPlayGame()) {
     __imp__sub_832F0240(ctx, base);
     return;
   }
-  ctx.r3.u64 = 1;
+  const bool on = g_session.load(std::memory_order_relaxed);
+  static std::atomic<int> logged{-1};
+  if (logged.exchange(on) != int(on)) {
+    // The game's own value, as the native reads it (setup service u32[0x83C1C728], method +104).
+    const uint32_t setup = REX_LOAD_U32(0x83C1C728);
+    ctx.r3.u64 = setup;
+    REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(REX_LOAD_U32(setup) + 104));
+    REXLOG_INFO("[3v3] Team Play positions: {} (the game's own setting {})", on ? "C, LD, one wing, G" : "all six",
+                ctx.r3.u32 & 0xFF);
+  }
+  ctx.r3.u64 = on ? 1 : 0;
   sub_82464AA0(ctx, base);  // the bool as the scripts' value
 }
 
