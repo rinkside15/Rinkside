@@ -40,6 +40,18 @@ if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scrip
 $runRoot = Join-Path $repo "out\online-local"
 
 Remove-Item Env:NHL_NETPLAY -ErrorAction SilentlyContinue
+# NHL_TEST_LIGHT=1 (the rigs set it): copies that cost the PC less: small windows (640x360,
+# never fullscreen), the lowest internal resolution (1x, the game's own 1280x720), no shadow
+# softening, and below normal priority so the desktop stays responsive.
+$light = $env:NHL_TEST_LIGHT -eq "1"
+if ($light) {
+    $env:NHL_VK_FULLSCREEN = "0"
+    $env:NHL_VK_WINDOW = "640x360"
+    $env:NHL_VK_SS = "1"
+    $env:NHL_VK_SHADOW_FILTER = "0"
+    $env:NHL_VK_SHADOW_BLUR = "0"
+}
+$games = @{}
 for ($i = 1; $i -le $Count; $i++) {
     if ($Only -and $i -ne $Only) { continue }
     $dir = Join-Path $runRoot "p$i"
@@ -62,12 +74,43 @@ for ($i = 1; $i -le $Count; $i++) {
     } else {
         Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue
     }
-    Start-Process -FilePath $exePath -WorkingDirectory $dir -ArgumentList @(
+    $game = Start-Process -FilePath $exePath -WorkingDirectory $dir -PassThru -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir "nhllegacy_p$i.log")`""
     )
+    if ($light) { try { $game.PriorityClass = "BelowNormal" } catch { } }
+    $games[$i] = $game
     Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"
+}
+# Light copies: the small windows side by side, none covering another (a covered window's
+# presents stall: such copies fell to 1-2 fps in a match while the uncovered one ran at 40+).
+if ($light -and $games.Count) {
+    Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class RsTile {
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+}
+"@
+    $placed = @{}
+    $end = (Get-Date).AddSeconds(40)
+    while ($placed.Count -lt $games.Count -and (Get-Date) -lt $end) {
+        foreach ($i in @($games.Keys)) {
+            if ($placed[$i]) { continue }
+            $p = $games[$i]; $p.Refresh()
+            if ($p.HasExited) { $placed[$i] = $true; continue }
+            if ($p.MainWindowHandle -ne 0) {
+                # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                $r = New-Object RsTile+RECT
+                $w = if ([RsTile]::GetWindowRect($p.MainWindowHandle, [ref]$r)) { $r.R - $r.L } else { 660 }
+                [RsTile]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 8 + ($i - 1) * ($w + 8), 40, 0, 0, 0x15) | Out-Null
+                $placed[$i] = $true
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
 }
 Write-Host "Logs land in $runRoot\p<N>\nhllegacy_p<N>.log"

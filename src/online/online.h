@@ -109,6 +109,12 @@ bool TeamPlayGame();
 // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
 bool ThreeOnThree();
 void SetThreeOnThreeSession(bool on);
+// Lobby sessions' positions (src/online/lobby_positions.cpp): the lineups in the log, and the
+// front end's trace lines, which carry each player's pick as the game starts.
+void LogLineup(uint8_t *base, const char *why);
+void OnAptTrace(std::string_view text);
+// A lobby Team Play session (its ClubRules attribute "0" or "1"; src/online/match_rules.cpp).
+bool LobbySession();
 
 // Create Game Session's Ejections setting (src/online/session_settings.cpp), around each
 // online setting's registration (sub_831ECC80's hook in online.cpp).

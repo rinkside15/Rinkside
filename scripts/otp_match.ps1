@@ -499,6 +499,7 @@ try {
     # Three copies uncapped want ~5 cores each; 60 fps leaves this PC's CPU to the sims.
     # The launcher's setting is untouched. -Env NHL_FPS_CAP=-1 runs uncapped.
     $env:NHL_FPS_CAP = "60"
+    $env:NHL_TEST_LIGHT = "1"   # lighter copies (scripts\online_local.ps1); -Env NHL_TEST_LIGHT=0 for full speed
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
     if ($gated) { $env:NHL_APT_TRACE = "1" }

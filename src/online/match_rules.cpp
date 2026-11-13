@@ -131,6 +131,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
 bool EashlFights() { return g_eashl_fights.load(std::memory_order_relaxed); }
 bool TeamPlayGame() { return g_relay_game.load(std::memory_order_relaxed); }
+bool LobbySession() { return g_session_club_rules.load(std::memory_order_relaxed) >= 0; }
 
 }  // namespace nhl::online
 
