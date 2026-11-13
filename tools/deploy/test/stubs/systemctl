@@ -18,7 +18,7 @@ alive() { [ -f $d/$1.pid ] && kill -0 "$(cat $d/$1.pid)" 2>/dev/null; }
 start() {
   alive "$1" && return 0
   local f; f=$(unitfile "$1")
-  [ -f "$f" ] || { [ "$1" = postgresql ] || [ "$1" = caddy ] && return 0; echo "Unit $1.service not found." >&2; return 5; }
+  [ -f "$f" ] || { case $1 in postgresql|caddy|systemd-journald) return 0 ;; esac; echo "Unit $1.service not found." >&2; return 5; }
   local i="" wd ex env
   [[ $1 == *@* ]] && i=${1#*@}
   wd=$(sed -n 's/^WorkingDirectory=//p' "$f" | sed "s/%i/$i/g")

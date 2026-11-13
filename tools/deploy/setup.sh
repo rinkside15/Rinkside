@@ -19,14 +19,14 @@
 #   redirector/  the Blaze redirector (TCP 42124): sends every sign-in to the active slot
 #   match/   the match server (tools/matchserver): launcher accounts, stats,
 #            roster packs on TCP 8470 (nhl-match), and its UDP side, the game
-#            tunnel on UDP 47801 and the relay (nhl-tunnel)
+#            tunnel and voice on UDP 47801 (nhl-tunnel)
 # as the systemd services nhl-blaze@a / nhl-blaze@b, nhl-redirector, nhl-match and
 # nhl-tunnel (start at boot), run by the system user "nhl". Re-running updates the match
 # server and keeps the data (accounts database, config, shared key). It installs a Blaze
 # build only where there is none: Blaze updates go through nhl-blaze-deploy
 # (blaze_deploy.sh), which never ends a match. It leaves a running nhl-tunnel alone, so
-# matches through it go on: restart it by hand when its code (tunnelsplit.py, the Tunnel and
-# Relay in matchserver.py) changes.
+# matches through it go on: restart it by hand when its code (tunnelsplit.py, the Tunnel in
+# matchserver.py) changes.
 # The single nhl-blaze of before (/opt/nhl/blaze) becomes slot a on the first run: its
 # config, HUT files, certificate and result queue are taken over and it is stopped, which ends
 # the matches on it (once). Its files stay, so the setup.sh of before still works with them.
@@ -266,7 +266,7 @@ if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
 	"
 fi
 
-# The match server's UDP side (game tunnel, voice, relay matches) runs apart, so restarting
+# The match server's UDP side (game tunnel and voice) runs apart, so restarting
 # nhl-match (every deploy) never drops a match. It looks up tickets, friends and leagues in
 # nhl-match over HTTP (--api-url, default 127.0.0.1:8470), and nhl-match reads its state
 # from its control port (--control, default 127.0.0.1:47802; loopback only).
@@ -296,6 +296,9 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
+# glibc gives each thread its own heap and seldom returns freed memory from them; two heaps kept
+# tens of MB less after big GM Connected uploads (2026-11-12 measurement), at no measured speed cost.
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging$watch
 Restart=always
 RestartSec=3
@@ -383,6 +386,17 @@ $domain {
 		}
 	}
 	${bot_route}handle {
+		# Pages and the API's JSON go out compressed; not the rink's event stream, which is
+		# sent as it happens.
+		encode zstd gzip {
+			match {
+				header Content-Type text/html*
+				header Content-Type text/css*
+				header Content-Type text/javascript*
+				header Content-Type application/json*
+				header Content-Type image/svg+xml*
+			}
+		}
 		reverse_proxy 127.0.0.1:8470
 	}
 }
@@ -392,7 +406,11 @@ $domain {
 # is not the site above.
 :80 {
 	handle /nhl16_hm/* {
-		reverse_proxy 127.0.0.1:8470
+		# The game's connection (ip:port): the game sends its ticket on a connection's first
+		# request only, and the match server knows the later ones' player by it.
+		reverse_proxy 127.0.0.1:8470 {
+			header_up X-RinkSide-Conn {http.request.remote}
+		}
 	}
 	handle {
 		respond 404
@@ -402,6 +420,14 @@ EOF
   systemctl enable caddy >/dev/null 2>&1 || true
   # A reload keeps open connections; a restart only when Caddy isn't running.
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
+fi
+
+# The services log to the journal: at most 1 GB of it is kept (it grew past 3 GB).
+journald_conf="$(printf '[Journal]\nSystemMaxUse=1G')"
+if [ "$(cat /etc/systemd/journald.conf.d/rinkside.conf 2>/dev/null)" != "$journald_conf" ]; then
+  mkdir -p /etc/systemd/journald.conf.d
+  printf '%s\n' "$journald_conf" > /etc/systemd/journald.conf.d/rinkside.conf
+  systemctl restart systemd-journald
 fi
 
 # Only now is anything stopped (every step above can fail). nhl-match restarts below.

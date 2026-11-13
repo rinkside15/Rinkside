@@ -13,7 +13,9 @@ EASHL center ice.
 | Every copy decides from the joined Blaze game's attributes (OSDK_gameMode 3, ClubRules "1", Skaters "3") | `src/online/match_rules.cpp` -> `SetThreeOnThreeSession` |
 | 8 players at most: Skaters 3 sets Max Number of Players to 8, so the game makes an 8-player session and each side holds 4 (NHLOTPSession's mMaxUsersPerGroup is half the game's size); the server also refuses a 9th join (`ServerGame.PlayerCapacity`) | `src/online/session_settings.cpp` (`ShowSkaters`), `tools/blazeserver/ServerGame.cs`, `GameManager.IsThreeOnThree` |
 | Positions: G, C, LD (the D) and LW or RW, never RD (NHLOTPUser's C 0, RW 1, LW 2, RD 3, LD 4, G 5); a wing is taken when a teammate holds the other one. Team Play's `IsPositionAvailableByCache` (Side Select's and Position Lock's rows and the arbitrator's check) asks the native `ION_GameSetup.IsSelectPlayNowOnBoot()`, which answers "3 on 3 session" (the game itself only reads it at boot) | `tools/ui_patch.py` (`three_on_three_positions`), `src/online/three_on_three.cpp` |
-| The strength: the NHL's 3 on 3 overtime, the whole game: three each, a penalty gives the other team a skater (4 on 3, 5 on 3), a penalty that ends goes back to 3 on 3 plus what the penalties still give at the next faceoff or line change; each period starts 3 on 3 | `src/overtime.cpp` (`sub_833C25B8`), `src/online/three_on_three.cpp` |
+| The strength: three a side the whole game, and a penalty takes the penalized team's skater off with no one in their place (3 on 2, then 3 on 1, then 3 on 0; 2 on 2 when both sides are short), so no CPU skater ever joins the ice. A penalty a team takes with no skater left waits until one of its penalties ends (the game's stacked penalties). A penalty that ends (its time or a power-play goal) gives the skater back, at most 3. At every faceoff and line change the strength is set again from the penalty box, so a period starts 3 on 3 or with the penalties that carry over | `src/overtime.cpp` (`SetBoxStrength`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_833C25B8`), `src/online/three_on_three.cpp` |
+| Who skates: only even-strength lines (never the game's 4- and 5-man power-play / penalty-kill units), and of each line only C, LD and the wing a human holds, less anyone in the box, at most the team's strength; every other spot stays empty, so no bench CPU replaces a penalized player. At 3 on 0 the team plays its goalie alone and the other side takes the faceoff uncontested | `src/overtime.cpp` (`KeepSlots`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833C25B8`) |
+| The scorebug banner shows the real strength: "3-ON-2 PP", "3-ON-1 PP", "3-ON-0 PP" (the game only has 5-ON-4 / 5-ON-3 / 4-ON-3 texts) | `src/overtime.cpp` (`sub_829B3BB8`) |
 
 ## How the engine counts skaters
 
@@ -23,7 +25,15 @@ The game state (0x83C87508) keeps each team's skaters on the ice at +444 / +448 
 start), `sub_83311140` (a penalty), `sub_8330BEA0` (a penalty over), `sub_8331B508` (overtime strength). Rig:
 writing 3 and 3 there in a Play Now game made the next faceoff a 3 on 3.
 
+The penalty box is `sub_833FBE90` (game state + 504): per team 20 roster slots of 4 penalties x 12 bytes at
++148 + (team * 20 + slot) * 48 (+1 counts toward the strength, +2 in the box, +3 place in the team's queue of
+stacked penalties, 0 = being served, +4 time left), +2171 + team the team's stacked count, +2168 the penalties
+called and not yet in the box (`sub_83310128`, put in the box at the stoppage by `sub_83324440`).
+
 ## Dev
 
 - `NHL_3V3=1` forces 3 on 3 in any mode (offline Play Now to test the strength).
+- `NHL_3V3_TEST_PENALTIES=0,0,1,...` calls a minor on that team (0 home, 1 away) at each of the next stoppages,
+  at most one every 20 s (with `NHL_3V3=1` in Play Now: 3 on 2, 3 on 1, 3 on 0, a stacked penalty, 2 on 2).
+- `NHL_3V3_TEST_GAP=<ticks>` the shortest gap between those (default 1200); `NHL_3V3_TRACE=1` logs each line kept and the banner.
 - `NHL_SESSION_TRACE=1` logs the session settings' rows and flags.

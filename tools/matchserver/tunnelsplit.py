@@ -1,6 +1,6 @@
 """The match server's UDP side as a process of its own (matchserver.py --role tunnel), so a deploy
-of the API (--role api) never touches a match: the game tunnel's address table, voice and the
-relay matches live here, and this process rarely needs restarting.
+of the API (--role api) never touches a match: the game tunnel's address table and voice live
+here, and this process rarely needs restarting.
 
 It keeps no database and may run on another machine than the api process. Both sides speak HTTP
 with the server key (X-Server-Key):
@@ -12,7 +12,6 @@ with the server key (X-Server-Key):
                   GET  /state                   -> {"users", "xuids", "count", "outdated"}
                   GET  /verify?xuid=&ip=        -> {"username"}: a verified game (Blaze sign-in)
                   POST /renamed {"user_id", "username", "xuid"}
-                  POST /match {"id", "key", "mode", "usernames"} (hex): a relay match was made
 
 Forwarding needs no lookup: with the api process down every registered game keeps forwarding
 and voice keeps going until the presence copy is PRESENCE_TTL old; only lookups (a new game's
@@ -31,8 +30,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
-from matchserver import (HTTP_POLL, TUNNEL_ONLINE_TTL, HttpServer, Match, Matchmaker, Presence, Relay,
-                         ReleaseGate, Tunnel, parse_version, xuid_for)
+from matchserver import (HTTP_POLL, TUNNEL_ONLINE_TTL, HttpServer, Presence, ReleaseGate, Tunnel,
+                         parse_version, xuid_for)
 
 log = logging.getLogger("matchserver")
 
@@ -116,15 +115,13 @@ class PulledGate(ReleaseGate):
 
 
 class TunnelServer:
-    """--role tunnel: the game tunnel, its voice, the relay matches and the control HTTP."""
+    """--role tunnel: the game tunnel, its voice and the control HTTP."""
 
-    def __init__(self, host: str, tunnel_port: int, relay_port: int, control: str, api_url: str, key: str):
+    def __init__(self, host: str, tunnel_port: int, control: str, api_url: str, key: str):
         self.key = key
         self.link = ApiLink(api_url, key)
         self.presence = Presence()
         self.gate = PulledGate()
-        self.matchmaker = Matchmaker(relay_port)  # its matches only: the api process pairs the players
-        self.relay = Relay(self.matchmaker, host, relay_port)
         self.tunnel = Tunnel(host, tunnel_port, self.link)
         self.tunnel.presence, self.tunnel.gate, self.tunnel.gmc = self.presence, self.gate, self.link
         self.tunnel.later = ThreadPoolExecutor(4, thread_name_prefix="tunnel-lookup")
@@ -152,15 +149,7 @@ class TunnelServer:
                 failing = True
             self._stopped.wait(PULL_EVERY)
 
-    def add_match(self, b: dict) -> None:
-        match = Match(bytes.fromhex(b["id"]), bytes.fromhex(b["key"]), str(b.get("mode", "")),
-                      tuple(b.get("usernames") or ("", "")))
-        with self.matchmaker._lock:
-            self.matchmaker._expire_locked()
-            self.matchmaker.matches[match.id] = match
-
     def start(self) -> None:
-        self.relay.start()
         self.tunnel.start()
         threading.Thread(target=self._pull_loop, daemon=True, name="presence-pull").start()
         threading.Thread(target=self.control.serve_forever, args=(HTTP_POLL,), daemon=True, name="control").start()
@@ -169,7 +158,6 @@ class TunnelServer:
         self._stopped.set()
         self.control.shutdown()
         self.control.server_close()
-        self.relay.sock.close()
         self.tunnel.sock.close()
         self.tunnel.later.shutdown(wait=False)
 
@@ -209,9 +197,6 @@ def _control_handler(server: TunnelServer):
                 if method == "POST" and url.path == "/renamed":
                     server.link.learn(str(body["username"]), int(body["xuid"]))
                     tunnel.renamed(int(body["user_id"]), str(body["username"]))
-                    return self._send(200, {})
-                if method == "POST" and url.path == "/match":
-                    server.add_match(body)
                     return self._send(200, {})
             except (KeyError, TypeError, ValueError):
                 return self._send(400, {"error": "bad request"})
@@ -291,9 +276,3 @@ class TunnelClient:
 
     def renamed(self, user_id: int, username: str) -> None:
         self._tell("/renamed", {"user_id": user_id, "username": username, "xuid": self._xuid(username)})
-
-    def match(self, match: Match) -> None:
-        """A relay match the matchmaker made: every tunnel relays it (the game sends to the
-        server address it signed in with)."""
-        self._tell("/match", {"id": match.id.hex(), "key": match.key.hex(), "mode": match.mode,
-                              "usernames": list(match.usernames)})

@@ -128,7 +128,20 @@ $domain {
 		}
 	}
 	handle {
-		reverse_proxy 127.0.0.1:8470
+		# As production (tools/deploy/setup.sh): compressed pages and JSON, and the client's
+		# connection for GM Connected.
+		encode zstd gzip {
+			match {
+				header Content-Type text/html*
+				header Content-Type text/css*
+				header Content-Type text/javascript*
+				header Content-Type application/json*
+				header Content-Type image/svg+xml*
+			}
+		}
+		reverse_proxy 127.0.0.1:8470 {
+			header_up X-RinkSide-Conn {http.request.remote}
+		}
 	}
 }
 EOF

@@ -7,7 +7,7 @@ One Linux VM runs everything online play needs:
 | `nhl-redirector` | TCP 42124 | Blaze redirector: sends each game that signs in to the active Blaze slot |
 | `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP 17600-17700 | Blaze server (`tools/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
 | `nhl-match` | TCP 8470 | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, the website |
-| `nhl-tunnel` | UDP 47801 | The match server's UDP side: the game tunnel that carries players' game traffic (no router setup for anyone), voice, relay matches |
+| `nhl-tunnel` | UDP 47801 | The match server's UDP side: the game tunnel that carries players' game traffic (no router setup for anyone) and voice |
 
 Traffic is small (about 10 KB/s per match through the tunnel); a 1-CPU VM holds
 roughly 100+ matches at once. Pick a region near the players: every packet goes

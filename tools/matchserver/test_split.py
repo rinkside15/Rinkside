@@ -41,14 +41,14 @@ class SplitTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.tmp.name, "t.db")
-        self.udp = tunnelsplit.TunnelServer("127.0.0.1", 0, 0, "127.0.0.1:0", "http://127.0.0.1:9", KEY)
+        self.udp = tunnelsplit.TunnelServer("127.0.0.1", 0, "127.0.0.1:0", "http://127.0.0.1:9", KEY)
         self.udp.start()
         self.api = self.start_api(0)
         self.udp.link.url = f"http://127.0.0.1:{self.api.http_port}/api/server/tunnel"
         self.sockets = []
 
     def start_api(self, port):
-        api = matchserver.MatchServer(self.db, "127.0.0.1", port, self.udp.relay.port, server_key=KEY, role="api",
+        api = matchserver.MatchServer(self.db, "127.0.0.1", port, server_key=KEY, role="api",
                                       tunnel_urls=[f"http://127.0.0.1:{self.udp.control_port}"])
         api.start()
         return api
@@ -194,24 +194,6 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/account/username", {"username": "Ann_2"}, ta)[0], 200)
         self.assertEqual(self.udp.tunnel.verified_user(ga.getsockname())[1], "Ann_2")
         self.assertEqual(self.udp.link.xuid("Ann_2"), matchserver.xuid_for("Ann_1"))
-
-    def test_relay_match_reaches_the_tunnel(self):
-        ta = self.call("POST", "/api/register", {"username": "Ann_1", "password": "correct horse"})[1]["token"]
-        tb = self.call("POST", "/api/register", {"username": "Ben_1", "password": "correct horse"})[1]["token"]
-        qa = self.call("POST", "/api/queue", {"mode": "versus"}, ta)[1]["ticket"]
-        self.call("POST", "/api/queue", {"mode": "versus"}, tb)
-        m = self.call("GET", f"/api/queue/{qa}", token=ta)[1]["match"]
-        mid, key = bytes.fromhex(m["match_id"]), bytes.fromhex(m["key"])
-        self.assertEqual(m["relay_port"], self.udp.relay.port)
-        self.assertTrue(wait_for(lambda: mid in self.udp.matchmaker.matches))
-        a, b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sockets += [a, b]
-        b.settimeout(2)
-        relay = ("127.0.0.1", m["relay_port"])
-        b.sendto(matchserver.relay_packet(key, mid, 1, b""), relay)
-        time.sleep(0.05)
-        a.sendto(matchserver.relay_packet(key, mid, 0, b"pads"), relay)
-        self.assertEqual(b.recv(256)[21:], b"pads")
 
     def test_control_needs_the_key(self):
         req = urllib.request.Request(f"http://127.0.0.1:{self.udp.control_port}/state",

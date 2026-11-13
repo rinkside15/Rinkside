@@ -11,6 +11,7 @@ the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, League
 A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
 """
 import collections
+import ctypes
 import datetime
 import gzip
 import json
@@ -70,9 +71,9 @@ class Store:
     """The leagues, in SQLite: leagues (info, settings), members, states, and every other record
     as a JSON document in a collection (players by playerId, teams by teamId, ...)."""
 
-    # Leagues whose records stay parsed in memory: a league's players alone are ~60 MB parsed, and
-    # the server (2 GB, shared with Blaze) swapped with every league ever opened kept.
-    CACHED_LEAGUES = 3
+    # Leagues whose records stay parsed in memory: a league is ~30 MB parsed (doc_map), and the
+    # server (2 GB, shared with Blaze) swapped with every league ever opened kept.
+    CACHED_LEAGUES = 6
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -86,6 +87,8 @@ class Store:
         self.recent = collections.OrderedDict()  # league -> None, the least recently used first
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
+            -- The WAL file shrinks back to this after a checkpoint (an advance's writes grew it).
+            PRAGMA journal_size_limit=67108864;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
                 settings TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS gmc_members (league INTEGER NOT NULL, persona INTEGER NOT NULL,
@@ -99,7 +102,7 @@ class Store:
                 doc TEXT NOT NULL, PRIMARY KEY (league, coll, key));
             CREATE TABLE IF NOT EXISTS gmc_tick_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
                 tier INTEGER NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (league, type, tier));
-            CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS gmc_tick_info (league INTEGER PRIMARY KEY, info TEXT NOT NULL, at REAL);
             -- Leagues whose records have had a one-time fix (name: e.g. 'years').
             CREATE TABLE IF NOT EXISTS gmc_fixes (league INTEGER NOT NULL, name TEXT NOT NULL,
                 PRIMARY KEY (league, name));
@@ -108,6 +111,33 @@ class Store:
             CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
                 sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
         """)
+        if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
+            self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
+        self.drop_stale_snapshots()
+        # The game tunnel's reads (GmConnected.league_mates, note_invite) on a connection of their own:
+        # WAL lets it read while a league request writes, so no invite waits on the lock.
+        self.reader = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+
+    def drop_stale_snapshots(self):
+        """An advance's snapshot (tick_route) is only read by a restore of that advance, and the next
+        advance's start replaces it: one whose advance never ended (the commissioner's game closed)
+        and that is TICK_SNAPSHOT_DAYS old goes. One kept from before the snapshots had a time is
+        given the time now."""
+        now = time.time()
+        with self.tx() as db:
+            db.execute("UPDATE gmc_tick_info SET at = ? WHERE at IS NULL", (now,))
+            stale = [r[0] for r in db.execute("SELECT league FROM gmc_tick_info WHERE at < ?",
+                                              (now - TICK_SNAPSHOT_DAYS * 86400,))]
+            for league in stale:
+                for t in ("docs", "states", "info"):
+                    db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
+        if stale:
+            log.info("gmc: dropped the advance snapshots of leagues %s (older than %d days)",
+                     ", ".join(map(str, stale)), TICK_SNAPSHOT_DAYS)
+
+    def close(self):
+        self.reader.close()
+        self.db.close()
 
     def tx(self):
         return _Tx(self)
@@ -116,10 +146,31 @@ class Store:
         """Keep the most recently used leagues' records parsed; forget the others'."""
         self.recent[league] = None
         self.recent.move_to_end(league)
+        evicted = False
         while len(self.recent) > self.CACHED_LEAGUES:
             old, _ = self.recent.popitem(last=False)
             for key in [k for k in self.cache if k[0] == old]:
                 del self.cache[key]
+            evicted = True
+        if evicted:
+            release_memory()
+
+
+_malloc_trim = None
+
+
+def release_memory():
+    """Hands memory that big requests and dropped caches freed back to the OS. glibc keeps freed
+    heap memory for reuse, so without this the process only ever grows (measured on Linux,
+    2026-11-12: everything six league uploads freed came back). A no-op off glibc."""
+    global _malloc_trim
+    if _malloc_trim is None:
+        try:
+            _malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+        except OSError:
+            _malloc_trim = False
+    if _malloc_trim:
+        _malloc_trim(0)
 
 
 class _Tx:
@@ -201,7 +252,7 @@ def doc_key(coll, doc, fallback):
     if coll == "playerstats":
         return (f"{doc.get('playerId')}|{doc.get('team')}|{doc.get('year')}|{doc.get('league')}|"
                 f"{doc.get('type')}|{doc.get('periodType')}")
-    if coll in ("gamestats", "boxscores"):
+    if coll == "gamestats":
         return str(doc.get("gameId"))
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
@@ -346,21 +397,54 @@ class GmConnected:
         self.store = Store(store_path)
         self.template_path = template_path
         self._template = None
+        self._template_used = 0.0
+        self._template_lock = threading.Lock()
+        self._nhl_teams = None  # kept when the template is dropped: every request checks it
         self.identify = identify
         self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
+        self._by_conn = {}  # connection (ip:port) -> (persona, last request)
         self._active = {}  # persona -> when it last asked the league service (in_league)
 
     def template(self):
-        if self._template is None:
-            opener = gzip.open if str(self.template_path).endswith(".gz") else open
-            with opener(self.template_path, "rt", encoding="utf-8") as f:
-                tpl = json.load(f)
-            for p in tpl.get("players", []):
-                player_years(p)
-            for d in tpl.get("draftpicks", []):
-                pick_years(d)
-            self._template = tpl
-        return self._template
+        """The league template, parsed. Only league creation, Team Select and a new season's schedule
+        read it, so it is dropped after TEMPLATE_IDLE_SECONDS unused and parsed again (~0.3 s) when next
+        needed, instead of holding tens of MB for good."""
+        with self._template_lock:
+            self._template_used = time.monotonic()
+            if self._template is None:
+                opener = gzip.open if str(self.template_path).endswith(".gz") else open
+                with opener(self.template_path, "rt", encoding="utf-8") as f:
+                    tpl = json.load(f)
+                for p in tpl.get("players", []):
+                    player_years(p)
+                for d in tpl.get("draftpicks", []):
+                    pick_years(d)
+                self._template = tpl
+                self._nhl_teams = tpl.get("nhlTeams", 30)
+                self._drop_template_later(TEMPLATE_IDLE_SECONDS)
+            return self._template
+
+    def _drop_template_later(self, delay):
+        timer = threading.Timer(delay, self._drop_idle_template)
+        timer.daemon = True
+        timer.start()
+
+    def _drop_idle_template(self):
+        with self._template_lock:
+            if self._template is None:
+                return
+            idle = time.monotonic() - self._template_used
+            if idle < TEMPLATE_IDLE_SECONDS:
+                self._drop_template_later(TEMPLATE_IDLE_SECONDS - idle)
+                return
+            self._template = None
+        release_memory()
+
+    def nhl_teams(self):
+        """The template's NHL team count (30, or 32 with Seattle and Vegas)."""
+        if self._nhl_teams is None:
+            self.template()
+        return self._nhl_teams
 
     def in_league(self, persona, now=None):
         """Whether a player (XUID) is in GM Connected: the game asks the league service on every
@@ -372,28 +456,42 @@ class GmConnected:
     def league_mates(self, a, b):
         """Whether two players (XUIDs) are members of one league: a GM's head-to-head game
         invites the other team's GM (XInviteSend), friends or not (matchserver.Tunnel)."""
-        with self.store.lock:
-            return self.store.db.execute(
-                "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
-                "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
+        return self.store.reader.execute(
+            "SELECT 1 FROM gmc_members x JOIN gmc_members y ON x.league = y.league "
+            "WHERE x.persona = ? AND y.persona = ? LIMIT 1", (a, b)).fetchone() is not None
 
     def note_invite(self, sender, invitee, text):
         """A member's GM Connected invite to a friend (the game's Invite Friends sends a message that
         names the league: TXT_MUD_FRIEND_INVITE_BODY). Records it for the sender's leagues the text
-        names (the sender's only league when it names none) and returns their names."""
+        names (the sender's only league when it names none) and returns their names. Never waits for
+        a league request (the tunnel calls it): one in progress, it is recorded on a thread once done."""
         text = (text or "").casefold()
+        rows = self.store.reader.execute(
+            "SELECT l.id, l.info, m.doc FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
+            "WHERE m.persona = ?", (sender,)).fetchall()
+        mine = [(league, json.loads(info).get("name") or "") for league, info, doc in rows
+                if json.loads(doc).get("role") != "pending"]
+        named = [(league, name) for league, name in mine if name and name.casefold() in text]
+        # The longest name the text holds ("Pros" and "Pros 2" both match "... Pros 2 ...").
+        if named:
+            longest = max(len(name) for _, name in named)
+            named = [(league, name) for league, name in named if len(name) == longest]
+        elif len(mine) == 1:
+            named = mine
+        if not named:
+            return []
+        if self.store.lock.acquire(blocking=False):
+            try:
+                self.record_invite(sender, invitee, named)
+            finally:
+                self.store.lock.release()
+        else:
+            threading.Thread(target=self.record_invite, args=(sender, invitee, named), daemon=True,
+                             name="gmc-invite").start()
+        return [name for _, name in named]
+
+    def record_invite(self, sender, invitee, named):
         with self.store.tx() as db:
-            rows = db.execute("SELECT l.id, l.info, m.doc FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
-                              "WHERE m.persona = ?", (sender,)).fetchall()
-            mine = [(league, json.loads(info).get("name") or "") for league, info, doc in rows
-                    if json.loads(doc).get("role") != "pending"]
-            named = [(league, name) for league, name in mine if name and name.casefold() in text]
-            # The longest name the text holds ("Pros" and "Pros 2" both match "... Pros 2 ...").
-            if named:
-                longest = max(len(name) for _, name in named)
-                named = [(league, name) for league, name in named if len(name) == longest]
-            elif len(mine) == 1:
-                named = mine
             for league, _ in named:
                 db.execute("INSERT OR REPLACE INTO gmc_invites VALUES (?, ?, ?, ?)",
                            (league, invitee, sender, time.time()))
@@ -404,43 +502,43 @@ class GmConnected:
                     self.save_member(db, league, dict(json.loads(row[0]), role="gm"))
                     info = db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
                     self.recount(db, league, json.loads(info[0]))
-        if named:
-            log.info("gmc: %d invited %d to league %s", sender, invitee, ", ".join(str(league) for league, _ in named))
-        return [name for _, name in named]
+        log.info("gmc: %d invited %d to league %s", sender, invitee, ", ".join(str(league) for league, _ in named))
 
     def invited(self, db, league, persona):
         return db.execute("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?",
                           (league, persona)).fetchone() is not None
 
     # --- HTTP ------------------------------------------------------------------------------------
-    def handle(self, method, path, headers, raw, ip):
-        """(status, JSON-able or str) for one request."""
-        body = raw or b""
-        if body and (headers.get("Content-Encoding") or "").lower() == "deflate":
-            try:
-                body = zlib.decompress(body)
-            except zlib.error:
-                body = zlib.decompress(body, -15)
-        try:
-            b = json.loads(body) if body else {}
-        except ValueError:
-            b = {}
-        me = self.identify_request(headers, ip)
+    def handle(self, method, path, headers, raw, ip, conn=None):
+        """(status, JSON-able or str) for one request. `conn`: the game's connection (ip:port)
+        when known (identify_request)."""
+        me = self.identify_request(headers, ip, conn)
         if me is None:
             log.info("gmc: %s %s from %s refused: no ticket", method, path.split("?", 1)[0], ip)
             return 401, {"error": "not signed in"}
         # A league of 32 NHL teams needs a game that runs them (src/online/gmc32.h): an older one would
         # break it. It says the RinkSide server is not available until it is updated.
-        teams = self.template().get("nhlTeams", 30)
+        teams = self.nhl_teams()
         if teams > 30 and (headers.get("X-RinkSide-Gmc") or "") != str(teams):
             log.info("gmc: %s %s from %d refused: the game has no %d-team GM Connected", method,
                      path.split("?", 1)[0], me, teams)
             return 426, {"error": "update the game"}
         self._active[me] = time.time()
+        body = raw or b""
+        if body and (headers.get("Content-Encoding") or "").lower() == "deflate":
+            body = inflate(body, MAX_BODY)
+            if body is None:
+                log.warning("gmc: %s %s from %d refused: over %d bytes inflated", method, path, me, MAX_BODY)
+                return 413, {"error": "too large"}
+        try:
+            b = json.loads(body) if body else {}
+        except ValueError:
+            b = {}
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         p = PREFIX.sub("", re.sub(r"/{2,}", "/", url.path))
-        log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])  # matchserver.py -v
+        if log.isEnabledFor(logging.DEBUG):  # matchserver.py -v; str() of a big upload takes 100+ ms
+            log.debug("gmc: %s %s %s %s", method, p, q, str(b)[:300])
         started = time.monotonic()
         try:
             return self.route(method, p, q, b, me)
@@ -454,17 +552,28 @@ class GmConnected:
             if took >= SLOW_REQUEST_SECONDS:
                 log.warning("gmc: slow request (%.1f s) %s %s", took, method, p)
 
-    def identify_request(self, headers, ip):
+    def identify_request(self, headers, ip, conn=None):
         """The request's player. The game sends its ticket on the first request of each connection only
         (src/online/online.cpp adds it as it goes out), and the proxy in front keeps a connection open, so
-        a later request on it carries none: that is the player whose ticket last came from that address.
+        a later request on it carries none: that is the player whose ticket last came on that connection.
         Answering it "not signed in" made the game say the RinkSide server is not available, until a
-        restart gave it new connections."""
+        restart gave it new connections. Without `conn` (a proxy that does not pass it) it is the player
+        whose ticket last came from that address, which players behind one address share."""
         me = self.identify(headers, ip)
         now = time.time()
         if me is not None:
             self._by_ip[ip] = (me, now)
+            if conn:
+                if len(self._by_conn) > MAX_CONNS:
+                    self._by_conn = {c: v for c, v in self._by_conn.items() if now - v[1] < CONN_IDENTITY_SECONDS}
+                self._by_conn[conn] = (me, now)
             return me
+        if conn:
+            seen = self._by_conn.get(conn)
+            if seen and now - seen[1] < CONN_IDENTITY_SECONDS:
+                self._by_conn[conn] = (seen[0], now)
+                return seen[0]
+            return None
         seen = self._by_ip.get(ip)
         if seen and now - seen[1] < IP_IDENTITY_SECONDS:
             return seen[0]
@@ -515,7 +624,7 @@ class GmConnected:
         """A new league's states for the template: DEFAULT_STATES, with a 32-team template's counts and keys
         (STATES_32)."""
         states = dict(DEFAULT_STATES)
-        if self.template().get("nhlTeams", 30) == 32:
+        if self.nhl_teams() == 32:
             states.update(STATES_32)
         return states
 
@@ -559,7 +668,7 @@ class GmConnected:
         template's first day, with its name, settings, GMs and their teams (NHL keys 0-29 are the same),
         invites and news kept; its season so far (results, trades, signings, mail) is gone. Run at start,
         once per league. Returns the leagues restarted."""
-        teams = self.template().get("nhlTeams", 30)
+        teams = self.nhl_teams()
         if teams != 32:
             return []
         done = []
@@ -683,8 +792,11 @@ class GmConnected:
         key = (league, coll)
         self.store.used(league)
         if key not in self.store.cache:
-            self.store.cache[key] = {k: json.loads(d) for k, d in db.execute(
-                "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))}
+            rows = db.execute("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll)).fetchall()
+            # One parse for the collection: its records then share their field names' strings (parsed
+            # one by one, a league's players took 52 MB instead of 22).
+            docs = json.loads("[" + ",".join(d for _, d in rows) + "]")
+            self.store.cache[key] = dict(zip((k for k, _ in rows), docs))
         return self.store.cache[key]
 
     def docs(self, db, league, coll):
@@ -1076,7 +1188,7 @@ class GmConnected:
             for t in ("docs", "states"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
-            db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?)", (league, json.dumps(info)))
+            db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)", (league, json.dumps(info), time.time()))
             log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
@@ -1131,7 +1243,6 @@ class GmConnected:
                         self.put(db, league, "gamestats", [dict(g, gameId=g.get("gameId", game), competitionid=league)])
             self.put(db, league, "teamstats", teams)
             self.put(db, league, "playerstats", players)
-            self.put(db, league, "boxscores", [{"gameId": game, "periodType": period, "box": b}])
             return 200, {}
         m = re.match(r"stats/team/key(?:/(\d+))?/periodType/(\w+)$", rest)
         if m:
@@ -1424,6 +1535,15 @@ class GmConnected:
         return 200, {}
 
 
+def inflate(data, limit):
+    """zlib (or raw deflate) data inflated; None past `limit` bytes (a few KB can inflate to gigabytes)."""
+    try:
+        out = zlib.decompressobj().decompress(data, limit + 1)
+    except zlib.error:
+        out = zlib.decompressobj(-zlib.MAX_WBITS).decompress(data, limit + 1)
+    return out if len(out) <= limit else None
+
+
 def game_date(year, month, day):
     """A date in the game's terms (month and day count from 0)."""
     return datetime.date(year, month + 1, day + 1)
@@ -1516,7 +1636,17 @@ FIRST_PERIOD = {"tickStartYear": 2015, "tickStartMonth": 8, "tickStartDay": 25,
                 "tickEndYear": 2015, "tickEndMonth": 8, "tickEndDay": 26}
 ACTIVE_SECONDS = 10 * 60  # a GM Connected request this recent: the player is in GM Connected (in_league)
 IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
+# A connection's ticket names its ticketless requests until it has been idle this long: past Caddy's
+# idle timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.
+CONN_IDENTITY_SECONDS = 15 * 60
+MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
+TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
+# A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
+# stored (2026-11-11), so this leaves room for growth while still stopping a deflate bomb.
+MAX_BODY = 64 << 20
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
+TRIM_AFTER_BYTES = 256 << 10  # a league request this big (compressed) frees enough to hand back (release_memory)
+TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped after this long unused
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
 # the GM, waiting for the next advance), and processed (the advance carries it out).
 TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", "trade_accept"
