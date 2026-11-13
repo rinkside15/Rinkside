@@ -115,6 +115,8 @@ void LogLineup(uint8_t *base, const char *why);
 void OnAptTrace(std::string_view text);
 // A lobby Team Play session (its ClubRules attribute "0" or "1"; src/online/match_rules.cpp).
 bool LobbySession();
+// Its Club Rules: 1 on, 0 off, -1 not a lobby session.
+int LobbySessionClubRules();
 
 // Create Game Session's Ejections setting (src/online/session_settings.cpp), around each
 // online setting's registration (sub_831ECC80's hook in online.cpp).
