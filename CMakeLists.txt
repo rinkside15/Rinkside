@@ -216,8 +216,6 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
-    # A player who left a Team Play session and joined it again no longer crashes as the match loads.
-    target_sources(nhllegacy PRIVATE src/online/rejoin_guard.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
     target_sources(nhllegacy PRIVATE src/online/version_refusal.cpp)
     # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
