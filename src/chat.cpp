@@ -291,7 +291,10 @@ std::string UpdateNotice(std::string* title) {
     const char* version = std::getenv("NHL_RINKSIDE_VERSION");
     if (!version || !*version) return;  // not started by a release's launcher
     const char* platform = std::getenv("NHL_RINKSIDE_PLATFORM");
-    std::thread([v = std::string(version), p = std::string(platform && *platform ? platform : "windows")] {
+    // NHL_UPDATE_POLL_S (dev, test rigs): seconds between asks instead of 60.
+    const char* poll_env = std::getenv("NHL_UPDATE_POLL_S");
+    const int poll = poll_env && std::atoi(poll_env) > 0 ? std::atoi(poll_env) : 60;
+    std::thread([v = std::string(version), p = std::string(platform && *platform ? platform : "windows"), poll] {
       for (;;) {
         if (auto notice = nhl::account::FetchUpdateNotice(v, p)) {
           std::lock_guard lock(g_notice_mutex);
@@ -299,7 +302,7 @@ std::string UpdateNotice(std::string* title) {
           g_notice = Clean(notice->text);
           g_notice_title = Clean(notice->title);
         }
-        std::this_thread::sleep_for(std::chrono::seconds(60));
+        std::this_thread::sleep_for(std::chrono::seconds(poll));
       }
     }).detach();
   });
