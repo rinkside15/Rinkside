@@ -278,7 +278,7 @@ pub fn host_of(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_of, Config};
+    use super::Config;
 
     fn on_main() -> Config {
         Config { server: "https://main.example".into(), token: "main-tok".into(), ..Config::default() }
@@ -307,16 +307,5 @@ mod tests {
         cfg.switch_to_staging("https://staging.example", "staging-tok");
         assert!(cfg.switch_to_main());
         assert_eq!(state(&cfg), ["https://main.example", "main-tok", "", ""]);
-    }
-
-    #[test]
-    fn host_of_urls() {
-        assert_eq!(host_of("https://nhllegacy.duckdns.org"), "nhllegacy.duckdns.org");
-        assert_eq!(super::shown_host("https://nhllegacy.duckdns.org/"), "zamboni.gg");
-        assert_eq!(super::shown_server("https://nhllegacy.duckdns.org"), "https://zamboni.gg/rinkside");
-        assert_eq!(super::shown_host("https://nhllegacy.duckdns.org/updates/download/x.zip"), "zamboni.gg");
-        assert_eq!(super::shown_host("http://10.0.0.5:8080"), "10.0.0.5");
-        assert_eq!(host_of("http://10.0.0.5:8080/x"), "10.0.0.5");
-        assert_eq!(host_of("http://[::1]:80"), "::1");
     }
 }

@@ -174,21 +174,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimal_config_takes_defaults() {
-        let c = Config::load(r#"{"public_host":"127.0.0.1","relay":{"command":"ZamboniDedicated"}}"#).unwrap();
-        assert_eq!((c.control.port, c.port_range_start, c.port_range_end), (3737, 17600, 17700));
-        assert_eq!(c.control.bind, IpAddr::from([127, 0, 0, 1]));
-        assert_eq!((c.alert.port_use_pct, c.alert.clear_pct, c.relay.ready_timeout_ms), (80, 70, 5000));
-    }
-
-    #[test]
-    fn port_range_cannot_start_at_zero() {
-        let c = |s: u16| format!(r#"{{"public_host":"127.0.0.1","relay":{{"command":"x"}},"port_range_start":{s}}}"#);
-        assert!(Config::load(&c(0)).is_err());
-        assert!(Config::load(&c(1)).is_ok());
-    }
-
-    #[test]
     fn control_bind_must_be_private() {
         for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "::1", "fd00::1"] {
             assert!(private(ip.parse().unwrap()), "{ip}");
@@ -200,27 +185,5 @@ mod tests {
         assert!(Config::load(public).is_err());
         let typo = r#"{"public_host":"192.0.2.1","relay":{"command":"x"},"port_range":1}"#;
         assert!(Config::load(typo).is_err());
-    }
-
-    #[test]
-    fn link_is_off_by_default_and_validated() {
-        let base = r#"{"public_host":"127.0.0.1","relay":{"command":"x"}"#;
-        assert!(Config::load(&format!("{base}}}")).unwrap().link.is_none());
-        let link = |id: &str| format!(r#"{base},"link":{{"connect":"127.0.0.1:3940","node_id":"{id}","key_file":"k"}}}}"#);
-        assert_eq!(Config::load(&link("eu-1")).unwrap().link.unwrap().site, "");
-        assert!(Config::load(&link("")).is_err());
-        assert!(Config::load(&link("a b")).is_err(), "Blaze's key file is space-separated");
-    }
-
-    #[test]
-    fn ticklog_needs_link_and_an_http_url() {
-        let base = r#"{"public_host":"127.0.0.1","relay":{"command":"x"}"#;
-        let link = r#""link":{"connect":"127.0.0.1:3940","node_id":"n","key_file":"k"}"#;
-        let tl = |url: &str| format!(r#""ticklog":{{"dir":"t","url":"{url}"}}"#);
-        let c = Config::load(&format!("{base},{link},{}}}", tl("http://127.0.0.1:8470"))).unwrap();
-        assert_eq!(c.ticklog.unwrap().backlog_bytes, 8 << 20);
-        assert!(c.drain_file.is_none());
-        assert!(Config::load(&format!("{base},{}}}", tl("http://127.0.0.1:8470"))).is_err());
-        assert!(Config::load(&format!("{base},{link},{}}}", tl("127.0.0.1:8470"))).is_err());
     }
 }

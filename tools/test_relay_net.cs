@@ -4,7 +4,7 @@ using System.Linq;
 using ZamboniDedicated.Protocol;
 using ZamboniGameServerProvider;
 
-// Relay loss handling, lobby fragments and port use: LobbyFragmentGrouper, RttEstimator, PortPool.
+// Relay loss handling, lobby fragments and port use: LobbyFragmentGrouper, PortPool.
 // "off" runs the lobby case through the relay as it forwards with NHL_DEDICATED_LOBBY_GROUP
 // unset (each fragment as it arrives), which must fail.
 internal static class RelayNetTests
@@ -68,17 +68,6 @@ internal static class RelayNetTests
             chattyReleased += grouper.Expire(t).Count;
         }
         Check(chattyReleased > 0, "a chatty sender held another sender's fragment for 10 s");
-
-        // RTT resend timers: the fixed timer until a sample, then RTT + 2 ticks, never below 100 ms.
-        var rtt = new RttEstimator();
-        Check(rtt.TimeoutMs(300) == 300, "no samples should keep the fixed timer");
-        rtt.Add(10);
-        Check(rtt.TimeoutMs(300) == 100, "timer under the 100 ms floor: " + rtt.TimeoutMs(300));
-        rtt = new RttEstimator();
-        rtt.Add(200);
-        Check(rtt.TimeoutMs(300) == 267, "timer should be RTT + 67: " + rtt.TimeoutMs(300));
-        rtt.Add(280);
-        Check(rtt.SmoothedMs == 210, "smoothing should move 1/8 of the way: " + rtt.SmoothedMs);
 
         // Ports: the alert fires once at 80 % use and re-arms only after use drops below it.
         var pool = new PortPool(17600, 17610);

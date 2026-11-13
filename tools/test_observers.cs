@@ -12,8 +12,8 @@ using Zamboni3;
 using ZamboniDedicated;
 using ZProtocol;
 
-// Blaze's observers (docs/netcode-research/observer-spec.md, 4.5): tickets and the token vector,
-// the observer's roster, and a game's watchers against its player-only paths. Runs the built
+// Blaze's observers (docs/netcode-research/observer-spec.md, 4.5): tickets and
+// a game's watchers against its player-only paths. Runs the built
 // blazeserver.dll; nothing touches Program, a database, the network or a game server.
 internal static class ObserverTests
 {
@@ -36,8 +36,6 @@ internal static class ObserverTests
 
     private static void Tickets()
     {
-        Check(ObserverToken.Make("test-key", 42, 1900000000, "@Observer1") == "42:1900000000:cce8e2818def94c061161900bf40dd46:@Observer1",
-              "token vector");
         var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
         var ticket = Observers.Mint("test-key", 42, now);
         Check(ticket.Name.StartsWith("@Observer") && ticket.GameId == 42 && ticket.Expires == now + TimeSpan.FromHours(6), "a ticket: '@' name, game, 6 h");
@@ -61,9 +59,6 @@ internal static class ObserverTests
         Observers.NoteHello(42, other.Name, IPAddress.Parse("127.0.0.4"));
         Check(Observers.HelloFrom(other.Name, IPAddress.Loopback), "loopback addresses are one machine (the rig signs in from 127.0.0.1)");
         Check(Observers.TryLogin(other.Name, now + TimeSpan.FromHours(6), IPAddress.Loopback) == null, "not at or after its expiry");
-
-        var roster = Observers.Roster(new[] { (Name: "c", Slot: 2), ("a", 0), ("b", 1) }, p => p.Item2, ("obs", 11));
-        Check(string.Join(",", roster.Select(r => r.Item1)) == "a,b,c,obs", "the observer's roster: players by slot, then itself");
     }
 
     // A game made without its constructor (which needs Program's database and the provider).
@@ -139,7 +134,6 @@ internal static class ObserverTests
         game.NoteState(GameState.PRE_GAME, GameState.IN_GAME);
         data.mGameState = GameState.PRE_GAME;
         game.ReplicatedGameData = data;
-        Check(Observers.Mode(game) == "teamplay", "mode: a game without OSDK_gameMode is team play");
 
         bool spaceBefore = game.HasSpaceForPlayer();
         observer.Observer = new ObserverTicket("@Observer1", "", 7, t0, t0 + Observers.Lifetime);

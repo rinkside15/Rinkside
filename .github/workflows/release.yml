@@ -56,11 +56,14 @@ jobs:
           }
 
   # The Linux programs (launcher and setup AppImages, the installer), built as in
-  # ci.yml and attached to the same GitHub release as rinkside-linux.tar.gz
+  # ci-linux.yml and attached to the same GitHub release as rinkside-linux.tar.gz
   # (release assets don't use the Actions artifact storage). Publish them with
   # release/package_linux.ps1 -LinuxBin <unpacked folder> and publish_update.ps1.
   linux:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read  # gh run view, to see the Windows job fail
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +89,15 @@ jobs:
         run: |
           v="${{ steps.v.outputs.version }}"
           tar -czf rinkside-linux.tar.gz -C tools/rinkside-rs/target linux
-          # The Windows job makes the release; wait for it (up to 4 hours).
-          for i in $(seq 1 240); do gh release view "v$v" >/dev/null 2>&1 && break; sleep 60; done
+          # The Windows job makes the release; wait for it (up to 4 hours), but not
+          # after it has failed or been cancelled.
+          for i in $(seq 1 240); do
+            gh release view "v$v" >/dev/null 2>&1 && break
+            c=$(gh run view "$GITHUB_RUN_ID" --json jobs --jq '.jobs[] | select(.name == "release") | .conclusion')
+            if [ -n "$c" ] && [ "$c" != success ]; then
+              echo "::error::The Windows release job ended '$c' without making release v$v; not attaching the Linux build."
+              exit 1
+            fi
+            sleep 60
+          done
           gh release upload "v$v" rinkside-linux.tar.gz --clobber
