@@ -82,8 +82,10 @@ fi
 
 # Start it (or, on a rollback while it still drains, let it take games again), then wait until
 # its API answers and its presence reached the match server.
+was_running=""
+if running "$new"; then was_running=1; fi
 rm -f "$dir/drain"
-if ! running "$new"; then
+if [ -z "$was_running" ]; then
   systemctl reset-failed "nhl-blaze@$new" 2>/dev/null || true
   systemctl start "nhl-blaze@$new"
 fi
@@ -101,7 +103,13 @@ done
 if [ -z "$healthy" ]; then
   echo "slot $new is not healthy (its API, or its presence at the match server); players stay on slot $old"
   journalctl -u "nhl-blaze@$new" -n 30 --no-pager 2>/dev/null || true
-  [ "${1}" = --rollback ] || systemctl stop "nhl-blaze@$new"
+  if [ -n "$was_running" ]; then
+    # A rollback to a draining slot: it drains again (the other slot keeps the players).
+    touch "$dir/drain"
+    chown nhl:nhl "$dir/drain"
+  else
+    systemctl stop "nhl-blaze@$new"
+  fi
   exit 1
 fi
 
