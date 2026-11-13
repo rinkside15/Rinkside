@@ -142,6 +142,9 @@ public class UltimateTeamHost : IServerProvider
                 }
                 if (!line.StartsWith("COPY ") || table == null) continue;
 
+                // One transaction: the other slot (blue/green) may be serving HUT from this
+                // table; it sees the old one until the new one is complete.
+                using var tx = conn.BeginTransaction();
                 using (var drop = new NpgsqlCommand($"DROP TABLE IF EXISTS {table}", conn)) drop.ExecuteNonQuery();
                 using (var cmd = new NpgsqlCommand(create.ToString(), conn)) cmd.ExecuteNonQuery();
                 var rows = 0;
@@ -182,6 +185,7 @@ public class UltimateTeamHost : IServerProvider
                         "END IF; END $$", conn);
                     orphans.ExecuteNonQuery();
                 }
+                tx.Commit();
                 break;
             }
         }

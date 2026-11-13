@@ -8,7 +8,7 @@
 # Blaze runs in two slots (blue/green, ../README.md): the package's Blaze starts in the idle
 # slot, and once it is healthy new sign-ins go to it while the other slot lets its matches
 # finish and exits. Refused while the idle slot still drains (two deploys in a row).
-set -euo pipefail
+set -Eeuo pipefail   # -E: the ERR trap below also fires inside functions
 dir="${STAGING_DIR:-/srv/rinkside-staging}"   # tests run it on another folder
 cd "$dir"
 
@@ -25,14 +25,16 @@ fi
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 head -c 314572800 > "$tmp"   # at most 300 MB
-# Only plain relative paths: no absolute names, no "..".
-if tar -tzf "$tmp" | grep -qE '(^/|(^|/)\.\.(/|$))'; then echo "refused: unsafe paths"; exit 1; fi
+# Only plain relative paths: no absolute names, no "..". grep without -q reads to the end: -q
+# quits at the first match, and tar's SIGPIPE would then fail the pipeline and skip the refusal.
+if tar -tzf "$tmp" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then echo "refused: unsafe paths"; exit 1; fi
+# Only files and folders ("-" and "d" in the long listing), checked before anything is extracted.
+if tar -tvzf "$tmp" | grep -vE '^[-d]' >/dev/null; then echo "refused: links or special files"; exit 1; fi
 
 id="$(date -u +%Y%m%d-%H%M%S)"
 new="$dir/releases/$id"
 mkdir -p "$new"
 tar -xzf "$tmp" -C "$new" --no-same-owner
-if [ -n "$(find "$new" -type l)" ]; then rm -rf "$new"; echo "refused: links"; exit 1; fi
 if [ ! -x "$new/blaze/blazeserver" ] || [ ! -f "$new/match/matchserver.py" ]; then
   rm -rf "$new"; echo "refused: not a staging package"; exit 1
 fi
@@ -41,6 +43,15 @@ chmod -R a+rX,go-w "$new"   # the containers run as uid 10001
 link() { ln -sfn "$2" "$1.tmp" && mv -T "$1.tmp" "$1"; }   # <link> <release>
 prev="$(readlink current || true)"
 prev_slot="$(readlink "slot-$idle" || true)"
+rollback() {
+  echo "rolling back to ${prev:-nothing}, players stay on slot $active"
+  docker compose logs --tail 30 "blaze-$idle" match || true
+  docker compose stop "blaze-$idle" || true
+  if [ -n "$prev_slot" ]; then link "slot-$idle" "$prev_slot"; fi
+  if [ -n "$prev" ]; then link current "$prev"; docker compose up -d --force-recreate match || true; fi
+}
+# From here a failed step (docker compose up...) switches the links back before set -e exits.
+trap rollback ERR
 link current "$new"
 link "slot-$idle" "$new"
 # The redirector and the game tunnel start once, from the first release, and are never
@@ -67,13 +78,12 @@ for _ in $(seq 60); do
   sleep 1
 done
 if [ -z "$ok" ]; then
-  echo "unhealthy; rolling back to ${prev:-nothing}, players stay on slot $active"
-  docker compose logs --tail 30 "blaze-$idle" match || true
-  docker compose stop "blaze-$idle" || true
-  if [ -n "$prev_slot" ]; then link "slot-$idle" "$prev_slot"; fi
-  if [ -n "$prev" ]; then link current "$prev"; docker compose up -d --force-recreate match; fi
+  echo "unhealthy"
+  trap - ERR
+  rollback
   exit 1
 fi
+trap - ERR
 
 # The switch: new sign-ins to the new slot; the old one drains and exits after its last match.
 if [ "$idle" = a ]; then echo 16767; else echo 16768; fi > data/slots/active.tmp

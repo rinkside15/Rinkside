@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# curl for a container test (the image has none): -f -s -S -m -H -d -o, loopback only.
+import sys, urllib.request, urllib.error
+args, headers, data, out, timeout, fail, url = sys.argv[1:], {}, None, None, 30, False, None
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("-H", "-d", "-o", "-m"):
+        v = args[i + 1]; i += 1
+        if a == "-H":
+            k, _, val = v.partition(":"); headers[k.strip()] = val.strip()
+        elif a == "-d":
+            data = v.encode()
+        elif a == "-o":
+            out = v
+        else:
+            timeout = float(v)
+    elif a.startswith("-"):
+        fail = fail or "f" in a
+    else:
+        url = a
+    i += 1
+if not url or not url.startswith("http://127.0.0.1"):
+    sys.exit(6)
+try:
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as r:
+        body = r.read()
+except urllib.error.HTTPError as e:
+    body = e.read()
+    if fail:
+        sys.exit(22)
+except Exception:
+    sys.exit(7)
+if out != "/dev/null":
+    (open(out, "wb") if out else sys.stdout.buffer).write(body)

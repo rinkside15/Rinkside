@@ -28,8 +28,10 @@
 # matches through it go on: restart it by hand when its code (tunnelsplit.py, the Tunnel and
 # Relay in matchserver.py) changes.
 # The single nhl-blaze of before (/opt/nhl/blaze) becomes slot a on the first run: its
-# config, HUT files and result queue are copied over and it is stopped, which ends the
-# matches on it (once). Its files stay, so the setup.sh of before still works with them.
+# config, HUT files, certificate and result queue are taken over and it is stopped, which ends
+# the matches on it (once). Its files stay, so the setup.sh of before still works with them.
+# Nothing is stopped until every step that can fail has run: a failed run leaves the services
+# of before running, and running it again finishes the switch.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 domain="${1:-}"
@@ -47,16 +49,22 @@ python3 -c "import PIL" 2>/dev/null || { apt-get update -qq && apt-get install -
 id nhl >/dev/null 2>&1 || useradd --system --home-dir /opt/nhl --shell /usr/sbin/nologin nhl
 sa=/opt/nhl/slots/a
 mkdir -p /opt/nhl/match $sa /opt/nhl/slots/b /opt/nhl/redirector
-systemctl stop nhl-match 2>/dev/null || true
-if systemctl is-enabled nhl-blaze >/dev/null 2>&1 || systemctl is-active nhl-blaze >/dev/null 2>&1; then
-  systemctl disable --now nhl-blaze
-fi
-if [ ! -f $sa/zamboni-config.yml ] && [ -f /opt/nhl/blaze/zamboni-config.yml ]; then
-  echo "Moving the Blaze server of /opt/nhl/blaze into slot a"
-  for f in /opt/nhl/blaze/*.yml /opt/nhl/blaze/*.txt; do [ -f "$f" ] && cp -p "$f" $sa/; done
-  for f in /opt/nhl/blaze/*.pfx; do [ -f "$f" ] && cp -p "$f" /opt/nhl/redirector/; done
-  # Moved, not copied: posts still waiting are sent once, by slot a.
-  if [ -d /opt/nhl/blaze/result-queue ]; then mv /opt/nhl/blaze/result-queue $sa/; fi
+legacy=/opt/nhl/blaze
+# Written once the whole switch has run (below); until then every run copies again.
+migrated=/opt/nhl/slots/migrated
+migrate=""
+if [ ! -f $migrated ] && [ -f $legacy/zamboni-config.yml ]; then migrate=1; fi
+if [ -n "$migrate" ]; then
+  echo "Copying the Blaze server of $legacy into slot a"
+  for f in $legacy/*.yml $legacy/*.txt; do if [ -f "$f" ]; then cp -p "$f" $sa/; fi; done
+  # The redirector's certificate: the file CertPath names, relative to the Blaze folder
+  # (Program.cs). Without one the redirector serves without SSL, as it did before.
+  cert="$(sed -n 's/^CertPath: *//p' $legacy/zamboni-config.yml | tr -d "\"'\r")"
+  cert="${cert:-gosredirector_mod.pfx}"
+  if [ "${cert#/}" = "$cert" ] && [ -f "$legacy/$cert" ]; then
+    mkdir -p "$(dirname "/opt/nhl/redirector/$cert")"
+    cp -p "$legacy/$cert" "/opt/nhl/redirector/$cert"
+  fi
 fi
 install_build() {  # <folder>: the package's Blaze build into <folder>/build, unless one is there
   [ -x "$1/build/blazeserver" ] && return
@@ -160,7 +168,8 @@ fi
 [ -f /opt/nhl/slots/active ] || echo 16767 > /opt/nhl/slots/active
 
 chown -R nhl:nhl /opt/nhl
-chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml
+chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml \
+  /opt/nhl/redirector/zamboni-config.yml
 chmod 644 /opt/nhl/slots/active
 
 # A slot that drained exits 0 and stays down (Restart=on-failure); nhl-blaze-deploy starts it.
@@ -229,7 +238,13 @@ discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
 # it to move staging). The match server hands it to dev accounts only.
 [ -f /opt/nhl/staging.url ] || echo 'https://rinksidestaging.customrl.dev' > /opt/nhl/staging.url
 staging=" --staging-url-file /opt/nhl/staging.url"
-for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url; do
+# Spectating (docs/spectating.md): with Blaze's ObserverKey also in /opt/nhl/observer.key
+# (owner nhl, mode 600), the match server asks both slots' APIs for watcher lists and Watch.
+watch=""
+if [ -f /opt/nhl/observer.key ]; then
+  watch=" --blaze-api a=http://127.0.0.1:8082/nhl14,b=http://127.0.0.1:8083/nhl14 --observer-key-file /opt/nhl/observer.key"
+fi
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url /opt/nhl/observer.key; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
     chmod 600 "$f"
@@ -281,7 +296,7 @@ Wants=network-online.target
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging$watch
 Restart=always
 RestartSec=3
 
@@ -318,9 +333,9 @@ open_port tcp 16767
 open_port tcp 16768
 open_port udp 47801
 open_port udp 17600:17700
-# The game server provider's control port (ZProtocolPort) is for the Blaze server on
-# this machine only.
-for p in 3737 3738; do
+# The game server providers' control ports (ZProtocolPort) and the slots' relay callback ports
+# (CoreServerZProtocolPort) are for this machine only.
+for p in 3737 3738 3939 3941; do
   iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP
 done
 if [ -n "$domain" ]; then
@@ -389,6 +404,17 @@ EOF
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
 fi
 
+# Only now is anything stopped (every step above can fail). nhl-match restarts below.
+systemctl stop nhl-match 2>/dev/null || true
+if systemctl is-enabled nhl-blaze >/dev/null 2>&1 || systemctl is-active nhl-blaze >/dev/null 2>&1; then
+  systemctl disable --now nhl-blaze
+fi
+if [ -n "$migrate" ]; then
+  # Moved, not copied, once nhl-blaze is down: posts still waiting are sent once, by slot a.
+  if [ -d $legacy/result-queue ]; then mv $legacy/result-queue $sa/; fi
+  chown -R nhl:nhl $sa
+fi
+touch $migrated
 systemctl daemon-reload
 # nhl-tunnel first: it takes UDP 47801 from a match server of before the split (stopped above).
 systemctl enable --now nhl-tunnel

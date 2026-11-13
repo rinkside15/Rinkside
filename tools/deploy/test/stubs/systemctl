@@ -1,0 +1,54 @@
+#!/bin/bash
+# systemctl for a container test: runs a unit's ExecStart (WorkingDirectory, Environment, %i)
+# in the background; no restarts. Exit codes land in /run/fake-systemd/<unit>.exit.
+d=/run/fake-systemd
+mkdir -p $d
+cmd=""; now=""; units=()
+for a in "$@"; do
+  case $a in
+    --now) now=1 ;;
+    -*) ;;
+    *) if [ -z "$cmd" ]; then cmd=$a; else units+=("${a%.service}"); fi ;;
+  esac
+done
+unitfile() {
+  if [[ $1 == *@* ]]; then echo "/etc/systemd/system/${1%%@*}@.service"; else echo "/etc/systemd/system/$1.service"; fi
+}
+alive() { [ -f $d/$1.pid ] && kill -0 "$(cat $d/$1.pid)" 2>/dev/null; }
+start() {
+  alive "$1" && return 0
+  local f; f=$(unitfile "$1")
+  [ -f "$f" ] || { [ "$1" = postgresql ] || [ "$1" = caddy ] && return 0; echo "Unit $1.service not found." >&2; return 5; }
+  local i="" wd ex env
+  [[ $1 == *@* ]] && i=${1#*@}
+  wd=$(sed -n 's/^WorkingDirectory=//p' "$f" | sed "s/%i/$i/g")
+  ex=$(sed -n 's/^ExecStart=//p' "$f" | sed "s/%i/$i/g")
+  env=$(sed -n 's/^Environment=//p' "$f")
+  rm -f $d/$1.exit
+  echo "== start" >> $d/$1.log
+  (exec 9>&-; cd "$wd" || exit; env $env $ex </dev/null >>$d/$1.log 2>&1 & p=$!; echo $p > $d/$1.pid; wait $p; echo $? > $d/$1.exit) &
+  for _ in $(seq 20); do [ -f $d/$1.pid ] && break; sleep 0.1; done
+}
+stop() {
+  if alive "$1"; then
+    kill "$(cat $d/$1.pid)"
+    for _ in $(seq 150); do [ -f $d/$1.exit ] && break; sleep 0.1; done
+    alive "$1" && kill -9 "$(cat $d/$1.pid)" && sleep 1
+  fi
+  rm -f $d/$1.pid
+}
+rc=0
+for u in "${units[@]}"; do
+  case $cmd in
+    start) start "$u" || rc=$? ;;
+    stop) stop "$u" ;;
+    restart) stop "$u"; start "$u" || rc=$? ;;
+    is-active) alive "$u" || rc=3 ;;
+    is-enabled) [ -f $d/$u.enabled ] || rc=1 ;;
+    enable) touch $d/$u.enabled; [ -n "$now" ] && { start "$u" || rc=$?; } ;;
+    disable) rm -f $d/$u.enabled; [ -n "$now" ] && stop "$u" ;;
+    status) alive "$u" && echo "$u: active (pid $(cat $d/$u.pid))" || echo "$u: inactive" ;;
+    reset-failed|reload) ;;
+  esac
+done
+exit $rc

@@ -60,30 +60,37 @@ else
   esac
   # As the staging deploy: a size limit, only plain relative paths, no links.
   [ "$(stat -c %s "$pkg_file")" -le 314572800 ] || { echo "refused: over 300 MB"; exit 1; }
-  if tar -tzf "$pkg_file" | grep -qE '(^/|(^|/)\.\.(/|$))'; then echo "refused: unsafe paths"; exit 1; fi
+  # grep without -q reads to the end: -q quits at the first match, and tar's SIGPIPE would then
+  # fail the pipeline (pipefail) and skip the refusal.
+  if tar -tzf "$pkg_file" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then echo "refused: unsafe paths"; exit 1; fi
+  # Only files and folders ("-" and "d" in the long listing), checked before anything is extracted.
+  if tar -tvzf "$pkg_file" | grep -vE '^[-d]' >/dev/null; then echo "refused: links or special files"; exit 1; fi
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   tar -xzf "$pkg_file" -C "$tmp" --no-same-owner
-  if [ -n "$(find "$tmp" -type l)" ]; then echo "refused: links"; exit 1; fi
   pkg="$tmp/nhl-server"
   [ -d "$pkg" ] || pkg="$tmp"
   [ -f "$pkg/blazeserver-$rid/blazeserver" ] || { echo "refused: not a server package (no blazeserver-$rid/blazeserver)"; exit 1; }
-  # The slot's logs stay; the build is swapped whole.
-  rm -rf "$dir/build.new" "$dir/build.old"
+  # Not active: it may still be restarting after a crash (systemd), which would run the build
+  # while it is swapped. It takes no players.
+  systemctl stop "nhl-blaze@$new" 2>/dev/null || true
+  # The slot's logs stay; the build is swapped whole. build.old stays until the slot is healthy.
+  rm -rf "$dir/build.new" "$dir/build.old" "$dir/build.bad"
   cp -r "$pkg/blazeserver-$rid" "$dir/build.new"
   chmod +x "$dir/build.new/blazeserver"
   if [ -d "$dir/build/logs" ]; then mv "$dir/build/logs" "$dir/build.new/logs"; fi
   if [ -d "$dir/build" ]; then mv "$dir/build" "$dir/build.old"; fi
   mv "$dir/build.new" "$dir/build"
-  rm -rf "$dir/build.old"
   chown -R nhl:nhl "$dir/build"
   echo "slot $new: build installed"
 fi
 
 # Start it (or, on a rollback while it still drains, let it take games again), then wait until
 # its API answers and its presence reached the match server.
+was_running=""
+if running "$new"; then was_running=1; fi
 rm -f "$dir/drain"
-if ! running "$new"; then
+if [ -z "$was_running" ]; then
   systemctl reset-failed "nhl-blaze@$new" 2>/dev/null || true
   systemctl start "nhl-blaze@$new"
 fi
@@ -101,9 +108,25 @@ done
 if [ -z "$healthy" ]; then
   echo "slot $new is not healthy (its API, or its presence at the match server); players stay on slot $old"
   journalctl -u "nhl-blaze@$new" -n 30 --no-pager 2>/dev/null || true
-  [ "${1}" = --rollback ] || systemctl stop "nhl-blaze@$new"
+  if [ -n "$was_running" ]; then
+    # A rollback to a draining slot: it drains again (the other slot keeps the players).
+    touch "$dir/drain"
+    chown nhl:nhl "$dir/drain"
+  else
+    systemctl stop "nhl-blaze@$new"
+  fi
+  if [ "$1" != --rollback ]; then
+    # The slot goes back to its build of before, so a --rollback never starts the failed one.
+    mv "$dir/build" "$dir/build.bad"
+    if [ -d "$dir/build.old" ]; then
+      mv "$dir/build.old" "$dir/build"
+      if [ -d "$dir/build.bad/logs" ]; then mv "$dir/build.bad/logs" "$dir/build/logs"; fi
+    fi
+    echo "slot $new: back on its build of before; the failed one is in $dir/build.bad"
+  fi
   exit 1
 fi
+rm -rf "$dir/build.old"
 
 # The switch: new sign-ins go to the new slot (the redirector reads the file every time), the
 # old one drains.
