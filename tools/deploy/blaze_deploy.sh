@@ -86,10 +86,13 @@ else
 fi
 
 # Start it (or, on a rollback while it still drains, let it take games again), then wait until
-# its API answers and its presence reached the match server.
+# its API answers and it reported "not draining" to the match server after the drain file went.
+# An older report proves nothing: one sent just before a drain began also says "not draining",
+# and a slot resends an unchanged one only every 20 s.
 was_running=""
 if running "$new"; then was_running=1; fi
 rm -f "$dir/drain"
+since="$(date +%s)"
 if [ -z "$was_running" ]; then
   systemctl reset-failed "nhl-blaze@$new" 2>/dev/null || true
   systemctl start "nhl-blaze@$new"
@@ -97,9 +100,12 @@ fi
 ident="$(sed -n 's/^ApiServerIdentifier: *//p' "$dir/zamboni-config.yml")"
 healthy=""
 for _ in $(seq 90); do
+  now="$(date +%s)"
   read -r age _ draining _ <<<"$(report "$new") x x x"
+  # Whole seconds on both sides: 2 s of margin so the report surely came after the removal.
   if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$(api_of "$new")/${ident:-nhl14}/status" &&
-     [ "$age" != none ] && [ "$age" -lt 15 ] && [ "$draining" = false ]; then
+     [ "$age" != none ] && [ "$age" -lt $((now - since - 2)) ] && [ "$draining" = false ] &&
+     running "$new"; then
     healthy=1
     break
   fi
