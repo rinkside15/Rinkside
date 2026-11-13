@@ -168,7 +168,8 @@ fi
 [ -f /opt/nhl/slots/active ] || echo 16767 > /opt/nhl/slots/active
 
 chown -R nhl:nhl /opt/nhl
-chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml
+chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml \
+  /opt/nhl/redirector/zamboni-config.yml
 chmod 644 /opt/nhl/slots/active
 
 # A slot that drained exits 0 and stays down (Restart=on-failure); nhl-blaze-deploy starts it.
