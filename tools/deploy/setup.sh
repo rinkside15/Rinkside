@@ -332,9 +332,9 @@ open_port tcp 16767
 open_port tcp 16768
 open_port udp 47801
 open_port udp 17600:17700
-# The game server provider's control port (ZProtocolPort) is for the Blaze server on
-# this machine only.
-for p in 3737 3738; do
+# The game server providers' control ports (ZProtocolPort) and the slots' relay callback ports
+# (CoreServerZProtocolPort) are for this machine only.
+for p in 3737 3738 3939 3941; do
   iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP
 done
 if [ -n "$domain" ]; then
