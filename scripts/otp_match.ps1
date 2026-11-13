@@ -57,6 +57,10 @@
 #                      menu, the room, side select and the loading screen: RinkSide's invite
 #                      list must open at side select only ("[online] invite friends" in its
 #                      log; B closes it). One verdict per screen, shots p_inv_*.png.
+#   -JoinerInvite      (Team Play, implies -Tunnel) a third copy (Player3, Player2's friend) waits in
+#                      the main menu; once Player2 has JOINED Player1's session, Player2 invites
+#                      Player3 from side select (left stick, A), Player3 accepts and must reach the
+#                      same side select. The run ends there (no match).
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
@@ -86,17 +90,18 @@ param(
     [switch]$Slots,
     [int]$SwitchAt = -1,
     [switch]$ToEnd,
-    [switch]$InviteKeyCheck
+    [switch]$InviteKeyCheck,
+    [switch]$JoinerInvite
 )
 $ErrorActionPreference = "Stop"
-if ($InviteKeyCheck) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
+if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
 if ($SwitchAt -ge 0) { $Slots = $true }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 $gated = -not ($Versus -or $ClassicMenu)
 $watch = $WatchAt -ge 0
-$copies = if ($watch) { 1, 2, 3 } else { 1, 2 }
+$copies = if ($watch -or $JoinerInvite) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -549,6 +554,14 @@ try {
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots | Out-Null
     Say "started"
+    if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
+        $api = "http://127.0.0.1:8470"
+        foreach ($pair in @(@("Player2", "Player3"), @("Player3", "Player2"))) {
+            $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -Body (@{ username = $pair[0]; password = "online-test" } | ConvertTo-Json)).token
+            $r = Invoke-RestMethod "$api/api/friends" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ username = $pair[1] } | ConvertTo-Json)
+            Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
+        }
+    }
     if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus | Out-Null }
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
@@ -601,6 +614,10 @@ try {
         Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
         Send 1 @("shot p_03_main"); Send 2 @("shot p_03_main")
         InviteKey "main_menu" $false
+        if ($JoinerInvite) {
+            Until "Player3's welcome" 60 { (LogFrom 3 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
+            Go "Player3 in the main menu" 3 @("A") "Flow menu change: true"
+        }
         ToRoom 1, 2
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
@@ -642,6 +659,26 @@ try {
         # Each takes a side (A on it); once both copies heard both picks, Set Ready below.
         Until "both at side select" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
         InviteKey "side_select" $true
+        if ($JoinerInvite) {
+            $f2 = LogSize 2; $f3 = LogSize 3
+            Send 2 @("LS 300")
+            Until "Player2's invite list" 10 { (LogFrom 2 $f2) -match "\[online\] invite friends" }
+            Pause 3   # the friends load
+            Send 2 @("shot p_ji_list", "A 300")
+            $sent = $true
+            try { Until "Player2's invite delivered" 15 { (LogFrom 2 $f2) -match "\[online\] invite to [0-9A-F]+: delivered" } } catch { $sent = $false; Say "$_" }
+            Verdict "the joiner (Player2) invites Player3 from side select" $sent ((LogFrom 2 $f2) -split "`n" | Where-Object { $_ -match "\[online\] invite to" } | Select-Object -First 1)
+            Send 2 @("wait 1000", "B")   # close the list
+            $joined = $false
+            if ($sent) {
+                Until "Player3 got the invite" 15 { (LogFrom 3 $f3) -match "\[online\] Player2 invited you" }
+                Send 3 @("shot p_ji_invite", "accept")
+                try { Until "Player3 at side select" 60 { (LogFrom 3 $f3) -match "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }; $joined = $true } catch { Say "$_" }
+                Pause 3; Both @("shot p_ji_after"); Send 3 @("shot p_ji_after"); Pause 2
+            }
+            Verdict "Player3 joins the session from the joiner's invite" $joined
+            $ok = $true; Say "done (joiner invite)"; return
+        }
         $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
         Send 1 @("shot p_06_sides", "LEFT", "wait 800", "A"); Send 2 @("shot p_06_sides", "RIGHT", "wait 800", "A")
         Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
@@ -743,7 +780,7 @@ try {
     # Games and servers are down: free the lock before anything below can fail.
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
     foreach ($n in 1, 2, 3) {
-        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0)) { continue }
+        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite)) { continue }
         $d = Join-Path $ol "p$n"
         Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
