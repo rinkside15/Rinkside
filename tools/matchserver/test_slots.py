@@ -162,7 +162,7 @@ class ObserverSlotsTest(unittest.TestCase):
         import tempfile
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                          blaze_api="a=http://192.0.2.1:8082/nhl14,b=http://192.0.2.1:8083/nhl14",
                                          observer_key="YOUR_OBSERVER_KEY_HERE")
         self.addCleanup(server.accounts._db.close)
@@ -202,7 +202,7 @@ class ObserverSlotsTest(unittest.TestCase):
         from spectate import Observers
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, 0, tunnel_port=0,
+        server = matchserver.MatchServer(os.path.join(tmp.name, "t.db"), "127.0.0.1", 0, tunnel_port=0,
                                          blaze_api="http://192.0.2.1:8082/nhl14", observer_key="YOUR_OBSERVER_KEY_HERE")
         self.addCleanup(server.accounts._db.close)
         self.addCleanup(server.http.server_close)
@@ -217,7 +217,7 @@ class WatchDrainingSlotTest(ServerTest):
     def setUp(self):
         import tempfile
         self.tmp = tempfile.TemporaryDirectory()
-        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0, 0,
+        self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0,
                                               server_key="blaze-key", tunnel_port=0,
                                               blaze_api="a=http://192.0.2.1:8082/nhl14,b=http://192.0.2.1:8083/nhl14",
                                               observer_key="YOUR_OBSERVER_KEY_HERE")

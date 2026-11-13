@@ -12,8 +12,9 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 | Two-copy Team Play match, 180 s of play (`scripts\otp_match.ps1`) | 430 s | 343 s |
 | Two-copy match at the new default of 60 s of play | - | 229-239 s |
 
-- The old launch figure (~55 s) was mostly the language picker: it shows on every
-  launch, ignores START and moves on by itself only after ~30 s.
+- The old launch figure (~55 s) was mostly the language picker: it showed on every
+  launch, ignores START and moves on by itself only after ~30 s. It now shows only until a
+  language is picked once.
 - Launch: each mod overlay folder is listed once instead of a check per game file,
   and the generated branding files are reused across launches.
 - Bench: every run of one build plays the same match (re-seeded each A tick), so
@@ -24,7 +25,9 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 ## Decisions for the user
 1. Fast boot on by default? It runs the game clock 4x until the first menu, so the
    splash, the legal screen (~1.3 s instead of 5 s) and the title intro play fast.
-2. Remember the language so the picker shows only on the first launch (not built).
+   Decided 2026-11-12: no, it stays off by default.
+2. Remember the language so the picker shows only on the first launch: decided yes
+   and built, `src/language.cpp` (see `docs/launch-speed.md`, "The language picker").
 3. Match test length: 60 s (quick, usually no stoppage) or 180 s (the old coverage).
 
 ## Known problems
@@ -42,6 +45,7 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 ## Not done
 - The merged build has not been timed: that needs a quiet PC.
 - The bench track had no independent check; the launch check was stopped early.
-- `bench_playnow.ps1` still sits out the picker's ~30 s (`otp_match.ps1` now presses A).
+- `bench_playnow.ps1`'s fast path writes English to the copied profile's `language.txt`,
+  so it no longer sits out the picker's ~30 s (`-Classic` still does).
 - The launch times stop at the first-run screen; the main menu with a finished
   profile has not been timed cleanly.

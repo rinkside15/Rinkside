@@ -129,9 +129,32 @@ Wall time from process start, in seconds, measured with the new script (batch lo
 
   It is an environment variable only. A launcher or settings switch would need wiring
   (for example a `fast_boot` key in `renderer/core/nhl_settings.h`, like `fps_cap`).
-- **Skip the language picker (not built).** It shows on every launch with the current
-  profile. Remembering the choice, or confirming it automatically, would save the
-  player's press. It is player-visible.
+- **Language picker: remembered (built, `src/language.cpp`).** See below.
+
+## The language picker
+
+The boot flow asks the native `ION_Platform.GetShowLanguageSelection` (sub_826F2EC8,
+service vtable +24 = sub_82AAD2C8) whether to show the picker. It says no only on a
+North American console (`XGetGameRegion` bits 8-15 = 0, sub_82E54558). The SDK reports
+region 0xFFFF, so the game asks on every launch. The pick goes through
+`ION_Platform.SetLanguage` (sub_826F53D0, service vtable +52 = sub_8299F578, ids 0-7),
+which only loads that language's string table (`fe\loc\nhl_<language>.db`). Nothing
+stores it: the profile save is per gamer and loads after START, after the picker. So
+every launch started in English (`nhl_eng_us.db`) with English preselected.
+
+Now the pick is written to `<user data>\language.txt`. While that file holds a language,
+GetShowLanguageSelection answers no and sets that language through the same service
+call, so the boot goes from the splash straight to the legal screen. To choose again:
+the RinkSide menu (F1 or the Guide button) > Graphics > Language > "Ask at launch" on, or delete the file.
+
+`scripts\language_test.ps1` checks it: launch 1 on an empty user folder picks the next
+language (RIGHT, A), launch 2 must show no picker and load the same string table. On
+master launch 2 showed the picker and loaded English; with the change it loads Swedish
+with no picker (screens `run<n>-menu.png`), and Czech with `-Right 6`.
+
+Warm launch to the first menu (`launch_time.ps1`, 2026-11-12, two warm runs each):
+23.9 s before, with the script pressing A 1 s after the picker opens; 22.9 s after.
+A player who does not press waits ~30 s more before, nothing after.
 
 ## Not done / next
 

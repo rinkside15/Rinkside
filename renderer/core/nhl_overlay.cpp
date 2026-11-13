@@ -30,6 +30,7 @@
 #include "src/account.h"
 #include "src/online/online.h"
 #include "src/frame_pacing.h"
+#include "src/language.h"
 #include "src/live_score.h"
 #include "src/menu_probe.h"
 #include "src/voice.h"
@@ -899,6 +900,15 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       nhl::SaveMenuPlace(menu_place_);
       menu_display_[0] = 0.0f;  // centred at the normal size from the next frame
     }
+    RowEnd();
+  }
+
+  rinkside::Section("Language");
+  {
+    bool ask = !nhl::language::Remembered();
+    RowBegin("Ask at launch", "On: the game asks for the language at the next launch. Off: it keeps the last one.",
+             ToggleWidth());
+    if (rinkside::Toggle("##ask_language", &ask)) nhl::language::Remember(!ask);
     RowEnd();
   }
 

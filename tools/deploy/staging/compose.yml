@@ -76,6 +76,8 @@ services:
               "--main-server-url", "${MAIN_SERVER_URL:-}", "--tunnel-url", "http://tunnel:47802",
               "--blaze-api", "a=http://blaze-a:8082/nhl14,b=http://blaze-b:8083/nhl14",
               "--observer-key-file", "/config/observer.key"]
+    environment:
+      MALLOC_ARENA_MAX: "2"             # as production's unit (setup.sh): less memory kept after big uploads
     volumes:
       - ./current/match:/app/match:ro
       - ./data/match:/data
@@ -84,7 +86,7 @@ services:
     ports:
       - "127.0.0.1:8470:8470/tcp"       # Caddy serves it at https://<staging domain>
 
-  # The match server's UDP side (game tunnel, voice, relay matches), apart so a deploy (which
+  # The match server's UDP side (game tunnel and voice), apart so a deploy (which
   # recreates match only) never drops a match through it. It runs the release
   # ./tunnel-release links to (the first one): to update it, relink and recreate it by hand
   # (README.md). Its control port stays on the compose network.

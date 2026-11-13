@@ -293,7 +293,7 @@ internal static class OrchestratorE2E
     {
         var info = new ProcessStartInfo("python") { UseShellExecute = false, RedirectStandardError = true };
         foreach (var a in new[] { matchServer, "--db", Path.Combine(dir, "matchserver.db"), "--host", "127.0.0.1",
-                     "--http-port", StorePort.ToString(), "--relay-port", "0", "--tunnel-port", "0", "--node-keys", keysFile })
+                     "--http-port", StorePort.ToString(), "--tunnel-port", "0", "--node-keys", keysFile })
             info.ArgumentList.Add(a);
         var store = Process.Start(info)!;
         store.ErrorDataReceived += (_, _) => { };

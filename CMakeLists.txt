@@ -32,6 +32,7 @@ include(generated/rexglue.cmake)
 set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
+    src/language.cpp
     src/account.cpp
     src/http_session.cpp
     src/name_tags.cpp
