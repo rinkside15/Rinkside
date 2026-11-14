@@ -300,6 +300,14 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
     if (!human[slot]) take(slot);
 }
 
+// The kept slot whose player plays C when C is not kept, else 0: a wing, else LD, else RD.
+int CenterFrom(const bool (&keep)[6]) {
+  if (keep[4]) return 0;
+  for (const int slot : {3, 5, 1, 2})
+    if (keep[slot]) return slot;
+  return 0;
+}
+
 bool Trace() {
   static const bool on = [] { const char* v = std::getenv("NHL_3V3_TRACE"); return v && *v == '1'; }();
   return on;
@@ -332,6 +340,16 @@ extern "C" REX_FUNC(sub_833CCE18) {
   KeepSlots(ctx, base, team, players, keep);
   ctx = saved;
   if (Trace() && slot == 1) TraceLine("unit", team, line, std::clamp(Skaters(ctx, base, team), 0, 3), players, keep);
+  // With C not kept (only below 3 skaters, where the game trims nothing: the stored line is this) the
+  // CenterFrom skater plays C, so someone takes the faceoff. The strength changes back only through a
+  // rebuild, which reads the roster's lines again.
+  if (const int from = CenterFrom(keep)) {
+    if (slot == 1) {
+      REXLOG_INFO("[3v3] team {} line {}: C off, {} plays C (from slot {})", team, line, players[from], from);
+    }
+    players[4] = players[from], keep[4] = true;
+    keep[from] = false;
+  }
   ctx.r3.u64 = uint64_t(int64_t(keep[slot] ? players[slot] : -1));
 }
 
@@ -362,6 +380,30 @@ extern "C" REX_FUNC(sub_833CC3E0) {
   }
   if (Trace()) TraceLine("stored", team, line, std::clamp(Skaters(ctx, base, team), 0, 3), players, keep);
   ctx = saved;
+}
+
+// The faceoff man is whoever the line has at C when the players go on the ice (sub_833DC6A8). The line
+// is the stored one (sub_833CCE18 above) or the game's own EASHL lineup line, written from the lobby's
+// lineup before players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1
+// none). In EASHL 3 on 3 a C who is in the box (or none) there gives way to the first of LW, RW, LD, RD
+// who is not, as in the stored line.
+REX_EXTERN(__imp__sub_833FAE30);
+extern "C" REX_FUNC(sub_833FAE30) {
+  const int team = ctx.r3.s32;
+  if (WholeGame() && (team == 0 || team == 1)) {
+    auto boxed = [&](int index) { return index >= 0 && index < 20 && REX_LOAD_U8(Penalty(team, index) + 2) != 0; };
+    const int c = int8_t(ctx.r6.u8);
+    if (c < 0 || boxed(c))
+      for (PPCRegister* r : {&ctx.r5, &ctx.r7, &ctx.r8, &ctx.r9}) {
+        const int index = int8_t(r->u8);
+        if (index < 0 || boxed(index)) continue;
+        REXLOG_INFO("[3v3] team {} lineup line: C {} off, roster {} plays C", team, c, index);
+        ctx.r6.u64 = uint64_t(int64_t(index));
+        r->u64 = uint64_t(int64_t(-1));
+        break;
+      }
+  }
+  __imp__sub_833FAE30(ctx, base);
 }
 
 // The scorebug's power-play banner. sub_829B6178 picks it (the HUD's penalty object: +252 the team
@@ -437,7 +479,8 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // team at each of the next stoppages (sub_83324440 puts the called penalties in the box), on a
 // skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock
 // (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
-// NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only.
+// NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only, on the ice or
+// not: the lineup line can put a human at C while the stored line's C is a CPU on the bench.
 namespace {
 uint32_t g_box_ticks = 0;
 }
@@ -472,8 +515,8 @@ extern "C" REX_FUNC(sub_83324440) {
     const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));  // the team: +424 its 7 on-ice slots
     for (uint32_t k = 1; t && k < 7; ++k) {
       const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k);
-      if (!p) continue;
-      const int slot = int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (!p && roster < 0) continue;
+      const int slot = roster >= 0 ? roster : int8_t(REX_LOAD_U8(p + 57)) % 20;
       if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
       if (roster >= 0 && slot != roster) continue;
       const PPCContext saved = ctx;

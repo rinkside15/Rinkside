@@ -62,6 +62,7 @@ namespace {
 constexpr uint32_t kEjections = 21;      // godTournyRND
 constexpr uint32_t kSkaters = 20;        // godTournyID: Skaters (5 or 3 a side, src/online/three_on_three.cpp)
 constexpr uint32_t kCreatedPlays = 6;
+constexpr uint32_t kPeriodLength = 1;  // minutes: 3 (src/online/online.cpp), 5, 10, 15, 20
 constexpr uint32_t kClubRules = 8;    // registered before it, values 0/1 labelled TXT_OFF/TXT_ON
 constexpr uint32_t kKeys = 0x83A968C8, kLabels = 0x82179FC0, kHelp = 0x8217A030, kDefaults = 0x82179F50;
 constexpr uint32_t kAttributeTables[] = {0x839ACBC8, 0x839C99B0, 0x839CEC40, 0x83A015C0, 0x83A0DA90, 0x83A142D8,
@@ -418,6 +419,9 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
   const bool on = SettingValue(rules, base) == 1;
   for (const uint32_t at : {12u, 13u, 56u, 57u}) REX_STORE_U8(skaters + at, on ? REX_LOAD_U8(rules + at) : 0);
   const uint32_t value = REX_LOAD_U32(skaters + 52);
+  // The Skaters value as last seen (this function runs each time the screen lists the settings).
+  static uint32_t seen_value = 0, seen_skaters = 0;
+  if (value != seen_value) seen_value = value, seen_skaters = value ? REX_LOAD_U32(value + 52) : 0;
   if (!on && value) REX_STORE_U32(value + 52, REX_LOAD_U32(value + 56));
   // NHL_TEST_SKATERS=3 (rigs): a session this copy creates is 3 on 3 (once per run, so the row still
   // changes by hand).
@@ -428,6 +432,19 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
       applied = true;
       REX_STORE_U32(value + 52, 3);
       REXLOG_INFO("[session-settings] {}: NHL_TEST_SKATERS: Skaters 3", name);
+    }
+  }
+  // Period Length (setting 1, in minutes) follows a change of Skaters: 3 on 3 plays 3 minutes, 5 on 5
+  // the game's 5. A length picked after that stays.
+  if (value && REX_LOAD_U32(value + 52) != seen_skaters) {
+    seen_skaters = REX_LOAD_U32(value + 52);
+    const uint32_t key = LoadWord(base, kKeys + 4 * kPeriodLength);
+    for (uint32_t i = 0; i < n && i < 64 && key; ++i) {
+      const uint32_t e = REX_LOAD_U32(data + 4 * i), period = REX_LOAD_U32(e + 52);
+      if (!period || Text(base, e + 20) != Text(base, key)) continue;
+      const uint32_t minutes = seen_skaters == 3 ? 3 : 5;
+      REX_STORE_U32(period + 52, minutes);
+      REXLOG_INFO("[session-settings] {}: Skaters {}, Period Length {} minutes", name, seen_skaters, minutes);
     }
   }
   // 3 on 3: 8 players at most (Max Number of Players, O_MAX), so the session is made for 8 and each side
