@@ -1,81 +1,119 @@
-# NHL Legacy Recomp
+# RinkSide
 
-A native **PC port of NHL Legacy** (Xbox 360), produced by static recompilation —
-the original game's code is translated into a native Windows executable via RexGlue rather than
-emulated, so it runs as a real PC application with modern rendering on top.
+**NHL Legacy, online again, natively on PC.** RinkSide is a native Windows port of NHL Legacy
+(Xbox 360), made by static recompilation: the game's PowerPC code is translated into a real x86-64
+program with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), not emulated. Around the
+port, RinkSide runs its own online services, so the game's online modes work again: EASHL clubs,
+Online Team Play, Versus, Hockey Ultimate Team and GM Connected leagues, plus spectating, voice
+chat and a website.
 
-> ⚠️ **You must provide your own legally dumped copy of the game.** This project
-> ships **no game content** of any kind. **Piracy is not condoned** — do not
-> ask for, share, or use illegally obtained game files. This project is not
-> affiliated with or endorsed by EA or Microsoft.
+> **You must provide your own legally dumped copy of the game.** RinkSide ships no game content of
+> any kind. Piracy is not condoned: do not ask for, share or use illegally obtained game files.
+> This project is not affiliated with or endorsed by EA or Microsoft.
 
 ## What you get
 
-- **Native performance** — runs as a real Windows program (no emulator), at
-  real-time framerates well above the original console.
-- **Modern Vulkan renderer** with **AMD FidelityFX** (FSR upscaling / CAS
-  sharpening), optional **supersampling**, and a live **color-grade** pass
-  (exposure / contrast / saturation / white balance / tone mapping).
-- **In-game overlay** — a settings panel, performance HUD, and display options
-  (fullscreen / borderless, monitor select), toggled with a button on screen.
-- **Loose-file friendly** — the installer unpacks the game's archives into a
-  browsable file tree, so the community can inspect and replace assets.
-- **Working in-game movies** — the VP6 intros / FMV are decoded on the host by a
-  bundled `ffmpeg.exe` (the recompiled decoder had an arithmetic bug that garbled
-  them); it ships beside the port and needs no setup.
+**Online**
+- **EASHL and Online Team Play:** clubs, drop-in and lobby sessions (including 3-on-3), with
+  dedicated game servers.
+- **Online Versus** with a ranked ladder: ratings, placement games and ranks.
+- **Hockey Ultimate Team:** cards, packs and the auction house.
+- **GM Connected:** online franchise leagues with 32 teams, the entry draft and season rollover.
+- **Spectating:** watch live matches from inside the game, or press Watch on the website.
+- **Voice and text:** in-game voice chat, a global chat, friends and invites, community lobby rooms.
+- **Website and Discord:** player pages, leaderboards, Discord sign-in and a Discord bot (`/status`).
+- **Server updates that never end a match:** players finish their game and get an "Update ready"
+  notice.
+
+**The port**
+- **Native performance:** a real Windows program, well above the console's frame rate.
+- **Vulkan renderer** with AMD FidelityFX (FSR upscaling, CAS sharpening) and optional
+  supersampling.
+- **In-game RinkSide menu** (F1 or the controller's Guide button): graphics settings, friends,
+  your profile and voice, plus an on-screen FPS counter (F2).
+- **Working movies:** the intros and FMVs are decoded by a bundled `ffmpeg.exe`.
+- **Mod-friendly files:** the game's archives are unpacked into a loose file tree; anything in
+  `game\_mods` is used in place of the original.
+
+**The launcher**
+- **One file to install:** `RinkSide-Setup.exe` installs the launcher, which builds your game
+  install from your own disc image.
+- **Automatic updates** of the game and launcher, and community roster packs (current rosters and
+  jerseys).
+- **Remembers your language** after the first pick, so later starts skip the language screen.
 
 ## Requirements
 
-- Windows 10 / 11, 64-bit (native), or **Linux / Steam Deck via Proton** — see
-  **[docs/linux.md](docs/linux.md)**
-- A **Vulkan-capable GPU**
+- Windows 10 or 11, 64-bit. Linux and Steam Deck work through Proton (see
+  [docs/linux.md](docs/linux.md)); the launcher also has a Linux build.
+- A Vulkan-capable GPU.
 - The [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
-  (Windows native; Proton usually provides this on Linux)
-- ~10 GB free disk space
-- **Your own dumped copy of NHL Legacy** — either a raw `.iso` of your disc, or an
-  already-extracted game folder containing `default.xex`
+  on Windows.
+- About 10 GB of free disk space.
+- **Your own dump of NHL Legacy:** a raw `.iso` of your disc, or an extracted game folder that holds
+  `default.xex`.
 
 ## Getting started
 
-1. Download the latest release zip from the
-   [**Releases**](https://github.com/puckhead73/nhl-legacy-recomp/releases) page and
-   extract it anywhere (keep the files together).
-2. Run the builder with your own dump — either double-click
-   `nhl-legacy-builder.exe` for prompts, or from a terminal:
+1. Get `RinkSide-Setup.exe` from the RinkSide download page or a release, and run it. It installs
+   the launcher and opens it.
+2. On the launcher's Install page, pick your NHL Legacy `.iso` and an install folder. The launcher
+   checks your `default.xex`, copies the game off the disc, unpacks its archives and downloads the
+   current roster pack.
+3. Sign in and press Play. The launcher keeps the game and itself up to date on every start.
 
-   ```
-   nhl-legacy-builder install --iso "C:\dumps\NHL Legacy.iso" --out "C:\Games\NHL Legacy"
-   ```
-
-   (Use `--from "C:\path\to\extracted folder"` instead of `--iso` if you already
-   have an extracted game folder.)
-3. Launch `nhllegacy.exe` from the output folder. No arguments needed.
-
-To check that a dump is supported without doing a full install:
+The port is recompiled from one specific vanilla image of the game, so your `default.xex` is
+checked by hash. A different region, a modified dump, or a dump with a title update applied will
+not pass. To check a dump without installing:
 
 ```
 nhl-legacy-builder verify --iso "C:\dumps\NHL Legacy.iso"
 ```
 
-The build is recompiled from one specific vanilla image of the game, so the builder
-verifies your `default.xex` by hash. A different region, a modified dump, or one with
-a title update applied will not pass validation.
+`nhl-legacy-builder install --iso <iso> --out <folder>` (or `--from <extracted folder>`) does the
+install from a terminal.
+
+## For developers and AI agents
+
+Start with **[documentation/README.md](documentation/README.md)**. It maps every part of the
+repository: architecture, the build, how reverse engineering and hooking work (with an index of
+every game function the code touches), the game, online and renderer code, the servers, the
+launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md](AGENTS.md), and
+the current state of the work is in [STATUS.md](STATUS.md).
+
+| Folder | What it is |
+|---|---|
+| `src/` | The host program and the hooks into the recompiled game: online play, spectating, netplay, UI, chat and voice |
+| `renderer/`, `gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
+| `sdk/` | Patches applied to the pinned ReXGlue SDK |
+| `generated/` | The recompiled game code, made by `rexglue codegen` from your `default.xex` (not in git) |
+| `tools/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
+| `tools/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
+| `tools/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
+| `tools/rinkside-rs/` | The launcher, setup, installer and the relay orchestrator (Rust) |
+| `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
+| `scripts/` | Build scripts, the end-to-end test rigs and release scripts |
+| `documentation/` | Reference documentation for developers and agents |
+
+**Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
+Ninja, the Vulkan SDK). Set up a machine with [BOOTSTRAP.md](BOOTSTRAP.md): it fetches and patches
+the SDK (`scripts\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
+
+```bat
+:: optimized build, from the repo root
+scripts\_build_vk_opt.bat configure
+scripts\_build_vk_opt.bat
+```
+
+The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (launcher and
+orchestrator). How to run, test, release and deploy each part is in
+[documentation/workflows/testing-and-rigs.md](documentation/workflows/testing-and-rigs.md),
+[documentation/launcher-and-release.md](documentation/launcher-and-release.md) and
+[documentation/workflows/deploy-and-operations.md](documentation/workflows/deploy-and-operations.md).
 
 ## Legal
 
-You must own NHL Legacy and dump your own copy. No game assets are included or
-distributed with this project, and none will be provided. This is a fan
-preservation/portability effort, not affiliated with or endorsed by EA or Microsoft.
-See `THIRD-PARTY-NOTICES.txt` in the release for bundled component licenses.
-
-## Linux and Steam Deck
-
-The Windows build runs on Linux through **Steam + Proton 11.0**. Community-tested
-guides for playing an existing install and assembling one from a release zip + ISO
-are in **[docs/linux.md](docs/linux.md)**.
-
-## For developers
-
-Building the port from source, the recompilation pipeline, the release process, and
-architecture notes live in **[DEV-README.md](DEV-README.md)** and
-**[docs/current-status.md](docs/current-status.md)**.
+You must own NHL Legacy and dump your own copy. No game assets are included or distributed with
+this project, and none will be provided. This is a fan preservation and portability effort, not
+affiliated with or endorsed by EA or Microsoft. See `THIRD-PARTY-NOTICES.txt` in a release for the
+licenses of bundled components.
