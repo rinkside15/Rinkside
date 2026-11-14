@@ -1549,6 +1549,10 @@ class GmConnected:
             return 200, {}
         root, ids = COLLECTIONS[name]
         verb = parts[-1]
+        # Scout Assignment posts the team's scout record: scoutstaff/update/target (the prospects it would scout),
+        # scoutstaff/update/assignment (the new assignment). Both were dropped and no scout ever had an assignment.
+        if name == "scoutstaff" and len(parts) == 3 and parts[1] == "update":
+            verb = "update"
         # <name>/<team>/<verb> (tradeblock/29/list): that team's records
         team = int(parts[1]) if len(parts) == 3 and re.fullmatch(r"-?\d+", parts[1]) else None
         if team is not None:
@@ -1582,6 +1586,9 @@ class GmConnected:
                 items = [dict(x, consoleKey=stored[k]["consoleKey"]) if (k := (x.get("year"), x.get("round"),
                                                                                 x.get("origTeamId"))) in stored else x
                          for x in items]
+            if rest == "scoutstaff/update/target":
+                # its assignment fields are placeholders (league 0, defence, no end): it undid a saved assignment
+                items = [{k: v for k, v in x.items() if k == "teamId" or k.startswith("scoutTarget")} for x in items]
             if ids:  # an update changes the stored record's fields
                 known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
