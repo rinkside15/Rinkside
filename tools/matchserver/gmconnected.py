@@ -950,6 +950,17 @@ class GmConnected:
         if fixed:
             log.info("gmc: league %d: %d players no longer draftable", league, len(fixed))
 
+    def fix_junior_teams(self, db, league):
+        """CHL players' junior clubs (bio juniorTeam) as the roster's clubs, once (roster_junior_team)."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'juniorteams'", (league,)).fetchone():
+            return
+        fixed = [dict(p, bio=dict(p["bio"], juniorTeam=roster_junior_team(p["bio"])))
+                 for p in self.docs(db, league, "players") if roster_junior_team(p["bio"]) != p["bio"].get("juniorTeam")]
+        self.put(db, league, "players", fixed)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'juniorteams')", (league,))
+        if fixed:
+            log.info("gmc: league %d: %d players' junior clubs fixed", league, len(fixed))
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
@@ -958,6 +969,7 @@ class GmConnected:
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
         self.fix_draftable(db, league)
+        self.fix_junior_teams(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -1878,6 +1890,19 @@ def injury_record(b):
     rec = {"playerId": b["playerId"], "teamId": b.get("teamID", -1), "injuryPlayable": b.get("isInjuryPlayable", 0)}
     rec.update({k: b.get(k, 0) for k in INJURY_FIELDS})
     return rec
+
+
+# A CHL player's junior club (bio juniorTeam): the game shows the roster's club of that index (exhibitionteams: OHL
+# 154-173, QMJHL 174-191, WHL 192-213). The template's CHL players have the Be a GM league's keys (64-123, the same
+# order), so a QMJHL prospect's Team was Mannheim or SaiPa.
+CHL_LEAGUE_KEYS = range(64, 124)
+CHL_TO_ROSTER = 90
+CHL_LEAGUES = (9, 10, 11)   # bio juniorLeague: OHL, QMJHL, WHL
+
+
+def roster_junior_team(b):
+    jt = b.get("juniorTeam", -1)
+    return jt + CHL_TO_ROSTER if b.get("juniorLeague") in CHL_LEAGUES and jt in CHL_LEAGUE_KEYS else jt
 
 
 def free_agent_record(p, league, rank):
