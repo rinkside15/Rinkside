@@ -1,0 +1,610 @@
+# Zamboni game servers (relay, provider, synth)
+
+This is the hub doc for `tools/zamboni/` plus the Rust node. `tools/zamboni` is vendored code from the
+ZamboniDevelopment project (MIT, see each LICENSE) that RinkSide modified. It holds four projects:
+**ZamboniDedicated** (the per-match UDP game server / relay for Online Team Play, shootouts and optional
+Versus), **ZamboniGameServerProvider** (a ZProtocol TCP server that starts one relay per game; Blaze links
+it in-process), **ZamboniSynth** (fake-player load generator) and **ZamboniUltimateTeam** (Hockey Ultimate
+Team). The Rust `rinkside-node` is an out-of-process replacement for the provider.
+
+This area is split over three files:
+
+| File | Covers |
+|---|---|
+| `documentation/servers/zamboni.md` (this file) | Layout, relay (`ZamboniDedicated`), provider, `ZamboniSynth` |
+| `documentation/servers/zamboni-node.md` | `rinkside-node` (Rust): control protocol, Blaze link, relay supervision, tick-log shipping |
+| `documentation/servers/zamboni-hut.md` | `ZamboniUltimateTeam` (HUT): RPCs, packs, cards, trades, configs, database |
+
+Related docs: `documentation/servers/blaze.md` (the Blaze server that hosts the provider and HUT),
+`documentation/servers/matchserver.md` (telemetry and tick-log endpoints), `documentation/online/spectating.md`
+(observers), `documentation/workflows/testing-and-rigs.md` (rigs and tests), `docs/orchestrator-design.md`
+(the node design; contract A/B/C), `docs/netcode-plan-detail.md`, `docs/netcode-research/`.
+
+## Where is ...
+
+| Concept or task | File and symbol |
+|---|---|
+| The relay class (tick loop, packet dispatch, players, lag kick) | `tools/zamboni/ZamboniDedicated/Dedicated.cs`, class `Dedicated` |
+| Per-tick order of work | `Dedicated.Tick` |
+| Build and send the combined-input tick | `Dedicated.BuildAndSendCombinedInputs` |
+| Catch-up (extra) ticks | `Dedicated.BuildAndSendCatchUpTick` |
+| Lag / dropout kick rules | `Dedicated.CheckLaggingPlayers`, constants `LagKick*`, `Dropout*` |
+| Join slot reservation (matchmaker to relay) | `Dedicated.AddJoiningPlayer`, `TakeJoiningSlot`, `JoinKey` |
+| Per-player input queue, fold, consumed count | `Player.EnqueueInput`, `Player.TakeInputForTick` (`Player.cs`) |
+| Roster mask and version | `Roster.UpdateRoster` (`Roster.cs`) |
+| Sync-record desync vote | `SyncVote.cs` (`SyncVote.Judge`, `SyncVote.HasRecord`) |
+| Reliable UDP layer (seq, ack, resend, RTT) | `Protocol/ReliableConnection.cs`, `Protocol/RttEstimator.cs` |
+| Wire decode / encode | `Protocol/PacketDecoder.cs`, `Protocol/PacketEncoder.cs`, `Protocol/Packets/**` |
+| Lobby message fragment grouping | `Protocol/LobbyFragmentGrouper.cs`; `LobbyAssembler` in `ObserverStream.cs` |
+| Tick clock (precise 30 Hz) | `TickClock.cs`, `Dedicated.TickClockLoop` |
+| Network trouble simulator | `LagSim.cs`, `LagProfile.cs`, env `NHL_DEDICATED_LAG` |
+| Telemetry (relay side) | `Telemetry/RelayTelemetry.cs`, `PlayerStats.cs`, `TelemetrySink.cs`, `TelemetryUploader.cs` |
+| Tick log (replay / referee input) | `Telemetry/TickLog.cs`, env `NHL_DEDICATED_TICKLOG` |
+| Observer (spectator) stream | `ObserverStream.cs`, `ObserverToken.cs`, env `NHL_DEDICATED_OBSERVER_KEY` |
+| Faceoff checkpoint comparison | `CheckpointCompare.cs` |
+| Managed mode (child of rinkside-node) | `Managed.cs`, `ManagedCommand.cs`, flag `--managed` |
+| Standalone / positional CLI | `Program.cs` |
+| ZProtocol server that starts relays | `tools/zamboni/ZamboniGameServerProvider/GameServerProvider.cs` |
+| Relay port pool and 80% alert | `ZamboniGameServerProvider/PortPool.cs` |
+| Provider config file | `ZamboniGameServerProvider/GameServerProviderConfig.cs` (`game-server-provider-config.yml`) |
+| Relayed (head-to-head) topology | `ZamboniGameServerProvider/H2HRelay.cs`, `H2HRelayInstance.cs` |
+| Test players / load | `tools/zamboni/ZamboniSynth/` |
+| Hockey Ultimate Team | `documentation/servers/zamboni-hut.md` |
+| Rust orchestrator | `documentation/servers/zamboni-node.md` |
+
+## Layout and how the pieces fit
+
+```
+Blaze server (tools/blazeserver)
+  |  ZProtocol v3: one JSON line per TCP connection (Reserve / Destroy / ResetAll / PlayerJoining / PlayerLeaving)
+  |  (or NodeLink to rinkside-node, see zamboni-node.md)
+  v
+GameServerProvider (in the Blaze process when StartLocalGameServerProvider, else standalone exe)
+  |  one instance per game, a UDP port from PortPool
+  v
+Dedicated  (30 tps relay, in-process)   or   H2HRelay (UDP forward between 2 peers)
+  ^  UDP, DirtySDK-style reliable packets
+Game clients (the recompiled game; players, plus observers over a TCP stream on the same port number)
+```
+
+Project references: `ZamboniGameServerProvider` references `ZamboniDedicated` and the external
+`ZProtocol` project (`../../../../ZProtocol/ZProtocol.csproj`, outside `tools/zamboni`; contains
+`ZProtocol`, `ReserveRequest`, `ZamboniTopology`, response and command packets). `ZamboniSynth` references
+`ZamboniDedicated`. `ZamboniUltimateTeam` references the BlazeSDK projects (`Blaze3SDK`, `BlazeCommon`, `Tdf`)
+and is hosted by `tools/blazeserver/UltimateTeamHost.cs`. All C# projects target `net8.0`, NLog 6.2.0.
+
+`tools/zamboni/README.md` lists the RinkSide fixes over upstream (read it for the "why" of each). Note: its
+lag-kick numbers (unacked over 1 s for 3 s in a row, silent 750 ms) are stale; the constants in `Dedicated.cs` are authoritative
+(see the kick rules below).
+
+Production runs the provider **in the Blaze process** (`StartLocalGameServerProvider: true`, written by
+`tools/deploy/setup.sh`; the `ZamboniConfig` default is `false`) so every relay is an in-process `Dedicated`. See `docs/orchestrator-design.md` section 2 for what exists today.
+
+---
+
+## ZamboniDedicated
+
+### Program.cs (standalone CLI)
+
+`Program.Main`. If `args[0] == "--managed"` it calls `Managed.Run` and exits with its code. Otherwise
+positional args: `tps maxClients port logLevel standalone` (defaults 30, 12, 6767, Info, **true**).
+`logLevel` is an NLog ordinal 0-6. Logging goes to console and `logs/server-<date>.log`
+(`Program.StartLogger`). Runs until Ctrl+C or until `Dedicated.Stopped`. With `standalone=true` the relay
+admits anyone who sends a ConnectionRequest (up to maxClients) and does not call `PlayerLeavingAction`.
+
+### Dedicated.cs: class `Dedicated`
+
+Constructor: `Dedicated(int ticksPerSecond, int maxClients, int port, bool standalone, ulong gameId = 0)`.
+Binds UDP `port` in the constructor (throws `SocketException` if taken). Honours `NHL_DEDICATED_BIND=<ipv4>`
+(answer from that address only; for a second local test stack). `gameId` 0 means no telemetry and no observer
+token match. Public API: `Start()`, `Stop()`, `AddJoiningPlayer(slot, ip)`, `RevokeObserver(name)`, events
+`PlayerLeavingAction(byte slot)`, `PlayStarted`, `Stopped(Dedicated)`.
+
+Threads: `NetworkThread` (`ReceiveLoop`: decode, optional `LagSim`, enqueue into `_incomingPacketQueue`),
+`MainThread` (`MainLoop`: the tick), plus optional `TickLog` writer, observer accept/fan-out threads and
+`LagSim` workers. A `SocketException` ConnectionReset/Refused in `ReceiveLoop` is swallowed (Windows reports
+a closed player's port that way; unhandled it took Blaze down).
+
+Tick (`Dedicated.Tick`), in order:
+1. `_telemetry.Tick`
+2. `ProcessIncomingPackets` (drain the queue: signals, acks, sub-packets)
+3. `BuildAndSendCombinedInputs` (one tick of everyone's input to everyone)
+4. `BuildAndSendCatchUpTick` (if `NHL_DEDICATED_CATCHUP` is not `0`)
+5. `KeepaliveConnections` (resend overdue, sync pings, stall kick)
+6. `KeepObservers`
+7. `CheckLaggingPlayers` (lag/dropout kick)
+8. `CheckSyncVote`
+9. forward expired lobby fragments (`_lobbyGrouper.Expire`)
+10. `LogConnectionStats` (NETSTATS lines)
+11. `_observerStream.Kick()` (one wake of the observers' fan-out)
+
+Tick clock: default loop sleeps until about 1 ms before each deadline. With `NHL_DEDICATED_TICKCLOCK=1`
+`MainThread` runs above-normal priority and `TickClockLoop` uses `TickClock` (see below).
+
+Game-flow state:
+- A player joins: matchmaker calls `AddJoiningPlayer(slot, ip)`; the game's ConnectionRequest from that address
+  takes the next queued slot (`TakeJoiningSlot`) and `CreatePlayer` sends ConnectionAccept and a roster update.
+  `_joiningPlayers` is `Dictionary<string, Queue<byte>>` keyed by `JoinKey`: players behind one router share an
+  address so each address holds a queue; every loopback address collapses to the key `"loopback"` (same-PC
+  tests register 127.0.0.1 from Blaze while the game sends from 127.0.0.2).
+- Ready: each player sends a Readiness sub-packet. When **all** present players are ready: `_matchStartedMs`
+  is set, each player's `MatchStartSequence` is recorded, a Readiness(true) is sent to everyone and to ready
+  observers. Players joining later get their own start sequence.
+- Play started: the first sync record seen after `_matchStartedMs >= 0` raises `PlayStarted` once (the puck
+  drop; the games record only while the clock runs). Blaze times ranked forfeits from it.
+- Input: each `PlayerInputSubPacket` is queued per player (`Player.EnqueueInput`). Each tick every connected
+  player contributes `TakeInputForTick()` (an `Empty` input if none queued). Each recipient gets a
+  `CombinedInputSubPacket` with the **other** players' inputs in slot order plus
+  `RecipientInputsConsumedSinceLastTick` (how many of their own inputs were used). Nothing is sent until some
+  player has ever sent an input; after `SendConsecutiveEmptyTicksAmount` (4) empty ticks sending pauses; after
+  `ServerShutdownAfterNConsecutiveEmptyTicks` (324000 ticks = 3 h at 30 tps) the relay stops.
+- Leave: `RemovePlayer` clears the slot, forgets the sync-vote state, broadcasts a roster update and (non
+  standalone) invokes `PlayerLeavingAction(slot)` (NOTE: invoked without a null check, so a non-standalone
+  relay with no subscriber throws a NullReferenceException on the first leave. `Managed.cs` and
+  `DedicatedInstance` subscribe; `Program.cs` started with positional `standalone=false` does not, and
+  `DedicatedInstance.Stop` unsubscribes right after `Dedicated.Stop()`). When the last player leaves, `Stop()`.
+- Head-to-head: when `_maxClients == 2` and the match started, a player leaving sets `_headToHeadOver`: no more
+  ticks or roster updates (the remaining game crashed when left alone). Blaze ends the game for the other
+  player. Alone, the combined input is the header only (no made-up Disconnected entry).
+- Cleanup (`Cleanup`): Disconnect to all, flush counters, close observer streams, close the socket, end
+  telemetry, close the tick log, join the receive thread (1 s), raise `Stopped`.
+
+Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disables `CheckLaggingPlayers` and
+`CheckSyncVote`; `=vote` disables only `CheckLaggingPlayers`. The two stall kicks in `KeepaliveConnections` are
+**not** gated by this variable and always apply. All lag rules start at match start (or the player's later join):
+
+| Rule | Constant(s) | Value |
+|---|---|---|
+| Stall kick before the match | `StallKickLoadingMs` | 30000 ms silent |
+| Stall kick during the match (`KeepaliveConnections`) | `StallKickMs` | 5000 ms silent |
+| Keepalive sync ping | `KeepaliveMs`, `SyncIntervalMs` | 500 ms idle send; 200 ms after a received packet |
+| Grace after match start | `LagKickGraceMs`, `JoinSettleMs` | 30000 ms from `max(match start, player join)`; and 5000 ms after the player's first ack past the start |
+| Never reached the match | `LoadLimitMs` | kicked 60000 ms after start without acking the first post-start packet |
+| Lagging = oldest unacked packet age | `LagKickUnackedMs` / `LagRecoveredUnackedMs` | 1000 ms to start, below 500 ms to end |
+| Lag kick | `LagKickSustainMs`, `LagKickSilenceMs` | lagging 10000 ms in a row, or silent 5000 ms |
+| Dropout | `DropoutMs`, `DropoutWindowMs`, `DropoutKickCount` | a silence of 1500 ms counts; the 4th within 90 s kicks |
+| Silence logged | `HiccupLogMs` | 300 ms |
+| Sync-vote kick | `SyncVote.OutOfStepKickMs` | 60000 ms out of step (env `NHL_DEDICATED_DESYNC_KICK_MS`, 0 = never drop) |
+
+`Kick(player, why)` logs `LAGKICK ...` at Warn, emits a telemetry `kick` event, sends a Disconnect and calls
+`RemovePlayer`. Grep the log for `LAGKICK`, `DESYNC`, `NETSTATS`, `ENDPOINT`, `LOBBYFRAG`, `INPUTDUMP`.
+
+Catch-up ticks (`BuildAndSendCatchUpTick`): a game that stalled keeps queueing inputs (up to about 61); while
+any player has more than `CatchUpBacklog` (4) pending inputs, one extra round follows every tick in which each
+backlogged player contributes its next input and every other player an `Empty` entry (needs 2+ connected players). No input is skipped or folded; the consumed counts keep every copy
+in step. Off with `NHL_DEDICATED_CATCHUP=0`. Lockstep-sensitive: this changes what the games simulate per tick.
+
+Stranger endpoints: `NoteStranger` logs `ENDPOINT` once per unknown endpoint (first 64) that shares an address
+with a player (likely a NAT port change); counted in telemetry as `endpoint_changes`.
+
+Environment variables read by `Dedicated` (all test/ops knobs; none required):
+
+| Variable | Effect |
+|---|---|
+| `NHL_DEDICATED_BIND` | bind the UDP socket (and observer TCP listener) to this IPv4 |
+| `NHL_DEDICATED_LAGKICK` | `0` no kicks; `vote` only the sync vote |
+| `NHL_DEDICATED_DESYNC_KICK_MS` | sync-vote out-of-step drop time (default 60000; 0 never) |
+| `NHL_DEDICATED_CATCHUP` | `0` disables catch-up ticks |
+| `NHL_DEDICATED_TICKCLOCK` | `1` uses `TickClock` |
+| `NHL_DEDICATED_LOBBY_GROUP` | bytes of a full lobby fragment; enables `LobbyFragmentGrouper` and sizes `LobbyAssembler` |
+| `NHL_DEDICATED_LAG` | `LagSim` profiles (test only; also enables `INPUTDUMP` debug lines) |
+| `NHL_DEDICATED_DUPLICATE` | `1` every connection always gets every packet twice (`ReliableConnection`) |
+| `NHL_DEDICATED_RTT_RESEND` | `1` resend timers follow the measured RTT |
+| `NHL_DEDICATED_TICKLOG`, `_TICKLOG_SAMPLE`, `_TICKLOG_DAYS` | tick log (below) |
+| `NHL_DEDICATED_OBSERVER_KEY`, `_OBSERVER_MAX` | observer stream (below) |
+
+### Player.cs and Roster.cs
+
+`Player`: identifier, `IpEndpoint`, its `ReliableConnection`, `Slot`, `Ready`, the pending-input list with
+weights, lag bookkeeping (`LagSinceMs`, `DropoutsMs`, `InMatchSinceMs`, `MatchStartSequence`, `JoinedMs`) and
+counters (`StarvedTicks`, `Folds`, `InputsReceived`). Input rule (`EnqueueInput`): when the queue's tail is a
+`Supersedable` input (weight below 255), the new input, of **any** kind, replaces it (a "fold", weight +1);
+otherwise the new input appends with weight 1. A `Guaranteed` tail is never replaced.
+Each queue entry stands for N original inputs and the consumed count sent to the owner is the sum of the
+weights of the entries taken that tick (capped at 255). This keeps the owner's game applying the same inputs
+as everyone else's; counting at replacement time desynced copies. Players never receive their own inputs.
+`Roster`: `Mask` (bit i set = slot i present) and `Version` (byte, wraps mod 32, +1 per `UpdateRoster`).
+
+### SyncVote.cs
+
+Judges game-state sync records carried in inputs. A record exists when byte 2 of the input payload has bit
+`0x80`; it is the last 12 bytes: tag byte (a per-copy frame count, ignored), 3 more bytes, then two big-endian
+u32: game state and game time. `Add` keys records by game time; `Judge` (called from
+`Dedicated.CheckSyncVote`) evaluates a time once all players' records are in or after `WaitMs` (2000 ms), and
+only with 3+ players. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
+`back in step`), and are returned for dropping only after `OutOfStepKickMs` out of step. A player with no
+record of its own at a time 3+ others agree on keeps counting as out of step. No majority is logged at most
+every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `src/online/sync_vote.cpp`
+(with 3+ players the game stops rewinding the lobby and leaves it to this vote). The record layout comes from
+the game (as the code comments state: the tag byte comes from `sub_83210970`, which counts the frames a copy ran
+in play and records every 10th; the state is a sum of every player's and the puck's position from
+`sub_835443F8`). The vote goes by state alone; the tag differs between copies that ran one frame more or less.
+These guest functions run in the simulation; the relay only reads their output.
+Test: `tools/test_sync_vote.ps1` / `.cs`.
+
+### Protocol/ (wire format, reliable layer)
+
+Wire format (DirtySDK-style UDP, from analysed captures; big-endian):
+- Header, 8 bytes: u32 `rawSeq` then u32 `ack`. `rawSeq` = `(additionalSubpackets << 28) | (unknown << 24) |
+  sequence(24 bits)`. `PacketHeader.IsSignalPacket` = sequence 1..4; `IsReliablePacket` = sequence >= 256.
+  `ReliableConnection.SequenceMax` = 16777215 (as an ack: "nothing accepted yet").
+- Signal packets (no body; the value rides in `ack`): `SignalType` `ConnectionRequest`=1 (ack = player
+  identifier), `ConnectionAccept`=2, `Disconnect`=3, `ResendRequest`=4 (ack = missing sequence).
+  Types: `ConnectPacket`, `ConnectionAcceptPacket`, `DisconnectPacket`, `ResendRequest`, interface `ISignalPacket`.
+- Reliable body: sub-packet entries. Each entry is `payload [12-byte SyncBlock] kindByte` (kind last; bit
+  `0x40` = `SyncBlock.SyncFlag` says a sync block precedes it). With `additionalSubpackets > 0` earlier entries
+  are followed by a trailing size (1 byte if <= 0xFA else 2 bytes: `251 + (b1 | ((b0-251) << 8))`) and decoded
+  last-first (`PacketDecoder.DecodeReliableSubPackets`). `PacketEncoder` never bundles: the relay sends one
+  sub-packet per packet.
+- `SyncBlock` (12 bytes): reflected timestamp u32, local timestamp u32, reported latency i16, packets since
+  last sync u8, and a size byte (12). Used for RTT and acks of liveness.
+- `SubPacketType`: `Sync`=0x00, `LobbyMessage`=0x01, `PlayerInput`=0x03, `CombinedInputs`=0x04 (outbound only),
+  `Readiness`=0x09, `RosterUpdate`=0x0B (outbound only). The decoder throws on `CombinedInputs`/`RosterUpdate`.
+- `PlayerInputSubPacket`: kind byte (`InputPayloadKind` `Empty`=1, `Guaranteed`=2, `Supersedable`=3,
+  `Disconnected`=4) plus payload.
+- `CombinedInputSubPacket` (encode only): byte consumed count, byte roster version, one 4-bit input kind per
+  other player (packed two per byte), a length byte for every entry except the last, then the payloads.
+  `PlayerCount` is set by the relay but not written to the wire.
+- `ReadinessSubPacket`: two flag bytes + 5 padding bytes (7). `RosterUpdateSubPacket`: version byte + u32 mask.
+  `LobbyMessageSubPacket`: opaque payload (a NetGameLink stream fragment). `SyncSubPacket`: sync block only.
+
+`ReliableConnection` (one per player or observer): outgoing sequence starts at 256 and so does the expected
+incoming one. Keeps unacked packets and their send times. `AcknowledgeUpTo`, `TryAcceptIncoming` (returns the
+gap's first missing sequence; the relay then sends a `ResendRequest`, at most once per 50 ms via
+`RequestResend`). Resends are capped go-back-N bursts: `RetransmitFrom` resends the requested sequence and up
+to `RetransmitBurst` (24) after it, a request the last burst already covers waits `RetransmitRequestIntervalMs`
+(150); `RetransmitOverdue` (every tick) starts a burst when the oldest packet waited `RetransmitTimeoutMs` (300).
+A connection that needed a resend gets every packet twice for `RedundantForMs` (5000). `BuildAndSendSyncPing`
+sends a Sync sub-packet carrying the echo and local timestamp; `OnSyncReceived` feeds `RttEstimator`
+(smoothed, RFC 6298 1/8 gain, `TimeoutMs = max(100, srtt + 67)`). Stats counters (`ResendRequests`,
+`Retransmits`, `Redundant`, `IncomingAccepted/Old/Ahead`, ...) feed NETSTATS and telemetry.
+Outgoing packets pass `LagSim` when enabled.
+
+`LobbyFragmentGrouper<T>` (`NHL_DEDICATED_LOBBY_GROUP=<bytes>`): the game reassembles lobby messages in
+arrival order with no sender field, so two senders' fragments must not interleave. While one sender's message
+is open (a fragment as long as a full fragment keeps it open), other senders' fragments are held; held ones
+release in order. `HoldLimitMs` 500 releases a stalled message. The fragment header layout is unproven
+(experiment D3): a fragment shorter than the full size ends a message (inferred from the code comments).
+
+### TickClock.cs, LagSim.cs, LagProfile.cs
+
+`TickClock(periodMs)`: `WaitNext()` returns how many ms late a tick started when that re-anchored the schedule
+(half a period or more late), else 0. Uses a Windows high-resolution waitable timer (P/Invoke to
+`kernel32`) with a 0.3 ms spin tail, else `Thread.Sleep` plus a 1 ms spin tail. Test and bench:
+`tools/test_tick_clock.ps1`, `tools/bench_tick_clock.cs`.
+
+`LagSim` (test only; `LagSim.Instance` is null unless `NHL_DEDICATED_LAG` parses): per-endpoint network
+trouble on both receive (`Dedicated.ReceiveLoop`) and send (`ReliableConnection.SendRaw`). Spec:
+`<ip>[:port]` then settings, `;` separates profiles; positional `delay,jitter[,loss[,start[,length[,every]]]]`
+and/or named `delay= jitter= loss= start= length= every= burst=<chance>:<mean packets> hitch=<every s>:<ms>
+seed= dir=up|down|both`. `up` is packets to the relay. Jitter is queue-like (no reordering). First matching
+profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not understood` and disables it.
+`LagProfile` is dependency-free so `tools/test_lag_profile.ps1` compiles it alone. Never set in production.
+
+### Telemetry/
+
+- `TelemetrySink` (static): queue of NDJSON lines for the match server's `/api/server/telemetry`
+  (`MaxQueued` 20000, `MaxBatchBytes` 256 KiB). `Enabled` is false until a forwarder turns it on, so a relay
+  run on its own produces no telemetry; in the Blaze process `tools/blazeserver/TelemetryForwarder.cs` enables
+  it and drains it every 10 s. A managed (child process) relay never enables it (inferred from `Managed.cs`:
+  nothing sets `Enabled`). Line format `TelemetrySink.Line`: `{v:1, src, game, ts(ms), kind, ...}`; null fields
+  are omitted. Slots only; never an address or name.
+- `TelemetryUploader`: posts batches (`X-Server-Key` header, `application/x-ndjson`) every 10 s or on
+  `TelemetrySink.Wake`; on any failure it drops the queue (counted) so nothing piles up.
+- `RelayTelemetry` (per relay, tick thread only; created only when `gameId != 0 && TelemetrySink.Enabled`):
+  every `IntervalMs` (10000) a `ticks` line (`interval_ms_p50/p99/max`, `back_to_back`) and a `player` line per
+  slot; events `join`, `ready`, `start` (reason `loaded` or `play`), `kick`, `syncvote`, `leave`, `end`.
+- `PlayerStats` fields per interval: `rtt_ms`, `jitter_ms`, `uplink_gap_max_ms`, `resend_requests`,
+  `retransmits`, `arrival_offset_ms_p50/p95`, `backlog_max`, `folds`, `empty_ticks`, `catchup_ticks_caused`,
+  `silences` (gaps >= 300 ms), `endpoint_changes`. Tests: `tools/test_relay_telemetry.ps1`.
+- Event/line contract and the receiving side: `documentation/servers/matchserver.md` (`tools/matchserver/telemetry.py`).
+
+### Telemetry/TickLog.cs (tick log)
+
+`NHL_DEDICATED_TICKLOG=<dir>` turns it on (default off); `_TICKLOG_SAMPLE` (0-1, default 1) logs that share of
+matches; `_TICKLOG_DAYS` (default 14) deletes older `tick-*.jsonl` when a new log starts. File:
+`<dir>/tick-<game>-<utc yyyyMMdd-HHmmss>-<port>.jsonl`. One JSON object per line, each with `t` (ms on the
+relay clock) and `k` (kind). The tick thread only queues (`MaxQueued` 8192; extras are dropped and counted);
+a `TickLog` writer thread writes. Kinds:
+
+| `k` | Fields |
+|---|---|
+| `setup` | `game`, `port`, `max`, `tps`, `unix_ms` (wall clock at t=0); always first |
+| `join` / `leave` | `slot`, `shared_address` / `why` |
+| `roster` | `v`, `mask` |
+| `lobby` | `slot`, `seq`, `n` (forwarding order), `p` (base64 bytes) |
+| `ready`, `start`, `play` | `slot` (ready); `start` = all ready; `play` = first sync record |
+| `tick` | `n`, `cu` (1 = catch-up), `rv`, `e`: per player `{s slot, k input kind, c consumed count, p base64 payload}` |
+| `observer` | `ev` = `connect`/`join`/`leave`/`snap`, plus `name`, `why`, `x`, `bytes` |
+| `end` | `dropped`; written last; on disk when `Close()` returns |
+
+Tick lines are formatted by `TickLog.Format` from pooled `TickLine` objects (byte-identical to the
+anonymous-object serialisation they replaced). Ticks with nothing sent leave a jump in `n`. The Rust node
+ships these files off-host: `documentation/servers/zamboni-node.md`; the match server stores them
+(`tools/matchserver/ticklogs.py`).
+
+### ObserverStream.cs, ObserverToken.cs (spectating)
+
+Specs: `docs/netcode-research/observer-spec.md`, `docs/spectating-live-join.md`,
+`documentation/online/spectating.md`. Active only when `NHL_DEDICATED_OBSERVER_KEY` is set (`ObserverStream.Open`
+returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64). Observers are **never** in
+`_players`: no slot, no roster bit, no vote, no kick.
+
+- A TCP listener on the same port number as the UDP port (bound to the same address as the relay).
+  Hello line `RSOBS 1 <token>\n`; answer `OK\n` or `NO <why>\n` (`bad-token`, `wrong-game`, `expired`, `full`,
+  `not-a-player`, `bad-size`, `bad-checkpoint`) and close. Max 512 hello bytes, 5 s timeout, 20 hellos per
+  address per minute.
+- `ObserverToken`: `"<gameId>:<expiryUnix>:<mac>:<name>"`, mac = first 32 lowercase hex chars of
+  HMAC-SHA256(key, `"<gameId>:<expiryUnix>:<name>"`). Blaze mints it, the relay checks it with the same shared
+  key (`ObserverToken.Make/Check`, fixed-time compare). `Revoke(name)` (static by game id, or the managed
+  stdin command `revoke`) ends the stream and refuses that name.
+- Frames after `OK` (little-endian: u32 length of what follows, u8 type): `TICK`=1 (u32 relay tick, flags bit0
+  catch-up, roster version, count, then per connected player slot/kind/u16 length/input), `LIVE`=2 (about once a
+  second: newest tick the stream may send), `LOBBY`=3 (lobby messages forwarded once TICK rounds began),
+  `SNAP`=4 (a faceoff checkpoint `RSC1`). A joiner gets the newest SNAP, then the whole log from its first
+  round. Lobby messages forwarded before the first round go to the observer's game over its DirtySDK connection
+  (`PreMatchLobby`, `SendLobby`).
+- Checkpoint uploads: a player's game connects to the same TCP port from its own address with `RSC1 1` (store)
+  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff `x`,
+  which all copies load). Only from player addresses (`IsPlayer`). `CheckpointCompare` compares all players'
+  checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
+- Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
+  a hidden DirtySDK peer (accept, roster, readiness, acks only; a flood over 300 packets/s or 30 s of silence
+  drops it). On loopback a player reservation does not take an observer's address.
+- Performance design: one shared log of pooled 64 KiB blocks (32 MiB in memory, older blocks spill to a temp
+  file), one fan-out thread, non-blocking sends, drop an observer 30 s behind (5 min for a joiner's first
+  catch-up). A taken TCP port disables observers, never the match.
+- `ObserverStream.Hello` (static event) fires on a good hello so Blaze can pin an observer's sign-in to that
+  address (managed relays emit it as the `observer_hello` event).
+- `LobbyAssembler` (in `ObserverStream.cs`): rebuilds whole lobby messages (starting at the literal `gamedata`)
+  from fragments for LOBBY frames: the buffer the game's `osdk` receive (`sub_8320F290`, per the code comment)
+  takes. Layout is a hypothesis (comment in code). UI-independent; it does not change player inputs.
+- Tests: `tools/test_observers.ps1`, `tools/test_observer_relay.ps1` (uses `SynthClient.CombinedLog`).
+
+### Managed.cs, ManagedCommand.cs (child of rinkside-node)
+
+`ZamboniDedicated --managed --port <1-65535> --max-players <1-12> [--tps n (30)] [--log-level 0-6 (2)]
+[--game-id n]`. Parsed by `ManagedArgs.Parse` (all values numeric, unknown flag fails). Runs
+`new Dedicated(tps, maxPlayers, port, standalone:false, gameId)`; NLog goes to **stderr only**; writes no files
+(except the optional tick log via env). stdout is flushed JSON lines (single lock); stdin is JSON lines:
+
+| stdin `cmd` | Effect | stdout reply |
+|---|---|---|
+| `{"cmd":"join","id":u32,"slot":u8,"ip":"<ip>"}` | `AddJoiningPlayer` | `{"ev":"join_result","id":N,"ok":bool}` |
+| `{"cmd":"stop"}`, or stdin EOF | stop | `{"ev":"stopped"}` then exit |
+| `{"cmd":"revoke","name":"<n>"}` | `RevokeObserver` | `{"ev":"revoked","name":"<n>"}` |
+| anything else | ignored | `{"ev":"error","msg":"..."}` |
+
+Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`slot`), `play_started`,
+`observer_hello` (`name`, `ip`), `stopped`. Exit codes: 0 ok (including self-stop), 2 bad arguments, 3 UDP bind
+failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). The design doc (`docs/orchestrator-design.md`
+section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
+`tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
+
+### CheckpointCompare.cs
+
+`Parts` parses an `RSC1` version-2 checkpoint (R, take tick, ordinal, seq, skip counter, 96 bytes of staged
+inputs, archive, sitcom 0x48, line, fight, sync counter, controllers). `Add`/`Judge` group copies per faceoff
+and log differing parts and where bytes part (`Where`). Waits `WaitMs` (5000) for missing copies. Written to
+diagnose faceoff-time divergence (prod game 2901 per the code comment). Client side: `src/online/c1_capture.cpp`,
+`src/online/c1.h` (see `documentation/online/spectating.md`).
+
+---
+
+## ZamboniGameServerProvider
+
+Starts one game server per Blaze game, over ZProtocol v3 (contract A in `docs/orchestrator-design.md`; byte
+format also in `documentation/servers/zamboni-node.md`).
+
+- `Program.cs` (`Main`): standalone exe; optional arg 0 = log level name; console commands `status`,
+  `loglevel [level]`, `exit`. Not used when Blaze links the provider in-process (Blaze constructs
+  `GameServerProvider` itself; see `tools/blazeserver/Program.cs`, `GameServerCommunicator.cs`).
+- `GameServerProvider.cs`: class `GameServerProvider`. `Config` (static) loaded by `InitConfig` from
+  `game-server-provider-config.yml` in the working directory (created with defaults if missing; YamlDotNet,
+  PascalCase keys). `Start()` begins `Listen()`: a `TcpListener` on `IPAddress.Any:ZProtocolPort`; one command
+  per connection; sources must be in `MatchmakingServers` (others: `Blocked packet from`). Wrong `Version` is
+  dropped. Commands (all from `ZProtocol`):
+  - `ReserveInstanceCommand`: take a port from `PortPool` (none: reply `Status.NoCapacity`; Blaze then keeps
+    the game peer hosted); on the first crossing of 80% `PortAlert` logs `PORT_ALERT in_use=.. capacity=..` and
+    sends a `port_alert` telemetry event (via `TelemetrySink` if enabled, else a direct POST to
+    `<MatchServerUrl>/api/server/telemetry` with `X-Server-Key`). `Topology == ZamboniTopology.Dedicated`
+    creates `DedicatedInstance`, any other value `H2HRelayInstance`. Reply `ReserveInstanceResponse` with
+    `GameInstanceInfo(PublicIp or auto-lookup, port)`. (Config.PublicIp `auto` calls an external IP service
+    lazily via `PublicIp`.)
+  - `DestroyInstanceCommand` (by Guid): stop, return port, Ok/Error.
+  - `ResetAllInstancesCommand`: stop and remove every instance whose `GameProtocolVersion` is listed.
+  - `PlayerJoiningCommand`: `instance.AddJoiningPlayer(slot, ip)`, Ok or Error.
+  - `SendAsync(ip, port, command)` (static): used to send `PlayerLeavingCommand` back to Blaze and by Blaze's
+    `GameServerCommunicator` to reach providers.
+  - `PlayStarted` (static event, `RaisePlayStarted`): heard only by an in-process Blaze
+    (`GameServerEvents.PlayStarted`), which uses it to time ranked forfeits from the puck drop.
+- `GameServerProviderConfig`: `MatchmakingServers` (source allowlist; default contains one hard-coded external
+  address plus 127.0.0.1: a freshly generated config trusts that address, see the known-bug list in
+  `docs/orchestrator-design.md` section 11), `PublicIp` (`auto`), `ZProtocolPort` 3737, `PortRangeStart`
+  17600, `PortRangeEnd` 17700 (half-open, so 100 ports), `MatchServerUrl`, `MatchServerKey`.
+- `PortPool`: FIFO queue of ports (freed ports go to the back), `Capacity`, `InUse`, `AlertPercent` 80; `TryTake`
+  reports `alert` once when use first reaches 80% and again only after use dropped below it; `Return`.
+- `GameInstance` (abstract): `Start`, `Stop`, `AddJoiningPlayer`, `InformPlayerLeaving`.
+  `DedicatedInstance` runs an in-process `Dedicated(30, MaxPlayers, port, standalone:false, gameId)`, relays
+  `PlayerLeavingAction` to Blaze at `<reserve source IP>:MatchMakerZProtocolPort` as `PlayerLeavingCommand`
+  (no timeout set on the TCP connect or read, no retry; a failure is logged and dropped) and `PlayStarted` to `GameServerProvider.RaisePlayStarted`.
+  `H2HRelayInstance` wraps `H2HRelay`: a UDP socket that forwards packets between the first two sender
+  endpoints; `AddJoiningPlayer` is true while fewer than two endpoints are known; `InformPlayerLeaving` does
+  nothing.
+- Known upstream bugs (from `docs/orchestrator-design.md` section 11, not fixed): an instance that fails to
+  start stays in `Servers` and leaks its port; `ReadFrameAsync` has no line-length limit (in ZProtocol).
+
+Topology values: `ZamboniTopology` (in the external ZProtocol project). The Rust node maps `0` and `1` to the
+H2H forwarder and `2` to a relay process; the in-process provider treats anything other than `Dedicated` as
+H2H. Production uses `ZamboniTopology: PeerHosted` (written by `tools/deploy/setup.sh`; also the default in
+`tools/blazeserver/ZamboniConfig.cs`) and the dedicated relay for Online Team Play; `VersusOnGameServer`
+(default `false`) puts Versus on the relay too.
+
+### GameInstance.cs and DedicatedInstance.cs (per-file detail)
+
+`tools/zamboni/ZamboniGameServerProvider/GameInstance.cs`: `public abstract class GameInstance`, the base
+for one reserved game server.
+- Init-only properties: `GameId` (ulong), `Guid`, `Topology` (`ZamboniTopology`), `GameProtocolVersion`
+  (string?, matched by `ResetAllInstancesCommand`), `Port` (ushort). Protected init-only:
+  `MatchmakerIpAddress`, `MatchmakerZProtocolPort` (where `PlayerLeavingCommand` is sent back).
+- Abstract: `Start()`, `Stop()`, `AddJoiningPlayer(byte slot, string ipAddress)` returning bool,
+  `InformPlayerLeaving(byte slot)`.
+- Subclasses: `DedicatedInstance` (below) and `H2HRelayInstance`. Created by `GameServerProvider` on
+  `ReserveInstanceCommand` (see the section above).
+
+`tools/zamboni/ZamboniGameServerProvider/DedicatedInstance.cs`: `internal sealed class DedicatedInstance :
+GameInstance`, the in-process dedicated relay (used when `Topology == ZamboniTopology.Dedicated`).
+- Constructor `(ushort port, ReserveRequest request, string matchmakerIpAddress)` copies `GameId`, `Guid`,
+  `Topology`, `GameProtocolVersion`, `MaxPlayers` and `MatchMakerZProtocolPort` from the request, and `Port`
+  and the matchmaker IP from the caller. Nothing starts until `Start()`.
+- `Start()`: `new Dedicated(ticksPerSecond: 30, maxClients: MaxPlayers, port: Port, standalone: false,
+  gameId: GameId)`, then `Dedicated.Start()`, then subscribes `PlayerLeavingAction` to `InformPlayerLeaving`
+  and `PlayStarted` to a private handler that calls `GameServerProvider.RaisePlayStarted(Guid)`. The
+  subscription happens after `Start()` (inferred: an event raised inside `Start()` would be missed).
+  The 30 Hz tick rate is hard-coded here (not from config).
+- `Stop()`: `Dedicated?.Stop()`, then unsubscribes both handlers. It uses `Dedicated!` after the null-safe
+  call, so calling `Stop()` on an instance whose `Start()` never ran throws `NullReferenceException`
+  (matches the "failed start" leak noted above; caller behaviour on that exception is (unknown)).
+- `AddJoiningPlayer(slot, ip)`: false if `Dedicated` is null, else `Dedicated.AddJoiningPlayer(slot, ip)`.
+- `InformPlayerLeaving(slot)` is `async void`: `await GameServerProvider.SendAsync(MatchmakerIpAddress,
+  MatchmakerZProtocolPort, new PlayerLeavingCommand(slot, Guid))`. Being `async void`, an exception from the
+  send is not observable by the caller. The target is the reserve source IP, i.e. Blaze.
+- Class and wire details of `Dedicated` itself: see "ZamboniDedicated" above.
+
+---
+
+## ZamboniSynth (test players)
+
+`tools/zamboni/ZamboniSynth` plays M matches of N fake players against a relay with the relay's own Protocol
+classes. README: `tools/zamboni/ZamboniSynth/README.md`. Used by the rig (`tools/rig_report.py` reads its
+output; `documentation/workflows/testing-and-rigs.md`).
+
+- `Program.cs`: options `--host` (start relays in this process on ports `relay-port + i`), `--matches`,
+  `--players` (2-12), `--seconds`, `--relay-ip`, `--relay-port` (6767), `--client-port` (40000; client k of
+  match i uses `client-port + i*players + k`), `--out` (default `out/synth`), `--desync MATCH:SLOT`. Steps all
+  clients every 33.3 ms (busy-waits the last 16 ms), runs for `--seconds` after all matches start (30 s start
+  timeout), then writes `synth.txt`, `clients.csv` (and `relay.log` with `--host`). Exit 0 if every match
+  started, 1 if not, 2 for usage errors.
+- `SynthClient.cs`: connect (ConnectionRequest every 200 ms), wait for a roster with all players, send
+  Readiness, then one input per step. Every 5th input is `Guaranteed` with a 12-byte sync record that is the same
+  across copies of a match (`state = hash(match, gameTime)`; `--desync` flips bit 0 from game time 20 on); the
+  rest are `Supersedable` random-walk sticks. Behaves like the game: strict in-order receive, a
+  `ResendRequest` on every packet after a gap, burst resend of 24 on a request. Collects tick intervals
+  (`TickIntervalsMs`), resend counts and duplicates; `CombinedLog` optionally keeps every CombinedInputs payload.
+- Environment: the relay in `--host` mode reads the normal `NHL_DEDICATED_*` variables (for example
+  `NHL_DEDICATED_LAG`; see the lag test in the README).
+
+---
+
+## Project files (.csproj, .sln)
+
+All three projects are .NET SDK-style, `OutputType` Exe, `TargetFramework` net8.0, `ImplicitUsings` and `Nullable`
+enabled. NLog is pinned at 6.2.0 everywhere. Build with `dotnet build <file>.csproj` or the `.sln`.
+
+### tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj and ZamboniDedicated.sln
+- Relay executable and library. Only dependency: `NLog` 6.2.0. No project references.
+- Other projects reference this csproj to run relays in-process (`Dedicated`, `ObserverStream`, and so on).
+- The `.sln` holds just this one project (Debug and Release, Any CPU).
+
+### tools/zamboni/ZamboniGameServerProvider/ZamboniGameServerProvider.csproj and ZamboniGameServerProvider.sln
+- Packages: `NLog` 6.2.0, `YamlDotNet` 17.1.0 (config loading, see `GameServerProviderConfig.cs`).
+- ProjectReference to `..\ZamboniDedicated\ZamboniDedicated.csproj` and to `..\..\..\..\ZProtocol\ZProtocol.csproj`
+  (outside `tools/zamboni`; resolve relative to the csproj folder, so it only builds if that checkout layout exists).
+- The `.sln` lists three projects: this one, `ZProtocol` (as `..\ZProtocol\ZProtocol.csproj`, a different relative
+  path than the csproj uses) and `ZamboniDedicated`. Gotcha: the `ZProtocol` path in the `.sln` and in the csproj
+  disagree; the csproj reference is what `dotnet build <csproj>` uses.
+
+### tools/zamboni/ZamboniSynth/ZamboniSynth.csproj
+- Packages: `NLog` 6.2.0. ProjectReference to `..\ZamboniDedicated\ZamboniDedicated.csproj` (needed for `--host`
+  in-process relay mode). No `.sln` in this folder.
+
+## Tests and related scripts (all under `tools/`)
+
+`test_managed_relay_smoke.ps1` (managed relay stdio and exit codes), `test_orchestrator_e2e.ps1/.cs` (node plus
+real relays), `test_relay_net.ps1/.cs`, `test_relay_telemetry.ps1/.cs`, `test_sync_vote.ps1/.cs`,
+`test_tick_clock.ps1/.cs` (and `bench_tick_clock.cs`), `test_lag_profile.ps1/.cs`, `test_observers.ps1/.cs`,
+`test_observer_relay.ps1/.cs`, `test_no_port_topology.ps1/.cs`, `test_node_link.ps1/.cs` (Blaze side of the
+node link), `rig_report.py` (pass/fail per scenario folder; `test_rig_report.py`), `probe_ticks.py`.
+Details live in `documentation/workflows/testing-and-rigs.md`.
+
+## Gotchas
+
+- Lockstep: changes to which inputs go to which tick (`BuildAndSendCombinedInputs`, catch-up ticks, input folds,
+  consumed counts) change what every game simulates and can desync copies. UI-independent; server side only.
+- The relay knows players by exact endpoint (address and port). A NAT port change makes a player's packets go
+  unanswered (`ENDPOINT` log line).
+- `Dedicated` binds its UDP port in the constructor; a taken port throws before `Start()`.
+- Only the relay's own address may answer a game (`NHL_DEDICATED_BIND` for second local stacks).
+- `README` numbers in `tools/zamboni/README.md` for the lag kick differ from the code; trust the constants.
+- A kick means Disconnect plus `RemovePlayer`; the Blaze server then ends or forfeits the game by its own rules.
+- Static state: `LagSim.Instance`, `TelemetrySink`, `ObserverStream.Streams`, `SyncVote.OutOfStepKickMs` are
+  process-wide; with in-process relays (Blaze, `ZamboniSynth --host`) all relays share them.
+
+## Protocol/Packets/** reference (per file)
+
+All under `tools/zamboni/ZamboniDedicated/Protocol/Packets/`, namespace `ZamboniDedicated.Protocol.Packets[.Signaling|.SubPackets]`. These are pure data/serialisation types with no I/O: framing, sequencing and acks live in `Protocol/PacketDecoder.cs`, `PacketEncoder.cs` and `ReliableConnection` (see "Protocol/" above). All multi-byte integers are big-endian. Tick/lockstep content (input payloads) is opaque to these types; they only move bytes.
+
+| Concept | File and symbol |
+|---|---|
+| A whole datagram (header + sub-packets) | `Packet.cs` `Packet` |
+| 8-byte header, bit layout, signal/reliable tests | `PacketHeader.cs` `PacketHeader`, `FromRaw`, `ToRawSeq` |
+| Sub-packet contract | `ISubPacket.cs` `ISubPacket` |
+| 12-byte timing block | `SyncBlock.cs` `SyncBlock` |
+| Connect / accept / disconnect / resend signals | `Signaling/*.cs` |
+| Sub-packet kinds (wire byte) | `SubPackets/SubPacketType.cs` |
+| Client input, relay broadcast, readiness, roster, lobby bytes, sync-only | `SubPackets/*SubPacket.cs` |
+
+### Packet.cs: `Packet`
+Sealed class: `Header` (`PacketHeader`, init-only) and `SubPackets` (`IReadOnlyList<ISubPacket>`, default empty). `ToString` pretty-prints header and each sub-packet (used by packet logging). Signal packets carry an empty list.
+
+### PacketHeader.cs: `PacketHeader`
+Readonly struct. Fields: `AdditionalSubpackets` (0..15), private `Unknown` (0..15, a "meta" nibble; meaning unknown), `SequenceNumber` (24 bits), `Acknowledgment` (u32). The constructor throws `ArgumentOutOfRangeException` for nibbles above 0xF or a sequence above `ReliableConnection.SequenceMax`.
+- Raw word: `rawSeq = (AdditionalSubpackets << 28) | (Unknown << 24) | SequenceNumber`; `FromRaw(rawSeq, ack)` / `ToRawSeq()` convert. The ack is the second u32 and is not masked.
+- `IsSignalPacket` = sequence 1..4; `IsReliablePacket` = sequence >= 256; `SignalType` (nullable) = the sequence cast to `SignalType` when it is a signal. Sequences 5..255 are neither (unknown use).
+- Gotcha: because `Unknown` is private and is not exposed, a decoded header re-encodes with the same nibble only through `ToRawSeq`.
+
+### ISubPacket.cs: `ISubPacket`
+Members: `Kind` (`SubPacketType`), `Sync` (`SyncBlock?`, settable; the optional sync block that rides with the entry), `EncodedSize` (body bytes, excluding sync block and kind byte), `Decode(ReadOnlySpan<byte> payload)` and `Encode(Span<byte> destination, out int bytesWritten)`. The kind byte, the `SyncFlag` bit and the trailing size bytes are written by `PacketEncoder`, not by the sub-packet.
+
+### SyncBlock.cs: `SyncBlock`
+Readonly record struct, 12 bytes (`Size`), `SyncFlag` = 0x40 (set in the entry's kind byte when the block is present).
+Layout: `[0..4)` `ReflectedTimestamp` u32, `[4..8)` `LocalTimestamp` u32, `[8..10)` `ReportedLatencyMs` i16, `[10]` `PacketsSinceLastSync` u8, `[11]` = 12 (the size byte, written by `Encode`, ignored by `Decode`). `Decode(ReadOnlySpan<byte>)` and `Encode(Span<byte>)` are the only methods. Used for RTT (`RttEstimator`) via `ReliableConnection.BuildAndSendSyncPing` / `OnSyncReceived`.
+
+### Signaling/
+Signals are headers only (empty `SubPackets`, `additionalSubpackets` 0, `unknown` 0). The payload value rides in the header `Acknowledgment` field. Each record struct implements `ISignalPacket.ToPacket()`.
+
+| File | Type | Sequence (`SignalType`) | Ack field carries |
+|---|---|---|---|
+| `SignalType.cs` | enum `SignalType` | `ConnectionRequest`=1, `ConnectionAccept`=2, `Disconnect`=3, `ResendRequest`=4 | n/a |
+| `ConnectPacket.cs` | `ConnectPacket(uint PlayerIdentifier)` | 1 | player identifier; `FromHeader(header)` parses it |
+| `ConnectionAcceptPacket.cs` | `ConnectionAcceptPacket(uint PlayerIdentifier)` | 2 | player identifier (no `FromHeader`: outbound only) |
+| `DisconnectPacket.cs` | `DisconnectPacket(uint PlayerIdentifier)` | 3 | player identifier (no `FromHeader`) |
+| `ResendRequest.cs` | `ResendRequest(uint MissingSequenceNumber)` | 4 | first missing reliable sequence; `FromHeader` parses it |
+| `ISignalPacket.cs` | interface | n/a | `Packet ToPacket()` |
+
+### SubPackets/SubPacketType.cs
+`SubPacketType : byte`: `Sync`=0x00, `LobbyMessage`=0x01, `PlayerInput`=0x03, `CombinedInputs`=0x04, `Readiness`=0x09, `RosterUpdate`=0x0B. Direction (from the decoder/Dedicated, see "Protocol/" above): `CombinedInputs` and `RosterUpdate` are relay-to-client only.
+
+### SubPackets/ per type
+| Type (file) | Wire body | `EncodedSize` | Notes |
+|---|---|---|---|
+| `SyncSubPacket` | empty (only the `SyncBlock`) | 0 | `Decode` throws `ArgumentException` if payload is not empty |
+| `LobbyMessageSubPacket` | raw bytes (`Payload`) | `Payload.Length` | Opaque NetGameLink lobby fragment; `Decode` copies, `Encode` writes back |
+| `PlayerInputSubPacket` | `[InputKind byte][Payload...]` | `1 + Payload.Length` | Client input for one tick; also used as the per-player entry inside a combined packet. `Decode` and `Encode` both work |
+| `CombinedInputSubPacket` | see below | formula below | Encode only; `Decode` throws `NotImplementedException` |
+| `ReadinessSubPacket` | `[ready][ready][5 padding bytes]` | 7 | `Decode`: `Ready = p[0] != 0 && p[1] != 0`; the ctor `ReadinessSubPacket(bool)` zero-pads; `Encode` writes both flag bytes then `Padding` |
+| `RosterUpdateSubPacket` | `[Version u8][Mask u32]` | 5 | Built from a `Roster` (`Version`, `Mask`); `Decode` also exists though the relay only sends it |
+
+`InputPayloadKind : byte` (in `PlayerInputSubPacket.cs`): `Empty`=1, `Guaranteed`=2, `Supersedable`=3, `Disconnected`=4. The payload meaning is game-defined (unknown here).
+
+`CombinedInputSubPacket` encoded layout, N = `OtherPlayers.Count` (entries are `PlayerInputSubPacket`, one per other player in roster order (inferred from `Dedicated.BuildAndSendCombinedInputs`)):
+1. byte 0: `RecipientInputsConsumedSinceLastTick`; byte 1: `RosterVersion`.
+2. `ceil(N/2)` bytes of 4-bit input kinds, entry i in nibble `i % 2` (low nibble first) of byte `i / 2`.
+3. `max(0, N-1)` length bytes, one per entry except the last (last length is implied by the remaining bytes); a payload over 255 bytes would overflow this (cast to byte; (inferred) not expected).
+4. The payloads back to back.
+`EncodedSize = 2 + (N+1)/2 + max(0, N-1) + sum(payload lengths)`. With N = 0 (last other player left a head-to-head game) only the 2 header bytes are sent. `PlayerCount` is carried on the object for logging but is not written.
+
+### Gotchas
+- `EncodedSize` excludes the kind byte and sync block; the encoder adds them (see `PacketEncoder`).
+- `ReadinessSubPacket.Decode` indexes `payload[1]`, so a body shorter than 2 bytes throws; ready is true only if both flag bytes are non-zero.
+- Several `ToString` implementations are only for logs; do not parse them.

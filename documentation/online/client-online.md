@@ -1,0 +1,529 @@
+# Client online stack (src/online/, non-spectating, non-GM Connected)
+
+This is the game-side code that makes NHL Legacy's own EA online mode (DirtySock + Blaze client + NetGameDist
+lockstep) run against RinkSide's servers: Xbox Live emulation, redirecting every `*.ea.com` lookup to our Blaze server,
+the UDP game tunnel, friends/invites, roster checks, and every hook that changes how Online Versus, Online Team Play,
+EASHL (Drop-In, Club, Lobby) and HUT online behave between the lobby and the end of a match. It also holds the
+netcode diagnostics (probe, digest, desync trace) and the faceoff checkpoint capture (C1). It all lives in
+`src/online/`; it is compiled into the game exe next to the generated recompiled code and hooks guest functions
+(`sub_XXXXXXXX`) or guest imports (`__imp__NetDll_*`, `__imp__Xam*`). Servers it talks to: [../servers/blaze.md](../servers/blaze.md),
+[../servers/zamboni.md](../servers/zamboni.md), [../servers/matchserver.md](../servers/matchserver.md).
+Spectating and GM Connected files of the same folder are in [spectating.md](spectating.md) and [gm-connected.md](gm-connected.md).
+
+Everything here is inert unless `NHL_ONLINE=1` (set by the launcher) except where a section says otherwise
+(rules hooks key off the joined Blaze game, probe off `NHL_PROBE`; `hut_goalie.cpp` and `hut_store.cpp` are always active;
+a few XNet hooks such as `XNetConnect`, `XNetQosLookup`, `XNetRandom` answer the same whether online is on or not). How hooks are written: [../re/hooking-guide.md](../re/hooking-guide.md).
+Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md),
+[../architecture.md](../architecture.md).
+
+## Where is ...
+
+| Concept or task | File and symbol |
+|---|---|
+| Is online on, server/local IP, tunnel config | `src/online/online.cpp` `Cfg()`, `JoinTunnel`; `src/online/online.h` `Enabled`, `ServerAddr`, `LocalAddr` |
+| Env var reading for online (`NHL_ONLINE*`) | `online.cpp` `Cfg()` |
+| Every `*.ea.com` name resolves to our server | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
+| XLSP site ("gos-core") for DirtySock | `online.cpp` hook `__imp__XamCreateEnumeratorHandle` (msg 0x58039) |
+| Fake "signed in to Live" state, privileges | `online.cpp` `XamUserGetSigninState`, `XamUserCheckPrivilege`, `XnpLogonGetStatus`, `XNetLogon*` |
+| Fake XNADDR / peer address resolution | `online.cpp` `FillXnAddr`, `__imp__NetDll_XNetGetTitleXnAddr`, `__imp__NetDll_XNetXnAddrToInAddr` |
+| UDP peer traffic (replaces the SDK's broken UDP path) | `online.cpp` "Datagram sockets" section: `SendDatagram`, `ReceiveDatagram`, `WatchPendingRecvs`, hooks `NetDll_sendto/recvfrom/WSASendTo/WSARecvFrom/WSAGetOverlappedResult` |
+| Game tunnel (UDP relay through matchserver, 10.66/16) | `online.cpp` `JoinTunnel`, `TunnelReceive`, `TunnelSend`; server side `tools/matchserver/matchserver.py` (`TUNNEL_MAGIC`) |
+| Ping to the server (F1 counter) | `online.h` `ServerPingMs`; `online.cpp` `OnTunnelWelcome` |
+| Friends list in the game, invites, invite picker | `online.cpp` "Friends and invites": `FriendList`, `OnTunnelLive`, `SendInvite`, `__imp__XMsgInProcessCall`, `sub_830D75F0`, `sub_830D74C0`, `__imp__XamShowFriendsUI`; public API in `online.h` |
+| Spectate-by-invite entry (used by spectating) | `online.h` / `online.cpp` `AcceptGameInvite` |
+| GM Connected HTTP headers and port-80 redirect | `online.cpp` `LeagueHeaders`, `LeagueTarget`, hooks `NetDll_send`, `NetDll_connect` (see [gm-connected.md](gm-connected.md)) |
+| Roster version / "latest roster" check | `online.cpp` "OSDK roster check": `sub_831E74F8`, `UseOnlineRoster`, `RestorePlayerRoster` |
+| Tuner set check always succeeds | `online.cpp` `sub_82BCB3C0`, `sub_82BCB480` |
+| 3-minute period length option | `online.cpp` `sub_831ECC80` |
+| EASHL/HUT hub menu items removed | `online.cpp` `sub_831855A8`, `sub_83185758`, `sub_82C43360` |
+| HUT jersey/logo cards, club jerseys, shared club values | `online.cpp` HUT sections (`sub_82F999C8`, `sub_82F999D0`, `sub_82FE5670`, `sub_826F2770`, `sub_826F0128`, `sub_82F7A7E8`, `sub_82F82470`) |
+| HUT store coins only | `src/online/hut_store.cpp` `sub_82F74128` |
+| HUT starting goalie | `src/online/hut_goalie.cpp` `sub_82FCF050` |
+| Sign-in country step wait | `online.cpp` `sub_82E6DF78`, `SignInStarted` |
+| Which Blaze game / mode are we in (EASHL?, relay?, 3v3?) | `src/online/match_rules.cpp` `UpdateMatchRules`, `EashlRules`, `EashlFights`, `TeamPlayGame`, `LobbySession` |
+| No game misconduct for majors (EASHL) | `match_rules.cpp` `sub_83481650` |
+| OTP Club Rules byte forcing per lobby session | `match_rules.cpp` `SetOwnClubRules`, `sub_8313A340`, `sub_8313A320`, `sub_831408C0` |
+| Create Game Session rows: Ejections, Skaters, Club Rules default | `src/online/session_settings.cpp` |
+| Each human starts at the position they picked (lobby sessions) | `src/online/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
+| EASHL 3 on 3 mode, outdoor rink | `src/online/three_on_three.cpp` |
+| EASHL fights need both players' Y | `src/online/fight_rules.cpp` `sub_833C7BA0` |
+| Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0` |
+| 3+ player sync check without lobby-wide rewind | `src/online/sync_vote.cpp` `sub_8320E8C0`, `sub_8320ECA0` |
+| "Update your game" text on protocol mismatch | `src/online/version_refusal.cpp` |
+| Dedicated game after a peer game fails (stale ProtoTunnel) | `src/online/tunnel_reuse.cpp` `sub_82503C18` |
+| Faceoff checkpoint (C1) capture and agreement | `src/online/c1_capture.cpp`, `src/online/c1.h` |
+| Probe (latency, sim CPU, stats upload) | `src/online/probe.cpp`, `src/online/probe.h` |
+| Per-tick state digest CSV | `src/online/probe_digest.cpp` |
+| Desync trace upload | `src/online/desync_trace.cpp` |
+| Layout of a world object's trajectory body | `src/online/trajectory_body.h` |
+| Guest import tracer | `src/online/import_trace.h`, generated `src/online/import_trace.gen.cpp` (from `tools/gen_import_trace.py`) |
+| Where `UpdateMatchRules`/`SetInGame` get called | `src/chat_hooks.cpp` hook `sub_82E972E8` (network pump) |
+
+Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`, `spectate_remote.cpp`, `rink_feed.cpp`
+([spectating.md](spectating.md)); `gmc32*.cpp/h`, `gmc_fixes.cpp`, `gmc_trace.cpp` ([gm-connected.md](gm-connected.md)).
+`src/online/gmc32_patched.gen.cpp` is generated code (a patched copy of GM Connected league code) and is not described here.
+
+## Concepts used throughout
+
+- **Hook forms.** `REX_HOOK_RAW(__imp__X)` overrides a guest *import* (an SDK-implemented kernel/xam/NetDll call); `online.cpp`'s
+  `NHL_SDK(name)` looks up the SDK's own implementation in `rexruntime(rd).dll` (`SdkImport`) so a hook can chain to it
+  (`CallSdk()`). `extern "C" REX_FUNC(sub_XXXXXXXX)` replaces a recompiled *guest function*; `__imp__sub_XXXXXXXX` (declared with
+  `REX_EXTERN`) calls the original. `REX_LOAD_U32/U8/U16`, `REX_STORE_*`, `REX_RAW_ADDR` read and write guest memory (big-endian).
+  A guest function can have only one hook in the whole project (see the comment on `probe::SimPass`).
+- **Online mode (`OSDK_gameMode` Blaze game attribute).** 1 Online Versus (peer hosted; "2-player comm"), 3 Online Team Play
+  (dedicated relay; also EASHL Drop-In when `ClubRules` is set), 5 EASHL Club (relay), 6 HUT online (peer hosted).
+  Source: comments in `match_rules.cpp`, `versus_repeat.cpp`, `docs/netcode-research/facts.md`.
+- **Lockstep sensitivity.** The match is simulated on every console from shared inputs. Anything in the table below marked
+  "sim" must make the same decision on every copy, so those hooks key off Blaze game attributes (shared) not local state.
+- **Guest addresses** (`0x83...`) are in the dumped game image; `sub_XXXXXXXX` names are guest functions. Names are as the code
+  comments establish them; many are unnamed in the code (then "(unknown)" here).
+
+## Environment variables and flags (all of src/online/ in scope)
+
+| Variable | Read in | Meaning |
+|---|---|---|
+| `NHL_ONLINE` | `online.cpp` `Cfg()` | `1` enables the online stack. Unset, empty or `0`: every hook chains to the SDK. |
+| `NHL_ONLINE_SERVER` | `Cfg()` | Blaze server host or IPv4; every `*.ea.com` lookup resolves here. Default 127.0.0.1. |
+| `NHL_ONLINE_IP` | `Cfg()`, `c1_capture.cpp` | This console's address as peers see it; UDP sockets bound to INADDR_ANY bind to it (two copies on one PC use 127.0.0.2 / .3). Unset: primary LAN address (`PrimaryLanIp`). |
+| `NHL_ONLINE_TUNNEL` | `Cfg()` -> `JoinTunnel` | `<host>[:port]` of the matchserver game tunnel (default port 47801). Gives a virtual address in 10.66/16. On no answer it logs a warning and plays direct. |
+| `NHL_ONLINE_TICKET` | `JoinTunnel`, `LeagueHeaders` | Launcher game ticket; proves the account (HELLO, `X-RinkSide-Ticket` header). Never log it. |
+| `NHL_ONLINE_TRACE` | `Cfg()` | `1` logs network/Live diagnostics and first caller of each import; `2` adds per-packet and per-call logs. |
+| `NHL_ONLINE_FRIENDS` | `FriendList` | Dev: `Name1,Name2` fake friends, all online. |
+| `NHL_PROFILE_ID`, `NHL_PROFILE_NAME` | `ProfileIdName`, `Identity` | Name the XUID is derived from (ID wins; fallback "Player"). |
+| `NHL_TUNNEL_DUMP` | `sub_82595D48` | `1` logs the first 4000 tunnel-layer transmit packets (`[tunnel-tx]`). |
+| `NHL_FIND_STRING` | `FindStringOnce` | Dev: logs where the game image holds that text. |
+| `NHL_SESSION_SETTINGS` | `session_settings.cpp` | `0` turns off Ejections/Skaters/Club Rules default changes. |
+| `NHL_SESSION_TRACE` | `session_settings.cpp` | `1` logs view rows and settings flags. |
+| `NHL_TEST_SKATERS` | `ShowSkaters` | `3` (rigs): the first session this copy creates is 3 on 3. |
+| `NHL_3V3` | `three_on_three.cpp` | `1` forces 3 on 3 in any mode (dev). |
+| `NHL_3V3_OUTDOOR_ICE` | `three_on_three.cpp` | `0` turns the ice decal fix off. |
+| `NHL_LOBBY_POSITIONS` | `lobby_positions.cpp` | `0` turns position placement off (lineups still logged). |
+| `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
+| `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | `1` enables repeat-on-Empty for the 2-player comm (off by default). |
+| `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
+| `NHL_C1_DIR` | `c1_capture.cpp` | Also write each checkpoint to `<dir>\c1_<X>_s<slot>.bin`. |
+| `NHL_C1_TEST_SKEW` | `c1_capture.cpp` | Rig only: `<hexoffset>[:<hexmask>]`, flips one archive byte at the first faceoff and sends 400 ms late. |
+| `NHL_PROBE` | `probe.cpp` `g_on` | `1` enables the Phase 0B probe (latency stages, sim CPU, digest, netstats upload). |
+| `NHL_IMPORT_TRACE`, `NHL_IMPORT_TRACE_FIRST` | `import_trace.h` `FirstN` | `NHL_IMPORT_TRACE` set to any value: log the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls of every traced import. Only in builds with `-DNHLLEGACY_IMPORT_TRACE=ON`. |
+
+Env vars used by sibling files (`NHL_DEV_BENCHSEED`, `NHL_DEV_PAD`, etc.) are documented in [../game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md).
+
+---
+
+# 1. `online.h` / `online.cpp` - Xbox Live emulation and the game tunnel
+
+`online.h` is the public API (namespace `nhl::online`); `online.cpp` (about 3070 lines) implements it and all import hooks.
+Included hook sections, in file order:
+
+## 1.1 Config, identity, tunnel (top of file)
+
+- `Config` / `Cfg()`: a function-local static built on first use from env vars (table above). Resolves the server with
+  `ResolveHost`, picks `local` (`NHL_ONLINE_IP`, else `PrimaryLanIp()` which connects a UDP socket to a public address only to
+  learn the outbound route; no packet is sent), and calls `JoinTunnel` if `NHL_ONLINE_TUNNEL` is set. If the tunnel answers,
+  `c.local` becomes the virtual address.
+- `TunnelXuid()` / `XuidForName()`: XUID = `0x0009000000000000 | FNV-1a32(lowercase(name[0..15]))`. Same derivation as
+  `src/profile.cpp` and the server's `xuid_for`; keeps a player's tunnel address stable. `OnlineXuid(offline)` is the
+  `0x0009...` form of an offline profile XUID. `ProfileIdName()` prefers `NHL_PROFILE_ID` (the signup name; stays when the
+  username changes) over `NHL_PROFILE_NAME`.
+- `Identity()` / `IdentityMac()`: FNV-1a 64 over local address + profile name; a locally-administered MAC and machine id so two
+  copies on a PC are distinct consoles.
+- `JoinTunnel(c, spec)`: sends HELLO (`"NHLT"`, kind 1, nonce, XUID, optional ticket) up to 8 times with a 1.5 s receive
+  timeout; WELCOME (kind 2) returns the virtual address (bytes 12..15). Then starts a detached thread that re-sends HELLO
+  every `kPingEvery` (2 s) with an incrementing nonce: it keeps the server registration and each answer is a ping reading.
+- Ping: `NotePingSent`, `OnTunnelWelcome` (smoothed 3:1), `ServerPingMs()` returns -1 (not tunneled), -2 (no answer for 7 s), else ms.
+
+### Tunnel packet kinds seen by the client (header `"NHLT"`, u8 kind, 3 zero bytes; little-endian bodies)
+Authoritative table is the comment above `TUNNEL_MAGIC` in `tools/matchserver/matchserver.py`.
+
+| Kind | Direction | Meaning | Client handler |
+|---|---|---|---|
+| 1 HELLO | out | nonce, XUID, ticket | `JoinTunnel`, keepalive thread |
+| 2 WELCOME | in | nonce, virtual address | `OnTunnelWelcome` (in `TunnelReceive`) |
+| 4 DATA | both | out: dest addr, dest port, source port, payload; in: source addr, source port, dest port, payload | `SendDatagram` / `TunnelReceive` -> `g_tunnel_in[dport]` |
+| 5 / 6 | out / in | friends request / friends list (`u8 count`, 25-byte entries: xuid, flags, name[16]) | `FriendList` / `OnTunnelLive` |
+| 7 | out | invite (`id`, to XUID, session info) | `SendInvite` |
+| 8 | in | invite received (+ optional "what" text) | `OnTunnelLive` -> `g_invites` |
+| 9 | in | invite/message ack (status 0 delivered, 1 not in game, 2 not a friend) | `OnTunnelLive` -> `g_invite_acks` |
+| 10 / 11 | out / in | voice packet | `VoiceSend` / `nhl::voice::OnTunnelPacket` (`src/voice.h`) |
+| 12 / 13 | out / in | voice join / roster | same |
+| 14 | out | message to friend (GM Connected "Invite Friends") | `SendMessageTo` |
+| 15 | in | message / league invite | `OnTunnelLive` (league invite, `Invite::league`) |
+
+`TunnelReceive` (one detached thread, started by `StartTunnelReceiver`, which several paths call lazily) demultiplexes by kind.
+Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
+
+## 1.2 Sockets and NetDll hooks
+
+- Macros `NHL_TRACE_IMPORT(fn, level)` and `NHL_SOCKET_IMPORT(fn, level)`: pass-through hooks with tracing. The socket variant also
+  forwards the host winsock error to the guest (`ForwardWsaError`), because the SDK returns SOCKET_ERROR without setting the
+  guest's last error (a non-blocking connect/recv otherwise looks like a hard failure instead of WSAEWOULDBLOCK).
+  Hooked this way: `WSAStartup/Cleanup`, `XNetStartup/Cleanup`, `shutdown`, `setsockopt`, `getsockopt`, `ioctlsocket`, `listen`,
+  `accept`, `getpeername`, `select`, `XNetDnsRelease`, `XNetQosListen/Release`, `XamShowSigninUI`, `XamShowMessageBoxUI(Ex)`,
+  `XamUserAreUsersFriends`, `XamUserGetMembershipTierFromXUID`, `XamUserGetOnlineCountryFromXUID`, `XexCheckExecutablePrivilege`.
+- `NetDll_recv` / `NetDll_WSARecv`: also feed `nhl::lobby_pictures::SawNetworkData` (which online players' names the game received).
+- `NetDll_socket`: remembers datagram sockets (`g_dgram_sockets`) and starts the tunnel receiver.
+- `NetDll_bind`: with `NHL_ONLINE_IP` set, UDP INADDR_ANY binds to it (TCP, i.e. the Blaze connection, keeps the default route).
+  If a bind of the game's fixed UDP port fails while tunneled (Linux Proton: port 1000 is privileged; or another program holds
+  it), it re-binds to any port and remembers the asked port as the socket's *tunnel port* (`SetTunnelPort`); `getsockname`
+  (`NetDll_getsockname`, an SDK stub otherwise) and the tunnel packets report the asked port.
+- `NetDll_getsockname`, `NetDll_closesocket`, `NetDll_WSAWaitForMultipleEvents` (fixes the SDK's wait-all/any inversion and
+  absolute timeouts): hooked because the SDK versions are stubs or wrong.
+- `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; answers XLIVEBASE `XStringVerify` (msg 0x5000C)
+  with "all strings pass" (a new Ultimate Team club name was refused before). `XMsgCancelIORequest`: completes a pending request
+  with ERROR_CANCELLED instead of the SDK's block-forever wait (a Play a Friend host once froze at the puck drop).
+- `XMsgInProcessCall`: only XLIVEBASE 0x58020 (friends enumerate) is handled; others chain to the SDK.
+
+## 1.3 Address resolution and XNet (how connections are redirected)
+
+| Hook | What it does |
+|---|---|
+| `XNetDnsLookup` | Name ending `ea.com` -> `Cfg().server`; others -> real DNS. Writes a guest `XNDNS`. |
+| `XamCreateEnumeratorHandle` | For XTitleServerCreateEnumerator (msg 0x58039) returns one `XTITLE_SERVER_INFO` named `gos-core` at the server (how DirtySock finds EA's XLSP site). Others -> SDK. |
+| `XNetServerToInAddr` | A site address (or none) maps to the server; a loopback site maps to the real server when the server is not on this PC. Always logs (rare). |
+| `XNetGetTitleXnAddr` / `FillXnAddr` | Reports a static+gateway+DNS+online XNADDR: ina=inaOnline=`Cfg().local`, port 3074, per-instance MAC. |
+| `XNetXnAddrToInAddr` | Our own XNADDR -> local; a peer -> its LAN `ina` if same /24, tunnel (10.66/16) or no online address, else its `inaOnline` (public address the Blaze server saw). Sets `g_last_peer`. |
+| `XNetConnect`, `XNetGetConnectStatus`, `XNetUnregisterInAddr`, `XNetGetEthernetLinkStatus` | Always succeed / connected / active 100 Mbps full duplex. |
+| `XNetRandom`, `XNetCreateKey`, `XNetRegisterKey`, `XNetUnregisterKey` | Real random bytes (the SDK fills a constant 0xBB, making both peers' nonces equal); fake keys; register/unregister no-ops. |
+| `XNetQosServiceLookup`, `XNetQosLookup` | Return a fake successful `XNQOS` (`FakeQos`: 10 ms rtt, 5 MB/s). |
+| `XnpLogonGetStatus`, `XNetLogonGetMachineID`, `XNetLogonGetTitleID` | Logged on (0) when online, else `XONLINE_E_LOGON_NOT_LOGGED_ON`; machine id `0xFA...` from `Identity()`; title id from the kernel state. |
+| `XamUserGetSigninState` | Returns 2 (signed in to Live) for user 0 or 0xFF when online and the SDK reports any sign-in (nonzero). |
+| `XamUserCheckPrivilege` | Everything allowed online. |
+
+### Datagram path (peer game traffic)
+- DirtySock CommUDP/VDP sockets use native handles directly. `SendDatagram` rewrites the destination: DirtySock reaches peers
+  through the XLSP mapping, so the wire address is the Blaze server's (or 127.0.0.1) and is redirected to the real peer
+  (`g_last_peer`, or `PeerFor(t_tunnel_client)` for a host with 2+ clients). Ports 17500-17999 are the server's own (QoS and
+  dedicated game servers) and are not redirected. Tunnel addresses (10.66/16) are sent wrapped as kind 4 DATA.
+- `LearnPeer` keeps each address's first 24 packets (48 bytes each); `PeerFor(client_id)` searches them for a ProtoTunnel client id
+  (the connect header carries it in the clear) so a host with several clients answers each by address.
+- `sub_82595A78` (ProtoTunnel send): sets `t_tunnel_client` (the tunnel's remote client id) for the duration of the call so
+  `SendDatagram` can pick the right peer. Runs in the network layer, not simulation. `sub_82595D48` (ProtoTunnel's pre-encryption
+  buffering of one packet) only logs when `NHL_TUNNEL_DUMP=1`.
+- Receives: `WSARecvFrom` completes immediately if a packet is queued; otherwise a `PendingRecv` is stored and the watcher thread
+  (`WatchPendingRecvs`, select with 5 ms timeout, or the tunnel receiver waking it) signals the guest event.
+- Adapted from 3on3ArcadeRecomp's `nhl3on3_net.cpp` (MIT) per the file comment.
+
+## 1.4 Friends, invites, sessions
+
+- `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: `FriendList()` sends kind 5 and waits 1.5 s for kind 6; entries
+  written as `XONLINE_FRIEND` (0xC4 bytes, `WriteFriend`), presence text "Playing RinkSide". Title id constant `kTitleId = 0x454109EC`.
+- `OnSessionRequest` (XGI 0xB0010 create / 0xB0011 delete): fills a host session's `XSESSION_INFO` (random XNKID with
+  XNET_XNKID_ONLINE_PEER bit, our XNADDR, key) and tracks it in `g_sessions` / `g_presence_session` (what an invite carries).
+- `sub_830D75F0` (XInviteSend wrapper): sends each invitee through the server (`SendInvite`, repeats up to 5 times until acked)
+  and `MarkFriendGame`. `sub_830D74C0` (XInviteGetAcceptedInfo): returns the accepted invite (`g_accepted`).
+- `XamShowFriendsUI`: SDK stub; the hook opens the overlay picker (`OpenInvitePicker`) only if the right stick reached the game
+  within `kInviteButtonWindowMs` (1 s) (`NoteInviteButton`), because the game also calls it unprompted ~1 s after any lobby.
+- `XamShowMessageComposeUI`: sends the text as kind 14 messages (GM Connected Invite Friends).
+- Public API (`online.h`): `PendingInvite` / `AnswerInvite` (F1 overlay Friends tab; accepting broadcasts
+  `XN_LIVE_INVITE_ACCEPTED` 0x02000002 so the game joins), `AcceptGameInvite(game_id)` (spectating: fake inviter tag `"RSWP"<<32 | game_id`
+  that Blaze reads as the game id, `GameManager.cs FindByInviter`), `InvitePickerOpen/Friends/InviteToGame/CloseInvitePicker`,
+  `OpenInvites` (opens the picker), `LeftStickInvites` (left stick on an online game-setup screen opens the picker; `OnAssetOpen` tracks the screen through
+  `\screens\online\gamesetup\`), `HasInviteSession`, `InFriendGame` (an invite sent/accepted marks the game for 3 minutes;
+  the overlay only offers engine tunables there), `SetInGame` (called by the network pump), `VoiceTunnel` / `VoiceSend` (voice over the tunnel, kinds 10-13), `PinnedLocalAddr` (`NHL_ONLINE_IP` was given).
+- Used by: the overlay (`src/overlay*`, F1), `src/input_block.cpp`, `src/chat_hooks.cpp`, spectating.
+
+## 1.5 GM Connected plumbing that lives here
+`g_league_sockets` marks sockets connected to the league service (port 80 at the server); `NetDll_send` prepends
+`X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and `X-RinkSide-Ticket` headers to each request start (`IsRequestStart`) on those sockets.
+`NetDll_connect` redirects a port-80 connect to loopback/any to the server (`LeagueTarget`) when the server is not local,
+and calls `nhl_gmc32_enter()` (src/online/gmc32.h). Details: [gm-connected.md](gm-connected.md).
+
+## 1.6 Roster check (Online Versus needs "the latest roster")
+- Hook `sub_831E74F8(checker, url, ver, csum)`: before the original, `UseOnlineRoster` swaps the in-memory roster for the built-in
+  online roster (exported at boot by `sub_82A14F40` when called from 0x829CD73C: `SaveBuiltinRoster`) so every player searches with
+  the same roster version; afterwards a server version string that is empty returns 1 (waved through). The comparison with a joined
+  game's `OSDK_rosterVersion` stands, so players with different rosters never share a match.
+- Roster version = `sub_82A08100` (checksum of roster tables). Load: `sub_82A150B8` then `sub_827AE8F8` again.
+- The player's own roster is kept (`g_player_roster`, or the roster save that was loaded: hooks `sub_82BB6F98` / `sub_827AE8F8`
+  from 0x82BB702C) and loaded back at the main menu: `OnAssetOpen` sees `nhlmainmenubackground.big`, then the hook on
+  `sub_8314E1A0` (front-end task update, game thread) calls `RestorePlayerRoster` once out of every Blaze game (`g_in_game`).
+- Gotcha: custom rosters are offline only; online always runs the one built-in roster. Tools: `tools/roster_default.py`,
+  `tools/roster_xbox.py`.
+
+## 1.7 Other front-end hooks (UI only unless noted)
+| Hook | Purpose |
+|---|---|
+| `sub_831ECC80` (setting registration) | Adds a 3 minute option before 5/10/15/20 for setting 1 (period length; label key `3MIN` added by `tools/roster_default.py`). Also calls `BeforeSettingRegistered` (section 2). |
+| `sub_82BCB3C0` / `sub_82BCB480` | Tuner-set "not current" and "download failed" (r5 != 1) are turned into the "success" event `sub_82BCB360`; online only. Spectators' loading otherwise stopped at "Dynamic Ratings could not be downloaded". |
+| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps only Play Game (0) and My Team (2). |
+| `sub_82E6DF78` | OSDK sign-in task: sets `g_sign_in_started` (`SignInStarted()`), and ends the 20 s wait for the country once the Live user-info request (NetConnStatus `'xnfo'`) is not `'~inp'`. |
+
+## 1.8 HUT hooks (gameplay-adjacent; HUT is peer hosted, mode 6)
+These run in the front end and the pre-game setup; the ones marked sim-relevant must give the same result on both consoles.
+
+| Function | What it is | What the hook changes | Sim relevance |
+|---|---|---|---|
+| `sub_82F999C8` | card record: custom subtype (+672) | when the game's value is 0, derives the kind from DBID (+616): logo 6000000-6099999 -> 1, home jersey 6300000-6399999 -> 2, away 6400000-6499999 -> 3 (kind 4, arena, is not derived) | UI |
+| `sub_82F999D0` | card record: asset (+680) | logo -> team (+676); jersey -> byte at card+88 | UI |
+| `sub_82FE5670` | describes a card for My Collection | sets ASSET_ID string (logo team id, or jersey picture name via `sub_82F720E0`) | UI |
+| `sub_826F2770` | ION_Uniform.GetIDs(team, filter, column, order) | a HUT club (team >= 100000) lists its kits' NHL jerseys (`ClubJerseys`) | UI, but decides the uniforms played in (both consoles read kits from the server) |
+| `sub_826F0128` | ION_GameSetup.GetUniform(side) | maps a club kit to its NHL jersey (`KitJersey`) | same |
+| `sub_82F7A7E8` | hands out a club's stadium + share for a game | online: local club's share is rounded the way the sender (`sub_82F7B0E0`) truncates it (`int(share*100)*0.01`) so both consoles agree | sim (pre-game inputs) |
+| `sub_82F82470` | recomputes a club game record's chemistry | for HUT clubs 130000 vs 130001 copies the lineup's chemistry (+38036+72, 160 bytes) over the game's (+38268+72) | sim (opening-faceoff desync fix) |
+| `sub_82FCF050` (`hut_goalie.cpp`) | rolls "backup goalie starts" (manager +6816) | forces the byte to 0 so the club's starter starts | pre-game; both copies run it |
+| `sub_82F74128` (`hut_store.cpp`) | does the Marketplace offer for pack type exist | returns 0 so packs are coin-only | UI |
+
+Club ids: 130000 local user's club, 140000 single-player opponent, 130001 the online opponent (`online.cpp` comments).
+
+## 1.9 Gotchas (online.cpp)
+- `Cfg()` is evaluated once; changing env after the first call has no effect. It blocks up to ~12 s at startup if `NHL_ONLINE_TUNNEL`
+  is set and the server does not answer (8 attempts x 1.5 s).
+- The tunnel receive thread starts lazily (first datagram socket, friends request, voice, ping query). `ServerPingMs()` starts it.
+- `thread_local` state: `t_tunnel_client` (set by the `sub_82595A78` hook, read by `SendDatagram`) and `g_seasons_menu` (set by the
+  `sub_831855A8`/`sub_83185758` hooks, read by the `sub_82C43360` hook). Outside those hooks the values are 0/None.
+- The roster swap runs on the game thread inside `sub_831E74F8`; the restore runs inside `sub_8314E1A0` between task updates.
+- Two hooks on one function are impossible; the probe's pass timing for `sub_828ADFD8` goes through `src/sim_sync_jobs.cpp` for that reason.
+
+---
+
+# 2. `session_settings.cpp` - Create Game Session rows (Ejections, Skaters, Club Rules)
+
+Purpose: the Team Play lobby's Create Game Session screen gets (a) OTP Club Rules on by default, (b) an **Ejections** row (off by
+default) under Penalties, (c) a **Skaters** row (5 or 3, "Format" in the UI) under Club Rules. UI/setup only, but the resulting
+Blaze game attributes feed the simulation rules (section 3).
+
+Mechanism (read the file's header comment for the table addresses): the game registers online settings 0..26 through
+`sub_831ECC80(settings, id, count, values[], labels[], any, any label)`. A setting registered later than a view is built is in no
+view, so RinkSide reuses unused Arena settings: **21** (`godTournyRND`, attribute `GodMatchupTournyRound`) becomes Ejections
+(attribute `"Ejections"`, 0/1 labelled `TXT_OFF`/`TXT_ON`, default 0), and **20** (`godTournyID`) becomes Skaters (attribute `"Skaters"`,
+values 5 / 3 labelled `TXT_SKATERS_5` / `TXT_SKATERS_3`, default 5). Texts `TXT_EJECTIONS(_HELP)`, `TXT_SKATERS(_HELP)(_5/_3)` come from
+`tools/roster_default.py`.
+
+| Symbol | Role |
+|---|---|
+| `nhl::online::BeforeSettingRegistered(ctx, base)` | Called first by the `sub_831ECC80` hook in `online.cpp`. Sets Club Rules default (setting 8) to 1 once; remembers the TXT_OFF/ON keys from Created Plays (setting 6); rewrites registration args for settings 20 and 21. |
+| `DefineEjections`, `DefineSkaters` | Patch the game's read-only tables (`kKeys 0x83A968C8`, `kLabels 0x82179FC0`, `kHelp 0x8217A030`, `kDefaults 0x82179F50`, and every copy of the attribute table in `kAttributeTables[]`) with `VirtualProtect` through `StoreImage`; refuse (warn) if the slot is not the expected Arena setting. |
+| `sub_831E99E8` (OTP views builder) | Sets `g_otp_views` while it runs. |
+| `sub_831E76E0(view, key, visible, enabled, ?, allowed, default)` | While `g_otp_views`: Club Rules (`CLBRULE`) default 0 -> 1 in session views (a default of -1 means a search "any" view and is left); after it, adds the Skaters row after `CLBRULE` and the Ejections row after `GPEN`. Also calls `RoomView` (trace) for `O_V_ROOM`. |
+| `sub_8327BD60` (settings adaptor SetContext) -> `StartClubRulesOn` | In `O_V_ROOM` / `OCS` views starts Club Rules at its default (on) each time the screen opens. |
+| `sub_8327BE20` (GetSettingsArray) -> `ShowEjections`, `ShowSkaters` | Copy flags bytes +12 (changeable), +13 (shown), +56/+57 (sent as attribute) from Penalties / Club Rules to the new settings; Skaters moves right after Club Rules, is hidden and reset to default when Club Rules is off, makes Period Length follow Skaters (3 on 3: 3 min; 5 on 5: 5), and caps Max Number of Players (`O_MAX`) at 8 for 3 on 3. `NHL_TEST_SKATERS=3` forces 3 once. |
+| `sub_8326AAB0` (matchmaking CreateSession) | Re-applies `ShowEjections`/`ShowSkaters` right before the session is made; trace only otherwise. |
+| `sub_8326E018`, `sub_8326E078`, `sub_832C19B0` | Trace-only (`NHL_SESSION_TRACE=1`) wrappers. |
+
+Struct offsets (settings adaptor `+24` group, `+28` view; view `+52` name; group `+32` data array, `+36` count; setting `+12/+13/+56/+57` flags,
+`+20` key, `+52` value object whose `+48` is the value count, `+52` the current value, `+56` the default) are in the comments.
+Related: [../servers/blaze.md](../servers/blaze.md) (the server persists these as game attributes `Ejections`, `ClubRules`, `Skaters`).
+
+---
+
+# 3. `match_rules.cpp` - what mode is this match, and EASHL rules
+
+`nhl::online::UpdateMatchRules(ctx, base, game)` is called every network pump from `src/chat_hooks.cpp` (hook `sub_82E972E8`, when
+the caller is the pump) with the joined Blaze game object (0 for none). It reads the game's attribute list (`Attribute()`: sorted
+24-byte entries from `u32[game+0xD8]` to `u32[game+0xDC]`) and derives, identically on every console:
+
+| Attribute read | Meaning |
+|---|---|
+| `OSDK_gameMode` | 5 Club (`kModeClub`), 3 Team Play (`kModeTeamPlay`) |
+| `ClubRules` | `"abstain"` (plain Team Play), `"0"`, `"1"`, or other (EASHL Drop-In search values) |
+| `Ejections` | `"0"` (EASHL rules: majors keep playing) or `"1"` (standard: misconducts eject) |
+| `Skaters` | `"3"` for 3 on 3 |
+| `RSOBS/RSREL/RSDLY/RSMODE/RSWCH` | spectating (passed to `nhl::observer::OnGame`, see [spectating.md](spectating.md)) |
+
+Derived state, accessors in `online.h`:
+- `EashlRules()`: `mode == 5`, or Team Play with ClubRules set (not abstain); in Team Play (mode 3) an `Ejections` of "0"/"1" overrides that: `eashl = (Ejections == "0")`.
+  Server counterpart: `tools/blazeserver/ResultForwarder.cs IsEashl`.
+- `TeamPlayGame()`: mode 3 or 5 (the dedicated relay's games; used by the desync trace and 3v3).
+- `EashlFights()`: mode 5, or mode 3 with ClubRules neither empty, "abstain" nor "0".
+- `SetThreeOnThreeSession(mode==3 && ClubRules=="1" && Skaters=="3")`.
+- `LobbySession()` / `LobbySessionClubRules()`: a lobby session is mode 3 with ClubRules "0" or "1" (returns 0/1; -1 otherwise).
+- Logs one line per change: `[match-rules] game ...`.
+
+Hooks:
+| Function | What it is | Change | Sim? |
+|---|---|---|---|
+| `sub_83481650(rules, player, penalty type)` | returns 32 (game misconduct) for some penalty types when a major is called (caller `sub_83485BD0`) | In an EASHL game answers 0: the 5 minutes stay, then the player plays on (a human who sat out a major previously never came back) | **sim** (decided from shared Blaze attributes) |
+| `sub_8313A340(_, on)`, `sub_8313A320` (vtable +44 setter) | set the game's own OTP Club Rules bytes (setup at `0x83C172E0`, +8 setting, +9 "has been on") as a copy makes/joins a session | After the originals, `SetOwnClubRules` forces +8 = 0 and +9 = 1 (Club Rules on) or 0 (off) for lobby sessions, so every copy agrees | sim-adjacent: affects the native lobby exchange and loading |
+| `sub_831408C0` | reader behind `ION_GameSetup.IsClubRulesEnabled` | Returns the session's Club Rules in lobby sessions | UI and setup |
+
+Why it exists (long history in the file header): 0.24.1 overrode only the screens' reader so the native code disagreed and the host
+sat on "Please Wait"; 0.25.0 gave every copy Club Rules on and matches of 3+ players crashed while loading (call to 0 in `sub_82E78C30`);
+0.25.1 kept both off and lost the native EASHL lobby exchange (pros, locked positions). Current rule: Club Rules on = +8 0 / +9 1, off = 0/0
+after both setters and whenever the session is known. Do not change without reading that comment.
+
+---
+
+# 4. `lobby_positions.cpp` - every human starts at the position they picked
+
+Problem: the native lineup gives a joining human the first free entry of their team (`sub_829D8E90`), ignoring the side select pick.
+With the native Club Rules exchange disabled in lobby sessions (section 3), nothing placed them. Fix (only when
+`LobbySessionClubRules() == 0`, i.e. a lobby session with Club Rules **off**, and `NHL_LOBBY_POSITIONS` not `0`):
+
+1. `nhl::online::OnAptTrace(text)` (called from `src/diag_hooks.cpp`, the Apt trace callback) parses three trace lines of the side
+   select's start loop: `GetUserByAdaptorData: user = <name>`, `NHLOTPUser::GetPosition: position: <n>`, `nPlayerLib::setPositionLock`
+   -> `g_picks[gamertag] = position` (log `[lineup] pick:`). `::OnStartGameSuccess` clears picks.
+2. Hook `sub_8313D6F0` (controller pass, setup state 3, once a match): swaps picks out, logs both lineups (`LogLineups`), and for each
+   team's lineup calls `Place`, which moves each human into the entry of their picked position (entry index = position: C 0, RW 1, LW 2,
+   RD 3, LD 4, G 5), holds them to its roster player (`+0x28`: C 1, RW 2, LW 0, RD 13, LD 12, G 18), and lets other humans/CPUs fill free entries.
+3. Lineup location: `u32[0x83BFE99C]` (game data `gd`), team lineup `u32[gd + 0x68 + 4*team]`, six 48-byte entries; entry +0 owner
+   (0xFFFFFFFF CPU, 0 local, index<<8 remote), +4 gamertag.
+`nhl::online::LogLineup(base, why)` is the public logger, called from `c1_capture.cpp` at each match's first faceoff.
+Sim relevance: **sim** (changes the lineup on every copy alike, from arbitrated picks); runs at setup, not per tick.
+
+---
+
+# 5. `three_on_three.cpp` - EASHL 3 on 3 mode
+
+Full feature description (parts table, engine counters, dev flags): [../../docs/eashl-3v3.md](../../docs/eashl-3v3.md). In this file:
+- `ThreeOnThree()` = `NHL_3V3=1` or the joined game says Skaters 3 (`SetThreeOnThreeSession`, from `UpdateMatchRules`).
+  `ThreeOnThreeOutdoorIce()` = that unless `NHL_3V3_OUTDOOR_ICE=0`.
+- `sub_832F0240` (`ION_GameSetup.IsSelectPlayNowOnBoot`): in a Team Play game answers only whether this is a 3 on 3 session (the game's
+  own value is a profile setting, which blocked RD and a wing in 5 on 5), so Team Play's position check offers C, D and one wing
+  (`tools/ui_patch.py three_on_three_positions`). Front end.
+- `sub_836110E8` (arena stadium id): 3 on 3 plays in stadium 700 (Winter Classic outdoor) unless 254 (practice) or negative. Rendering/loading.
+- `sub_8369D298(slot)` (loads an ice piece decal): sets look+124 (center ice) to 510, blanks ad slots 3..18 (so frost is drawn under them),
+  restores after the call. `src/loose_tree_device.cpp` serves the blank ads / `centerlogo_510` opaque (`kOutdoorIceDecals`).
+- The 3 on 3 strength itself is in `src/overtime.cpp` (`SetBoxStrength`, `KeepSlots`) and is **sim**; it is only gated by `ThreeOnThree()`.
+
+---
+
+# 6. `fight_rules.cpp` - EASHL fights need both players' Y
+
+Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **Sim** (fights are lockstep; Y presses are shared input).
+- `sub_833C7BA0(player, ?, ?, opponent, reason, ..., hit)`: the single entry that offers a fight (the "Fight? Y" prompt). If the call's
+  return address is one of the automatic offer sites in `kAutomatic[]` (`0x83596B30` in `sub_83596948` hit; `0x833D8F8C` in `sub_833D8DF0` fighter search;
+  `0x83477DFC` in `sub_83477BA8` hit event; `0x83478460` / `0x8347863C` in `sub_83478358` / `sub_834784D8` goalie contact), the offer is suppressed (returns 0)
+  unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (120 input updates, ~2 s). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
+- `sub_83522198(player, ...)` (human input update): counts updates per player (`g_y[32]` ring). `sub_8330EAB0(input, action, ...)`: when
+  action 30 (the fight button) returns true from the call site `0x83522FEC`, records the Y press (player in r28).
+- `NHL_FIGHT_TRACE=1` logs offers and presses.
+
+---
+
+# 7. `versus_repeat.cpp` - late input repeats in Versus/HUT
+
+Opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
+Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what input is consumed, so both copies must have it on).
+- Problem: the 2-player comm drops Empty entries, so on the relay one late input stalls both games. The multi comm repeats the last wire bytes.
+- Hooks: `sub_8320F170(comm)` (the StartMatch reset) clears state and sets `g_on`; `sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len)` re-implements
+  the 2-player query by calling `sub_82583288` itself, keeping kinds, opening a start gate once both slots sent a non-Empty (`[versus-repeat] start gate open`),
+  saving each slot's last bytes for kinds 2/3, and re-posting them on kind 1 (Empty). `dist` fields: `+0x5D8` local index, `+0x5DC` players, `+0x5E0` set by the first
+  CombinedInputs packet (0 = peer hosted: untouched). Logs a repeat count every 1800 packets.
+
+---
+
+# 8. `sync_vote.cpp` - sync check with 3 or more players
+
+Background: records of 12 bytes (tag, 3 bytes, state, game time) per player in a 1280-entry ring; only the checker copy (player slot in the byte at `0x83918BF1`, the host) compares
+them and on a difference counts a desync and everyone rewinds; the 5th disconnects everyone. A lagging copy therefore rewound the lobby.
+- `sub_831417E0(manager)` (per-frame sync check): returns immediately for an observer (`nhl::observer::On()`), else stores `g_manager` and calls the original.
+- `sub_8320E8C0(ring, count, list)` (compare): result 0 not all in, 1 equal, 2..4 differ. With >= 3 players the hook logs `[sync-vote]` (who differs) and forces result 1
+  (no rewind); with 2 players the game's check stands (logs `[sync-check]`). Counts compared/differed every 100.
+- `sub_8320ECA0(queue, buffer, size)`: after the original, the checker copy also copies its records into its own input (frame +464, size r29) when >= 3 players,
+  so the relay (`tools/zamboni/ZamboniDedicated/SyncVote.cs`) has everyone's and can drop whoever disagrees with the others.
+- **Sim-adjacent:** it changes whether a rewind happens (state restore), and must be consistent across copies, which it is since all copies decide by player count.
+
+---
+
+# 9. `version_refusal.cpp` - "client version out of sync" text
+
+Blaze refuses a new game with `GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH` (`0x000A0004`) when a slot is draining (blue/green deploy,
+`tools/blazeserver/Slots.cs RefuseNewGame`), the game is outdated, or protocol versions differ. The game only shows generic failure text
+(`OSDK_A_R30`, `OSDK_QM_NO_OPPS`, `OSDK_GAME_UNAVAILABLE`). Front end only.
+- Callbacks noting the error (`NoteError`): `sub_82EB9208` (reset dedicated server, the only path observed in a run), `sub_82E651C8` / `sub_82E64230` (create game),
+  `sub_82E63B88` (matchmaking), `sub_82E78330` (join, error in r6). Sets `g_refused_at` for 10 s.
+- `sub_826F3830` (`ION_Localization.LocalizeString`): if a refusal is recent and the key is one of the generic ones, it swaps to key `RS_VERSION_OUT_OF_SYNC` (text added by
+  `tools/spectate_texts.py`); `sub_826EF6F8` returns that key while swapping, and `sub_826EAF48` substitutes the English text if the localizer found nothing.
+
+---
+
+# 10. `tunnel_reuse.cpp` - dedicated game after a peer game
+
+Production bug 2026-11-08: after any peer-hosted game (Play a Friend, Versus, HUT) in a session, every later Team Play / EASHL game failed ("connection lost" after 10 s)
+until restart. Cause (from the code comment): `sub_82503C18(adapter)` keeps DirtySDK's ProtoTunnel at `u32[u32[adapter+10152]+184]`; once created it is reused for every later
+game and the relay port becomes a virtual port inside it, which the relay does not speak. Hook: if a tunnel exists but `sub_82503810` says the new game wants none, hide it
+(`net+184 = 0`, `conn+180 = 0`) during the setup; afterwards `net+184` is put back only if the setup left it 0 (`conn+180` is not restored). Network setup; not simulation.
+
+---
+
+# 11. `c1.h` / `c1_capture.cpp` - faceoff checkpoints (C1)
+
+Concept: at every faceoff restore, a player's copy takes the checkpoint it is about to load (milestone archive plus the state around it). Used for spectators
+joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join.md`) and, since 0.25 (prod 2026-11-11), for **faceoff agreement**.
+- Data: `nhl::c1::Checkpoint` (x, r, take_tick, ordinal, seq_x, skip_counter, staged inputs, archive, sitcom, line bytes, fight machine, sync counters, controllers).
+  `Serialize`/`Parse`: magic `"RSC1"`, version 2, little-endian fields in struct order (archive and controllers count-prefixed; archive max `kArchiveCapacity = 0x55F0`, controllers max 64).
+- Hooks: `sub_8331E8A8` (FACEOFF enter, X's A tick): logs lineups at a match's first faceoff, captures X (`probe::StreamIndex()`), staged inputs and sequence byte;
+  `sub_8341C8C8(mgr, archive)` when called from `0x834264AC` (the restore in `sub_83426430`): builds the checkpoint, then (relay game: `observer::RelayPort()` nonzero) either
+  sends it (`SendToRelay`, `"RSC1 1\n"`, own thread, never retried) or, with agreement on (default), `AgreeWithRelay` (`"RSC1 2\n"`, waits up to `kAgreeWaitMs = 1500` ms on the sim thread
+  for `"C1 <len>\n"` + the first checkpoint the relay got for that X) and, if archives differ, overwrites its archive and `mgr+0xC` with the relay's. An older relay answers `OK`: keep own.
+  `NHL_C1_DIR` also writes a file. `OnSkipCheck` (called from `src/det_clock.cpp` hooking `sub_828A0360`) records each frame's skip counter and staged inputs.
+- Spectators never capture (`nhl::observer::On()`). Capture only runs when `NHL_C1_DIR` is set or a relay port exists.
+- **Sim:** changing the archive at the restore is a state change; it is done identically for every copy because every copy loads the first one received by the relay for that X.
+- Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
+
+---
+
+# 12. Probe, digest, desync trace (netcode diagnostics)
+
+## 12.1 `probe.h` / `probe.cpp` (`NHL_PROBE=1`)
+Phase 0B (docs/netcode-plan-detail.md section 8). Off: every hook is one load and a branch (except `sub_83438728` always calls `nhl::det::SimRngBeforeATick()` for the AiModule0 tick, and `sub_8313A8B8` always counts the stream index).
+- L1b press-to-effect (scripted pad `src/dev_pad.cpp`): stages sampled (`OnPadSampled`), consumed (`sub_8360E5B0` applies a pad with a new button), recorded (`sub_83371880` ReplayModule update), presented (`OnPresent`, VdSwap). Only presses in play count (`g_in_play`).
+- R3 sim CPU: `sub_83438728` (`Module::Update`) timed per module vtable (`kAiModule0/1`, `kPhysicsModule` = A tick; `kPresentationModule`, `kReplayModule` = B tick); `SimPass` (called from `src/sim_sync_jobs.cpp`, wraps `sub_828ADFD8`); `OnSimFrame` (from `src/det_clock.cpp`).
+- D2 digest: `EndATick` calls `Digest()` after each A tick.
+- Stream index: `sub_8313A8B8` (OCUQ pop) increments `g_index` when the head record's frame count byte is 1; `sub_8360E098` (StartMatch installs the OCUQ) finishes any open match and zeroes it. `StreamIndex()` is counted with the probe off too (C1 uses it); `SetStreamIndex` is for a spectator joining at a faceoff.
+- Match end: 15 s after the last A tick, `FinishMatch` logs a summary and POSTs JSON to `/api/netstats` via `nhl::account::PostNetstats` (keys `l1b_*`, `r3_*`, `digest_*`; the server keeps only keys in `tools/matchserver/telemetry.py NETSTAT_FIELDS`).
+- Also declares `nhl::dev::BenchSeedBeforeATick` / `BenchATicks` (`src/dev_bench_seed.cpp`).
+
+## 12.2 `probe_digest.cpp`
+`nhl::probe::Digest(base, stream_index, frame, a_ms, live)` writes one CSV row per A tick to `probe_digest_<pid>.csv` (flush every 30). Columns: `index,sub,frame,all,puck,home,away,goalies,state,ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats,a_us,live`. Hashes are FNV-1a 64 over pointer-free guest bytes:
+puck (tPuck `*0x83C1D274` body position +0x30 and velocity +0x50, plus its blackboard block +0xB0 +0x10/+0x20), home skaters (objects 0-17 of `0x83C1D318`), away (20-37), goalies (18, 19, 38, 39), state (game state block `0x83C87508` fields +0xA8/+0xAC/+0x1AA/+0x1AC/+0x1B0/+0x1B4 plus the per-team stats `*0x83C1D120`, 2 x 0x754 bytes, excluding the heap pointer at +0x74C).
+`a_us` and `live` are not state (the compare tool skips them). `TakeDigestSummary` returns tick count and chain hash and writes `# match end` . Compared across runs by `tools/bench_pair.py` / `digest_compare` (see [../tools/python-tools.md](../tools/python-tools.md)). The tPuck block and AD fields are argued from accessors, not proven over every writer (file comment).
+
+## 12.3 `desync_trace.cpp`
+Team Play only (`TeamPlayGame()`). Each copy keeps the bytes behind every sync record.
+- `sub_835443F8` (computes the sync value, only for sync records): after the original, snapshots the puck and 40 objects' trajectory bodies (`trajectory::CopyBody`, 256 bytes each, zero padded) into `pending`.
+- `sub_8320EDB0(queue, record)`: when `record` (tag, flag, state, game time) matches the pending snapshot's state, appends the record. Also calls `nhl::observer::NoteOwnSync` (observer self check).
+- Recording stops when the trace is full (`kMaxRecords` 1500 or `kMaxTrace` 3500 KiB). Upload (on a detached thread) when the game time goes back or 15 s (`kIdleUploadMs`) pass with no record, checked on each record and every 2 s by the `Watch` thread; `nhl::account::UploadDesyncTrace` POSTs to the match server `/api/desync`. Fewer than 20 records (`kMinRecords`) are dropped.
+- Format (little-endian): `"NHLDSY1\0"`, u32 version 1, u32 objects 41, u32 bytes per object 256, u64 unix ms of first record, u32 records, then per record: u32 game time, u32 state, u8 tag, u8 camera-gate counts (`CamGateTakeCounts()`, `src/sim_camera_gate.cpp`; 0 before 0.23.5), i16 short (`0x83C876B4`), u32 body address x 41, u32 encoded size, encoded bodies (XOR with the previous record, runs of `{u16 zeros, u16 literals, literals}`). Analysis: `tools/desync_compare.py`.
+- Sync value: puck x+y+z float bits plus floor(x)+floor(z) of the 40 objects at `0x83C1D318` plus the short; recorded every 10 frames of play (`sub_83210970` -> `sub_83557E38` -> `sub_835443F8`).
+- Runs in the sim thread; it copies ~10 KB per sync record. Not simulation-changing.
+
+## 12.4 `trajectory_body.h`
+Layout of the object body at `object+0x20`: `CSkelTrajectory` (vtable `0x822974A0`, 0xD0 bytes) for players and referee, `CPuckTrajectory` (vtable `0x8229746C`, 0xE0 bytes).
+Offsets: +0x30 position, +0x40 previous position, +0x50 velocity, +0x80/+0x84 heading, +0x88 velocity heading, +0x90 horizontal speed, +0x94 object index; pointers only at +0x00, +0x10, +0xC0.
+`BodySize(vtable)` returns 0 for other types; `CopyBody` copies a body and zero-pads (never heap bytes beyond it).
+
+## 12.5 `import_trace.h` and `import_trace.gen.cpp`
+`import_trace.gen.cpp` is generated by `tools/gen_import_trace.py` (237 imports, `NHL_IT(name, id)` lines, `kCount = 237`): each is a `REX_HOOK_RAW(__imp__name)` calling
+`nhl::import_trace::Call`, which chains to the SDK and, with `NHL_IMPORT_TRACE=1`, logs the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls per import as `[imports] #n name(r3..r8) -> r3 lr`.
+Do not edit the generated file. The generator takes every non-`sub_` import from `generated/default/nhllegacy_init.cpp` and skips any import already overridden (`REX_*(__imp__X)` or `NHL_TRACE_IMPORT`/`NHL_SOCKET_IMPORT`) under `src/`, `renderer/`, `gpu/`, `tools/replay/`; rerun it after adding an import override. Compiled only with `-DNHLLEGACY_IMPORT_TRACE=ON`.
+
+---
+
+# 13. Flows, from lobby to match end
+
+These are the flows as the code in this area handles them. Server sides are in [../servers/blaze.md](../servers/blaze.md) and [../servers/zamboni.md](../servers/zamboni.md).
+
+## 13.1 Common sign-in and connection
+1. Launcher sets `NHL_ONLINE*` env vars, `NHL_PROFILE_ID`, `NHL_ONLINE_TICKET` (`tools/rinkside-rs/crates/launcher/src/app.rs`).
+2. `Cfg()` joins the tunnel (HELLO/WELCOME), gets a 10.66.x.y address, advertises it in XNADDR.
+3. Game connects to "gos-core" (our server) via `XamCreateEnumeratorHandle` + `XNetDnsLookup`; sign-in task `sub_82E6DF78` (country wait fixed); roster check `sub_831E74F8` when a mode needs it.
+4. Network pump `sub_82E972E8` (src/chat_hooks.cpp) reports in-game status (`SetInGame`) and feeds `UpdateMatchRules` each pump.
+
+## 13.2 Online Versus (mode 1) and HUT online (mode 6): peer hosted
+- Lobby: EASHL > Lobby or Versus lobby (docs/community-lobby.md): Create Session -> Blaze `createGame` (peer to peer) with `OSDK_roomId`, `OSDK_categoryId`, `OSDK_gameMode`, `OSDK_rosterVersion`; join -> `joinGame`.
+- Roster: `sub_831E74F8` forces the shared online roster, so versions match.
+- Traffic: DirtySock UDP between peers through the game tunnel (kind 4 DATA); `SendDatagram` redirects server-addressed packets to the peer; encrypted ProtoTunnel stream is opaque to the server.
+- Lockstep: 2-player comm; a late input freezes both (unless `NHL_VERSUS_REPEAT=1` and the game is relay hosted, `dist+0x5E0` != 0).
+- Desync: the game's own check with a rewind at a forced faceoff (2 players: `sync_vote.cpp` leaves it alone). `tunnel_reuse.cpp` protects later dedicated games from the tunnel this leaves behind.
+- HUT specifics: section 1.8. Match end: no special client hook beyond the probe and `SetInGame(false)`; the player's own roster returns at the main menu (1.6).
+
+## 13.3 Online Team Play (mode 3) and EASHL Drop-In / Club (mode 3 + ClubRules / mode 5): dedicated relay
+- Lobby: Create Game Session (`session_settings.cpp`: Club Rules on by default, Ejections, Skaters); Blaze `resetDedicatedServer` starts a dedicated game (`tools/zamboni/ZamboniDedicated`). Game addresses on ports 17500-17999 are the server's and are not redirected.
+- Attributes: `UpdateMatchRules` derives `EashlRules`, `EashlFights`, `ThreeOnThree`, lobby Club Rules, and forces the game's Club Rules bytes (`SetOwnClubRules`).
+- Loading (lobby sessions): `lobby_positions.cpp` places each human by their pick when Club Rules is off; the native EASHL lobby exchange (Club Rules on, bytes 0/1) places them when on.
+- First faceoff: `LogLineup`; C1 capture + agreement with the relay (`c1_capture.cpp`).
+- Play: multi comm with relay CombinedInputs; EASHL majors without misconducts (`sub_83481650`), fights need both Y (`fight_rules.cpp`), 3 on 3 strength (`src/overtime.cpp`) and outdoor rink (`three_on_three.cpp`).
+- Sync: every 10 frames a sync record; with 3+ players no lobby rewind and the relay's SyncVote drops the outlier (`sync_vote.cpp`); the desync trace uploads bodies at match end (`desync_trace.cpp`); probe digest if `NHL_PROBE=1`.
+- Match end: `probe` FinishMatch (15 s idle), desync upload (15 s idle), `SetInGame(false)`.
+- Failure text: protocol mismatch / draining slot shows "Client version and server version out of sync" (`version_refusal.cpp`).
+
+## 13.4 Invite flows
+Friends list (kind 5/6), `XamShowFriendsUI` picker or `Invite to Game` from a room, invite (kinds 7/8/9), accept -> `XN_LIVE_INVITE_ACCEPTED` -> the game's own join (`sub_830D74C0` hands it the inviter's `XSESSION_INFO`).
+Spectating reuses this with `AcceptGameInvite`.
+
+## 13.5 Known unknowns
+- The meaning of most guest function names beyond what comments establish is (unknown); this document only repeats comment-given roles.
+- The `observer::OnGame` attribute behaviour and `RelayPort()` source are in `observer*.cpp` (not read for this doc).
+- `src/online/import_trace.gen.cpp` below the first 70 lines was not read; it is a generated list (237 `NHL_IT` lines).
+- How `nhl::account::PostNetstats`/`UploadDesyncTrace` authenticate is in `src/account.cpp` (not in this scope).
