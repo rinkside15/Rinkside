@@ -106,7 +106,15 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - The template marks 16 players draftable that no draft can take (Seattle's and Vegas's prospects, juniors with a
   draft team, one born in 1994). A league clears that once (`gmc_fixes` 'draftable', with their undrafted rookie
   records and scout visits), and each draft clears it for the undrafted whose last draft it was.
-- Still open: the Scouting Report shows other blank rows (about one in five on a rig league), with rookie data
-  (type, junior league) but no bio. Ruled out on the rig: the class size and order, team ids, the order of the
-  unsigned-player pages, rookie field ranges, the bio table's size. The rows follow the rookie records; which
-  lookup misses is still to find.
+- Still open: the Scouting Report shows other blank rows (35 of 162 rows on the Right Wingers tab of a rig league),
+  with rookie data (type, junior league) but no bio (age 2016, 0.00 m, position C). Found on the rig:
+  - A tab's rows are not just the rookie records of that position: the Right Wingers tab also lists centres
+    (Ozogany, Nobert), and with only some RW rookies served it lists RW players who were not served. With no RW
+    rookie served it is empty. With 40 or 80 RW rookies alone, every row has its name, but adding the other
+    positions' rookies brings blank rows. So the report seems to pair rookie records with players by order or
+    index, not by id.
+  - Ruled out: the class size and order, team ids (including shifting club keys >= 64 back by 4), which unsigned
+    players are served and in what order, rookie field ranges, the bio table's size, the 12 stray template
+    prospects. Every bio is in game memory, and Draft Priority shows every name.
+  - In GM Connected, sub_82B34980 (the class) only takes the server's ids (sub_82B2F0B0). The next step is
+    game-side: find the code that fills a report row and the lookup that misses.
