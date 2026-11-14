@@ -1431,7 +1431,7 @@ class GmConnected:
             return 200, {"players": [x["bio"]["playerId"] for x in draft_class(self.docs(db, league, "players"),
                                                                                 int(m.group(1)))]}
         if rest == "player/injured/list":
-            return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
+            return 200, {"players": [injury_record(x["bio"]) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
         log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
@@ -1864,6 +1864,20 @@ def free_agent_kind(b):
     status = b.get("contStatus", UNSIGNED)
     return {"posType": POS_TYPE.get(b.get("position"), 0), "rightSideFlag": int(b.get("position") == RIGHT_WING),
             "restrictedStatus": status if status in RESTRICTED else UNSIGNED}
+
+
+# player/injured/list (GetAllInjuredPlayers) reads flat injury records under "players" (sub_83198208: playerId, teamId
+# and these). Whole player records failed the read (error 10000) and Scout Assignment said the server was not
+# available whenever the league had an injured player.
+INJURY_FIELDS = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
+                 "injurylongterm", "injuryDaysLeft", "injuryDailyMinutes", "injuryEyeLeftEndDate",
+                 "injuryEyeRightEndDate", "injuryScarEndDate", "injuryScarType")
+
+
+def injury_record(b):
+    rec = {"playerId": b["playerId"], "teamId": b.get("teamID", -1), "injuryPlayable": b.get("isInjuryPlayable", 0)}
+    rec.update({k: b.get(k, 0) for k in INJURY_FIELDS})
+    return rec
 
 
 def free_agent_record(p, league, rank):
