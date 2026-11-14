@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -177,6 +178,14 @@ NhlVkGraphicsSystem::CreateCommandProcessor() {
   return std::make_unique<NhlVkCommandProcessor>(this, kernel_state());
 }
 
+// Dev: NHL_VK_DIAG_FILE=<path> re-reads draw experiments from that file about once a second,
+// so one running match can try several (tokens: addr=<hex> dims=<w>x<h> blend alphatest dxt3
+// noatoc log). Lets a test bisect which draw paints something without a reboot per guess.
+namespace {
+uint32_t g_diag_dims_w = 0, g_diag_dims_h = 0;
+std::string g_diag_last;
+}  // namespace
+
 bool NhlVkCommandProcessor::IssueDraw(
     rex::graphics::xenos::PrimitiveType primitive_type, uint32_t index_count,
     rex::graphics::CommandProcessor::IndexBufferInfo* index_buffer_info,
@@ -210,7 +219,7 @@ bool NhlVkCommandProcessor::IssueDraw(
     // shipping path lean. The a2c fix below does NOT need it.
     diag_active_ = std::getenv("NHL_VK_DRAWLOG") || exp_skip_dxt3_ || exp_skip_alphatest_ ||
                    exp_skip_blend_ || exp_skip_netlike_ || exp_noblend_ || exp_ref_on_ ||
-                   exp_force_at_on_ || exp_skip_addr_ != 0;
+                   exp_force_at_on_ || exp_skip_addr_ != 0 || std::getenv("NHL_VK_DIAG_FILE");
     exp_resolved_ = true;
   }
 
@@ -235,6 +244,9 @@ bool NhlVkCommandProcessor::IssueDraw(
       const uint32_t base = tf.base_address << 12;
       if (tf.format == xe::TextureFormat::k_DXT2_3) binds_dxt3 = true;
       if (exp_skip_addr_ && base == exp_skip_addr_) binds_skip_addr = true;
+      if (g_diag_dims_w && uint32_t(tf.size_2d.width) + 1u == g_diag_dims_w &&
+          uint32_t(tf.size_2d.height) + 1u == g_diag_dims_h)
+        binds_skip_addr = true;
       if (base == exp_net_addr_) binds_net_addr = true;
       // Dedup into the per-window inventory by base address; keep largest area seen.
       const uint32_t w = uint32_t(tf.size_2d.width) + 1u;
@@ -489,7 +501,35 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
     csv.flush();
     // Publish for the enhancements overlay's perf HUD.
     PublishVkPerf(NhlVkPerfSnapshot{fps, frame_ms, avg_draws, frames_total_, true});
-    if (std::getenv("NHL_VK_DRAWLOG")) {
+    bool diag_log = false;
+    if (const char *diag = std::getenv("NHL_VK_DIAG_FILE")) {
+      std::ifstream df(diag);
+      std::string text((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
+      // Whole tokens, split on spaces, commas and line breaks.
+      std::vector<std::string> tokens;
+      for (size_t i = 0; i < text.size();) {
+        const size_t end = text.find_first_of(" ,\t\r\n", i);
+        if (end != i) tokens.push_back(text.substr(i, end == std::string::npos ? std::string::npos : end - i));
+        if (end == std::string::npos) break;
+        i = end + 1;
+      }
+      auto has = [&](const char *t) { return std::find(tokens.begin(), tokens.end(), t) != tokens.end(); };
+      diag_log = has("log");
+      if (text != g_diag_last) {
+        g_diag_last = text;
+        exp_skip_addr_ = 0; g_diag_dims_w = g_diag_dims_h = 0;
+        for (const auto &t : tokens) {
+          if (t.rfind("addr=", 0) == 0) exp_skip_addr_ = uint32_t(std::strtoul(t.c_str() + 5, nullptr, 16));
+          if (t.rfind("dims=", 0) == 0) std::sscanf(t.c_str() + 5, "%ux%u", &g_diag_dims_w, &g_diag_dims_h);
+        }
+        exp_skip_blend_ = has("blend");
+        exp_skip_alphatest_ = has("alphatest");
+        exp_skip_dxt3_ = has("dxt3");
+        atoc_fix_on_ = !has("noatoc");
+        REXLOG_INFO("[nhl-vk-diag] now: {}", text);
+      }
+    }
+    if (diag_log || std::getenv("NHL_VK_DRAWLOG")) {
       REXLOG_INFO(
           "[nhl-vk-draw] last_frame: draws={} alpha_test={} alpha_to_mask={} blend={} skipped={}",
           last_frame_draws_, last_alpha_test_, last_alpha_to_mask_, last_blend_, last_skipped_);

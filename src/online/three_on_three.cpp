@@ -31,6 +31,11 @@ namespace nhl::online {
 
 bool ThreeOnThree() { return Forced() || g_session.load(std::memory_order_relaxed); }
 
+bool ThreeOnThreeOutdoorIce() {
+  static const bool off = [] { const char *v = std::getenv("NHL_3V3_OUTDOOR_ICE"); return v && *v == '0'; }();
+  return !off && ThreeOnThree();
+}
+
 void SetThreeOnThreeSession(bool on) {
   if (g_session.exchange(on) != on) REXLOG_INFO("[3v3] session: {} skaters a side", on ? 3 : 5);
 }
@@ -85,6 +90,18 @@ extern "C" REX_FUNC(sub_836110E8) {
   ctx.r3.u64 = uint64_t(int64_t(kOutdoorStadium));
 }
 
+// sub_8369D298(slot) loads one of the ice pieces' decal textures (sub_8369D700 binds piece i's to
+// slot i): 1 the center ice, 3-6 ads (ice_hotspot_0_<id>), 7-18 ads (ice_hotspot_1_<id>). An ad's id is
+// the presentation's u16 at look + 2 * (index + 2), index = s32 0x83B1E190[slot] (-1: id 0, the
+// blank ad). The outdoor rink draws its frost only where a piece's decal is opaque, so a blank ad
+// (see-through ice white) and the center ice's corners showed as clean white rectangles on the
+// frosty ice. In a 3 on 3 game every ad slot takes the blank ad, and src/loose_tree_device.cpp
+// serves it and centerlogo_510 opaque, laid onto the ice white.
+namespace {
+constexpr uint32_t kIceSlotIndex = 0x83B1E190;
+constexpr uint32_t kFirstAdSlot = 3, kLastAdSlot = 18;
+}  // namespace
+
 REX_EXTERN(__imp__sub_8369D298);
 extern "C" REX_FUNC(sub_8369D298) {
   const uint32_t game = REX_LOAD_U32(kGame);
@@ -93,8 +110,17 @@ extern "C" REX_FUNC(sub_8369D298) {
     __imp__sub_8369D298(ctx, base);
     return;
   }
+  const uint32_t slot = ctx.r3.u32;
+  uint32_t ad = 0;  // the slot's ad id in the look, when it has one
+  if (nhl::online::ThreeOnThreeOutdoorIce() && slot >= kFirstAdSlot && slot <= kLastAdSlot) {
+    const int32_t index = int32_t(REX_LOAD_U32(kIceSlotIndex + slot * 4));
+    if (index >= 0) ad = look + uint32_t(index + 2) * 2;
+  }
+  const uint16_t was_ad = ad ? REX_LOAD_U16(ad) : 0;
+  if (ad) REX_STORE_U16(ad, 0);
   const uint16_t was = REX_LOAD_U16(look + 124);
   REX_STORE_U16(look + 124, uint16_t(kEashlCenterIce));
   __imp__sub_8369D298(ctx, base);
   REX_STORE_U16(look + 124, was);
+  if (ad) REX_STORE_U16(ad, was_ad);
 }
