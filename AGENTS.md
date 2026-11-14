@@ -1,5 +1,11 @@
 # Agent rules
 
+## Documentation
+
+- Start with `documentation/README.md`: it maps every area of the repo, has a "Where is ..." lookup and a glossary.
+- For a guest function (`sub_XXXXXXXX`), look it up in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before writing a hook.
+- When you change how something works, update its page under `documentation/` in the same change.
+
 ## Testing
 
 - Never write unit tests after you write code.
