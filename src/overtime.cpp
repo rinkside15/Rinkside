@@ -479,7 +479,8 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // team at each of the next stoppages (sub_83324440 puts the called penalties in the box), on a
 // skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock
 // (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
-// NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only.
+// NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only, on the ice or
+// not: the lineup line can put a human at C while the stored line's C is a CPU on the bench.
 namespace {
 uint32_t g_box_ticks = 0;
 }
@@ -514,8 +515,8 @@ extern "C" REX_FUNC(sub_83324440) {
     const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));  // the team: +424 its 7 on-ice slots
     for (uint32_t k = 1; t && k < 7; ++k) {
       const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k);
-      if (!p) continue;
-      const int slot = int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (!p && roster < 0) continue;
+      const int slot = roster >= 0 ? roster : int8_t(REX_LOAD_U8(p + 57)) % 20;
       if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
       if (roster >= 0 && slot != roster) continue;
       const PPCContext saved = ctx;
