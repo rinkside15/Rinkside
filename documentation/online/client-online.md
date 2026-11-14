@@ -351,7 +351,10 @@ With the native Club Rules exchange disabled in lobby sessions (section 3), noth
 
 1. `nhl::online::OnAptTrace(text)` (called from `src/diag_hooks.cpp`, the Apt trace callback) parses three trace lines of the side
    select's start loop: `GetUserByAdaptorData: user = <name>`, `NHLOTPUser::GetPosition: position: <n>`, `nPlayerLib::setPositionLock`
-   -> `g_picks[gamertag] = position` (log `[lineup] pick:`). `::OnStartGameSuccess` clears picks.
+   -> `g_picks[gamertag] = position` (log `[lineup] pick: <name> <pos> (row <n>, Any first)`). `::OnStartGameSuccess` clears picks.
+   With Club Rules off, Position Lock lists "Any" first and the reported number is the row (Any 0, C 1 ... G 6), so it is read one
+   lower and Any is no pick. Read as the position itself, every pick was played one row down (C at RW, LW at RD, LD in goal, Any at C):
+   the "wrong position, benched" reports from player rooms (rig: `three_humans.ps1 -PlayerRoom -RoomPassword -ClubRulesOff`).
 2. Hook `sub_8313D6F0` (controller pass, setup state 3, once a match): swaps picks out, logs both lineups (`LogLineups`), and for each
    team's lineup calls `Place`, which moves each human into the entry of their picked position (entry index = position: C 0, RW 1, LW 2,
    RD 3, LD 4, G 5), holds them to its roster player (`+0x28`: C 1, RW 2, LW 0, RD 13, LD 12, G 18), and lets other humans/CPUs fill free entries.
