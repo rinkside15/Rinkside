@@ -247,8 +247,11 @@ ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
 PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 756, 739, 729, 0, 999, 879, 847, 805,
                 780, 750, 0, 925, 865, 840, 820, 793, 0, 917, 872, 830, 805, 790, 768, 747, 734, 0, 898, 863, 826, 792,
                 765, 0, 91, 87, 85)
-# Lists that would not fit the game's 200 KB reply buffer with every field written out.
-COMPACT = {"rookies", "scoutvisit", "draftPick", "freeagent"}
+# Lists that would not fit the game's 200 KB reply buffer with every field written out. The game does not read a
+# left-out field as 0: with rookies compact, every WHL prospect (juniorLeague 0) was a QMJHL one in Scout Assignment
+# (WHL: 0 prospects) and the Scouting Report showed blank rows. Rookies (~1,100, 188 KB) and draft picks (1,344,
+# 160 KB) fit whole.
+COMPACT = {"scoutvisit", "freeagent"}
 # The template's collection names that differ from their root key.
 TEMPLATE_COLLECTIONS = {"draftpicks": "draftPick"}
 
