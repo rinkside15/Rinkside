@@ -91,6 +91,22 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - The game's own mail ("I am happy to accept your offer") comes without its creation time; it gets now, as the
   service's trade mail (the mailbox showed -1073742226). A mail added after one was deleted no longer replaces
   another (log keys were numbered by count).
-- Not fixed yet: the ROLE column (every forward "1st", D "Top 2", goalie "Elite"). The game keeps one role
-  0-24 (0-9 forward, 10-18 defence, 19-24 goalie; switch in sub_82A8F938 via the player's vtable +176; the
-  NHL-role check sub_829A29C8 reads it at +148): where GM Connected's roles come from is still to find.
+- ROLE column (every forward "1st", D "Top 2", goalie "Elite"): the game works a player's role out from the
+  league's role thresholds (leagueplayerworth, 48 values), which it posts itself at a season's end
+  (`playerworth/add`, and `gmlogic/add` with them). The service dropped both, so `playerworth/list` came back
+  empty and every player took the first role of his position. Both are kept now, and a league that has none yet
+  gets the thresholds a rig league's game posted at its first draft (`PLAYER_WORTH`).
+
+## Draft class and Scouting Report (player reports 2026-11-12)
+
+- Draft Priority stuck loading: the service had no `player/draftable`; fixed by the Entry Draft work above (0.25.0).
+- The class (`player/draftable`) is every eligible prospect that fits the game's 8,000-byte reply, not the top 1,000:
+  a 32-team league's first class is 1,096, and the Scouting Report showed a prospect left out as a blank row (no
+  name, 0.00 m, age 2016).
+- The template marks 16 players draftable that no draft can take (Seattle's and Vegas's prospects, juniors with a
+  draft team, one born in 1994). A league clears that once (`gmc_fixes` 'draftable', with their undrafted rookie
+  records and scout visits), and each draft clears it for the undrafted whose last draft it was.
+- Still open: the Scouting Report shows other blank rows (about one in five on a rig league), with rookie data
+  (type, junior league) but no bio. Ruled out on the rig: the class size and order, team ids, the order of the
+  unsigned-player pages, rookie field ranges, the bio table's size. The rows follow the rookie records; which
+  lookup misses is still to find.
