@@ -35,11 +35,14 @@ public static class Presence
     public static void Start() => Timer.Enabled = true;
 
     // A search's or a game's mode, from its OSDK_gameMode (and ClubRules, which EASHL's
-    // searches set and Online Team Play leaves "abstain"; both are mode 3).
-    private static string ModeName(string mode, string clubRules, bool ranked) => mode switch
+    // searches set and Online Team Play leaves "abstain"; both are mode 3). A game's EASHL
+    // Drop-In says its format from its Skaters attribute (a lobby session made with Skaters 3
+    // plays 3 on 3; every other is 5 on 5); a search's (skaters null) says none.
+    private static string ModeName(string mode, string clubRules, bool ranked, string? skaters = null) => mode switch
     {
         "1" => ranked ? "Ranked" : "Versus",
-        "3" => clubRules is "" or "abstain" ? "Team Play" : "EASHL Drop-In",
+        "3" when clubRules is "" or "abstain" => "Team Play",
+        "3" => skaters == null ? "EASHL Drop-In" : skaters == "3" ? "EASHL Drop-In (3v3)" : "EASHL Drop-In (5v5)",
         "5" => "EASHL Club",
         "6" => "HUT",
         _ => "Online"
@@ -64,7 +67,8 @@ public static class Presence
         {
             var attribs = game.ReplicatedGameData.mGameAttribs;
             var mode = ModeName(attribs?.GetValueOrDefault("OSDK_gameMode") ?? "",
-                                attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game));
+                                attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game),
+                                attribs?.GetValueOrDefault("Skaters") ?? "");
             return game.ReplicatedGameData.mGameState == GameState.IN_GAME ? "Playing " + mode : "Lobby: " + mode;
         }
         return "In menus";
@@ -94,7 +98,8 @@ public static class Presence
             if (players.Count == 0) continue;
             var attribs = data.mGameAttribs;
             var modeId = attribs?.GetValueOrDefault("OSDK_gameMode") ?? "";
-            var mode = ModeName(modeId, attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game));
+            var mode = ModeName(modeId, attribs?.GetValueOrDefault("ClubRules") ?? "", ResultForwarder.IsRanked(game),
+                                attribs?.GetValueOrDefault("Skaters") ?? "");
             List<object>? clubs = null;
             var playersKey = modeId == "5" ? string.Join(",", players.Select(p => p.Id + ":" + p.Name).Order(StringComparer.Ordinal)) : "";
             if (modeId == "5" && Clubs.Enabled && ClubGroups.TryGetValue(data.mGameId, out var cached) &&

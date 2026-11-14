@@ -966,7 +966,7 @@
       ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
           .join('<span class="lb-vs">VS</span>')}</div>`
       : lbPeople(players);
-    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}</article>`;
+    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[(g.mode || "").split(" (")[0]] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}</article>`;
   }
   function lbRoom(r) {
     const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;

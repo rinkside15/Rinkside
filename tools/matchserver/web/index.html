@@ -1055,7 +1055,7 @@
         ${rinkBtn}
         ${watching ? `<span class="count">${num(watching)} watching</span>` : ""}</div>` : "";
     return `<article class="card room game${sc ? " has-board" : ""}">
-      <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
+      <div class="room-head"><h3><span class="kind" style="--kind-c:${GAME_MODES[g.mode.split(" (")[0]] || "var(--ink-2)"};font-size:17px">${esc(g.mode)}</span></h3>
         <span class="room-count">${state}</span></div>
       ${board}${timeline}${conn}${who}${watch}
     </article>`;
