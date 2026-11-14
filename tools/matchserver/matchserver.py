@@ -1494,12 +1494,13 @@ INVITE_WHAT = {"Versus": "a Versus game", "Ranked": "a Ranked game", "Team Play"
 
 def invite_what(status: str | None) -> str:
     """The game mode an invite is to ("a Versus game"), from the sender's presence status
-    ("Lobby: Versus", "Playing Team Play"); "" when it says no mode ("In menus")."""
+    ("Lobby: Versus", "Playing Team Play", "Playing EASHL Drop-In (3v3)"); "" when it says no mode
+    ("In menus")."""
     if not status:
         return ""
     for prefix in ("Lobby: ", "Playing ", "Queue: "):
         if status.startswith(prefix):
-            return INVITE_WHAT.get(status[len(prefix):], "")
+            return INVITE_WHAT.get(status[len(prefix):].split(" (")[0], "")
     return ""
 TUNNEL_IDLE_TTL = 60.0
 TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
