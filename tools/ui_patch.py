@@ -964,14 +964,60 @@ def always_clear_left_row(script):
     return script.replace(SIDE_SELECT_ROW_CLEAR_TEST, no_op(len(SIDE_SELECT_ROW_CLEAR_TEST)))
 
 
+# Moving onto a side, a player starts at GetNextFreePositionIdx(side): the first row nobody is in.
+# In EASHL 3 on 3 that row can be one the rules refuse (RD, or the other wing while a teammate holds
+# a wing), and the arbitrator then refuses the move: with C and LW taken a third player, and with
+# three skaters ready a fourth (the goalie), could not get onto the side at all. Its body (131
+# bytes, r5 the side, r2 the row, r4 the answer, as the game's own) becomes the first row nobody is
+# in that the side's group also says is available (NHLVersusGroup.IsPositionAvailable: in 5 on 5
+# every empty row is):
+#   r4 = NHLOTPUser.POSITION_NONE;
+#   for (r2 = 0; r2 < 6; r2++)   // SIDES_DISPLAY_ROW_COUNT
+#     if (this.mGroupUserCacheByPositions[r5][r2] == undefined &&
+#         this.mSession.GetGroupAtIndex(r5).IsPositionAvailable(r2)) { r4 = r2; break; }
+#   return r4;
+SIDE_SELECT_FREE_ROW_HEAD = bytes.fromhex("ae01af03af04af05af06a301404ea301444e87")
+SIDE_SELECT_FREE_ROW_TAIL = bytes.fromhex("b9043e")
+SIDE_SELECT_FREE_ROW_SIZE = 0x83
+
+
+def first_allowed_free_row(script):
+    """The side select script where a player moving onto a side starts at a row he may take
+    (see SIDE_SELECT_FREE_ROW_HEAD)."""
+    # Its start (POSITION_NONE into r4), its end (return r4) and SIDES_DISPLAY_ROW_COUNT between.
+    hits = [i for i in range(len(script)) if script.startswith(SIDE_SELECT_FREE_ROW_HEAD, i)
+            and script[i + SIDE_SELECT_FREE_ROW_SIZE - 3:i + SIDE_SELECT_FREE_ROW_SIZE] == SIDE_SELECT_FREE_ROW_TAIL
+            and bytes.fromhex("a3012f") in script[i:i + SIDE_SELECT_FREE_ROW_SIZE]]
+    if len(hits) != 1:
+        raise ValueError("the side select's GetNextFreePositionIdx was not found (unexpected game version?)")
+    at = hits[0]
+    B = bytes.fromhex
+    items = [B("ae01af03af04af05af06a301404ea301444e"), ("store", 4),   # POSITION_NONE
+             B("59"), ("store", 2),
+             ("label", "top"), B("b902b50648 12"), ("if", "end"),         # r2 < 6
+             B("76b901af21b9054eb9024e49 12"), ("if", "next"),            # cache[r5][r2] == undefined
+             B("b9025ab9055ab901af5fa29c52a301b252 12"), ("if", "next"),  # GetGroupAtIndex(r5).IsPositionAvailable(r2)
+             B("b902"), ("store", 4), ("jump", "end"),
+             ("label", "next"), B("b90250"), ("store", 2), ("jump", "top"),
+             ("label", "end"), B("b9043e")]
+    items = [i.replace(b" ", b"") if isinstance(i, bytes) else i for i in items]
+    code = assemble(items, at)
+    if len(code) > SIDE_SELECT_FREE_ROW_SIZE:
+        raise ValueError("the side select's GetNextFreePositionIdx does not fit")
+    out = bytearray(script)
+    out[at:at + SIDE_SELECT_FREE_ROW_SIZE] = code + no_op(SIDE_SELECT_FREE_ROW_SIZE - len(code))
+    return bytes(out)
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
     script = teams_ready_without_players(script, entry_data(raw, "1"))
     script = always_position_lock(script)
     script = always_clear_left_row(script)
+    script = first_allowed_free_row(script)
     out, how = replace_entry(raw, "0", script)
-    return out, count + 4, how
+    return out, count + 5, how
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -1135,7 +1181,8 @@ PATCHES = (
                                               "Lobby for Drop-In Game"),
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
                                      "a team nobody is on needs no captain, unranked sessions go on to Position Lock, "
-                                     "the row a player's cursor leaves is emptied"),
+                                     "the row a player's cursor leaves is emptied, a player moving onto a side starts "
+                                     "at a position he may take"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
