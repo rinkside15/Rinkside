@@ -1,0 +1,348 @@
+# tools/ scripts and small tool folders
+
+`tools/` depth 1 holds about 190 standalone scripts (Python, C#, C++, PowerShell), a handful of small tool folders, and the big server/launcher folders (not covered here, see below). Nearly all scripts are single-file, run from the repo root (or from `tools/` for the unittest ones), and read/write game files or logs given on the command line. This doc says what each one is, what it reads and writes, how it is run, who calls it, and whether it is current or a one-off research tool.
+
+Folders in `tools/` that are NOT covered here (see siblings): `tools/blazeserver`, `tools/zamboni` (documentation/servers/blaze.md, documentation/servers/zamboni.md), `tools/matchserver` (documentation/servers/matchserver.md), `tools/launcher`, `tools/packager` (documentation/launcher-and-release.md), `tools/deploy`, `tools/setup` (documentation/workflows/deploy-and-operations.md), `tools/rinkside-rs` (Rust node/orchestrator, see documentation/architecture.md), `tools/franchise_re` (research folder, not documented here).
+
+Status words used below: **current** = wired into a build, CI, a release/deploy script, or a rig script; **tool** = a maintained helper you run by hand; **research** = one-off investigation script, often with hard-coded paths of a previous machine, kept as a record (treat as reference, not as something that runs unchanged).
+
+## Where is ...
+
+| Concept / task | File |
+|---|---|
+| Menu (Apt script) patches written to `_mods` | `tools/ui_patch.py` (`PATCHES`, `main`) -> documentation/re/ui-scripts-and-assets.md |
+| Disassemble a front-end `.big` Apt movie | `tools/apt_disasm.py` |
+| Check the spectating movies the game generated | `tools/check_spectate_assets.py` |
+| BIGF/RefPack reader (`unpack`), symbol probe | `tools/frontend_asset_probe.py` |
+| Spectating UI texts written into text DBs | `tools/spectate_texts.py` (`TEXTS`, `spectate_texts`) |
+| Make the updated roster the built-in one | `tools/roster_default.py` |
+| Roster save PS3 <-> Xbox, install saves | `tools/roster_xbox.py` |
+| Community players/gear merged into a roster | `tools/roster_sysdata.py`, `tools/roster_gear.py`, data `tools/data/player_gear.SYS-DATA` |
+| Roster pack (`.nhlpack`) builder/applier | `tools/roster_pack.py` (`build`, `apply`, `delta`) |
+| Art/audio picture packs and `index.json` | `tools/art_pack.py` |
+| Menu photos/logos (XPR2) for Xbox | `tools/art_x360.py`, `tools/xpr2.py` |
+| 3D textures (`.rx2`) read/write | `tools/rx2.py` |
+| Utah/Seattle/Vegas looks, 2026-27 jerseys | `tools/looks_x360.py`, `tools/jerseys_x360.py` |
+| Soundtrack pack / loading-loop banks | `tools/music_pack.py`, `tools/abk_convert.py` |
+| HUT player cards SQL for the Blaze server | `tools/hut_cards.py` |
+| GM Connected league template (30 and 32 teams) | `tools/gmc_template.py`, `tools/gmc_template32.py` |
+| GM Connected 32-team game DB and code patch | `tools/gmc32_db.py`, `tools/gmc32_gen.py`, `tools/gmc32_sites.py` |
+| Lobby pictures served by the match server | `tools/lobby_picture.py` |
+| Branding wordmark PNG | `tools/make_branding_wordmark.py` |
+| Which guest function contains an address, its callers | `tools/func_at.py` |
+| Guest-stack LR annotation | `tools/annotate_guest_stacks.py` |
+| Missing function targets for the recompiler | `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py`, `tools/missing_targets.toml`, `tools/materialized_targets.toml` |
+| Kernel-import logging pass-through generator | `tools/gen_import_trace.py` -> `src/online/import_trace.gen.cpp` |
+| GPU packet (highcut) decoder | `tools/highcut_packet_decode.py` and the `_*.py` helpers |
+| `.xtr` GPU trace analysis | `tools/parse_gpu_trace.py`, `trace_*.py`, `tiling_probe.py`, `frame_dump.py`, `analyze_3d_draws.py` |
+| Headless `.xtr` replay | `tools/replay/` (`nhl-trace-replay`) |
+| FPS / hitch summary of a log | `tools/bench_fps.py`, `tools/frame_spikes.py` |
+| Sim CPU per tick (A/B build compare) | `tools/bench_pair.py`, `tools/probe_ticks.py` |
+| Desync analysis (digests, sync traces) | `tools/digest_compare.py`, `tools/desync_compare.py` |
+| Pass/fail of a rig run | `tools/rig_report.py` |
+| Menu/launch timings | `tools/menu_bench.py`, `menu_times.py`, `menu_press_times.py`, `launch_time.py` |
+| Crash dumps | `tools/enable_crash_dumps.ps1`, `tools/parse_minidump.py` |
+| Fetch SDL3 / third-party deps | `tools/fetch_sdl3.ps1`, `tools/fetch_thirdparty.ps1` |
+| Convert video to EA VP6 | `tools/vp6-converter/` (`vp6conv`) |
+| Engine tunables schema (overlay) | `tools/tunables/*.py` |
+| Widen the `stick` DB field experiment | `tools/stick_widen/` |
+| Run a test | section "Tests" below; CI runs a subset (`.github/workflows/ci.yml`) |
+
+## Conventions that apply to almost every script
+
+- **`<game>`** is the game folder holding `_compiled/` (the player's own extracted game files, never modified) and `_mods/` (the loose-file overlay that the game's tree device serves instead of `_compiled`). Asset tools read `_compiled` and write `_mods`; `tools/roster_pack.py` then turns `_mods` into patches against `_compiled`.
+- **Puck Peak** is an external MIT roster-updater repo (`--puckpeak <repo>`): `roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `hut_cards.py`, `gmc32_db.py`, `jerseys_x360.py` import its `legacy_roster` package (PS3 game table code). It is not in this repo.
+- Scripts that read generated recompiled code (`func_at.py`, `find_global_refs.py`, `d3d9_*.py`, `gen_import_trace.py`, `gmc32_gen.py`, `profile_funcs.py`, `rank_arith.py`) expect `generated/default/` (see documentation/build-and-sdk.md). Generated files are not in git by default; run the SDK codegen first.
+- Scripts that read the "flat image" (`find_callers.py`, `find_field100_store.py`, `find_idct.py`, `find_slot_installer.py`, `find_object_around_slot.py`, `find_missing_*`, `map_slot_pages.py`) take a decompressed Xbox 360 XEX image as a file argument. Guest VA = `0x82000000 + file offset`; code range used in them is `0x82450000`-`0x8398E530` (inferred from constants `CODE_LO/CODE_HI`).
+- Research scripts hard-code the paths of an earlier developer PC (an `E:\Repositories\...` checkout, a temp image path, `H:\Emulators\...` game folder, a Vulkan SDK path). They need those constants edited before use. They are flagged "hard-coded paths" below.
+- Log line format the log tools parse: `[YYYY-MM-DD HH:MM:SS.mmm] [lvl] [cat] [tN] message`. Messages used: `[nhl-vk-fps]`, `[nhl-vk-hitch]`, `[nhl-present]`, `[asset-open]` (needs `NHL_LOG_ASSET_OPENS=1`), `[dev-pad] mark <text>` (scripted pad, `src/dev_pad.cpp`), `[probe] last 300 A ticks:` (needs `NHL_PROBE=1`, `src/online/probe.cpp`), `[sync-check]`, `[sync-vote]`.
+- Env vars (all documented in documentation/game/env-vars.md): `NHL_PROBE`, `NHL_LOG_ASSET_OPENS`, `NHL_APT_TRACE`, `NHL_FRAME_CSV`, `NHL_NETPLAY_DUMP`, `NHL_NETPLAY_SHOT_EVERY`, `NHL_MIX_DUMP`, `NHL_IMPORT_TRACE`, `NHL_IMPORT_TRACE_FIRST`, `NHL_DEDICATED_TICKLOG`, `NHL_HIGHCUT_DEBUG_PS`.
+
+---
+
+## 1. Menu, roster and asset pipeline (current; ships to players)
+
+The pipeline order for a release content build (inferred from `roster_default.py main`, `tools/deploy/publish_rosters.ps1` and docstrings):
+
+1. `roster_default.py --game <game> --puckpeak <repo> [--photos]` writes `_mods/db/nhlng.db`, `_mods/fe/loc/nhl_*.db`, (with `--photos`) menu art and 3D looks, and runs every `ui_patch.PATCHES` patch into `_mods`.
+2. `tools/jerseys_x360.py`, `tools/music_pack.py` add more files under `_mods` (optional).
+3. `roster_pack.py` builds the roster pack (non-media files) and `art_pack.py` builds the picture/audio chunks plus `index.json`.
+4. `tools/deploy/publish_rosters.ps1` uploads packs; the launcher downloads and applies them (documentation/launcher-and-release.md).
+
+Online, players only match with the same roster, so the roster pack's SHA-256s are the roster version.
+
+### tools/ui_patch.py
+- **Purpose:** patches the game's front-end Apt UI scripts inside `fe/ion/**/*.big` archives (BIGF containers, entries RefPack-compressed) so the menus match RinkSide (Online Versus: Ranked Quick Match + Play a Friend; main menu Play/Leaderboards/Lobby/Customize; HUT menu without Team of the Week/Trading/Stats/Tournaments; EASHL lobby; side-select rules for 3 on 3 / 4 on a side; leaderboard rows with no popup; 3-minute online periods; 2-item carousel; etc). Full per-patch detail lives in documentation/re/ui-scripts-and-assets.md.
+- **Key symbols:** `PATCHES` (tuple of `(archive path, patch function, description)`), `main`, `patch_matchmaking`, `patch_main_menu`, `patch_online_helpers`, `patch_fut_menu`, `patch_hut_select_teams`, `patch_hut_hub`, `patch_club_campus_menu`, `patch_side_select`, `patch_custom_library`, `patch_leaderboard`, `patch_row_popup`, `patch_carousel`, `patch_room_list`, `patch_zone_online_main`; bytecode helpers `assemble`, `no_op`, `push_reg/push_const/push_byte`, `drop_menu_items`, `set_string`, `add_string`; container/compression helpers `big_entries`, `big_replace`, `refpack_decode`, `refpack_encode`, `refpack_ops`, `refpack_build`, `replace_entry` (patches changed literal bytes in place when possible, else rewrites copies as literals, else re-encodes).
+- **CLI:** `python tools/ui_patch.py --game "<game>"`. Reads `_compiled/<path>`, writes `_mods/<path>`, prints which method was used (`in place`, `N copies rewritten`, `recompressed`). Also copies the Play a Friend tile picture and `roster_pack.KIT_CARD_PICTURES` into `_mods`.
+- **Callers:** `roster_default.py` (runs all patches in the same pass), `art_x360.py`/`roster_pack.py` import its BIGF/RefPack helpers, `tools/test_ui_patch_community.py`, `scripts/four_on_a_side.ps1`, `scripts/period_for_skaters.ps1`, `scripts/three_humans.ps1` (they need the game's `_mods` produced by this checkout's copy). CI only `py_compile`s it.
+- **Gotchas:** patches are byte-exact edits to Apt bytecode (operands are 4-byte aligned in absolute file position); a length-preserving edit is required to keep entries in place. A different game build breaks the byte patterns.
+
+### tools/apt_disasm.py
+- Read-only Apt disassembler: `python tools/apt_disasm.py <archive.big> [--grep TEXT] [--raw]`. Walks movie entry `"0"` (frames, sprites, PlaceObject clip actions, InitActions), resolves strings from constant entry `"1"`. Classes `Apt`; function `big_entries` re-exported; opcode table `NAMES`. Imports `unpack` from `frontend_asset_probe.py`. Used by `check_spectate_assets.py`. Never writes files. Tool.
+
+### tools/frontend_asset_probe.py
+- Read-only BIGF/RefPack symbol probe for the favorite-team tile (docs/favorite-team-tile.md). `python tools/frontend_asset_probe.py <asset_root = _compiled>` prints a JSON symbol report. `unpack(data)` decodes the 0x10FB RefPack variant (refuses output >= 32 MiB). Imported by `apt_disasm.py`, `test_branding_assets.py`, `test_ranked_team_select.py`. Tool/library.
+
+### tools/check_spectate_assets.py
+- Verifies the spectating UI movies that the game wrote at launch (`src/spectate_ui_assets.inc`, `src/branding_assets.cpp` writes the overlay root). `python tools/check_spectate_assets.py <generated overlay root>`. For each patched archive (`EXPECT` map: gamebrowser, overlay_0/27, onlinepauselimited, offlinepause, zoneonlinemain, rinkside/rsstate) finds the appended block by required names, disassembles with `apt_disasm`, requires `End` and no unknown opcode. Exit 1 on failure. Referenced by docs/spectate-ui.md and documentation/online/spectating.md. Current.
+
+### tools/spectate_texts.py
+- `TEXTS` dict of localization keys (`RS_GB_LIVE`, `RS_SPECTATE`, `RS_SPECTATING`, `RS_SPEC_LEGEND`, `RS_CAMERA`, `RS_CAM_BROADCAST`, ...); `spectate_texts(loc, ...)` writes them into each text DB. English only for every language; texts needing a byte the Huffman tree cannot encode are skipped (the key then displays). Used by `roster_default.py` (menu texts). Unit test: `tools/test_spectate_texts.py` (CI).
+
+### tools/roster_default.py
+- **Purpose:** makes the updated roster the game's built-in one: copies a roster's tables into a copy of `_compiled/db/nhlng.db` and writes `_mods/db/nhlng.db`; writes team names into `_mods/fe/loc/nhl_*.db`; adds menu text overrides (`overtime_texts`, `menu_texts`, `server_error_texts`, `beta_texts`, `queue_counts`, `invite_footer_texts`, `rinkside_texts`, plus `spectate_texts`); grows tables the game stores exactly full to roster-save size.
+- **CLI:** `python tools/roster_default.py --game <game> --puckpeak <repo> [--roster SAVE] [--photos] [--gear SAVE | --no-gear] [--players SAVE | --no-players] [--link-hut-cards] [--remove]`.
+  - `--roster` uses a given save instead of building one with Puck Peak. `--photos` also writes menu photos/logos (`art_x360`) and Utah/Seattle/Vegas looks (`looks_x360`). `--link-hut-cards` only re-links HUT card players into the roster already in `_mods`. `--remove` deletes the roster and names from `_mods`.
+- **Key symbols:** `load_puckpeak`, `build_roster`, `merge`, `link_card_players`, `write_names`, `main`; constant `PORTRAIT_IDS` (`tools/data/portrait_ids.json`, a key `first|last|birthday` -> portrait id registry that keeps photo numbers stable).
+- **Order inside `main`:** build roster (Puck Peak) -> `roster_sysdata.merge` (community players) -> `give_photos` for new players -> `roster_gear.apply_bytes` -> `merge` into the game db -> `link_card_players` -> `write_names` -> art + looks -> `ui_patch` patches. Output is deterministic: the same updater version gives the same file and roster version.
+- **Callers:** manual release step; `tools/deploy/publish_rosters.ps1` expects it was run first.
+
+### tools/roster_sysdata.py
+- Merges a community roster save (`tools/data/player_gear.SYS-DATA`, `PLAYERS`) into the Puck Peak roster: NHL/AHL clubs (slots 0-61), lines, free agents, draft picks, and per-player bio/contract/ratings/potential/growth/traits; keeps Puck Peak game ids, faces, photos, name audio; recomputes overalls (`overalls`); matches people with `match_people`/`same_first`. Key functions `load`, `merge`, `photo_links`, `give_photos`, `drop_missing_photos`, `main`. Library for `roster_default.py`, also has a CLI (`--puckpeak --roster --players --out`). Current.
+
+### tools/roster_gear.py
+- Copies equipment rows (skater table `ajmx`, goalie table `lVMf`; `TABLES`) from the gear roster (`GEAR = tools/data/player_gear.SYS-DATA`) onto the same players of the roster being built. Player match order: game id+last name, first+last+birthday, last+birthday+position, first+last, fuzzy last. Models the game cannot draw are swapped (`equipment.fix_models`). CLI: `--puckpeak <repo> --roster in --out out [--gear save]`. `apply_bytes` is used by `roster_default.py`, `jerseys_x360.py` references it in docs. Current.
+
+### tools/roster_xbox.py
+- Move roster saves between PS3 and Xbox 360 builds (same format, only the 16-byte magic differs: `PS3RosterFile` vs `RosterFile`; neither CRC covers it). `python tools/roster_xbox.py export <Xbox save> <SYS-DATA>` and `install <SYS-DATA or save> <user_data_root> [--name NAME]` (installs for every profile under the game's `--user_data_root`; appears in Customize > Save/Load/Delete > Load > Rosters). `TITLE_ID = 0x454109EC`. Also provides the TDB layout reused by `gmc_template.py`. Tool, CI `py_compile`.
+
+### tools/roster_pack.py
+- **Purpose:** builds/applies the roster pack (`.nhlpack`): a patch set against the player's own `_compiled` files, so only changes are downloaded. Output files are rebuilt from the original with COPY (range of original) and DATA (new bytes) steps; SHA-256 of original and result are checked on both ends, so every player ends with identical files.
+- **Format (little-endian):** `"NHLRPAK1"`, u32 header length, UTF-8 header JSON (`name`, `files[]` with `path`, `source` when not path, `source_sha256`, `target_sha256`, `target_size`), then per file steps: `u8 0` COPY (`u64 offset`, `u32 length`), `u8 1` DATA (`u32 length`, bytes), `u8 2` end of file.
+- **Key symbols:** `build`, `apply`, `delta`, `template_for` (a new file that the game lacks, e.g. a new player's photo, is made from a file of the same kind: portrait 100, or the kind's `0` logo), `mod_files`, `KIT_CARD_PICTURES` (HUT My Collection jersey 0/1 pictures copied from `customhome.big`/`customaway.big`), `PICTURES`/`AUDIO`/`MEDIA` (media is excluded from the roster pack, handled by `art_pack`).
+- **CLI:** `python tools/roster_pack.py --game <game> --name "<pack name>" --out rosters.nhlpack`. Launcher applies packs (Install tab) with the C++ side in `tools/launcher/rosterpack.h`. Called by `tools/deploy/publish_rosters.ps1` (`latest.nhlpack`). Current.
+
+### tools/art_pack.py
+- Splits the media in `_mods` (`fe/ion/artassets`, `rendering`, `audio`) into chunk packs (roster-pack format) plus `index.json` (`{"chunks":[{name,file,sha256,size,files}]}`); files `<name>-<sha12>.nhlpack` and `.gz`. Launchers download only missing chunks (`tools/launcher/rosterpack.h` `SyncArtPacks`). Server serves them under `/updates/art/` (`tools/deploy/publish_rosters.ps1`).
+- **Chunk naming (`chunk_of`):** portraits `playerheads[small]-NNN` (`PORTRAITS_PER_CHUNK = 400` ids each); 3D `3d-jersey-TTT`, `3d-pant-TTT`, `3d-sock-TTT` by team; other `rendering/<kind>` -> `3d-<kind>`; `music`, `loadloops`, `audio-<dir>`; otherwise the art kind folder (teamlogos, ...).
+- **Options:** `--option NAME=DIR` (NAME lower-case letters/digits) packs optional content such as the 2026-27 jerseys (`jerseys2627`) as `option-NAME.json` + chunks that replace the regular chunk they overlap (`"replaces"`); launchers that know no options read `index.json` only (`write_option`).
+- **CLI:** `python tools/art_pack.py --game <game> --out out/art [--option jerseys2627=<dir>]`. Test: `tools/test_art_pack.py`. CI `py_compile`. Current.
+
+### tools/xpr2.py
+- `Texture` class: the Xbox 360 `XPR2` packed resource inside each `fe/ion/artassets/*.big` (RefPack inside BIGF) to/from plain pixels. Layout: `"XPR2"`, u32 header size, u32 data size, u32 resource count, per resource `"TX2D"` + offset/size/name offset; 52-byte D3D header ending with the 24-byte fetch constant; data tiled and byte-swapped. Supports one 2D texture, no mips, formats `FMT_8888=6`, `FMT_DXT1=18`, `FMT_DXT23=19`, `FMT_DXT45=20`. A new texture keeps the template's header; only pixels change. Library for `art_x360.py`, `rx2.py`. CI `py_compile`.
+
+### tools/rx2.py
+- `Rx2` class: the game's 3D textures `rendering/**/*.rx2` (RenderWare 4 file `\x89RW4xb2` of named rasters; header size `0x44`; per raster name, D3D texture header with fetch constant, data block record). Mip layout follows the GPU (32x32 tile padding, 4 KB alignment, small levels packed in a tail). A raster is replaced only by one of the same size/format. Formats: DXT1, DXT5 (DXT3 read as such, written as DXT5), `FMT_DXN=49` (normal maps, BC5-like), `FMT_8888=6` (name/number masks). Same interface as Puck Peak's `art/rpsgl.py` so its looks code works on Xbox files. Used by `looks_x360.py`, `jerseys_x360.py`.
+
+### tools/art_x360.py
+- Menu photos and logos for Xbox via Puck Peak's art code: swaps the three `art.install` functions that touch image format for Xbox ones (XPR2 via `xpr2.py`). Entry: `write(game, art, puckpeak)` with `art = (portraits, logos, names)`. Constants `ART = "fe/ion/artassets"`, `PORTRAIT_TEMPLATE = 100`. Imports `big_entries`, `big_replace`, `refpack_decode` from `ui_patch`. Called from `roster_default.py --photos`, `looks_x360.py`. No CLI. CI `py_compile`.
+
+### tools/looks_x360.py
+- Utah, Seattle, Vegas (and every NHL team's 2026-27 look from the look pack) in 3D: jerseys, pants, socks, helmet decals, jersey menu pictures, centre ice. Utah plays in Arizona's slot, Seattle/Vegas in the All-Star slots. `TEAMS = range(32)`; class `GameFiles` (reads `_compiled` like a disc); `write(game, roster_data, builder)`. Called after a Puck Peak build by `roster_default.py --photos`. No CLI.
+
+### tools/jerseys_x360.py
+- Converts the PS3 mod "26-27 Conversion" (RPCS3 loose files, `.rpsgl`) into Xbox `.rx2` and menu `.big` files: every NHL team's home/away jerseys, name/number placement, pants, socks. PS3 2048x2048 jerseys are resampled into the Xbox 1024x1024 raster; PS3 normal maps (X in alpha, Y in green, DXT5) become DXN (X in red). Equipment stays the roster's.
+- **CLI:** `python tools/jerseys_x360.py --game <game> --mod "26-27 Conversion.zip.zip" [--out <dir>] [--puckpeak <repo>]`; writes `<dir>/rendering/{jersey,pant,sock}/*.rx2` and `<dir>/fe/ion/artassets/jerseys/*.big` (default `<game>/_mods`). Output is packed as an option by `art_pack.py --option`. `tools/deploy/publish_rosters.ps1` references it.
+
+### tools/music_pack.py
+- Installs a PS3 music pack as the soundtrack at `<game>/_mods/audio` (`music/music_samples.sbs`, `.sbr`, `music_musicboxdata.bin`: big-endian EALayer3, same on PS3 and 360; copied after checks: magic, same song count as the game's, all EALayer3) and rebuilds loading loops `audio/sfx/loadloopNNN.abk` with `abk_convert.py`. Anything else in the pack is reported and left out. CLI: `--pack <folder> --game <game>`. Chunks `music` and `loadloops` in `art_pack.py`. Checked by `scripts/music_check.ps1` (uses `mix_loudness.py`).
+
+### tools/abk_convert.py
+- PS3 loading loops (EA ABKC banks, EA-XAS codec 4) made playable on the 360 (which has EA-XMA codec 3 decoders for both): keep the game's own 360 bank and replace only its `S10A` sound (header + data) by the PS3 one (still XAS). Converted bank follows the 360's size convention; table offsets and header u32 pointers past the change move. `python tools/abk_convert.py <ps3 abk> <360 abk> <out.abk> [--max-seconds N] [--wav out.wav]`. Called by `music_pack.py`. Findings (rig, 2026-11-13) are in its docstring: a PS3 bank as is plays silence on 360.
+
+### tools/cba_parse.py
+- Parser for EA RenderWare-4 `GameData` `.cba` animation bundles (chunks `GD.STRM`, `GD.REFL`, `GD.DATA`; chunk header = 8-byte tag + u32 total + u32 payload). `python tools/cba_parse.py anim.cba [--schema schema.json] [--records records.csv] [--names]`. Research tool (reverse engineering of animation data); not wired in.
+
+### tools/hut_cards.py
+- Builds Hockey Ultimate Team player cards from the roster: a card id is the player's roster game id (a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team"). Position (C 0, LW 1, RW 2, D 3, G 4), country, five card ratings and an overall weighted like the NHL 12 card set (`OVERALL`, `clamp` 40-99). Keeps legends cards when the roster has them. Writes a `pg_dump`-style file (`CREATE TABLE` + `COPY`) for `fcc_playercards`, default `tools/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`; also kit uniforms (`kit_uniforms`, `write_kit_uniforms`) and team cards (`team_cards`). CLI: `--game <game> --puckpeak <repo> [--out file] [--photos-only]`. Consumers: `tools/blazeserver/UltimateTeamHost.cs`, `tools/zamboni/ZamboniUltimateTeam/HutCardFactory.cs`. `roster_default.py link_card_players` links card players to the roster.
+
+### tools/gmc_template.py, gmc_template32.py (GM Connected league template)
+- documentation/online/gm-connected.md describes the service; these produce its template. A new GM Connected league is a copy of the server's template (the game asks `competition/add?usetemplate=1` then downloads every team and player); EA's is gone so it is built from the roster DB.
+- `gmc_template.py`: `python tools/gmc_template.py --db <game>/_mods/db/nhlng.db --meta <game>/_compiled/db/nhlng-meta.xml --out out/gmc-template.json` (or `--save <Be a GM save>` for the full league, preferred). JSON field names are the game's serializer names (`LeaguePlayerInfoReader`, `LeagueTeamInfoReader`); values decoded with the DB description (stored value = value - rangelow; years since 1900). Constants `NHL_TEAMS = 30`, `RATING_BASE = 36`, `MONEY_UNIT = 5000`, `GAME_SALARY_CAP = 71_400_000`, `ROSTER_SIZE = 40`; functions `load`, `build`, `build_league`, `load_save`, `team_of`, `skater_of`, `goalie_of`.
+- `gmc_template32.py`: converts the 30-team template to 32 NHL + 32 AHL teams. New team keys: NHL 0-31 (Utah in slot 22, Seattle 30, Vegas 31), AHL 32-63 (62 Coachella Valley, 63 Henderson), 64+ All-Star/other leagues. Adds Seattle/Vegas rosters, farm free agents, 2026-27 divisions, the real 84-game schedule from `tools/data/nhl_schedule_2026_27.json`, 224 draft picks a year. CLI: `--template out/gmc-template.json.gz --db <...>/nhlng.db --meta <...>/nhlng-meta.xml [--schedule file] --out out/gmc-template32.json.gz`. The match server (`tools/matchserver/gmconnected.py`) serves the result; `scripts/online_test.ps1` takes `-GmcTemplate`. Details: docs/gmc-32-teams.md.
+
+### tools/gmc32_db.py, gmc32_gen.py, gmc32_sites.py (GM Connected 32-team code patch)
+- **gmc32_db.py:** writes `_mods/db/nhlng.db` and `nhlng-meta.xml` with the league tables wide enough for 32 NHL teams: team fields -1..30 in 5 bits widened; `leagueteams.ahlaffiliate`; `ROWS = {leaguegmdata: 32, leaguestaffdata: 32, leaguedraftpick: 32*42}`; `TEAM_FIELDS` list. Only league tables change (roster saves unaffected). Idempotent. CLI `--game <game> --puckpeak <repo>`. Same job as the PS3 updater's `legacy_roster/gamepatch.py fit_meta/fit_db`.
+- **gmc32_sites.py:** the table of instruction changes (`Change(addr, asm, kind, old, new, why)`; helpers `imm`, `count`, `probe`, `replace`, `before`; `changes()`), grouped by stage (A per-team objects, D league simulator, T rankings, B League lists, N NHL competition, L farm league, C/M team keys, K/U draft, G team pickers, E calendar loader, P roster upkeep, ...). Two kinds: "room" (objects grow; always on) and "count" (30 -> 32 via `GMC32(30, 32)` in `src/online/gmc32.h`, only while a 32-team league is loaded).
+- **gmc32_gen.py:** copies each function that has a change from `generated/default/*.cpp`, applies the instruction edits (each verifies the instruction it replaces, so a different build stops the script), and emits `src/online/gmc32_patched.gen.cpp`; a `REX_FUNC` of the same name replaces the generated function, which stays reachable as `__imp__sub_X`. CLI `python tools/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]`. Referenced from `CMakeLists.txt` (the generated file is compiled in). Rerun when `gmc32_sites.py` changes or the generated code changes. Current. See documentation/online/gm-connected.md.
+
+### tools/lobby_picture.py, make_branding_wordmark.py
+- `lobby_picture.py`: draws the EASHL > Lobby pictures `l.png` (room list band, 1472x320, see-through around text) and `r.png` (empty) into `tools/matchserver/web/`. The Blaze server names them (`RoomsComponent.PictureUrl`), the match server serves them. Needs Pillow. Rerun after changing the text: `python tools/lobby_picture.py`. Current.
+- `make_branding_wordmark.py`: builds `resources/branding/rinkside-wordmark.png` from `rinkside-logo.png` and `rinkside-title.png`, stdlib only; used by `src/branding_assets.cpp` for wide "EA SPORTS" slots. Run once after changing the logo.
+
+### tools/data/
+- `player_gear.SYS-DATA`: community roster save used for gear (`roster_gear.GEAR`) and players (`roster_sysdata.PLAYERS`); binary, 2.4 MB.
+- `portrait_ids.json`: map `first|last|birthday` (lower-case, accents folded) -> portrait id (e.g. `"a.j.|gladman|2009-01-19": 42021`); loaded by `roster_default.py` (`PORTRAIT_IDS`, `art_portraits.Registry`), saved back when new players get photos. Keeps photo numbers stable across builds.
+- `nhl_schedule_2026_27.json`: `{"source": ..., "games": [[date, away?, home?] ...]}` (3-letter team codes; order of the two teams: unknown); used by `gmc_template32.py` (`SCHEDULE`). Sourced from the Puck Peak datapack (2026-11-01).
+
+---
+
+## 2. Recompilation and reverse-engineering helpers
+
+All take generated recompiled C++ (`generated/default/nhllegacy_recomp.*.cpp`, `nhllegacy_register.cpp`, `nhllegacy_init.cpp`) or the flat image. Guest function naming: `DEFINE_REX_FUNC(sub_XXXXXXXX)`, guest-to-guest calls are `sub_XXXXXXXX(ctx, base);`, original PPC instructions are preserved as `// mnemonic ...` comments, and `registrar->SetFunction(0xADDR, ...)` lines in `nhllegacy_register.cpp` list every known function start. See documentation/re/function-index.md and documentation/build-and-sdk.md.
+
+| Script | What it does / usage | Status |
+|---|---|---|
+| `func_at.py` | `python tools/func_at.py 0x830ABC74 ...`: containing `sub_XXXXXXXX`, its generated file, direct callers. Root = `generated/default` relative to the script. | tool, most useful |
+| `find_global_refs.py` | `python tools/find_global_refs.py 0x839ACC38 ...`: functions that reference a global (matches `lis rX,HI` + displacement use; reports within +-0x40 too, load vs store). | tool |
+| `annotate_guest_stacks.py` | `python tools/annotate_guest_stacks.py <nhllegacy_register.cpp> <guest_stacks.txt>`: rewrites `  stack:` LR values to `XXXXXXXX(sub_YYYYYYYY+off)` by nearest preceding `SetFunction`. Consumes the guest stack dumps from `src/diag_hooks.cpp` (documentation/game/probes-and-diagnostics.md). | tool |
+| `gen_import_trace.py` | `python tools/gen_import_trace.py` from repo root: generates `src/online/import_trace.gen.cpp`, a logging pass-through for every guest kernel import that no `src/`, `renderer/`, `gpu/` file overrides (reads `__imp__NAME` from `generated/default/nhllegacy_init.cpp`). At runtime `NHL_IMPORT_TRACE=1` logs the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls with r3..r8 and return. Compiled only with `-DNHLLEGACY_IMPORT_TRACE=ON` (CMakeLists.txt comment: regenerate after adding an import override). CI `py_compile`. | current |
+| `find_missing_indirect_targets.py` | Code addresses referenced from data sections (vtables/callback tables) that the ReXGlue scanner did not register; emits TOML `[functions]` lines with a conservative boundary filter. args `[image] [register.cpp]` (defaults are old hard-coded paths). Output feeds `nhllegacy_functions.toml`. | research (inferred: produced the toml lists) |
+| `find_missing_materialized_targets.py` | Same for `lis/addi` and `lis/ori` materialized code addresses (runtime function pointers, e.g. the boot fatal at `0x827747D0`). `python ... <flat_image> <register_cpp>`; emits TOML. | research |
+| `missing_targets.toml`, `materialized_targets.toml` | Outputs of the two scripts above: `0xADDR = { name = "sub_ADDR" }  # data refs/materialized at ...`. `materialized_targets.toml` is UTF-16 (BOM) text, `missing_targets.toml` UTF-8 with BOM. They are NOT read by the build; the live manual declarations are in the repo root `nhllegacy_functions.toml` (documentation/architecture.md, documentation/build-and-sdk.md). | data, reference |
+| `find_callers.py` | `python tools/find_callers.py <image> <hex VA>`: all `b/bl` call sites of a target VA in the flat image. | research |
+| `find_field100_store.py`, `find_object_around_slot.py`, `find_slot_installer.py`, `map_slot_pages.py` | PPC byte-pattern scans of the flat image for the singleton at `0x83E021E0` (+0x100 stores), objects near `0x83E022E0`, the installer of the handler at `0x83DA22E0` (trampoline `sub_830801C0` loads `[0x83DA0000+8928]`; 12,407 installer thunks that end in `b sub_8256A238`), and the per-module slot-page trampoline/installer system (coverage gaps). All take the image path as argv[1]. | research |
+| `fail_trees.py` | `python tools/fail_trees.py <log>`: groups `cache:\` load failures (status `0xc000000f`, `path='...'`) by top/second-level folder, to target cache population. | research |
+| `d3d9_label.py`, `d3d9_probe.py` | Phase-0 D3D9 analysis over the generated call graph (run from repo root; `GEN = 'generated/default/'`): label the 181 graphics-library entry points by reachable kernel imports; characterize the D3D9 cluster and present chain. See docs/phase0-d3d9-hookability.md. | research |
+| `find_idct.py`, `profile_funcs.py`, `rank_arith.py` | Find the VP6 inverse-transform/dequant kernel: rank functions by fixed-point arithmetic density (`mullw`, shifts), walk the static call graph from the VP6 decode proc (default root `0x8277ABB8`). Hard-coded paths. | research |
+| `pch_irdiff.py` | Check that the precompiled header changes no source's code: compiles every PCH source twice to LLVM IR (with and without `src/pch_fixup.h`) and compares function bodies. `python tools/pch_irdiff.py <build dir> <out dir> [jobs] [filter]` from a configured build dir inside the build env (`scripts/_env.bat`) after `ninja ...cmake_pch.hxx.pch`. See docs/build-speed-src.md. | tool |
+
+---
+
+## 3. GPU capture, trace and shader analysis (renderer research)
+
+Context: documentation/renderer.md and documentation/game/probes-and-diagnostics.md. Two capture formats:
+- **highcut draw packets**: self-describing binary packets the command processor writes per owned draw (`gpu/hooks/highcut_draw_packet.h`, `kDrawPacketVersion`, currently 12). `highcut_packet_decode.py parse_header` only knows versions 3-10 (`TEX_DESC_V10` for version 10) and returns no header for any other version, so packets from the current writer (v11/v12, by-ID shaders/textures/geometry) are not decoded until the script is updated. Files `highcut_frame_<N>.bin` plus `highcut_frame.count` in the build dir, or `highcut_p3_draw.bin`.
+- **`.xtr` stream traces**: ReXGlue/Xenia GPU command stream (commands: PrimaryBufferStart, PrimaryBufferEnd, IndirectBufferStart, IndirectBufferEnd, PacketStart, PacketEnd, MemoryRead, MemoryWrite, EdramSnapshot, Event, Registers, GammaRamp; header = 4+40+4 bytes; payloads Snappy-compressed). Format reference in `rex/graphics/trace_protocol.h` of the SDK.
+
+All are research tools from the C-5 (jersey number / equipment compositing) and wide-RT tiling investigations (docs/highcut-*.md). Several have hard-coded paths. Python needs Pillow only where the table says so.
+
+### highcut packet tools
+- **`highcut_packet_decode.py`** (the canonical one; imported by all `_*` helpers): `parse_header`, `iter_textures`, `decode_bc` (BC1/2/3 in stdlib), `write_png`, `decode_textures`, `process_file`, `fmt_draw_line`, `main`; constants `TEXFMT`, `TEX_DESC_V10`, `TEX_FIELDS_V10`. CLI: `<build_dir>` summarizes a whole captured frame; `<file.bin> [--verbose] [--png]` details one packet and writes PNGs of its textures. Layout must track `gpu/hooks/highcut_draw_packet.h`.
+- Packet layout order after the header (used by the helpers): fetch constants (`fetch_bytes`, 6 dwords per slot), sys, shared, bool, vs float, ps float constants, VS SPIR-V, PS SPIR-V, then `texture_count` descriptors each followed by `data_bytes`.
+- Helpers (each is `python tools/<name>.py <packet.bin or build_dir> ...`):
+
+| Script | Purpose |
+|---|---|
+| `_extract_spirv.py <packet>` | write the packet's VS/PS SPIR-V as `.vs.spv`/`.ps.spv`. |
+| `_instrument_ps.py in.ps.spv out.spv --reg N [--alpha] | --step | --ssa %id` | rewrites a draw's translated PS so the fragment output is `xe_var_registers[N]` (12 vec4 register file) to see where the jersey number is composited/overwritten; needs `spirv-dis`/`spirv-as` (hard-coded Vulkan SDK path). Pair with env `NHL_HIGHCUT_DEBUG_PS` and a screenshot variable (`_C5_SHOT` per its docstring). |
+| `_spirv_slice.py <file.ps.dis> <tex substr>` | backward dataflow slice on a `spirv-dis` listing: does the fragment output depend on a texture. |
+| `_check_residency.py <build_dir>` | pre-flight: are number-glyph textures resident in a capture (classifies OK / MAGENTA / BLACK / UNIFORM; verdict PASS/FAIL). Player uber-draw = `vs_texture_count>0`, `texture_count>=18`, `surface_depth_base==736`. |
+| `_scan_player_draws.py <build_dir>` | find player uber-draws, group by PS hash, catalog textures (do helmet and jersey share a PS). |
+| `_find_goalie.py <build_dir>`, `_goalie_state.py <build_dir> <draw idx...>` | goalie draw search; per-draw render state and texture `exp_adjust`. |
+| `_stub_census.py <build_dir>` | tally stubbed (2x2) texture bindings by Xenos format/dim/stub colour. |
+| `_decode_opaque.py <packet> <tex_index>`, `_decode_slot.py <packet> <slot>`, `_channels.py <packet> <slot>`, `_fingerprint_all.py <packet>` | decode one texture with alpha forced opaque / per-channel min-max / colour fingerprints per slot. |
+| `_patch_bc5flat.py`, `_patch_expfix.py`, `_patch_slot15.py`, `_patch_texfill.py` | in-place edits of captured packets (flat BC5 normal map; apply the `exp_adjust` fix to fetch dword_4; neutral 2x2 slot-15 depth/shadow map across all frames; fill a slot with constant RGBA) to test a rendering theory by re-rendering the capture. |
+| `_audit_png.py <png>` | heuristic % magenta/black/green pixels in a headless replay PNG (needs Pillow). |
+| `_crop.py in out x y w h scale` | crop + nearest-neighbour upscale a PNG (stdlib). |
+
+### `.xtr` trace analysis (all take `<file.xtr>`)
+`parse_gpu_trace.py` (command and PM4 opcode histograms), `trace_frame_diff.py <a.xtr> <b.xtr> [max_swap=16]` (per-swap-interval summary, Xenia vs ReXGlue skeleton->content transition), `trace_mem_inventory.py` (memory ranges and EDRAM snapshot), `trace_reg_inspect.py` (register snapshot coverage; optional `snappy` module), `trace_resolve_analysis.py` (register state, draw modes `RB_MODECONTROL` 4 = ColorDepth, 6 = Copy, `RB_COPY_DEST_BASE`: does anything resolve to the frontbuffer), `trace_swap_analysis.py` (`XE_SWAP` op `0x64` payloads and memory-write destinations; note `tools/replay/src/xtr_player.cpp` uses `kOpXeSwap = 0x4A` instead, which value is right is unknown), `analyze_3d_draws.py` (3D content draws, degenerate viewports; discriminates "no 3D draws" vs "skinning broken" vs "zero/NaN viewport"), `frame_dump.py <xtr> <frame>` (in-order PM4 structure of one frame: IBs, draws, surface/viewport/window offset, resolves), `tiling_probe.py <xtr> [frame]` (official predicated tiling vs manual `PA_SC_WINDOW_OFFSET` re-issue; registers `0x2080`, `0x2318`, `0x2208`). Documented in docs/high-cut-pivot-and-tiling-investigation.md and docs/highcut-h3-flat-rt.md. Research.
+
+### RenderDoc scripts (`rdc_*.py`)
+`rdc_bg.py`, `rdc_graph.py`, `rdc_inspect.py`, `rdc_oracle.py`, `rdc_pick.py`, `rdc_postvs.py`, `rdc_rt.py`, `rdc_textures.py`: run inside RenderDoc's Python (`import renderdoc as rd`), open a `.rdc` capture (`beta_takeover_capture.rdc`, or `oracle_capture_capture.rdc` for `rdc_oracle.py`) from a hard-coded build dir, and write text results next to it (`rdc_<name>.txt`): draw/texture inventory, resource graph, pixel picks, post-VS vertex data, render-target dumps. Research; constants `OUTDIR`/`RDC` must be edited.
+
+### Image/shader misc
+- `color_fit.py <ours.png> <oracle.png>` (Pillow): fits colour transforms (scale, gamma, sRGB) on the sky region of our render vs the oracle.
+- `parity_diff.py a.png b.png [diff.png]` (Pillow): pixel difference stats; counts over thresholds.
+- `decode_fb.py [W H]` (Pillow): decode raw guest frontbuffer dumps (`oracle_fb.bin`, `_A`, `_B`) as linear k_8_8_8_8 in both channel orders; hard-coded build dir.
+- `dxbc_sigs.py <vs.dxbc> <ps.dxbc>`: print `ISGN/OSGN/ISG1/OSG1` signatures of two DXBC blobs.
+- `netplay_shot_diff.py <run_root> [--sheet dir] [--threshold 1.0]` (numpy + Pillow): mean abs pixel diff between host/guest captures from `NHL_NETPLAY_SHOT_EVERY`; optional side-by-side sheets. Belongs to netplay, listed here because it compares images.
+
+### tools/replay/ (`nhl-trace-replay`)
+- C++ target (`tools/replay/CMakeLists.txt`) built from the root `CMakeLists.txt` via option `NHLLEGACY_BUILD_TRACE_TOOLS` (default ON). Files: `src/trace_replay.cpp` (`wmain`), `src/xtr_player.cpp/.h` (self-written `.xtr` player: the SDK's TraceReader/TracePlayer are not exported from `rexruntime.dll`, so it re-implements the loop over the exported `CommandProcessor` API: `ExecutePacket`, `RestoreRegisters`, `RestoreEdramSnapshot`, `TracePlaybackWroteMemory`, writing captured ranges into guest memory; `ReplayStats`), `src/image_dump.cpp/.h` (`WritePng`, uncompressed DEFLATE, no zlib). Links `rex::runtime`, snappy (`snappyd/snappyrd/snappy.lib` by config), `dbghelp` (crash stack symbolization). Also compiles `renderer/core/nhl_graphics_system.cpp` and `nhl_command_processor.cpp`.
+- **Usage:** `nhl-trace-replay <trace.xtr>`; headless Runtime + `NhlD3D12GraphicsSystem`; prints `[replay] ...` lines to stderr and a summary to stdout. Resolve dump env: `NHL_REPLAY_ADDR=<hex>` (base), `NHL_REPLAY_W`, `NHL_REPLAY_H`, `NHL_REPLAY_LINEAR=1`. Dumps the resolve buffer(s) to PNG. Diagnostic env read by `xtr_player.cpp`: `NHL_REPLAY_SWAP_ONLY` (execute only XE_SWAP leaf packets, so the frontbuffer keeps the bytes the trace loaded), `NHL_REPLAY_LOAD_ONLY` (apply memory/registers/EDRAM, execute no packets), `NHL_REPLAY_DIAG=<startFrame>` (log every leaf packet from that swap-frame on).
+- **Also in the game:** the root `CMakeLists.txt` compiles `tools/replay/src/xtr_player.cpp` and `image_dump.cpp` into `nhllegacy` itself for the in-host replay-and-screenshot mode (`NHL_REPLAY_XTR=<frame.xtr>`: replays a captured frame through the live backend and presenter, writes `replay_frame.png`). Edits to these files affect the game build too. Success = captured draws execute through `NhlD3D12CommandProcessor::IssueDraw` with no game running. Referenced in docs/codex-onboarding.md. Research/tool; for 3D it needs a readable capture (docs/highcut-h3-flat-rt.md).
+
+---
+
+## 4. Rig, bench and log analysis (current; used by `scripts/` rigs)
+
+These parse logs/CSVs that the game and rigs produce. Details of the rigs themselves: documentation/workflows/testing-and-rigs.md. Probe/digest formats: documentation/game/simulation-and-netplay.md.
+
+| Script | Input -> output, CLI | Called by |
+|---|---|---|
+| `bench_fps.py` | game log -> avg fps, 1%/5% low seconds, median, seconds with a frame over 1000/144 ms, per-frame p50/p99/jank, hitches. `python tools/bench_fps.py <log> [--min-draws 1000] [--after-mark ingame]`. Parses `[nhl-vk-fps] fps= frame_ms= max_ms= draws/frame=`, `frames_total= p50_ms= p99_ms= jank=`, `cp_cpu_ms=`, `[nhl-vk-hitch]`. | `scripts/bench_playnow.ps1` |
+| `bench_pair.py` | probe digest CSV(s) (`NHL_PROBE=1`, `probe_digest_<pid>.csv`) -> sim CPU per live-play tick (`a_us` = AI0+AI1+Physics wall). `bench_pair.py run.csv`, `r1 r2 ...` (spread), `a1 a2 --vs b1 b2` (build B vs A, Welch t on run means; only live ticks whose full state hash `all` is equal in every run). `--ticks N`. Functions `window`, `load`, `same_match`, `compare`. docs/test-speed-bench.md. | `scripts/bench_playnow.ps1`; test `test_bench_pair.py` (CI) |
+| `probe_ticks.py` | log -> n-weighted means of the `[probe] last 300 A ticks:` windows (A ms, B ms, pass ms, frames/pass), p95/p99 as median and worst window. `<log> [--after-mark ingame] [--until-mark done] [--skip 1]`. | `bench_playnow.ps1`; test (CI) |
+| `digest_compare.py` | two `probe_digest_*.csv` -> first tick whose full hash differs, which group columns (`puck home away goalies state`) differ, delay after kickoff (30 Hz A ticks; kickoff = first common tick where home skaters change; `--kickoff N` overrides), reconvergence. `python tools/digest_compare.py a.csv b.csv`. | `scripts/otp_match.ps1`, `scripts/three_humans.ps1`; test (CI) |
+| `desync_compare.py` | sync traces uploaded by games (`src/online/desync_trace.cpp`, `POST /api/desync` -> `reports/desync/<time>-<user>.bin`) -> first game time where copies disagree, differing objects with 32-bit words (big-endian u32 and float, majority first). `desync_compare.py <files...>` or `--near "YYYY-MM-DD HH:MM" <dir>`. | manual |
+| `hold_rate.py` | L4/L5 rig runs: `tail <samples.csv> <seconds> <copy dir...>` stamps new probe digest rows with wall clock; `report <samples.csv> <tick-*.jsonl> [--min-ticks 15]` finds holds (runs of Empty entries, kind 1, in the relay tick log `NHL_DEDICATED_TICKLOG`) and prints each copy's sim frames/s across each hold (2 sim frames per A tick row). docs/netcode-research/l5-post-hold-silence.md. | manual |
+| `rig_report.py` | folder of scenario folders -> pass/fail per scenario from `*.log` and `synth.txt`: `[sync-check] N records compared, M differed`, "the game rewinds", `[sync-vote] ... differ`, relay `Play started`, `DESYNC ... out of step with`, `DESYNC no majority`, `LAGKICK` (shown, not judged), `match i: NOT STARTED`. Passes when sync records were seen and none differed; exit 1 if any failed. | manual; test (CI) |
+| `netplay_page_diff.py` | `<run_root> [frame ...]` or `--raw <run_root> <range_start_hex> <frame>`: diff host/guest page-hash dumps (`NHL_NETPLAY_DUMP=1`; 64 KiB pages grouped by 16 MiB region; persistent vs transient divergence). Dirs `host/` and `guest/` (`scripts/netplay_local.ps1` uses `out/netplay-local`). | manual |
+| `menu_bench.py` | `menu_bench.py <run dir...>` or `--timeline <run dir>`: summarizes `probe.txt` from `src/menu_probe.cpp` per step (`mark step <kind> <name>`): poll, ion, react, files, frame pacing (p50/p90/p99, uneven share, repeat presents). | `scripts/menu_bench.ps1` |
+| `menu_press_times.py` | logs with `NHL_APT_TRACE=1` + `NHL_LOG_ASSET_OPENS=1` and `[dev-pad] mark open|back <name>` -> per press: screen, usable, pictures seconds from key-down. `python -B tools/menu_press_times.py <log...>`. | `scripts/menu_online_bench.ps1` |
+| `menu_times.py` | `NHL_LOG_ASSET_OPENS=1` logs -> loads as bursts of file opens (`--gap 1.0`), named after the screen file; hitches (50 ms+ `[nhl-vk-hitch]`). `[log|folder ...] [--last N] [--all] [--csv out]`; default input is the newest log in the game's `logs` folder. | `scripts/menu_online_bench.ps1` |
+| `launch_time.py` | log -> seconds to guest module launch, language picker, press-start, main menu (first `[nhl-vk-fps]` with 85+ draws). `<log> [--csv out]`. | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `scripts/menu_bench.ps1`, `scripts/otp_match.ps1` |
+| `present_probe_summary.py` | `<presentmon.csv> <bench.log> <tag> <gpu %>` -> one-line summary: `[nhl-present]` counter, PresentMon presents and displayed frame time, `[nhl-vk-fps]`, GPU load, gameplay part only. | `scripts/present_probe.ps1` |
+| `frame_spikes.py` | `NHL_FRAME_CSV=<file>` per-frame log -> spikes (frame > `--ratio` x median of surrounding 120 frames, `--min-draws 1000`, `--list 20`), gaps between spikes. | manual (no caller found) |
+| `mix_loudness.py` | `NHL_MIX_DUMP` recording (`src/audio_probe.cpp`: 48 kHz, 6-channel float WAV, 44-byte header) -> front L/R level per window in dBFS, "music windows: loud/all" (above -45 dBFS), writes a 16-bit stereo clip. `<mix.wav> <clip.wav> [--from-bytes N] [--to-bytes M] [--window 5] [--clip 30]`. | `scripts/music_check.ps1` |
+| `parse_minidump.py` | `python tools/parse_minidump.py <dump.dmp>` (default `dump.dmp`): minimal MDMP parser: exception code (`EXC` map) and address, module, crashing thread registers, heuristic return-address stack scan. No debugger needed. | manual; pair with `enable_crash_dumps.ps1` |
+
+### PowerShell utilities (manual unless noted)
+- `enable_crash_dumps.ps1 [-DumpFolder <dir>] [-DumpCount 5] [-Off]`: needs admin; registers a per-application WER LocalDump for `nhllegacy.exe` only (default folder `%USERPROFILE%\Desktop\NHLLegacy-CrashDumps`); hand it to a crashing end user, they send the `.dmp` plus the log from `<game>\logs\`. Current.
+- `smoke_boot.ps1 -Exe <path> [-BootWait 45] [-Tag smoke]`: starts a built `nhllegacy.exe` with no arguments (exercises the exe-relative `game/` default), finds the largest visible window of the process (enumerates windows, since `MainWindowHandle` can name another window), screenshots it to `%TEMP%`, kills the process. Test: `test_smoke_boot.ps1`. Mentioned in STATUS.md.
+- `thread_cpu.ps1 [-Seconds 20] [-Top 12] [-Name nhllegacy]`: per-thread CPU share of a running game (names via `GetThreadDescription`, set by the SDK and guest XThreads) to find the frame-rate-limiting thread.
+- `drive.ps1 "<keys;pauseSec;label>|..." [-bootWait 42] [-tag drive]`: old vision-guided menu driver (hard-coded exe, game and output paths of an earlier machine); sends a key sequence with a screenshot after each step. Research; superseded by the dev pad (`NHL_DEV_PAD`, `src/dev_pad.cpp`) and `scripts/` rigs.
+- `fetch_sdl3.ps1 [-Version 3.4.18]`: downloads the official prebuilt SDL3 MSVC devel package into `third_party/SDL3-VC` (idempotent) for the launcher, which links its own SDL3 (the SDK's SDL3 is input-only). `CMakeLists.txt` prints "run tools/fetch_sdl3.ps1" if missing. Current.
+- `fetch_thirdparty.ps1`: clones pinned MIT deps (`plume` into `third_party/plume`, `XenosRecomp` into `tools/xenos_recomp`) for the high-cut engine; re-run to repair. Called by `scripts/setup_sdk.ps1`. Current.
+
+---
+
+## 5. Tests
+
+How to run: Python unittest ones from `tools/` (`python -m unittest test_bench_pair test_rig_report test_spectate_texts test_digest_compare test_probe_ticks`, exactly what CI's "Tools tests" step runs; CI also runs `python -m unittest discover -s tools/matchserver` and `py_compile` of `roster_xbox roster_default roster_pack gen_import_trace ui_patch xpr2 art_x360 art_pack`). The C# and C++ tests are standalone: each `test_*.ps1` compiles one `test_*.cs`/`.cpp` (C# via Visual Studio's `csc.exe` against the installed .NET 8 runtime, parameter `-Compiler`; C++ via `clang++`) into `%TEMP%` and runs it. CI only runs `test_ranked_player_display.ps1` (job `windows-tools`).
+
+### Python tests
+| File | What it checks | Needs |
+|---|---|---|
+| `test_bench_pair.py` | `bench_pair` window start, same-state tick filtering, other-match run exclusion | CI |
+| `test_digest_compare.py` | `digest_compare` divergence/reconvergence, state parts, truncated row, repeated index | CI |
+| `test_probe_ticks.py` | `probe_ticks` marks, skip, weighted mean | CI |
+| `test_rig_report.py` | `rig_report` verdicts, synth NOT STARTED | CI |
+| `test_spectate_texts.py` | `spectate_texts` skips unencodable text; version refusal text (stand-in `FakeLoc`) | CI |
+| `test_art_pack.py` | `art_pack` chunk names, per-team texture split with `.gz`, option replaces team chunk (made-up game folder) | local |
+| `test_ui_patch_community.py --game <game>` | all `ui_patch` patches run on the real game files; matchmaking checks; prints PASS | game files |
+| `test_branding_assets.py --game-root <dir> --cache-root <dir>` | read-only checks of generated branding overlays after launching the game once (cache root, not `cache/guest`) | game launched once |
+| `test_ranked_team_select.py` | generated name binding in the ranked team select; executes its Apt instructions with fixture users (`User`, `FakeField`, `GlowFilter`, `Group` stubs); uses `test_branding_assets.entries` | game launched once |
+| `test_det_log2.py <rows>` | verifies the lines `test_det_log2.cpp` wrote against a 40-digit decimal log2 (`BOUND = 2**-46`) | via `test_det_log2.ps1` |
+| `test_slot_matchserver.py <port> <log> <outdated,...>` | not a test: stand-in match server (answers every Blaze call 200, logs `path`, `X-Blaze-Slot`, JSON body, names OUTDATED in presence answers) for `test_slot_processes.ps1` | helper |
+
+### C++ tests (clang++; `*.ps1` wrapper where present)
+- `test_det_log2.cpp` + `test_det_log2.ps1 [-Compiler]` + `.py`: `src/det_log2.cpp` deterministic float log2: scans every positive normal float; correctly rounded vs bound; ambiguous inputs go to the python reference. (Deterministic math for lockstep: inferred from the name `det_log2`, see documentation/game/simulation-and-netplay.md.)
+- `test_favorite_schedule.cpp` + `.ps1 [-Compiler] [-Live]`: includes `src/favorite_schedule.cpp`; parser (`ParseTime`), worker, cache, HTTP path with a stubbed `rex/logging.h`; needs `third_party/rexglue-sdk/.../tomlplusplus/vendor` and `winhttp` (not in CI).
+- `test_modern_team_assets.cpp` + `.ps1 -GameRoot <dir> [-Compiler] [-BuildDir out/build/win-amd64-vk-ffx]`: includes `src/modern_team_assets.cpp`; `Find`, `PrepareAssets` (Seattle art 90001, Vegas 90002, slot 22 art 90003); needs the built `modern_team_logos.rc.res` (build the game first).
+- `test_chat_filter.cpp`: `clang-cl /std:c++20 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\test_chat_filter.cpp src\chat_filter.cpp` (no ps1).
+- `test_observer_feed.cpp`: `src/online/observer.h` TICK frame parser and per-slot input rules against the spec test vector (docs/netcode-research/observer-spec.md 2/5.2). `clang++ -std=c++20 -I. tools/test_observer_feed.cpp -o ...`.
+- `test_observer_pair.cpp`: `PairRules` in `src/online/observer_modes.h` (2-player comm rules for Versus/HUT observers).
+- `test_trajectory_body.cpp`: `src/online/trajectory_body.h`: a desync-trace body copy stops at the body's own size (`clang++ -std=c++20 -UNDEBUG`).
+
+### C# tests (`csc` stand-alone; the server code is in documentation/servers/*.md)
+| Test | Wrapper | Covers |
+|---|---|---|
+| `test_ranked_player_display.cs` | `test_ranked_player_display.ps1` (CI) | Elo/ranked display-name lookup (`Zamboni3`), fake `HttpMessageHandler` |
+| `test_gm_security.cs` | `test_gm_security.ps1` | GameManager security rules (isolated) |
+| `test_result_trust.cs` | `test_result_trust.ps1` | `ReportTrust` (who may report a game, club games' agreement), `ResultQueue` (retried posts with one Idempotency-Key, kept on disk while the match server is down) |
+| `test_slots.cs` | `test_slots.ps1` | blue/green `Slots.cs`: redirect target file, outdated list, drain steps/exit, slot header; runs built `blazeserver.dll` (`dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` first) |
+| `test_slot_client.cs` | used by `test_slot_processes.ps1` and `scripts/otp_match.ps1` | stand-in game: asks a redirector for core address or signs in; compiled to `slotclient.dll` |
+| (none) | `test_slot_processes.ps1 [-Compiler] [-Bin] [-MatchPort 28090]` | slots a/b + redirector-only Blaze with `test_slot_matchserver.py` and `test_slot_client.cs`; ports 16767/16768, 8082/8083, 3737/3738, 3939/3941, 42124, relays 17600-17700 on loopback |
+| `test_node_link.cs` | `test_node_link.ps1` | Blaze's side of "contract C" (`NodeLink.cs`): node link and void rules |
+| `test_orchestrator_e2e.cs` | `test_orchestrator_e2e.ps1` | end-to-end `rinkside-node` (Rust) with real managed `ZamboniDedicated` relays on loopback; node link; drain deploy; tick log shipped to `tools/matchserver/matchserver.py`. Builds BlazeServer and `cargo build -p rinkside-node`. TCP 47737, 47740, 47741, 47870 and UDP 47600-47609 on 127.0.0.1. Args: `<rinkside-node exe> <ZamboniDedicated exe> <scratch dir> <matchserver.py>` |
+| `test_no_port_topology.cs` | `test_no_port_topology.ps1` | what Blaze tells clients when the relay provider has no free port; needs internet (`checkip.amazonaws.com`), skips otherwise |
+| `test_observers.cs` | `test_observers.ps1` | Blaze observers (observer-spec 4.5); built blazeserver |
+| `test_observer_relay.cs` | `test_observer_relay.ps1` | relay observers (token, TICK feed; spec 5.4); compiles relay + `ZamboniSynth` client; needs NLog 6.2.0 in the NuGet cache |
+| `test_relay_net.cs` | `test_relay_net.ps1 [-Off]` | `LobbyFragmentGrouper`, `PortPool`; `-Off` runs lobby case with `NHL_DEDICATED_LOBBY_GROUP` unset and must fail |
+| `test_relay_telemetry.cs` | `test_relay_telemetry.ps1` | relay telemetry on loopback; NLog needed |
+| `test_sync_vote.cs` | `test_sync_vote.ps1` | `SyncVote` (`tools/zamboni/ZamboniDedicated/SyncVote.cs`): who is out of step, when dropped |
+| `test_tick_clock.cs` | `test_tick_clock.ps1 [-Bench] [-Clocks 50] [-Seconds 20] [-Loaders 4]` | relay `TickClock` (30 Hz); `-Bench` runs `bench_tick_clock.cs` |
+| `test_lag_profile.cs` | `test_lag_profile.ps1` | `LagProfile` drop patterns (`tools/zamboni/ZamboniDedicated/LagProfile.cs`) |
+| (none) | `test_managed_relay_smoke.ps1` | builds `ZamboniDedicated`, checks `--managed` stdout events and exit codes (bad args, join/stop, stdin EOF, taken UDP port) |
+| `bench_tick_clock.cs` | via `test_tick_clock.ps1 -Bench` | not a test: many relay clocks beside a Blaze-like allocation load; args `bench old|new [clocks] [seconds] [loaders] [lowlatency]`; compares old `Sleep(1)` loop to `TickClock` tick intervals |
+
+---
+
+## 6. Small tool folders
+
+### tools/vp6-converter/ (`vp6conv`, Rust, no crate dependencies)
+- Converts any video into an EA-container VP6 `.vp6` movie (EA `MVhd` container, `MV0K`/`MV0F` frames) playable by NHL Legacy (and other EA titles). Defaults: 1280x720 @ 29.97, `vp60`, silent. Source: `tools/vp6-converter/src/main.rs`; docs in `tools/vp6-converter/README.md`.
+- **CLI:** `vp6conv <in> -o out.vp6 [--match <ref.vp6>] [--width/--height px (multiple of 16)] [--fps num/den] [--version vp60|vp61|vp62] [--quant 0-63] [--key-int n] [--no-audio] [--ffmpeg/--encoder path] [--keep-temp]`. `--match` copies the target's size/fps and reuses its audio chunks (`SCHl/SCCl/SCDl/SCEl`) byte-for-byte (the 360 EA audio codec cannot be re-encoded). Custom source audio unsupported.
+- **How:** ffmpeg normalizes to Y4M (yuv420p), `nihav-encoder` encodes VP6, vp6conv splices audio. Helpers expected in `bin/` next to the exe (git-ignored) or `PATH`. Licensing: vp6conv MIT; NihAV AGPLv3; ffmpeg LGPL/GPL.
+- Output `.vp6` files are what the recomp builder bundles (e.g. `fe/movies/ntsc/attract_eng.vp6`). Tool, not in CI.
+
+### tools/tunables/ (engine tunables schema for the overlay)
+- Pipeline (all read/write `docs/` JSON; `REPO = parents[2]`): `build_schema.py` (reads `docs/tunable_values_runtime.json`, the 12k-tunable catalog: name, category, label, value bits, `name_va`, `value_va`, `record_va`; writes a schema with `panel`, `section`, `label`, `type` bool|int|float, `widget` checkbox|slider|stepper, `min/max/step`, `source` pool-label|humanized) -> `prep_chunks.py` (writes fixed-size `CHUNK = 130` files `docs/tunables_chunks/chunk_NNN.json`, for per-agent refinement) -> refiner agents write `chunk_NNN.refined.json` -> `merge_refined.py` (overlays `label/type/widget/min/max/step/unit/help` onto `docs/tunables_schema.auto.json`, writes `docs/tunables_schema.json`; failed chunks fall back to auto values) -> `emit_runtime.py` (writes `docs/tunables_schema.tsv`, one tunable per line: `name panel section label type(f|i|b) widget(c|s|t) min max step unit help`, for the C++ overlay reader; place next to the game exe). Background: docs/engine-settings-editor-plan.md. Research/tool, one-time pipeline.
+
+### tools/stick_widen/ (Rust experiment)
+- Standalone cargo project (own `[workspace]`; path dependency `../../../nhl-database-studio/crates/tdb-core`, a sibling repo not in this checkout). Tests whether the engine reads the bit-packed equipment `stick` field width generically from the TDB descriptor (value 200 survives) or masks it to 7 bits (200 -> 72). `stick_widen inspect <db> [table_id]`, `widen <in.db> <out.db> [field_id=xFXw] [value=200] [limit=all]`; also hidden subcommands `cmprec`, `vals`, `setval`. Widening shifts record bits above the field up by 1, bumps descriptor widths/offsets and reseals CRCs via `tdb_core::write_tdb`; needs the extra bit to fit in existing record byte padding. `restore.ps1` puts back `nhlng.db.bak_stickexp` and removes staged `texlib_200.rx2` / `stick200.big` (hard-coded roots of other machines). Documented in docs/stick-widen-experiment.md. Research, finished.
+
+---
+
+## Gotchas
+
+- Many scripts print or accept only positional args without `--help`; read the module docstring first (it holds the usage).
+- `tools/*.toml` target lists are historical outputs; the build reads the repo-root `nhllegacy_functions.toml`.
+- Anything that writes `_mods` must be rerun after a game-file or patch change; packs are keyed by SHA-256 of the originals, so a different `_compiled` content (other dump) yields a pack that refuses to apply.
+- `roster_default.py` is long-running and needs the external Puck Peak repo; the CI never runs it.
+- CI uses Python 3.12; some research scripts call `py -3.10` in their docstrings.
+- Hard-coded old-machine paths remain in: `_instrument_ps.py`, `rdc_*.py`, `decode_fb.py`, `drive.ps1`, `find_idct.py`, `find_missing_indirect_targets.py`, `profile_funcs.py`, `stick_widen/restore.ps1`.
