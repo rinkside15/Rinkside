@@ -1,0 +1,269 @@
+# RinkSide documentation: start here
+
+RinkSide is a static recompilation of EA's NHL Legacy (Xbox 360, PowerPC) into a native x86-64 Windows program, built with
+the ReXGlue SDK (a Xenia-derived runtime). Host-side C++ in `src/`, `renderer/` and `gpu/` hooks and wraps recompiled
+game functions (`sub_XXXXXXXX`). It also re-implements Xbox Live far enough for the game's own EA Blaze online mode.
+Around the game sit a C# Blaze server, C# game relays (Zamboni), a Python match server, a Rust launcher/installer and a
+release/deploy pipeline. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
+symbols with a quick grep before relying on them.
+
+## How to use this documentation
+
+1. Read this file, then [architecture.md](architecture.md) (one page: folders, programs, ports, how an online match comes about).
+2. Pick the area doc from the table below. Each starts with a summary and a "Where is ..." table (concept -> file and symbol).
+3. For a guest function address (`sub_8xxxxxxx`) go to [re/function-index.md](re/function-index.md); for a guest data address go to
+   [re/function-index-globals.md](re/function-index-globals.md); to see which hooks one subsystem owns use
+   [re/function-index-subsystems.md](re/function-index-subsystems.md).
+4. Before hooking anything read [re/hooking-guide.md](re/hooking-guide.md) (one hook per guest function; lockstep rules).
+5. Marks used in these docs: "(inferred)" = not shown by code, "(unknown)" = not established. Older prose docs (`docs/`, `STATUS.md`)
+   are classified in [existing-docs-map.md](existing-docs-map.md): CURRENT, DESIGN or HISTORY.
+6. Rules that bind agents (testing, no AI attribution, production read-only) live in `AGENTS.md` and `CLAUDE.md`, not here.
+
+## Documentation files
+
+| File | What it covers |
+|---|---|
+| [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
+| [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
+| [re/hooking-guide.md](re/hooking-guide.md) | How hooks work (`REX_FUNC`, `REX_HOOK_RAW`, `__imp__sub_`), safe hooking, finding functions, lockstep rules, overlay devices |
+| [re/function-index.md](re/function-index.md) | Catalog of every guest function address the host code names, hooks or calls (576), with what it is and the file |
+| [re/function-index-subsystems.md](re/function-index-subsystems.md) | The same addresses grouped by subsystem/file |
+| [re/function-index-globals.md](re/function-index-globals.md) | Guest data and other `0x8xxxxxxx` addresses (game data, game state, RNG, tables) |
+| [re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md) | `.big` archives, APT movies, text DBs, rosters, XPR2/RX2 textures, `_mods`, and how tools and C++ patch them |
+| [game/simulation-and-netplay.md](game/simulation-and-netplay.md) | Match simulation, determinism hooks, lockstep, direct-UDP netplay, overtime/3v3 rules, engine guards, threads |
+| [game/frontend-and-assets.md](game/frontend-and-assets.md) | App start-up, menus, branding, accounts, chat, voice, input hook, crash reports, loose-file serving |
+| [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md) | Off-by-default probes and dev tools: thread/camera/score/audio probes, CPU sampler, watchpoints |
+| [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
+| [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
+| [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
+| [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
+| [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
+| [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
+| [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
+| [servers/zamboni-hut.md](servers/zamboni-hut.md) | Hockey Ultimate Team backend (CardHouse, PostgreSQL) |
+| [servers/zamboni-node.md](servers/zamboni-node.md) | `rinkside-node`, the Rust game-host agent that supervises relays |
+| [servers/matchserver.md](servers/matchserver.md) | Python match server: accounts, results/Elo, friends, chat, website, admin, Discord, tunnel, Watch |
+| [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
+| [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
+| [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
+| [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) | Production and staging layout, blue/green deploy, Caddy, CI, runbooks |
+| [existing-docs-map.md](existing-docs-map.md) | One line per pre-existing doc (`docs/`, root `.md`), its kind and which doc here replaces it |
+
+## Where is ...
+
+Paths are repo-relative. "Doc" is relative to `documentation/`.
+
+### Hooking and reverse engineering
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| Hook a guest function and call the original | re/hooking-guide.md | `extern "C" REX_FUNC(sub_X)` calling `__imp__sub_X(ctx, base)`; templates `src/det_clock.cpp`, `src/sim_sync_jobs.cpp`, `src/language.cpp` |
+| Raw hook (no argument unpacking) | re/hooking-guide.md | `REX_HOOK_RAW(sub_X)` |
+| Hook a kernel/XAM import | re/hooking-guide.md | `REX_HOOK_RAW(__imp__Name)`, `REX_HOOK(__imp__Name, Fn)`; `src/input_block.cpp`, `src/netplay_hooks.cpp` |
+| Implement an import the SDK lacks | re/hooking-guide.md | `REX_EXTERN(__imp__...)` in `src/kernel_stubs.cpp` |
+| Call a guest function from host code | re/hooking-guide.md | `rex::CallFrame` (`src/language.cpp`, `src/online/online.cpp` `SideFrame`) |
+| Read/write guest memory | re/hooking-guide.md | `REX_LOAD_U32` / `REX_STORE_U32` (byte-swap; need `base`) |
+| Who owns a given `sub_8xxxxxxx` | re/function-index.md | search the address; one hook per function |
+| Hooks grouped by feature/file | re/function-index-subsystems.md | per-file lists |
+| What a guest data address (`0x83xxxxxx`) is | re/function-index-globals.md | game data `83BFE99C`, game state `83C87508` |
+| Add a function the scanner missed | build-and-sdk.md | `nhllegacy_functions.toml`, rerun codegen |
+| Find callers / containing function of an address | re/hooking-guide.md | `tools/find_callers.py`, `tools/func_at.py`, `tools/find_global_refs.py` |
+| Trace every kernel import | re/hooking-guide.md | `NHL_IMPORT_TRACE=1`, `src/online/import_trace.h`, `tools/gen_import_trace.py` |
+| Dump the decompressed guest image | re/hooking-guide.md | `NHL_DUMP_IMAGE=1` (`src/nhllegacy_app.h`) |
+| Find which function writes an address | game/probes-and-diagnostics.md | `src/dev_watch.cpp`, `NHL_WATCH=<hex>` |
+| Which guest threads wait where | game/probes-and-diagnostics.md | `src/thread_probe.cpp`, `NHL_THREAD_PROBE=1` |
+| Hot guest functions without a profiler | game/probes-and-diagnostics.md | `src/cpu_sampler.cpp`, `NHL_CPU_SAMPLE` |
+| Guest call chain from inside a hook | game/probes-and-diagnostics.md | `nhl::dev::GuestCallers`, `LogGuestStackHere` in `src/diag_hooks.cpp` |
+| Front-end ActionScript `trace()` lines | game/probes-and-diagnostics.md | `NHL_APT_TRACE=1`, `src/diag_hooks.cpp` |
+| Crash reports from players | game/probes-and-diagnostics.md | `src/crash_report.cpp`, `logs/crash_<UTC>.txt` |
+| What is generated code and why not to edit it | build-and-sdk.md | `generated/default/*.cpp` (made by `rexglue codegen`, not tracked) |
+
+### Simulation, lockstep and rules
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| What must never change in the simulation | re/hooking-guide.md, game/simulation-and-netplay.md | sections on lockstep rules; Sim vs UI tag in the hook tables |
+| Sync records, milestones, digests (what they are) | game/simulation-and-netplay.md | section 1.1; `src/online/desync_trace.cpp`, `src/online/probe_digest.cpp` |
+| Sync-check with 3+ players (no lobby-wide rewind) | online/client-online.md | `src/online/sync_vote.cpp`; relay side `tools/zamboni/ZamboniDedicated/SyncVote.cs` |
+| Per-tick state digest to compare two copies | game/simulation-and-netplay.md | `NHL_PROBE=1`, `probe_digest_<pid>.csv`, `tools/digest_compare.py` |
+| RNG seeding for deterministic play | game/simulation-and-netplay.md | `src/sim_rng.cpp`, `src/netplay_hooks.cpp` (`sub_82775F68`) |
+| Deterministic clock | game/simulation-and-netplay.md | `src/det_clock.cpp`, `NHL_DET_TICKCLOCK` |
+| EA::Jobs run on the sim thread | game/simulation-and-netplay.md | `src/sim_sync_jobs.cpp`, `NHL_DET_SYNCJOBS` |
+| Camera gating / camera lock | game/simulation-and-netplay.md | `src/sim_camera_gate.cpp`, `src/camera_director_lock.cpp` |
+| Direct two-PC UDP lockstep (old dev transport) | game/simulation-and-netplay.md | `src/netplay.cpp`, `src/netplay_hooks.cpp`, `NHL_NETPLAY` |
+| Overtime 3 on 3 and EASHL 3 on 3 penalty logic | game/simulation-and-netplay.md | `src/overtime.cpp` |
+| What `NHL_3V3` does | online/client-online.md | `src/online/three_on_three.cpp` (`1` forces 3 on 3 in any mode, dev); `NHL_3V3_TRACE` etc. in game/env-vars.md |
+| Where Team Play lobby positions are placed/checked | online/client-online.md | `src/online/lobby_positions.cpp` (`OnAptTrace`, `Place`, `sub_8313D6F0`); `NHL_LOBBY_POSITIONS=0` disables |
+| How the game knows its mode (Versus/Team Play/Club) | online/client-online.md | `src/online/match_rules.cpp` `UpdateMatchRules`; `OSDK_gameMode` attribute |
+| OTP Club Rules forced per lobby session | online/client-online.md | `src/online/match_rules.cpp` `SetOwnClubRules`; `src/online/session_settings.cpp` |
+| EASHL fights need both players' Y | online/client-online.md | `src/online/fight_rules.cpp` (`sub_833C7BA0`) |
+| Allocator crash guard / lock-free freelist | game/simulation-and-netplay.md | `src/heap_guard.cpp`, `src/freelist_lock.cpp` |
+| Frame pacing, FPS cap | game/simulation-and-netplay.md | `src/frame_pacing.cpp` |
+| Hockey Shop / Be A Pro unlock-all | game/simulation-and-netplay.md | `src/pro_unlocks.cpp` |
+| Scripted controller for unattended tests | workflows/testing-and-rigs.md | `src/dev_pad.cpp` (`NHL_DEV_PAD`; header comment lists commands) |
+
+### Online client, servers and protocols
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| How an online match comes about | architecture.md | "how an online match comes about" section |
+| Turn online on / which server | online/client-online.md | `src/online/online.cpp` `Cfg()`; `NHL_ONLINE`, `server.txt` |
+| Every `*.ea.com` name redirected to our server | online/client-online.md | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
+| Fake Xbox Live sign-in state | online/client-online.md | `online.cpp` `XamUserGetSigninState`, `XNetLogon*` |
+| UDP tunnel client (relay of peer traffic) | online/client-online.md | `online.cpp` `JoinTunnel`, `TunnelReceive`, `TunnelSend` |
+| UDP tunnel server and packet format | servers/matchserver.md | `tools/matchserver/matchserver.py` `Tunnel`, `TUNNEL_MAGIC` (`NHLT`, UDP 47801) |
+| Friends and invites in the game | online/client-online.md | `online.cpp` `FriendList`, `SendInvite`, `AcceptGameInvite` |
+| "Update your game" refusal text | online/client-online.md | `src/online/version_refusal.cpp` |
+| Roster version check / online roster | online/client-online.md | `online.cpp` `sub_831E74F8`, `UseOnlineRoster` |
+| HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `src/online/hut_store.cpp`, `src/online/hut_goalie.cpp` |
+| HUT server (cards, packs, auction) | servers/zamboni-hut.md | `tools/zamboni/ZamboniUltimateTeam`, `tools/blazeserver/UltimateTeamHost.cs` |
+| Blaze sign-in (`xboxLogin`) | servers/blaze.md | `tools/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
+| Redirector (port 42124) and slot choice | servers/blaze.md | `RedirectorComponent.cs`, `Slots.cs` `Slots.RedirectTarget` |
+| Every Blaze server config key | servers/blaze.md | `tools/blazeserver/ZamboniConfig.cs`, `zamboni-config.yml` |
+| Matchmaking and game lifecycle | servers/blaze.md | `Components/Blaze/GameManager.cs`, `ServerGame.cs` |
+| Topology (PeerHosted/Relayed/Dedicated) | servers/blaze.md | `GameManager.TopologyFor`, `ZamboniConfig.ZamboniTopology` |
+| Game reports, forfeits, result forwarding | servers/blaze.md | `GameReportingComponent.cs`, `ResultForwarder.cs`, `ResultQueue.cs` |
+| EASHL clubs | servers/blaze.md | `Clubs.cs`, `Components/Blaze/ClubsComponent.cs` |
+| Relay tick loop and combined inputs | servers/zamboni.md | `tools/zamboni/ZamboniDedicated/Dedicated.cs` `Tick`, `BuildAndSendCombinedInputs` |
+| Relay lag / dropout kick rules | servers/zamboni.md | `Dedicated.CheckLaggingPlayers` |
+| Starting a relay per game | servers/zamboni.md | `ZamboniGameServerProvider/GameServerProvider.cs`; Rust alternative servers/zamboni-node.md |
+| Run relays on another host | servers/zamboni-node.md | `tools/rinkside-rs/crates/node`, `docs/orchestrator-design.md` |
+| Add a match server route | servers/matchserver.md | `tools/matchserver/matchserver.py` `Handler._dispatch` (one if/elif chain); document it in the module docstring |
+| Accounts, sessions, tickets, Elo | servers/matchserver.md | `matchserver.py` `Accounts`, `Records` |
+| Match server DB schema | servers/matchserver.md | "Database schema" section; `Accounts.__init__`, `Records.__init__` |
+| Website and admin dashboard | servers/matchserver.md | `tools/matchserver/web/index.html`, `web/admin.html`, `AdminDashboard` |
+| Discord sign-in and bot | servers/matchserver.md | `DiscordAuth`, `discordbot.py` |
+| Update-ready gate and restart countdown | servers/matchserver.md | `ReleaseGate`, `RestartWarning`; route `GET /api/release` |
+| Where the update notice is drawn | renderer.md | `renderer/core/nhl_chat_overlay.cpp` `DrawUpdateNotice` (text from `nhl::chat::UpdateNotice`) |
+| Split api/tunnel deployment | servers/matchserver.md | `tools/matchserver/tunnelsplit.py` |
+| Telemetry and relay tick logs | servers/matchserver.md | `telemetry.py`, `ticklogs.py`; relay side `Telemetry/` in ZamboniDedicated |
+
+### Spectating and GM Connected
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| Is the observer role on | online/spectating.md | `src/online/observer_session.cpp` `nhl::observer::On()` |
+| Observer stream (relay to client) | online/spectating.md | `src/online/observer_feed.cpp`; relay `tools/zamboni/ZamboniDedicated/ObserverStream.cs` |
+| Mid-match join at the latest faceoff | online/spectating.md | `src/online/observer_join.cpp`, `src/online/c1.h`, `c1_capture.cpp` |
+| Spectator camera presets | online/spectating.md | `src/online/observer_camera.cpp` |
+| Website Watch button into the game | online/spectating.md | `src/online/spectate_remote.cpp`, `tools/matchserver/spectate.py` |
+| Live rink feed (2D) | online/spectating.md | `src/online/rink_feed.cpp`, `spectate.py` `RinkFeed` |
+| Spectator tickets, caps, `RSOBS` attributes | online/spectating.md | `tools/blazeserver/Observers.cs`, `GameManager.cs` `Spectate` |
+| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/otp_match.ps1 -Observer` |
+| GM Connected request entry and routes | online/gm-connected.md | `tools/matchserver/gmconnected.py` `GmConnected.handle`, `route` |
+| 32-team league (game side) | online/gm-connected.md | `src/online/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/gmc32_gen.py` |
+| GM Connected port 80 redirect | online/gm-connected.md | `src/online/online.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
+
+### Front end, assets, renderer
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| App start-up, cvars, overlay mount | game/frontend-and-assets.md | `src/nhllegacy_app.h` `NhllegacyApp::OnPreSetup`, `OnPostSetup`, `LaunchModule` |
+| How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `src/union_device.cpp`, `src/loose_tree_device.cpp` |
+| Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `src/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
+| Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
+| Change a menu movie permanently (shipped) | re/ui-scripts-and-assets.md | `tools/ui_patch.py` `PATCHES` |
+| Read APT bytecode of a movie | re/ui-scripts-and-assets.md | `tools/apt_disasm.py` |
+| Unpack/replace `.big` entries | re/ui-scripts-and-assets.md | `tools/ui_patch.py` `big_entries`, `big_replace`; C++ `Parse`, `Repack` |
+| Add or change a UI text | re/ui-scripts-and-assets.md | `tools/spectate_texts.py` `TEXTS`; `tools/roster_default.py` `write_names` |
+| Build the default roster | re/ui-scripts-and-assets.md | `tools/roster_default.py` |
+| Roster/picture pack format and apply | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/packs.rs`, `tools/roster_pack.py` |
+| Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
+| Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |
+| Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `src/input_block.cpp` `NhlXamInputGetState` |
+| Which renderer is used | renderer.md | `OnPreSetup` (`NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`) |
+| Per-draw / per-present hooks | renderer.md | `renderer/core/nhl_vk_backend.cpp` `IssueDraw`, `IssueSwap` |
+| F1 menu (settings UI) | renderer.md | `renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
+| Persisted settings (`nhl_enhancements.ini`) | renderer.md | `renderer/core/nhl_settings.h` |
+| Chat box, voice pills, update notice | renderer.md | `renderer/core/nhl_chat_overlay.cpp` |
+| Post-game rating card | renderer.md | `renderer/core/nhl_rating_card.cpp` |
+| Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |
+| High-cut / plume experiments | renderer.md | `gpu/hooks/plume_present.cpp`, `gpu/spirv/` (env-gated, off by default) |
+| Which env var does X | game/env-vars.md | by section; names read via `std::getenv` |
+
+### Build, launcher, release, deploy, tests
+
+| Question or task | Doc | Code location |
+|---|---|---|
+| First-time build order | build-and-sdk.md | `BOOTSTRAP.md`, `scripts/setup_sdk.ps1` |
+| SDK pin and patches | build-and-sdk.md | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
+| Add an SDK change | build-and-sdk.md | new `sdk/rexglue-<name>.patch`, append to `$patches` |
+| Build the game | build-and-sdk.md | `scripts/_game_ffx_build.bat`, `scripts/_build_vk_opt.bat` |
+| Add a source file to the build | build-and-sdk.md | `CMakeLists.txt` `NHLLEGACY_SOURCES` |
+| Codegen config | build-and-sdk.md | `nhllegacy_manifest.toml` |
+| Build caches and junction view | build-and-sdk.md | `scripts/build_view.ps1`, `scripts/_env.bat` |
+| Launcher settings file | launcher-and-release.md | `crates/core/src/config.rs` (`launcher.json`) |
+| Env vars the launcher gives the game | launcher-and-release.md | `crates/core/src/launch.rs` `game_env`; `crates/launcher/src/app.rs` `App::start_game` |
+| Launcher self-update | launcher-and-release.md | `crates/core/src/updater.rs` `run_update` |
+| Installer from a disc image | launcher-and-release.md | `crates/builder/src/install.rs`, `xdvdfs.rs` |
+| The player's setup download | launcher-and-release.md | `tools/rinkside-rs/crates/setup/` |
+| Linux (Proton/Wine) launch | launcher-and-release.md | `crates/core/src/runner.rs` |
+| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `scripts/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
+| Package a release zip | launcher-and-release.md | `release/package_online.ps1` |
+| Publish rosters and pictures | workflows/deploy-and-operations.md | `tools/deploy/publish_rosters.ps1` |
+| Staging release / deploy | workflows/deploy-and-operations.md | `scripts/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
+| Change a Caddy setting | workflows/deploy-and-operations.md | section 1.5; written by `tools/deploy/setup.sh` (staging: `tools/deploy/staging/`) |
+| Blue/green Blaze deploy and rollback | workflows/deploy-and-operations.md | `tools/deploy/blaze_deploy.sh`; Blaze side `Slots.cs` |
+| Production layout, ports, units | workflows/deploy-and-operations.md | section 1; `tools/deploy/setup.sh` |
+| Warn players before a restart | workflows/deploy-and-operations.md | `matchserver.py --announce-restart N` |
+| Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
+| CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
+| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/otp_match.ps1`, `scripts/online_test.ps1` |
+| Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
+| Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |
+| Find a helper script in `tools/` | tools/python-tools.md | "Where is" table |
+| Which older doc is still true | existing-docs-map.md | CURRENT / DESIGN / HISTORY |
+
+## Glossary
+
+| Term | Meaning (see) |
+|---|---|
+| Guest / host | Guest = the recompiled game code; host = RinkSide's native x86-64 code ([re/hooking-guide.md](re/hooking-guide.md)) |
+| `sub_XXXXXXXX` | A recompiled guest function named by its Xbox 360 address ([re/function-index.md](re/function-index.md)) |
+| Hook | A host definition that replaces/wraps a guest function; the original is `__imp__sub_XXXXXXXX` ([re/hooking-guide.md](re/hooking-guide.md)) |
+| ReXGlue SDK | Xenia-derived runtime and codegen RinkSide builds on, pinned and patched ([build-and-sdk.md](build-and-sdk.md)) |
+| Codegen / `generated/` | `rexglue codegen` output, the recompiled game as C++; never edit ([build-and-sdk.md](build-and-sdk.md)) |
+| Lockstep | Every copy simulates the whole match from the same input stream; hooks in the sim must stay deterministic ([game/simulation-and-netplay.md](game/simulation-and-netplay.md)) |
+| Sim thread / A tick | The "NHL Sim Thread"; sim modules run in alternating phases, "A tick" being one of them ([game/simulation-and-netplay.md](game/simulation-and-netplay.md)) |
+| Sync record / sync-check | Periodic 12-byte state record the copies compare to detect desync ([game/simulation-and-netplay.md](game/simulation-and-netplay.md), [online/client-online.md](online/client-online.md)) |
+| Desync | Copies' state diverged; counted and handled by rewind or relay vote |
+| Milestone | The game's own checkpoint blob taken per stoppage and restored at faceoffs ([game/simulation-and-netplay.md](game/simulation-and-netplay.md)) |
+| Digest | Per-tick hash of sim state written by `NHL_PROBE` for comparing copies ([game/probes-and-diagnostics.md](game/probes-and-diagnostics.md)) |
+| C1 / SNAP | Faceoff checkpoint capture used for mid-match spectator join ([online/spectating.md](online/spectating.md)) |
+| NetGameDist / DirtySDK | The game's own EA netcode layers (inputs over Blaze/relay or tunnel) ([online/client-online.md](online/client-online.md)) |
+| Blaze | EA's online protocol and RinkSide's C# server for it ([servers/blaze.md](servers/blaze.md)) |
+| Redirector | Blaze process on port 42124 telling the game which slot to connect to ([servers/blaze.md](servers/blaze.md)) |
+| Slot (blue/green) | One of two Blaze instances (`a`/`b`); deploys drain the old slot so matches are not ended ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |
+| Drain | Old slot refuses new games and stays up until its games finish ([servers/blaze.md](servers/blaze.md)) |
+| Zamboni | The vendored (ZamboniDevelopment) C# projects: relay, provider, synth, HUT ([servers/zamboni.md](servers/zamboni.md)) |
+| Relay / dedicated game server | `ZamboniDedicated`, per-match UDP server at 30 Hz that forwards combined inputs ([servers/zamboni.md](servers/zamboni.md)) |
+| Provider | Server that starts one relay per game ([servers/zamboni.md](servers/zamboni.md)) |
+| Node (`rinkside-node`) | Rust agent that supervises relays on a game host ([servers/zamboni-node.md](servers/zamboni-node.md)) |
+| Topology | PeerHosted, Relayed or Dedicated game hosting mode ([servers/blaze.md](servers/blaze.md)) |
+| Tunnel | UDP service on the match server (port 47801, `NHLT` packets, virtual 10.66/16 addresses) carrying peer traffic and voice ([servers/matchserver.md](servers/matchserver.md)) |
+| Match server | Python web/API server: accounts, results, Elo, friends, website, tunnel ([servers/matchserver.md](servers/matchserver.md)) |
+| Ticket | Short-lived credential the game presents to Blaze/league service, issued by the match server ([servers/matchserver.md](servers/matchserver.md)) |
+| XUID | Xbox user id; derived from the lowercased name by FNV-1a (`xuid_for`) ([servers/matchserver.md](servers/matchserver.md)) |
+| OTP | Online Team Play (game mode 3); "OTP Club Rules" is its rules setting ([online/client-online.md](online/client-online.md)) |
+| EASHL | EA Sports Hockey League: clubs mode (Drop-In, Club, Lobby), mode 5 Club ([online/client-online.md](online/client-online.md), [servers/blaze.md](servers/blaze.md)) |
+| HUT | Hockey Ultimate Team, served by `CardHouseComponent` ([servers/zamboni-hut.md](servers/zamboni-hut.md)) |
+| GM Connected | Online franchise/league mode with RinkSide's own league service ([online/gm-connected.md](online/gm-connected.md)) |
+| Observer / spectator | A game copy that joins as an '@' member and replays a match from the relay stream ([online/spectating.md](online/spectating.md)) |
+| Watch | Website button that makes a player's game spectate a live match ([online/spectating.md](online/spectating.md)) |
+| Rink feed | Live 2D rink data posted to the website ([online/spectating.md](online/spectating.md)) |
+| APT | The Flash-like ActionScript movie format of the front end menus ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
+| `.big` | EA BIGF archive (RefPack-compressed entries) holding menu movies/textures ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
+| `_compiled` / `_mods` / generated | Game data folder, tool-made overlay folder, and launch-time generated overlay, served through the loose-file device ([re/hooking-guide.md](re/hooking-guide.md)) |
+| Loose-file device | `src/union_device.*`, `src/loose_tree_device.*`: overlay of loose files on `cache:` ([re/hooking-guide.md](re/hooking-guide.md)) |
+| XPR2 / RX2 | Xbox 360 texture container / RinkSide's 3D texture format ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
+| `.nhlpack` | Roster pack file (magic `NHLRPAK1`) applied by the launcher ([launcher-and-release.md](launcher-and-release.md)) |
+| Probe | Off-by-default diagnostic hook switched on by an `NHL_*` variable ([game/probes-and-diagnostics.md](game/probes-and-diagnostics.md)) |
+| `NHL_*` | Environment variables read once at start ([game/env-vars.md](game/env-vars.md)) |
+| Overlay / F1 menu | ImGui UI drawn over the game ([renderer.md](renderer.md)) |
+| High-cut / plume | Env-gated experimental renderer paths ([renderer.md](renderer.md)) |
+| Rig | A script in `scripts/` that boots game copies against local servers for end-to-end tests ([workflows/testing-and-rigs.md](workflows/testing-and-rigs.md)) |
+| Dev pad | Scripted controller (`NHL_DEV_PAD`) for unattended runs ([workflows/testing-and-rigs.md](workflows/testing-and-rigs.md)) |
+| Staging | Docker Compose VPS at `rinksidestaging.customrl.dev` for dev accounts ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |
+| Production | One Linux VM under systemd; read-only for agents unless the user says otherwise ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |
+| Caddy | Reverse proxy and TLS in front of the match server and update files ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |
+| Setup / launcher / builder | Rust programs: the one download, the player app, the disc-image installer ([launcher-and-release.md](launcher-and-release.md)) |
