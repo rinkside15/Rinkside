@@ -1009,6 +1009,61 @@ def first_allowed_free_row(script):
     return bytes(out)
 
 
+# EASHL 3 on 3: a position nobody may take shows crossed out and dimmed on the side select (RD
+# always, the other wing while a teammate holds a wing, and with three skaters on a side the
+# skater rows left), so everyone sees it is a 3 on 3 lobby. _UpdateSideRows(row r4, index r6,
+# side r3), ranked sessions (Drop-In and Club Rules lobby sessions; r5 the row's user, r7 the
+# side's group), writes the row's position name and then places the Xbox voice headset icon beside
+# the captain icon (RinkSide has no Xbox voice: the icon never shows). Those 106 bytes, up to the
+# branch's jump past the unranked code, become
+#   r8 = r5 == undefined && !r7.IsPositionAvailable(r6);
+#   row.txtPosition.text = this.mPlayerPositionList[r6] + (r8 ? "  x" : "");   (x: U+00D7, the font has no U+2715)
+#   row.txtPosition._alpha = r8 ? 35 : 100;
+# (r8 is written before it is next read). In 5 on 5 every empty row is available: nothing
+# changes. The cross is constant 0x266 of the screen's pool (' / mHaveMinPracticeUsersInSession:
+# ', a club practice trace text).
+SIDE_SELECT_ROW_LABEL = bytes.fromhex(
+    "b904a3014b4ea2dbb901af97b9064e4f"                                 # row.txtPosition.text = list[index]
+    "ae04af1caf05af22af23af25b9034912")                                 # GROUP_RIGHT == side ... (then the icon)
+SIDE_SELECT_ROW_LABEL_SIZE = 0x6A
+SIDE_SELECT_CROSS_SLOT, SIDE_SELECT_POOL = 0x266, 732
+SIDE_SELECT_CROSS_WAS, SIDE_SELECT_CROSS = " / mHaveMinPracticeUsersInSession: ", "  " + chr(0xD7)
+
+
+def crossed_out_rows(script, const):
+    """(script, constant file) with positions nobody may take crossed out (see SIDE_SELECT_ROW_LABEL)."""
+    if script.count(SIDE_SELECT_ROW_LABEL) != 1:
+        raise ValueError("the side select's row label code was not found (unexpected game version?)")
+    at = script.index(SIDE_SELECT_ROW_LABEL)
+    if script[at + SIDE_SELECT_ROW_LABEL_SIZE] != 0x99:
+        raise ValueError("the side select's row label code ends elsewhere (unexpected game version?)")
+    pool = script.rindex(bytes((0x88,)), 0, at)
+    while True:
+        p = pool + 1 + (-(pool + 1) % 4)
+        count, table = struct.unpack_from(">II", script, p)
+        if count == SIDE_SELECT_POOL:
+            break
+        pool = script.rindex(bytes((0x88,)), 0, pool)
+    item = struct.unpack_from(">I", script, table + 4 * SIDE_SELECT_CROSS_SLOT)[0]
+    if const_string(const, item) != SIDE_SELECT_CROSS_WAS:
+        raise ValueError("the side select's constant pool is not the expected one (unexpected game version?)")
+    const = set_string(const, item, SIDE_SELECT_CROSS)
+    B = bytes.fromhex
+    items = [B("76b90549"), B("4c12"), ("if", "set"), B("17"),        # r5 == undefined && ...
+             B("b9065ab907a301b25212"),                               # !r7.IsPositionAvailable(r6)
+             ("label", "set"), ("store", 8),
+             B("b904a3014b4ea2dbb901af97b9064e"), B("b90812"), ("if", "plain"),
+             B("a3%04x47" % SIDE_SELECT_CROSS_SLOT), ("label", "plain"), B("4f"),
+             B("b904a3014b4ea3015f"), B("b908"), ("if", "dim"), B("b564"), ("jump", "alpha"),
+             ("label", "dim"), B("b523"), ("label", "alpha"), B("4f")]
+    code = assemble(items, at)
+    if len(code) > SIDE_SELECT_ROW_LABEL_SIZE:
+        raise ValueError("the side select's row label code does not fit")
+    out = bytearray(script)
+    out[at:at + SIDE_SELECT_ROW_LABEL_SIZE] = code + no_op(SIDE_SELECT_ROW_LABEL_SIZE - len(code))
+    return bytes(out), const
+
+
 def patch_side_select(raw):
     script, count = auto_ready_team(entry_data(raw, "0"))
     script = invites_in_ranked(script)
@@ -1016,8 +1071,10 @@ def patch_side_select(raw):
     script = always_position_lock(script)
     script = always_clear_left_row(script)
     script = first_allowed_free_row(script)
+    script, const = crossed_out_rows(script, entry_data(raw, "1"))
     out, how = replace_entry(raw, "0", script)
-    return out, count + 5, how
+    out, how_const = replace_entry(out, "1", const)
+    return out, count + 6, f"{how}, constants {how_const}"
 
 
 # Team Play's session classes (game.screens.online.gamesetup.otp: Team Play's and the ranked
@@ -1182,7 +1239,7 @@ PATCHES = (
     (SIDE_SELECT, patch_side_select, "Team Play / EASHL side select: captains ready their team with 5 seconds left, invites in club rules lobby sessions, "
                                      "a team nobody is on needs no captain, unranked sessions go on to Position Lock, "
                                      "the row a player's cursor leaves is emptied, a player moving onto a side starts "
-                                     "at a position he may take"),
+                                     "at a position he may take, 3 on 3 positions nobody may take are crossed out"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
                                            "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
