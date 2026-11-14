@@ -1,0 +1,468 @@
+# Testing and rigs
+
+How RinkSide is tested: the agent rules, the end-to-end (E2E) rigs in `scripts/` that boot real game
+copies against local servers, the scripted controller (`src/dev_pad.cpp`), the isolated test drivers in
+`tools/`, the match server and Rust tests, the container harnesses for the deploy scripts, and the
+`NHL_*` environment switches that exist for tests. Everything here is a PC-side (Windows) workflow; the
+rigs run the game, so they need the built game, the game files and a GPU.
+Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/matchserver.md](../servers/matchserver.md),
+[../servers/blaze.md](../servers/blaze.md), [../servers/zamboni.md](../servers/zamboni.md),
+[../game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md),
+[../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../tools/python-tools.md](../tools/python-tools.md),
+[../online/spectating.md](../online/spectating.md), [../build-and-sdk.md](../build-and-sdk.md).
+
+## Where is ...
+
+| Concept or task | File and symbol |
+|---|---|
+| The agent testing rules | `AGENTS.md` ("Testing") |
+| Two-copy online match rig (Team Play, Versus, observer, Watch, slot switch) | `scripts/otp_match.ps1` |
+| Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
+| Start only the game copies (Blaze already running) | `scripts/online_local.ps1` |
+| Same-PC lockstep netplay (the old two-process rig) | `scripts/netplay_local.ps1` |
+| Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
+| Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
+| Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
+| CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
+| Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
+| Menu latency benchmarks | `scripts/menu_bench.ps1`, `scripts/menu_online_bench.ps1`, `src/menu_probe.cpp` |
+| Compare two copies' sim state tick by tick | `tools/digest_compare.py` on `probe_digest_<pid>.csv` (`NHL_PROBE=1`, `src/online/probe_digest.cpp`) |
+| Pass/fail of a folder of rig runs from sync records | `tools/rig_report.py` (test: `tools/test_rig_report.py`) |
+| Boot smoke test of an installed exe | `tools/smoke_boot.ps1` (test: `tools/test_smoke_boot.ps1`) |
+| Match server unit/E2E tests | `tools/matchserver/test_*.py`, run with `python -m unittest discover -s tools/matchserver -v` |
+| Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
+| Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
+| Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |
+| Blue/green deploy script tests in containers | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh` |
+| Blue/green slots on this PC (processes, no Docker) | `tools/test_slot_processes.ps1`, `tools/test_slot_client.cs`, `tools/test_slot_matchserver.py` |
+| CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
+| Test-only environment switches | section "NHL_* test switches" below |
+| Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+## 1. Rules (`AGENTS.md`)
+
+The whole file is three rules:
+- Never write unit tests after writing the code.
+- Prefer E2E tests as the only testing mechanism; use them to verify complex features. At the end of an E2E
+  test, produce a verifiable, repeatable artifact (the rigs do: `summary.txt` with PASS/FAIL lines, logs,
+  screenshots, digest comparisons).
+- If a system must be tested in isolation, first write down every way it could fail, then write the code.
+
+Consequence in the tree: most tests are either a rig that runs the real game (`scripts/`) or an isolated driver
+built around one class (`tools/test_*.cs`) whose header lists the failure modes it pins. The user's global
+rules additionally require a failing test before a bug fix and running the code before reporting done.
+
+## 2. Shared conventions of the rigs
+
+- Run from the repo root with `powershell -ExecutionPolicy Bypass -File scripts\<rig>.ps1 ...`. Every rig takes
+  `-Exe` (game program relative to the repo or absolute; default `out\build\win-amd64-vk-opt\nhllegacy.exe`, the
+  optimized build, except `online_test.ps1` / `online_local.ps1`, `music_check.ps1`, `verified_badge_test.ps1`,
+  `winter_rink_test.ps1` and `rink_shots.ps1`, which default to the dev build `out\build\win-amd64-vk-ffx\nhllegacy.exe`) and usually `-GameRoot` (the game files; default the `game\`
+  junction beside the exe). The game takes `--game_data_root`, `--user_data_root`, `--cache_root`, `--log_file`.
+- Per-copy working dirs: `out\online-local\p<N>\` holds `user\`, `cache\`, `nhllegacy_p<N>.log`, `pad.txt` (the
+  scripted-controller command file), screenshots (`*.png`) and probe files. Servers live in `out\online-test\`
+  (`matchserver.db`, `matchserver.log`, `blaze\blaze.log`, `pids.txt`, with `-Slots` also `blaze-b\`,
+  `redirector\`, `tunnel.log`, `active-slot`).
+- Verdicts: rigs write `<Out>\summary.txt` (or `<Dir>\summary.txt`): timed step lines
+  (`[otp-match   12s] ...`) and, at the end, `result: PASS|FAIL in N s` followed by one `PASS|FAIL <check>[: detail]`
+  line per check. The helper pair is `Say` / `Verdict` (copied into each rig, not shared). The last verdict is
+  always `run completed` (the script reached its end without throwing); a throw is logged as `FAILED: <reason>`.
+- Waiting: rigs poll the game logs and `out\online-test\blaze\blaze.log` every 0.5 s with `LogMatch`
+  (`scripts/logscan.ps1`: keeps a byte offset per (log, pattern), reads only new whole lines, case-insensitive,
+  tolerates a log being written; `-Last` returns the last match). `Until <what> <max s> { cond }` fails the run and
+  saves `p_99_stuck.png` on timeout. A `-Budget` (seconds from taking the lock) aborts a run that overruns.
+- Light copies: `NHL_TEST_LIGHT=1` (the rigs set it; `-Env NHL_TEST_LIGHT=0` for full speed) makes
+  `online_local.ps1` run each copy with `NHL_VK_FULLSCREEN=0`, `NHL_VK_WINDOW=640x360`, `NHL_VK_SS=1`,
+  `NHL_VK_SHADOW_FILTER=0`, `NHL_VK_SHADOW_BLUR=0`, below-normal priority, and tiles the windows side by side
+  (a covered window's presents stall).
+- Copy identities (`online_local.ps1`): copy N has `NHL_ONLINE=1`, `NHL_ONLINE_IP=127.0.0.(N+1)`,
+  `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
+  (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts
+  127.0.0.1 on the wire for the remote peer; `online.cpp` only redirects it on non-127.0.0.1 copies).
+- Test accounts: `online_test.ps1` registers `Player1..PlayerN` on its fresh match server with password
+  `online-test` (a test-only value) and gives each copy the session token (`NHL_ACCOUNT_TOKEN`).
+- Env overrides: `-Env "K=V,K=V"` on `otp_match.ps1`, `bench_playnow.ps1`, `launch_time.ps1` sets extra variables
+  for the copies. `otp_match.ps1` sets `NHL_FPS_CAP=60`, `NHL_TEST_LIGHT=1`, and (Team Play) `NHL_APT_TRACE=1` before
+  applying `-Env`, so `-Env` wins.
+- Fast boot: copies whose profiles are past the first-run prompts boot with `NHL_FAST_BOOT=4` (guest clock x4
+  until the main menu, `src/fast_boot.cpp`); off for `-Observer`. A never-run profile gets the first-run prompts
+  walked first.
+
+### The game-run lock
+
+Only one rig may have game windows up at a time (windows, GPU, focus, shared fixed ports). The lock is a file
+`D:\rinkside-wt\game-run.lock`: a rig creates it exclusively (`New-Item -ItemType File`), retrying every 15 s while it
+exists (`language_test.ps1` gives up after 30 min), and deletes it in `finally` after the games and servers are
+stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
+`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`.
+Rigs that do NOT take it (so do not run them while another rig is up): `bench_playnow.ps1`, `launch_time.ps1`,
+`menu_bench.ps1`, `menu_online_bench.ps1`, `music_check.ps1`, `verified_badge_test.ps1`, `rink_shots.ps1`,
+`winter_rink_test.ps1`, `present_probe.ps1`. A stale lock after a crashed rig must be deleted by hand
+(`docs/perf-cpu-notes.md` "Measuring" and `docs/spectating-test-plan.md` mention the lock). `online_test.ps1`
+itself kills every `nhllegacy` process whose path is under the repo when it starts (and on `-Stop`).
+
+## 3. `scripts/otp_match.ps1` - the main online E2E rig
+
+Unattended two-copy Online Team Play match: starts the servers and two game copies via
+`online_test.ps1 -Otp -Count N`, drives both through Community > Lobby > Team Play Lobby with scripted pads, Player1
+creates a session, Player2 joins, opposite sides, ready, play for `-Seconds`, then stops everything and copies logs,
+probe digests and screenshots into `-Out`.
+
+Steps are gated on the copies' front end (`NHL_APT_TRACE=1`: presses each menu as soon as the screen takes input)
+and Blaze's log (title passed, signed in, room, session created/joined, "All players are done loading",
+`game N: play started`). `-Versus` and `-ClassicMenu` use fixed waits sized for the optimized build on an i7-8700K.
+During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
+through the intro to skip it.
+
+Parameters (all in the script header):
+
+| Param | Meaning |
+|---|---|
+| `-Out <dir>` (required) | results folder: `summary.txt`, `shots\p<N>_*.png`, copied logs `nhllegacy_p<N>.log`, `blaze.log`, `p<N>_probe_digest_*.csv`, `digest_*.txt` |
+| `-Exe`, `-GameRoot` | build and game files |
+| `-Seconds` | seconds of play after the intro (default 60; 180 with `-Observer`/`-WatchAt`; 20 after a `-SwitchAt` switch) |
+| `-Env k=v,...` | extra env for both copies, e.g. `NHL_PROBE=1,NHL_DET_SYNCJOBS=1` |
+| `-Lock`, `-Budget` | lock file; abort after N s from taking it (default 570; 660 with observer/watch) |
+| `-Versus` | Online Versus on the dedicated relay (Versus Lobby, Select Teams, Select Jerseys; `online_test.ps1 -VersusRelay`); put `NHL_VERSUS_REPEAT=1` in `-Env` for the patched 2-player comm |
+| `-Observer` | third copy that watches (`docs/netcode-research/observer-spec.md` section 12): random `NHL_DEDICATED_OBSERVER_KEY` for Blaze and relay; rig mints an observer via `POST http://127.0.0.1:8082/nhl14/observers` (header `X-Observer-Key`, body `{"player":"Player1"}`), starts copy 3 at 127.0.0.4 (profile `out\online-local\p3`) with `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM`, `NHL_OBSERVER_MODE`; it walks its own menus (`src/online/observer_walk.cpp`), no pad presses from the rig. Digests of p1/p2/p3 are compared pairwise (`digest_p1_p2.txt`, `digest_p1_p3.txt`, `digest_p2_p3.txt`) with `tools/digest_compare.py` |
+| `-ObserverJoinAt <s>` | start the observer this many seconds into play (mid-match join) |
+| `-WatchAt <s>` | the website Watch path (`docs/spectating-test-plan.md` 5.1): Player3 signs in and idles in the main menu; at that time the rig logs in to the match server as Player3 (`POST :8470/api/login`) and calls `POST /api/spectate` with the game id; the copy spectates through Blaze with no `NHL_OBSERVER`. Sets `RINKSIDE_BLAZE_API` and `RINKSIDE_OBSERVER_KEY` for the match server |
+| `-PeriodMinutes <n>` | Blaze's `NHL_TEST_PERIOD_LENGTH` (1 = a match of a few minutes) |
+| `-Tunnel` | peer traffic, voice, invites through the match server's game tunnel (`online_test.ps1 -Tunnel`) |
+| `-Slots` / `-SwitchAt <s>` | blue/green: redirector + Blaze slot a (+ api and tunnel match-server processes). `-SwitchAt` runs a stand-in game (`tools/test_slot_client.cs`) on slot a, starts slot b during load, switches the redirector at `<s>` into play and drains slot a (as `tools/deploy/blaze_deploy.sh`); both players leave from the pause menu, P1 tries a new session on slot a (refused), the stand-in leaves, slot a must exit 0, a fresh Player3 (booted at the switch, held at the title) signs in to slot b. Sets `NHL_UPDATE_POLL_S=5`. Window captures `shots\p<N>_win_*.png` |
+| `-ToEnd` | play until both game reports are in (`submitGameReport` x2 in `blaze.log`), at most `-Seconds`; use with `-PeriodMinutes 1`; release check 10-30 min |
+| `-ClassicMenu` | game files with the pre-revamp menus (#95): lobby is Community > Lobby |
+| `-InviteKeyCheck` | (implies `-Tunnel`) Player1 taps LS in main menu, room, side select, loading; `[online] invite friends` must appear in the log at side select only. One verdict per screen, shots `p_inv_*.png` |
+| `-JoinerInvite` | (implies `-Tunnel`) Player2/Player3 made friends through the match server; Player2 invites Player3 from side select (LS, A); Player3 accepts and must reach the same side select. Ends there |
+
+Verdicts written to `summary.txt` (only the checks that apply to the chosen mode):
+- always: `run completed`.
+- `-InviteKeyCheck`: `invite list on the left stick at <screen>`.
+- `-JoinerInvite`: `the joiner (Player2) invites Player3 from side select`, `Player3 joins the session from the joiner's invite`.
+- `-ToEnd` or `-SwitchAt`, only when p1 and p2 both wrote a probe digest (`NHL_PROBE=1` in `-Env`; without it these two
+  verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`)
+  and `[sync-check] ran, nothing differed or out of step` (the last `[sync-check] N records ... M differed` line of each copy,
+  plus any `[sync-check] record ... out of step` line).
+- `-SwitchAt`: `switch mid-match (slot b up, redirect, slot a draining)`, `Player<N> scorebug notice` (x2),
+  `both left the match, Blaze ended game N` (not with `-ToEnd`), `Player1 refused a new session on draining slot a`,
+  `Player1's refusal popup: version out of sync` (a `[stdPopup] showBasic` line), `slot a exited 0 once the stand-in left`,
+  `fresh Player3 signed in to slot b only`.
+- Observer / watch runs print the three digest comparisons as `Say` lines (no verdict); without all three digests it
+  says to run with `-Env NHL_PROBE=1`.
+
+Gotchas: a profile that has never run gets the first-run prompts; copies write to their own logs, which the script
+deletes at start (the game appends, an old log would fool `Draws` and the "mark done" wait). `docs/test-speed.md` lists a known
+Versus problem (player 2 often gets "This game session is no longer available", cause unknown there).
+Typical durations (from `docs/test-speed.md`): 60 s play match ~229-239 s, 180 s play ~343 s.
+
+## 4. `scripts/online_test.ps1` - the local server stack
+
+One-command same-PC online setup: fresh match server (`py tools\matchserver\matchserver.py --db out\online-test\matchserver.db
+--host 127.0.0.1 --server-key online-test-key`, API `http://127.0.0.1:8470`), the Blaze server
+(`tools\blazeserver\bin\Debug\net8.0\blazeserver.exe`, config written as `zamboni-config.yml` in its work dir,
+`ZamboniTopology: PeerHosted`, `MatchServerUrl`, `MatchServerKey`), then the game copies via `online_local.ps1 -DevPad`.
+Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8 SDK (`tools\blazeserver\README.md`).
+
+| Param | Meaning |
+|---|---|
+| `-Role1/-Role2 dev|donator`, `-Rating1/-Rating2` | gamertag role and starting Elo (seeded straight into the SQLite db; a rated player gets `ranked_games = MAX(.., 5)`, i.e. placed) |
+| `-Count 2..4` | game copies Player1..PlayerN |
+| `-Database <conn>` | PostgreSQL connection for Blaze (EASHL clubs, HUT) |
+| `-Server <ipv4>` | address the games reach Blaze at (a test proxy); also sets `ListenIp` |
+| `-Tunnel` | tickets from `/api/game-ticket`; copies get `NHL_ONLINE_TUNNEL=127.0.0.1:47801` + `NHL_ONLINE_TICKET` |
+| `-Otp` | also run the dedicated game servers (`StartLocalGameServerProvider: true`, provider ports 3737, ping site 17502) |
+| `-VersusRelay` | with `-Otp`: `VersusOnGameServer: true` (give copies `NHL_VERSUS_REPEAT=1`) |
+| `-GameRoot`, `-Exe` | game files / program |
+| `-Updates <dir> -Release <ver>` | match server reads `<dir>\manifest.json`; tickets claim `<ver>`, `platform windows` |
+| `-GmcTemplate <file>` | GM Connected league template (`tools/gmc_template.py`; default `out\gmc-template.json.gz` when present, then `--gmc-template ... --league-port 80`, else GM Connected is off) |
+| `-Keep` | keep the previous match-server database |
+| `-Stop` | stop servers and games of a previous run (pids in `out\online-test\pids.txt`, plus `nhllegacy` under the repo) |
+| `-Slots` | blue/green layout: redirector-only Blaze (port 42124, `RedirectTargetFile` = `out\online-test\active-slot`), slot a (`out\online-test\blaze`, core 16767, api 8082, callback 3939, provider 3737, relays 17600-17650, drain file `blaze\drain`), match server as `--role api` plus a `--role tunnel` process (`--tunnel-url http://127.0.0.1:47802`) |
+| `-StartSlot b` | only start slot b (`out\online-test\blaze-b`, core 16768, api 8083, callback 3941, provider 3738, relays 17650-17700) beside a running `-Slots` rig |
+| `$env:RINKSIDE_OBSERVER_ALIAS=1` | Blaze `ObserverAliasSlot: true` (observers get index 12 so a full 12-player lobby can be watched) |
+
+The slot port table in the script mirrors `tools/blazeserver/Slots.cs`. After start it prints each player's rank,
+rating, role and tag colour. Logs: `out\online-test\matchserver.log`, `out\online-test\blaze\blaze.log`
+(and `blaze.err.log`).
+
+## 5. `scripts/online_local.ps1` and `scripts/netplay_local.ps1`
+
+`online_local.ps1`: launch 1-4 copies in the game's own EA online mode (`NHL_ONLINE`, `src/online/online.h`). Params:
+`-GameRoot` (required), `-Exe`, `-Count`, `-Server` (default 127.0.0.1), `-Trace 0|1|2` (`NHL_ONLINE_TRACE`, 2 = per-packet),
+`-Tunnel host:port`, `-Tickets t1,t2`, `-Accounts t1,t2`, `-Only <N>` (start only copy N), `-Pad <dir>` (copy N reads
+`<dir>\pN.txt` as `NHL_DEV_PAD`), `-DevPad` (copy N reads `out\online-local\p<N>\pad.txt`). Removes `NHL_NETPLAY`
+from the environment. Logs `out\online-local\p<N>\nhllegacy_p<N>.log`.
+
+`netplay_local.ps1`: the older host/guest lockstep rig over 127.0.0.1 (`NHL_NETPLAY=host` / `join:127.0.0.1`,
+`src/netplay.cpp`), dirs `out\netplay-local\{host,guest}`, logs `nhllegacy_{host,guest}.log`; watch for
+`[netplay] DESYNC` / `in sync`. Params map 1:1 to env: `-Port` -> `NHL_NETPLAY_PORT` (47700), `-Delay` ->
+`NHL_NETPLAY_DELAY` (3), `-HashEvery` -> `NHL_NETPLAY_HASH_EVERY` (60), `-Dump` -> `NHL_NETPLAY_DUMP`, `-Raw`
+-> `NHL_NETPLAY_RAW` (hex ranges), `-Clock quantized|strict|loose|off` -> `NHL_NETPLAY_CLOCK`, `-Fps` ->
+`NHL_NETPLAY_FPS` (30), `-Record/-Replay` -> `NHL_NETPLAY_RECORD` / `NHL_NETPLAY_PAD=replay:<file>` (the guest always
+gets `NHL_NETPLAY_PAD=none`), `-PollLog` -> `NHL_NETPLAY_POLL_LOG`, `-ShotEvery` -> `NHL_NETPLAY_SHOT_EVERY`,
+`-HashFrom/-HashTo` -> `NHL_NETPLAY_HASH_FROM/TO`. The script's own header names itself `_netplay_local.ps1`; the file is
+`netplay_local.ps1`. Whether this old lockstep mode is still used by the shipping game is (unknown); the
+current online play is server-hosted (see [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md)).
+
+## 6. Scenario rigs built on the same stack
+
+`three_humans.ps1`, `four_on_a_side.ps1` and `period_for_skaters.ps1` take `-Out <dir>`, `-GameRoot`, `-Exe`, `-Lock`, `-Budget`,
+call `online_test.ps1 -Otp -Count N` (3, 4, 2), drive pads with `src/dev_pad.cpp`, and write `summary.txt` with PASS/FAIL per
+check (the `Say`/`Verdict` pattern). The other rows are single-copy or offline scripts with their own parameters (listed per row).
+
+| Rig | What it proves | Verdicts |
+|---|---|---|
+| `three_humans.ps1` (`-Format 5|3`, `-Budget 420`, `-Light 1`, `-PlaySeconds 45`) | Three humans in one Team Play session (2 v 1): P1 creates (OTP Club Rules on), P2/P3 join; P1's cursor walks RW > LD past P2 at LW (no player in two rows: side select row trace via `NHL_APT_TRACE`), both captains ready; every copy must stay up, Blaze must log "All players are done loading", play must start. Regression for 0.25.0 crashing a copy every time (call to 0 / heap faults). `-Format 3` sets `NHL_TEST_SKATERS=3`. Every copy runs `NHL_PROBE=1`; P2/P3 must match P1 tick for tick from kickoff (`digest_p1_p*.txt`). First-faceoff lineups must match readied positions (`src/online/lobby_positions.cpp`) | `the session is 3 on 3` (3v3), `Player1's walk RW > LD (...)`, `no player in two rows of Player1's side select`, `every copy up`, `All players are done loading`, `play started`, `Player<N>'s lineup (Player1 LD, Player2 LW, Player3 C)`, `Player1 and Player<N> identical from kickoff`, `every copy wrote probe digests`, `run completed`; a fatal log line is appended as `Player<N> <line>` |
+| `four_on_a_side.ps1` (`-Format 3`) | Four humans on one side of a 3 on 3 session: P2 at C, P3 at LW, P4 at LD, then P1 must get onto the side and ready at G. Regression for the side select's `GetNextFreePositionIdx` 3-on-3 rule (`tools/ui_patch.py` `SIDE_SELECT_FREE_ROW_HEAD`). Shots `03`/`04` show crossed-out rows | `Player2 ready at C`, `Player3 ready at LW`, `Player4 ready at LD`, `Player1 (4th on the side) ready at G`, `run completed` |
+| `period_for_skaters.ps1` (`-Budget 300`) | Create Game Session: Period Length follows Skaters by hand (`src/online/session_settings.cpp`): 3v3 -> 3 MIN, 5v5 -> 5 MIN, a hand-picked length stays; Blaze must receive `PeriodLength=5` and `Skaters=3`. Shots 01..05 | `Skaters 3 vs 3 by hand sets Period Length 3 MIN`, `Skaters 5 vs 5 ...`, `Skaters 3 vs 3 again ...`, `a Period Length picked by hand is left alone`, `the session Blaze gets is 3 on 3 with the period picked by hand (5)`, `run completed` |
+| `language_test.ps1` (`-Right`, `-Lock`, `-TimeoutSec 150`; exits 1 on failure) | Boots twice on one user folder: launch 1 picks a language (RIGHT x`-Right`, then A), launch 2 must not show the picker and must load the same string table `fe\loc\nhl_<language>.db` (launch 1's must not be English unless `-Right 0`). Writes `run1.log`, `run2.log`, `run<n>-picker.png`, `run<n>-menu.png`; prints milestones via `tools/launch_time.py`. Final line `[language] PASS|FAIL: ...` | one combined PASS/FAIL line (no summary.txt) |
+| `music_check.ps1` (`-Seconds 60`, `-Match`) | One offline copy to the main menu; records the game's mix with `NHL_MIX_DUMP` (`src/audio_probe.cpp`) and checks the right music bank opened (`_mods\audio\music` bank if present), the menu has music (most 5 s windows above -45 dBFS); `-Match` adds an offline Play Now game and checks the loading loop bank and sound. Outputs `menu_music.wav`, `loading_loop.wav`, `match.wav` | `the copy stays up`, bank-opened, `the main menu has music`, loading-loop checks, `run completed` |
+| `verified_badge_test.ps1` (`-Dir` required, `-GameRoot`, `-Verified User`, `-Plain Select`, `-Port 18471`, `-TimeoutSec 150`, `-SkipGame`; exits 1; its own `Check` helper writes `PASS|FAIL <what>`) | Verified badge (`src/lobby_pictures.h`): server half (fresh match server, two accounts, host CLI `--set-verified <name> on|off`, `/api/online` and `/api/players` flags), game half (fresh profile to first menu with `NHL_LOBBY_PICTURES_TEST` naming a verified and a plain label; screenshot). Outputs `server.txt`, `game.log`, `verified-menu.png`, `verified-window.png`, `summary.txt` | `CLI --set-verified ...`, `/api/online: ...`, `/api/players/... verified`, `game reached the main menu`, `menu screenshots written`, `menu drew the verified label` |
+| `winter_rink_test.ps1` (`-GameRoot`, `-Shots 3`, `-Open`, `-SkipRuns` = only rebuild the image) | Before/after of the 3 on 3 outdoor rink ice (`docs/eashl-3v3.md`): two 3v3 Play Now matches via `rink_shots.ps1`, first with `NHL_3V3_OUTDOOR_ICE=0`, second with it on; one side-by-side image `out\bench\winter-rink-test\before_after.png`. It counts the decals laid onto the ice per run and expects 0 before and 3 after (prints `[winter] FAIL: the fix was not on/off as expected` and exits 1 otherwise) | `[winter] FAIL:` line / image |
+| `rink_shots.ps1` (`-GameRoot`, `-Tag rink`, `-ThreeOnThree`, `-Diag "step;step"`, `-Shots 4`, `-StepMs 5000`, `-Env`) | Screenshots from one CPU-vs-CPU Play Now match (runs `bench_playnow.ps1 -Classic -FpsCap 60`), contact sheet `out\bench\<Tag>\sheet.png`. `-Diag` steps the renderer's draw experiments via `NHL_VK_DIAG_FILE` (`renderer/core/nhl_vk_backend.cpp`), one step per shot, so one match can bisect which draws paint something; `-ThreeOnThree` sets `NHL_3V3=1` | artifact only |
+| `rink_observer.ps1` | NOT a test: an operator tool (docs/spectating.md) that mints an observer per live relay game and runs a game copy that watches it with the rink feed on (`src/online/rink_feed.cpp` posts 2D positions to the match server). Params `-Game -MatchServer -BlazeApi -BlazeHost` (+ `-BindIps`, `-WorkDir`, `-PollSeconds 15`, `-GoneSeconds 120`, `-Hours 12`, `-Scale`); keys only from `RINKSIDE_OBSERVER_KEY` and `RINKSIDE_RINK_KEY`. Uses Blaze's internal mint and `NHL_OBSERVER=1`. Needs a GPU. See [../online/spectating.md](../online/spectating.md) | none |
+
+## 7. Benchmarks and timing scripts
+
+All run a build with a scripted pad and print summaries; none take the game-run lock.
+
+| Script | Purpose and output |
+|---|---|
+| `bench_playnow.ps1` | CPU-vs-CPU Play Now benchmark. Params: `-GameRoot` (required), `-Exe`, `-Seconds` (20 fast path / 180 `-Classic`), `-FpsCap` (default -1 uncapped), `-Tag`, `-Env`, `-Cache`, `-Profile`, `-ExtraArgs`, `-Shots`, `-Classic`, `-FreshCache`, `-Seed`. Default fast path (`docs/test-speed-bench.md`): state-gated steps, warm pipeline cache `out\bench\cache-warm`, measuring starts at the first live tick, every run plays the same match (`NHL_PROBE=1`, `NHL_DET_TICKCLOCK=1`, `NHL_DET_RNGSEED=<seed>`, `NHL_DEV_BENCHSEED=<seed>`, `NHL_DET_CAMGATE=1`). The fast path needs a profile (`-Profile`, default `out\bench\profile-template`; the script throws without one); a profile that has played Play Now once boots straight into that matchup on START. Writes `out\bench\<Tag>\` (log, `pad.txt`, `probe_digest_<pid>.csv`, shots `01..04_*.png`, `play_NN.png`, `99_stuck.png` on failure) and prints: fps summary (`tools/bench_fps.py --after-mark ingame`), sim CPU per live tick (`tools/bench_pair.py`), game CPU in cores, other processes' CPU, foreground vs background seconds (background seconds are throttled). Output prefix `[bench] FAILED:` on failure |
+| `launch_time.ps1` | Boot, tap a button every 0.3 s until the main menu (A at the language picker, START from the legal screen), report game start -> title -> usable main menu from the log via `tools/launch_time.py`. Params `-GameRoot`, `-Dir` (holds `cache\`, `user\`), `-Exe`, `-Env`, `-Tag`, `-Fresh`, `-TimeoutSec 180`. Screens are found from `NHL_LOG_ASSET_OPENS` lines; menus draw ~60 per frame, main menu 85+ (`[nhl-vk-fps] draws/frame`) |
+| `menu_bench.ps1` | Menu probe run (`NHL_MENU_PROBE=<file>`, `src/menu_probe.cpp`): walks a fixed route, summarized by `tools/menu_bench.py`. Params `-GameRoot`, `-Dir`, `-Exe`, `-FpsCap` (144), `-Display 0|1|2` (written into the build's `nhl_enhancements.ini`), `-Runs 3`, `-Tag`, `-Profile`, `-Commands <file>`, `-Env`. Run folder `<Dir>\<tag>-<n>\`; shared cache `<Dir>\cache` |
+| `menu_online_bench.ps1` | One copy signed in to fresh local servers walks Leaderboards (back) and Online Versus Play (back), twice per launch; each press is marked `mark open|back <name>`; summarized by `tools/menu_press_times.py` (press -> screen usable, needs `NHL_APT_TRACE=1` + `NHL_LOG_ASSET_OPENS=1`) and `tools/menu_times.py` (load bursts). Params `-GameRoot`, `-Dir`, `-Exe`, `-Blaze`, `-Runs 3`, `-Tag online`, `-FpsCap 144`, `-Commands`, `-Env` |
+| `present_probe.ps1` | Frames reaching the screen vs the game's swap counter: runs `bench_playnow.ps1` in its own process, records with PresentMon (`-PresentMon`, default `%USERPROFILE%\tools\presentmon\PresentMon-2.6.0-x64.exe`), samples GPU load, prints `tools/present_probe_summary.py`'s line (`[nhl-present]`, PresentMon, `[nhl-vk-fps]`, GPU %). Params `-GameRoot`, `-Tag` (both required), `-FpsCap -1`, `-Seconds 15`, `-Env`, `-ExtraArgs` |
+| `logscan.ps1` / `test_logscan.ps1` | `LogMatch` helper (dot-sourced by `otp_match.ps1`, `three_humans.ps1`, `bench_playnow.ps1` ...) and its self-test: compares `LogMatch` with `Select-String` on a log grown in random chunks, handles half-written lines, locked logs, new shorter logs. Prints `ok`/`FAIL` per case and `all passed` |
+
+Probe-based tools these rely on (probe switches in section 11): `tools/bench_fps.py` (fps from `[nhl-vk-fps]` / `[nhl-vk-hitch]`,
+`--min-draws 1000` to count only on-ice seconds, `--after-mark`), `tools/bench_pair.py` (sim CPU per live-play A tick from digest CSV
+column `a_us`/`live`; with several runs only ticks whose full state hash is identical in all runs count; `--vs` compares builds),
+`tools/probe_ticks.py` (rolling `[probe] last 300 A ticks` lines between two dev-pad marks), `tools/digest_compare.py` (first
+differing tick, columns, distance from kickoff, re-convergence; `--kickoff <index>`), `tools/launch_time.py`,
+`tools/menu_bench.py`, `tools/menu_press_times.py`, `tools/menu_times.py`, `tools/present_probe_summary.py`,
+`tools/desync_compare.py` (traces uploaded by `src/online/desync_trace.cpp` to `POST /api/desync`). See
+[../tools/python-tools.md](../tools/python-tools.md).
+
+## 8. The scripted controller: `src/dev_pad.cpp`
+
+Enabled by `NHL_DEV_PAD=<command file>`. A detached host thread polls the file every 50 ms; if it has lines they are
+read, the file is truncated, and the lines run in order (so a driver can append while the game runs; the game empties the
+file, so writers retry on IOException, as `Send` does in every rig). Pad 0 (the first controller) reads the scripted
+state only (`GetState(user_index, ...)` is the hook point; other users and everything when the variable is unset pass through).
+`NHL_DEV_PAD_REAL=1` merges the real controller back in (with `NHL_INPUT_FOCUS=1` only into the copy whose window is
+in front). The observer copy defaults to merging real input (`NHL_DEV_PAD_REAL` default 1 in `observer_walk.cpp`).
+
+One command per line:
+
+| Command | Effect |
+|---|---|
+| `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` | tap the button (held 120 ms by default). `GUIDE` = 0x0400, the Xbox button that opens the F1 menu. Logs to `src/menu_probe.cpp` (`press`/`release`) and `online/probe.cpp` `OnPress` |
+| `LT [ms]`, `RT [ms]` | trigger fully pulled (255) for ms (default 120) |
+| `LX|LY|RX|RY <v> [ms]` | stick axis held at v (-32768..32767) for ms (default 500) |
+| `wait <ms>` | sleep (blocks the command thread, later lines wait) |
+| `tick <n> [button [ticks]]` | wait until the match's A tick n has started (needs `NHL_DEV_BENCHSEED`; `nhl::dev::BenchATicks()`); with a button, hold it from A tick n for `ticks` A ticks (default 4), timed by the sim so the game sees the press on the same state in every run |
+| `shot <name>` | write the presented guest image to `<name>.png` beside the command file (`Presenter::CaptureGuestOutput`, `tools/replay/src/image_dump.h` `WritePng`); logs `[dev-pad] shot <path>` |
+| `mark <text>` | logs `[dev-pad] mark <text>` (and into the menu probe); rigs wait on marks (`Marked 1 "done"`), `tools/bench_fps.py --after-mark ingame`, `tools/probe_ticks.py` use them |
+| `say <text>` | post a text-chat line as if typed (`src/chat.h` `nhl::chat::Post`) |
+| `accept` / `decline` | answer the waiting game invite (`nhl::online::AnswerInvite`) |
+| anything else | `[dev-pad] unknown command: <line>` warning |
+
+Key symbols: `nhl::dev_pad::GetState`, `Worker`, `Run`, `ButtonBit`, `Shot`, struct `Scripted g_pad` (atomics for buttons, triggers,
+sticks, a `packet` counter bumped on every change so the guest sees a new pad packet). While a pad is scripted,
+`nhl::probe::OnPadSampled` and `nhl::menu_probe::PadSampled` are called each poll. Other writers of the command file:
+`src/online/observer_walk.cpp` (the observer's menu walk; it sets `NHL_DEV_PAD` itself, default a file in `%TEMP%`),
+`src/name_tag_hooks.cpp` (with `NHL_NAME_TAG_SHOTS` and `NHL_DEV_PAD` it appends `shot` lines to the pad file).
+Gotcha: only the scripted pad may press during a probe run (any pad's rising button counts as "consumed" in `online/probe.cpp`).
+
+## 9. `tools/` smoke and isolated drivers
+
+### Boot smoke test
+- `tools/smoke_boot.ps1 -Exe <path> [-BootWait 45] [-Tag smoke]`: launches an installed or built `nhllegacy.exe` with no
+  arguments (exercises the exe-relative `game\` default), finds the top-level window of the process (visible, at least
+  400 px wide, retried through the wait: `Process.MainWindowHandle` can name another of its windows), screenshots it
+  with `PrintWindow` to `%TEMP%\<Tag>_boot.png`, kills the process. Exit 0 and `OK: window WxH, screenshot: ...`, or
+  exit 1 with `FAIL: process exited during boot (code N)` / `FAIL: no main window after Ns`.
+- `tools/test_smoke_boot.ps1`: runs `smoke_boot.ps1` against a stand-in WinForms exe (a 800x600 window with a smaller
+  visible window above it) to prove the script finds the large one; no game or network. Prints `smoke boot test passed`.
+- `tools/drive.ps1`: legacy vision-guided driver (hardcoded old paths `E:\Repositories\nhl-legacy-recomp\...`, `H:\Emulators\...`,
+  sends keys with SendKeys and screenshots per step); superseded by the dev pad. Not usable as is on this PC (inferred).
+
+### C# isolated test drivers (Blaze, relay, node link)
+Pattern: `tools/test_<x>.ps1` locates the .NET 8 runtime (`dotnet --list-runtimes`) and `csc.exe` (default
+`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe`, parameter `-Compiler`),
+compiles the production source files it tests together with `tools/test_<x>.cs` into a temp dir (`/nologo /noconfig /nostdlib`,
+references from the runtime folder, a `GlobalUsings.cs`, a hand-written `.runtimeconfig.json`), runs it with `dotnet`, and throws on a
+non-zero exit. No NuGet, no test framework; each `.cs` has a `Check(bool, string)` that throws, and `Main` prints results.
+Several need `tools\blazeserver` built first (`dotnet build tools/blazeserver/BlazeServer.csproj -c Debug`), whose
+`bin\Debug\net8.0` they reference.
+
+| Driver | Tests (production source compiled in or referenced) | Notes |
+|---|---|---|
+| `test_gm_security.ps1/.cs` (`PolicyTests`, `HelperTests`) | GameManager security policy: `tools/blazeserver/BlazePolicy.cs`, `GameJoin.cs` | no network |
+| `test_lag_profile.ps1/.cs` | `LagProfile` (test-only network trouble profiles, `NHL_DEDICATED_LAG`): `tools/zamboni/ZamboniDedicated/LagProfile.cs` | drop patterns |
+| `test_no_port_topology.ps1/.cs` | what Blaze tells clients when the relay provider has no free port; runs against the built Blaze with a loopback stand-in provider | needs internet (Blaze startup fetches its public address from checkip.amazonaws.com); the script prints `SKIPPED` when unreachable |
+| `test_node_link.ps1/.cs` (`Auth`, `Keys`) | Blaze's side of "contract C": `NodeLink.cs`, `NodeLinkAuth.cs`, `ServerFailures.cs` (node link, void rule) | loopback only |
+| `test_observer_relay.ps1/.cs` (`Vectors`, `Compare`, `LobbyAndLimits`, `DelayAndLive`, `Snapshots`) | relay observer behaviour (`docs/netcode-research/observer-spec.md` 5.4): `ZamboniDedicated` + `ZamboniSynth/SynthClient.cs` | relays on 127.0.0.1-5; needs NLog 6.2.0 in the NuGet cache |
+| `test_observers.ps1/.cs` (`Tickets`, `GameWatchers`, `SharedKey`) | Blaze observers (spec 4.5) against the built Blaze | no db/network |
+| `test_ranked_player_display.ps1/.cs` | `tools/blazeserver/RankedPlayerDisplay.cs` lookups | run in CI (`windows-tools` job) |
+| `test_relay_net.ps1/.cs` (`-Off`) | relay `LobbyFragmentGrouper`, `RttEstimator`, `PortPool` (lobby fragment grouping, port use) | `-Off` runs the lobby case as the relay forwards with `NHL_DEDICATED_LOBBY_GROUP` unset and must fail |
+| `test_relay_telemetry.ps1/.cs` (`SinkBatchesAndDrops`, `TickLogRetention`, `RelayEndToEnd`) | whole `ZamboniDedicated` source tree: telemetry sink, tick-log retention, relay end to end | runs twice, second time with `NHL_DEDICATED_TICKCLOCK=1`; needs NLog 6.2.0 |
+| `test_result_trust.ps1/.cs` | `ReportTrust` (who may report a game, club games' agreement) and `ResultQueue` (result posts retried with one Idempotency-Key, kept on disk while the match server is down): `ReportLines.cs`, `ReportTrust.cs`, `ResultQueue.cs` | |
+| `test_slots.ps1/.cs` (`RedirectTargets`, `Outdated`, `Drain`, `Header`) | blue/green slots in `Slots.cs`: redirect target file, outdated list and refusals, drain steps/exit, slot header | no db/network/Program |
+| `test_sync_vote.ps1/.cs` | `ZamboniDedicated/SyncVote.cs`: who is out of step, when a player is dropped (NLog and the packet class stubbed) | |
+| `test_tick_clock.ps1/.cs` (`-Bench`, `-Clocks 50`, `-Seconds 20`, `-Loaders 4`) | `ZamboniDedicated/TickClock.cs`; `-Bench` (`tools/bench_tick_clock.cs`) runs old and new clocks under load per GC setting (~3 min) | 30 Hz period |
+| `test_managed_relay_smoke.ps1` (PowerShell only, no `.cs`) | `ZamboniDedicated --managed` on loopback: builds the relay (`dotnet build` Debug), checks its stdout events and exit codes for bad arguments, join/stop, stdin EOF and a taken UDP port | sets `NHL_DEDICATED_BIND=127.0.0.1` for the relay |
+| `test_orchestrator_e2e.ps1/.cs` (`Run`, `RunLink`, `RunDrain`) | E2E of `rinkside-node` (Rust) with real managed `ZamboniDedicated` relays on loopback via ZProtocol, then over the node link against Blaze's `NodeLink.cs` (a crashed relay and a killed node void their games; no forfeit stands), a drain deploy with two nodes, and a tick log shipped to `tools/matchserver/matchserver.py` | builds BlazeServer and `rinkside-node` itself; uses TCP 47737, 47740, 47741, 47870 and UDP 47600-47609 on 127.0.0.1; args to the .cs `<node exe> <relay exe> <scratch> <matchserver.py>` |
+| `test_slot_processes.ps1` (+ `test_slot_client.cs`, `test_slot_matchserver.py`) | Blue/green slots end to end with processes: slot a, slot b and a redirector-only Blaze beside a stand-in match server (`test_slot_matchserver.py <port> <log> <outdated,...>` answers every Blaze call with 200 and logs path, `X-Blaze-Slot`, body; names OUTDATED in presence answers) and a stand-in game (`test_slot_client.cs`). Checks ports do not clash, redirect follows the target file, slots send `X-Blaze-Slot` and state in presence, outdated players and a draining slot refuse new games, slot a exits 0 after its last game while slot b keeps answering | ports 16767/16768, 8082/8083, 3737/3738, 3939/3941, 42124, 17600-17700, `-MatchPort 28090`; build Blaze Debug first; prints `ok`/`FAIL` per check |
+
+`tools/test_slot_client.cs` is also the stand-in game `otp_match.ps1 -SwitchAt` and `tools/deploy/test/slots.sh` use.
+
+### C++ standalone checks (no game)
+Compiled with clang and run directly; production source is included or linked unchanged, logging stubbed.
+- `tools/test_chat_filter.cpp`: the chat word filter `src/chat_filter.cpp` (cases `{in, out}`: caught vs not caught). Build:
+  `clang-cl /std:c++20 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\test_chat_filter.cpp src\chat_filter.cpp`.
+- `tools/test_det_log2.ps1` + `.cpp` + `.py`: `src/det_log2.cpp` (deterministic log2; in the game only with the CMake option `NHLLEGACY_DET_LOG2`). The C++ scans every positive
+  normal float, writes the ambiguous inputs and samples (`x_bits det_bits crt_bits double_bits`); the Python checks them against a 40-digit decimal
+  reference (`Decimal`, bound 2^-46). Param `-Compiler`.
+- `tools/test_favorite_schedule.ps1` + `.cpp` (`-Live`): `src/favorite_schedule.cpp` (parser, worker, cache, HTTP; times, club ids such as
+  `Club("TOR") == 27`); `-Live` also fetches for ANA, TOR, SEA, VGK, UTA. Needs `third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor` (so not in CI).
+- `tools/test_modern_team_assets.ps1` + `.cpp` (`-GameRoot` required, `-BuildDir`): `src/modern_team_assets.cpp` (`Find`, `PrepareAssets`); needs the built game's compiled PNG resource `modern_team_logos.rc.res`.
+- `tools/test_observer_feed.cpp`: observer TICK frame parser and per-slot input rules (`src/online/observer.h`) vs the spec's test vector.
+  Build: `clang++ -std=c++20 -I. tools/test_observer_feed.cpp -o test_observer_feed.exe`.
+- `tools/test_observer_pair.cpp`: Versus/HUT observer 2-player comm rules (`PairRules`, `src/online/observer_modes.h`) vs `versus_repeat.cpp` and the stock query.
+- `tools/test_trajectory_body.cpp`: `src/online/trajectory_body.h` `CopyBody` stops at the body's own size (build with `-UNDEBUG`, uses `assert`).
+
+### Python tests in `tools/`
+Run from `tools/` (`cd tools; python -B -m unittest <module>`) unless noted:
+- `test_rig_report.py` (`rig_report.py`), `test_bench_pair.py` (`bench_pair.py`), `test_digest_compare.py` (`digest_compare.py`),
+  `test_probe_ticks.py` (`probe_ticks.py`), `test_spectate_texts.py` (`spectate_texts.py` against a fake Puck Peak `loc.LocFile`),
+  `test_art_pack.py` (`art_pack.py` on a made-up game folder). These need no game files; CI runs the first five.
+- Need game files, run as scripts: `test_branding_assets.py --game-root <dir> --cache-root <cache root, not cache/guest>` (read-only checks of the generated branding overlays after one launch; helper `entries()` reads BIGF archives), `test_ranked_team_select.py` (executes the generated APT name-binding instructions with fixture users; imports `test_branding_assets.entries`), `test_ui_patch_community.py --game "<...>/NHL Legacy/game"` (menu patches of `ui_patch.py` on the game's own files, e.g. matchmaking order).
+
+### `tools/rig_report.py`
+`python tools/rig_report.py <folder of run folders>`: each subfolder is a scenario (no subfolders: the folder is one). Reads every `*.log` and
+`synth.txt` under it. Game logs: `[sync-check] N records compared, M differed`, `... the game rewinds` (2 players), `[sync-vote] ... differ` (3+).
+Relay logs (ZamboniDedicated `SyncVote`; ZamboniSynth writes `relay.log`): `Play started`, `DESYNC ... out of step with`, `DESYNC no majority`,
+`LAGKICK` (shown, not judged); `synth.txt`: `match i: NOT STARTED` fails. Verdict: PASS when sync records were seen (or relay plays started)
+and none of differed/rewinds/votes/desyncs/no_majority/not_started occurred; prints `PASS|FAIL <name>: <why> (records compared N, relay plays started N, lag kicks N)`
+and `x/y scenarios passed`; exit 1 if any failed, 2 on bad usage. Used with the `ZamboniSynth` load rig (`tools/zamboni/ZamboniSynth/README.md`).
+
+## 10. Match server, Rust, CI and container harnesses
+
+### Match server tests (`tools/matchserver/test_*.py`)
+Stdlib `unittest`, localhost only. Run all: `python -m unittest discover -s tools/matchserver -v` (CI job `matchserver`). Modules:
+- `test_matchserver.py` (`MatchServerTest` ~55 tests, `FakeMainServer`, `MainServerSignInTest`): end-to-end tests of `matchserver.py` (accounts, results, ranks, tunnel, etc.; the file is 1793 lines - search by test name).
+- `test_gmconnected.py` (`GmConnectedTest`, `MatchServerLeagueTest`, `ThirtyTwoTeamTest`, `EntryDraftTest`, `DraftOrderTest`, `NewPlayersTest`, `ServedRosterTest`, `ServedPlayerTest`, `StoreLockTest`, `MemoryTest`): `gmconnected.py` league service and its place in the match server.
+- `test_slots.py` (imports `test_matchserver`): Blaze slots - presence per slot, watcher lists per slot, update notice, observers per slot, watching a draining slot.
+- `test_spectate.py` (`spectate.py`: `Observers`/`RemoteSpectate`/`RinkFeed`, routes, `clean_batch`), `test_telemetry.py` (`telemetry.py` + endpoints), `test_ticklogs.py` (`ticklogs.py`, `POST /api/ticklog`), `test_split.py` (`--role tunnel` / `--role api`, `tunnelsplit.py`, loopback), `test_namefilter.py` (`namefilter.py` username rules: `name_problem`, `bad_word`).
+See [../servers/matchserver.md](../servers/matchserver.md) for what each module under test does.
+
+### Rust (`tools/rinkside-rs`)
+`cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).
+
+### CI (`.github/workflows`)
+`ci.yml` (pushes and PRs to master/staging): job `matchserver` (match server unittest discover; `py_compile` of `roster_xbox.py roster_default.py roster_pack.py gen_import_trace.py ui_patch.py xpr2.py art_x360.py art_pack.py`; `bash -n tools/deploy/setup.sh`; tools tests `test_bench_pair test_rig_report test_spectate_texts test_digest_compare test_probe_ticks`), job `windows-tools` (`test_ranked_player_display.ps1`), job `blazeserver` (publishes linux-x64 and linux-arm64 builds against sibling checkouts of BlazeSDK/ZamboniCommonComponents/ZProtocol at pinned commits). The game itself is not built in CI (recompiled code and the SDK build are not in git). `ci-linux.yml` builds the Linux launcher, setup and installer and runs the Rust tests. No rig in `scripts/` runs in CI (they need the game and a GPU).
+
+### Deploy-script container harnesses (`tools/deploy/test`)
+Run from Git Bash on Windows with Docker Desktop. Each check prints `ok`/`FAIL`; results go to `out/<name>/results.log`; exit code = number of failures.
+- `slots.sh`: the production blue/green scripts (`setup.sh`, `blaze_deploy.sh`) in a throwaway container (`python:3.12-slim` + `stubs/` for `systemctl` (runs the units' ExecStart), `curl`, `psql`, `docker`, `iptables`, `journalctl`, `sudo`, `swapon`, `apt-get`, and Postgres beside it) with the real linux-x64 Blaze build and match server; a stand-in game (`test_slot_client.cs`) holds games. Covers: setup dying partway (`fault/cp`: old services still run; re-run still moves the result queue and certificate), migrating the single `nhl-blaze` into slot a (re-run changes nothing), `nhl-blaze-deploy` switching/refusing while the idle slot drains/rolling back, unsafe paths and links refused, failed health check leaves the slot on its previous build, a starting slot reloads HUT card tables without a missing-file window, a drained slot's leftover result posts go out when started by hand, and the staging `deploy.sh` (stub docker). First run builds `out/slots` (`REBUILD=1` rebuilds; the client needs `tools/blazeserver` built Debug); `KEEP=1` keeps the containers. Containers `bgtest-slots`, `bgtest-slots-pg`, network `bgtest-slots-net`.
+- `staging.sh`: staging layout on local Docker (`tools/deploy/staging/compose.yml`, project `rinkside-staging`, host ports 42124/16767/16768): `install.sh`'s config part on a single-Blaze folder of before, then `deploy.sh` three times (into slot b; into slot a while b holds a game; refused while b drains; b exits 0 and stays down). Run after `slots.sh` (reuses its Blaze build and client). `host/ln` makes `ln -sfn` behave as a junction on Windows.
+See [deploy-and-operations.md](deploy-and-operations.md) for what the scripts under test do.
+
+## 11. NHL_* test switches
+
+Environment variables read by the game (`src/`), the Blaze server and the relay that exist for tests and rigs.
+Rigs set most of them; set them yourself with `-Env` or `$env:...` before launching.
+
+Controller, input, display
+| Variable | Where | Effect |
+|---|---|---|
+| `NHL_DEV_PAD=<file>` | `src/dev_pad.cpp` | scripted controller (section 8) |
+| `NHL_DEV_PAD_REAL=1` | `src/dev_pad.cpp` | merge the real controller into the scripted pad |
+| `NHL_INPUT_FOCUS=1` | `src/dev_pad.cpp`, `src/input_block.cpp` | real controller reaches only the copy whose window is in front (default for multi-copy rigs) |
+| `NHL_INPUT_POLL_MS=<ms>` | `src/input_block.cpp` `nhl::input_poll::ReuseTicks` | a pad poll's answer is reused for this many ms (default 4; 0 = poll on every call, the old behaviour) |
+| `NHL_FPS_CAP=<n|-1>` | `src/frame_pacing.cpp` `Configure` | overrides the launcher's cap; -1 uncapped (also turns vsync off); ignored (with a warning) in lockstep netplay |
+| `NHL_MENU_UNCAPPED=1`, `NHL_EARLY_VBLANK=0` | `src/frame_pacing.cpp` | with an uncapped run: do not cap menus / turn off early vblank |
+| `NHL_TEST_LIGHT=1` | `scripts/online_local.ps1` only | light copies (section 2) |
+| `NHL_VK_BACKEND=1`, `NHL_VK_FULLSCREEN`, `NHL_VK_WINDOW=WxH`, `NHL_VK_SS`, `NHL_VK_SHADOW_FILTER`, `NHL_VK_SHADOW_BLUR`, `NHL_VK_DIAG_FILE` | renderer (`renderer/core/nhl_vk_backend.cpp`) | set by rigs; see [../renderer.md](../renderer.md) |
+| `NHL_DEV_OVERLAYS=1` | `src/nhllegacy_app.h` `OnCreateDialogs`, `renderer/core/nhl_overlay.cpp` | keeps the SDK's developer overlays (F3 debug, F4 settings, backtick console; unregistered otherwise) and shows the F1 menu's Developer page |
+| `NHL_MENU_SPEED=0` | `src/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (included by `src/branding_assets.cpp`, which also puts the value in its cache stamp) | serve the stock menu movies instead of the patched faster ones |
+
+Boot and profile
+| Variable | Where | Effect |
+|---|---|---|
+| `NHL_FAST_BOOT=<x>` | `src/fast_boot.cpp` | guest clock x`<x>` (needs > 1) from launch until the main menu background `nhlmainmenubackground.big` opens, then back to x1; off by default (decision 2026-11-12, `docs/test-speed.md`). Never reverts with a profile that has not finished the first-run prompts |
+| `NHL_PROFILE_NAME=<name>` | `src/profile.cpp`, `account.cpp`, `chat.cpp`, `voice.cpp`, `branding_assets.cpp`, `online/online.cpp` | profile / gamertag of the copy (rigs: `Player<N>`); also `NHL_PROFILE_ID` (online.cpp) |
+| `NHL_LOG_ASSET_OPENS=1` | `src/loose_tree_device.cpp` | log every asset open with time (`[asset-open]`, `[db-open]`); how rigs find screens |
+| `NHL_APT_TRACE=1` | `src/diag_hooks.cpp` (hook `sub_833FBEA0`, the shared empty stub that retail points the ActionScript Trace callback at) | logs the front end's `trace()` lines as `[apt] ...`; rigs gate menu presses on them; `online::OnAptTrace` always receives them (lobby positions) |
+| `NHL_UPDATE_POLL_S=<s>` | `src/chat.cpp` | how often the game asks for the update notice (default 60 s); the slot-switch rig uses 5 |
+| `NHL_LOBBY_PICTURES_TEST="[*]label[=url],..."`, `NHL_LOBBY_PICTURES`, `NHL_LOBBY_PICTURES_LOG` | `src/lobby_pictures.cpp` | fake the player list for the lobby/menu picture + verified badge (`*` = verified); used by `verified_badge_test.ps1` |
+
+Determinism and probes (lockstep-sensitive: they change what the simulation reads or draws)
+| Variable | Where | Effect |
+|---|---|---|
+| `NHL_PROBE=1` | `src/online/probe.cpp`, `probe_digest.cpp` | probe build: press-to-effect latency of scripted presses (L1b), sim CPU per module/pass (R3, rolling every 300 A ticks `[probe] last 300 A ticks: ...`), and a fine digest after every A tick to `probe_digest_<pid>.csv` (columns `index,sub,frame,all,puck,home,away,goalies,state` + the state group's raw parts `ad_a8,ad_ac,ad_1aa,ad_1ac,ad_1b0,ad_1b4,stats` + `a_us,live`); summary POSTed to `/api/netstats` 15 s after the last A tick. Off: one load and a branch per hook |
+| `NHL_DET_TICKCLOCK=1` | `src/det_clock.cpp` | drive the guest ns stopwatch (0x83BF9248) from the sim tick: re-based at match load, held until the first A tick (AI0 `sub_8340A670`), then base + ticks x 16,666,667 ns. Open wall-clock readers remain (see its header, `docs/netcode-research/a5-wallclock-readers.md`) |
+| `NHL_DET_RNGSEED=<u32>` | `src/netplay_hooks.cpp` | pin the boot seed |
+| `NHL_DEV_BENCHSEED=<u32>` | `src/dev_bench_seed.cpp` | re-seed the main RNG at every A tick from the seed and the A tick number, and set the gameplay seed (AD+0xAC) at the first one, so every offline run replays the same match (`BenchATicks()` powers the pad's `tick`) |
+| `NHL_DET_CAMGATE=1|0` | `src/sim_camera_gate.cpp` (also read in `src/camera_director_lock.cpp`, `src/online/observer.cpp`) | camera cut-in gating A8 (`sub_83462E58`, `sub_834C6C90`): "a cut-in camera is live" depends only on shared sim state. On in every online game by default; `=1` turns it on elsewhere, `=0` forces it off |
+| `NHL_DET_SIMRNG=0` | `src/sim_rng.cpp` | turn OFF the online per-A-tick RNG re-seed (default on online; seed = relay port mixed with A ticks since StartMatch `sub_8313E798`) |
+| `NHL_DET_SYNCJOBS=1` | `src/sim_sync_jobs.cpp` | D11: run every EA::Jobs job kicked inside a live-play sim pass at once on the sim thread (hook on kick `sub_826FFA00`); `NHL_DET_PASS_TIMER=1` logs sim pass wall time and CPU cycles |
+| (not an env var) CMake option `NHLLEGACY_DET_LOG2` | `CMakeLists.txt` -> compile definition `NHL_DET_LOG2=1`; `src/det_log2.cpp`, logged in `src/det_clock.cpp` | build-time switch, off by default: route the recompiled `vlogefp` log2f to the deterministic `src/det_log2.cpp` (tested by `test_det_log2`) |
+| `NHL_MENU_PROBE=<file>` | `src/menu_probe.cpp` | menu latency/pacing probe events (`press`, `release`, `poll`, `tick`, `fe`, `open`, `close`, `ion`, `swap`, `present`), buffered, written every 100 ms by its own thread |
+| `NHL_MIX_DUMP=<file>`, `NHL_MIX_STAMPS=<file>`, `NHL_AUDIO_JOBS=1` | `src/audio_probe.cpp` | record the game's mix (for `music_check.ps1`), stamps, and a 5 s log of mixer job vtables |
+| `NHL_NETPLAY=host|join:<ip>`, `NHL_NETPLAY_PORT` (47700), `_DELAY` (3), `_HASH_EVERY` (60), `_CLOCK`, `_FPS` (30, clamped 1..60), `_PAD`, `_RECORD`, `_HASH_RANGES`, `_HASH_FROM/_TO`, `_DUMP`, `_RAW`, `_SHOT_EVERY`, `_POLL_LOG` | `src/netplay.cpp`, `netplay_hooks.cpp` | the old lockstep netplay debugging mode (`netplay_local.ps1`) |
+
+Feature test hooks
+| Variable | Where | Effect |
+|---|---|---|
+| `NHL_TEST_SKATERS=3` | `src/online/session_settings.cpp` | a session this copy creates becomes 3 on 3 (once per run; the row still changes by hand). Set by `three_humans.ps1 -Format 3` |
+| `NHL_3V3=1` | `src/online/three_on_three.cpp` | force 3 on 3 (`ThreeOnThree()`) offline; `NHL_3V3_OUTDOOR_ICE=0` turns the outdoor-ice fix off (`winter_rink_test.ps1`); `NHL_3V3_TRACE=1` traces overtime (`src/overtime.cpp`) |
+| `NHL_3V3_TEST_PENALTIES=<string of 0/1>`, `NHL_3V3_TEST_GAP=<ticks, default 1200>`, `NHL_3V3_TEST_ROSTER=<n>` | `src/overtime.cpp` (hooks `sub_83324440`, which puts called penalties in the box, and `sub_8331A180`, counted as penalty-clock ticks) | call a minor on team 0 (home) / 1 (away) at each of the next stoppages, at most one per `<gap>` penalty-clock ticks; `_ROSTER` calls it on that roster skater only |
+| `NHL_VERSUS_REPEAT=1` | `src/online/versus_repeat.cpp`, `observer_versus.cpp` | patched 2-player comm for Versus on the dedicated relay; every copy of a Versus rig needs it |
+| `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<host:port>`, `NHL_OBSERVER_MODE` | `src/online/observer_session.cpp`, `observer_walk.cpp`, `spectate_remote.cpp`, `rink_feed.cpp` | internal observer copy that watches a game with no user input and muted sends (see [../online/spectating.md](../online/spectating.md)) |
+| `NHL_ONLINE`, `NHL_ONLINE_SERVER`, `NHL_ONLINE_IP`, `NHL_ONLINE_TRACE`, `NHL_ONLINE_TUNNEL`, `NHL_ONLINE_TICKET`, `NHL_ACCOUNT_TOKEN`, `NHL_MATCH_SERVER` | `src/online/online.cpp` etc. | native online mode, set by `online_local.ps1` / `online_test.ps1` (see [../online/client-online.md](../online/client-online.md)) |
+
+Server side (Blaze and relay; read by C#, not the game)
+| Variable | Where | Effect |
+|---|---|---|
+| `NHL_TEST_PERIOD_LENGTH=<minutes>` | `tools/blazeserver/ServerGame.cs` | every game's period length, whatever the session asks (test rigs only; `otp_match.ps1 -PeriodMinutes`) |
+| `NHL_TEST_CORE_HOST=<addr>` | `tools/blazeserver/Components/Blaze/RedirectorComponent.cs` | the redirector sends every game to that address (a delaying proxy) |
+| `NHL_DEDICATED_OBSERVER_KEY` | Blaze `Program.InitConfig` and the relay | key for observer mint (random per rig run) |
+| `NHL_DEDICATED_LAG="<profile>[;<profile>...]"` | `tools/zamboni/ZamboniDedicated/LagSim.cs` | test-only per-player network trouble |
+| `NHL_DEDICATED_LAGKICK=0|vote` | `ZamboniDedicated/Dedicated.cs` | 0 turns the lag kick off; `vote` leaves only the sync vote |
+| `NHL_DEDICATED_DUPLICATE=1` | `ZamboniDedicated/Protocol/ReliableConnection.cs` | every connection always gets every packet twice (experiment L3) |
+| `NHL_DEDICATED_TICKCLOCK=1`, `_LOBBY_GROUP`, `_CATCHUP`, `_RTT_RESEND`, `_DESYNC_KICK_MS`, `_TICKLOG`, `_TICKLOG_SAMPLE`, `_TICKLOG_DAYS`, `_OBSERVER_MAX`, `_BIND` | `tools/zamboni/ZamboniDedicated` | relay tuning switches (see [../servers/zamboni.md](../servers/zamboni.md)) |
+| `RINKSIDE_BLAZE_API`, `RINKSIDE_OBSERVER_KEY`, `RINKSIDE_RINK_KEY`, `RINKSIDE_OBSERVER_ALIAS` | match server / `rink_observer.ps1` / `online_test.ps1` | Blaze API URL and keys for the watcher lists, Watch button, rink feed; observer alias slot |
+
+## 12. Other scripts in `scripts/` (one line each)
+
+Build and SDK (see [../build-and-sdk.md](../build-and-sdk.md)):
+- `_env.bat`: shared build environment for all `scripts\` drivers (repo root, SDK locations; overridable by setting variables first).
+- `build_view.ps1`: runs a build script through the build view (a junction, `RINKSIDE_BUILD_VIEW`, default `<drive>\rinkside-view`) so every checkout compiles with the same paths and shares compiler and ThinLTO caches; a lock file (`<view>.lock`, dropped by the OS on exit) keeps two builds from retargeting the view; up to 60 min wait (`docs/build-speed.md`).
+- `_game_ffx_build.bat`, `_build_vkffx_incr.bat`: dev build `out\build\win-amd64-vk-ffx` through the view (the incremental one calls the former).
+- `_build_vk_opt.bat`: optimized Vulkan build (`win-amd64-vk-opt`, the default for the rigs) through the view.
+- `_build_vk_pgogen.bat`, `_build_vk_pgo.bat`: PGO stage 1 (instrumented, `NHL_PGO_INSTRUMENT` flushes the profile on Exit Game) and stage 2 (`-fprofile-use` with `pgo\nhllegacy.profdata`).
+- `_build_vk.bat` (deprecated 2026-06-17, the plain non-FFX build is retired), `_build_beta.bat` and `_build_highcut_ffx.bat` (old hardcoded `e:\Repositories\...` paths), `_anim_compile.bat` (compiles only `gpu/hooks/anim_capture.cpp`).
+- `_ffx_sdk_configure.bat`, `_ffx_sdk_build_install.bat`, `_ffx_dll_build.bat`, `_sdk_build_rexruntime.bat`: configure/build/install the FidelityFX-enabled ReXGlue SDK (Release and RelWithDebInfo), the out-of-tree FFX DLL build in a short path (`%USERPROFILE%\_ffxbuild\vk`, MAX_PATH), and an incremental Release `rexruntime.dll`.
+- `setup_sdk.ps1`: fetch, pin and patch the ReXGlue SDK (`sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`) and the vendored third-party dependencies (plume, XenosRecomp); idempotent.
+- `_extract_textures.ps1`: texture auto-extraction build step: mirrored `.dds` tree from `_compiled/rendering` (and `fe`) for the loose-override loader (`LooseTreeDevice::BuildSynth`, drop edited `.dds` into `_loose_tex`).
+- `release.ps1`, `stage.ps1`, `deploy_staging.ps1`: build+publish a release (also from `.github/workflows/release.yml`), build+publish the staging update (`release.ps1 -NoPublish` then `tools\deploy\publish_update.ps1`), deploy staging servers by hand as `deploy-staging.yml` does. See [../launcher-and-release.md](../launcher-and-release.md), [deploy-and-operations.md](deploy-and-operations.md).
+
+Renderer bring-up and investigation (historical high-cut / plume path; many use hardcoded old paths `e:\Repositories\nhl-legacy-recomp\...`, so they are not runnable unmodified on this PC (inferred); see [../renderer.md](../renderer.md)):
+- `_audit.ps1`, `_c5dump.ps1`, `_c5probe.ps1`, `_c5render.ps1`, `_c5renderdoc.ps1`: capture a frame (F10 arm, `NHL_HIGHCUT_FRAME_CAPTURE`), replay it in the plume window, probe a draw's registers/SSA output, render headless and run renderer checks, isolate a skinned draw for RenderDoc.
+- `_live.ps1`, `_film.ps1`, `_highcut.ps1`, `_drawcache.ps1`, `_f4busyprobe.ps1`, `_snapprobe.ps1`, `_mtproducer.ps1`: plume co-run (live feed), filmstrip screenshots per N guest frames, plume bring-up triangle, F-5 draw cache measurement, F-4 busy/blocked probe, snapshot-cost probe, MT producer faithfulness test. Most need a person to drive the game into dense gameplay.
+- `_vkfps.ps1`, `_vkshot.ps1`, `_vklongshot.ps1`, `_vknet.ps1`, `_vktest.ps1`, `_vkwindowshot.ps1`: early Vulkan-backend spikes (fps, screenshots, net-draw skip experiments, window capture).
+- `run_beta.ps1`, `run_edram.ps1`, `run_oracle.ps1`: beta takeover replay launchers (kill when the capture PNG appears), EDRAM multi-pass replay, oracle capture through the base path.
+
+Not read in detail (scope note): the bodies of the renderer-investigation scripts above beyond their header comments.
+
+## 13. Writing a new rig (what the existing ones agree on)
+
+1. Take the game-run lock (create exclusively, retry every 15 s) and release it in `finally` once the games and servers are stopped.
+2. Start servers with `online_test.ps1` and copies with `online_local.ps1 -DevPad` (pad files in `out\online-local\p<N>\pad.txt`).
+3. Wait on log lines (`LogMatch`), never fixed sleeps, except where a screen cannot be detected; time-box every wait (`Until`).
+4. Drive with dev-pad commands; use `shot <name>` after every step and on timeout; use `mark <text>` for things a log scan must find.
+5. Record `Say` lines with elapsed seconds, `Verdict` lines per check, a final `result: PASS|FAIL`, and copy logs/screenshots/digests to `-Out`. That folder is the verifiable artifact required by `AGENTS.md`.
+6. Always stop everything in `finally` (`online_test.ps1 -Stop`) and check for leftover `nhllegacy` and server processes.
