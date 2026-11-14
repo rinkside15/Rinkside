@@ -1,0 +1,615 @@
+# GM Connected (online franchise / league service)
+
+GM Connected is the game's online franchise mode. In the original game EA ran a web service for it; RinkSide replaces
+that with its own league service. Two halves exist: (1) a Python HTTP service, `tools/matchserver/gmconnected.py`, that
+stores leagues and answers the game's REST-like requests; (2) game-side C++ hooks in `src/online/gmc*.cpp` (plus a
+generated file of patched game functions) that make the game's league code run with 32 NHL teams and survive the
+league service's quirks. The league's logic itself (simulating games, AI GMs, the calendar) runs in the
+commissioner's game, which writes results to the server; the server only stores records and answers what is asked.
+
+Related docs: [online/client-online.md](client-online.md), [servers/matchserver.md](../servers/matchserver.md),
+[re/hooking-guide.md](../re/hooking-guide.md), [re/function-index.md](../re/function-index.md),
+[game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md), [existing-docs-map.md](../existing-docs-map.md).
+Source doc: `docs/gmc-32-teams.md` (design notes and history of the 32-team work).
+
+## Where is ...
+
+| Concept / task | File and symbol |
+|---|---|
+| League service request entry | `tools/matchserver/gmconnected.py` `GmConnected.handle` |
+| Route table (endpoint -> code) | `GmConnected.route`, `league_route`, then `schedule_route`, `member_route`, `tick_route`, `stats_route`, `player_route`, `trade_route`, `collection_route` |
+| Who is asking (auth) | `GmConnected.identify_request`; `identify` callback built in `tools/matchserver/matchserver.py` (`MatchServer.__init__`, `accounts.user_for_ticket`) |
+| HTTP glue (path, body cap) | `tools/matchserver/matchserver.py` handler `_league`, `MAX_LEAGUE_BODY`, flags `--gmc-template`, `--league-port` |
+| SQLite storage and locking | `Store`, `_Tx` in `gmconnected.py`; db file `gmconnected.db` next to the match server db |
+| New league creation | `GmConnected.create`, `fill_league`, `default_states`, `DEFAULT_STATES`, `STATES_32` |
+| 30 -> 32 team migration | `restart_for_template`, `STATES_32`, `X-RinkSide-Gmc` check in `handle` |
+| Record collections (players, picks, mail, ...) | `COLLECTIONS`, `ROOT_IDS`, `doc_key`, `collection_route` |
+| Rosters / lines served to the game | `served_roster`, roster branches in `league_route` |
+| Advance ("tick") snapshot / restore | `tick_route`, tables `gmc_tick_*`, `drop_stale_snapshots` |
+| League date / period | `set_today`, `today`, `FIRST_PERIOD`, state (0,0) |
+| Schedule | `schedule_route`, `make_schedule`, template key `schedule` |
+| Stats / box scores | `stats_route`, `GAME_RESULT`, `TEAM_STATS_KEY` |
+| Players: ids, merge, ratings | `add_players`, `put_players`, `player_route`, `served_player`, `org_page` |
+| Entry Draft | `run_draft`, `draft_class`, `standings_order`, `default_draft_list`, `player_route` (`draftable`, `rookies/<y>/promoterookies`) |
+| Free agents | `free_agents`, `free_agent_record`, `free_agent_kind`, `fix_free_agents`, `fix_free_agent_kinds`, `signable`, `contract_remaining` |
+| Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now` |
+| Members / roles / invites | `member_route`, `as_seen`, `note_invite`, `record_invite`, `league_mates`, `in_league` |
+| Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
+| Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
+| Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/gmc32_gen.py`, change list `tools/gmc32_sites.py` |
+| Game-side fixes for advance/draft/errors | `src/online/gmc_fixes.cpp` |
+| Game-side tracing (dev) | `src/online/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
+| Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `src/online/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
+| Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `docs/franchise_re_strings.txt` |
+| Template builders | `tools/gmc_template.py`, `tools/gmc_template32.py`, `tools/gmc32_db.py`, `tools/data/nhl_schedule_2026_27.json` |
+| Tests | `tools/matchserver/test_gmconnected.py` |
+
+## Data flow in one paragraph
+
+The game connects to `<server>:80` and sends `/nhl16_hm/<year>/...` requests, bodies zlib-deflated JSON
+(`Content-Encoding: deflate`), replies JSON. `src/online/online.cpp` sends a port-80 connect aimed at loopback or
+no address to the configured RinkSide server (`LeagueTarget`), marks sockets connected to that server's port 80 as
+league sockets, and splices headers `X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and (when `NHL_ONLINE_TICKET` is set)
+`X-RinkSide-Ticket` into every request that starts on such a socket. Caddy (production) or `--league-port 80` (local test) hands
+`/nhl16_hm/` requests to the match server, whose `_league` handler calls `GmConnected.handle`. The service keeps each
+league in SQLite. Every league starts as a copy of a JSON template (`--gmc-template`); the commissioner's game then
+plays periods and posts results (rosters, players, stats, states, schedule) back.
+
+---
+
+## 1. `tools/matchserver/gmconnected.py` (league service, ~1870 lines)
+
+Module docstring: the game asks `<server>:80/nhl16_hm/2016/...`; field names are the game's own, read from its
+serializers. A new league is a copy of the template (`tools/gmc_template.py`, the 2026-27 roster pack).
+
+### 1.1 Auth, identity and request pipeline
+
+`GmConnected(store_path, template_path, identify)`; `identify(headers, ip) -> persona id (XUID) or None`.
+`MatchServer.__init__` (matchserver.py) builds `identify` as `accounts.user_for_ticket(headers["X-RinkSide-Ticket"])`
+then `xuid_for(user)`; the league db path is `<match db dir>/gmconnected.db`. The service is OFF unless
+`--gmc-template` is given. `MatchServer` also calls `self.gmc.restart_for_template()` at start and (role != "api")
+sets `self.tunnel.gmc = self.gmc` so the tunnel can call `league_mates`, `note_invite`, `in_league`.
+
+`GmConnected.handle(method, path, headers, raw, ip, conn)` returns `(status, obj)`:
+1. `identify_request`: no identity -> 401 `{"error":"not signed in"}`.
+2. 32-team gate: if the template has more than 30 NHL teams and header `X-RinkSide-Gmc` != the team count -> 426
+   `{"error":"update the game"}` (an older game would corrupt a 32-team league; it shows "RinkSide server is not
+   available").
+3. Records `_active[persona]` (time) for `in_league` (`ACTIVE_SECONDS` = 600 s: used to show "Playing GM Connected").
+4. When `Content-Encoding` is `deflate`, inflates the body (`inflate`, zlib or raw deflate, capped at `MAX_BODY` = 64 MB inflated; over the cap -> 413).
+   Invalid JSON becomes `{}`.
+5. Strips the prefix `PREFIX = ^/nhl16_hm/+\d+/+` and repeated slashes, parses the query string, calls `route`.
+6. Any exception -> 500 `{"error":"server"}` (logged). Requests taking `SLOW_REQUEST_SECONDS` (3 s) or more are logged
+   (the game gives up after 15 s, retries twice, then shows error 2 / "not available").
+
+`identify_request`: its docstring says the game sends its ticket on the first request of each connection only and the
+proxy keeps connections open, so later requests carry none. The current `online.cpp` (`NetDll_send` hook) adds the
+headers to every request start on a league socket (its comment says only the first one used to get them); the
+fallback below still covers any request that arrives without a ticket. Resolution order: ticket in headers (remembered per IP in
+`_by_ip` for `IP_IDENTITY_SECONDS` = 12 h and per connection `ip:port` in `_by_conn`, max `MAX_CONNS` = 4096, idle
+`CONN_IDENTITY_SECONDS` = 15 min); no ticket and `conn` known -> that connection's player; no `conn` -> last player
+from that IP. Gotcha: without `conn`, players behind one address share an identity.
+
+Body size at the HTTP layer: `MAX_LEAGUE_BODY` = 16 MB (matchserver.py, compressed), then 64 MB inflated here.
+`TRIM_AFTER_BYTES` = 256 KB (compared with the raw, compressed body in matchserver.py `_league`): after a request
+this big `release_memory()` (glibc `malloc_trim`, no-op elsewhere) runs.
+
+### 1.2 Routing (`route`)
+
+Paths after the prefix:
+
+| Path | Handler / reply |
+|---|---|
+| `protected/global/yeartunable` | `{"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}` (0) (Create League length: values 1,2,3,4,0 = 5,10,15,20,25 seasons) |
+| `protected/global/TemplateTeamMetaInfo` | `{"templateteammetadata": team_meta()}` (Team Select panel) |
+| `global/competition/list` (`?memberOnly=true`) | `{"competition": leagues(...)}`: member-only = leagues the persona is in; otherwise all leagues, invited ones first |
+| `protected/global/competition/add` | `{"competitionId": create(b, me)}` |
+| `protected/competition/<league>/<rest>` | league 0: `template_route` (Team Select before a league exists: `team/info`, `team/<org>/players`); otherwise `league_route` inside `store.tx()` |
+| anything else | `200 {}` |
+
+`league_route(db, league, rest, q, b, me)` first loads the league (404 `no such league`), runs the once-per-league
+fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table `gmc_fixes`), then dispatches:
+
+| `rest` | Behaviour |
+|---|---|
+| `info` | `{"competition": info}` |
+| `update` | merge body into `info` (except `competitionId`), then `set_today` |
+| `settings/info`, `settings/update` | league settings JSON (`ispublic` etc.) |
+| `creationcomplete` | `{}` |
+| `tickprocessing/<start/end/restore>` | `tick_route` |
+| `team/roster/update`, `team/roster/org/update`, or `team/<id>/roster[/update]` with a non-empty body | store rosters into the team record's `roster` (`{"teamIds":[...],"rosters":[...]}` or one roster) |
+| `team/roster` (body `listTeamId`) | `{"rosters":[served_roster(...)]}` |
+| `team/<id>/roster` | one `served_roster` |
+| `teamstrategy/list` | strategies (`strategies` collection) filtered by `listTeamId` |
+| `arena/info` | one arena (record alone when `?arenaId=`) or `{"arenas":[...]}` |
+| `schedule/...` | `schedule_route` |
+| `states/list`, `states/update` | league states, rows `(type, tier, value)` |
+| `member/...` | `member_route` |
+| `team/info` | teams without `roster` (the game reads replies into a 50 KB buffer) sorted by `teamId` |
+| `team/<org>/players` | `org_page` |
+| `player/...` | `player_route` |
+| `stats/...`, `.../boxscore/...` | `stats_route` |
+| `trades/...`, `*/processtick` | `trade_route` |
+| `fa/list` | `free_agents` |
+| `mailboxitem/<id>/delete` | delete exactly one mail item by `mailBoxItemId` |
+| everything else | `collection_route` (generic) |
+
+Unhandled paths log `gmc: unhandled ...` and return `200 {}`. An empty list is returned as `{}`, not `{"x": []}`
+(`{"newsItems": []}` crashed the game's hub).
+
+### 1.3 Storage (`Store`, `_Tx`)
+
+SQLite (WAL, `journal_size_limit` 64 MB), one connection `db` (autocommit, `check_same_thread=False`) guarded by one
+`RLock` (`store.lock`) that every league request waits on, plus a second connection `reader` for tunnel reads (WAL lets it
+read while a league request writes, so an invite never waits on the lock). Tables:
+
+| Table | Content |
+|---|---|
+| `gmc_leagues(id, info, settings, created)` | `info` = competition JSON (name, creationDate, competitionId, `mbrs`, `teams`, `season`, `tick*` period fields); `settings` JSON |
+| `gmc_members(league, persona, doc)` | member docs, PK (league, persona) |
+| `gmc_states(league, type, tier, value)` | integer league states |
+| `gmc_docs(league, coll, key, doc)` | every other record as a JSON document in a collection |
+| `gmc_tick_docs`, `gmc_tick_states`, `gmc_tick_info(league, info, at)` | snapshot taken at advance start |
+| `gmc_fixes(league, name)` | one-time fixes applied: `years`, `freeagents`, `freeagentkinds` |
+| `gmc_invites(league, persona, sender, at)` | friend invites |
+
+`_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback and cache clear on error; the lock is always released (a
+raised BEGIN/COMMIT once held it forever and GM Connected stopped answering until a restart).
+
+In-memory cache: `Store.cache[(league, coll)] -> {stored key: record}` filled by `doc_map`, updated by `cached_put`;
+`CACHED_LEAGUES` = 6 leagues stay parsed (a league is ~30 MB parsed), the others are evicted by `used()` and memory is
+returned with `release_memory()`. Callers of `doc_map`/`docs` get SHARED records and must copy before changing one.
+`drop_stale_snapshots` (at start) deletes advance snapshots older than `TICK_SNAPSHOT_DAYS` = 7 (and adds the `at`
+column to old dbs).
+
+Template: `GmConnected.template()` parses the JSON (`.json` or `.json.gz`) lazily (~0.3 s), converts years
+(`player_years`, `pick_years`), keeps `_nhl_teams` (`nhlTeams`, default 30) and drops the parsed template after
+`TEMPLATE_IDLE_SECONDS` = 600 s unused (`nhl_teams()` keeps the count). Only league creation, Team Select and a new
+season's schedule read it. Template top-level keys: record lists named like the collections (`players`, `teams`,
+`draftpicks` -> `draftPick` via `TEMPLATE_COLLECTIONS`, ...), `schedule`, `nhlTeams`.
+
+### 1.4 League creation and states
+
+`create(b, me)`: inserts a league row, `settings` = body settings + `competitionId`, `info` = `{name, creationDate,
+competitionId, mbrs: 1, teams: template nhlTeams, season: 0}`, the creator as member `{id 1, teamid, personaid, role
+"commish", counts 0}`, then `fill_league`. `fill_league` writes `default_states()` into `gmc_states` and every
+template record list into `gmc_docs` (key from `doc_key`) except `schedule` (made on the first `schedule/list`), and
+marks fix `years` done.
+
+`DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
+creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
+2015-09-11), (1,0) phase, (15) league minimum 575000, (20) NHL team count (30), (21) AHL first key, (23)/(24) games
+per season (78/72), (79,*) = 1 (without it the salary logic crashes every advance). `STATES_32` overrides for 32
+teams: (20,0)=(20,1)=32, (21,1)=32, (4,1)=53, (55..58,0)=64..67, (23,0)=(24,0)=84. `default_states()` applies
+`STATES_32` when `nhl_teams() == 32`.
+
+Day numbers: `day_number(date)` = days since 1900-01-01; `game_date(year, month0, day0)` (the game counts months and
+days from 0). `FIRST_PERIOD` = tickStart 2015-09-26 (month 8, day 25 zero-based) .. tickEnd 27 Sep.
+
+### 1.5 The 32-team migration (`restart_for_template`)
+
+Run once at start. If the template has 32 NHL teams, every league whose `info.teams` != 32 is restarted: states, docs,
+tick snapshots and fixes deleted; `fill_league` re-run from the 32-team template; news items (`newsItems`) kept; name,
+settings, members and their teams kept (NHL keys 0-29 are the same teams); `info` loses `tick*` fields and gets
+`FIRST_PERIOD`, `teams`, `season: 0`; state (0,0) set to 2015-09-26. The season so far (results, trades, signings,
+mail) is lost. Returns the league ids. Old games are kept out of such leagues by the `X-RinkSide-Gmc` check in `handle`
+(HTTP 426). Template side: `tools/gmc_template32.py` (section 2.3). Key layout of a 32-team league: NHL keys 0-31 (Utah
+in slot 22, Seattle 30, Vegas 31), AHL 32-63 (62 Coachella Valley, 63 Henderson), other leagues' clubs from 64.
+
+### 1.6 Collections and the generic route
+
+`COLLECTIONS`: endpoint name -> (root key, identity fields). The root key is the JSON container name in the game's
+descriptor and also the stored `coll`. Identity fields decide which record an update replaces; `None` means a log
+(every record is new). Entries: `gmdata`(teamId), `scoutstaff`->`staff`(teamId), `scoutmisc`, `rookies`(playerId),
+`leaguetasks`->`tasks`(id), `scoutvisit`(consolekey), `draftpick`->`draftPick`(consoleKey), `freeagent`(playerId),
+`freeagentmisc`(index), `cbainfo`/`cbainfos`, `contractoffers`(playerId, teamId), `leaguetransaction`(log),
+`playerstreak`, `retirement(s)`, `rfa(s)`, `tradeblock`, `draftlist`->`draftList`(teamId, consoleKey),
+`newsitem`->`newsItems`(log), `leaguetweet`->`tweets`(log), `mailboxitem`->`mailBoxItem`(log). Other stored
+collections with their own identity in `doc_key`: `arenas`(arenaid), `teams`/`strategies`(teamId), `players`
+(bio.playerId), `teamstats`, `playerstats`, `gamestats`, `draftOrder`(year); `schedule` is keyed by gameId.
+`COMPACT` = {`rookies`, `scoutvisit`, `draftPick`, `freeagent`}: zero-valued fields are dropped in lists (the game's
+records start at 0; its reply buffer is 200 KB).
+
+`collection_route(db, league, rest, q, b, me)`: the name is the first path part (case-insensitive) and must be in
+`COLLECTIONS`. `team/<n>/draftpick/<verb>` is rewritten to `draftpick/<verb>`; a `draftpick .../update` also records the
+draft order (`draftOrder` by year, so `run_draft` knows the game posted its own order). Verbs:
+- `list`: filtered with `matches` (query keys `owner`, `origteam`, `year`, `round`, `player`, `team`, `teamid`,
+  `playerid`, `status`, `league`, `mailboxitemtype`, case-insensitive); `<name>/<team>/list` filters by team;
+  `count=true` returns `{"number": n}`; paging via `firstResult` plus `maxResults`/`maxRecords`/`numrecords`; an empty
+  draft list for a team falls back to `default_draft_list`; an empty result is `{}`.
+- `add`, `update`, `addupdate`, `addOrUpdate`, `Update`: items from `b[root]` (or the first list in the body, or the
+  body). For `draftPick` the stored `consoleKey` of the same (year, round, origTeamId) is reused. Records with identity
+  fields are merged over the stored record. `newsItems` add: `stamped_news` (gives each an id, sender, creation time).
+  `mailBoxItem`: assigns ids to items with `-1`, and a creation time to ones whose time is invalid (`sent_time_ok`).
+- `delete`, `deleteall`, `drop`: `deleteall` or an empty body removes the whole collection; otherwise records named by
+  `listPlayer*` ids or by identity fields in the body.
+
+`put(db, league, coll, items)` stores records (logs get key `#n` past the highest existing key; others use `doc_key`).
+
+### 1.7 Rosters (`served_roster`)
+
+The game refuses to start a GM's game ("Your team has problems with its roster", `sub_831A3360` -> `sub_82B7CE50`,
+`sub_82B7D9E8`) unless every line slot holds a dressed team player and the team has exactly 18 dressed skaters and 2
+goalies. `served_roster(roster, injured, positions)` fixes what is served: empty, foreign or duplicate slots in the
+regular lines (`REGULAR_SLOTS`: `l1ld..l3rd`, `l1c/lw/rw..l4*`, `g1`, `g2`) get a free usable player (preferring the
+slot's position group, `POSITION_GROUP`), `rosterStatus` is rewritten to the 20 regular-line players when the count is
+wrong (`DRESSED` = 20), and the other slots (special-teams units, shootout `s1..s5`, `x1`, `x2`; via `slot_unit` /
+`slot_position`) get a dressed player of their position not already in that unit. Player 0 counts as an empty slot.
+Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Rosters posted by the game are merged
+into the team record's stored `roster` unchanged; the fix is applied on read.
+
+### 1.8 Advance (tick) handling (`tick_route`)
+
+An "advance" = the commissioner's game simulating the next schedule period. `tickprocessing/start`: copy the league's
+`gmc_docs` and `gmc_states` into `gmc_tick_*`, store `info` in `gmc_tick_info`. `end`: delete the snapshot. `restore`:
+replace live docs, states and info from the snapshot (clears the whole cache) and log `advance failed: restored`. The
+server does not move the period itself: the game posts the next period (`update` with `tickStart*`) and its date (state
+0). An earlier version moved it too and every advance after the first skipped a period. `set_today` (on `update`):
+state (0,0) := start of the current period from `info.tickStart*` (a new game writes -1 there). `today()` reads state
+(0,0) when > 0, else the period start.
+
+### 1.9 Schedule (`schedule_route`)
+
+`schedule/list` (optional `startYear/startMonth/startDay/endYear/...` window): if the league has no games and
+`startYear` is given, `make_schedule(db, league, year)` copies the template schedule (months >= `SEASON_FIRST_MONTH` =
+7 (August) get `year`, others `year+1`; `status` 0; `gameId` = index). `schedule/gen/year/<y>` rebuilds;
+`schedule/delete` clears; `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
+`schedule/update/game` store games (the game sends a season's games with `gameId` 0 once a season starts: a game with
+the same `game_slot` keeps its id, new ids come after the highest). Sorted by (year, month, day, gameId).
+
+### 1.10 Stats (`stats_route`)
+
+`periodType/<season|playoffs>/game/<id>/boxscore/update`: splits the body into `*teamstats` (dict), `*playerstats` /
+`*goaliestats` (lists), `gameresult` (mapped through `GAME_RESULT` to a `gamestats` record, e.g. `engoalsaway` ->
+`engaway`) and `gamestats`; stored with the `periodType`. `stats/team/key[/<key>]/periodType/<p>`: console key = team x
+`TEAM_STATS_KEY` (150) + season x `TEAM_STATS_SEASON` (6) + league. `stats/player[/<id>]/periodType/<p>[/year/<y>][/type/<t>]`
+(optional `?league=`, body `listPlayerId`). `stats/game/list` (body `gamestats` gameIds), `stats/game/delete`,
+`stats/player/periodType/latest/delete`.
+
+### 1.11 Players (`player_route` and helpers)
+
+- `player/<id>/info`: one `served_player`.
+- `player/<x>/add`: new players (playerId 0 / 65535 / -1) get the next free id below `NO_PLAYER` = 65535; reply
+  `{"playerIds":[...]}` in the order sent (a new season's prospects; before this fix they were all stored as player 0).
+- `player/<id>/update`, `player/update/<x>`: `put_players` merges each section over the stored record. The game sends
+  `p_overall`/`g_overall` as 0 (it computes them); the stored non-zero values are kept (`OVERALLS`).
+- `player/delete` (body `listPlayerId`), `player/contract/remaining/<years>/list` (`contract_remaining`, Upcoming Free
+  Agents screen, `sub_82B26AC8`), `player/injured/list`, `player/draftable/<year>`, `player/rookies/<year>/promoterookies`.
+- `team/<org>/players`: `org_page(players, org, q)`: players with `bio.proTeamID == org` (an NHL team's players, its AHL
+  affiliate's and unsigned prospects; -1 = nobody's), sorted by id, paged by `firstResult`/`maxResults` (default 100).
+  Every player of a page must belong to the organisation asked: the game derives the next page's organisation from
+  the page's last player.
+- `served_player(p)`: a player record keeps four 33-byte rating sets from +130 (overall + 32 ratings, `sub_82B003C0`);
+  the game reads `delta_p_*` (skaters) / `delta_g_*` (goalies) into the first set. If every `delta_` is 0 they are
+  filled from `p_*`/`g_*`; `traits` stored as an int bit mask is served as 32 flags. The game side recomputes
+  overalls in `sub_82B1FAC8` (section 3.4).
+- Years: records keep years since 1900 (`GAME_YEAR_BASE`); `BIO_YEARS`, `player_years`, `pick_years`, `record_year`. The
+  game adds 1900 on read (`sub_831D0FF8`) and subtracts on write (`sub_831E0800`). `fix_years` converts older leagues
+  once (`gmc_fixes` name `years`).
+
+### 1.12 Entry Draft
+
+Game side: draft object, lottery and order for 32 teams (16 non-playoff teams; in GM Connected no team is flagged "in
+the playoffs", so the 16 worst of the standings are the lottery's and the 16 best pick 17-32), 7 x 32 picks, pick keys
+(year mod 6) x 224. See `tools/gmc32_sites.py` stages K/U and `docs/gmc-32-teams.md` ("The Entry Draft").
+
+Service side:
+- `player/draftable/<year>` (year = years since 1900): `draft_class(players, year)` = draftable prospects nobody holds
+  rights to (`isDraftable`, `proTeamID` -1, `draftTeam` -1, `draftYear` in `[year - DRAFT_CLASS_YEARS (3), year]`), best
+  overall first, at most `DRAFT_CLASS_SIZE` = 1000 (the game reads it into an 8000-byte reply, `sub_82B2F0B0`). Returns
+  player ids only; the game then asks `player/<id>/info` per prospect.
+- `team/<n>/draftpick/update`: the game's own order (see 1.6).
+- Draft lists: `draftlist` collection per team; `default_draft_list` (class best-first for the next draft with unmade
+  picks) is served when a team has none.
+- `player/rookies/<y>/promoterookies` (season end): `run_draft(db, league, y + 1 - 1900)`. It does nothing if no picks
+  exist for the year or any has a player (`playerIndex >= 0`, i.e. already made). Without the game's order
+  (`draftOrder` has no year) `standings_order` numbers picks by season standings, worst first (points = 2 x wins +
+  OT/SO losses). Each pick (by `pickOverAll`) takes the first still-available player on its owner's draft list, else the
+  best left. Goalie limits: `DRAFT_GOALIES` = 1 per team per draft, `ORG_GOALIES` = 5 per organisation. A drafted player
+  gets `proTeamID`/`draftTeam` = owner, `draftYear`, `draftRound`, `draftPosition`, `isDraftable` 0, `contStatus` 0, an
+  entry deal of `ENTRY_LEVEL_SEASONS` = 3 at least `MIN_CONTRACT_UNITS`, `contCurr2Way` 1, `wiYearFirstSigned`; his
+  `rookies` record gets `draftTeam`; draft lists are cleared. (A prospect without a contract failed the off-season roster
+  check and every later advance was undone.)
+
+### 1.13 Free agents
+
+`fa/list?ufa=-1&rfa=2&firstResult=&maxResults=`: players whose `bio.contStatus` is in the asked set (`-1` UFA, `2` RFA),
+sorted by id, only `signable(bio)` (an unsigned prospect with `proTeamID` >= 0 or `isDraftable` is excluded), paged
+(default 100). `fix_free_agents` creates the `freeagent` pool once (EA's template had one; ours did not).
+`free_agent_record` builds one record (asking = last contract or the league minimum, `availableStatus` = `AVAILABLE` 1,
+`playerInterestRank/InTeam` for `NHL_TEAM_COUNT` = 30 teams, ...). `free_agent_kind`: `posType` 0 centre, 1 wing
+(`rightSideFlag` for RW), 2 defence, 3 goalie (`POS_TYPE`); `restrictedStatus` = the game's contract status (-1 UFA, 2-4
+RFA; `sub_82A8F938` labels -1 and 5 UFA). `fix_free_agent_kinds` corrects pools made before this (name
+`freeagentkinds`). Constants: `UNSIGNED` -1, `RESTRICTED` (2,3,4). Known gap: the ROLE column (section 6).
+
+### 1.14 Trades and mail
+
+A trade is a `mailBoxItem` whose `metaData` lists traded items (player or pick). Types: `TRADE_REQUEST` `trade_request`,
+`TRADE_ACCEPTED` `trade_gm_accept`, `TRADE_DONE` `trade_accept`. `trades/add` (GM offer), `trades/cpu/add` (also
+`/cpu/user`, `/cpu/cpu`: accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
+`mailboxitem/processtick` with `trade_gm_accept` among `listString`; `process_mail` turns accepted trades into
+`trade_accept`, which the game lists and carries out itself. Contract offers need nothing server-side. `new_mail`
+assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based) and the asker as sender.
+`replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
+invalid.
+
+### 1.15 Members, roles, invites
+
+Member doc: `{competitionid, id, teamid (-1 none), personaid (XUID), countcpugamestarted/ended,
+counthumangamestarted/ended, role}`; roles `commish`, `gm`, `member`, `pending`. `as_seen`: a commissioner with a team
+is listed twice (commish and gm) because the game needs both roles. Endpoints: `member/list` (`role`, `teamId`
+filters), `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if league
+setting `ispublic` (default true) or the persona was invited, else `pending`), `member/<id>/approve`,
+`member/<id>/delete`, `member/<id>/team/<t>/update/role/<role>`,
+`member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
+non-pending members.
+
+Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
+`reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
+or the sender's only league; records via `record_invite`; if the league lock is busy it records on a thread),
+`in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`. See
+[online/client-online.md](client-online.md) and `docs/community-lobby.md`.
+
+### 1.16 Team Select (`team_meta`, `team_summary`)
+
+`team_meta` builds per-NHL-team summaries from the template (rating, payroll, ages, top three players, farm
+affiliate). Stars: `half_stars` maps a mean overall to 0-10 half stars (`STARS_FROM` 65, `OVERALL_PER_HALF_STAR` 2).
+Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING_BASE` 36 (stored rating = value - 36).
+
+### 1.17 Helpers
+
+`doc_key`, `own` (set `competitionId` to this league), `matches`, `game_slot`, `inflate`, `release_memory`,
+`contract_remaining`, `sent_now`/`sent_time_ok`, `average`/`mean_overall`/`overall`. `ROOT_IDS` maps root -> identity fields.
+
+---
+
+## 2. Data tools and generators
+
+### 2.1 `src/online/gmc32.h`, `gmc32.cpp`: the 32-team mode switch
+
+| Symbol | Meaning |
+|---|---|
+| `extern "C" int nhl_gmc32` | 1 while GM Connected runs (32 NHL teams), 0 otherwise |
+| `GMC32(a, b)` macro | `nhl_gmc32 ? b : a`; used by the generated code for "count" changes |
+| `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] GM Connected: 32 NHL teams` / `an offline league: 30 NHL teams`) |
+| `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter, other kinds -> leave |
+| `nhl_gmc32_probe(function)` | dev: the first call of each probed function is logged |
+| `nhl_gmc32_note(what, a, b)` | dev: log a note |
+
+The mode turns on when the front end opens GM Connected (`nhl_gmc32_series(5)`) and whenever the game connects to the
+league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). It turns off when the front end
+opens any other mode and when an offline league is set up (`sub_82B28FB0`, `sub_82B3DFC8`: NHL and farm lists written in
+code, never run by GM Connected; `nhl_gmc32_leave()` inserted by `tools/gmc32_sites.py` STAGE_MODE). Env: `NHL_GMC32=1` /
+`0` forces the mode (dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Gotcha: offline Season / Be a GM / Be a Pro
+intentionally keep 30 teams; object sizes are always the 32-team size.
+
+### 2.2 `src/online/gmc32_patched.gen.cpp` (GENERATED, ~47,000 lines, never edit)
+
+Header: `GENERATED by tools/gmc32_gen.py from tools/gmc32_sites.py - do not edit`. It holds copies of recompiled game
+league-code functions with single instructions changed (an immediate, a displacement, a counter), each change
+annotated `// [gmc32] <reason>` in the copy: 115 `REX_FUNC(sub_XXXXXXXX)` plus 3 `REX_FUNC(gmc32_sub_XXXXXXXX)`
+(counted in the checked-in file; the generator prints "<n> changes in <m> functions" when run). The
+game's league code is shared by offline modes and GM Connected and has room for 30 NHL teams; the changes give room for
+32 always and make the counts follow `nhl_gmc32`. The patched copy is emitted under the function's own name so it
+replaces the generated one; the original generated function stays reachable as `__imp__sub_X`. When another source
+file in `src/` already replaces the same function (`overridden()` in the generator), the patched copy is named
+`gmc32_sub_X` and that file calls it instead of `__imp__sub_X`: `gmc32_sub_831746E0` (called by `gmc_fixes.cpp`),
+`gmc32_sub_831726F8` and `gmc32_sub_82B5F478` (called by `gmc_trace.cpp`). `overridden()` finds such files by a
+`REX_FUNC(sub_X)` or a line starting with an upper-case macro call `NAME(sub_X` (e.g. `GMC_TRACE_B(sub_X, ...)`) in any
+`src/**/*.cpp`, and the generator prints which file must call `gmc32_sub_X`. A function replaced elsewhere whose only
+changes are dev probes is left out.
+
+Functions patched under their own name (guest addresses, `sub_` prefix omitted): 829400F0 82940120 829551E8 82955240
+82955358 82955378 829553D0 829554D0 829555B8 82955F80 82956028 8295B788 8295BA10 8295F820 829602A0 82962EB0 8296E9D0
+82973050 82973FB0 829741F0 829742B0 82974F20 829886B0 829A8808 829ABAD0 829B19E0 829CA650 829CCA18 82A079E0 82A07C78
+82A137F0 82A13970 82A142D0 82A14AF8 82A1A1C0 82A1A240 82A1ACF0 82A1CC78 82A1E910 82A1EE18 82A356F0 82A44070 82A488A8
+82A4B7F8 82A59058 82A59068 82A59090 82A5E938 82A622B8 82A6CBD0 82A731E0 82A783D8 82AE9CD0 82AF85A8 82AF93B0 82AFBED0
+82AFBF30 82AFC298 82AFC2C0 82AFC398 82B07C08 82B0A250 82B0B798 82B0BD18 82B0C1F0 82B1AB48 82B20C60 82B214A8 82B27D70
+82B284B8 82B28FB0 82B2D740 82B34740 82B3BBE8 82B3DD28 82B3DFC8 82B3EDC0 82B40810 82B4A540 82B4E838 82B50F80 82B524E0
+82B57FC8 82B5B8D8 82B5D9E0 82B5F378 82B5F4C8 82B5F620 82B5FA60 82B606A8 82B63708 82B63768 82B63838 82B662F0 82B664B8
+82B686C8 82B698F0 82B6AA10 82B6DF90 82B6F488 82B6FFD8 82B741E8 82B76240 82B78AD8 82B858E8 82B879F0 82B8EA38 82B8F0F0
+82B95678 82B98C30 82BE0460 83139AA0 831C1508 831F9CD0 831FA2E0. To find one, search the address in the file. Most are
+unnamed in the code (names only where `tools/gmc32_sites.py` comments give them; see 2.3).
+
+### 2.3 `tools/gmc32_gen.py` and `tools/gmc32_sites.py` (generator and change list)
+
+Run: `python tools/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]` (needs the
+recompiler output under `generated/default/nhllegacy_recomp.*.cpp`). It indexes `DEFINE_REX_FUNC(sub_XXXXXXXX)`, copies
+each function that has a listed change, replaces the instruction groups, and stops if an instruction at a site is not the
+expected one (a different build or recompiler output cannot patch the wrong thing). `tools/gmc32_sites.py` holds `STAGES`
+(dict stage name -> list of changes) and helpers `imm` (change an immediate), `count` (a team count that follows
+`nhl_gmc32`), `probe`, `replace`, `before`; `changes()` returns all. Stages follow the Puck Peak Legacy Updater PS3 patch
+stage of the same letter; comments in the file give object sizes and detail:
+
+`STAGES` keys, in file order: `A`, `D`, `T`, `B`, `N`, `L`, `C`, `K`, `mode`, `G`, `team select`, `day teams`, `E`,
+`P`, `team cache`, `load`, `M`, `P2`, plus the dev-only `notes` and `probes`. The comment block headings name "Stage C / M",
+"Stage K / U" and "Stage P/H"; there is no separate `U` or `H` key.
+
+| Stage | What it covers |
+|---|---|
+| A | GmLogic (`*0x83BD8330`, made at `sub_82A622B8`, ctor `sub_82A5E938`) and SalaryCapManager (made at `sub_82B63768`, ctor `sub_82B63708`): per-team flags and counts for 32 |
+| D | league simulator object (`*0x83BC72E8`, made at `sub_82962EB0`, ctor `sub_8295F820`) and its block; the day run `sub_82973050` stack table |
+| T | StatsCache team rankings (`sub_829886B0`); the count is deliberately kept at 30 (every ranking shows 30 teams) |
+| B | League object lists (ctor `sub_82B0BD18`): farm key by NHL key, competition teams, farm roster info |
+| N | NHL competition written in code (`sub_82A1E910`): slots 0-31, 2026-27 divisions (Seattle in Pacific, Vegas 8th, Utah Central 8th) |
+| L | farm league written in code (`sub_82A1EE18`): AHL slots 32-63 |
+| C / M | team keys (NHL 0-31, AHL 32-63, "60 league teams" -> 64); `sub_82B2D740` league team table |
+| K / U | draft object (`*0x83BDC408`, made by `sub_82B74D98`), `sub_82B741E8` new draft, `sub_82A2ED68` posts picks, CPU draft `sub_82B6F488` / `sub_82B686C8`, new-year picks `sub_82A356F0`, league set-up `sub_82A1CC78` |
+| mode | `nhl_gmc32_series` before `sub_82A731E0`; `nhl_gmc32_leave` before `sub_82B28FB0`, `sub_82B3DFC8` |
+| G | `sub_82A783D8` (CNHLSeries::GetTeamIDsForDivisionId) stack room |
+| team select | `sub_831FA2E0` GM Connected's Team Select team list written in code: 0, 2-31, 1 |
+| day teams | `sub_82B78AD8` a league day's teams (team 31 overwrote the advance's calendar register: every advance was undone) |
+| E | calendar loader `sub_82A0DB08` (team count from `sub_82A07C78`; a home team >= count was read as the All-Star game) |
+| P / P2 | roster upkeep loops over NHL teams 0-29 (Seattle/Vegas rosters were never checked); P2 also the staff counts (Puck Peak stage H) |
+| team cache | `*0x83BC7188` made at `sub_82A142D0`: "players loaded" flag per organisation |
+| load | `sub_82B4A540` a league's load: other teams' rosters up to key 63 |
+
+Dev stages, read by `tools/gmc32_sites.py` at generation time (so they need a re-run of `gmc32_gen.py` and a rebuild):
+- `GMC32_PROBES=<file of hex function addresses>` adds stage `probes` (one `probe(addr)` per address); at run time
+  `NHL_GMC32_PROBE=1` then logs the first call of each.
+- `GMC32_NOTES` (any value) adds stage `notes`: `before(...)` inserts of `nhl_gmc32_note(...)` at a list of sites
+  ("log the series object's making and dropping"), logged with `NHL_GMC32_PROBE=1`.
+
+Sibling data tools (Python, not part of the C++ build; read only their docstrings for this doc):
+- `tools/gmc_template.py --db/--save --meta --out`: 30-team league template from the shipped roster (a Be a GM save is
+  preferred) using the game's own serializer field names (`LeaguePlayerInfoReader` / `LeagueTeamInfoReader`).
+- `tools/gmc_template32.py --template --db --meta --out [--schedule]`: turns it into the 32-team template: keys moved
+  (AHL +2, others +4), Seattle and Vegas added (roster players, lines, contracts, strategies, GM data, picks),
+  Coachella Valley / Henderson farm clubs of free agents, 2026-27 divisions, 84-game real schedule from
+  `tools/data/nhl_schedule_2026_27.json`, picks numbered for 32 teams (224 per year).
+- `tools/gmc32_db.py --game <game folder> --puckpeak <Puck Peak repo>`: writes `_mods/db/nhlng-meta.xml` and `nhlng.db`
+  with league-table fields wide enough for team 31 / AHL key 63 and room for 32 teams' GM data, staff and picks; only
+  league tables change (roster saves untouched); idempotent. The roster pack ships both files.
+
+---
+
+## 3. Game-side C++ hooks (`src/online/`)
+
+All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc32.cpp`, `gmc32_patched.gen.cpp`). Hooks
+follow the repo pattern: `extern "C" REX_FUNC(sub_XXXXXXXX)` replaces the recompiled function and `__imp__sub_XXXXXXXX`
+calls the original (see [re/hooking-guide.md](../re/hooking-guide.md)). The hooks are installed in every mode (they
+are not gated on `nhl_gmc32`). The code comments place all of them in the GM Connected menus, league requests and the
+league advance's simulation of league games; none touches match netcode. That the simulation helpers
+(`sub_82A57778`, `sub_8298A438`, `sub_82A5C4D0`) never run inside a live lockstep match is (inferred) from the
+comments, not shown; their changes only act on degenerate input (total <= 0, 32 identical draws), so normal results
+are unchanged.
+
+### 3.1 `src/online/gmc_fixes.cpp`: behavioural fixes (always active)
+
+| Function | What it is | What the hook changes |
+|---|---|---|
+| `sub_831746E0` (r3, r4 = league info; period start day/month/year at info +76/+80/+84) | one league advance: plays the league from its date (calendar `*0x83BDC000`, u32 +16) to the end of the period, fails unless the date then equals the next period's start. Calls `gmc32_sub_831746E0` | when the date is -1 (new league) or equals the guessed date (`g_guessed_today`), sets it from the info's period start (`DayNumber`) so the first advance no longer fails and restores; calls `GmcTraceAdvance` before/after |
+| `sub_82E27EC0` (out, year, month, day) | makes a day number; the call at `0x83175870` (return address `lr == 0x83175874`, the only case the hook acts on) is the advance's "period start" compare | after the original, writes the league's current date into `out` so the end-of-advance check holds (the server's date/period are authoritative) |
+| `sub_831D0FF8` (a player read from a league reply) | per-player reader | if the league has no date (-1), sets it to `kLeagueStart` = 42271 (2015-09-26) and `g_guessed_today`, so ages are not in the millions before the first advance |
+| `sub_82B1FAC8` (player record, mode) | works out a player's overall from the first rating set (+130) and position/style weights (`sub_82A66610`, `sub_82A66948`) | if it returns 0 and the record's +130 byte is 1..63, keeps the league's sent overall |
+| `sub_82A57778` (weights, count, total) -> index | simulation weighted pick | total <= 0: no draw (returns 0); index kept below `count`; after 32 identical results in a row picks the next candidate (fixes an endless puck-carrier pick, `sub_82989A78`, and a divide by zero in `sub_82A57670`) |
+| `sub_8298A438` (simulated game) | looks for a drawn position among a side's players on the ice | skips the event if a side has nobody on the ice (logs up to 20); resets the draw counter and marks "in position search" |
+| `sub_82A5C4D0` (draw table, r4, r5) -> position 0 C, 1 LW, 2 RW, 3 LD, 4 RD | position draw | after 32 draws inside one `sub_8298A438`, walks positions in turn (a four-man penalty kill without a RW looped forever) |
+| `sub_8316D6B8` (error 1..11) | shows a league service error ("This RinkSide server is currently not available") | logs the error and caller (`tools/roster_default.py` adds the cause text) |
+| `sub_83193BA0` | sends one league request and waits (r3 0 = reply came; else no connection, 15 s timeout, HTTP error); its caller `sub_82B08600` tries 3 times then shows error 2 | logs failures and requests of 3 s or more with the caller |
+| `sub_831A9920`, `sub_831F6388` | reply handlers' failure callbacks (vtable slots `0x8217593C`, `0x8217ACE4`) that show "not available (error: connection)" themselves | log via `GmcLogFailureCallback` (name, vtable, call chain) |
+| `sub_82A2ED68` (r4 year, r5 round-1 order, r6 later rounds' order, r7 team count) | posts a draft order; the draft is made by `sub_82B741E8` | `FillOrder` logs each order and fills empty or duplicate places with the missing teams (an unfilled place wrote past a table and crashed) |
+
+Exported/shared: `g_guessed_today` (global), `GmcTraceAdvance`, `GmcTracePositions`, `GmcLogFailureCallback` (the last
+three are defined in `gmc_trace.cpp`).
+
+### 3.2 `src/online/gmc_trace.cpp`: dev tracing (env `NHL_GMC_TRACE=1`)
+
+Pass-through unless `NHL_GMC_TRACE` is set (non-empty, not `0`), except `GmcLogFailureCallback` (used by
+`gmc_fixes.cpp`), which always logs a `REXLOG_WARN`. Log prefix `[gmc]`. Uses `nhl::dev::GuestCallers(n)`
+(`src/dev_watch.h`) for call chains. Hooked functions:
+
+| Function | Logged |
+|---|---|
+| `sub_8312D960` (handler, text, length, descriptor) | the game's JSON reader: bytes, descriptor, result, first 160 chars. A key not under the current container stops the read (error 10000): server JSON must use the game's exact keys |
+| `sub_82AFFF70` (loader, org, first, count) | one page of `team/<org>/players` |
+| `sub_82B2E6E8` (loader+4) | player list reply handler in/out offset |
+| `sub_82A22028` (league, state type, value, r6, tier) | state set (how `DEFAULT_STATES` was read) |
+| `sub_82A243E8` (path, ..., reply handler) | each blocking league request: path and outcome (false = failed; inside an advance a failure restores the league) |
+| `sub_83111F18` | tickprocessing start/end/restore |
+| `sub_831599A8`, `sub_831596C8`, `sub_8316EA08` | the advance "all went well" flag (byte `0x83C18DF0`) set / cleared |
+| `sub_83134520`, `sub_83114688` | advance GM data / states (last steps) |
+| `sub_82AF8BF0` | the league calendar (kept in `g_calendar`; u32 +16 = today) |
+| `sub_83113590` | "settings/info read" (result and caller chain) |
+| `sub_8316F098` ("advance step A (settings, schedule)"), `sub_831739E0` ("step B"), `sub_83135B28` (team strategies), `sub_83179868`, `sub_8316EA50`, `sub_8316F048`, `sub_83174458`, `sub_83171070`, `sub_83174250`, `sub_83171778` (RFA offers), `sub_831726F8` (via `gmc32_sub_831726F8`), `sub_82A17038`, `sub_83159710`, `sub_8316F7B0` | each step of an advance: result and caller chain (`GMC_TRACE_CALL`) |
+| `sub_8316CBB8`, `sub_8315BB98`, `sub_8316CF68`, `sub_8315BC78`, `sub_8315BE28`, `sub_82AFD518`, `sub_83159B20`, `sub_83172068`, `sub_8316F958`, `sub_82975100` | the roster clean-up step's parts |
+| `sub_83170368` (cleanup team check B), `sub_82B639C8` (team cap), `sub_82B580B0` (player cap hit), `sub_82B5FDF8`, `sub_82B5FEB0`, `sub_82B58148`, `sub_82B5F478` (team salary record via `gmc32_sub_82B5F478`; cap at `0x83A15328 + 4`, flag `0x83A14D82`) | cap numbers while check B runs |
+| `sub_82983458` (sim record, stat) | player sim weight 0 |
+| `sub_82989A78` (simulated game) | next puck carrier pick when a side has fewer than 3 on the ice |
+| `GmcTracePositions` (called from `sub_8298A438` in gmc_fixes.cpp) | odd on-ice position sets |
+| `sub_831AF0F0` (r3, which) | GM Connected popups with callers |
+| `sub_82B93E88`, `sub_82B94050`, `sub_82B93EE8`, `sub_82B940B0`, `sub_82B5F9B0`, `sub_82B7D9E8` | the roster check `sub_831A3360(r3, team)` before a GM's game: 18+ healthy skaters, 2+ healthy goalies, no problem, lines state 5 or 6 (logged only when the caller `lr` is inside `0x831A3360..0x831A3480`) |
+| `sub_82B7CE50` (lines) | lines slots: 21 groups of up to 5 roster indices at +4, group sizes at `0x82087658`; an index >= 40 is an empty slot and the lines are invalid |
+| `sub_82B7D790` (lines) | true when a line player cannot play (lines state 3): not a skater, hurt (`sub_82B54290`) or not dressed |
+
+### 3.3 `src/online/online.cpp` (GM Connected parts only)
+
+The full file is in [online/client-online.md](client-online.md). GM Connected specifics: `IsLeagueService(sockaddr)`
+(port 80 and the configured server IP), `LeagueTarget` (in the `NetDll_connect` hook: a port-80 connect to loopback
+or to no address goes to the configured server instead, because the game's DirtySock remap to the XLSP site could be
+lost after timed-out requests; the game's sockaddr is restored after the call),
+`LeagueHeaders()` adds `X-RinkSide-Xuid: <xuid>`, `X-RinkSide-Gmc: 32` and, if the environment variable
+`NHL_ONLINE_TICKET` is set, `X-RinkSide-Ticket`. The `NetDll_send` hook splices them after the request line of every
+request on a league socket (`g_league_sockets`, `IsRequestStart`: a first line `GET|POST|PUT|DELETE|HEAD /... HTTP/1.x`)
+and reports the original length back to the game. The connect hook adds the socket to `g_league_sockets` and calls
+`nhl_gmc32_enter()` when `IsLeagueService` holds, else removes it (handles are reused).
+
+### 3.4 Where a game hook meets the server
+
+- Server date/period are authoritative: `sub_831746E0`, `sub_82E27EC0`, `sub_831D0FF8` (3.1) adapt the game to them.
+- Server ratings: `served_player` fills `delta_*` sets; `sub_82B1FAC8` keeps the sent overall when it computes 0.
+- Draft: server `run_draft` vs game posting orders through `sub_82A2ED68`.
+- Rosters: `served_roster` vs the game's roster check (`sub_831A3360`, 3.2).
+
+---
+
+## 4. Server wiring (`tools/matchserver/matchserver.py`)
+
+- CLI: `--gmc-template <file.json|.json.gz>` enables the service; `--league-port 80` also serves HTTP on the port the game
+  asks for (production: Caddy listens on 80 and routes `/nhl16_hm/` to the match server; local test:
+  `scripts/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
+  `out\gmc-template.json.gz` when it exists).
+- Dispatch: any path starting `/nhl16_hm/` goes to `_league` before the other routes; the body is read with
+  `MAX_LEAGUE_BODY` (16 MB); the reply is compact JSON with `Content-Length`.
+- Tunnel: `Tunnel.gmc` (set unless `role == "api"`) lets league mates invite and message each other as friends do:
+  the invite path checks `league_mates`; the message path checks `league_mates` and calls `note_invite` with the
+  message text. A split tunnel process (`--role tunnel`, `tunnelsplit.ApiLink`) asks the API process through ops
+  `league_mates` and `note_invite` (in `make_handler`). The presence status "Playing GM Connected" comes from
+  `status_of` in `make_handler` via `gmc.in_league`.- See [servers/matchserver.md](../servers/matchserver.md) for the rest of the server.
+
+## 5. `tools/franchise_re/find_franchise_code.py` (RE helper)
+
+Locates the franchise / season-sim engine in the recompiled image (module paths like `GmModeData.cpp`,
+`NameGenerator.cpp`, `InjuryGen.cpp`, draft, progression). Functions are named by address only; the handle is the
+assert/`__FILE__` path strings left in .rodata.
+- Stage 1 `scan_strings`: scan a flat guest image (`IMAGE_BASE` = 0x82000000) for printable ASCII runs (>= `MIN_LEN` 6) that
+  match `KEYWORDS` (gmmodedata, leaguelogic, injurygen, namegenerator, draft, rookie, prospect, scout, retire,
+  freeagent, schedule, standings, simgame, dynasty, beapro, franchise, ...) and report each VA.
+- Stage 2 `crossref` (when `--generated` is given): for each hit ending `.cpp`, find functions whose decimal
+  `lis`/`addi`/`ori` address arithmetic (`FUNC_RE`, `SET_RE`, `ADD_RE`, `OR_RE`, tracked per register) equals the string
+  VA and list `<- sub_XXXX (file)`.
+- Usage: `python tools/franchise_re/find_franchise_code.py <image> [--generated generated/default] [--out report]`. Image: the
+  decompressed exe or a runtime dump (`NHL_DUMP_IMAGE=1 <game exe>` -> `guest_image_dump.bin`).
+- Related checked-in outputs: `docs/franchise_re_strings.txt` (string hits, `0x82xxxxxx  text`) and
+  `docs/franchise-injuries-reference.md` (injury system: body parts x severity tiers; `injury.cpp`, `InjuryGen.cpp` seed
+  `sub_82B7BE58`, `InjuryBrain.cpp` seeds `sub_82B8AE70`, `sub_82B8EA38`). The script docstring cites
+  `docs/franchise_re_hits.txt` as an example output; that file is not in the repo (inferred: it was an example path).
+
+## 6. Tests (`tools/matchserver/test_gmconnected.py`)
+
+Python `unittest` file (not run for this doc); run with `python -m unittest discover -s tools/matchserver -v` (from
+the file's header). Classes: `GmConnectedTest`, `MatchServerLeagueTest`, `ThirtyTwoTeamTest`, `EntryDraftTest` (and
+subclasses `DraftOrderTest`, `NewPlayersTest`, which blank the inherited `test_draft`), `ServedRosterTest`,
+`ServedPlayerTest`, `StoreLockTest`, `MemoryTest`. Coverage by test name: body inflation cap; ticketless requests by
+connection; year conversion; teams without rosters; org pages; player merges; schedule; advance snapshot/restore keeps
+the period; free agents (position, status); upcoming free agents; CPU trade at the next advance; mail ids/delete; parsed
+record cache; box scores feed stats; join/roles; invited friend joins; tunnel calls never wait for a league request;
+snapshots dropped; posted news gets id/sender/time; league requests need a game ticket; old games kept out of 32-team
+leagues; 30-team leagues restarted with 32; draft and standings order; new player ids; roster slot fixes
+(`served_roster`); player ratings/traits; failed transaction/commit releases the lock; template idle drop and memory
+release. Treat it as the executable spec when changing `gmconnected.py`.
+
+## 7. Gotchas and open problems
+
+- The game's JSON field names must match its serializers exactly; a wrong key stops the read (error 10000). Use
+  `NHL_GMC_TRACE=1` (`sub_8312D960`) to see what the game parsed.
+- Reply buffers are fixed: team info 50 KB (rosters are served separately), league lists 200 KB (`COMPACT`), draftable
+  class 8000 bytes (`DRAFT_CLASS_SIZE`).
+- Empty lists must be `{}`, not `[]`.
+- The game's calendar months and days count from 0; record years are years since 1900.
+- The commissioner's game moves the period (it posts `update` with `tickStart*`); the service stores it, derives state
+  (0,0) from it (`set_today`), snapshots and restores, and never moves the period itself. The game-side hooks (3.4)
+  then take the league's date from that stored period.
+- Any failed league request inside an advance makes the game restore the league (`tickprocessing/restore`).
+- Offline modes keep 30 teams. Extending them would need the roster save's calendar room (32 x 84 = 1,344 games vs
+  1,231), the roster's league fields for Seattle/Vegas/their farm clubs, and offline-only stages (F, H, I, J, K, O, Q, R,
+  U, V, W, X, Y of the Puck Peak patch) (`docs/gmc-32-teams.md`).
+- Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
+- Not fixed yet: the free-agent ROLE column (every forward "1st", D "Top 2", goalie "Elite"). The game keeps one role 0-24
+  (0-9 forward, 10-18 defence, 19-24 goalie; switch in `sub_82A8F938` via the player's vtable +176; the NHL-role check
+  `sub_829A29C8` reads it at +148); where GM Connected's roles come from is (unknown).
+- Seattle and Vegas roster players are unsigned (`contStatus` -1) in the roster; the 32-team template signs them (0),
+  otherwise the league's first day took them all off their teams.
+- `NHL_TEAM_COUNT` (30) in `free_agent_record` counts the interest slots per NHL team; whether 32 teams need more is
+  (unknown).
+- Never edit `gmc32_patched.gen.cpp` by hand: change `tools/gmc32_sites.py` and re-run `tools/gmc32_gen.py`.
