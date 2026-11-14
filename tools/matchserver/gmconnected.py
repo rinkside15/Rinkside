@@ -232,11 +232,21 @@ COLLECTIONS = {
     "tradeblock": ("tradeblock", ("consoleKey",)),
     # a team's draft priorities: {consoleKey (the prospect's player id), rank, teamId}, one list per team
     "draftlist": ("draftList", ("teamId", "consoleKey")),
+    # what the game works out at a season's end and posts (playerworth/add, gmlogic/add): the role thresholds
+    # (consoleKey 0-47 -> keyValue) and its GM logic values. Unkept, playerworth/list came back empty and
+    # every player's ROLE was the first of his position (1st, Top 2, Elite).
+    "playerworth": ("playerworth", ("consoleKey",)),
+    "gmlogic": ("gmlogic", ("leagueGMLogicIndex",)),
     "newsitem": ("newsItems", None),
     "leaguetweet": ("tweets", None),
     "mailboxitem": ("mailBoxItem", None),
 }
 ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
+# The role thresholds (playerworth, consoleKey = index) a 32-team rig league's game posted at its first draft, served
+# until a league's game posts its own: the game posts them at a season's end only.
+PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 756, 739, 729, 0, 999, 879, 847, 805,
+                780, 750, 0, 925, 865, 840, 820, 793, 0, 917, 872, 830, 805, 790, 768, 747, 734, 0, 898, 863, 826, 792,
+                765, 0, 91, 87, 85)
 # Lists that would not fit the game's 200 KB reply buffer with every field written out.
 COMPACT = {"rookies", "scoutvisit", "draftPick", "freeagent"}
 # The template's collection names that differ from their root key.
@@ -1514,6 +1524,8 @@ class GmConnected:
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
             if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
                 records = self.default_draft_list(db, league, int(q["teamId"]))
+            if root == "playerworth" and not records:  # before the league's first draft
+                records = [{"consoleKey": k, "keyValue": v} for k, v in enumerate(PLAYER_WORTH)]
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
