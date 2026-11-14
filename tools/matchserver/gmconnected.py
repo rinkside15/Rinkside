@@ -1559,6 +1559,9 @@ class GmConnected:
                 records = self.default_draft_list(db, league, int(q["teamId"]))
             if root == "playerworth" and not records:  # before the league's first draft
                 records = [{"consoleKey": k, "keyValue": v} for k, v in enumerate(PLAYER_WORTH)]
+            if root == "draftPick":
+                # the trade screens list a team's picks as served: stored by key text, 2020's came before 2016's
+                records.sort(key=lambda d: (d.get("year", 0), d.get("round", 0), d.get("pickOverAll", 0)))
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
