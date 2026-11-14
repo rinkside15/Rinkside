@@ -13,7 +13,10 @@
 // each team, for each user: GetUserAtIndex -> GetPosition -> NPlayerStrategy.SetPositionLock; its
 // traces "GetUserByAdaptorData: user = <name>", "NHLOTPUser::GetPosition: position: <n>",
 // "nPlayerLib::setPositionLock" come through the Apt trace callback, src/diag_hooks.cpp, on every
-// build). Every copy runs the same loop over the same arbitrated picks. Then, before the controller
+// build). With Club Rules off (the only sessions placed here) Position Lock lists "Any" first and a
+// pick is its row (Any 0, C 1 ... G 6), so it is read one lower (Any: no pick); taken as the position
+// itself, every pick was played one row down (LD in goal, LW at RD, C at RW, Any at C).
+// Every copy runs the same loop over the same arbitrated picks. Then, before the controller
 // pass (sub_8313D6F0, setup state 3, once a match), each team's lineup puts each human with a pick
 // in that position's entry and holds them to its player (+0x28), on every copy alike.
 //
@@ -147,9 +150,15 @@ void OnAptTrace(std::string_view text) {
   } else if (auto at = text.find(kPosition); at != std::string_view::npos) {
     g_position = std::atoi(std::string(text.substr(at + kPosition.size())).c_str());
   } else if (text.find(kLock) != std::string_view::npos) {
-    if (!g_user.empty()) g_picks[g_user] = g_position;
-    REXLOG_INFO("[lineup] pick: {} {}", g_user,
-                g_position >= 0 && g_position < int(kEntries) ? kPositions[g_position] : "none");
+    // With Club Rules off the position lists start with "Any" (match_rules.cpp), and the pick is the
+    // row in that list: Any 0, C 1 ... G 6 (rig: C, LW and LD picks read 1, 3 and 5, and were played
+    // at RW, RD and G). With Club Rules on there is no Any row and the pick is the position itself.
+    const bool any_row = nhl::online::LobbySessionClubRules() == 0;
+    const int position = any_row && g_position >= 0 ? g_position - 1 : g_position;
+    if (!g_user.empty()) g_picks[g_user] = position;
+    REXLOG_INFO("[lineup] pick: {} {} (row {}{})", g_user,
+                position >= 0 && position < int(kEntries) ? kPositions[position] : "none", g_position,
+                any_row ? ", Any first" : "");
     g_user.clear();
     g_position = -1;
   } else if (text.find(kStart) != std::string_view::npos) {
