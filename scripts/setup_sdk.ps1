@@ -98,6 +98,9 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - alt-tab/minimize crash while loading: the SDL input driver defers its
 #      event pump instead of running it inside a UI drawer (it dispatched WM_SIZE
 #      mid-paint; the presenter side is rexglue-presenter-resize-during-paint)
+#    - readback_resolve_ignore_size_gate: the title reads back a resolve over the
+#      NHL_VK_READBACK_MAX_LEN gate while a texture composite is in flight (1024x1024
+#      composites, EASHL club jerseys, are 4 MB: src/composite_readback.cpp)
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -129,7 +132,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-no-resize-mid-paint.patch"),
              (Join-Path $repo "sdk\rexglue-xma-zero-output-buffer.patch"),
              (Join-Path $repo "sdk\rexglue-intel-no-dynamic-rendering.patch"),
-             (Join-Path $repo "sdk\rexglue-sdl-gamepads-on-ui-thread.patch"))
+             (Join-Path $repo "sdk\rexglue-sdl-gamepads-on-ui-thread.patch"),
+             (Join-Path $repo "sdk\rexglue-composite-size-gate.patch"))
 # The patches stack on the same files, so they can't be checked one by one
 # against a partly patched tree. Build the patched tree in a scratch index (the
 # real index stays at the pin) and write only the files that differ from it: a
