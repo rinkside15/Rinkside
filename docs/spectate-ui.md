@@ -128,7 +128,8 @@ themselves show.
    `new TextFormat("EA HelveticaNeue Con Bold", 16)` renders in the HUD font; the tag sits
    under `bg` (overlay_0) or `mcClockText` (overlay_27).
 6. **Pause menu:** START on the spectator opens `onlinepauselimited` or `offlinepause`
-   locally (the input record never leaves the observer); `isHidden` works for root items;
+   locally (the input record never leaves the observer); `isHidden` works for root items (appended items must carry their fields when pushed: the
+   engine read the menu before the patch block runs, see `WithSpectatorMenu`);
    an item name that is not a key ("3 Watching") is shown as is; `MenuCallback("Resume")`
    closes the menu; `gStdPopup.showByObj` without `callbackFunction1` keeps the menu.
 7. **Stop Spectating:** after `RequestLeave()` the stock end-of-match flow (core) takes the
