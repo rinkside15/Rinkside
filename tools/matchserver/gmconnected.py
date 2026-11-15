@@ -1053,6 +1053,15 @@ class GmConnected:
             teams = [{k: v for k, v in t.items() if k != "roster"} for t in self.docs(db, league, "teams")
                      if not ids or t.get("teamId") in ids]
             return 200, {"teams": sorted(teams, key=lambda t: t["teamId"])}
+        m = re.fullmatch(r"team/(\d+)/update", rest)
+        if m and isinstance(b, dict):
+            # a team's record as the game keeps it (in the playoffs, its finalists' "playoff" rounds): its numbers. Its
+            # names come back with the trademark signs lost (DALLAS STARS\ufffd), so the stored text stays.
+            team = self.doc_map(db, league, "teams").get(m.group(1))
+            if team is not None:
+                self.put(db, league, "teams", [dict(team, **{k: v for k, v in b.items()
+                                                             if isinstance(v, int) and k in team and k != "teamId"})])
+            return 200, {}
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
             return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
