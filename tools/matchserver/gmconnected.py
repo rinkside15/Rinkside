@@ -252,6 +252,8 @@ PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 7
 # (WHL: 0 prospects) and the Scouting Report showed blank rows. Rookies (~1,100, 188 KB) and draft picks (1,344,
 # 160 KB) fit whole.
 COMPACT = {"scoutvisit", "freeagent"}
+# A league's awards (awards_route): player awards, team awards.
+AWARD_COLLS = {"player": "playerAwards", "team": "teamAwards"}
 # The template's collection names that differ from their root key.
 TEMPLATE_COLLECTIONS = {"draftpicks": "draftPick"}
 
@@ -273,6 +275,8 @@ def doc_key(coll, doc, fallback):
         return str(doc["teamId"])
     if coll == "draftOrder":
         return str(doc["year"])
+    if coll in AWARD_COLLS.values():  # one winner an award, season and league: a retried advance posts it again
+        return f"{doc.get('awardId')}|{doc.get('year')}|{doc.get('league')}"
     ids = ROOT_IDS.get(coll)
     if ids and all(k in doc for k in ids):
         return "|".join(str(doc[k]) for k in ids)
@@ -1058,6 +1062,8 @@ class GmConnected:
             return self.stats_route(db, league, rest, q, b)
         if rest.startswith("trades/") or rest.endswith("/processtick"):
             return self.trade_route(db, league, rest, q, b, me)
+        if rest.startswith("awards/"):
+            return self.awards_route(db, league, rest, q, b)
         if rest == "fa/list":
             return 200, {"players": self.free_agents(db, league, q)}
         m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
@@ -1116,6 +1122,40 @@ class GmConnected:
                 self.replace_mail(db, league, dict(item, mailBoxItemType=TRADE_ACCEPTED))
                 log.info("gmc: league %d trade %s %sed", league, m.group(1), m.group(2))
             return 200, {}
+        log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+        return 200, {}
+
+    def awards_route(self, db, league, rest, q, b):
+        """A season's awards, which the commissioner's game posts at its end (awards/<player|team>/add, one record
+        each) and Stats Central > Awards lists (awards/<kind>/list, ?awardId=&year=, &count=true; or
+        awards/team/awardId/<a>/year/<y>/list). The reply's records sit under "awards" (sub_8319C048)."""
+        m = re.fullmatch(r"awards/(player|team)/add", rest)
+        if m:
+            coll = AWARD_COLLS[m.group(1)]
+            items = b.get("awards") if isinstance(b, dict) and isinstance(b.get("awards"), list) else [b]
+            items = [x for x in items if isinstance(x, dict) and "awardId" in x]
+            known = self.doc_map(db, league, coll)
+            top = max((d.get("leagueAwardId", 0) for d in known.values()), default=0)
+            out = []
+            for x in items:
+                old = known.get(doc_key(coll, x, 0))
+                if old is not None:
+                    award_id = old["leagueAwardId"]
+                else:
+                    top += 1
+                    award_id = top
+                out.append(dict(x, competitionId=league, leagueAwardId=award_id))
+            self.put(db, league, coll, out)
+            return 200, {}
+        m = re.fullmatch(r"awards/(player|team)(?:/awardId/(-?\d+)/year/(-?\d+))?/list", rest)
+        if m:
+            award, year = m.group(2) or q.get("awardId"), m.group(3) or q.get("year")
+            out = sorted((d for d in self.docs(db, league, AWARD_COLLS[m.group(1)])
+                          if (award is None or d.get("awardId") == int(award)) and (year is None or d.get("year") == int(year))),
+                         key=lambda d: d.get("leagueAwardId", 0))
+            if q.get("count") == "true":
+                return 200, {"number": len(out)}
+            return 200, {"awards": out} if out else {}
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
 
