@@ -34,6 +34,7 @@
 
 #include "branding.h"
 #include "fast_boot.h"
+#include "ps_buttons.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
 #include "src/menu_probe.h"
@@ -384,6 +385,18 @@ class LooseTreeEntry final : public fs::Entry {
         return X_STATUS_SUCCESS;
       }
     }
+    // A PlayStation controller: the menus' button icons served as PlayStation ones
+    // (src/ps_buttons.cpp). A redrawn icon is larger than the file on disk, and the game
+    // reads as many bytes as the entry's size says (with the disk's size it read a cut
+    // archive and the front end stopped loading), so the entry takes the served size, and
+    // the disk's again when the game's own icon is served.
+    if (auto ps = nhl::ps_buttons::Serve(path(), host_)) {
+      if (!disk_size_) disk_size_ = size_;
+      size_ = allocation_size_ = ps->size();
+      *out_file = new MemFile(desired_access, this, ps);
+      return X_STATUS_SUCCESS;
+    }
+    if (disk_size_) size_ = allocation_size_ = *disk_size_;
     // RinkSide branding: arena textures with EA logos are served with the logos
     // redrawn (src/branding_assets.cpp). The patched copy lives while a handle
     // holds it and is rebuilt on a later open; files without EA art are
@@ -418,6 +431,7 @@ class LooseTreeEntry final : public fs::Entry {
   bool is_dir_;
   std::shared_ptr<const std::vector<uint8_t>> synth_;
   bool synth_resolved_ = false;
+  std::optional<size_t> disk_size_;  // the file's own size, once a redrawn icon was served
   bool registered_ = false;  // Stage-1: registered served bytes with the registry once
   std::mutex branding_mu_;   // guards branded_ / unbranded_
   std::weak_ptr<const std::vector<uint8_t>> branded_;

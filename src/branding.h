@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 #include <vector>
 namespace nhl::branding {
 // Starts fetching the player's latest ranked game for the menu notification, so
@@ -21,4 +22,10 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 // frost is drawn only where an ice piece's decal is opaque. nullptr when it cannot be done
 // (logged).
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2);
+// A menu button icon (fe/ion/external/ion_sports07/platform/proxy/art/<stem>.big) drawn for a
+// PlayStation controller: face buttons, Start, Back and Guide as RinkSide's PlayStation pictures,
+// shoulders, triggers and sticks relettered (L1, R2, L, ...). nullptr for an icon that stays (the
+// D-pad, the controller pictures) or cannot be redrawn (logged). Used by src/ps_buttons.cpp.
+std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
+                                                              std::string_view stem);
 }

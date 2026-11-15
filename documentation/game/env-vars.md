@@ -58,6 +58,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SPECTATE_UI` | `0`: serve the stock movies instead of the spectator front end assets | `src/branding_assets.cpp` |
 | `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `src/branding_assets.cpp` |
+| `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `src/ps_buttons.cpp` |
+| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/ps_button_icons.ps1`) | `src/ps_buttons.cpp` |
 | `NHL_BRANDING_DUMP` | `<dir>`: write every arena file the game would serve redrawn (`PatchArenaTextures`) under that directory | `src/branding_assets.cpp` |
 
 ## Performance, pacing and display
