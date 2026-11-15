@@ -721,9 +721,12 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //     }
 //     M.rsCamItem = function () { ... name this.rsKey; Next/Previous hidden unless cam == 2 };
 //     M.rsCamMenu = [{name: "", cbDynamic: M.rsCamItem, rsKey: k, rsMenu: M} for each k];
-//     M.arrRootMenu.push({name: "", cbDynamic: camera root, rsMenu: M},
-//                        {name: "", cbDynamic: stop spectating, rsMenu: M},
-//                        {name: "", cbDynamic: watchers, rsMenu: M});
+//     for each cb in [camera root, stop spectating, watchers] {
+//       var e = {name: "", isHidden: true, cbDynamic: cb, rsMenu: M}, d = e.cbDynamic();
+//       e.name = d.name; e.isHidden = d.isHidden; e.isDisabled = d.isDisabled;
+//       e.subMenu = d.subMenu; e.screenID = d.screenID; e.MenuCallback = d.MenuCallback;
+//       M.arrRootMenu.push(e);   // filled now: the engine took the menu before this ran
+//     }
 //   })(this);
 Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
   AptFile file(original);
@@ -855,13 +858,21 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
     }
     a.Reg(4).S("rsCamMenu").Reg(8).Op({K::kSetMember});
 
-    // The new root items: Camera, Stop Spectating, N Watching.
+    // The new root items: Camera, Stop Spectating, N Watching. The stock frame handed the
+    // menu to the engine (gMenuLoadedCb) before this block runs, and the engine copies each
+    // item's cbDynamic result onto the item only then: an item pushed bare stays blank, not
+    // hidden and without a MenuCallback (selecting it hangs the game). So each item gets its
+    // own cbDynamic result copied on here, as the engine does (RefreshMenuItemByIndex).
     auto push_root = [&](auto body, unsigned registers) {
-      a.S("name").S("").S("cbDynamic");
+      a.S("name").S("").S("isHidden").Op({K::kTrue}).S("cbDynamic");
       const size_t f = a.Begin({}, registers);
       body();
       a.End(f);
-      a.S("rsMenu").Reg(4).Int(3).Op({K::kInitObject}).Int(1).Reg(5).CallPop("push");
+      a.S("rsMenu").Reg(4).Int(4).Op({K::kInitObject}).Set(7);
+      a.Int(0).Reg(7).S("cbDynamic").Op({K::kCallMethod}).Set(8);
+      for (const char *field : {"name", "isHidden", "isDisabled", "subMenu", "screenID", "MenuCallback"})
+        a.Reg(7).S(field).Reg(8).Mem(field).Op({K::kSetMember});
+      a.Reg(7).Int(1).Reg(5).CallPop("push");
     };
     push_root([&] {
       ReturnItem(a, [&] { a.S("RS_CAMERA"); }, [&] { on(); a.Op({K::kNot}); },
