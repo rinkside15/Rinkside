@@ -1616,6 +1616,22 @@ class GmConnected:
         # scoutstaff/update/assignment (the new assignment). Both were dropped and no scout ever had an assignment.
         if name == "scoutstaff" and len(parts) == 3 and parts[1] == "update":
             verb = "update"
+        if rest == "draftpick/deleteolddata":
+            # the off-season after the Entry Draft, once the game has read the drafted players' picks: the drafts
+            # already made go (the years before the coming one). Kept, the next season's trade screens still
+            # offered the used picks.
+            picks = self.doc_map(db, league, root)
+            coming = self.coming_draft(db, league)
+            gone = [k for k, d in picks.items() if coming is not None and d.get("year", 0) < coming]
+            if gone:
+                self.store.cache.pop((league, root), None)
+                db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = ? AND key = ?",
+                               [(league, root, k) for k in gone])
+            return 200, {}
+        if rest == "scoutmisc/update/seasoncompletevalue" and q.get("pct", "").isdigit():
+            # how far the season is (per mille, as seasonCompletionPct): scouting's accuracy follows it
+            self.put(db, league, root, [dict(d, seasonCompletionPct=int(q["pct"])) for d in self.docs(db, league, root)])
+            return 200, {}
         # <name>/<team>/<verb> (tradeblock/29/list): that team's records
         team = int(parts[1]) if len(parts) == 3 and re.fullmatch(r"-?\d+", parts[1]) else None
         if team is not None:
