@@ -43,7 +43,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Which Blaze game / mode are we in (EASHL?, relay?, 3v3?) | `src/online/match_rules.cpp` `UpdateMatchRules`, `EashlRules`, `EashlFights`, `TeamPlayGame`, `LobbySession` |
 | No game misconduct for majors (EASHL) | `match_rules.cpp` `sub_83481650` |
 | OTP Club Rules byte forcing per lobby session | `match_rules.cpp` `SetOwnClubRules`, `sub_8313A340`, `sub_8313A320`, `sub_831408C0` |
-| Create Game Session rows: Ejections, Skaters, Club Rules default | `src/online/session_settings.cpp` |
+| Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/roster_default.py` `RENAMED_TEXTS`) | `src/online/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `src/online/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
 | EASHL 3 on 3 mode, outdoor rink | `src/online/three_on_three.cpp` |
 | EASHL fights need both players' Y | `src/online/fight_rules.cpp` `sub_833C7BA0` |
