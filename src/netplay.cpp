@@ -11,6 +11,7 @@
 #include <ws2tcpip.h>
 
 #include "src/netplay.h"
+#include "src/pad_tuning.h"
 
 #include <algorithm>
 #include <array>
@@ -551,6 +552,7 @@ Pad SampleController() {
       REX_KERNEL_STATE()->emulator()->input_system());
   rex::input::X_INPUT_STATE st{};
   if (is && is->GetState(0, &st) == kXErrorSuccess) {
+    nhl::pad_tuning::Apply(0, &st);  // the peer gets the pad as this player tuned it
     pad.buttons = st.gamepad.buttons;
     pad.left_trigger = st.gamepad.left_trigger;
     pad.right_trigger = st.gamepad.right_trigger;

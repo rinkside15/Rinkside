@@ -290,6 +290,33 @@
             <div class="row"><div class="txt"><b>Microphone</b><small>The input voice chat uses. System default follows Windows' sound settings.</small></div><div id="selMic"></div></div>
           </section>
 
+          <section class="sec" id="controllerSec" hidden>
+            <h2>Controller</h2>
+            <div class="row"><div class="txt"><b>Advanced controller settings</b><small>Stick response, button remapping and rumble.</small></div><button type="button" class="btn line small" id="controllerOpen"><span id="controllerOpenText">Open</span></button></div>
+            <div id="controllerPanel" hidden>
+              <p class="muted">Applied the next time the game starts. The defaults change nothing.</p>
+              <h3 class="pad-heading">Stick presets</h3>
+              <div class="row compact"><div class="txt"><b>Preset</b></div><div id="padStickPreset"></div></div>
+              <h3 class="pad-heading">Left stick (skating)</h3>
+              <div class="row compact"><div class="txt"><b>Sensitivity</b></div><div class="pad-range"><input type="range" id="padLsSens" min="100" max="300" step="5"><output id="padLsSensOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Anti-deadzone</b></div><div class="pad-range"><input type="range" id="padLsAnti" min="0" max="35" step="1"><output id="padLsAntiOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Outer deadzone</b><small>Reaches full deflection earlier.</small></div><div class="pad-range"><input type="range" id="padLsOuter" min="70" max="100" step="1"><output id="padLsOuterOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Response curve</b></div><div id="padLsCurve"></div></div>
+              <h3 class="pad-heading">Right stick (stick handling)</h3>
+              <div class="row compact"><div class="txt"><b>Sensitivity</b></div><div class="pad-range"><input type="range" id="padRsSens" min="100" max="300" step="5"><output id="padRsSensOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Anti-deadzone</b></div><div class="pad-range"><input type="range" id="padRsAnti" min="0" max="35" step="1"><output id="padRsAntiOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Outer deadzone</b><small>Reaches full deflection earlier.</small></div><div class="pad-range"><input type="range" id="padRsOuter" min="70" max="100" step="1"><output id="padRsOuterOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Response curve</b></div><div id="padRsCurve"></div></div>
+              <h3 class="pad-heading">Button remapping</h3>
+              <div class="row compact"><div class="txt"><b>Preset</b></div><div class="ctl"><div id="padRemapPreset"></div><button type="button" class="btn line small" id="padRemapReset">Reset</button></div></div>
+              <div class="pad-remaps" id="padRemaps"></div>
+              <h3 class="pad-heading">Rumble</h3>
+              <div class="row compact"><div class="txt"><b>Rumble strength</b><small>0 = off.</small></div><div class="pad-range"><input type="range" id="padRumble" min="0" max="100" step="1"><output id="padRumbleOut"></output></div></div>
+              <div class="row"><div class="txt"><b>Ignore extra controllers</b><small>Only the first controller reaches the game. Fixes a second, ghost player when Steam Input, DS4Windows or BetterJoy also shows the pad.</small></div><button type="button" class="switch" id="padMute" aria-label="Ignore extra controllers"></button></div>
+              <div class="row"><div class="txt"></div><button type="button" class="btn line small" id="padDefaults">Restore defaults</button></div>
+            </div>
+          </section>
+
           <section class="sec" id="runnerSec" hidden>
             <h2>Running on Linux</h2>
             <div class="row">

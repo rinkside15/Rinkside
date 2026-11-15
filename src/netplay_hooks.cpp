@@ -32,6 +32,7 @@
 #include <rex/types.h>
 
 #include "src/netplay.h"
+#include "src/pad_tuning.h"
 #include "src/online/probe.h"
 
 // SDK entries we chain to. Not declared in SDK headers; rexruntime exports all
@@ -107,6 +108,9 @@ u32 SystemGetCapabilities(u32 user_index, u32 flags,
 u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
                                ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   if (!nhl::netplay::Active() || !caps) {
+    // "Ignore extra controllers" (src/pad_tuning.h): pads 2-4 read as unplugged.
+    const bool any = (user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser);
+    if (!any && (user_index & 0xFF) != 0 && nhl::pad_tuning::IgnoreExtraPads()) return X_ERROR_DEVICE_NOT_CONNECTED;
     return SystemGetCapabilities(user_index, flags, caps);
   }
   if ((flags & 0xFF) && (flags & kXInputFlagGamepad) == 0) {

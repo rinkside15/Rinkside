@@ -704,6 +704,119 @@
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
+
+  // --- Advanced controller settings (the game's pad_* keys, src/pad_tuning.h) ---
+  const PAD_KEYS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "BACK", "START",
+    "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"];
+  const PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "Back", "Start",
+    "D-pad up", "D-pad down", "D-pad left", "D-pad right"];
+  const PAD_CURVES = ["Linear", "Snappy", "Exponential", "S-curve"];
+  // Stick presets: [sens, anti-deadzone, outer deadzone, curve] for the left, then the right stick.
+  const STICK_PRESETS = [
+    ["Default (no change)", [100, 0, 100, 0], [100, 0, 100, 0]],
+    ["Competitive Deker", [125, 10, 90, 0], [165, 18, 82, 1]],
+    ["Sniper Snap (Quick Release)", [120, 8, 92, 0], [185, 22, 78, 1]],
+    ["High Agility Skating", [160, 15, 85, 3], [140, 12, 88, 0]],
+  ];
+  const STICK_FIELDS = ["sens", "antidz", "outer", "curve"];
+  // Remap presets: the pairs of inputs that swap.
+  const REMAP_PRESETS = [
+    ["Default", []],
+    ["Flipped bumpers and triggers", [["LB", "LT"], ["RB", "RT"]]],
+    ["Swap stick clicks", [["L3", "R3"]]],
+    ["Invert face buttons", [["A", "B"], ["X", "Y"]]],
+  ];
+  const remapOf = (pairs) => {
+    const map = PAD_KEYS.slice();
+    for (const [a, b] of pairs) {
+      const i = PAD_KEYS.indexOf(a), j = PAD_KEYS.indexOf(b);
+      [map[i], map[j]] = [map[j], map[i]];
+    }
+    return map;
+  };
+  const remapText = (map) => (map.every((k, i) => k === PAD_KEYS[i]) ? "" : map.join(","));
+  const padMap = () => {
+    const list = (S && S.pad_remap) ? S.pad_remap.split(",") : [];
+    return PAD_KEYS.map((k, i) => (PAD_KEYS.includes(list[i]) ? list[i] : k));
+  };
+  const padSet = (values) => call("set_controller", { values });
+  const stickValues = (preset) => {
+    const values = {};
+    ["ls", "rs"].forEach((side, s) => STICK_FIELDS.forEach((f, n) => { values[`pad_${side}_${f}`] = preset[s + 1][n]; }));
+    return values;
+  };
+  const pad = {
+    stickPreset: Select($("#padStickPreset"), (i) => { if (i < STICK_PRESETS.length) padSet(stickValues(STICK_PRESETS[i])); }),
+    lsCurve: Select($("#padLsCurve"), (i) => padSet({ pad_ls_curve: i })),
+    rsCurve: Select($("#padRsCurve"), (i) => padSet({ pad_rs_curve: i })),
+    remapPreset: Select($("#padRemapPreset"), (i) => {
+      if (i < REMAP_PRESETS.length) padSet({ pad_remap: remapText(remapOf(REMAP_PRESETS[i][1])) });
+    }),
+    mute: Switch($("#padMute"), (on) => padSet({ pad_mute_p2: on })),
+  };
+  // Sliders: [element id, key, how the value reads]. The label follows the drag; the value
+  // is saved when the slider is let go.
+  const PAD_SLIDERS = [
+    ["padLsSens", "pad_ls_sens", (v) => `${(v / 100).toFixed(2)}x`],
+    ["padLsAnti", "pad_ls_antidz", (v) => `${v}%`],
+    ["padLsOuter", "pad_ls_outer", (v) => `${v}%`],
+    ["padRsSens", "pad_rs_sens", (v) => `${(v / 100).toFixed(2)}x`],
+    ["padRsAnti", "pad_rs_antidz", (v) => `${v}%`],
+    ["padRsOuter", "pad_rs_outer", (v) => `${v}%`],
+    ["padRumble", "pad_rumble", (v) => (v === 0 ? "Off" : `${v}%`)],
+  ];
+  const paintSlider = (input, fmt) => {
+    const v = Number(input.value);
+    input.style.setProperty("--fill", `${((v - input.min) / (input.max - input.min)) * 100}%`);
+    setText($(`#${input.id}Out`), fmt(v));
+  };
+  for (const [id, key, fmt] of PAD_SLIDERS) {
+    const input = $(`#${id}`);
+    input.addEventListener("input", () => paintSlider(input, fmt));
+    input.addEventListener("change", () => padSet({ [key]: Number(input.value) }));
+  }
+  const padRemaps = PAD_NAMES.map((name, i) => {
+    const row = document.createElement("div");
+    row.className = "pad-remap";
+    row.innerHTML = `<span>${esc(name)}</span><div></div>`;
+    $("#padRemaps").appendChild(row);
+    return Select(row.lastElementChild, (j) => {
+      const map = padMap();
+      map[i] = PAD_KEYS[j];
+      padSet({ pad_remap: remapText(map) });
+    });
+  });
+  $("#controllerOpen").addEventListener("click", () => {
+    const panel = $("#controllerPanel");
+    panel.hidden = !panel.hidden;
+    setText($("#controllerOpenText"), panel.hidden ? "Open" : "Close");
+  });
+  $("#padRemapReset").addEventListener("click", () => padSet({ pad_remap: "" }));
+  $("#padDefaults").addEventListener("click", () =>
+    padSet({ ...stickValues(STICK_PRESETS[0]), pad_remap: "", pad_rumble: 100, pad_mute_p2: false }));
+  function paintController() {
+    const values = S.pad_values || {};
+    const stick = (side) => STICK_FIELDS.map((f) => values[`pad_${side}_${f}`]);
+    const ls = stick("ls"), rs = stick("rs");
+    const preset = STICK_PRESETS.findIndex((p) => p[1].every((v, n) => v === ls[n]) && p[2].every((v, n) => v === rs[n]));
+    const presetNames = STICK_PRESETS.map((p) => p[0]);
+    if (preset < 0) presetNames.push("Custom");
+    pad.stickPreset.set(presetNames, preset < 0 ? presetNames.length - 1 : preset);
+    pad.lsCurve.set(PAD_CURVES, ls[3]);
+    pad.rsCurve.set(PAD_CURVES, rs[3]);
+    for (const [id, key, fmt] of PAD_SLIDERS) {
+      const input = $(`#${id}`);
+      setVal(input, String(values[key]));
+      paintSlider(input, fmt);
+    }
+    const map = padMap();
+    const remap = REMAP_PRESETS.findIndex((p) => remapOf(p[1]).every((k, i) => k === map[i]));
+    const remapNames = REMAP_PRESETS.map((p) => p[0]);
+    if (remap < 0) remapNames.push("Custom");
+    pad.remapPreset.set(remapNames, remap < 0 ? remapNames.length - 1 : remap);
+    padRemaps.forEach((sel, i) => sel.set(PAD_NAMES, PAD_KEYS.indexOf(map[i])));
+    pad.mute.set(S.pad_mute_p2);
+  }
   const stagingSwitch = Switch($("#stagingSwitch"), (on) => call("set_staging", { on }));
   let passwordChanges = null;
   let renames = null;
@@ -725,6 +838,8 @@
       voiceSwitch.set(S.voice_enabled);
       sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
     }
+    show($("#controllerSec"), S.installed);
+    if (S.installed) paintController();
     show($("#runnerSec"), S.show_runner);
     if (S.show_runner) {
       sel.runner.set(S.runner_names, S.runner_index);

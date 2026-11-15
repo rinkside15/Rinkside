@@ -172,6 +172,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |
 | Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `src/input_block.cpp` `NhlXamInputGetState` |
+| Advanced controller settings (stick curves, remap, rumble, extra pads) | game/frontend-and-assets.md | `src/pad_tuning.h`; launcher Settings > Controller |
 | Which renderer is used | renderer.md | `OnPreSetup` (`NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`) |
 | Per-draw / per-present hooks | renderer.md | `renderer/core/nhl_vk_backend.cpp` `IssueDraw`, `IssueSwap` |
 | F1 menu (settings UI) | renderer.md | `renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
