@@ -25,6 +25,9 @@
 #                    has it) and Players 2 and 3 join it from the room list before the session; -RoomPassword
 #                    locks it with the password "aaa", which they type to get in.
 #   -ClubRulesOff    Player1 turns OTP Club Rules off on the create screen (5 on 5 only)
+#   -Picks "a,b,c"   with -ClubRulesOff: Players 1-3's Position Lock rows (Any 0, C 1 ... G 6; default "5,3,1":
+#                    LD, LW, C). Every copy must also hold the same lineup (who is in which entry).
+#   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -46,7 +49,9 @@ param(
     [switch]$PlayerRoom,
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
-    [switch]$ClubRulesOff
+    [switch]$ClubRulesOff,
+    [string]$Picks = "5,3,1",
+    [string]$Sides = "L,L,R"
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -190,7 +195,15 @@ try {
         }
         @(1..3 | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
     }
-    Until "all signed in" 120 { @(1..3 | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -eq 0 }
+    # A fresh profile first walks the game's own first-run screens (Select Experience, ...): A through them.
+    $firstRun = @{ 1 = -9; 2 = -9; 3 = -9 }
+    Until "all signed in" 120 {
+        foreach ($n in 1..3) {
+            if ((Blaze "Player$($n): logged in") -or -not (LogMatch (LogOf $n) "selectexperience\.big")) { continue }
+            if ($clock.Elapsed.TotalSeconds - $firstRun[$n] -ge 3) { Send $n @("A"); $firstRun[$n] = $clock.Elapsed.TotalSeconds }
+        }
+        @(1..3 | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -eq 0
+    }
     Until "all at the welcome" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
     Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
@@ -288,10 +301,11 @@ try {
         # side; then Player1 walks down past him to LD. After each step Player1's side must show it once
         # (0.25.0 left it on RW too: the same player in two rows).
         if ($ClubRulesOff) {
-            # Club Rules off: the side select only picks sides (Players 1 and 2 left, Player3 right),
-            # the captains ready the teams, then each picks a position on Position Lock, whose rows
-            # start with Any: Player2 LW (3 down), Player1 LD (5 down), Player3 C (1 down).
-            Send 1 @("LEFT", "wait 1500", "A"); Pause 2; Send 2 @("LEFT", "wait 1500", "A"); Send 3 @("RIGHT", "wait 1500", "A")
+            # Club Rules off: the side select only picks sides (-Sides; by default Players 1 and 2 left,
+            # Player3 right), the captains ready the teams, then each picks a position on Position Lock,
+            # whose rows start with Any (-Picks; by default Player1 LD, Player2 LW, Player3 C).
+            $sideOf = @($Sides -split "," | ForEach-Object { if ($_ -eq "R") { "RIGHT" } else { "LEFT" } })
+            Send 1 @($sideOf[0], "wait 1500", "A"); Pause 2; Send 2 @($sideOf[1], "wait 1500", "A"); Send 3 @($sideOf[2], "wait 1500", "A")
             Pause 4
             Shots "02_sides"
             $pl = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
@@ -302,15 +316,16 @@ try {
             }
             Say "all at Position Lock"
             Pause 3
-            $down = @{ 1 = 5; 2 = 3; 3 = 1 }
+            $rowsOf = @($Picks -split "," | ForEach-Object { [int]$_ })
+            $pickRow = @{ 1 = $rowsOf[0]; 2 = $rowsOf[1]; 3 = $rowsOf[2] }
             foreach ($n in 1..3) {
                 $m = @("wait 500")
-                for ($i = 0; $i -lt $down[$n]; $i++) { $m += @("DOWN", "wait 1000") }
+                for ($i = 0; $i -lt $pickRow[$n]; $i++) { $m += @("DOWN", "wait 1000") }
                 Send $n ($m + @("shot p_03_poslock_pick", "A"))
             }
             Pause 10
             Shots "03_lineup"
-            Say "positions: Player2 LW, Player1 LD; Player3 C"
+            Say "Position Lock rows (Any 0, C 1 ... G 6): Player1 $($pickRow[1]), Player2 $($pickRow[2]), Player3 $($pickRow[3])"
         } else {
             $p1 = LogSize 1
             Send 1 @("LEFT", "wait 1500")
@@ -374,10 +389,18 @@ try {
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
         $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = 1 }
+        if ($ClubRulesOff) {   # a row's player (Any: none, -1)
+            $rowPlayer = @(-1, 1, 2, 0, 13, 12, 18)
+            $want = @{ "=Player1" = $rowPlayer[$pickRow[1]]; "=Player2" = $rowPlayer[$pickRow[2]]; "=Player3" = $rowPlayer[$pickRow[3]] }
+        }
+        # Every copy plays the same match: the same human in the same entry of each team (owner differs per copy).
+        $views = @(1..3 | ForEach-Object {
+            (@([regex]::Matches((LogFrom $_ $mFrom[$_]), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value -replace "\(owner [0-9A-F]+, ", "(" }) -join " | ") })
+        Verdict "match $($match): every copy has the same lineup" ($views[0] -and $views[0] -eq $views[1] -and $views[0] -eq $views[2]) ($views -join " || ")
         foreach ($n in 1..3) {
             $lines = @([regex]::Matches((LogFrom $n $mFrom[$n]), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value })
             $bad = @($want.Keys | Where-Object { -not ($lines -match ([regex]::Escape($_) + "\(owner [0-9A-F]+, held to $($want[$_])\)")) })
-            Verdict "match $($match): Player$n's lineup (Player1 LD, Player2 LW, Player3 C)" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
+            Verdict "match $($match): Player$n's lineup (held to: Player1 $($want['=Player1']), Player2 $($want['=Player2']), Player3 $($want['=Player3']))" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
         }
         if ($match -lt $MatchCount) { LeaveMatchAll }
     }
