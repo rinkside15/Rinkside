@@ -3,6 +3,7 @@
 #include "spectate_ui_assets.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -2514,6 +2515,193 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
     return nullptr;
   }
 }
+// --- PlayStation button icons (src/ps_buttons.cpp) ----------------------------
+// The menus' button icons are fe/ion/external/ion_sports07/platform/proxy/art/<button>.big,
+// each one XPR2 texture (DXT5, 32 or 64 texels a side) drawn 1:1 from its top-left corner:
+// the visible part is a smaller rectangle there, the rest is edge padding. Face buttons,
+// Start, Back and Guide get RinkSide's own PlayStation pictures (tools/ps_button_art.py,
+// resources/branding/ps); the shoulder, trigger and stick icons keep the game's white
+// shapes and get new lettering (LB -> L1, LS -> L, ...).
+namespace {
+enum PsArt : unsigned {
+  kCross, kCircle, kSquare, kTriangle, kOptions, kCreate, kPs,
+  kLabelL, kLabelR, kLabelL1, kLabelR1, kLabelL2, kLabelR2, kLabelL3, kLabelR3, kPsArtCount
+};
+constexpr unsigned kPsArtResource = 10220;  // resources/branding/branding.rc.in, in PsArt order
+struct PsButton {
+  const char *stem;
+  PsArt art;
+  unsigned w, h;             // the visible rectangle of a replaced picture (0: lettering only)
+  PsArt second = kPsArtCount;  // the lettering of a second texture (LB/RB, LT/RT pairs)
+};
+constexpr PsButton kPsButtons[] = {
+    {"a", kCross, 22, 22},     {"b", kCircle, 22, 22},     {"x", kSquare, 22, 22},
+    {"y", kTriangle, 22, 22},  {"start", kOptions, 26, 22}, {"select", kCreate, 26, 22},
+    {"hud", kPs, 29, 29},      {"lb", kLabelL1, 0, 0},      {"rb", kLabelR1, 0, 0},
+    {"lbrb", kLabelL1, 0, 0, kLabelR1}, {"lt", kLabelL2, 0, 0}, {"rt", kLabelR2, 0, 0},
+    {"ltrt", kLabelL2, 0, 0, kLabelR2},  {"l3", kLabelL3, 0, 0},      {"r3", kLabelR3, 0, 0},
+    {"las", kLabelL, 0, 0},    {"las_all", kLabelL, 0, 0},  {"las_d", kLabelL, 0, 0},
+    {"las_l", kLabelL, 0, 0},  {"las_lr", kLabelL, 0, 0},   {"las_none", kLabelL, 0, 0},
+    {"las_r", kLabelL, 0, 0},  {"las_u", kLabelL, 0, 0},    {"las_ud", kLabelL, 0, 0},
+    {"ras", kLabelR, 0, 0},    {"ras_all", kLabelR, 0, 0},  {"ras_d", kLabelR, 0, 0},
+    {"ras_l", kLabelR, 0, 0},  {"ras_lr", kLabelR, 0, 0},   {"ras_none", kLabelR, 0, 0},
+    {"ras_r", kLabelR, 0, 0},  {"ras_u", kLabelR, 0, 0},    {"ras_ud", kLabelR, 0, 0},
+};
+struct PsArtSet {
+  std::mutex draw;
+  std::unique_ptr<Art> art[kPsArtCount];
+};
+PsArtSet &PsArts() {
+  static PsArtSet set;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+      throw std::runtime_error("COM unavailable");
+    for (unsigned i = 0; i < kPsArtCount; ++i)
+      set.art[i] = std::make_unique<Art>(kPsArtResource + i);
+  });
+  return set;
+}
+unsigned Luma(const uint8_t *p) { return (p[0] * 299u + p[1] * 587u + p[2] * 114u) / 1000u; }
+// The game's dark lettering on a white button shape replaced by `label`: the opaque dark
+// texels with light opaque texels on both sides on their row are the letters; their
+// rectangle (and its anti-aliased rim) is refilled from the light texels around it, row by
+// row, and the label is drawn into it at the letters' height. False when no letters are found.
+bool Reletter(Image &img, const Art &label) {
+  const unsigned w = img.w, h = img.h;
+  auto light = [&](unsigned x, unsigned y) {
+    const auto p = img.at(x, y);
+    return p[3] >= 200 && Luma(p) >= 170;
+  };
+  unsigned x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x) {
+      const auto p = img.at(x, y);
+      if (p[3] < 200 || Luma(p) >= 110)
+        continue;
+      bool left = false, right = false;
+      for (unsigned k = 1; k <= 7 && !left; ++k)
+        left = x >= k && light(x - k, y);
+      for (unsigned k = 1; k <= 7 && !right; ++k)
+        right = x + k < w && light(x + k, y);
+      if (left && right)
+        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+    }
+  if (x1 < x0 || y1 < y0)
+    return false;
+  // The letters' rim: two texels to the sides, one above and below.
+  x0 = x0 > 1 ? x0 - 2 : 0, y0 = y0 ? y0 - 1 : 0, x1 = std::min(x1 + 2, w - 1), y1 = std::min(y1 + 1, h - 1);
+  std::vector<bool> filled(h, false);
+  for (unsigned y = y0; y <= y1; ++y) {
+    // The light texels just outside the rectangle on this row, else the nearest light ones.
+    int l = int(x0) - 1, r = int(x1) + 1;
+    while (l >= 0 && !light(unsigned(l), y)) --l;
+    while (r < int(w) && !light(unsigned(r), y)) ++r;
+    if (l < 0 && r >= int(w))
+      continue;
+    const uint8_t *pl = img.at(unsigned(l < 0 ? r : l), y), *pr = img.at(unsigned(r >= int(w) ? l : r), y);
+    const uint8_t a[3] = {pl[0], pl[1], pl[2]}, b[3] = {pr[0], pr[1], pr[2]};
+    for (unsigned x = x0; x <= x1; ++x) {
+      auto p = img.at(x, y);
+      if (p[3] < 200)
+        continue;
+      const double t = r > l ? double(int(x) - l) / (r - l) : 0.5;
+      for (unsigned c = 0; c < 3; ++c)
+        p[c] = uint8_t(std::lround(a[c] + (b[c] - a[c]) * t));
+      p[3] = 255;
+    }
+    filled[y] = true;
+  }
+  // A row with no light texel on either side (a stick's dark side notches) takes the nearest
+  // refilled row's colours, so none of the old letters stays.
+  for (unsigned y = y0; y <= y1; ++y) {
+    if (filled[y])
+      continue;
+    int from = -1;
+    for (unsigned d = 1; d <= y1 - y0 && from < 0; ++d) {
+      if (y >= y0 + d && filled[y - d]) from = int(y - d);
+      else if (y + d <= y1 && filled[y + d]) from = int(y + d);
+    }
+    if (from < 0)
+      continue;
+    for (unsigned x = x0; x <= x1; ++x) {
+      auto p = img.at(x, y);
+      if (p[3] < 200)
+        continue;
+      const auto q = img.at(x, unsigned(from));
+      p[0] = q[0], p[1] = q[1], p[2] = q[2], p[3] = 255;
+    }
+  }
+  // The new letters, as tall as the old ones (narrower when they would not fit the shape).
+  unsigned th = y1 - y0 - 1, tw = unsigned(std::lround(th * label.aspect()));
+  const unsigned room = x1 - x0 + 1;
+  if (tw > room)
+    tw = room, th = std::max(1u, unsigned(std::lround(tw / label.aspect())));
+  if (!th || !tw)
+    return false;
+  const Image text = label.Draw(tw, th, false);
+  const int cx = int(x0 + x1 + 1) / 2, cy = int(y0 + y1 + 1) / 2;
+  Over(img, text, unsigned(std::max(0, cx - int(tw) / 2)), unsigned(std::max(0, cy - int(th) / 2)));
+  return true;
+}
+} // namespace
+
+std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
+                                                              std::string_view stem) {
+  const PsButton *button = nullptr;
+  for (const auto &b : kPsButtons)
+    if (stem.size() == std::strlen(b.stem) &&
+        std::equal(stem.begin(), stem.end(), b.stem,
+                   [](char x, char y) { return char(std::tolower(uint8_t(x))) == y; }))
+      button = &b;
+  if (!button)
+    return nullptr;
+  try {
+    auto entries = Parse(Bytes(big.begin(), big.end()));
+    unsigned textures = 0;
+    for (auto &entry : entries) {
+      if (entry.marker || entry.bytes.size() < 2 || entry.bytes[0] != 0x10 || entry.bytes[1] != 0xFB)
+        continue;
+      Bytes texture = Unpack(entry.bytes);
+      if (texture.size() < 4 || Word(texture, 0) != 0x58505232)
+        continue;
+      const Layout layout = Describe(texture);
+      Image img = Decode(texture, layout);
+      auto &arts = PsArts();
+      {
+        std::lock_guard<std::mutex> guard(arts.draw);
+        const PsArt which = textures && button->second != kPsArtCount ? button->second : button->art;
+        const Art &art = *arts.art[which];
+        if (button->w) {
+          // A new picture: everything else cleared, the picture inside the visible
+          // rectangle less a texel all round, its proportions kept, centred.
+          std::fill(img.rgba.begin(), img.rgba.end(), uint8_t(0));
+          const unsigned bw = std::min(button->w, layout.w) - 2, bh = std::min(button->h, layout.h) - 2;
+          unsigned dw = bw, dh = unsigned(std::lround(bw / art.aspect()));
+          if (dh > bh)
+            dh = bh, dw = unsigned(std::lround(bh * art.aspect()));
+          Over(img, art.Draw(dw, dh, false), 1 + (bw - dw) / 2, 1 + (bh - dh) / 2);
+        } else if (!Reletter(img, art)) {
+          REXLOG_WARN("[ps-buttons] {}: no lettering found, kept", stem);
+          return nullptr;
+        }
+      }
+      Encode(texture, layout, img, 0, 0, layout.w, layout.h);
+      if (layout.mips)
+        EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
+      entry.bytes = std::move(texture);  // stored as it is, as WithTitle does
+      ++textures;
+    }
+    if (!textures)
+      throw std::runtime_error("no texture");
+    return std::make_shared<std::vector<uint8_t>>(Repack(Bytes(big.begin(), big.end()), entries));
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[ps-buttons] {}: kept ({})", stem, e.what());
+    return nullptr;
+  }
+}
+
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2) {
   // The ice white of the ice decals' see-through texels (ice_hotspot_*, centerlogo_*).
   constexpr uint8_t kIce[3] = {231, 233, 231};
