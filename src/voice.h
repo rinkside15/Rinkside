@@ -18,8 +18,8 @@
 // Settings (nhl_enhancements.ini, F1 > Voice chat): voice (1/0), voice_input_device (the
 // microphone's Windows name, set in the launcher; empty = the default), voice_mode (open/ptt),
 // voice_ptt_key (a virtual-key code), voice_sensitivity (0-2), voice_volume and
-// voice_mic_volume (percent), voice_muted (comma-separated player names).
-// F7 mutes / unmutes the microphone.
+// voice_mic_volume (percent), voice_muted (comma-separated player names), voice_mic_muted
+// (1/0). F7 mutes / unmutes the microphone; the choice is saved and kept after a restart.
 //
 // Env (testing):
 //   NHL_VOICE=0             voice off
