@@ -98,11 +98,14 @@ of that game. Muted players (saved by name in `voice_muted`) are dropped on arri
 `nhl_enhancements.ini`: `voice` (1/0), `voice_mode` (0 open mic, 1 push to talk),
 `voice_ptt_key` (Windows virtual-key code; the menu offers V, Caps Lock, Left Alt,
 Mouse 4, Mouse 5), `voice_sensitivity` (0-2), `voice_volume`, `voice_mic_volume`
-(percent), `voice_muted` (names). Open mic with speakers instead of a headset lets
+(percent), `voice_muted` (names), `voice_mic_muted` (1/0: F7 or the F1 toggle, kept
+across restarts). Open mic with speakers instead of a headset lets
 the others hear themselves back (there is no echo cancellation): use push to talk then.
 
 ## Testing
 
+- `scripts\mic_mute_persist_test.ps1 -GameRoot <game> -Dir <run dir>`: boots twice, presses
+  F7, checks the mute is saved and restored (writes `<run dir>esult.txt`).
 - `NHL_VOICE_LOOPBACK=1`: offline, in any game or menu, what is sent comes back from
   "Echo" (talk and hear yourself, about 80 ms late).
 - `NHL_VOICE_TONE=<hz>` sends a sine tone instead of the microphone, always on the air;

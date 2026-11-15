@@ -82,6 +82,7 @@ Settings& S() {
     s->sensitivity = nhl::LoadInt("voice_sensitivity", 1, 0, 2);
     s->volume = nhl::LoadInt("voice_volume", 100, 0, 200);
     s->mic_volume = nhl::LoadInt("voice_mic_volume", 100, 0, 200);
+    s->mic_muted = nhl::LoadBool("voice_mic_muted", false);  // F7 survives a restart
     const std::string muted = nhl::LoadString("voice_muted", "");
     for (size_t at = 0; at < muted.size();) {
       size_t comma = muted.find(',', at);
@@ -89,11 +90,13 @@ Settings& S() {
       if (comma > at) s->muted.push_back(Lower(muted.substr(at, comma - at)));
       at = comma + 1;
     }
-    // Testing: NHL_VOICE_MIC_MUTED=1 (or this copy's profile name) starts with the mic muted.
+    // Testing: NHL_VOICE_MIC_MUTED=1 (or this copy's profile name) starts with the mic muted
+    // (not saved: only F7 / the F1 toggle write voice_mic_muted).
     if (const char* v = std::getenv("NHL_VOICE_MIC_MUTED"); v && *v) {
       const char* profile = std::getenv("NHL_PROFILE_NAME");
       if (std::strcmp(v, "1") == 0 || (profile && Lower(v) == Lower(profile))) s->mic_muted = true;
     }
+    if (s->mic_muted) REXLOG_INFO("[voice] microphone starts muted (F7 to unmute)");
     return s;
   }();
   return *s;
@@ -791,6 +794,7 @@ void SetMicVolume(int percent, bool save) {
 bool MicMuted() { return S().mic_muted.load(); }
 void SetMicMuted(bool muted) {
   S().mic_muted.store(muted);
+  nhl::SaveSetting("voice_mic_muted", muted ? "1" : "0");
   REXLOG_INFO("[voice] microphone {}", muted ? "muted" : "on");
 }
 

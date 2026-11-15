@@ -211,7 +211,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `chat_scale` | 60..160, default 100 | live | Chat size | |
 | `chat_opacity` | 10..100, default 30 | live | Chat > Background (20/30/50/70/90) | |
 | `chat_hidden` | bool | live | F6; Chat > Pop-up messages | Written via `SaveSetting` directly in `nhl_chat_overlay.cpp`. |
-| `voice`, `voice_mode`, `voice_ptt_key`, `voice_sensitivity`, `voice_volume`, `voice_mic_volume`, `voice_muted`, `voice_input_device` | see `src/voice.cpp` | live | F1 Voice | Not defined in `nhl_settings.h`; defined in `src/voice.cpp`, stored in the same file. |
+| `voice`, `voice_mode`, `voice_ptt_key`, `voice_sensitivity`, `voice_volume`, `voice_mic_volume`, `voice_muted`, `voice_mic_muted`, `voice_input_device` | see `src/voice.cpp` | live | F1 Voice | Not defined in `nhl_settings.h`; defined in `src/voice.cpp`, stored in the same file. |
 
 Other files used by this area, next to the exe: `tunables_schema.tsv` (read by the overlay, section 5.6),
 `nhl_tunables.json` (override file, handled by `src/tunable_runtime.h`), `stick_list_scan.txt` (dev scan output).
@@ -634,7 +634,7 @@ Usage `plume_smoke.exe [--vulkan] [--frames N]` (N=0 runs until closed); prints 
 | F2 | `bind_nhl_fps_counter` | FPS counter |
 | F11 | `bind_nhl_fullscreen` | windowed / last fullscreen kind (the D3D12 beta-live F11 raw-RT dump is a separate `GetAsyncKeyState` poll in the D3D12 CP only) |
 | F6 | `bind_nhl_chat_hide` | hide/show chat pop-ups |
-| F7 | `bind_nhl_voice_mic` | mute/unmute microphone |
+| F7 | `bind_nhl_voice_mic` | mute/unmute microphone (saved as `voice_mic_muted`) |
 | Enter, T (menus) / Tab / Esc | `NhlChatDialog` | open box / switch room / cancel |
 | F3 / F4 | invite card in a match | accept (leaves game) / decline; F3/F4 also SDK debug/settings overlay when `NHL_DEV_OVERLAYS=1` |
 | F9 | `NHL_HOTKEY_CAPTURE` in both CPs | start/stop `.xtr` GPU trace capture |
