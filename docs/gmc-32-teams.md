@@ -159,3 +159,17 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - `team/<n>/update` (the playoffs' finalists, as their `playoff` rounds go up) was dropped too. Its numbers are kept
   now; its text is not, because the names come back with the trademark signs lost (`DALLAS STARS\ufffd`).
 
+## The free agency crash (#182)
+
+- The commissioner's game died in the first free agency advance after the Entry Draft (29 Jun) with "Call to
+  invalid or unregistered function at guest address 0x00001101" when the same game had been running since before
+  the draft (5 of 5 such rig runs; a game started at 29 Jun got through). Traced on the rig: the CPU GMs sign their
+  drafted prospects (sub_82B9B108) and commit each signing to the league's event log (sub_82BB88A0 ->
+  sub_82BB7480), which calls every listener's method 1. Its six listeners (entries of 8 bytes from +16, their
+  number the global 0x83BDCAB4) register when the league loads; by 29 Jun the entries were empty while the count
+  still said 6, so it called methods of null objects. What empties them is not known: not the log's clear or
+  set-up, not a memset, and one later run kept them.
+- Fix (`src/online/gmc_fixes.cpp`, a game release): a commit notifies only the log's leading callable listeners
+  (the count is lowered for that call and put back) and logs it ("[gmc] event log ...: n of its m listeners
+  callable"). Rig: runs from 27 May in one session advanced past 29 Jun and one on into season 2. In such a
+  session the lost listeners stay unnotified until the game restarts, as they already were.
