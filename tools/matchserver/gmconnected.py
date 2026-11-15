@@ -1452,6 +1452,8 @@ class GmConnected:
                     merged[section] = dict(old, **value)
                 else:
                     merged[section] = value
+            # a prospect the game makes or updates may carry a CHL club as a league key, as the template's did
+            merged["bio"] = dict(merged["bio"], juniorTeam=roster_junior_team(merged["bio"]))
             out.append(merged)
         self.put(db, league, "players", out)
         return out
