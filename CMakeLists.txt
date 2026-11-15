@@ -140,6 +140,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
     target_sources(nhllegacy PRIVATE src/input_block.cpp)
+    # Advanced controller settings: stick curves, remap, rumble, extra pads (src/pad_tuning.h).
+    target_sources(nhllegacy PRIVATE src/pad_tuning.cpp)
     # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
     target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.

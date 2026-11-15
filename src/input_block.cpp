@@ -32,6 +32,7 @@
 #include "src/dev_pad.h"
 #include "src/menu_probe.h"
 #include "src/netplay.h"
+#include "src/pad_tuning.h"
 #include "src/online/observer.h"
 #include "src/online/online.h"
 
@@ -170,6 +171,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     // The scripted test pad is gated like a real one, so a test sees what a
     // player would (focus aside: test copies run in the background).
     if (nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
+      if (result == kXErrorSuccess) nhl::pad_tuning::Apply(actual_user_index, dst);
       if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
                                        nhl::g_chat_typing.load(std::memory_order_relaxed))) {
         std::memset(dst, 0, sizeof(*dst));
@@ -180,7 +182,14 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     }
   }
 
+  // Advanced controller settings: "ignore extra controllers" unplugs pads 2-4 (a ghost
+  // copy of the real pad from Steam Input / DS4Windows / BetterJoy); pad 0 is tuned.
+  if (actual_user_index != 0 && nhl::pad_tuning::IgnoreExtraPads()) return kXErrorDeviceNotConnected;
   const auto result = SystemGetState(actual_user_index, input_state);
+  if (input_state && result == kXErrorSuccess) {
+    rex::input::X_INPUT_STATE* dst = input_state;
+    nhl::pad_tuning::Apply(actual_user_index, dst);
+  }
   // Overlay open -> the controller stays as connected (or not) as it really is,
   // with a neutral state (zero == no buttons, sticks centered; works for the
   // big-endian guest fields too). Reporting every slot as connected would make
@@ -201,8 +210,24 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   return result;
 }
 
+// Rumble strength (advanced controller settings, pad_rumble): the game's vibration,
+// scaled, on a copy (the guest's own struct is left as the game wrote it). Same user
+// handling as the SDK's XamInputSetState_entry.
+u32 NhlXamInputSetState(u32 user_index, u32 unk, ppc_ptr_t<rex::input::X_INPUT_VIBRATION> vibration) {
+  (void)unk;
+  if (!vibration) return 0x80070057;  // X_ERROR_BAD_ARGUMENTS
+  uint32_t actual_user_index = user_index;
+  if ((user_index & 0xFF) == 0xFF) actual_user_index = 0;
+  if (actual_user_index != 0 && nhl::pad_tuning::IgnoreExtraPads()) return kXErrorDeviceNotConnected;
+  auto* is = static_cast<rex::input::InputSystem*>(REX_KERNEL_STATE()->emulator()->input_system());
+  const rex::input::X_INPUT_VIBRATION* src = vibration;
+  rex::input::X_INPUT_VIBRATION scaled = nhl::pad_tuning::Rumble(*src);
+  return is->SetState(actual_user_index, &scaled);
+}
+
 }  // namespace
 
-// Override the guest import (no registrar needed: the dispatch table references
-// the symbol directly).
+// Override the guest imports (no registrar needed: the dispatch table references
+// the symbols directly).
 REX_HOOK(__imp__XamInputGetState, NhlXamInputGetState);
+REX_HOOK(__imp__XamInputSetState, NhlXamInputSetState);

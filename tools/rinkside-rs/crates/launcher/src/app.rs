@@ -26,6 +26,23 @@ use crate::profile;
 use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
+/// The game's advanced controller settings (src/pad_tuning.h): key, default, lowest, highest.
+const PAD_INTS: [(&str, i32, i32, i32); 9] = [
+    ("pad_ls_sens", 100, 100, 300),
+    ("pad_ls_antidz", 0, 0, 35),
+    ("pad_ls_outer", 100, 70, 100),
+    ("pad_ls_curve", 0, 0, 3),
+    ("pad_rs_sens", 100, 100, 300),
+    ("pad_rs_antidz", 0, 0, 35),
+    ("pad_rs_outer", 100, 70, 100),
+    ("pad_rs_curve", 0, 0, 3),
+    ("pad_rumble", 100, 0, 100),
+];
+/// pad_remap's inputs, in order; each entry names one of them.
+const PAD_BUTTONS: [&str; 16] = [
+    "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "BACK", "START", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
+    "DPAD_RIGHT",
+];
 
 // Frame rate (src/frame_pacing.cpp): 0 = the game's own 30/60, -1 = uncapped.
 const FPS_CAPS: [i32; 7] = [0, 60, 120, 144, 165, 240, -1];
@@ -1110,6 +1127,7 @@ impl App {
             "set_graphic" => self.set_graphic(&text("key"), int("index")),
             "set_voice_input" => self.set_voice_input(int("index")),
             "set_voice_enabled" => self.set_voice_enabled(flag("on")),
+            "set_controller" => self.set_controller(args.get("values").unwrap_or(&Value::Null)),
             "set_runner" => {
                 let index = int("index");
                 let setting = match index {
@@ -1591,13 +1609,22 @@ impl App {
             _ => gs.bool("fullscreen", false) as i32,
         };
         let mic = gs.str("voice_input_device", "");
+        let pad: BTreeMap<String, i32> = PAD_INTS
+            .iter()
+            .map(|&(k, default, lo, hi)| {
+                let v = gs.int(k, default);
+                (k.to_string(), if (lo..=hi).contains(&v) { v } else { default })
+            })
+            .collect();
+        let remap = gs.str("pad_remap", "");
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}",
             gs.int("supersampling", 1),
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
             self.mic_names.join("\n"),
-            gs.bool("voice", true)
+            gs.bool("voice", true),
+            gs.bool("pad_mute_p2", false)
         );
         if self.settings_key == key {
             return;
@@ -1636,7 +1663,41 @@ impl App {
         };
         v.voice_inputs = inputs;
         v.voice_enabled = gs.bool("voice", true);
+        v.pad_values = pad;
+        v.pad_remap = remap;
+        v.pad_mute_p2 = gs.bool("pad_mute_p2", false);
         self.settings_key = key;
+    }
+
+    /// Advanced controller settings: `values` maps `pad_*` keys to their new values, so a
+    /// preset is one save. A value out of range or of the wrong kind is skipped.
+    fn set_controller(&mut self, values: &Value) {
+        let Some(values) = values.as_object() else { return };
+        let s = self.game_settings();
+        for (key, value) in values {
+            if let Some(&(_, _, lo, hi)) = PAD_INTS.iter().find(|p| p.0 == key) {
+                if let Some(v) = value.as_i64().filter(|v| (lo as i64..=hi as i64).contains(v)) {
+                    s.set_int(key, v as i32);
+                }
+            } else if key == "pad_mute_p2" {
+                if let Some(on) = value.as_bool() {
+                    s.set_bool(key, on);
+                }
+            } else if key == "pad_remap" {
+                let list = value.as_str().unwrap_or("");
+                let names: Vec<&str> = list.split(',').collect();
+                let identity = names == PAD_BUTTONS;
+                if list.is_empty() || identity {
+                    s.set_str(key, "");
+                } else if names.len() == PAD_BUTTONS.len() && names.iter().all(|n| PAD_BUTTONS.contains(n)) {
+                    s.set_str(key, list);
+                }
+            }
+        }
+        let saved = s.save();
+        self.saved_voice_setting(saved);
+        // The answer to this call carries the saved values (a preset's name, "Custom").
+        self.refresh_graphics();
     }
 
     /// Voice chat on or off (the game's `voice`, which its F1 menu also switches).
@@ -1835,6 +1896,9 @@ fn open_url(url: &str) {
 fn demo(v: &mut View) {
     use crate::view::RecentGame;
     let mode = std::env::var("NHLLAUNCHER_DEMO").unwrap_or_default();
+    if v.pad_values.is_empty() {
+        v.pad_values = PAD_INTS.iter().map(|&(k, default, _, _)| (k.to_string(), default)).collect();
+    }
     // NHLLAUNCHER_DEMO=signedout: installed, nobody signed in (discordwait: waiting
     // on a Discord sign-in in the browser).
     if mode == "signedout" || mode == "discordwait" {

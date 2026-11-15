@@ -432,6 +432,31 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .row.compact { min-height: 0; padding: 14px 0; border: 0; gap: 18px; }
 .row.compact .txt { min-width: 0; }
 .row.compact .txt b { font-size: 14px; }
+/* Advanced controller settings. The slider is the switch laid flat: its track fills
+   in rink blue up to the knob, and the knob is the switch's. */
+.pad-heading { margin: 22px 0 2px; padding-top: 16px; border-top: 1px solid var(--rule); font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.pad-range { display: flex; align-items: center; gap: 14px; width: 280px; }
+.pad-range output { width: 48px; flex: none; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.pad-range input[type="range"] {
+  flex: 1; min-width: 0; height: 30px; margin: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.pad-range input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 999px;
+  background: linear-gradient(to right, var(--blue) var(--fill, 0%), var(--switch-off) var(--fill, 0%));
+}
+.pad-range input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 999px;
+  background: #fff; box-shadow: 0 3px 8px rgba(0, 0, 0, .18), 0 1px 1px rgba(0, 0, 0, .12), 0 0 0 .5px var(--rule);
+  transition: transform .42s var(--spring);
+}
+.pad-range input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.08); }
+.pad-range input[type="range"]:focus-visible { outline: none; }
+.pad-range input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 3px 8px rgba(0, 0, 0, .18), 0 0 0 4px var(--hover); }
+.pad-remaps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
+.pad-remap { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 600; }
+.pad-remap .select-btn { width: 180px; }
+@container (max-width: 680px) { .pad-remaps { grid-template-columns: 1fr; } }
 
 /* --- Play ------------------------------------------------------------------ */
 

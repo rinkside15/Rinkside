@@ -391,14 +391,25 @@ Summary: RinkSide's own voice chat, beside (not through) the game's DirtySDK VoI
 Overrides the guest import `__imp__XamInputGetState` (guest `0x8398CD6C`) with `NhlXamInputGetState` (registered with `REX_HOOK`); compiled only in the Vulkan build. Per call, in priority order:
 1. SDK flag/user handling replicated (user 0xFF or the any-user flag -> user 0).
 2. **Netplay first**: `nhl::netplay::GetState(user, ...)` supplies pads 0/1 from the lockstep stream on both machines. It is checked before any local block because a local overlay must not change what the guest sees, or the two simulations diverge. Do not add local gating before this line.
-3. Scripted test pad `nhl::dev_pad::GetState` (blocked while the overlay or chat is active, like a real pad).
-4. Real pad via `SystemGetState`, with a per-thread cache (`NHL_INPUT_POLL_MS`, default 4 ms, 0 = every call) so the SDK's SDL driver does not post an event pump to the UI thread on every poll.
+3. Scripted test pad `nhl::dev_pad::GetState` (blocked while the overlay or chat is active, like a real pad), tuned by `nhl::pad_tuning::Apply` like a real one.
+4. Real pad via `SystemGetState`, with a per-thread cache (`NHL_INPUT_POLL_MS`, default 4 ms, 0 = every call) so the SDK's SDL driver does not post an event pump to the UI thread on every poll. With `pad_mute_p2` on, pads 1-3 return not connected before the poll; pad 0's answer goes through `nhl::pad_tuning::Apply` (advanced controller settings, below).
 5. Neutral state (zeroed, controller still reported connected) while `nhl::g_block_guest_input` (F1 overlay open) or `nhl::g_chat_typing` is set, or while `NHL_INPUT_FOCUS=1` and the window is not in front (two-copy local rigs).
 6. `TapSpectatorConfirm`: when `nhl::observer::AutoConfirm()`, pad 0 taps A for 150 ms every 1.5 s so a spectator's intermission screens advance; a spectator's pad never reaches the match.
 7. `NoteInviteButton`: right-stick press -> `nhl::online::NoteInviteButton()` ("Invite Friends"); a left-stick press on an online game-setup screen when `nhl::online::LeftStickInvites()` -> `OpenInvites()` and the press is removed from the state.
 8. `nhl::menu_probe::PadSampled(buttons)` for pad 0 (real-pad path only; a scripted dev pad returns after steps 6-7).
 
 `nhl::input_poll::ReuseTicks()` / `Now()` (QueryPerformanceCounter ticks) are exported for other files.
+
+`NhlXamInputSetState` overrides `__imp__XamInputSetState` (guest `0x8398CD7C`): the game's vibration is scaled by `pad_rumble` on a copy (the guest struct is left alone) and sent to the SDK input system; pads 1-3 get not connected with `pad_mute_p2`.
+
+### Advanced controller settings (`src/pad_tuning.h/.cpp`)
+
+Set in the launcher (Settings > Controller > Advanced controller settings), read once at start from `nhl_enhancements.ini`; the idea and curve maths come from RinkStick Pro (an external tool that patched the running process). Keys: `pad_ls_*`/`pad_rs_*` `sens` (x100, 100-300), `antidz` (%, 0-35), `outer` (%, 70-100), `curve` (0 linear, 1 snappy = power 0.65, 2 exponential = power 1.8, 3 s-curve = normalised sigmoid k 6); `pad_remap` (16 output names for A,B,X,Y,LB,RB,LT,RT,L3,R3,BACK,START,DPAD_UP/DOWN/LEFT/RIGHT; empty = identity); `pad_rumble` (0-100 %); `pad_mute_p2` (1 = pads 1-3 unplugged, also in `NhlXamInputGetCapabilities`).
+- Defaults change nothing: a stick, the buttons or the rumble at its defaults is not touched at all (`Apply` returns before reading the state).
+- Stick model (radial, direction kept): 5 % physical deadzone, stretch to the outer deadzone, anti-deadzone floor, sensitivity (clamped to 1), curve.
+- Remap: each input's value (trigger travel, or 0/255 for a button) goes to its output; a trigger output takes the strongest, a button output is pressed above 30. Guide is kept.
+- Netplay: `SampleController` (`src/netplay.cpp`) tunes pad 0 before it goes into the lockstep stream, so both peers see the same tuned pad.
+- `NHL_PAD_TUNING_LOG=1` logs each changed pad 0 sample raw -> tuned; a start-up `[pad] advanced controller settings: ...` line lists non-default settings. Test: `scripts/pad_tuning_test.ps1` (game) and `scripts/launcher_controller_test.mjs` (launcher).
 
 ---
 

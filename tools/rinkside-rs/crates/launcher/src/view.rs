@@ -172,6 +172,12 @@ pub struct View {
     pub voice_input_index: i32,
     /// Voice chat on (the game's `voice`; on unless turned off).
     pub voice_enabled: bool,
+    /// Advanced controller settings (the game's `pad_*` keys, src/pad_tuning.h): every
+    /// integer key with its value (its default when unset), plus the remap list
+    /// (empty = each input is itself) and "ignore extra controllers".
+    pub pad_values: BTreeMap<String, i32>,
+    pub pad_remap: String,
+    pub pad_mute_p2: bool,
 
     // --- Settings: Linux, how the game starts ---
     pub show_runner: bool,

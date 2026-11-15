@@ -369,6 +369,15 @@ Behaviours by feature:
   `display_mode` (0/1/2) and `fullscreen`, `window_width`/`window_height`
   (1280x720 ... 3840x2160), `supersampling` (= index+1), `ffx_effect`
   (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`; voice: `voice`, `voice_input_device`.
+  Controller: `pad_ls_sens`/`pad_rs_sens` (x100), `pad_ls_antidz`/`pad_rs_antidz`,
+  `pad_ls_outer`/`pad_rs_outer`, `pad_ls_curve`/`pad_rs_curve`, `pad_remap`,
+  `pad_rumble`, `pad_mute_p2` (meanings: src/pad_tuning.h). Settings > Controller >
+  Advanced controller settings (Open expands the panel in place) saves each change at once
+  through `set_controller {values: {key: value, ...}}` (a preset is one save; out-of-range
+  values are skipped) and answers with the refreshed view. The view carries `pad_values`
+  (every integer key, defaults when unset), `pad_remap`, `pad_mute_p2`. Sliders save on
+  release. E2E: `node scripts/launcher_controller_test.mjs <rinkside.exe> <run dir>`
+  (WebView2 over DevTools, throwaway install, screenshots in both themes).
   Re-read every 2 s because the F1 menu edits the same file. Takes effect on next game start.
 - Linux runner settings: `runner`, `proton_dir`, `set_runner`, `runner_note`.
 - Friends: polled every 15 s while the list is open, 60 s otherwise (`poll_friends`);

@@ -77,6 +77,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FAST_BOOT` | `<speed>` > 1: scale the guest clock until the main menu background asset opens | `src/fast_boot.cpp` |
 | `NHL_FREELIST_LOCK` | `global` restores the old global-lock path for the allocator atomics (default lock-free hooks) | `src/freelist_lock.cpp` |
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `src/input_block.cpp` |
+| `NHL_PAD_TUNING_LOG` | `1`: log each changed pad 0 sample, raw -> tuned by the advanced controller settings | `src/pad_tuning.cpp` |
 | `NHL_INPUT_FOCUS` | `1`: only the copy whose window is in front reads the real controller (two local copies) | `src/input_block.cpp`, `src/dev_pad.cpp` |
 | `NHL_COMPOSITE_READBACK` | `0` disables the helmet/glove composite fix that forces `readback_resolve=full` during equipment composites | `src/composite_readback.cpp` |
 | `NHL_CAM_LOCK` | `0` disables the camera director lock | `src/camera_director_lock.cpp` |
