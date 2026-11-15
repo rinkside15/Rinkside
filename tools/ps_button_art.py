@@ -140,7 +140,11 @@ def pixels_any(art_x360, raw):
         for name, off, size in art_x360.big_entries(raw):
             part = raw[off:off + size]
             if part[:4] == b"XPR2":
-                return art_x360.pixels(art_x360.big_replace(raw, name, art_x360.refpack_compress(part)))
+                im = art_x360.pixels(art_x360.big_replace(raw, name, art_x360.refpack_compress(part)))
+                # The redrawn 8888 texture keeps the DXT fetch swizzle, which reads red and
+                # blue the other way round from art_x360's 8888 order (as the game shows it).
+                r, g, b, a = im.split()
+                return Image.merge("RGBA", (b, g, r, a))
         raise
 
 

@@ -1492,28 +1492,32 @@ void EncodeMips(Bytes &t, const Layout &l, const Image &base, unsigned x0, unsig
     prev = std::move(img);
   }
 }
+// Rewrites a whole DXT XPR2 texture (no mips) as tiled 8888 holding `img`: small
+// art shows DXT's 4x4 block artifacts (fetch format and endianness, data size).
+void StoreLossless(Bytes &texture, const Layout &layout, Image img) {
+  if (layout.mips || layout.data != 96)
+    throw std::runtime_error("lossless: unsupported texture layout");
+  // The texels' own pitch: a DXT texture's is in 32-block steps (128 texels for a 64-texel
+  // icon), which the fetch constant would otherwise keep for the 8888 one.
+  Layout argb = layout;
+  argb.format = kArgb;
+  argb.pitch = (layout.w + 31) & ~31u;
+  const size_t size = size_t(argb.pitch) * ((layout.h + 31) & ~31u) * 4;
+  texture.resize(std::max(texture.size(), 96 + size), 0);
+  Store(texture, 8, uint32_t(std::max<size_t>(Word(texture, 8), size)));
+  Store(texture, 0x48, (Word(texture, 0x48) & ~(0x1FFu << 22)) | (argb.pitch / 32) << 22);
+  Store(texture, 0x48 + 4, (Word(texture, 0x48 + 4) & ~0xFFu) | kArgb | 2u << 6);
+  // The fetch constant's swizzle (kept from the DXT texture) reads 8888 texels
+  // with red and blue the other way round from Encode's order.
+  for (size_t i = 0; i < img.rgba.size(); i += 4)
+    std::swap(img.rgba[i], img.rgba[i + 2]);
+  Encode(texture, argb, img, 0, 0, img.w, img.h);
+}
 void Redraw(Bytes &texture, const Layout &layout, const Slot &slot, const Art &art) {
   auto img = Decode(texture, layout);
   const auto r = Paint(img, slot, art);
-  if (slot.lossless && layout.blocks()) {
-    // A small logo shows DXT's 4x4 block artifacts: rewrite the whole XPR2
-    // texture as tiled 8888 (fetch format and endianness, data size).
-    if (layout.mips || layout.data != 96)
-      throw std::runtime_error("lossless: unsupported texture layout");
-    Layout argb = layout;
-    argb.format = kArgb;
-    argb.pitch = std::max(layout.pitch_div32 * 32, (layout.w + 31) & ~31u);
-    const size_t size = size_t(argb.pitch) * ((layout.h + 31) & ~31u) * 4;
-    texture.resize(std::max(texture.size(), 96 + size), 0);
-    Store(texture, 8, uint32_t(std::max<size_t>(Word(texture, 8), size)));
-    Store(texture, 0x48 + 4, (Word(texture, 0x48 + 4) & ~0xFFu) | kArgb | 2u << 6);
-    // The fetch constant's swizzle (kept from the DXT texture) reads 8888 texels
-    // with red and blue the other way round from Encode's order.
-    for (size_t i = 0; i < img.rgba.size(); i += 4)
-      std::swap(img.rgba[i], img.rgba[i + 2]);
-    Encode(texture, argb, img, 0, 0, img.w, img.h);
-    return;
-  }
+  if (slot.lossless && layout.blocks())
+    return StoreLossless(texture, layout, std::move(img));
   Encode(texture, layout, img, r[0], r[1], r[2], r[3]);
   EncodeMips(texture, layout, img, r[0], r[1], r[2], r[3]);
 }
@@ -2574,6 +2578,10 @@ bool Reletter(Image &img, const Art &label) {
     const auto p = img.at(x, y);
     return p[3] >= 200 && Luma(p) >= 170;
   };
+  auto dark = [&](unsigned x, unsigned y) {
+    const auto p = img.at(x, y);
+    return p[3] >= 32 && Luma(p) < 170;
+  };
   unsigned x0 = w, y0 = h, x1 = 0, y1 = 0;
   for (unsigned y = 0; y < h; ++y)
     for (unsigned x = 0; x < w; ++x) {
@@ -2590,52 +2598,91 @@ bool Reletter(Image &img, const Art &label) {
     }
   if (x1 < x0 || y1 < y0)
     return false;
-  // The letters' rim: two texels to the sides, one above and below.
-  x0 = x0 > 1 ? x0 - 2 : 0, y0 = y0 ? y0 - 1 : 0, x1 = std::min(x1 + 2, w - 1), y1 = std::min(y1 + 1, h - 1);
-  std::vector<bool> filled(h, false);
-  for (unsigned y = y0; y <= y1; ++y) {
-    // The light texels just outside the rectangle on this row, else the nearest light ones.
-    int l = int(x0) - 1, r = int(x1) + 1;
-    while (l >= 0 && !light(unsigned(l), y)) --l;
-    while (r < int(w) && !light(unsigned(r), y)) ++r;
-    if (l < 0 && r >= int(w))
-      continue;
-    const uint8_t *pl = img.at(unsigned(l < 0 ? r : l), y), *pr = img.at(unsigned(r >= int(w) ? l : r), y);
-    const uint8_t a[3] = {pl[0], pl[1], pl[2]}, b[3] = {pr[0], pr[1], pr[2]};
-    for (unsigned x = x0; x <= x1; ++x) {
-      auto p = img.at(x, y);
-      if (p[3] < 200)
+  // The letters: dark texels grown from the detected ones, except the shape's own outline
+  // (texels within two of a see-through one), so its notches and edges stay. A flood from
+  // the see-through texels would also take letters that touch the outline.
+  const unsigned bx0 = x0 > 2 ? x0 - 2 : 0, by0 = y0 ? y0 - 1 : 0;
+  const unsigned bx1 = std::min(x1 + 2, w - 1), by1 = std::min(y1 + 1, h - 1);
+  const size_t count = size_t(w) * h;
+  std::vector<uint8_t> outside(count), mask(count);
+  std::vector<size_t> queue;
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x) {
+      if (img.at(x, y)[3] >= 32)
         continue;
-      const double t = r > l ? double(int(x) - l) / (r - l) : 0.5;
-      for (unsigned c = 0; c < 3; ++c)
-        p[c] = uint8_t(std::lround(a[c] + (b[c] - a[c]) * t));
+      for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+          const int nx = int(x) + dx, ny = int(y) + dy;
+          if (nx >= 0 && ny >= 0 && nx < int(w) && ny < int(h))
+            outside[size_t(ny) * w + unsigned(nx)] = 1;
+        }
+    }
+  for (unsigned y = y0; y <= y1; ++y)
+    for (unsigned x = x0; x <= x1; ++x) {
+      const auto p = img.at(x, y);
+      if (p[3] >= 200 && Luma(p) < 110) {
+        bool left = false, right = false;
+        for (unsigned k = 1; k <= 7 && !left; ++k) left = x >= k && light(x - k, y);
+        for (unsigned k = 1; k <= 7 && !right; ++k) right = x + k < w && light(x + k, y);
+        const size_t i = size_t(y) * w + x;
+        if (left && right && !outside[i]) mask[i] = 1, queue.push_back(i);
+      }
+    }
+  for (size_t i = 0; i < queue.size(); ++i) {
+    const unsigned x = unsigned(queue[i] % w), y = unsigned(queue[i] / w);
+    for (int dy = -1; dy <= 1; ++dy)
+      for (int dx = -1; dx <= 1; ++dx) {
+        const int nx = int(x) + dx, ny = int(y) + dy;
+        if (nx < int(bx0) || nx > int(bx1) || ny < int(by0) || ny > int(by1)) continue;
+        const size_t j = size_t(ny) * w + unsigned(nx);
+        if (!mask[j] && !outside[j] && dark(unsigned(nx), unsigned(ny)))
+          mask[j] = 1, queue.push_back(j);
+      }
+  }
+  // Plus a texel all round: the letters' light anti-aliased rim, else left as grey specks.
+  for (size_t i : queue) {
+    const unsigned x = unsigned(i % w), y = unsigned(i / w);
+    for (int dy = -1; dy <= 1; ++dy)
+      for (int dx = -1; dx <= 1; ++dx) {
+        const int nx = int(x) + dx, ny = int(y) + dy;
+        if (nx < int(bx0) || nx > int(bx1) || ny < int(by0) || ny > int(by1)) continue;
+        const size_t j = size_t(ny) * w + unsigned(nx);
+        if (!mask[j] && !outside[j] && img.at(unsigned(nx), unsigned(ny))[3] >= 200)
+          mask[j] = 2;
+      }
+  }
+  std::vector<std::array<double, 3>> rows(h);
+  std::vector<unsigned> samples(h);
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x) {
+      const size_t i = size_t(y) * w + x;
+      if (!mask[i] && light(x, y)) {
+        const auto p = img.at(x, y);
+        for (unsigned c = 0; c < 3; ++c) rows[y][c] += p[c];
+        ++samples[y];
+      }
+    }
+  for (unsigned y = 0; y < h; ++y)
+    if (samples[y]) for (double &c : rows[y]) c /= samples[y];
+  for (unsigned y = 0; y < h; ++y) {
+    if (samples[y]) continue;
+    unsigned from = h;
+    for (unsigned d = 1; d < h && from == h; ++d) {
+      if (y >= d && samples[y - d]) from = y - d;
+      else if (y + d < h && samples[y + d]) from = y + d;
+    }
+    if (from < h) rows[y] = rows[from];
+  }
+  for (unsigned y = by0; y <= by1; ++y)
+    for (unsigned x = bx0; x <= bx1; ++x) {
+      if (!mask[size_t(y) * w + x]) continue;
+      auto p = img.at(x, y);
+      for (unsigned c = 0; c < 3; ++c) p[c] = uint8_t(std::lround(rows[y][c]));
       p[3] = 255;
     }
-    filled[y] = true;
-  }
-  // A row with no light texel on either side (a stick's dark side notches) takes the nearest
-  // refilled row's colours, so none of the old letters stays.
-  for (unsigned y = y0; y <= y1; ++y) {
-    if (filled[y])
-      continue;
-    int from = -1;
-    for (unsigned d = 1; d <= y1 - y0 && from < 0; ++d) {
-      if (y >= y0 + d && filled[y - d]) from = int(y - d);
-      else if (y + d <= y1 && filled[y + d]) from = int(y + d);
-    }
-    if (from < 0)
-      continue;
-    for (unsigned x = x0; x <= x1; ++x) {
-      auto p = img.at(x, y);
-      if (p[3] < 200)
-        continue;
-      const auto q = img.at(x, unsigned(from));
-      p[0] = q[0], p[1] = q[1], p[2] = q[2], p[3] = 255;
-    }
-  }
   // The new letters, as tall as the old ones (narrower when they would not fit the shape).
-  unsigned th = y1 - y0 - 1, tw = unsigned(std::lround(th * label.aspect()));
-  const unsigned room = x1 - x0 + 1;
+  unsigned th = y1 - y0 + 1, tw = unsigned(std::lround(th * label.aspect()));
+  const unsigned room = bx1 - bx0 + 1;
   if (tw > room)
     tw = room, th = std::max(1u, unsigned(std::lround(tw / label.aspect())));
   if (!th || !tw)
@@ -2687,9 +2734,14 @@ std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<
           return nullptr;
         }
       }
-      Encode(texture, layout, img, 0, 0, layout.w, layout.h);
-      if (layout.mips)
+      // Lossless: re-encoding as DXT5 left block noise on the coloured glyphs' edges and
+      // on the relettered shapes. An icon with mips keeps DXT5.
+      if (layout.blocks() && !layout.mips) {
+        StoreLossless(texture, layout, std::move(img));
+      } else {
+        Encode(texture, layout, img, 0, 0, layout.w, layout.h);
         EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
+      }
       entry.bytes = std::move(texture);  // stored as it is, as WithTitle does
       ++textures;
     }
