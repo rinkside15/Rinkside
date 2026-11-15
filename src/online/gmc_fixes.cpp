@@ -8,12 +8,15 @@
 // With no date, the advance starts on the period's start (what the server's state 0 says).
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/system/function_dispatcher.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
@@ -288,4 +291,49 @@ extern "C" REX_FUNC(sub_82A2DB40) {
   std::stable_sort(picks.begin(), picks.end(), [](const Pick& a, const Pick& b) { return a.order() < b.order(); });
   for (uint32_t i = 0; i < count; ++i)
     for (uint32_t b = 0; b < 16; ++b) REX_STORE_U8(array + i * 16 + b, picks[i].bytes[b]);
+}
+
+// The league's event log (*0x83BDCAB0, made by sub_82BBAF58) calls every listener's method 1 for each record
+// it commits (sub_82BB7480): entries of 8 bytes from +16 of the log, {object, priority}, their number a
+// global (0x83BDCAB4). Six listeners register when a league loads (sub_82BB5DD8) and none is removed. In a
+// commissioner's game that had run since before the Entry Draft, the entries were found empty while the count
+// still said 6 (what empties them is not known: not the log's own clear or set-up, not a memset, and not on
+// every run), so the CPU GMs' signing of drafted prospects (sub_82B9B108) called methods of null objects:
+// #182, "Call to invalid or unregistered function at guest address 0x00001101" in the first free agency
+// advance after the draft. So a commit notifies only the log's leading callable listeners: the count is
+// lowered for that call and put back.
+namespace {
+constexpr uint32_t kEventListenerCount = 0x83BDCAB4;
+constexpr uint32_t kEventListeners = 16;  // in a log: {object, priority} x the count
+
+bool Callable(uint8_t* base, rex::runtime::FunctionDispatcher* dispatcher, uint32_t object) {
+  if (object < 0x40000000 || object >= 0xC0000000) return false;
+  const uint32_t vtable = REX_LOAD_U32(object);
+  if (vtable < 0x82000000 || vtable >= 0x84000000) return false;
+  const uint32_t method = REX_LOAD_U32(vtable + 4);
+  return method && dispatcher->GetFunction(method);
+}
+}  // namespace
+
+REX_EXTERN(__imp__sub_82BB7480);
+extern "C" REX_FUNC(sub_82BB7480) {
+  const uint32_t log = ctx.r3.u32;
+  auto* dispatcher = rex::Runtime::instance() ? rex::Runtime::instance()->function_dispatcher() : nullptr;
+  const int32_t count = int32_t(REX_LOAD_U32(kEventListenerCount));
+  int32_t callable = 0;
+  if (log && dispatcher)
+    while (callable < count && Callable(base, dispatcher, REX_LOAD_U32(log + kEventListeners + 8 * uint32_t(callable))))
+      ++callable;
+  if (!log || !dispatcher || callable == count) {
+    __imp__sub_82BB7480(ctx, base);
+    return;
+  }
+  static std::atomic<int> reported{0};
+  if (reported.fetch_add(1) < 5)
+    REXLOG_WARN("[gmc] event log {:08X}: {} of its {} listeners callable (main log {:08X}); the rest left out", log,
+                callable, count, REX_LOAD_U32(kEventListenerCount - 4));
+  REX_STORE_U32(kEventListenerCount, uint32_t(callable));
+  __imp__sub_82BB7480(ctx, base);
+  // put the main log's count back (with any listener added meanwhile)
+  REX_STORE_U32(kEventListenerCount, uint32_t(count + int32_t(REX_LOAD_U32(kEventListenerCount)) - callable));
 }
