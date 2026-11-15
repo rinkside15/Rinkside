@@ -25,17 +25,28 @@
 // resolve to guest memory before the game sees its fence. The previous value comes
 // back when the Linearizer starts, or after 5 s if the composite never gets there.
 // Composites only run while equipment loads, so gameplay keeps "some".
+//
+// EASHL custom jerseys are composites too, and bigger: a 1024x1024 32bpp target is
+// 4,194,304 bytes, over the ~3 MB readback size gate (NHL_VK_READBACK_MAX_LEN,
+// src/nhllegacy_app.h) that keeps the 1280x720 framebuffer resolves from draining
+// the GPU. The gate skipped the jersey's readback even in "full" mode, so the
+// Linearizer turned whatever was left in that memory (pieces of other textures)
+// into the jersey. The same window therefore also sets the SDK's
+// readback_resolve_ignore_size_gate (sdk/rexglue-composite-size-gate.patch).
 // Same approach as NHL 13's port (github.com/megarohas/nhl-legacy-remaster,
 // docs/graphics-settings.md, section (e)).
 //
-// NHL_COMPOSITE_READBACK=0 turns it off (for comparison).
+// NHL_COMPOSITE_READBACK=0 turns it off (for comparison); NHL_COMPOSITE_SIZE_GATE=1
+// keeps only the size gate (jerseys as before the jersey fix).
 
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <set>
 #include <thread>
+#include <utility>
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -45,7 +56,9 @@
 #include "generated/default/nhllegacy_init.h"
 
 REXCVAR_DECLARE(std::string, readback_resolve);
+REXCVAR_DECLARE(bool, readback_resolve_ignore_size_gate);
 
+REX_EXTERN(__imp__sub_836A2F28);  // composite target texture cache (r4: descriptor)
 REX_EXTERN(__imp__sub_836214A8);  // composite step 2: resolve into the TargetTexture
 REX_EXTERN(__imp__sub_836213E0);  // composite step 4: Linearizer (CPU reads the resolve)
 
@@ -56,6 +69,7 @@ constexpr auto kWatchdog = std::chrono::seconds(5);
 
 std::mutex g_mutex;
 bool g_forced = false;       // readback_resolve is "full" because of us
+bool g_gate = false;         // readback_resolve_ignore_size_gate is on because of us
 std::string g_previous;      // value to put back
 Clock::time_point g_deadline;
 uint64_t g_count = 0;
@@ -68,8 +82,20 @@ bool Enabled() {
   return enabled;
 }
 
+bool BypassSizeGate() {
+  static const bool bypass = [] {
+    const char* e = std::getenv("NHL_COMPOSITE_SIZE_GATE");
+    return !(e && e[0] == '1');
+  }();
+  return bypass;
+}
+
 // Caller holds g_mutex.
 void RestoreLocked(const char* why) {
+  if (g_gate) {
+    g_gate = false;
+    REXCVAR_SET(readback_resolve_ignore_size_gate, false);
+  }
   if (!g_forced) return;
   g_forced = false;
   // Leave a value someone else changed meanwhile (console, F4) alone.
@@ -86,7 +112,7 @@ void StartWatchdog() {
       for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         std::lock_guard lock(g_mutex);
-        if (g_forced && Clock::now() >= g_deadline) {
+        if ((g_forced || g_gate) && Clock::now() >= g_deadline) {
           REXLOG_WARN("[composite-readback] no Linearizer within 5 s");
           RestoreLocked("timed out");
         }
@@ -99,9 +125,17 @@ void ForceFullReadback() {
   if (!Enabled()) return;
   std::lock_guard lock(g_mutex);
   g_deadline = Clock::now() + kWatchdog;
-  if (g_forced) return;
+  if (g_forced || g_gate) return;
   const std::string current = REXCVAR_GET(readback_resolve);
-  // "full" already copies every resolve; "none" means readback is off on purpose.
+  // "none" means readback is off on purpose.
+  if (current == "none") return;
+  // The size gate applies in every mode, "full" too.
+  if (BypassSizeGate()) {
+    g_gate = true;
+    REXCVAR_SET(readback_resolve_ignore_size_gate, true);
+    StartWatchdog();
+  }
+  // "full" already copies every resolve.
   if (current != "some" && current != "fast") return;
   g_previous = current;
   g_forced = true;
@@ -119,6 +153,22 @@ void RestoreReadback() {
 }
 
 }  // namespace
+
+// Each distinct composite target size once (descriptor +4 width, +8 height), so a
+// log shows which composites are over the readback size gate.
+extern "C" REX_FUNC(sub_836A2F28) {
+  const uint32_t width = REX_LOAD_U32(ctx.r4.u32 + 4), height = REX_LOAD_U32(ctx.r4.u32 + 8);
+  {
+    static std::mutex sizes_mutex;
+    static std::set<std::pair<uint32_t, uint32_t>> sizes;
+    std::lock_guard lock(sizes_mutex);
+    if (sizes.size() < 32 && sizes.emplace(width, height).second) {
+      REXLOG_INFO("[composite-readback] target {}x{} ({} B at 32 bpp)", width, height,
+                  uint64_t(width) * height * 4);
+    }
+  }
+  __imp__sub_836A2F28(ctx, base);
+}
 
 extern "C" REX_FUNC(sub_836214A8) {
   ForceFullReadback();

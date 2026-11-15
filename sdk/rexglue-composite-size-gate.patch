@@ -1,0 +1,37 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 379ea35..1fe8086 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -57,6 +57,14 @@ REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
+                     "Read render-to-texture results on the CPU")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++// NHL: the title sets this while a resolve the guest CPU reads back is in flight
++// (an equipment or jersey composite), so the NHL_VK_READBACK_MAX_LEN size gate
++// does not skip a composite bigger than the gate (a 1024x1024 32bpp jersey is
++// 4 MB; the gate is ~3 MB to skip the 1280x720 framebuffer resolves).
++REXCVAR_DEFINE_BOOL(readback_resolve_ignore_size_gate, false, "GPU/Vulkan",
++                    "Read back every resolve, whatever NHL_VK_READBACK_MAX_LEN says")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++
+ REXCVAR_DEFINE_BOOL(vulkan_readback_memexport, false, "GPU/Vulkan",
+                     "Read data written by memory export in shaders on the CPU")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+@@ -4764,7 +4772,16 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
+     const char* e = std::getenv("NHL_VK_READBACK_MAX_LEN");
+     s_rb_max_len = (e && *e) ? std::strtoll(e, nullptr, 0) : 0;
+   }
+-  const bool size_skip = (s_rb_max_len > 0 && written_length > uint32_t(s_rb_max_len));
++  bool size_skip = (s_rb_max_len > 0 && written_length > uint32_t(s_rb_max_len));
++  if (size_skip && REXCVAR_GET(readback_resolve_ignore_size_gate)) {
++    size_skip = false;
++    static uint32_t s_gate_bypass_logs = 0;
++    if (s_gate_bypass_logs < 32) {
++      ++s_gate_bypass_logs;
++      REXGPU_INFO("[nhl-rb] size gate bypassed: resolve {:08X} {} B read back", written_address,
++                  written_length);
++    }
++  }
+ 
+   // Diagnostic (NHL_VK_RB_STATS): per-destination resolve sizes, so the size gate
+   // can be validated/tuned in any scene — "largest_kept" is the biggest dest the
