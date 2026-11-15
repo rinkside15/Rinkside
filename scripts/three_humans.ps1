@@ -16,6 +16,17 @@
 #   -PlaySeconds <n> seconds of play after the puck drops (default 45); every copy runs NHL_PROBE=1 and
 #                    Players 2 and 3 must match Player1 tick for tick from kickoff (digest_p1_p*.txt)
 #   -Light 0         full speed (default 1: NHL_TEST_LIGHT, 640x360 windows, lowest resolution, below normal priority)
+#   -Private         Player1 makes the session Private (-PrivateDowns rows down the create screen, RIGHT)
+#                    and invites Players 2 and 3 from side select (RinkSide's invite list, the left stick;
+#                    the copies run -Tunnel and are friends), who wait in the main menu and accept.
+#                    -PrivateDowns -1 only takes a shot of each create screen row and stops.
+#   -InviteInRoom    with -Private: Players 2 and 3 wait in the lobby room (as players there do) and accept there.
+#   -PlayerRoom      Player1 makes a player room (Create Room: "aaa", the first logo, Game Mode as the screen
+#                    has it) and Players 2 and 3 join it from the room list before the session; -RoomPassword
+#                    locks it with the password "aaa", which they type to get in.
+#   -ClubRulesOff    Player1 turns OTP Club Rules off on the create screen (5 on 5 only)
+#   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
+#                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
 # (src/online/lobby_positions.cpp; players reported picking C and playing goalie).
 # <Out>\summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
@@ -27,7 +38,15 @@ param(
     [string]$Lock = "D:\rinkside-wt\game-run.lock",
     [int]$Budget = 420,
     [int]$Light = 1,
-    [int]$PlaySeconds = 45
+    [int]$PlaySeconds = 45,
+    [switch]$Private,
+    [int]$PrivateDowns = -1,
+    [switch]$InviteInRoom,
+    [string]$RoomProbe = "",
+    [switch]$PlayerRoom,
+    [switch]$RoomPassword,
+    [int]$MatchCount = 1,
+    [switch]$ClubRulesOff
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -106,6 +125,36 @@ if ($Lock) {
         catch { Write-Host "[three-humans] waiting for $Lock"; Start-Sleep -Seconds 15 }
     }
 }
+function BlazeCount([string]$pattern) { @(Select-String -Path $blazeLog -Pattern $pattern -ErrorAction SilentlyContinue).Count }
+# -MatchCount: every copy leaves the match from the online pause menu (Resume Game, Exit; Exit asks
+# "quit the current game?", No highlighted: UP, A) and is back in the room the session came from.
+function LeaveMatchAll {
+    $back = @{}
+    foreach ($n in 1..3) {
+        $back[$n] = LogSize $n
+        for ($try = 1; ; $try++) {
+            # A short tap can fall between the light copies' frames: hold it, and again until the menu shows.
+            $at = LogSize $n
+            for ($press = 1; (LogFrom $n $at) -notmatch "Flow menu change: true"; $press++) {
+                if ($press -gt 6) { Shots "99_stuck"; throw "Player$n's pause menu never opened" }
+                Send $n @("START 400", "wait 1500", "shot p_05_pause_$press")
+                Pause 4
+            }
+            Say "Player$n in the pause menu"
+            $at = LogSize $n
+            Send $n @("wait 1000", "DOWN", "wait 500", "A")
+            $end = $clock.Elapsed.TotalSeconds + 4
+            while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $at) -notmatch "Flow popup change: true") { Pause 0.25 }
+            if ((LogFrom $n $at) -match "Flow popup change: true") { break }
+            if ($try -ge 3) { Shots "99_stuck"; throw "Player$n never reached the quit prompt" }
+        }
+        Send $n @("wait 500", "UP", "wait 400", "A")
+        Pause 2
+    }
+    Until "everyone back in the room" 90 { @(1..3 | Where-Object { (LogFrom $_ $back[$_]) -notmatch "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+    Shots "05_back_in_room"
+    Pause 3
+}
 Set-Content -Path $summary -Value ("three_humans.ps1 -Format {0} at {1:yyyy-MM-dd HH:mm:ss}, exe {2}, game {3}" -f $Format, (Get-Date), $Exe, $GameRoot)
 $ok = $false
 $pids = @{}
@@ -118,11 +167,19 @@ try {
     $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\online_local.ps1)
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
     }
     Say "started"
+    if ($Private) {   # Player1 befriends Players 2 and 3 (a request each way makes them friends)
+        $api = "http://127.0.0.1:8470"
+        foreach ($pair in @(@("Player1", "Player2"), @("Player2", "Player1"), @("Player1", "Player3"), @("Player3", "Player1"))) {
+            $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -Body (@{ username = $pair[0]; password = "online-test" } | ConvertTo-Json)).token
+            $r = Invoke-RestMethod "$api/api/friends" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ username = $pair[1] } | ConvertTo-Json)
+            Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
+        }
+    }
     # A at the language picker until the legal screen, then START at the title (its draw count).
     $last = @{ 1 = -9; 2 = -9; 3 = -9 }
     Until "past the title" 150 {
@@ -137,87 +194,192 @@ try {
     Until "all at the welcome" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
     Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
-    Press 1, 2, 3 "DOWN" "mainMenuItems::handleEvent"
+    # -Private: Players 2 and 3 wait in the main menu for Player1's invites.
+    # -InviteInRoom: they wait in the room instead, as players in a lobby room do.
+    $toLobby = if ($Private -and -not $InviteInRoom) { @(1) } else { @(1, 2, 3) }
+    Press $toLobby "DOWN" "mainMenuItems::handleEvent"
     Pause 1   # a second DOWN sent at once was dropped now and then (the copy opened Leaderboards)
-    Press 1, 2, 3 "DOWN" "mainMenuItems::handleEvent"
-    Go "the room list" 1, 2, 3 @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
-    Go "in the room" 1, 2, 3 @("wait 1500", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
-    $from = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
-    Go "Player1's create session screen" 1 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
-    Send 1 @("shot p_01_create", "wait 300", "A")
-    Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
-    foreach ($n in 2, 3) {   # the room's list: Player1 (in a game) first > Join Game Session > OK
-        Go "Player$n's game menu" $n @("wait 2000", "A") "\[asset-open\] \S*\\actionpopup\.big"
-        Go "Player$n's join prompt" $n @("A") "Flow popup change: true"
-        Send $n @("A")
-        Until "Player$n joined" 30 { Blaze "Player$($n): connection to Player$($n) CONNECTED" }
+    Press $toLobby "DOWN" "mainMenuItems::handleEvent"
+    Go "the room list" $toLobby @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
+    if ($RoomProbe) {   # shots of the room list and what its buttons open, then stop
+        Send 1 @("wait 1500", "shot p_00_rooms")
+        $i = 0
+        foreach ($b in $RoomProbe -split ",") { $i++; Send 1 @($b, "wait 3000", ("shot p_00_{0:D2}_{1}" -f $i, ($b -replace ' ', '_'))) }
+        Pause (5 + 3.5 * @($RoomProbe -split ",").Count)
+        throw "room list probed ($RoomProbe)"
     }
-    Until "all at side select" 40 { @(1..3 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-    if ($Format -eq "3") { Verdict "the session is 3 on 3" ((LogFrom 1 0) -match "\[3v3\] session: 3 skaters") }
-    # Player1's cursor goes to RW; then Player2 readies at LW (C, down twice) and captains the left
-    # side; then Player1 walks down past him to LD. After each step Player1's side must show it once
-    # (0.25.0 left it on RW too: the same player in two rows).
-    $p1 = LogSize 1
-    Send 1 @("LEFT", "wait 1500")
-    Pause 2
-    $rows = @(); $twice = @()
-    function Step([int]$i) {
-        $at = LogSize 1
-        Send 1 @("DOWN")
-        Pause 1.5
-        $text = LogFrom 1 $at
-        $sel = [regex]::Matches($text, "m_highlightedrow = (\d+)")
-        $row = if ($sel.Count) { [int]$sel[$sel.Count - 1].Groups[1].Value } else { -1 }
-        $script:rows += $row
-        # The first six rows the step redraws are its side's, C to G.
-        $names = @([regex]::Matches($text, "_UpdateHeadset (\S+)") | Select-Object -First 6 | ForEach-Object { $_.Groups[1].Value })
-        if (@($names | Where-Object { $_ -eq "Player1" }).Count -gt 1) { $script:twice += "after step $i rows: $($names -join ' ')" }
-        $row
+    if ($PlayerRoom) {
+        # Player1: Create Room (Y). The game's keyboard opens on "a": A three times, START (Done)
+        # types "aaa". Name, logo (A opens the picker, A takes the first), then with -RoomPassword
+        # the password ("aaa" too), Game Mode left as the screen has it, down to Create Room.
+        $create = @("wait 1000", "Y", "wait 3000", "A", "wait 2000", "A", "wait 600", "A", "wait 600", "A", "wait 600", "START", "wait 2000",
+            "DOWN", "wait 800", "A", "wait 2500", "A", "wait 2500", "DOWN", "wait 800")
+        if ($RoomPassword) { $create += @("A", "wait 2000", "A", "wait 600", "A", "wait 600", "A", "wait 600", "START", "wait 2000") }
+        for ($i = 0; $i -lt 9; $i++) { $create += @("DOWN", "wait 700") }
+        $create += @("shot p_00_create_room", "A")
+        Send 1 $create
+        Until "Player1's room" 90 { (Blaze "Player1: createRoom") -and (LogFrom 1 0) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete" }
+        Say ("room: " + (LogMatch $blazeLog "Player1: createRoom .*" -Last).Value)
+        # Players 2 and 3: the room list (the Team Play Lobby, then Player Rooms: aaa), A, the password.
+        $join = @("wait 2000", "DOWN", "wait 1200", "shot p_00_room_list", "A", "wait 2500")
+        if ($RoomPassword) { $join += @("shot p_00_password", "A", "wait 600", "A", "wait 600", "A", "wait 600", "START") }
+        foreach ($n in 2, 3) {
+            Send $n $join
+            Until "Player$n in Player1's room" 60 { (Blaze "Player$($n) joined") -and (LogFrom $n 0) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete" }
+        }
+    } else {
+        Go "in the room" $toLobby @("wait 1500", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
     }
-    $null = Step 1
-    Send 2 @("LEFT", "wait 1500", "DOWN", "wait 1200", "DOWN", "wait 1200", "A")
-    Until "Player2 ready at LW" 15 { (LogFrom 1 $from[1]) -match "data = P=2;USER_NAME=Player2" }
-    for ($i = 2; $i -le 4; $i++) { if ((Step $i) -eq 4) { break } }
-    Send 1 @("shot p_02_walk", "wait 300", "A")
-    $expected = if ($Format -eq "3") { "1 4" } else { "1 3 4" }   # 5 on 5: RW, RD (LW is taken), LD; 3 on 3: RW, LD
-    Verdict "Player1's walk RW > LD ($expected)" (($rows -join " ") -eq $expected) "rows $($rows -join ' ')"
-    Verdict "no player in two rows of Player1's side select" ($twice.Count -eq 0) ($twice -join "; ")
-    Until "Player1 ready at LD" 15 { (LogFrom 1 $p1) -match "data = P=4;USER_NAME=Player1" }
-    Send 3 @("RIGHT", "wait 1500", "A")
-    Pause 3
-    Shots "03_lineup"
-    Send 2 @("A"); Send 3 @("A")   # captains: Ready Team
-    Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 C), captains ready"
-    $end = $clock.Elapsed.TotalSeconds + 150; $skip = 0; $loaded = $false; $played = $false
-    while ($clock.Elapsed.TotalSeconds -lt $end) {
+    for ($match = 1; $match -le $MatchCount; $match++) {
+    $blazeLoaded = @(Select-String -Path $blazeLog -Pattern "All players are done loading" -ErrorAction SilentlyContinue).Count
+    $mFrom = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
+    if ($MatchCount -gt 1) { Say "match $match" }
+        $from = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
+        Go "Player1's create session screen" 1 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        if ($Private -and $PrivateDowns -lt 0) {   # a shot of each row, then stop
+            Send 1 @("wait 1000", "shot p_01_create_00")
+            for ($i = 1; $i -le 14; $i++) { Send 1 @("DOWN", "wait 1200", ("shot p_01_create_{0:D2}" -f $i)) }
+            Pause 25
+            throw "create screen rows shot (-PrivateDowns -1)"
+        }
+        if ($Private) {   # PrivateDowns rows down, RIGHT (Private on), back up to the top
+            Send 1 @("wait 1000")
+            for ($i = 0; $i -lt $PrivateDowns; $i++) { Send 1 @("DOWN", "wait 900") }
+            Send 1 @("RIGHT", "wait 1200", "shot p_01_create_private")
+            for ($i = 0; $i -lt $PrivateDowns; $i++) { Send 1 @("UP", "wait 900") }
+            Pause (3 + 1.9 * $PrivateDowns)
+        }
+        if ($ClubRulesOff) {   # OTP Club Rules: 5 rows down, RIGHT (Off), back up to the top
+            Send 1 @("wait 1000")
+            for ($i = 0; $i -lt 5; $i++) { Send 1 @("DOWN", "wait 900") }
+            Send 1 @("RIGHT", "wait 1200", "shot p_01_create_clubrules")
+            for ($i = 0; $i -lt 5; $i++) { Send 1 @("UP", "wait 900") }
+            Pause 13
+        }
+        Send 1 @("shot p_01_create", "wait 300", "A")
+        Until "session created" 30 { (BlazeCount "Player1: (createGame|resetDedicatedServer)") -ge $match }
+        if ($Private) {
+            $create = LogMatch $blazeLog "Player1: (createGame|resetDedicatedServer) \(.*" -Last
+            Verdict "the session is private (not OpenToBrowsing)" ($create -and $create.Value -notmatch "OpenToBrowsing") $(if ($create) { $create.Value })
+            Until "Player1 at side select" 40 { (LogFrom 1 $from[1]) -match "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }
+            $f1 = LogSize 1; $f2 = LogSize 2; $f3 = LogSize 3
+            Send 1 @("wait 1500", "LS 300")
+            Until "Player1's invite list" 15 { (LogFrom 1 $f1) -match "\[online\] invite friends" }
+            Pause 3   # the friends load
+            Send 1 @("shot p_01_invite_list", "A 300", "wait 1500", "DOWN 300", "wait 800", "A 300", "wait 1500", "shot p_01_invited")
+            Until "Player1's two invites delivered" 20 { [regex]::Matches((LogFrom 1 $f1), "\[online\] invite to [0-9A-F]+: delivered").Count -ge 2 }
+            Send 1 @("wait 500", "B")   # close the list
+            foreach ($n in 2, 3) {
+                $fn = if ($n -eq 2) { $f2 } else { $f3 }
+                Until "Player$n got the invite" 20 { (LogFrom $n $fn) -match "\[online\] Player1 invited you" }
+                Send $n @("shot p_01_invite", "accept")
+                Until "Player$n joined" 60 { Blaze "Player$($n): connection to Player$($n) CONNECTED" }
+            }
+        }
+        foreach ($n in $(if ($Private) { @() } else { @(2, 3) })) {   # the room's list: Player1 (in a game) first > Join Game Session > OK
+            Go "Player$n's game menu" $n @("wait 2000", "A") "\[asset-open\] \S*\\actionpopup\.big"
+            Go "Player$n's join prompt" $n @("A") "Flow popup change: true"
+            Send $n @("A")
+            Until "Player$n joined" 30 { (BlazeCount "Player$($n): connection to Player$($n) CONNECTED") -ge $match }
+        }
+        Until "all at side select" 40 { @(1..3 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        if ($Format -eq "3") { Verdict "the session is 3 on 3" ((LogFrom 1 0) -match "\[3v3\] session: 3 skaters") }
+        # Player1's cursor goes to RW; then Player2 readies at LW (C, down twice) and captains the left
+        # side; then Player1 walks down past him to LD. After each step Player1's side must show it once
+        # (0.25.0 left it on RW too: the same player in two rows).
+        if ($ClubRulesOff) {
+            # Club Rules off: the side select only picks sides (Players 1 and 2 left, Player3 right),
+            # the captains ready the teams, then each picks a position on Position Lock, whose rows
+            # start with Any: Player2 LW (3 down), Player1 LD (5 down), Player3 C (1 down).
+            Send 1 @("LEFT", "wait 1500", "A"); Pause 2; Send 2 @("LEFT", "wait 1500", "A"); Send 3 @("RIGHT", "wait 1500", "A")
+            Pause 4
+            Shots "02_sides"
+            $pl = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
+            for ($try = 1; @(1..3 | Where-Object { -not (LogMatch (LogOf $_) "nhlposlockscreen\.big") }).Count; $try++) {
+                if ($try -gt 20) { Shots "99_stuck"; Pause 2; throw "never reached Position Lock" }
+                Pause 4
+                # (no presses: an A that lands on Position Lock readies the player at Any)
+            }
+            Say "all at Position Lock"
+            Pause 3
+            $down = @{ 1 = 5; 2 = 3; 3 = 1 }
+            foreach ($n in 1..3) {
+                $m = @("wait 500")
+                for ($i = 0; $i -lt $down[$n]; $i++) { $m += @("DOWN", "wait 1000") }
+                Send $n ($m + @("shot p_03_poslock_pick", "A"))
+            }
+            Pause 10
+            Shots "03_lineup"
+            Say "positions: Player2 LW, Player1 LD; Player3 C"
+        } else {
+            $p1 = LogSize 1
+            Send 1 @("LEFT", "wait 1500")
+            Pause 2
+            $rows = @(); $twice = @()
+            function Step([int]$i) {
+                $at = LogSize 1
+                Send 1 @("DOWN")
+                Pause 1.5
+                $text = LogFrom 1 $at
+                $sel = [regex]::Matches($text, "m_highlightedrow = (\d+)")
+                $row = if ($sel.Count) { [int]$sel[$sel.Count - 1].Groups[1].Value } else { -1 }
+                $script:rows += $row
+                # The first six rows the step redraws are its side's, C to G.
+                $names = @([regex]::Matches($text, "_UpdateHeadset (\S+)") | Select-Object -First 6 | ForEach-Object { $_.Groups[1].Value })
+                if (@($names | Where-Object { $_ -eq "Player1" }).Count -gt 1) { $script:twice += "after step $i rows: $($names -join ' ')" }
+                $row
+            }
+            $null = Step 1
+            # -ClubRulesOff: the side lists "Any" first, so every position is one row further down.
+            $any = if ($ClubRulesOff) { 1 } else { 0 }
+            $p2Moves = @("LEFT", "wait 1500", "DOWN", "wait 1200", "DOWN", "wait 1200")
+            if ($any) { $p2Moves += @("DOWN", "wait 1200") }
+            Send 2 ($p2Moves + @("shot p_02_p2_pick", "A"))
+            Until "Player2 ready at LW" 15 { (LogFrom 1 $from[1]) -match "data = P=\d+;USER_NAME=Player2" }
+            for ($i = 2; $i -le 5; $i++) { if ((Step $i) -eq 4 + $any) { break } }
+            Send 1 @("shot p_02_walk", "wait 300", "A")
+            $expected = if ($Format -eq "3") { "1 4" } else { "1 3 4" }   # 5 on 5: RW, RD (LW is taken), LD; 3 on 3: RW, LD
+            if (-not $any) { Verdict "Player1's walk RW > LD ($expected)" (($rows -join " ") -eq $expected) "rows $($rows -join ' ')" } else { Say "Player1's walk rows: $($rows -join ' ')" }
+            Verdict "no player in two rows of Player1's side select" ($twice.Count -eq 0) ($twice -join "; ")
+            Until "Player1 ready at LD" 15 { (LogFrom 1 $p1) -match "data = P=\d+;USER_NAME=Player1" }
+            Send 3 $(if ($any) { @("RIGHT", "wait 1500", "DOWN", "wait 1200", "A") } else { @("RIGHT", "wait 1500", "A") })
+            Pause 3
+            Shots "03_lineup"
+            Send 2 @("A"); Send 3 @("A")   # captains: Ready Team
+            Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 C), captains ready"
+        }
+        $end = $clock.Elapsed.TotalSeconds + 150; $skip = 0; $loaded = $false; $played = $false
+        while ($clock.Elapsed.TotalSeconds -lt $end) {
+            $down = Down
+            if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
+            if (-not $loaded -and @(Select-String -Path $blazeLog -Pattern "All players are done loading" -ErrorAction SilentlyContinue).Count -gt $blazeLoaded) { $loaded = $true; Say "All players are done loading" }
+            
+            # A skips the intro, but only on copies not yet at their first faceoff (src/online/lobby_positions.cpp
+            # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
+            $onIce = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -match "\[lineup\] first faceoff" })
+            if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
+            if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
+            Pause 1
+        }
+        # Play on (the copies skate their CPUs and humans with no input) and stay identical.
+        $playEnd = $clock.Elapsed.TotalSeconds + $(if ($played) { $PlaySeconds } else { 0 })
+        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
         $down = Down
-        if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
-        if (-not $loaded -and (Blaze "All players are done loading")) { $loaded = $true; Say "All players are done loading" }
-        if ($loaded -and (Blaze "game \d+: play started")) { $played = $true; Say "play started"; break }
-        # A skips the intro, but only on copies not yet at their first faceoff (src/online/lobby_positions.cpp
-        # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
-        $onIce = @(1..3 | Where-Object { (LogFrom $_ 0) -match "\[lineup\] first faceoff" })
-        if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
-        if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
-        Pause 1
-    }
-    # Play on (the copies skate their CPUs and humans with no input) and stay identical.
-    $playEnd = $clock.Elapsed.TotalSeconds + $(if ($played) { $PlaySeconds } else { 0 })
-    while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
-    $down = Down
-    Shots "04_end"
-    Pause 2
-    Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
-    Verdict "All players are done loading" $loaded
-    Verdict "play started" $played
-    # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
-    # the position they readied at (players reported picking C and playing G). With Club Rules on the
-    # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
-    $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = 1 }
-    foreach ($n in 1..3) {
-        $lines = @([regex]::Matches((LogFrom $n 0), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value })
-        $bad = @($want.Keys | Where-Object { -not ($lines -match ([regex]::Escape($_) + "\(owner [0-9A-F]+, held to $($want[$_])\)")) })
-        Verdict "Player$n's lineup (Player1 LD, Player2 LW, Player3 C)" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
+        Shots "04_end"
+        Pause 2
+        Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
+        Verdict "All players are done loading" $loaded
+        Verdict "play started" $played
+        # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
+        # the position they readied at (players reported picking C and playing G). With Club Rules on the
+        # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
+        $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = 1 }
+        foreach ($n in 1..3) {
+            $lines = @([regex]::Matches((LogFrom $n $mFrom[$n]), "\[lineup\] first faceoff team \d:.*") | ForEach-Object { $_.Value })
+            $bad = @($want.Keys | Where-Object { -not ($lines -match ([regex]::Escape($_) + "\(owner [0-9A-F]+, held to $($want[$_])\)")) })
+            Verdict "match $($match): Player$n's lineup (Player1 LD, Player2 LW, Player3 C)" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
+        }
+        if ($match -lt $MatchCount) { LeaveMatchAll }
     }
     $ok = $true
 } catch {
