@@ -126,14 +126,36 @@ GM Connected's draft was never served (the league service had none, with 30 team
   injury fields; sub_83198208), and whole player records failed the read. Now flat records.
 - A CHL prospect's Team (Player Info) showed a European club (Mannheim, SaiPa): the game shows the roster's club
   at index `juniorTeam` (OHL 154-173, QMJHL 174-191, WHL 192-213), and the template's CHL players had the Be a GM
-  league's keys (64-123, the same order). A league fixes them once (`gmc_fixes` 'juniorteams').
+  league's keys (64-123, the same order). A league fixes them once (`gmc_fixes` 'juniorteams'), and a player the
+  game adds or updates later with such a key is stored with the roster's club.
 
 ## Draft picks and free agent salaries (player reports 2026-11-14)
 
-- The trade screens listed a team's draft picks in the order served, which was the stored keys' text order
-  (2020 and 2021 picks before 2016's). `draftpick/list` is now by year, round and pick.
+- The trade screens listed 2020's and 2021's picks before 2016's, with no way to sort them. The game keeps a year's
+  picks at (year mod 6) x 224 in its league table and lists a team's picks in table order (sub_82A2DB40 fills the
+  list: 16 bytes a pick, u16 year at +0, round +2, overall pick +3), whatever order the service sends. In GM
+  Connected that list is now sorted by year, round and pick (`src/online/gmc_fixes.cpp`; a game release), and
+  `draftpick/list` is sent in the same order. Rig: Trade Players lists 2016 1st to 2021 7th, and picking an entry
+  puts that pick in the trade.
+- The off-season after the draft, the game reads every team's picks of that draft and then posts
+  `draftpick/deleteolddata` (`maxyear=6`); the service kept them, and the next season's trade screens would still
+  offer the used picks. The drafts already made (the years before the coming one) are deleted now.
+- `scoutmisc/update/seasoncompletevalue?pct=N` (how far the season is, per mille, as `seasonCompletionPct`) is
+  kept; scouting's accuracy follows it.
 - Free agents asking $7-10M at 65 overall: the game works out an ask from the player's role, and with the role
   thresholds missing every player had the top role of his position. With the thresholds served (above) the game
   works the asks out again at the next advance. Rig, the same advance from 27 May: before, all 997 free agents
   still asked $8-10M; after, the 941 available ones were repriced (median at 60-74 overall: the $0.575M minimum;
   at 80-84: about $8.9M).
+
+## Awards and team updates (2026-11-14)
+
+- At a season's end the commissioner's game posts each award (`awards/player/add`, `awards/team/add`, one record
+  each, `leagueAwardId` -1) and Stats Central > Awards lists them (`awards/<player|team>/list`, `?awardId=&year=`,
+  `&count=true`, or `awards/team/awardId/<a>/year/<y>/list`). The service dropped them. They are kept now, one per
+  award, season and league (the advance posts some more than once), and listed under `awards` (sub_8319C048:
+  leagueAwardId, competitionId, awardId, firstname, jerseynumber, lastname, league, playerartid, playerId, team,
+  year). The `global/awards` lists (the real NHL's history) stay empty.
+- `team/<n>/update` (the playoffs' finalists, as their `playoff` rounds go up) was dropped too. Its numbers are kept
+  now; its text is not, because the names come back with the trademark signs lost (`DALLAS STARS\ufffd`).
+
