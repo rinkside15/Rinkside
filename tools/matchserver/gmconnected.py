@@ -247,8 +247,13 @@ ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
 PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 756, 739, 729, 0, 999, 879, 847, 805,
                 780, 750, 0, 925, 865, 840, 820, 793, 0, 917, 872, 830, 805, 790, 768, 747, 734, 0, 898, 863, 826, 792,
                 765, 0, 91, 87, 85)
-# Lists that would not fit the game's 200 KB reply buffer with every field written out.
-COMPACT = {"rookies", "scoutvisit", "draftPick", "freeagent"}
+# Lists that would not fit the game's 200 KB reply buffer with every field written out. The game does not read a
+# left-out field as 0: with rookies compact, every WHL prospect (juniorLeague 0) was a QMJHL one in Scout Assignment
+# (WHL: 0 prospects) and the Scouting Report showed blank rows. Rookies (~1,100, 188 KB) and draft picks (1,344,
+# 160 KB) fit whole.
+COMPACT = {"scoutvisit", "freeagent"}
+# A league's awards (awards_route): player awards, team awards.
+AWARD_COLLS = {"player": "playerAwards", "team": "teamAwards"}
 # The template's collection names that differ from their root key.
 TEMPLATE_COLLECTIONS = {"draftpicks": "draftPick"}
 
@@ -270,6 +275,8 @@ def doc_key(coll, doc, fallback):
         return str(doc["teamId"])
     if coll == "draftOrder":
         return str(doc["year"])
+    if coll in AWARD_COLLS.values():  # one winner an award, season and league: a retried advance posts it again
+        return f"{doc.get('awardId')}|{doc.get('year')}|{doc.get('league')}"
     ids = ROOT_IDS.get(coll)
     if ids and all(k in doc for k in ids):
         return "|".join(str(doc[k]) for k in ids)
@@ -947,6 +954,17 @@ class GmConnected:
         if fixed:
             log.info("gmc: league %d: %d players no longer draftable", league, len(fixed))
 
+    def fix_junior_teams(self, db, league):
+        """CHL players' junior clubs (bio juniorTeam) as the roster's clubs, once (roster_junior_team)."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'juniorteams'", (league,)).fetchone():
+            return
+        fixed = [dict(p, bio=dict(p["bio"], juniorTeam=roster_junior_team(p["bio"])))
+                 for p in self.docs(db, league, "players") if roster_junior_team(p["bio"]) != p["bio"].get("juniorTeam")]
+        self.put(db, league, "players", fixed)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'juniorteams')", (league,))
+        if fixed:
+            log.info("gmc: league %d: %d players' junior clubs fixed", league, len(fixed))
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
@@ -955,6 +973,7 @@ class GmConnected:
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
         self.fix_draftable(db, league)
+        self.fix_junior_teams(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -1034,6 +1053,15 @@ class GmConnected:
             teams = [{k: v for k, v in t.items() if k != "roster"} for t in self.docs(db, league, "teams")
                      if not ids or t.get("teamId") in ids]
             return 200, {"teams": sorted(teams, key=lambda t: t["teamId"])}
+        m = re.fullmatch(r"team/(\d+)/update", rest)
+        if m and isinstance(b, dict):
+            # a team's record as the game keeps it (in the playoffs, its finalists' "playoff" rounds): its numbers. Its
+            # names come back with the trademark signs lost (DALLAS STARS\ufffd), so the stored text stays.
+            team = self.doc_map(db, league, "teams").get(m.group(1))
+            if team is not None:
+                self.put(db, league, "teams", [dict(team, **{k: v for k, v in b.items()
+                                                             if isinstance(v, int) and k in team and k != "teamId"})])
+            return 200, {}
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
             return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
@@ -1043,6 +1071,8 @@ class GmConnected:
             return self.stats_route(db, league, rest, q, b)
         if rest.startswith("trades/") or rest.endswith("/processtick"):
             return self.trade_route(db, league, rest, q, b, me)
+        if rest.startswith("awards/"):
+            return self.awards_route(db, league, rest, q, b)
         if rest == "fa/list":
             return 200, {"players": self.free_agents(db, league, q)}
         m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
@@ -1101,6 +1131,40 @@ class GmConnected:
                 self.replace_mail(db, league, dict(item, mailBoxItemType=TRADE_ACCEPTED))
                 log.info("gmc: league %d trade %s %sed", league, m.group(1), m.group(2))
             return 200, {}
+        log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
+        return 200, {}
+
+    def awards_route(self, db, league, rest, q, b):
+        """A season's awards, which the commissioner's game posts at its end (awards/<player|team>/add, one record
+        each) and Stats Central > Awards lists (awards/<kind>/list, ?awardId=&year=, &count=true; or
+        awards/team/awardId/<a>/year/<y>/list). The reply's records sit under "awards" (sub_8319C048)."""
+        m = re.fullmatch(r"awards/(player|team)/add", rest)
+        if m:
+            coll = AWARD_COLLS[m.group(1)]
+            items = b.get("awards") if isinstance(b, dict) and isinstance(b.get("awards"), list) else [b]
+            items = [x for x in items if isinstance(x, dict) and "awardId" in x]
+            known = self.doc_map(db, league, coll)
+            top = max((d.get("leagueAwardId", 0) for d in known.values()), default=0)
+            out = []
+            for x in items:
+                old = known.get(doc_key(coll, x, 0))
+                if old is not None:
+                    award_id = old["leagueAwardId"]
+                else:
+                    top += 1
+                    award_id = top
+                out.append(dict(x, competitionId=league, leagueAwardId=award_id))
+            self.put(db, league, coll, out)
+            return 200, {}
+        m = re.fullmatch(r"awards/(player|team)(?:/awardId/(-?\d+)/year/(-?\d+))?/list", rest)
+        if m:
+            award, year = m.group(2) or q.get("awardId"), m.group(3) or q.get("year")
+            out = sorted((d for d in self.docs(db, league, AWARD_COLLS[m.group(1)])
+                          if (award is None or d.get("awardId") == int(award)) and (year is None or d.get("year") == int(year))),
+                         key=lambda d: d.get("leagueAwardId", 0))
+            if q.get("count") == "true":
+                return 200, {"number": len(out)}
+            return 200, {"awards": out} if out else {}
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
 
@@ -1388,6 +1452,8 @@ class GmConnected:
                     merged[section] = dict(old, **value)
                 else:
                     merged[section] = value
+            # a prospect the game makes or updates may carry a CHL club as a league key, as the template's did
+            merged["bio"] = dict(merged["bio"], juniorTeam=roster_junior_team(merged["bio"]))
             out.append(merged)
         self.put(db, league, "players", out)
         return out
@@ -1428,7 +1494,7 @@ class GmConnected:
             return 200, {"players": [x["bio"]["playerId"] for x in draft_class(self.docs(db, league, "players"),
                                                                                 int(m.group(1)))]}
         if rest == "player/injured/list":
-            return 200, {"players": [served_player(x) for x in self.docs(db, league, "players")
+            return 200, {"players": [injury_record(x["bio"]) for x in self.docs(db, league, "players")
                                      if x["bio"].get("injuryDaysLeft", 0) > 0 or x["bio"].get("imsInjuryStatus", 0)]}
         log.info("gmc: unhandled %s %s", rest, q)
         return 200, {}
@@ -1546,6 +1612,26 @@ class GmConnected:
             return 200, {}
         root, ids = COLLECTIONS[name]
         verb = parts[-1]
+        # Scout Assignment posts the team's scout record: scoutstaff/update/target (the prospects it would scout),
+        # scoutstaff/update/assignment (the new assignment). Both were dropped and no scout ever had an assignment.
+        if name == "scoutstaff" and len(parts) == 3 and parts[1] == "update":
+            verb = "update"
+        if rest == "draftpick/deleteolddata":
+            # the off-season after the Entry Draft, once the game has read the drafted players' picks: the drafts
+            # already made go (the years before the coming one). Kept, the next season's trade screens still
+            # offered the used picks.
+            picks = self.doc_map(db, league, root)
+            coming = self.coming_draft(db, league)
+            gone = [k for k, d in picks.items() if coming is not None and d.get("year", 0) < coming]
+            if gone:
+                self.store.cache.pop((league, root), None)
+                db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = ? AND key = ?",
+                               [(league, root, k) for k in gone])
+            return 200, {}
+        if rest == "scoutmisc/update/seasoncompletevalue" and q.get("pct", "").isdigit():
+            # how far the season is (per mille, as seasonCompletionPct): scouting's accuracy follows it
+            self.put(db, league, root, [dict(d, seasonCompletionPct=int(q["pct"])) for d in self.docs(db, league, root)])
+            return 200, {}
         # <name>/<team>/<verb> (tradeblock/29/list): that team's records
         team = int(parts[1]) if len(parts) == 3 and re.fullmatch(r"-?\d+", parts[1]) else None
         if team is not None:
@@ -1556,6 +1642,9 @@ class GmConnected:
                 records = self.default_draft_list(db, league, int(q["teamId"]))
             if root == "playerworth" and not records:  # before the league's first draft
                 records = [{"consoleKey": k, "keyValue": v} for k, v in enumerate(PLAYER_WORTH)]
+            if root == "draftPick":
+                # the trade screens list a team's picks as served: stored by key text, 2020's came before 2016's
+                records.sort(key=lambda d: (d.get("year", 0), d.get("round", 0), d.get("pickOverAll", 0)))
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
@@ -1576,6 +1665,9 @@ class GmConnected:
                 items = [dict(x, consoleKey=stored[k]["consoleKey"]) if (k := (x.get("year"), x.get("round"),
                                                                                 x.get("origTeamId"))) in stored else x
                          for x in items]
+            if rest == "scoutstaff/update/target":
+                # its assignment fields are placeholders (league 0, defence, no end): it undid a saved assignment
+                items = [{k: v for k, v in x.items() if k == "teamId" or k.startswith("scoutTarget")} for x in items]
             if ids:  # an update changes the stored record's fields
                 known = {doc_key(root, d, 0): d for d in self.docs(db, league, root)}
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
@@ -1851,6 +1943,33 @@ def free_agent_kind(b):
     status = b.get("contStatus", UNSIGNED)
     return {"posType": POS_TYPE.get(b.get("position"), 0), "rightSideFlag": int(b.get("position") == RIGHT_WING),
             "restrictedStatus": status if status in RESTRICTED else UNSIGNED}
+
+
+# player/injured/list (GetAllInjuredPlayers) reads flat injury records under "players" (sub_83198208: playerId, teamId
+# and these). Whole player records failed the read (error 10000) and Scout Assignment said the server was not
+# available whenever the league had an injured player.
+INJURY_FIELDS = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
+                 "injurylongterm", "injuryDaysLeft", "injuryDailyMinutes", "injuryEyeLeftEndDate",
+                 "injuryEyeRightEndDate", "injuryScarEndDate", "injuryScarType")
+
+
+def injury_record(b):
+    rec = {"playerId": b["playerId"], "teamId": b.get("teamID", -1), "injuryPlayable": b.get("isInjuryPlayable", 0)}
+    rec.update({k: b.get(k, 0) for k in INJURY_FIELDS})
+    return rec
+
+
+# A CHL player's junior club (bio juniorTeam): the game shows the roster's club of that index (exhibitionteams: OHL
+# 154-173, QMJHL 174-191, WHL 192-213). The template's CHL players have the Be a GM league's keys (64-123, the same
+# order), so a QMJHL prospect's Team was Mannheim or SaiPa.
+CHL_LEAGUE_KEYS = range(64, 124)
+CHL_TO_ROSTER = 90
+CHL_LEAGUES = (9, 10, 11)   # bio juniorLeague: OHL, QMJHL, WHL
+
+
+def roster_junior_team(b):
+    jt = b.get("juniorTeam", -1)
+    return jt + CHL_TO_ROSTER if b.get("juniorLeague") in CHL_LEAGUES and jt in CHL_LEAGUE_KEYS else jt
 
 
 def free_agent_record(p, league, rank):

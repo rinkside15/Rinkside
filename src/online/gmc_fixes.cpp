@@ -7,14 +7,17 @@
 // one just created never does (it stays -1), so its first advance always failed and restored.
 // With no date, the advance starts on the period's start (what the server's state 0 says).
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <rex/logging.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/gmc32.h"
 
 // gmc32_sub_831746E0: the game's, with the 32-team change (tools/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831746E0);
@@ -261,4 +264,28 @@ extern "C" REX_FUNC(sub_82A2ED68) {
   FillOrder(base, ctx.r5.u32, ctx.r7.u32, "round 1");
   FillOrder(base, ctx.r6.u32, ctx.r7.u32, "later rounds");
   __imp__sub_82A2ED68(ctx, base);
+}
+
+// A team's draft picks (sub_82A2DB40(r3 = list, r4 = team) -> their count): it fills the list (+8 count,
+// +12 an array of 16 bytes a pick: u16 year at +0, round +2, overall pick +3, from team +4, owner +5,
+// player +8) in the league table's order, and the table keeps a year's picks at (year mod 6) x 224. So the
+// trade screens listed 2020's and 2021's picks before 2016's. In GM Connected they are listed by year,
+// round and pick (every caller takes the entries one by one, so only their order changes).
+REX_EXTERN(__imp__sub_82A2DB40);
+extern "C" REX_FUNC(sub_82A2DB40) {
+  const uint32_t list = ctx.r3.u32;
+  __imp__sub_82A2DB40(ctx, base);
+  if (!nhl_gmc32 || !list) return;
+  const uint32_t count = REX_LOAD_U32(list + 8), array = REX_LOAD_U32(list + 12);
+  if (count < 2 || count > 2048 || !array) return;
+  struct Pick {
+    uint8_t bytes[16];
+    uint32_t order() const { return (uint32_t(bytes[0]) << 24) | (uint32_t(bytes[1]) << 16) | (bytes[2] << 8) | bytes[3]; }
+  };
+  std::vector<Pick> picks(count);
+  for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t b = 0; b < 16; ++b) picks[i].bytes[b] = REX_LOAD_U8(array + i * 16 + b);
+  std::stable_sort(picks.begin(), picks.end(), [](const Pick& a, const Pick& b) { return a.order() < b.order(); });
+  for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t b = 0; b < 16; ++b) REX_STORE_U8(array + i * 16 + b, picks[i].bytes[b]);
 }

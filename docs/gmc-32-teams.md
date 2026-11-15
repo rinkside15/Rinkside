@@ -106,15 +106,56 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - The template marks 16 players draftable that no draft can take (Seattle's and Vegas's prospects, juniors with a
   draft team, one born in 1994). A league clears that once (`gmc_fixes` 'draftable', with their undrafted rookie
   records and scout visits), and each draft clears it for the undrafted whose last draft it was.
-- Still open: the Scouting Report shows other blank rows (35 of 162 rows on the Right Wingers tab of a rig league),
-  with rookie data (type, junior league) but no bio (age 2016, 0.00 m, position C). Found on the rig:
-  - A tab's rows are not just the rookie records of that position: the Right Wingers tab also lists centres
-    (Ozogany, Nobert), and with only some RW rookies served it lists RW players who were not served. With no RW
-    rookie served it is empty. With 40 or 80 RW rookies alone, every row has its name, but adding the other
-    positions' rookies brings blank rows. So the report seems to pair rookie records with players by order or
-    index, not by id.
-  - Ruled out: the class size and order, team ids (including shifting club keys >= 64 back by 4), which unsigned
-    players are served and in what order, rookie field ranges, the bio table's size, the 12 stray template
-    prospects. Every bio is in game memory, and Draft Priority shows every name.
-  - In GM Connected, sub_82B34980 (the class) only takes the server's ids (sub_82B2F0B0). The next step is
-    game-side: find the code that fills a report row and the lookup that misses.
+- The other blank rows (35 of 162 on a rig league's Right Wingers tab) and the Right Wingers tab listing centres:
+  the rookie list was sent without its zero fields to save room, and the game does not read a missing field as 0.
+  A WHL prospect (`juniorLeague` 0) took another league's, and most likely a centre (position 0) another position. Rookies
+  (about 1,100 records, 188 KB) and draft picks (1,344, 160 KB) now go out whole, under the 200 KB reply buffer.
+  Rig: every Right Wingers row has its name.
+
+## Scouting and junior clubs (player reports 2026-11-14)
+
+- Scout Assignment showed every WHL prospect under the QMJHL (WHL: 0 prospects): the same left-out `juniorLeague`
+  0 as above. Its locations are the rookie record's `juniorLeague`: 0 WHL, 1 OHL, 2 QMJHL, 3 United States, 4 DEL,
+  5 Extraliga, 6 Swiss, 7 Liiga, 8 SHL, 9 Russia, 10 Rest of World. Rig: WHL 108 defencemen, QMJHL 82, OHL 93.
+- Scout assignments were never kept: the game posts `scoutstaff/update/target` while a GM picks one and
+  `scoutstaff/update/assignment` when he confirms it, and the service dropped both. Both are kept now; a `target`
+  post changes only the scout's targets (its assignment fields are placeholders, and kept whole they undid the
+  assignment just saved). Rig: an assignment stays after leaving the screen, and the next advance scouts with it.
+- Scout Assignment said the server was not available whenever the league had an injured player:
+  `player/injured/list` (GetAllInjuredPlayers) reads flat injury records (`players`: playerId, teamId and the
+  injury fields; sub_83198208), and whole player records failed the read. Now flat records.
+- A CHL prospect's Team (Player Info) showed a European club (Mannheim, SaiPa): the game shows the roster's club
+  at index `juniorTeam` (OHL 154-173, QMJHL 174-191, WHL 192-213), and the template's CHL players had the Be a GM
+  league's keys (64-123, the same order). A league fixes them once (`gmc_fixes` 'juniorteams'), and a player the
+  game adds or updates later with such a key is stored with the roster's club.
+
+## Draft picks and free agent salaries (player reports 2026-11-14)
+
+- The trade screens listed 2020's and 2021's picks before 2016's, with no way to sort them. The game keeps a year's
+  picks at (year mod 6) x 224 in its league table and lists a team's picks in table order (sub_82A2DB40 fills the
+  list: 16 bytes a pick, u16 year at +0, round +2, overall pick +3), whatever order the service sends. In GM
+  Connected that list is now sorted by year, round and pick (`src/online/gmc_fixes.cpp`; a game release), and
+  `draftpick/list` is sent in the same order. Rig: Trade Players lists 2016 1st to 2021 7th, and picking an entry
+  puts that pick in the trade.
+- The off-season after the draft, the game reads every team's picks of that draft and then posts
+  `draftpick/deleteolddata` (`maxyear=6`); the service kept them, and the next season's trade screens would still
+  offer the used picks. The drafts already made (the years before the coming one) are deleted now.
+- `scoutmisc/update/seasoncompletevalue?pct=N` (how far the season is, per mille, as `seasonCompletionPct`) is
+  kept; scouting's accuracy follows it.
+- Free agents asking $7-10M at 65 overall: the game works out an ask from the player's role, and with the role
+  thresholds missing every player had the top role of his position. With the thresholds served (above) the game
+  works the asks out again at the next advance. Rig, the same advance from 27 May: before, all 997 free agents
+  still asked $8-10M; after, the 941 available ones were repriced (median at 60-74 overall: the $0.575M minimum;
+  at 80-84: about $8.9M).
+
+## Awards and team updates (2026-11-14)
+
+- At a season's end the commissioner's game posts each award (`awards/player/add`, `awards/team/add`, one record
+  each, `leagueAwardId` -1) and Stats Central > Awards lists them (`awards/<player|team>/list`, `?awardId=&year=`,
+  `&count=true`, or `awards/team/awardId/<a>/year/<y>/list`). The service dropped them. They are kept now, one per
+  award, season and league (the advance posts some more than once), and listed under `awards` (sub_8319C048:
+  leagueAwardId, competitionId, awardId, firstname, jerseynumber, lastname, league, playerartid, playerId, team,
+  year). The `global/awards` lists (the real NHL's history) stay empty.
+- `team/<n>/update` (the playoffs' finalists, as their `playoff` rounds go up) was dropped too. Its numbers are kept
+  now; its text is not, because the names come back with the trademark signs lost (`DALLAS STARS\ufffd`).
+
