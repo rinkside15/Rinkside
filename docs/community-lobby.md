@@ -23,7 +23,10 @@ own and no second matchmaking system.
    at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
    the extension check fails), `.png`/`.gif`/`.jpg`.
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
-   room (RB). A player who is in a game has a controller icon; selecting them
+   room (RB). A player who is in a game has a controller icon, with `3v3` or
+   `5v5` beside it for Team Play; the server adds the `band` game-list
+   attribute for this room screen label. `tools/ui_patch.py` patches
+   `room.big`, the member row's `txtSkillLevel` field, to show it. Selecting them
    shows that game's players and open slots; A on them offers
    **Join Game Session**. X **Create Session** opens the game's Create Game
    Session screen (the host's settings: mode, players, DNF, private, co-op /

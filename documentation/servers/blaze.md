@@ -284,7 +284,9 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 `GameManager.SubscribeUserSet`). Game lists use `GameList`, filter `Matches` (open/joinable, protocol,
 `OSDK_matchExact` rules; room lists show games of room members; observers see only their game) and
 `UpdateGameLobbies` batches updates to one pass per 100 ms (`LobbyPassDelayMs`). Browser entries mark spectatable
-in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). `IsThreeOnThree` (mode 3, `ClubRules=1`,
+in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
+`band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
+`tools/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `src/online/three_on_three.cpp`).
 
