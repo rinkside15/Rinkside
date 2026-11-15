@@ -183,6 +183,28 @@ EJECTION_TEXTS = {
 }
 
 
+# Create Game Session's OTP Club Rules row reads "Use EASHL Player" (on: everyone plays their
+# EASHL pro; off: any player, as before). Only the row's name changes, in English in every
+# language; its help text ("Turn on to play with your online Pro.") already says what it does.
+RENAMED_TEXTS = {"TXT_OTP_CLUB_RULES_HEADER": "Use EASHL Player"}
+
+
+def renamed_texts(text):
+    """The RENAMED_TEXTS texts the game has, rewritten (in capitals where the game's text is:
+    the capitals-only file has no lower-case Latin letters; a text needing a byte the file
+    cannot encode stays). The number of texts changed."""
+    codes = text._codes(text.tree)
+    changed = 0
+    for e in text.entries:
+        new = RENAMED_TEXTS.get(e[1])
+        if new and e[2] and e[2].isupper():
+            new = new.upper()
+        if new and e[2] != new and all(c in codes for c in new.encode("utf-8")):
+            e[2] = new
+            changed += 1
+    return changed
+
+
 def menu_texts(text):
     """Texts the menu patches (tools/ui_patch.py) and the game's own additions need: the 3
     minute online period, "3MIN", written as the language writes "5MIN", and the Ejections
@@ -353,7 +375,7 @@ def write_names(game, names):
         named = loc.apply_names(text, names)
         if not (overtime_texts(text) + menu_texts(text) + spectate_texts(text) + queue_counts(text) + invite_footer_texts(text)
                 + rinkside_texts(text, servers) + server_error_texts(text)
-                + beta_texts(text, betas)) and not named:
+                + beta_texts(text, betas) + renamed_texts(text)) and not named:
             continue
         over = text.over_limit(limits)
         if over:  # never a text longer than the game's buffers hold
