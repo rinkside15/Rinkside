@@ -205,6 +205,24 @@ extern "C" REX_FUNC(sub_8330BEA0) {
   g_releasing = false;
 }
 
+// The box clock (sub_8331A180) holds the local pro in the box after his time has run out. Each tick
+// it asks sub_834DCC90(&hold_any): 1 = the pro (sub_834DC8A8: game state +460, the local user's player
+// (inferred), so each copy has its own) has a penalty in the box, not stacked, with at most 1 tick left, and
+// sub_8335ED20(n) says "too soon". That check returns 0 ("go") only when the elapsed game time
+// (sub_83475E08) is at least a tick the presentation recorded (object *0x83B6DCC0, vf+80) plus a
+// tunable n (u32 at 0x83CB7BE8 + 40). While it answers 1 an expired penalty stays at time 0, unserved.
+// If that recorded tick is ahead of the game clock, the wait never ends: in EASHL 3 on 3 a human C
+// sat out the rest of the game, his team stayed 3 on 2 and nobody took its faceoffs (a public lobby
+// session, 2026-11-14). Because the hold depends on the local pro, copies also disagree about when
+// the penalty ends. In EASHL 3 on 3 there is no hold: a human's penalty ends when its time runs out,
+// as a CPU's does, on every copy alike.
+REX_EXTERN(__imp__sub_834DCC90);
+extern "C" REX_FUNC(sub_834DCC90) {
+  if (!WholeGame()) return __imp__sub_834DCC90(ctx, base);
+  if (const uint32_t hold_any = ctx.r3.u32) REX_STORE_U8(hold_any, 0);
+  ctx.r3.u64 = 0;
+}
+
 // "The team is down to 3" (sub_83384D08, asked only when a penalty goes in the box: then the
 // game stacks it, or in its 4 on 4 overtime gives the other team a skater). In EASHL 3 on 3 a
 // penalty always reaches sub_83311140 above, which decides.
