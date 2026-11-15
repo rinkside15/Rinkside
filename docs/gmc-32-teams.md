@@ -91,6 +91,30 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - The game's own mail ("I am happy to accept your offer") comes without its creation time; it gets now, as the
   service's trade mail (the mailbox showed -1073742226). A mail added after one was deleted no longer replaces
   another (log keys were numbered by count).
-- Not fixed yet: the ROLE column (every forward "1st", D "Top 2", goalie "Elite"). The game keeps one role
-  0-24 (0-9 forward, 10-18 defence, 19-24 goalie; switch in sub_82A8F938 via the player's vtable +176; the
-  NHL-role check sub_829A29C8 reads it at +148): where GM Connected's roles come from is still to find.
+- ROLE column (every forward "1st", D "Top 2", goalie "Elite"): the game works a player's role out from the
+  league's role thresholds (leagueplayerworth, 48 values), which it posts itself at a season's end
+  (`playerworth/add`, and `gmlogic/add` with them). The service dropped both, so `playerworth/list` came back
+  empty and every player took the first role of his position. Both are kept now, and a league that has none yet
+  gets the thresholds a rig league's game posted at its first draft (`PLAYER_WORTH`).
+
+## Draft class and Scouting Report (player reports 2026-11-12)
+
+- Draft Priority stuck loading: the service had no `player/draftable`; fixed by the Entry Draft work above (0.25.0).
+- The class (`player/draftable`) is every eligible prospect that fits the game's 8,000-byte reply, not the top 1,000:
+  a 32-team league's first class is 1,096, and the Scouting Report showed a prospect left out as a blank row (no
+  name, 0.00 m, age 2016).
+- The template marks 16 players draftable that no draft can take (Seattle's and Vegas's prospects, juniors with a
+  draft team, one born in 1994). A league clears that once (`gmc_fixes` 'draftable', with their undrafted rookie
+  records and scout visits), and each draft clears it for the undrafted whose last draft it was.
+- Still open: the Scouting Report shows other blank rows (35 of 162 rows on the Right Wingers tab of a rig league),
+  with rookie data (type, junior league) but no bio (age 2016, 0.00 m, position C). Found on the rig:
+  - A tab's rows are not just the rookie records of that position: the Right Wingers tab also lists centres
+    (Ozogany, Nobert), and with only some RW rookies served it lists RW players who were not served. With no RW
+    rookie served it is empty. With 40 or 80 RW rookies alone, every row has its name, but adding the other
+    positions' rookies brings blank rows. So the report seems to pair rookie records with players by order or
+    index, not by id.
+  - Ruled out: the class size and order, team ids (including shifting club keys >= 64 back by 4), which unsigned
+    players are served and in what order, rookie field ranges, the bio table's size, the 12 stray template
+    prospects. Every bio is in game memory, and Draft Priority shows every name.
+  - In GM Connected, sub_82B34980 (the class) only takes the server's ids (sub_82B2F0B0). The next step is
+    game-side: find the code that fills a report row and the lookup that misses.

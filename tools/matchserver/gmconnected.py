@@ -232,11 +232,21 @@ COLLECTIONS = {
     "tradeblock": ("tradeblock", ("consoleKey",)),
     # a team's draft priorities: {consoleKey (the prospect's player id), rank, teamId}, one list per team
     "draftlist": ("draftList", ("teamId", "consoleKey")),
+    # what the game works out at a season's end and posts (playerworth/add, gmlogic/add): the role thresholds
+    # (consoleKey 0-47 -> keyValue) and its GM logic values. Unkept, playerworth/list came back empty and
+    # every player's ROLE was the first of his position (1st, Top 2, Elite).
+    "playerworth": ("playerworth", ("consoleKey",)),
+    "gmlogic": ("gmlogic", ("leagueGMLogicIndex",)),
     "newsitem": ("newsItems", None),
     "leaguetweet": ("tweets", None),
     "mailboxitem": ("mailBoxItem", None),
 }
 ROOT_IDS = {root: ids for root, ids in COLLECTIONS.values()}
+# The role thresholds (playerworth, consoleKey = index) a 32-team rig league's game posted at its first draft, served
+# until a league's game posts its own: the game posts them at a season's end only.
+PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 756, 739, 729, 0, 999, 879, 847, 805,
+                780, 750, 0, 925, 865, 840, 820, 793, 0, 917, 872, 830, 805, 790, 768, 747, 734, 0, 898, 863, 826, 792,
+                765, 0, 91, 87, 85)
 # Lists that would not fit the game's 200 KB reply buffer with every field written out.
 COMPACT = {"rookies", "scoutvisit", "draftPick", "freeagent"}
 # The template's collection names that differ from their root key.
@@ -915,6 +925,28 @@ class GmConnected:
         if fixed:
             log.info("gmc: league %d: %d free agent records' position and status fixed", league, len(fixed))
 
+    def fix_draftable(self, db, league):
+        """Players still marked draftable whom the coming draft's class leaves out for good (not_draftable),
+        once: no longer draftable, and their undrafted rookie records and scout visits gone (the Scouting Report
+        showed a blank row for either)."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'draftable'", (league,)).fetchone():
+            return
+        year = self.coming_draft(db, league)
+        fixed = [] if year is None else [dict(p, bio=dict(p["bio"], isDraftable=0))
+                                         for p in self.docs(db, league, "players") if not_draftable(p["bio"], year)]
+        self.put(db, league, "players", fixed)
+        gone = {p["bio"]["playerId"] for p in fixed}
+        for coll, field in (("rookies", "playerId"), ("scoutvisit", "playerid")):
+            keys = [k for k, d in self.doc_map(db, league, coll).items()
+                    if d.get(field) in gone and d.get("draftTeam", -1) < 0]
+            if keys:
+                self.store.cache.pop((league, coll), None)
+                db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = ? AND key = ?",
+                               [(league, coll, k) for k in keys])
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'draftable')", (league,))
+        if fixed:
+            log.info("gmc: league %d: %d players no longer draftable", league, len(fixed))
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
@@ -922,6 +954,7 @@ class GmConnected:
         self.fix_years(db, league)
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
+        self.fix_draftable(db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -1455,14 +1488,22 @@ class GmConnected:
                            contCurr2Way=1, wiYearFirstSigned=year - 1)
                 changed.append(dict(rec, bio=bio))
         self.put(db, league, "draftPick", made)
-        self.put(db, league, "players", changed)
+        drafted = {p["bio"]["playerId"] for p in changed}
+        aged_out = [dict(p, bio=dict(p["bio"], isDraftable=0)) for p in players.values()
+                    if p["bio"]["playerId"] not in drafted and not_draftable(p["bio"], year + 1)]
+        self.put(db, league, "players", changed + aged_out)
         rookies = [dict(r, draftTeam=next(p["bio"]["draftTeam"] for p in changed if p["bio"]["playerId"] == r["playerId"]))
-                   for r in self.docs(db, league, "rookies") if r.get("playerId") in {p["bio"]["playerId"] for p in changed}]
+                   for r in self.docs(db, league, "rookies") if r.get("playerId") in drafted]
         self.put(db, league, "rookies", rookies)
         db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'draftList'", (league,))
         self.store.cache.pop((league, "draftList"), None)
         log.info("gmc: league %d Entry Draft %d: %d picks made", league, 1900 + year, len(made))
         return made
+
+    def coming_draft(self, db, league):
+        """The year of the draft that comes next (the earliest with picks to make), None without one."""
+        return min((d.get("year") for d in self.docs(db, league, "draftPick") if d.get("playerIndex", -1) < 0),
+                   default=None)
 
     def standings_order(self, db, league, picks):
         """The picks numbered by the season's standings, worst team first in every round (the game posts
@@ -1484,10 +1525,9 @@ class GmConnected:
         draft lists' period; a league whose lists were lost before teamId was part of a list's identity
         kept the last team's only): the coming draft's class (its earliest year with picks to make), best
         first (draft_class)."""
-        years = [d.get("year") for d in self.docs(db, league, "draftPick") if d.get("playerIndex", -1) < 0]
-        if not years:
+        year = self.coming_draft(db, league)
+        if year is None:
             return []
-        year = min(years)  # the draft that comes next
         return [{"consoleKey": p["bio"]["playerId"], "rank": n + 1, "teamId": team}
                 for n, p in enumerate(draft_class(self.docs(db, league, "players"), year))]
 
@@ -1514,6 +1554,8 @@ class GmConnected:
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
             if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
                 records = self.default_draft_list(db, league, int(q["teamId"]))
+            if root == "playerworth" and not records:  # before the league's first draft
+                records = [{"consoleKey": k, "keyValue": v} for k, v in enumerate(PLAYER_WORTH)]
             if q.get("count") == "true":  # a count: the game reads its "number" alone
                 return 200, {"number": len(records)}
             first = int(q.get("firstResult", q.get("firstresult", 0)))
@@ -1630,7 +1672,10 @@ def org_page(players, org, q):
 
 # player/draftable/<year>: the game reads the class into an 8,000-byte reply (sub_82B2F0B0, descriptor
 # DraftablePlayers: "players", ids 1-65534) and asks for each prospect's record itself (player/<id>/info).
-DRAFT_CLASS_SIZE = 1000
+# The class is every eligible prospect that fits there: the Scouting Report lists every draftable player (bio
+# isDraftable) up to the coming draft and shows one the class lacks as a blank row (no name, 0.00 m, age 2016).
+# The 1,000 cap left out 96 of a 32-team league's first class (1,096).
+DRAFT_CLASS_BYTES = 7900    # the reply ({"players":[...]}), with room to spare
 NO_PLAYER = 65535           # the game's "no player" id (16 bits)
 ENTRY_LEVEL_SEASONS = 3     # a drafted player's entry deal
 DRAFT_GOALIES = 1           # goalies a team drafts in one draft at most
@@ -1649,7 +1694,21 @@ def draft_class(players, year):
         return (b.get("isDraftable") and b.get("proTeamID", -1) < 0 and b.get("draftTeam", -1) < 0
                 and year - DRAFT_CLASS_YEARS <= b.get("draftYear", -1) <= year)
 
-    return sorted((p for p in players if eligible(p)), key=overall, reverse=True)[:DRAFT_CLASS_SIZE]
+    out, size = [], len('{"players":[]}')
+    for p in sorted((p for p in players if eligible(p)), key=overall, reverse=True):
+        size += len(str(p["bio"]["playerId"])) + 1
+        if size > DRAFT_CLASS_BYTES:
+            break
+        out.append(p)
+    return out
+
+
+def not_draftable(b, year):
+    """A bio still marked draftable that the class of `year`'s draft (draft_class) leaves out for good: a team
+    holds his rights or drafted him, or his last draft has gone by. The Scouting Report listed such a player as
+    a blank row (the template has 12: Seattle's and Vegas's prospects, drafted juniors, one born in 1994)."""
+    return bool(b.get("isDraftable")) and (b.get("proTeamID", -1) >= 0 or b.get("draftTeam", -1) >= 0
+                                           or b.get("draftYear", -1) < year - DRAFT_CLASS_YEARS)
 
 
 OVERALLS = ("p_overall", "g_overall")
