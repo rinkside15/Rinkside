@@ -30,6 +30,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Pass/fail of a folder of rig runs from sync records | `tools/rig_report.py` (test: `tools/test_rig_report.py`) |
 | Boot smoke test of an installed exe | `tools/smoke_boot.ps1` (test: `tools/test_smoke_boot.ps1`) |
 | Match server unit/E2E tests | `tools/matchserver/test_*.py`, run with `python -m unittest discover -s tools/matchserver -v` |
+| Admin dashboard page (/admin) in real headless Chrome | `node scripts/admin_page_test.mjs <run dir> [chrome exe]`: throwaway match server with one admin; checks no script error, dashboard and every tab for the admin, the gate for a non-admin and signed out; writes `shot-*.png`, `result.txt` |
 | Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
 | Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
 | Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |

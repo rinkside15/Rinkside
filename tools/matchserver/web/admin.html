@@ -480,7 +480,7 @@
     $("#restartCancel").hidden = !at;
     $("#restartSub").textContent = at
       ? `Players are warned: the servers restart at ${new Date(at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${at * 1000 < Date.now() ? " (passed: games say they are restarting now)" : ""}.`
-      : 'Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.';
+      : `Before a deploy: every game shows "The servers restart in N minutes" in its corner, counting down, and the menus' chat says it once. The match server starting again clears it.`;
   }
   function setRestart(minutes) {
     call("POST", "/api/admin/restart", { minutes }).then((d) => showRestart(d.restart_at))
