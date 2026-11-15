@@ -164,6 +164,78 @@ COMPONENTS = "fe/ion/online/components/framework.big"
 LEADERBOARD_COMPONENT = "fe/ion/online/components/stats/leaderboardcomponent.big"
 ROW_POPUP = bytes.fromhex("b9035ab902af94a301134ea301145d")
 
+ROOM = "fe/ion/external/ion_online/screens/online/lobby/room.big"
+# A lobby room's member rows (custom_SetUserRowAtributes(index, attributes), row clip r2,
+# attributes r3): a member in a game gets the controller icon (r2.controller, or
+# r2.controllerlock for a private game), from the room's game list entry
+# osdk.api.Adaptor.GetLobbyRoom().GetLobbyGame(gameid)[0], whose Blaze attributes are its members.
+# The Blaze server gives Team Play games a "band" attribute, "3v3" or "5v5"
+# (tools/blazeserver GameManager.ListedAttributes); the row shows it beside the controller in
+# its skill text field, r2.txtSkillLevel (hidden in the lobby's rooms: m_bDisplaySkill is off).
+# The function can only name strings its frame's constant pool (267 entries) already has, hence
+# "band" (a clip name there; no game object has such a member). The controller block (238 bytes, from `if (!m_bCanCreateGame)` up to `if (!m_bDisplayHeadset)`) is rewritten
+# in place without its traces ("can create, is host", "locked", "unlocked", "none").
+# if (!m_bCanCreateGame) ... trace("can create, is host " + attributes.ishost)
+ROOM_CONTROLLER_START = bytes.fromhex("ae5a129d0000000000d4a25bb903af5c4726")
+ROOM_CONTROLLER_END = bytes.fromhex("ae6f129d")     # if (!m_bDisplayHeadset)
+ROOM_CONTROLLER_SIZE = 238
+ROOM_CONTROLLER_SIGNATURE = bytes.fromhex("ae62af63af64a26552a26652")  # osdk.api.Adaptor.GetLobbyRoom().GetLobbyGame
+
+
+def room_controller():
+    """The member row's controller block with the game's format label (see ROOM)."""
+    controller, lock, visible, goto = "6a", "6b", "a203", "b26c"
+    def show(clip, on):  # r2.<clip>._visible = on
+        return bytes.fromhex(f"b902af{clip}{visible}{'73' if on else '74'}4f")
+    return [
+        bytes.fromhex("ae5a12"), ("if", "none"),                       # !m_bCanCreateGame
+        bytes.fromhex("b901af5da25e47"), ("store", 4),                  # r4 = this.PLATFORM + "W"
+        bytes.fromhex("b903af5fa26049"), ("if", "none"),                # attributes.gameid == "0"
+        bytes.fromhex("b903af5fa26149"), ("if", "none"),                # attributes.gameid == "-1"
+        bytes.fromhex("b903af5f5a59") + ROOM_CONTROLLER_SIGNATURE, ("store", 5),  # games = ...GetLobbyGame(gameid)
+        bytes.fromhex("b905af67596712"), ("if", "unlocked"),            # !(games.length > 0): game stays undefined
+        bytes.fromhex("b905594e"), ("store", 6),                        # game = games[0]
+        bytes.fromhex("b906af6812"), ("if", "unlocked"),                # !game.bPrivate
+        show(controller, False), show(lock, True),
+        bytes.fromhex(f"b9045ab902af{lock}{goto}"), ("jump", "format"), # lock.gotoAndStop(r4)
+        ("label", "unlocked"),
+        show(controller, True),
+        bytes.fromhex(f"b9045ab902af{controller}{goto}"),               # controller.gotoAndStop(r4)
+        show(lock, False),
+        ("label", "format"),
+        bytes.fromhex("b906afaf"), ("store", 0),                        # label = game.band
+        bytes.fromhex("b9007649"), ("if", "end"),                       # label == undefined
+        bytes.fromhex("b902af54a250b9004f"),                            # r2.txtSkillLevel.text = label
+        bytes.fromhex(f"b902af54{visible}734f"),                        # r2.txtSkillLevel._visible = true
+        ("jump", "end"),
+        ("label", "none"),
+        show(controller, False), show(lock, False),
+        ("label", "end"),
+    ]
+
+
+def room_format_label(script):
+    """The room script with the member rows' format label (see ROOM)."""
+    if script.count(ROOM_CONTROLLER_START) != 1:
+        raise ValueError("the room's member row controller code was not found (unexpected game version?)")
+    start = script.index(ROOM_CONTROLLER_START)
+    block = script[start:start + ROOM_CONTROLLER_SIZE]
+    if script[start + ROOM_CONTROLLER_SIZE:start + ROOM_CONTROLLER_SIZE + 4] != ROOM_CONTROLLER_END or \
+            block.count(ROOM_CONTROLLER_SIGNATURE) != 1:
+        raise ValueError("the room's member row controller code is not the expected one (unexpected game version?)")
+    code = assemble(room_controller(), start)
+    if len(code) > ROOM_CONTROLLER_SIZE - 2:
+        raise ValueError("the room's format label does not fit")
+    out = bytearray(script)
+    out[start:start + ROOM_CONTROLLER_SIZE] = code + no_op(ROOM_CONTROLLER_SIZE - len(code))
+    return bytes(out)
+
+
+def patch_room(raw):
+    out, how = replace_entry(raw, "0", room_format_label(entry_data(raw, "0")))
+    return out, 1, how
+
+
 ROOM_LIST = "fe/ion/online/screens/rooms/roomlistscreen.big"
 # Community > Lobby's room list: its view carousel (one view, RinkSide) has ◀ ▶ arrows that
 # lead nowhere. `this.mcCarousel.SetArrowVerticalPosition(RoomListScreen.CAROUSEL_ARROW_POSITION)`
@@ -1248,6 +1320,7 @@ PATCHES = (
     (CAROUSEL, patch_carousel, "Carousels of 2 items (Online Versus' Ranked Quick Match and Play a Friend) show both side by side"),
     (ROOM_LIST, patch_room_list, "EASHL > Lobby's room list without the view carousel's arrows, its picture as wide as the panel"),
     (ZONE_ONLINE_MAIN, patch_zone_online_main,"no Player Hub anywhere (R3, View Player HUB)"),
+    (ROOM, patch_room, "a lobby room's members in a Team Play game show its format (3v3 / 5v5) beside the controller"),
 )
 
 
