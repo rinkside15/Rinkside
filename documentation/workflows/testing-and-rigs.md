@@ -31,6 +31,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Boot smoke test of an installed exe | `tools/smoke_boot.ps1` (test: `tools/test_smoke_boot.ps1`) |
 | Match server unit/E2E tests | `tools/matchserver/test_*.py`, run with `python -m unittest discover -s tools/matchserver -v` |
 | Admin dashboard page (/admin) in real headless Chrome | `node scripts/admin_page_test.mjs <run dir> [chrome exe]`: throwaway match server with one admin; checks no script error, dashboard and every tab for the admin, the gate for a non-admin and signed out; writes `shot-*.png`, `result.txt` |
+| Controller plugged in after start is player 1 | `powershell -File scripts\late_controller.ps1 -GameRoot <game> -Dir <run dir>`: plugs a ViGEmBus virtual Xbox 360 pad once the language picker is up and drives the boot menus with it alone; checks it is player 1, reaches the main menu, a second pad pressed later does not take player 1, and the game never asks about user 1; writes `late.log`, `result.txt`. Needs ViGEmBus and a `Nefarius.ViGEm.Client.dll` (`-ViGEmClient`; default DualSenseX's copy) and a build with `sdk/rexglue-sdl-player-one-slot.patch` |
 | Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
 | Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
 | Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |

@@ -133,7 +133,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-xma-zero-output-buffer.patch"),
              (Join-Path $repo "sdk\rexglue-intel-no-dynamic-rendering.patch"),
              (Join-Path $repo "sdk\rexglue-sdl-gamepads-on-ui-thread.patch"),
-             (Join-Path $repo "sdk\rexglue-composite-size-gate.patch"))
+             (Join-Path $repo "sdk\rexglue-composite-size-gate.patch"),
+             (Join-Path $repo "sdk\rexglue-sdl-player-one-slot.patch"))
 # The patches stack on the same files, so they can't be checked one by one
 # against a partly patched tree. Build the patched tree in a scratch index (the
 # real index stays at the pin) and write only the files that differ from it: a

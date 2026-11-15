@@ -398,6 +398,8 @@ Overrides the guest import `__imp__XamInputGetState` (guest `0x8398CD6C`) with `
 7. `NoteInviteButton`: right-stick press -> `nhl::online::NoteInviteButton()` ("Invite Friends"); a left-stick press on an online game-setup screen when `nhl::online::LeftStickInvites()` -> `OpenInvites()` and the press is removed from the state.
 8. `nhl::menu_probe::PadSampled(buttons)` for pad 0 (real-pad path only; a scripted dev pad returns after steps 6-7).
 
+Which physical device is pad 0 is decided in the SDK's SDL driver, not here (`sdk/rexglue-sdl-player-one-slot.patch`): devices take the first free slot in order of arrival, a real gamepad takes slot 0 from a guitar/drum kit/wheel/stick, and a real gamepad's button press takes slot 0 when it is empty, not a real pad, or has not been pressed since it was added. Only user 0 is signed in (`XamUserGetSigninState` and the profile hooks), so a pad at slot 1 or above cannot go online: before this patch, a pad plugged in after start kept its Windows XInput number and came in as player 2 ("error connecting to Xbox servers"). E2E: `scripts/late_controller.ps1`.
+
 `nhl::input_poll::ReuseTicks()` / `Now()` (QueryPerformanceCounter ticks) are exported for other files.
 
 `NhlXamInputSetState` overrides `__imp__XamInputSetState` (guest `0x8398CD7C`): the game's vibration is scaled by `pad_rumble` on a copy (the guest struct is left alone) and sent to the SDK input system; pads 1-3 get not connected with `pad_mute_p2`.
