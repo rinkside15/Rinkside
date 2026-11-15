@@ -1,0 +1,125 @@
+diff --git a/include/rex/input/sdl/sdl_input_driver.h b/include/rex/input/sdl/sdl_input_driver.h
+index 92bec81..8c7f72d 100644
+--- a/include/rex/input/sdl/sdl_input_driver.h
++++ b/include/rex/input/sdl/sdl_input_driver.h
+@@ -51,6 +51,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+     X_INPUT_STATE state;
+     bool state_changed;
+     bool is_active;
++    bool pressed;  // a button went down since the device was added
+   };
+ 
+   enum class RepeatState {
+@@ -79,6 +80,7 @@ class SDLInputDriver final : public InputDriver, public rex::ui::WindowListener
+   void OnControllerDeviceRemovedLocked(const SDL_Event& event);
+   void OnControllerDeviceAxisMotionLocked(const SDL_Event& event);
+   void OnControllerDeviceButtonChangedLocked(const SDL_Event& event);
++  void SwapSlotsLocked(size_t a, size_t b);
+ 
+   inline uint64_t AnalogToKeyfield(const X_INPUT_GAMEPAD& gamepad) const;
+   std::optional<size_t> GetControllerIndexFromInstanceID(SDL_JoystickID instance_id);
+diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
+index bdef585..591e6c2 100644
+--- a/src/input/sdl/sdl_input_driver.cpp
++++ b/src/input/sdl/sdl_input_driver.cpp
+@@ -433,6 +433,30 @@ void SDLInputDriver::ProcessEventLocked(const SDL_Event& event) {
+   }
+ }
+ 
++namespace {
++// SDL's own type: from the XInput subtype, or its lists of wheels and sticks, else a gamepad
++// when SDL maps it as one. Guitars, drum kits, wheels, arcade and flight sticks and dance
++// pads are not real pads (nullptr: no device).
++bool IsRealGamepad(SDL_Gamepad* gamepad) {
++  return gamepad &&
++         SDL_GetJoystickType(SDL_GetGamepadJoystick(gamepad)) == SDL_JOYSTICK_TYPE_GAMEPAD;
++}
++}  // namespace
++
++// Two slots trade devices (either may be empty); the game sees each slot's device change.
++// No SDL call: button events are applied in guest threads too, and SDL device work (a
++// player LED is an HID report) belongs to the UI thread. Keystrokes start over in both slots
++// (as after an unplug): a slot's held-button record belongs to its old device, and kept, it
++// would swallow the new device's press of the same button.
++void SDLInputDriver::SwapSlotsLocked(size_t a, size_t b) {
++  std::swap(controllers_.at(a), controllers_.at(b));
++  keystroke_states_.at(a) = {};
++  keystroke_states_.at(b) = {};
++  for (size_t i : {a, b})
++    if (controllers_.at(i).sdl) controllers_.at(i).state_changed = true;
++  REXLOG_INFO("SDL: player {} and player {} swapped devices.", a + 1, b + 1);
++}
++
+ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
+   // Open the controller.
+   const auto controller = SDL_OpenGamepad(event.cdevice.which);
+@@ -450,24 +474,15 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
+       static_cast<int>(SDL_GetJoystickType(SDL_GetGamepadJoystick(controller))),
+       static_cast<int>(SDL_GetGamepadType(controller)), SDL_GetGamepadVendor(controller),
+       SDL_GetGamepadProduct(controller));
++  // The first free slot, not SDL's player index: for an XInput pad that is its Windows
++  // XInput slot, so a pad plugged in after another device (a guitar, a wheel, a virtual
++  // pad), or after a replug, came in as player 2 while player 1 was empty. Games sign in
++  // only player 1, so that pad failed its Xbox Live sign-in.
+   int user_id = -1;
+-  // Check if the controller has a player index LED.
+-  user_id = SDL_GetGamepadPlayerIndex(controller);
+-  // Is that id already taken?
+-  if (user_id < 0 || user_id >= static_cast<int>(controllers_.size()) ||
+-      controllers_.at(user_id).sdl) {
+-    user_id = -1;
+-  }
+-  // No player index or already taken, just take the first free slot.
+-  if (user_id < 0) {
+-    for (size_t i = 0; i < controllers_.size(); i++) {
+-      if (!controllers_.at(i).sdl) {
+-        user_id = static_cast<int>(i);
+-#if SDL_VERSION_ATLEAST(2, 0, 12)
+-        SDL_SetGamepadPlayerIndex(controller, user_id);
+-#endif
+-        break;
+-      }
++  for (size_t i = 0; i < controllers_.size(); i++) {
++    if (!controllers_.at(i).sdl) {
++      user_id = static_cast<int>(i);
++      break;
+     }
+   }
+   if (user_id >= 0) {
+@@ -478,6 +493,19 @@ void SDLInputDriver::OnControllerDeviceAddedLocked(const SDL_Event& event) {
+     UpdateXCapabilities(state);
+ 
+     REXLOG_INFO("SDL OnControllerDeviceAdded: Added at index {}.", user_id);
++    // A real pad takes player 1 from a device that is not one (guitar, drum kit, wheel,
++    // arcade or flight stick, dance pad), which then moves to the pad's slot.
++    if (user_id > 0 && IsRealGamepad(controller) && !IsRealGamepad(controllers_.at(0).sdl)) {
++      SwapSlotsLocked(0, size_t(user_id));
++#if SDL_VERSION_ATLEAST(2, 0, 12)
++      if (controllers_.at(user_id).sdl)
++        SDL_SetGamepadPlayerIndex(controllers_.at(user_id).sdl, user_id);
++#endif
++      user_id = 0;
++    }
++#if SDL_VERSION_ATLEAST(2, 0, 12)
++    SDL_SetGamepadPlayerIndex(controller, user_id);
++#endif
+   } else {
+     // No more controllers needed, close it.
+     SDL_CloseGamepad(controller);
+@@ -588,6 +616,16 @@ void SDLInputDriver::OnControllerDeviceButtonChangedLocked(const SDL_Event& even
+   }
+   controller.state.gamepad.buttons = xbuttons;
+   controller.state_changed = true;
++  if (!event.gbutton.down) return;
++  controller.pressed = true;
++  // A real pad pressed while player 1 is empty, is not a real pad, or has never been pressed
++  // (a pad unplugged, a keyboard or other device that SDL maps as a pad, a ghost pad): it
++  // becomes player 1. Two pads in use keep their slots once player 1 has pressed anything.
++  const auto& first = controllers_.at(0);
++  if (*idx > 0 && IsRealGamepad(controller.sdl) &&
++      (!first.sdl || !first.pressed || !IsRealGamepad(first.sdl))) {
++    SwapSlotsLocked(0, *idx);
++  }
+ }
+ 
+ std::optional<size_t> SDLInputDriver::GetControllerIndexFromInstanceID(SDL_JoystickID instance_id) {
