@@ -28,7 +28,9 @@ same layout in this Xbox 360 build.
 
 ## Found on this build (beyond the PS3 stages)
 
-- GM Connected's Team Select lists teams from a list written in code (0x831FA2E0).
+- GM Connected's Team Select lists teams from a list written in code (0x831FA2E0). Joining a league, its panels
+  are built from another list (0x831F9CD0) for its first 30 entries only: the last two (Vegas, Winnipeg) showed
+  boxes and no data until that loop counted 32 (0x831FA298).
 - The league's team count is league state 20 (from the server), not code.
 - 0x82B78AD8 (a league day's teams) keeps up to 30 teams on its stack under its saved registers: team 31
   overwrote the advance's calendar register and every advance was undone.
