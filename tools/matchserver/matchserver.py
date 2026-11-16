@@ -85,9 +85,11 @@ production - passwords and tokens travel in request bodies/headers):
            then counted again from the whole history), club-games, players?q=&sort=, POST
            players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
-    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
+    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
-           seconds; /api/lobbies shows the newest one on a game being played as its "score"
+           seconds; /api/lobbies shows the newest one on a game being played as its "score".
+           "side" ("home" / "away"): the player's own side; /api/lobbies groups a game's players
+           by it as its "sides"
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
                                                             "status"}]}], "games": [{"mode", "playing",
@@ -2091,8 +2093,9 @@ class Presence:
         # lobby), "draining": the slot takes no new games, "at": when it reported, "since": when
         # its current run of reports began (a report after a quiet spell starts one)}
         self._slots: dict[str, dict] = {}
-        # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
-        self._scores: dict[str, tuple[dict, float]] = {}
+        # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when,
+        # the player's own side "home" / "away" or None).
+        self._scores: dict[str, tuple[dict, float, str | None]] = {}
         self._activities: dict[str, tuple[str, float]] = {}
 
     def activity(self, username: str, b: dict) -> None:
@@ -2119,10 +2122,13 @@ class Presence:
                 and LIVE_PERIOD_RE.match(board["period"]) and LIVE_CLOCK_RE.match(board["clock"])
                 and 0 <= board["away_score"] <= 99 and 0 <= board["home_score"] <= 99):
             raise ApiError(400, "that isn't a scoreboard")
+        side = b.get("side")
+        if side is not None and side not in ("home", "away"):
+            raise ApiError(400, "side is home or away")
         now = time.time()
         with self._lock:
             self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= LIVE_SCORE_TTL}
-            self._scores[username.lower()] = (board, now)
+            self._scores[username.lower()] = (board, now, side)
         return board
 
     def score_of(self, players) -> dict | None:
@@ -2132,6 +2138,21 @@ class Presence:
             fresh = [self._scores[p.lower()] for p in players if p.lower() in self._scores]
         fresh = [s for s in fresh if now - s[1] <= LIVE_SCORE_TTL]
         return dict(max(fresh, key=lambda s: s[1])[0]) if fresh else None
+
+    def sides_of(self, players, score: dict | None) -> dict | None:
+        """These players by the side their own game says they're on: {"away": [...], "home":
+        [...]} (the game's spelling of the names), from scoreboards of the same two teams as the
+        game's score; None while nobody's side is known."""
+        if not score:
+            return None
+        now = time.time()
+        sides: dict[str, list[str]] = {"away": [], "home": []}
+        with self._lock:
+            for p in players:
+                s = self._scores.get(p.lower())
+                if s and s[2] and now - s[1] <= LIVE_SCORE_TTL and (s[0]["away"], s[0]["home"]) == (score["away"], score["home"]):
+                    sides[s[2]].append(p)
+        return sides if sides["away"] or sides["home"] else None
 
     @staticmethod
     def _names(value, limit=24) -> list[str]:
@@ -3631,6 +3652,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         for g in games:
             # Its scoreboard, while it's being played (from the players' own games).
             g["score"] = presence.score_of(g["players"]) if g["playing"] else None
+            # Who's on which side, from the players' own scoreboards (newer games send it).
+            sides = presence.sides_of(g["players"], g["score"])
+            if sides:
+                g["sides"] = sides
             # Telemetry is keyed by Blaze game id, which the Blaze server's presence report
             # sends as the game's "id"; goals come from the same players' scoreboard pushes.
             if telemetry and g["score"]:
@@ -3649,6 +3674,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             if rink.enabled:
                 g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
+            if "sides" in g:
+                g["sides"] = {k: [person(p) for p in v] for k, v in g["sides"].items()}
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
         # Being played first, longest first; then the ones being set up.

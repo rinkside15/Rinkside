@@ -688,7 +688,7 @@ class MatchServerTest(unittest.TestCase):
         games = self.call("GET", "/api/lobbies")[1]["games"]
         self.assertEqual(games[0]["score"], board)
         self.assertIsNone(games[1]["score"])  # being set up: no scoreboard
-        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1)
+        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1, None)
         self.assertIsNone(self.call("GET", "/api/lobbies")[1]["games"][0]["score"])
         # Who is searching, by mode.
         report["players"] = {"Alice": "Queue: EASHL Drop-In", "bob": "Queue: EASHL Drop-In", "cy": "Queue: Ranked"}

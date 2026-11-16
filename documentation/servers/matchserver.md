@@ -193,8 +193,8 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players` | none | every account with rating, record, placement, live `status`; cached (`players_raw`) |
 | GET | `/api/summary` | none | players, counted games, last 8 games, `online` (tunnel games), `players_online` |
 | GET | `/api/status` | none | counts only, for the bot's `/status`: uptime, Blaze up/reporting, matches, tunnel games, `latency` (telemetry), release, `restart_at` |
-| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`); used by `src/live_score.cpp` |
-| GET | `/api/lobbies` | none | rooms, games (score, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`) |
+| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`), with the player's own `side` (`home`/`away`, optional); used by `src/live_score.cpp` |
+| GET | `/api/lobbies` | none | rooms, games (score, `sides`, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`). `sides` = `{"away": [...], "home": [...]}`: the game's players by the side their own scoreboard push reports (`Presence.sides_of`, only pushes of the same two teams as the game's score); absent while nobody's side is known |
 | POST | `/api/spectate` | token | website Watch: `{"gameId"}` -> `{"status":"sent"|"no_client","id"}`; 404 if not watchable; 10 per 5 min per account |
 | GET | `/api/spectate/pending?wait=N` | token (the game's) | long-poll, held up to `min(N, SPECTATE_HOLD=25)` s; `{"id","gameId","mode"}` once, else 204 |
 | POST | `/api/spectate/ack` | token | `{"id","result"}`, result in `joined|busy|not_online|failed`; 404 for unknown request |
@@ -334,7 +334,7 @@ A local Play Now gameplay check on 2026-11-28, with online play and Discord disa
 `out/offline-activity-game.json` and `out/bench/offline-activity-20261128-133321/` (local artifacts).
 
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
-lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
+lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards (and sides) from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.
 
 ### GlobalChat
