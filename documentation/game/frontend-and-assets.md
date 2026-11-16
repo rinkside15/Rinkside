@@ -377,7 +377,8 @@ Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, na
 
 Reads the in-game scoreboard from the menus' text boxes and sends it to the match server for the website and launcher game lists (`account::PostLiveScore`, `POST /api/live`).
 - `OnBoxDrawn(text, x, y)` is called from the `sub_825AF628` hook (section 9) for 70.5-wide boxes; boxes are bucketed by position and expire after 1.5 s. A thread `Run` (started on the first box) builds `Current()` every second: rows of boxes that parse as `Board{away, away_score, home, home_score, period, clock}` (`Parse`: 5 or 6 boxes: team, score, team, score, period, optional clock like `12:34` or `45.3`).
-- Sends when the board changed (at most every 5 s) or the same board every 20 s (so the server knows it is live). Only when `online::Enabled()` and `account::Available()`.
+- Sends when the board or the player's side changed (at most every 5 s) or the same board every 20 s (so the server knows it is live). Only when `online::Enabled()` and `account::Available()`.
+- `SetSide(side)`: this copy's side in the match (0 home, 1 away, -1 unknown), set by the match setup hook (`sub_83216400` in `src/online/observer.cpp`, the same value voice chat uses; not on an observer copy). Sent as `"side": "home"|"away"` with each board, so the website and launcher can list who plays on which team. `NHL_LIVE_SCORE_LOG=1` also logs `[live-score] side home|away`.
 - `Wanted()`: `NHL_LIVE_SCORE_LOG` or `NHL_RINK_FEED` set, or online + account. `Shown()` exposes the current board (used by `src/online/rink_feed.cpp` and by `lobby_pictures.cpp`'s in-match check). `NHL_LIVE_SCORE_LOG=1` logs each new score/period (works offline).
 
 ---
