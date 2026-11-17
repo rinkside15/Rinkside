@@ -186,4 +186,50 @@ extern "C" REX_FUNC(sub_8313D6F0) {
 // The lineups the match plays with, at its first faceoff (src/online/c1_capture.cpp).
 namespace nhl::online {
 void LogLineup(uint8_t *base, const char *why) { LogLineups(base, why); }
+
+// Logs both lineups when a human's entry, owner or held player changed since the last call (the
+// EASHL lobby exchange and CreatedPlayer apply, src/online/observer_alias.cpp, call it around the
+// game's own code): which native step holds whom.
+void LogLineupChange(uint8_t *base, const char *why) {
+  static std::string last;
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  if (!gd) return;
+  std::string now;
+  for (uint32_t team = 0; team < 2; ++team)
+    if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team)) now += Humans(base, lineup) + "|";
+  std::lock_guard lock(g_mutex);
+  if (now == last) return;
+  last = now;
+  LogLineups(base, why);
+}
 }  // namespace nhl::online
+
+// The roster player a lineup position plays: sub_83147D20(_, position, team data) returns a byte of
+// the team data, by position G 0 +38086, LD 1 +38048, RD 2 +38049, LW 3 +38036, C 4 +38037, RW 5
+// +38038 (rig: G 18, LD 12, RD 13, LW 0, C 1, RW 2; player logs: G 18 or 19). The EASHL CreatedPlayer
+// apply (sub_832170E0) holds each human to it, in the lineup (+0x28) and in the player object (+108,
+// sub_8313DC90). A player who picked G in a Club Rules on session (2026-11-16 log) got 0 there, the
+// LW's player: his team played six skaters and no goalie, on every copy. Why the team's G byte or
+// his position was wrong is not known yet. A G lookup from there that is not a goalie (18, 19) now
+// answers 18, the starting goalie, on every copy alike (the same lookup on the same data).
+// NHL_TEST_GOALIE_LOOKUP=0 (rig): every G lookup from there answers 0 first, as in that log.
+REX_EXTERN(__imp__sub_83147D20);
+extern "C" REX_FUNC(sub_83147D20) {
+  const uint32_t lr = uint32_t(ctx.lr), position = ctx.r4.u32, team = ctx.r5.u32;
+  __imp__sub_83147D20(ctx, base);
+  if (lr < 0x832170E0 || lr >= 0x83217878 || !team) return;  // only sub_832170E0's (0x832173C8, 0x832175A0)
+  constexpr uint32_t kG = 0;
+  constexpr const char *kLookupPositions[] = {"G", "LD", "RD", "LW", "C", "RW"};
+  static const char *test = std::getenv("NHL_TEST_GOALIE_LOOKUP");
+  const int32_t was = int32_t(ctx.r3.u32);
+  if (position == kG && test && *test) ctx.r3.u64 = uint64_t(int64_t(std::atoi(test)));
+  int32_t held = int32_t(ctx.r3.u32);
+  if (position == kG && held != 18 && held != 19 && Enabled()) {
+    REXLOG_WARN("[lineup] G looked up to roster {} (team data {:08X}): held to 18, the starting goalie", held, team);
+    held = 18;
+    ctx.r3.u64 = uint64_t(int64_t(held));
+  }
+  REXLOG_INFO("[lineup] position {} -> roster {}{} (team data {:08X}, from {:08X})",
+              position < kEntries ? kLookupPositions[position] : "?", held,
+              held != was ? fmt::format(" (was {})", was) : "", team, lr);
+}

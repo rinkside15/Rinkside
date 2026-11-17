@@ -33,6 +33,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer_modes.h"
+#include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_832122C8);
 REX_EXTERN(__imp__sub_832170E0);
@@ -85,15 +86,19 @@ void SetAliased(bool on) {
 
 // Type-2 receiver (r3 GameInterfaceOnline, whose +8 is gd; r4 message, r5 sender slot).
 extern "C" REX_FUNC(sub_832122C8) {
-  if (!Aliased()) return __imp__sub_832122C8(ctx, base);
-  WithFreeIndex(base, REX_LOAD_U32(ctx.r3.u32 + 8), [&] { __imp__sub_832122C8(ctx, base); });
+  nhl::online::LogLineupChange(base, "before exchange");
+  if (!Aliased()) __imp__sub_832122C8(ctx, base);
+  else WithFreeIndex(base, REX_LOAD_U32(ctx.r3.u32 + 8), [&] { __imp__sub_832122C8(ctx, base); });
+  nhl::online::LogLineupChange(base, "after exchange");
 }
 
 // CreatedPlayer apply (EASHL club setup): reads gd+0xA4 once, at 0x83217174.
 extern "C" REX_FUNC(sub_832170E0) {
   const uint32_t gd = REX_LOAD_U32(kGameData);
-  if (!Aliased() || !gd) return __imp__sub_832170E0(ctx, base);
-  WithFreeIndex(base, gd, [&] { __imp__sub_832170E0(ctx, base); });
+  nhl::online::LogLineupChange(base, "before CreatedPlayer apply");
+  if (!Aliased() || !gd) __imp__sub_832170E0(ctx, base);
+  else WithFreeIndex(base, gd, [&] { __imp__sub_832170E0(ctx, base); });
+  nhl::online::LogLineupChange(base, "after CreatedPlayer apply");
 }
 
 // Drop handler (r3 QueueManager, r4 dropped slot).

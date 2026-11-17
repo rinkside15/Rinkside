@@ -27,6 +27,11 @@
 #   -ClubRulesOff    Player1 turns OTP Club Rules off on the create screen (5 on 5 only)
 #   -Picks "a,b,c"   with -ClubRulesOff: Players 1-3's Position Lock rows (Any 0, C 1 ... G 6; default "5,3,1":
 #                    LD, LW, C). Every copy must also hold the same lineup (who is in which entry).
+#   -P3Goalie        Club Rules on: Player3 readies at G (alone on the right) instead of C; he must be held to the goalie (18)
+#   -P3Idle <s>      Club Rules on: Player3 moves to his row (C, or G with -P3Goalie) but never readies; the side
+#                    select countdown (<s> seconds, RINKSIDE_TEST_READY_COUNTDOWN) runs out and the game places him
+#                    (as a player who joined at the end). (Pressing nothing at all leaves him out of the match.)
+#                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
@@ -50,6 +55,8 @@ param(
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
     [switch]$ClubRulesOff,
+    [switch]$P3Goalie,
+    [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
     [string]$Sides = "L,L,R"
 )
@@ -171,6 +178,7 @@ try {
     $env:NHL_LOG_ASSET_OPENS = "1"   # the screens the steps wait for
     $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\online_local.ps1)
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
+    if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
@@ -357,11 +365,13 @@ try {
             if (-not $any) { Verdict "Player1's walk RW > LD ($expected)" (($rows -join " ") -eq $expected) "rows $($rows -join ' ')" } else { Say "Player1's walk rows: $($rows -join ' ')" }
             Verdict "no player in two rows of Player1's side select" ($twice.Count -eq 0) ($twice -join "; ")
             Until "Player1 ready at LD" 15 { (LogFrom 1 $p1) -match "data = P=\d+;USER_NAME=Player1" }
-            Send 3 $(if ($any) { @("RIGHT", "wait 1500", "DOWN", "wait 1200", "A") } else { @("RIGHT", "wait 1500", "A") })
-            Pause 3
+            $p3Down = if ($P3Goalie) { 5 + $any } elseif ($any) { 1 } else { 0 }   # C, or G (the side's last row)
+            $p3Moves = @("RIGHT", "wait 1500"); for ($i = 0; $i -lt $p3Down; $i++) { $p3Moves += @("DOWN", "wait 1200") }
+            Send 3 ($p3Moves + @("shot p_02_p3_pick") + $(if ($P3Idle) { @() } else { @("A") }))   # -P3Idle: no Ready
+            Pause (3 + 1.2 * $p3Down)   # Player3 readies only after his DOWNs; a Ready Team before that is ignored
             Shots "03_lineup"
-            Send 2 @("A"); Send 3 @("A")   # captains: Ready Team
-            Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 C), captains ready"
+            Send 2 @("A"); if (-not $P3Idle) { Send 3 @("A") }   # captains: Ready Team
+            Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 $(if ($P3Goalie) { 'G' } else { 'C' })), captains ready"
         }
         $end = $clock.Elapsed.TotalSeconds + 150; $skip = 0; $loaded = $false; $played = $false
         while ($clock.Elapsed.TotalSeconds -lt $end) {
@@ -388,7 +398,12 @@ try {
         # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
-        $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = 1 }
+        $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = $(if ($P3Goalie) { 18 } else { 1 }) }
+        if ($P3Idle) {   # the row the countdown placed him at (a goalie: 18 or 19)
+            $placed = [regex]::Match((LogFrom 1 $mFrom[1]), "\[lineup\] pick: Player3 (\w+)").Groups[1].Value
+            $want["=Player3"] = @{ C = "1"; RW = "2"; LW = "0"; RD = "13"; LD = "12"; G = "1[89]" }[$placed]
+            Say "Player3 placed by the countdown at '$placed'"
+        }
         if ($ClubRulesOff) {   # a row's player (Any: none, -1)
             $rowPlayer = @(-1, 1, 2, 0, 13, 12, 18)
             $want = @{ "=Player1" = $rowPlayer[$pickRow[1]]; "=Player2" = $rowPlayer[$pickRow[2]]; "=Player3" = $rowPlayer[$pickRow[3]] }
