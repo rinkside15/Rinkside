@@ -97,7 +97,8 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_SKATERS` | `ShowSkaters` | `3` (rigs): the first session this copy creates is 3 on 3. |
 | `NHL_3V3` | `three_on_three.cpp` | `1` forces 3 on 3 in any mode (dev). |
 | `NHL_3V3_OUTDOOR_ICE` | `three_on_three.cpp` | `0` turns the ice decal fix off. |
-| `NHL_LOBBY_POSITIONS` | `lobby_positions.cpp` | `0` turns position placement off (lineups still logged). |
+| `NHL_LOBBY_POSITIONS` | `lobby_positions.cpp` | `0` turns position placement and the Club Rules on goalie correction off (lineups still logged). |
+| `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | `1` enables repeat-on-Empty for the 2-player comm (off by default). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
@@ -361,7 +362,21 @@ With the native Club Rules exchange disabled in lobby sessions (section 3), noth
 3. Lineup location: `u32[0x83BFE99C]` (game data `gd`), team lineup `u32[gd + 0x68 + 4*team]`, six 48-byte entries; entry +0 owner
    (0xFFFFFFFF CPU, 0 local, index<<8 remote), +4 gamertag.
 `nhl::online::LogLineup(base, why)` is the public logger, called from `c1_capture.cpp` at each match's first faceoff.
+`nhl::online::LogLineupChange(base, why)` logs both lineups when a human's entry, owner or held player changed; `observer_alias.cpp`
+calls it around the type-2 receiver `sub_832122C8` ("before/after exchange") and CreatedPlayer apply `sub_832170E0`.
 Sim relevance: **sim** (changes the lineup on every copy alike, from arbitrated picks); runs at setup, not per tick.
+
+Club Rules **on** (EASHL lobby sessions): humans keep their join-order entry and the game's own EASHL setup holds them.
+`sub_832170E0` (CreatedPlayer apply) sets each human's held player (lineup `+0x28` and player object `+108` via `sub_8313DC90`)
+from `sub_83147D20(_, position, team data)`, a byte of the team's line setup per position: G 0 `+38086`, LD 1 `+38048`,
+RD 2 `+38049`, LW 3 `+38036`, C 4 `+38037`, RW 5 `+38038` (rig: G 18, LD 12, RD 13, LW 0, C 1, RW 2; player logs: G 18 or 19).
+Call sites `0x832173C8` (record loop) and `0x832175A0` (lineup loop). A 2026-11-16 player log had a G pick looked up to 0 (the LW's
+player): six skaters and an empty net on every copy; why the byte (or his position) was wrong is not known. The hook on
+`sub_83147D20` (those two call sites only) logs every lookup (`[lineup] position G -> roster 18 (team data ..., from ...)`) and turns a
+G lookup that is not 18 or 19 into 18, the starting goalie (`[lineup] G looked up to roster N ...: held to 18`, a warning); every copy
+makes the same lookup on the same data. Off with `NHL_LOBBY_POSITIONS=0`. `NHL_TEST_GOALIE_LOOKUP=<n>` (rig) makes every G lookup
+there answer `n` first (0 reproduces the report). Rig: `three_humans.ps1 -P3Goalie` with `NHL_TEST_GOALIE_LOOKUP=0` set
+(with `NHL_LOBBY_POSITIONS=0` too, Player3 plays a skater).
 
 ---
 

@@ -736,7 +736,7 @@ and the headers listed in section 12 were read in full.
 | `src/online/gmc_fixes.cpp` | `sub_8298A438 sub_82A2ED68 sub_82A57778 sub_82A5C4D0 sub_82B1FAC8 sub_82E27EC0 sub_8316D6B8 sub_831746E0 sub_83193BA0 sub_831D0FF8` |
 | `src/online/gmc_trace.cpp` | 17 league-reply functions `sub_82983458 ... sub_831AF0F0` (`NHL_GMC_TRACE`) |
 | `src/online/hut_goalie.cpp`, `hut_store.cpp` | `sub_82FCF050`; `sub_82F74128` |
-| `src/online/lobby_positions.cpp` | `sub_8313D6F0` |
+| `src/online/lobby_positions.cpp` | `sub_8313D6F0 sub_83147D20` |
 | `src/online/match_rules.cpp` | `sub_8313A320 sub_8313A340 sub_831408C0 sub_83481650` |
 | `src/online/observer.cpp` | 31 functions in `0x8313xxxx`-`0x8331xxxx` (netcode, queue manager, StartMatch `sub_8313E798`, multi comm `sub_83210B60`, ...) |
 | `src/online/observer_alias.cpp`, `observer_feed.cpp`, `observer_join.cpp`, `observer_versus.cpp` | `sub_831423E0 sub_832122C8 sub_832170E0 sub_8360C910`; `sub_83367988`; `sub_8330C830 sub_8337D6E0 sub_83426430`; `sub_83210EE8` |
