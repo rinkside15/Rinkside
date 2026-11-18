@@ -81,11 +81,19 @@ KIT_CARD_PICTURES = {
 }
 
 
+# Files the game has no kind of: made whole (one DATA step) from a game file of the folder.
+NEW_FILES = {
+    "db/teams32.txt": "db/nhlng-meta.xml",  # the 32-team roster's marker (tools/bagm32_roster.py)
+}
+
+
 def template_for(game, rel):
     """The game file a new file of `rel`'s kind is made from (see the notes above), or None."""
     import re
     if rel in KIT_CARD_PICTURES:
         return KIT_CARD_PICTURES[rel]
+    if rel in NEW_FILES:
+        return NEW_FILES[rel]
     m = re.fullmatch(r"(fe/ion/artassets/playerheads(?:small)?)/[^/]+/p\d+\.big", rel)
     if m:
         return f"{m.group(1)}/p0_4000/p100.big"
