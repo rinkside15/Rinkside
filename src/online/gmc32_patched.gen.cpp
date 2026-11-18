@@ -46734,7 +46734,8 @@ loc_831FA28C:
 	// addi r27,r27,4
 	ctx.r27.s64 = ctx.r27.s64 + 4;
 	// cmpwi cr6,r27,120
-	ctx.cr6.compare<int32_t>(ctx.r27.s32, 120, ctx.xer);
+	// [gmc32] Team Select panels: 32 teams (4 bytes each)
+	ctx.cr6.compare<int32_t>(ctx.r27.s32, (GMC32(120, 128)), ctx.xer);
 	// blt cr6,0x831f9e78
 	if (ctx.cr6.lt) goto loc_831F9E78;
 	// mr r3,r24

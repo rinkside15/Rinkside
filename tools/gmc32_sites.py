@@ -251,6 +251,7 @@ STAGE_C = [
     count(0x831F9D84, "cmpwi cr6,r31,29", 29, 31, "GM Connected: NHL teams 0-31"),
     count(0x831F9DC4, "li r31,30", 30, 32, "GM Connected: farm teams from 32"),
     count(0x831F9E08, "cmpwi cr6,r31,59", 59, 63, "GM Connected: farm teams to 63"),
+    count(0x831FA298, "cmpwi cr6,r27,120", 120, 128, "Team Select panels: 32 teams (4 bytes each)"),
     count(0x831C1824, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
     count(0x831C1A34, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
     count(0x831C2000, "cmpwi cr6,r31,60", 60, 64, "GM Connected: league teams 0-63"),
