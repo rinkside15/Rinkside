@@ -17,8 +17,9 @@ needs, as the Puck Peak Legacy Updater's PS3 game patch does (legacy_roster/game
   spare players), under the parent's rights on two-way deals;
 - the AHL's clubs in their 2026-27 divisions and the AHL's real 2026-27 calendar of 32 clubs (ahlschedule,
   AJKN, teams by farm place: slot - 32, Coachella Valley 30, Henderson 31);
-- in db/nhlng-meta.xml: leaguestates.value 32 bits (the human teams of a Season are a bit per team: Vegas is
-  bit 31), the proteam's six bits, the calendar tables' room.
+- in db/nhlng-meta.xml: the proteam's six bits and the calendar tables' room. The league tables stay as they
+  are: saved leagues are read with them. Vegas's human-team bit, which a league's 31-bit state cannot hold, is
+  rebuilt by the game (src/online/bagm32.cpp).
 
 The All-Star game is left out (no team-against-itself row): its teams would come from Seattle's and
 Vegas's slots.
@@ -53,7 +54,9 @@ SCHEDULE_ROW = ("XpWK", "fdgg", "iwsK", "pLKJ", "qEfv", "qkhY", "rOMv")   # roun
 # the team's look a farm club takes from its parent (the game has no Coachella Valley / Henderson art)
 LOOK_FIELDS = ("rnOl", "aDub", "XZtS", "QmTT", "Nzao", "ylSM", "RPbr", "AmXZ", "jeqM", "QWUE", "dfLX", "mHCi",
                "FvEq", "sgrR", "ucaK", "ztft", "wzfn", "tjNg", "spwD", "pZUY", "RUmN", "iHzu", "UUTA")
-META_BITS = {("leaguestates", "value"): (0, 2 ** 32 - 1), ("exhibitionplayerbiotable", "proteam"): (0, 32)}
+# Only the roster's own table changes: a league table's layout is how existing Season / Be a GM saves are read (their
+# leaguestates.value stays 31 bits; Vegas's human-team bit is rebuilt in src/online/bagm32.cpp)
+META_BITS = {("exhibitionplayerbiotable", "proteam"): (0, 32)}
 # extra rows on top of the game's own 1,231 (Puck Peak's META_ROWS): the room stage S gives
 META_ROWS = {"nhlschedule": CALENDAR_ROOM - 1231, "nhlfutureschedule": CALENDAR_ROOM - 1231}
 
@@ -342,8 +345,7 @@ def main():
     check._parse_db(out)
     marker = db_path.with_name("teams32.txt")      # the game reads it: offline leagues get 32 teams
     for path, data in ((db_path, out), (meta_path, meta.encode("utf-8")),
-                       (marker, b"32 NHL teams: tools/bagm32_roster.py
-")):
+                       (marker, b"32 NHL teams: tools/bagm32_roster.py\n")):
         path.unlink(missing_ok=True)                 # a hard link into another game folder stays as it was
         path.write_bytes(data)
         print(f"wrote {path} ({len(data)} bytes)")
