@@ -377,7 +377,10 @@ Behaviours by feature:
   values are skipped) and answers with the refreshed view. The view carries `pad_values`
   (every integer key, defaults when unset), `pad_remap`, `pad_mute_p2`. Sliders save on
   release. E2E: `node scripts/launcher_controller_test.mjs <rinkside.exe> <run dir>`
-  (WebView2 over DevTools, throwaway install, screenshots in both themes).
+  (WebView2 over DevTools, throwaway install, screenshots in both themes; also wheels a
+  remap dropdown to its last option with real mouse input). Launcher dropdowns close when the
+  page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
+  `overscroll-behavior: contain`).
   Re-read every 2 s because the F1 menu edits the same file. Takes effect on next game start.
 - Linux runner settings: `runner`, `proton_dir`, `set_runner`, `runner_note`.
 - Friends: polled every 15 s while the list is open, 60 s otherwise (`poll_friends`);

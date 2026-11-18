@@ -143,6 +143,34 @@ try {
     readIni().pad_remap.startsWith("Y,B,X,Y,LT") && (await label("#padRemapPreset")) === "Custom",
     readIni().pad_remap + " / preset label: " + (await label("#padRemapPreset")));
 
+  // A remap list is taller than the menu, so a player wheels down it: real wheel input over
+  // the open menu must scroll it, leave it open, and let the bottom option be picked.
+  await sleep(1000);
+  await js(`const b = document.querySelector("#remapA .select-btn"); b.scrollIntoView({ block: "center" });
+    await new Promise((r) => setTimeout(r, 250)); b.click(); await new Promise((r) => setTimeout(r, 300));`);
+  const box = await js(`const m = document.querySelector(".menu:not(.closing)"); if (!m) return null;
+    const r = m.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, overflow: m.scrollHeight > m.clientHeight };`);
+  step("remap menu opens and overflows", !!box && box.overflow, JSON.stringify(box));
+  const pageY = await js(`return scrollY;`);
+  for (let i = 0; i < 6 && box; i++) {
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: 120 });
+    await sleep(120);
+  }
+  await sleep(300);
+  const after = await js(`const m = document.querySelector(".menu:not(.closing)");
+    return m ? { top: m.scrollTop, max: m.scrollHeight - m.clientHeight } : null;`);
+  step("wheel scrolls the menu to its end and it stays open", !!after && after.top > 0 && after.top >= after.max - 1, JSON.stringify(after));
+  step("wheel past the end leaves the page still", (await js(`return scrollY;`)) === pageY);
+  await shot("3a-remap-menu-scrolled");
+  if (after) {
+    const last = await js(`const o = [...document.querySelectorAll(".menu:not(.closing) button[data-i]")].pop();
+      const r = o.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: last.x, y: last.y, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: last.x, y: last.y, button: "left", clickCount: 1 });
+    await sleep(400);
+  }
+  step("bottom option picked: A -> D-pad right", readIni().pad_remap.startsWith("DPAD_RIGHT,B,"), readIni().pad_remap);
+
   await js(`const r = padRumble; r.scrollIntoView({ block: "center" }); r.value = "40";
     r.dispatchEvent(new Event("input")); r.dispatchEvent(new Event("change"));
     await new Promise((x) => setTimeout(x, 400));`);

@@ -196,7 +196,9 @@
     openMenu.menu._key(e);
   });
   addEventListener("resize", closeMenu);
-  document.addEventListener("scroll", closeMenu, true);
+  // The page scrolling drags the button away from its menu, so close; the menu scrolling its
+  // own long list (the remap rows) must not.
+  document.addEventListener("scroll", (e) => { if (openMenu && !openMenu.menu.contains(e.target)) closeMenu(); }, true);
 
   // A segmented choice with a sliding block of ink.
   function Seg(host, items, onPick) {
