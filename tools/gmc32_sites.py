@@ -228,9 +228,11 @@ STAGES["N"] = STAGE_N
 STAGE_L = [
     count(0x82A1EE88, "cmpwi cr6,r31,61", 61, 63, "farm list: numbers 32-63"),
     count(0x82A1EF3C, "li r4,7", 7, 8, "farm Pacific: 8 clubs"),
-    before(0x82A1EF3C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 62);", "farm Pacific: 62 8th"),
+    before(0x82A1EF3C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, nhl_gmc32_offline ? 234 : 62);",
+           "farm Pacific: Coachella Valley 8th (the roster's slot 234 offline, key 62 in GM Connected)"),
     count(0x82A1F00C, "li r4,7", 7, 8, "farm North: 8 clubs"),
-    before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 63);", "farm North: 63 8th"),
+    before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, nhl_gmc32_offline ? 235 : 63);",
+           "farm North: Henderson 8th (the roster's slot 235 offline, key 63 in GM Connected)"),
     count(0x82A1F068, "cmpwi cr6,r31,61", 61, 63, "farm places 0-31"),
 ]
 STAGES["L"] = STAGE_L
@@ -299,10 +301,10 @@ STAGE_K = [
     # order's post (0x82A2ED68) wrote past its table and crashed. In GM Connected the 16 worst teams of
     # the standings are the lottery's and the 16 best pick 17-32 (in the game's own order of them).
     replace(0x82B74514, "bne cr6,0x82b74540",
-            "if (!nhl_gmc32 && !ctx.cr6.eq) goto loc_82B74540;",
+            "if (!(nhl_gmc32 && !nhl_gmc32_offline) && !ctx.cr6.eq) goto loc_82B74540;",
             "GM Connected's draft lottery: the 16 worst teams of the standings"),
     replace(0x82B74778, "beq cr6,0x82b747f4",
-            "if (!nhl_gmc32 && ctx.cr6.eq) goto loc_82B747F4;",
+            "if (!(nhl_gmc32 && !nhl_gmc32_offline) && ctx.cr6.eq) goto loc_82B747F4;",
             "GM Connected's draft: the 16 best teams of the standings pick 17-32"),
     count(0x82B6F4EC, "li r28,210", 210, 224, "CPU draft: 7 x 32 picks"),
     count(0x82B6AAF0, "li r4,30", 30, 32, "a team flag per team (r1+160, room for 32 before r1+192)"),
@@ -319,9 +321,10 @@ STAGES["K"] = STAGE_K
 # --- The mode switch: an offline league's set-up (its NHL list written in code) turns 32-team mode off. --------
 STAGE_MODE = [
     before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",
-           "the front end opens a mode: GM Connected's series (kind 5) has 32 NHL teams"),
-    before(0x82B28FB0, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
-    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
+           "the front end opens a mode: GM Connected's series (kind 5) and, with the 32-team roster, the offline "
+           "modes' have 32 NHL teams"),
+    before(0x82B28FB0, "mflr r12", "nhl_gmc32_setup(0x82B28FB0, uint32_t(ctx.lr));", "a league is set up"),
+    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_setup(0x82B3DFC8, uint32_t(ctx.lr));", "a league is set up"),
 ]
 STAGES["mode"] = STAGE_MODE
 
@@ -515,3 +518,42 @@ if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dro
     ]
 if os.environ.get("GMC32_PROBES"):
     STAGES["probes"] = [probe(int(a, 16)) for a in open(os.environ["GMC32_PROBES"]).read().split()]
+
+
+# --- Offline Season, Be a GM and Be a Pro with 32 teams (docs/bagm-32-teams.md, tools/bagm32_roster.py) ----------
+# Stage S: the game gives a roster's tables a room of its own from a table of (table, rows) pairs at 0x820574E0
+# (read-only data; 0x82A07E58 sets them, whatever db/nhlng.db says): nhlfutureschedule (97) and nhlschedule (98) get 1,291 rows,
+# and a 32-team calendar is 1,344 games. With the 32-team roster they get 1,345 (Puck Peak's stage S).
+# Stage I: a league's season calendar (0x82B3B028) is a buffer of 1,350 games of 0x1c bytes, and the NHL's
+# preseason is added after the season's games without a limit: 1,344 + 4 x 28 ran past it. Room for 1,464.
+STAGE_OFFLINE = [
+    # the pairs are read-only data: the setter's load of a pair's rows answers for the two calendars
+    replace(0x82A07ED8, "lwz r4,0(r30)",
+            "ctx.r4.u64 = nhl_gmc32_room(REX_LOAD_U32(ctx.r30.u32 - 4), REX_LOAD_U32(ctx.r30.u32));",
+            "roster rooms: the calendars hold 1,345 games"),
+    replace(0x82A07F20, "lwz r4,0(r30)",
+            "ctx.r4.u64 = nhl_gmc32_room(REX_LOAD_U32(ctx.r30.u32 - 4), REX_LOAD_U32(ctx.r30.u32));",
+            "roster rooms: the calendars hold 1,345 games"),
+    imm(0x82B3B234, "ori r3,r3,37800", 37800, 1464 * 28, "season calendar: room for 1,464 games (with the preseason)"),
+    imm(0x82B3B244, "li r10,1350", 1350, 1464, "season calendar: clear all 1,464"),
+]
+STAGES["offline"] = STAGE_OFFLINE
+
+# Stage W: "which team is this player on" asks the league's roster table for a row with this player and a team
+# key below 60 (0x82A1A3A0 with its mode thunks at 0x82A259B0.., and 0x82A1AAD0). Coachella Valley's and
+# Henderson's players (keys 62 / 63) were on no team: their shootout had no shooters (the advance never ended)
+# and a Be a Pro career of theirs had no team (Puck Peak's stage W).
+STAGE_W = [
+    count(0x82A1A93C, "li r4,60", 60, 64, "a player's team: a key of the league's 64"),
+    count(0x82A1AB30, "li r4,60", 60, 64, "a player's team: a key of the league's 64"),
+]
+STAGES["W"] = STAGE_W
+
+if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without any loops for ever)
+    STAGES["dev"] = [
+        before(0x8298DF00, "mflr r12",
+               "{ static int n = 0; if (n++ < 3) { nhl_gmc32_note(0x8298DF00, REX_LOAD_U32(ctx.r3.u32 + 212), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8952)); nhl_gmc32_note(0x8298DF03, ctx.r3.u32, 0); nhl_gmc32_note(0x8298DF01, REX_LOAD_U32(ctx.r3.u32 + 200), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8940)); nhl_gmc32_note(0x8298DF02, REX_LOAD_U32(ctx.r3.u32 + 204), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8944)); } }"),
+    ]

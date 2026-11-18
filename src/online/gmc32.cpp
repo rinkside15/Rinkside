@@ -21,9 +21,14 @@
 #include "generated/default/nhllegacy_init.h"
 
 extern "C" int nhl_gmc32 = 0;
+extern "C" int nhl_gmc32_offline = 0;
 
 namespace {
 constexpr uint32_t kGmcSeries = 5;  // sub_82A731E0's kind for GM Connected
+bool g_roster32 = false;            // nhl_gmc32_roster
+// The roster rooms (sub_82A07E58 reads (table, rows) pairs): nhlfutureschedule (97), nhlschedule (98).
+constexpr uint32_t kFutureSchedule = 97, kSchedule = 98;
+constexpr uint32_t kRoom32 = 1345;  // 32 x 84 / 2 games and a spare row
 }  // namespace
 
 namespace {
@@ -41,7 +46,7 @@ extern "C" void nhl_gmc32_enter() {
     nhl_gmc32 = Forced();
     return;
   }
-  if (!nhl_gmc32) REXLOG_INFO("[gmc32] GM Connected: 32 NHL teams");
+  if (!nhl_gmc32) REXLOG_INFO("[gmc32] 32 NHL teams ({})", nhl_gmc32_offline ? "an offline league" : "GM Connected");
   nhl_gmc32 = 1;
 }
 
@@ -50,7 +55,7 @@ extern "C" void nhl_gmc32_leave() {
     nhl_gmc32 = Forced();
     return;
   }
-  if (nhl_gmc32) REXLOG_INFO("[gmc32] an offline league: 30 NHL teams");
+  if (nhl_gmc32) REXLOG_INFO("[gmc32] 30 NHL teams");
   nhl_gmc32 = 0;
 }
 
@@ -79,6 +84,50 @@ extern "C" void nhl_gmc32_note(uint32_t what, uint32_t a, uint32_t b) {
 // *0x83BD9784) when a mode opens; GM Connected's is kind 5. Its NHL competition is written in code
 // (sub_82A1E910), so the mode has to be set before it is made.
 extern "C" void nhl_gmc32_series(uint32_t kind) {
-  if (kind == kGmcSeries) nhl_gmc32_enter();
-  else nhl_gmc32_leave();
+  REXLOG_INFO("[gmc32] series kind {} (roster of 32: {})", kind, g_roster32);
+  if (kind == kGmcSeries) {
+    nhl_gmc32_offline = 0;
+    nhl_gmc32_enter();
+  } else if (g_roster32) {
+    nhl_gmc32_offline = 1;
+    nhl_gmc32_enter();
+  } else {
+    nhl_gmc32_offline = 0;
+    nhl_gmc32_leave();
+  }
+}
+
+extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr) {
+  REXLOG_INFO("[gmc32] league set-up sub_{:08X} from {:08X} (mode {}, offline {})", function, lr, nhl_gmc32,
+              nhl_gmc32_offline);
+}
+
+extern "C" void nhl_gmc32_roster(bool ready) {
+  g_roster32 = ready;
+  if (ready) REXLOG_INFO("[gmc32] the roster has 32 NHL teams: offline leagues get them");
+}
+
+extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows) {
+  return g_roster32 && (table == kFutureSchedule || table == kSchedule) ? kRoom32 : rows;
+}
+
+// sub_82B1B9D8(r3 = a League): a saved league is loaded. Its teams are rebuilt from its own states (20: how
+// many, 21: the first key) into the team list at +16 (a count, then the keys). The NHL's (first key 0) says
+// how many NHL teams the league was made with: one saved before the 32-team roster has 30, and the 32-team
+// counts would read teams it does not have, so it keeps playing with 30 (docs/bagm-32-teams.md).
+REX_EXTERN(__imp__sub_82B1B9D8);
+extern "C" REX_FUNC(sub_82B1B9D8) {
+  const uint32_t league = ctx.r3.u32;
+  __imp__sub_82B1B9D8(ctx, base);
+  if (nhl_gmc32 && !nhl_gmc32_offline) return;  // GM Connected: the service's teams
+  const uint32_t count = REX_LOAD_U32(league + 16), first = count ? REX_LOAD_U32(league + 20) : 1;
+  if (first != 0 || (count != 30 && count != 32)) return;  // not the NHL
+  REXLOG_INFO("[gmc32] a saved league with {} NHL teams is loaded", count);
+  if (count == 30) {
+    nhl_gmc32_offline = 0;
+    nhl_gmc32_leave();
+  } else if (g_roster32) {
+    nhl_gmc32_offline = 1;
+    nhl_gmc32_enter();
+  }
 }

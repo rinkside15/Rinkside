@@ -1,0 +1,67 @@
+// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation.
+//
+// sub_829896A0(r3 = the simulation, r4) plays one event of a simulated game: it lists the positions
+// (0 C, 1 LW, 2 RW, 3 LD, 4 RD) of the attacking side's players on the ice into five slots and
+// sub_82A5C0E8 draws slots until it finds a filled one. A side with no skater at any of those
+// positions has none filled and the draw never ends: the advance hangs on that day. Then the event
+// is left out (as sub_8298A438's guard in gmc_fixes.cpp does for a side with nobody on the ice).
+
+#include <cstdint>
+
+#include <rex/logging.h>
+#include <rex/types.h>
+
+#include "generated/default/nhllegacy_init.h"
+
+namespace {
+constexpr uint32_t kSide = 18092;       // the attacking side (0 / 1)
+constexpr uint32_t kOnIce = 4509 * 4;   // players on the ice, a word per side
+constexpr uint32_t kPlayers = 4491 * 4; // six player pointers per side; a player's position at +16
+constexpr uint32_t kTeam = 200;         // a side's block (8740 bytes each) starts with its team key
+}  // namespace
+
+REX_EXTERN(__imp__sub_829896A0);
+extern "C" REX_FUNC(sub_829896A0) {
+  const uint32_t sim = ctx.r3.u32;
+  const uint32_t side = REX_LOAD_U32(sim + kSide);
+  if (side < 2) {
+    const int32_t on_ice = int32_t(REX_LOAD_U32(sim + kOnIce + side * 4));
+    bool any = false;
+    for (int32_t i = 0; i < on_ice && i < 6 && !any; ++i) {
+      const uint32_t player = REX_LOAD_U32(sim + kPlayers + (side * 6 + i) * 4);
+      const int32_t position = player ? int32_t(REX_LOAD_U32(player + 16)) : -1;
+      any = position >= 0 && position <= 4;
+    }
+    if (!any) {
+      static int logged = 0;
+      if (logged++ < 20)
+        REXLOG_WARN("[bagm32] simulation: side {} (team {}) has no skater on the ice ({} players); event skipped",
+                    side, REX_LOAD_U32(sim + kTeam + side * 8740), on_ice);
+      ctx.r3.u64 = 0;
+      return;
+    }
+  }
+  __imp__sub_829896A0(ctx, base);
+}
+
+// sub_8298DF00(r3 = the simulation, ...) plays a round of a simulated shootout and answers whether it is
+// still tied; sub_82997498 calls it again for as long as it is. The rounds are as many as the side with the
+// fewer shooters has (a side's block +12, the shooters' numbers from +376), so a side with none ties every
+// round and the advance never ends (seen with Coachella Valley, a farm club of the 32-team league, on 2
+// October). Such a side gets the list the game itself gives a team without a shootout order
+// (sub_82978D20): its players 0-17.
+REX_EXTERN(__imp__sub_8298DF00);
+extern "C" REX_FUNC(sub_8298DF00) {
+  const uint32_t sim = ctx.r3.u32;
+  for (uint32_t side = 0; side < 2; ++side) {
+    const uint32_t block = sim + kTeam + side * 8740;
+    if (int32_t(REX_LOAD_U32(block + 12)) > 0 || int32_t(REX_LOAD_U32(block + 4)) <= 0) continue;
+    static int logged = 0;
+    if (logged++ < 20)
+      REXLOG_WARN("[bagm32] simulation: side {} (team {}) has no shootout shooters; it gets its players 0-17", side,
+                  REX_LOAD_U32(block));
+    for (uint32_t i = 0; i < 18; ++i) REX_STORE_U32(block + 376 + i * 4, i);
+    REX_STORE_U32(block + 12, 18);
+  }
+  __imp__sub_8298DF00(ctx, base);
+}
