@@ -30,8 +30,10 @@ public class UltimateTeamHost : IServerProvider
             var staticDir = Path.Combine(hutDir, "Static");
             LoadStaticTables(connectionString, staticDir);
             FillConsumableAttributes(connectionString);
+            RenumberLogoCards(connectionString);
             UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
             UltimateTeam.KitUniforms = LoadKitUniforms(connectionString);
+            UltimateTeam.BadgeTeams = LoadBadgeTeams(connectionString);
             UltimateTeam.Initialize(connectionString, new UltimateTeamHost());
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
@@ -89,7 +91,34 @@ public class UltimateTeamHost : IServerProvider
         return numbers;
     }
 
-    // Each NHL team's home and away jersey numbers (fcc_kituniforms, tools/hut_cards.py).
+    // A logo card was 6000000 + its team; it is 6000000 + its team's art id now (fcc_badges,
+    // tools/hut_cards.py), as My Collection draws its picture from it. Owned logo cards of the old
+    // numbering get the new one (an NHL team's is unchanged), before the sandbox grant would
+    // give the club the new card a second time.
+    private static void RenumberLogoCards(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+            "UPDATE hut_cards h SET db_id = b.carddbid FROM fcc_badges b " +
+            "  WHERE h.sub_type = 13 AND h.team_id = b.teamid AND h.db_id = 6000000 + h.team_id AND h.db_id <> b.carddbid; " +
+            "END IF; END $$", conn);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static Dictionary<uint, uint> LoadBadgeTeams(string connectionString)
+    {
+        var teams = new Dictionary<uint, uint>();
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand("SELECT carddbid, teamid FROM fcc_badges", conn);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) teams[(uint)reader.GetInt64(0)] = (uint)reader.GetInt32(1);
+        return teams;
+    }
+
+    // Each team's home and away jersey numbers (fcc_kituniforms, tools/hut_cards.py).
     private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
     {
         var uniforms = new Dictionary<uint, (uint, uint)>();

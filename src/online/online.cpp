@@ -2816,7 +2816,8 @@ extern "C" REX_FUNC(sub_82F999D0) {
 // sub_82FE5670(club, card id, DBID, kind, &info) describes a card for My Collection; its
 // picture is info's ASSET_ID (+80, a string), which the game leaves "0" for a custom card,
 // so every logo card showed the Ducks' logo (asset 0) and every jersey card a blank jersey.
-// A logo card's (6000000 + team) is its team's; a jersey card's (6300000 + team home,
+// A logo card's (6000000 + its team's art id: the server numbers them so, tools/hut_cards.py)
+// is that logo; a jersey card's (6300000 + team home,
 // 6400000 + team away) is its jersey's picture (fe/ion/artassets/jerseys/jersey_*), named by
 // the game from its team and asset (info +140: the jersey's number, see sub_82F999D0) as its
 // kit details do (sub_82F720E0(team, asset, &name, size)).

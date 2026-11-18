@@ -1,43 +1,7 @@
---
--- PostgreSQL database dump
---
-
-\restrict TShm8qjtFl8cupNXJMk4pDiNJQ7o9TshxqOnMXuehqXtiA8WgYfAZQ9sOc52PWB
-
--- Dumped from database version 18.3
--- Dumped by pg_dump version 18.3
-
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
-
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
---
--- Name: fcc12_leagues; Type: TABLE; Schema: public; Owner: postgres
---
-
 CREATE TABLE public.fcc12_leagues (
     teamid integer,
     leagueid integer
 );
-
-
-ALTER TABLE public.fcc12_leagues OWNER TO postgres;
-
---
--- Data for Name: fcc12_leagues; Type: TABLE DATA; Schema: public; Owner: postgres
---
 
 COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 0	0
@@ -114,8 +78,8 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 71	2
 72	2
 73	2
-74	3
-75	3
+74	2
+75	2
 76	3
 77	3
 78	3
@@ -128,9 +92,9 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 85	3
 86	3
 87	3
-88	4
-89	4
-90	4
+88	3
+89	3
+90	3
 91	4
 92	4
 93	4
@@ -142,9 +106,9 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 99	4
 100	4
 101	4
-102	5
-103	5
-104	5
+102	4
+103	4
+104	4
 105	5
 106	5
 107	5
@@ -156,9 +120,9 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 113	5
 114	5
 115	5
-116	6
-117	6
-118	6
+116	5
+117	5
+118	5
 119	6
 120	6
 121	6
@@ -168,94 +132,90 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 125	6
 126	6
 127	6
-128	7
-129	7
-130	7
+128	6
+129	6
+130	6
 131	7
 132	7
-133	7
-134	7
-135	7
-136	7
-137	7
-138	7
-139	7
-140	7
-141	7
-142	7
-143	7
-144	7
-145	7
-146	7
-147	7
-148	7
+133	8
+134	8
+135	8
+136	8
+137	8
+138	8
+139	8
+140	8
+141	8
+142	8
+143	8
+144	8
+145	8
+146	8
+147	8
+148	8
 149	8
 150	8
 151	8
 152	8
 153	8
-154	8
-155	8
-156	8
-157	8
-158	8
-159	8
-160	8
-161	8
-162	8
-163	8
-164	8
-165	8
-166	8
-167	8
-168	8
+154	9
+155	9
+156	9
+157	9
+158	9
+159	9
+160	9
+161	9
+162	9
+163	9
+164	9
+165	9
+166	9
+167	9
+168	9
 169	9
 170	9
 171	9
 172	9
 173	9
-174	9
-175	9
-176	9
-177	9
-178	9
-179	9
-180	9
-181	9
-182	9
-183	9
-184	9
-185	9
+174	10
+175	10
+176	10
+177	10
+178	10
+179	10
+180	10
+181	10
+182	10
+183	10
+184	10
+185	10
 186	10
 187	10
 188	10
 189	10
 190	10
 191	10
-192	10
-193	10
-194	10
-195	10
-196	10
-197	10
-198	10
-199	10
-200	10
-201	10
-202	10
-203	10
-204	10
-205	10
-206	10
-207	10
+192	11
+193	11
+194	11
+195	11
+196	11
+197	11
+198	11
+199	11
+200	11
+201	11
+202	11
+203	11
+204	11
+205	11
+206	11
+207	11
 208	11
 209	11
+210	11
+211	11
+212	11
+213	11
 \.
-
-
---
--- PostgreSQL database dump complete
---
-
-\unrestrict TShm8qjtFl8cupNXJMk4pDiNJQ7o9TshxqOnMXuehqXtiA8WgYfAZQ9sOc52PWB
-
