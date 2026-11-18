@@ -264,7 +264,10 @@ else `ZamboniTopology`.
 **Direct creation.** `CreateGameAsync` (friend games; `LobbyDropInSettings` adds `Ranked` to a mode-3 session with
 `ClubRules=1` and no practice club, because the game runs its drop-in setup only for ranked games with club rules
 (`nhlsideselectscreen`, per the code comment)); `ResetDedicatedServerAsync` (always `Dedicated`; used by the EASHL
-club lobby / Team Play host; the creator is told `ResetServerReason`).
+club lobby / Team Play host; the creator is told `ResetServerReason`). Both first run `LeagueGameRules`: a mode-3
+game with a GM Connected league (`MudCompetitionId` not 0) gets `ClubRules=0` (was `1`) and `Ejections=1` (was `0`),
+so it plays as the game makes it (league team, Club Rules off, standard penalties) instead of taking the Create Game
+Session defaults RinkSide gives lobby sessions (`src/online/session_settings.cpp`).
 
 **Joining.** `JoinGameAsync`: an observer-ticket session joins its ticket's game; otherwise find the game by id, then
 `FindByInviter` (friend invite via `request.mUser`; a website Watch has external id high half `0x52535750`
