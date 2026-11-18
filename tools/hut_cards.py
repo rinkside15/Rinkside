@@ -82,20 +82,43 @@ def clamp(v, lo=40, hi=99):
     return max(lo, min(hi, int(round(v))))
 
 
-def art_teams(game):
+ARTASSETS = (pathlib.Path("_compiled") / "fe" / "ion" / "artassets", pathlib.Path("_mods") / "fe" / "ion" / "artassets")
+
+
+def art_ids(db):
+    """{team: its art id} from the roster's teams (exhibitionteams). A card's team counts as the
+    game's teams do, from 0 (Anaheim 0, Winnipeg 1, ..., Bakersfield 33, Belleville 34): the
+    roster's team id less one. The art files are named by the team's art id instead, which is the
+    team for the NHL's 32 only (Belleville's logo is t131, t34 is Austria's)."""
+    teams = db.tables["ttOk"]
+    return {teams.get(r, "qEfv"): teams.get(r, "rnOl") for r in range(teams.cur_rec)}
+
+
+def art_teams(game, arts):
     """Teams the game has jersey art for (a card of another team stops HUT's lists waiting for
-    its pictures). The art counts teams as the game and the cards do, from 0 (jersey_1_0 is
-    Anaheim's, jersey_1_31 Vegas's): the roster's team id less one. The card set once checked the
-    roster's id instead, which left Vegas out; the teams that check let in stay (their cards show,
-    and clubs own them)."""
-    art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
-    return {int(p.name.split("_")[2]) for a in art for p in (a / "jerseys").glob("jersey_*_*_*.big")}
+    its pictures; jersey_<style>_<art id>_<n>)."""
+    art = {int(p.name.split("_")[2]) for a in ARTASSETS for p in (game / a / "jerseys").glob("jersey_*_*_*.big")}
+    return {team for team, art_id in arts.items() if art_id in art}
+
+
+def logo_teams(game, arts):
+    """Teams the game has a logo for (teamlogos/t<art id>)."""
+    art = {int(p.stem[1:]) for a in ARTASSETS for p in (game / a / "teamlogos").glob("t*.big") if p.stem[1:].isdigit()}
+    return {team for team, art_id in arts.items() if art_id in art}
 
 
 def has_art(card_team, art):
-    """Whether a card of this team (counted from 0) goes in the set: the art has its team, or the
-    team after it (the old check, kept so no club loses a card it has)."""
-    return card_team in art or card_team + 1 in art
+    """Whether a card of this team (counted from 0) goes in the set: the game has its art."""
+    return card_team in art
+
+
+def player_teams(game):
+    """The teams whose players are carded: the set as it was made before art ids, from the
+    jersey files' art ids read as teams, a team in it when it or the team after it is (which
+    let Vegas in). Right for the NHL; for other teams it is a mix (Abbotsford has no players),
+    kept so packs hold the players they did; checking art ids would add about 1,900 players."""
+    art = {int(p.name.split("_")[2]) for a in ARTASSETS for p in (game / a / "jerseys").glob("jersey_*_*_*.big")}
+    return art | {team - 1 for team in art}
 
 
 def ratings_of(db):
@@ -200,8 +223,9 @@ def write_dump(rows, path):
     pathlib.Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
-def filter_dump(src, dst, keep):
-    """A copy of the pg_dump `src` with only the COPY rows keep(row dict) accepts."""
+def filter_dump(src, dst, keep, edit=None):
+    """A copy of the pg_dump `src` with only the COPY rows keep(row dict) accepts, each changed
+    by edit(row dict) when given."""
     out, cols, inside, kept = [], None, False, 0
     for line in pathlib.Path(src).read_text(encoding="utf-8").splitlines():
         if line.startswith("COPY "):
@@ -210,43 +234,73 @@ def filter_dump(src, dst, keep):
         elif inside and line == "\\.":
             inside = False
         elif inside:
-            if not keep(dict(zip(cols, line.split("\t")))):
+            row = dict(zip(cols, line.split("\t")))
+            if not keep(row):
                 continue
+            if edit:
+                row = edit(row)
+                line = "\t".join(str(row[c]) for c in cols)
             kept += 1
         out.append(line)
     pathlib.Path(dst).write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
     return kept
 
 
-def team_cards(game, static):
+def team_cards(game, static, arts):
     """Jersey and logo cards only for teams the game has the art for (a card without it
-    stops HUT's item lists waiting for the picture; a card's team counts from 0, as the
-    art's does: see art_teams)."""
-    art = [game / "_compiled" / "fe" / "ion" / "artassets", game / "_mods" / "fe" / "ion" / "artassets"]
-    jerseys = art_teams(game)
-    logos = {p.stem[1:] for a in art for p in (a / "teamlogos").glob("t*.big")}
+    stops HUT's item lists waiting for the picture). A logo card is 6000000 + its team's art
+    id: My Collection draws a logo card's picture from its DBID (src/online/online.cpp,
+    sub_82FE5670), and the server maps it back to the team (UltimateTeam.LogoOf)."""
+    jerseys, logos = art_teams(game, arts), logo_teams(game, arts)
     kits = filter_dump(static / "source" / "nhl12_kitcards.sql", static / "fcc12_kitcards.sql",
                        lambda r: has_art(int(r["teamid"]), jerseys))
     badges = filter_dump(static / "source" / "nhl12_badges.sql", static / "fcc12_badges.sql",
-                         lambda r: has_art(int(r["teamid"]), {int(t) for t in logos if t.isdigit()}))
+                         lambda r: has_art(int(r["teamid"]), logos),
+                         lambda r: {**r, "carddbid": 6000000 + arts[int(r["teamid"])]})
     return kits, badges
 
 
+def leagues(db):
+    """{team: league} of the roster's teams in a league of their own (NHL 0, AHL 1, SHL 2, ...,
+    the junior leagues 9-11), as My Collection lists them: the NHL 12 table put teams from 62 on
+    in other leagues, so their league's search found none of their cards."""
+    teams = db.tables["ttOk"]
+    rows = ((teams.get(r, "qEfv"), teams.get(r, "jjMx")) for r in range(teams.cur_rec))
+    return {team: league for team, league in rows if league <= 11}
+
+
+def write_leagues(teams, path):
+    lines = ["CREATE TABLE public.fcc12_leagues (", "    teamid integer,", "    leagueid integer", ");", "",
+             "COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;"]
+    lines += [f"{team}\t{league}" for team, league in sorted(teams.items())]
+    lines += ["\\.", ""]
+    pathlib.Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
 def kit_uniforms(db):
-    """{team: (home jersey, away jersey)}: each NHL team's default style-1 jerseys, dark for home
-    and light for away, as their number among the team's jerseys (stockteamjerseys' xnYt; the
-    game's uniform id is team * 100 + it), as Hockey Ultimate Team's squad names them (JEHA /
-    JEAA): the club wears its active jersey cards' teams' (src/online/online.cpp)."""
+    """{team: (home jersey, away jersey)}: each team's default jerseys, dark for home and light
+    for away, as their number among the team's jerseys (stockteamjerseys' xnYt; the game's
+    uniform id is team * 100 + it), as Hockey Ultimate Team's squad names them (JEHA / JEAA)
+    and as a jersey card's picture is named (its JERS): the club wears its active jersey cards'
+    teams' (src/online/online.cpp). The NHL's are style 1; most other teams have only style 0.
+    A jersey card of a team without its numbers got Anaheim's (4 and 5), which an AHL or
+    European team has no picture for: My Collection froze waiting for it."""
     jerseys = db.tables["wgjx"]
-    out = {}
+    styles = {}
     for row in range(jerseys.cur_rec):
-        team, style, default, light, number = (jerseys.get(row, f) for f in ("LQDG", "RLVc", "MSFy", "rhgU", "xnYt"))
-        if team >= 32 or style != 1 or not default:
+        team, style, default, light, number = (jerseys.get(row, f) for f in ("gXCm", "RLVc", "MSFy", "rhgU", "xnYt"))
+        if not default:
             continue
-        home, away = out.get(team, (None, None))
-        out[team] = (home if home is not None or light else number, away if away is not None or not light else number)
-    return {team: (home if home is not None else away, away if away is not None else home)
-            for team, (home, away) in out.items()}
+        home, away = styles.setdefault(team, {}).get(style, (None, None))
+        styles[team][style] = (home if home is not None or light else number,
+                               away if away is not None or not light else number)
+    out = {}
+    for team, pairs in styles.items():
+        home, away = pairs.get(1, pairs.get(0, (None, None)))
+        if home is None and away is None:
+            home, away = next(iter(pairs.values()))
+        out[team] = (home if home is not None else away, away if away is not None else home)
+    return out
 
 
 def write_kit_uniforms(uniforms, path):
@@ -274,7 +328,8 @@ def main():
     if not roster.exists():
         roster = game / "_compiled" / "db" / "nhlng.db"
     db = roster_default.parse_db(tdb, roster.read_bytes())
-    old, teams = read_dump(OLD_SET), art_teams(game)
+    arts = art_ids(db)
+    old, teams = read_dump(OLD_SET), player_teams(game)
     orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
     rows = cards(db, old, teams, args.photos_only)
     legacy = legacy_cards(orig, db, old, teams)
@@ -285,8 +340,11 @@ def main():
     uniforms = kit_uniforms(db)
     write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
     print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")
-    kits, badges = team_cards(game, pathlib.Path(args.out).parent)
+    kits, badges = team_cards(game, pathlib.Path(args.out).parent, arts)
     print(f"{kits} jersey cards, {badges} logo cards (teams with art)")
+    teams_leagues = leagues(db)
+    write_leagues(teams_leagues, pathlib.Path(args.out).parent / "fcc12_leagues.sql")
+    print(f"{len(teams_leagues)} teams' leagues")
 
 
 if __name__ == "__main__":

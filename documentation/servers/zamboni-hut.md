@@ -38,8 +38,9 @@ Blaze host: `documentation/servers/blaze.md`.
    rewrites `public.fcc12_` to `public.fcc_`, then in one transaction drops and recreates the table and bulk
    imports the `COPY` rows (so blue/green slots keep serving the old table until the new one is complete). After
    the player-card table it repairs clubs whose cards reference players missing from the new set.
-3. `FillConsumableAttributes` (fix old consumables with empty attributes), `LoadJerseyNumbers`
-   (`fcc_playercards.jerseynum`), `LoadKitUniforms` (`fcc_kituniforms`).
+3. `FillConsumableAttributes` (fix old consumables with empty attributes), `RenumberLogoCards` (owned logo cards
+   of the old `6000000 + team` numbering get their `fcc_badges` id), `LoadJerseyNumbers`
+   (`fcc_playercards.jerseynum`), `LoadKitUniforms` (`fcc_kituniforms`), `LoadBadgeTeams` (`fcc_badges`).
 4. `UltimateTeam.Initialize(connectionString, host)`: sets `UltimateDatabase.ConnectionString`, `CreateTables()`
    (idempotent `CREATE TABLE IF NOT EXISTS`), loads the yml configs from the working directory (`packs.yml`,
    `tournaments.yml`, `hut-config.yml`; a missing file is created with defaults; a parse error is Fatal and
@@ -53,7 +54,9 @@ set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (
 `HutManager.IsFirstTeam`), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
 carry over, every jersey and logo is granted on first `getDeckInfo`), `JerseyNumbers`, `KitUniforms`,
-`LogoOf` (a logo card id is `6000000 + team`; the game wants the team), `UniformOf`. `TimeNowSeconds` is Unix
+`BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
+team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
+there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
 seconds. The host implements `IServerProvider.GetUserIdByConnectionId` (Blaze id of the connection) and
 `GetUserNameByUserId`.
 
@@ -191,7 +194,8 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   upserts (first squad becomes active; `mCopyCurrent` copies the active squad under a new name).
 - **Collection search** (`HutManager.GetCardList(userId, StickerBookSearchRequest)`): inner joins `fcc_leagues`
   on team id, so a card whose team is not in `fcc_leagues` is never returned (inferred from the SQL); ordered by
-  rating descending.
+  rating descending. The client sends its own league and team (Bakersfield `LEAG` 1 `TEAM` 33), so `fcc_leagues` must
+  hold the game's leagues: the NHL 12 table it had filed 73 teams elsewhere, and their search came back empty.
 - **Game end** (`PlayGameAsync`): trophies only for tournaments present in `tournaments.yml`; a second cup
   increments `mUsesRemaining` of the existing trophy card.
 - **Account reset** (`HutManager.HardDelete(userId)`): one transaction, refuses if the user has active trades
@@ -228,7 +232,17 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 `Static/fcc12_*.sql` / `fcc_*.sql` are pg_dump-style files (`CREATE TABLE` then `COPY ... FROM stdin`). The player,
 jersey and logo cards are generated from the roster by `tools/hut_cards.py` (it writes `fcc12_playercards.sql`
 (table `fcc_playercards`, with a `legacy` column and `jerseynum`), filters kits and badges from `Static/source/nhl12_*.sql`,
-and writes `fcc12_kituniforms.sql`); the NHL 12 originals are kept in `Static/source/`. Files are reloaded when
+and writes `fcc12_kituniforms.sql` and `fcc12_leagues.sql`); the NHL 12 originals are kept in `Static/source/`.
+
+Team ids and art ids: a card's team is the game's team id (the roster's team less one; Anaheim 0, Bakersfield 33,
+Belleville 34), but the art files are named by the team's art id (`exhibitionteams.artid`; jerseys
+`jersey_<style>_<art>_<n>`, logos `t<art>`). The two are equal for the NHL's 32 only (Belleville's logo is `t131`;
+`t34` is Austria's). So jersey and logo cards are kept for teams whose art id has art; a logo card is
+`6000000 + art id`, because the client draws a logo card's picture from its DBID (`src/online/online.cpp`,
+`sub_82FE5670`) while the club's logo takes the team (`sub_82F999D0`, `LogoOf`). Jersey numbers
+(`fcc_kituniforms`) are per team id from `stockteamjerseys` (`teamid`, not `teamartid`), for every team: the NHL's
+default style-1 pair, others' style-1 or style-0 pair (dark home, light away). Player cards still use the older
+check (`player_teams`), so packs hold the same players; checking art ids would add about 1,900 non-NHL players. Files are reloaded when
 their hash changes (see hosting above). Do not hand-edit generated dumps; regenerate with the script
 (`documentation/tools/python-tools.md`).
 
@@ -468,9 +482,9 @@ prefix on some.
 |---|---|
 | `fcc12_playercards.sql` | `fcc_playercards`: `carddbid`, `firstname`, `lastname`, `commonname`, `attribute1-8`, `stat1-5`, `preferredposition`, `nation`, `teamid`, `rating`, `injury`, `injuryduration`, `fieldpos`, `formationid`, `rare`, `zrating`, `zvictory`, `zlegendary`, `legacy`, `jerseynum`. Generated by `tools/hut_cards.py` (header comment). ~3700 lines |
 | `fcc12_kitcards.sql` | `fcc_kitcards` (`carddbid`, `alternative`, `teamid`, `isaway`) |
-| `fcc12_kituniforms.sql` | `fcc_kituniforms` (`teamid`, `home`, `away` jersey numbers); generated by `tools/hut_cards.py` |
-| `fcc12_badges.sql` | `fcc_badges` (`carddbid`, `teamid`) |
-| `fcc12_leagues.sql` | `fcc_leagues` (`teamid`, `leagueid`); joined by squad/auction queries for league filters |
+| `fcc12_kituniforms.sql` | `fcc_kituniforms` (`teamid`, `home`, `away` jersey numbers, every team); generated by `tools/hut_cards.py` |
+| `fcc12_badges.sql` | `fcc_badges` (`carddbid` = `6000000 + ` art id, `teamid`); generated by `tools/hut_cards.py` |
+| `fcc12_leagues.sql` | `fcc_leagues` (`teamid`, `leagueid`, the game's leagues 0-11); generated by `tools/hut_cards.py`; joined by collection, squad and auction queries for league filters |
 | `fcc12_stadium.sql` | `fcc_stadium` (`carddbid`, `name`, `description`, `capacity`, `arenatype`, `stadiumid`, `cardassetid`, `assetid`, `weightrare`, `value`, `category`, `header`, `biodescription`, `zcat`) |
 | `fcc12_trainingcards.sql` | `fcc_trainingcards` (`carddbid`, `cardsubtype`, `weightrare`, `cardassetid`, `description`, `amount`, `rating`, `attributeslot`, `indexedconsumableid`, `zcat`) |
 | `fcc12_contractcards.sql` | `fcc_contractcards` (`carddbid`, `weightrare`, `value`, `zcat`) |
