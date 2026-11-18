@@ -1,4 +1,5 @@
-// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation.
+// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation and Vegas as a
+// saved league's human team.
 //
 // sub_829896A0(r3 = the simulation, r4) plays one event of a simulated game: it lists the positions
 // (0 C, 1 LW, 2 RW, 3 LD, 4 RD) of the attacking side's players on the ice into five slots and
@@ -12,6 +13,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/gmc32.h"
 
 namespace {
 constexpr uint32_t kSide = 18092;       // the attacking side (0 / 1)
@@ -64,4 +66,30 @@ extern "C" REX_FUNC(sub_8298DF00) {
     REX_STORE_U32(block + 12, 18);
   }
   __imp__sub_8298DF00(ctx, base);
+}
+
+// sub_82A22190(r3 = the league states, r4 = id, r5 = out, r6, r7, r8) reads a league state. A league keeps its
+// human teams as a bit per team key in state 3 (Puck Peak's notes: 0x2715c8 / 0x2718bc write it, 0x271ae4 reads it
+// back when a saved league loads), and the state's field has 31 bits: Vegas, key 31, comes back as 0 and a saved
+// Vegas league had no human team. The table's layout is how every saved league is read, so it stays; when the
+// mask reads 0 and the player's team (state 4) is Vegas, its bit is put back.
+REX_EXTERN(__imp__sub_82A22190);
+extern "C" REX_FUNC(sub_82A22190) {
+  const uint64_t states = ctx.r3.u64, id = ctx.r4.u64, out = ctx.r5.u64, a = ctx.r6.u64, b = ctx.r7.u64,
+                 c = ctx.r8.u64;
+  __imp__sub_82A22190(ctx, base);
+  if (id != 3 || !nhl_gmc32 || !nhl_gmc32_offline || !uint32_t(out) || !(ctx.r3.u32 & 0xFF)) return;
+  if (REX_LOAD_U32(uint32_t(out)) != 0) return;
+  const uint64_t found = ctx.r3.u64;
+  ctx.r3.u64 = states;
+  ctx.r4.u64 = 4;
+  ctx.r5.u64 = out;
+  ctx.r6.u64 = a;
+  ctx.r7.u64 = b;
+  ctx.r8.u64 = c;
+  __imp__sub_82A22190(ctx, base);
+  const bool vegas = (ctx.r3.u32 & 0xFF) && int32_t(REX_LOAD_U32(uint32_t(out))) == 31;
+  REX_STORE_U32(uint32_t(out), vegas ? 0x80000000u : 0u);
+  if (vegas) REXLOG_INFO("[bagm32] Vegas is the human team: its bit of the human teams' mask put back");
+  ctx.r3.u64 = found;
 }

@@ -234,6 +234,12 @@ STAGE_L = [
     before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, nhl_gmc32_offline ? 235 : 63);",
            "farm North: Henderson 8th (the roster's slot 235 offline, key 63 in GM Connected)"),
     count(0x82A1F068, "cmpwi cr6,r31,61", 61, 63, "farm places 0-31"),
+    # numbers 62 / 63 are GM Connected's keys of the two clubs; an offline league lists the roster's slots
+    # (62 / 63 are Brynas and Djurgarden): Coachella Valley 234, Henderson 235
+    replace(0x82A1EE78, "mr r4,r31", "ctx.r4.u64 = nhl_gmc32_offline && ctx.r31.s32 >= 62 ? ctx.r31.u64 + 172 : ctx.r31.u64;",
+            "farm list: Coachella Valley / Henderson are the roster's 234 / 235 offline"),
+    replace(0x82A1F058, "mr r4,r31", "ctx.r4.u64 = nhl_gmc32_offline && ctx.r31.s32 >= 62 ? ctx.r31.u64 + 172 : ctx.r31.u64;",
+            "farm places: Coachella Valley / Henderson (234 / 235 offline) are places 30 / 31"),
 ]
 STAGES["L"] = STAGE_L
 
@@ -549,6 +555,37 @@ STAGE_W = [
 ]
 STAGES["W"] = STAGE_W
 
+# An offline league's set-up (0x82B0C1F0, from 0x82B28FB0 / 0x82B3DFC8) gives each NHL team its farm key from the
+# roster's affiliate (the slot): slot - 2 in the game's league (AHL keys 30-59 for slots 32-61). With 32 teams the
+# AHL keys are the slots, and Seattle and Vegas, whose roster names no affiliate (a six-bit field: 234 / 235 do
+# not fit), get Coachella Valley (62) and Henderson (63), the farm list's places 30 / 31 (stage L). Without it
+# every team had the wrong farm club, and Seattle's and Vegas's none: Coachella Valley's and Henderson's
+# lineups were never made (no shootout shooters, no goalies) and Vegas had nobody "In the System".
+_FARM_KEY = ("ctx.r11.s64 = ctx.r11.s64 + (nhl_gmc32 ? 0 : -2);\n"
+             "if (nhl_gmc32 && ctx.r11.s32 < 0 && (ctx.r31.u32 == 31 || ctx.r31.u32 == 32)) ctx.r11.s64 = 31 + ctx.r31.s64;")
+STAGE_FARM_KEYS = [
+    replace(0x82B0C25C, "addi r11,r11,-2", _FARM_KEY, "a team's farm key: the slot; Seattle 62, Vegas 63"),
+    replace(0x82B0C2E0, "addi r11,r11,-2", _FARM_KEY, "a team's farm key: the slot; Seattle 62, Vegas 63"),
+]
+STAGES["farm keys"] = STAGE_FARM_KEYS
+
+# More of Puck Peak's stages C / M in the offline set-up (0x82B3DFC8, 0x82B3EDC0, 0x82B3D2A0, 0x82B3BBE8): a farm
+# club's players get their club's key from its slot (slot - 2 in the game's league: every AHL roster of a 32-team
+# league went to the club two keys down, Utica's and Bakersfield's to Seattle and Vegas, and Coachella Valley's
+# and Henderson's to nobody), and farm keys and farm places are 32 apart, not 30.
+_SLOT_KEY = ("if (nhl_gmc32 && ctx.r11.s32 >= 32 && ctx.r11.s32 <= 61) ctx.r3.s64 = ctx.r11.s64;\n"
+             "else if (nhl_gmc32 && (ctx.r11.s32 == 234 || ctx.r11.s32 == 235)) ctx.r3.s64 = ctx.r11.s64 - 172;\n"
+             "else ctx.r3.s64 = ctx.r11.s64 + -2;")
+STAGE_FARM_PLAYERS = [
+    replace(0x82B3E7E0, "addi r3,r11,-2", _SLOT_KEY, "a farm club's players: its key is its slot (234 / 235: 62 / 63)"),
+    count(0x82B3E940, "addi r4,r3,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3EA78, "addi r9,r15,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3D68C, "addi r4,r3,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3BC8C, "addi r11,r29,30", 30, 32, "farm place to farm key"),
+    count(0x82B3F3F8, "addi r4,r30,30", 30, 32, "farm place to farm key"),
+]
+STAGES["farm players"] = STAGE_FARM_PLAYERS
+
 if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without any loops for ever)
     STAGES["dev"] = [
         before(0x8298DF00, "mflr r12",
@@ -557,3 +594,17 @@ if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without
                "REX_LOAD_U32(ctx.r3.u32 + 8940)); nhl_gmc32_note(0x8298DF02, REX_LOAD_U32(ctx.r3.u32 + 204), "
                "REX_LOAD_U32(ctx.r3.u32 + 8944)); } }"),
     ]
+
+# Puck Peak's stage C "season set-up, 32 NHL team records": a league's load (0x82B4A540) makes a team record of 300
+# bytes for each NHL team (0x82B57F98 each; a count, then the records) and hands the 30 to the farm set-up
+# (0x82B3EDC0, which walks them itself) and 0x82AFBAD0. Seattle and Vegas had none.
+STAGE_RECORDS = [
+    count(0x82B4AB70, "li r26,30", 30, 32, "NHL team records: 32"),
+    imm(0x82B4ABA0, "li r3,9004", 9004, 4 + 32 * 300, "NHL team records: room for 32"),
+    count(0x82B4ABB8, "li r31,29", 29, 31, "NHL team records: make 32"),
+    count(0x82B4ABE8, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B4AE3C, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B4AEBC, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B3F760, "cmpwi cr6,r24,30", 30, 32, "NHL team records: 32"),
+]
+STAGES["records"] = STAGE_RECORDS
