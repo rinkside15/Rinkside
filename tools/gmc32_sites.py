@@ -617,3 +617,24 @@ STAGE_R = [
            "next season's calendar: a 30-team league plays its own teams' games"),
 ]
 STAGES["R"] = STAGE_R
+
+# Be a Pro (Puck Peak's stage W, its own code): the pro's team key (+0x34) is an NHL team only below 30 (0x82A4FB58;
+# a Seattle / Vegas pro took the farm branch), and a pro's draft round is his pick number over 30 (0x82A4BBF8).
+STAGE_PRO = [
+    count(0x82A4FB58, "cmpwi cr6,r29,30", 30, 32, "Be a Pro: Seattle and Vegas are NHL teams"),
+    count(0x82A4BBF8, "cmpwi cr6,r25,30", 30, 32, "Be a Pro: a pick of the first round among 32"),
+    count(0x82A4BC10, "li r10,30", 30, 32, "Be a Pro: a pick's round, 32 picks a round"),
+]
+STAGES["pro"] = STAGE_PRO
+
+# Stage Z, Be a CHL Pro: a Be a Pro career adds the two Top Prospects teams (0x82AF8E80: slots 214 / 215, their keys
+# in states 57 / 58) at 0x82B43FF4. With 32 NHL and 32 AHL teams a CHL career then fills all 128 seven-bit team keys,
+# and key 127 (the last WHL club) is also the field's "no team": Puck Peak's lab careers crashed on the first
+# simulated day. A Be a Pro career (league mode +48 = 4) of a 32-team league leaves them out (it keeps 126 keys; the
+# game makes careers without them). Season and Be a GM keep them (their Prospects Game; they have no CHL keys).
+STAGE_Z = [
+    replace(0x82B43FF4, "bl 0x82af8e80",
+            "if (!(nhl_gmc32 && nhl_gmc32_offline && REX_LOAD_U32(ctx.r24.u32 + 48) == 4)) {\n\tctx.lr = 0x82B43FF8;\n\tsub_82AF8E80(ctx, base);\n}",
+            "career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)"),
+]
+STAGES["Z"] = STAGE_Z
