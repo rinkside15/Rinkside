@@ -48,6 +48,7 @@ but `tools/rinkside-rs/README.md` calls them "still build alongside for now".
 | Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
+| 32-team offline leagues in the roster pack | after `tools/roster_default.py` and `tools/gmc32_db.py`: `python tools/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; docs/bagm-32-teams.md). Ship it with the game release that has the matching code. |
 | Whole release (build + package + publish) | `scripts/release.ps1`, `.github/workflows/release.yml` |
 | Staging release | `scripts/stage.ps1` |
 | Building the Rust programs | `tools/rinkside-rs/build.ps1`, `build-linux.sh`, `wsl-setup.sh` |

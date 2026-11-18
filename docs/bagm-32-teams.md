@@ -46,11 +46,35 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   were on no team: their shootouts had no shooters and a Be a Pro career of theirs had no team).
 - Stage R: the next season's calendar (0x82B218E0) has room for 32 teams here. A league saved with 30 teams drops
   the 32-team calendar's Seattle / Vegas games (`nhl_bagm32_calendar`): it plays its 30 teams' games of 2026-27.
+- Be a Pro (Puck Peak's stage W, its own code): a Seattle / Vegas pro's team is an NHL team (`0x82A4FB58`; also
+  `0x82A4B914`, the pro's NHL vs farm team), a pro's draft round counts 32 picks a round.
+- Stage Z: a 32-team league's careers make no Top Prospects teams (`0x82B43FF4`): with them a Be a CHL Pro career
+  filled all 128 seven-bit team keys and "Play Next Game" was greyed.
 - Guards (`src/online/bagm32.cpp`): a simulated shootout side without shooters gets its players 0-17 (as the game
   does for a team without a shootout order); a simulated event of a side with no skater at a position is left
-  out. Both kept advances from hanging.
+  out (both kept advances from hanging while farm clubs were on the wrong keys; kept as guards); a farm club is
+  never asked for more than 40 new players (a WHL junior's Be a CHL Pro career read an unset count of about 1.4
+  billion and "Loading Be A Pro" never ended).
 - Vegas's human-team bit: a league keeps its human teams as a bit per key in a 31-bit state; when that reads 0
   and the player's team is Vegas, its bit is put back.
+
+## Tested (rig, 2026-11-18)
+
+- New Be a GM (Anaheim): the save holds 32 x 84 NHL and 32 x 72 AHL games on the real dates, every club's players
+  on its key; season 1 simulated to the end (Anaheim 47-31-6, 84 GP), the playoffs, the Entry Draft (auto, 7 rounds,
+  224 picks a year for six years), re-signing, free agency, the rollover into season 2 (again 32 x 84 / 32 x 72) and
+  season 2 to March 2017; Seattle and Vegas own prospects in Coachella Valley / Henderson after the draft.
+- New Be a GM (Vegas): created, a home game played in 3D (Vancouver at Vegas, T-Mobile Arena), the 1-0 result in
+  the league.
+- Season mode (Vegas as the user team): Select Team shows a Pacific of 8 (Seattle, Vegas) and "0/32"; saved,
+  reloaded: Vegas is the human team, Play Next Game open (`[bagm32] Vegas is the human team` in the log).
+- Be a Pro: Seattle's Berkly Catton (NHL) created and loaded; Be a CHL Pro QMJHL and WHL careers created, loaded,
+  Play Next Game open, a Memorial Cup game played in 3D.
+- A Be a GM saved with the released 0.27 game (30 teams, March 2016) loaded on the new game and roster: it keeps 30
+  teams, finished season 1, the playoffs, the draft and the off-season, and season 2 has its 30 teams' games (1,264
+  of the 1,344, 76-80 a team) and played to December 2016.
+- The shipped (30-team) roster without the marker: Be a GM stays 30 teams and simulates.
+- GM Connected (prod template): league created, two advances (a period of games) on the new game.
 
 ## Not done
 

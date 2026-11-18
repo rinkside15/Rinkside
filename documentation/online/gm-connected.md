@@ -371,19 +371,26 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 
 | Symbol | Meaning |
 |---|---|
-| `extern "C" int nhl_gmc32` | 1 while GM Connected runs (32 NHL teams), 0 otherwise |
+| `extern "C" int nhl_gmc32` | 1 while a league of 32 NHL teams is in use (GM Connected, or an offline league made with the 32-team roster), 0 otherwise |
+| `extern "C" int nhl_gmc32_offline` | 1 when those 32 teams are an offline league's (roster slots: Coachella Valley / Henderson are 234 / 235), 0 in GM Connected (keys 62 / 63) |
 | `GMC32(a, b)` macro | `nhl_gmc32 ? b : a`; used by the generated code for "count" changes |
-| `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] GM Connected: 32 NHL teams` / `an offline league: 30 NHL teams`) |
-| `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter, other kinds -> leave |
+| `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] 32 NHL teams (GM Connected / an offline league)` / `30 NHL teams`) |
+| `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter; another kind -> enter offline when the roster has 32 teams, else leave |
+| `nhl_gmc32_roster(ready)` | `src/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/bagm32_roster.py`) |
+| `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
+| `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
+| `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
 | `nhl_gmc32_probe(function)` | dev: the first call of each probed function is logged |
 | `nhl_gmc32_note(what, a, b)` | dev: log a note |
 
 The mode turns on when the front end opens GM Connected (`nhl_gmc32_series(5)`) and whenever the game connects to the
-league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). It turns off when the front end
-opens any other mode and when an offline league is set up (`sub_82B28FB0`, `sub_82B3DFC8`: NHL and farm lists written in
-code, never run by GM Connected; `nhl_gmc32_leave()` inserted by `tools/gmc32_sites.py` STAGE_MODE). Env: `NHL_GMC32=1` /
-`0` forces the mode (dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Gotcha: offline Season / Be a GM / Be a Pro
-intentionally keep 30 teams; object sizes are always the 32-team size.
+league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). Offline Season / Be a GM / Be a
+Pro have 32 teams too when the roster has them (docs/bagm-32-teams.md); a league saved with 30 keeps 30, and so does
+every offline league on the launcher's classic 2014-15 rosters (no marker). Env: `NHL_GMC32=1` / `0` forces the mode
+(dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Object sizes are always the 32-team size. Offline-only parts:
+`src/online/bagm32.cpp` (simulation guards, the farm-club fill guard, Vegas's human-team bit, the next-season calendar of
+a 30-team league) and `tools/gmc32_sites.py` stages `offline`, `W`, `farm keys`, `farm players`, `records`, `R`, `pro`,
+`Z`. Dev: `BAGM32_DEV=1 python tools/gmc32_gen.py` adds simulation probes (never commit its output).
 
 ### 2.2 `src/online/gmc32_patched.gen.cpp` (GENERATED, ~47,000 lines, never edit)
 
