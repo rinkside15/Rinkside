@@ -102,6 +102,8 @@ extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr) {
               nhl_gmc32_offline);
 }
 
+extern "C" int nhl_gmc32_roster_ready() { return g_roster32; }
+
 extern "C" void nhl_gmc32_roster(bool ready) {
   g_roster32 = ready;
   if (ready) REXLOG_INFO("[gmc32] the roster has 32 NHL teams: offline leagues get them");

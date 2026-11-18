@@ -93,3 +93,25 @@ extern "C" REX_FUNC(sub_82A22190) {
   if (vegas) REXLOG_INFO("[bagm32] Vegas is the human team: its bit of the human teams' mask put back");
   ctx.r3.u64 = found;
 }
+
+// sub_82B218E0 makes a league's next season's calendar: the roster's calendar of every later season is loaded
+// (28 bytes a game, home key +8, away +12), then each team is moved to its place by a map of the league's teams.
+// A game of a team past the league's count keeps its key. The 32-team roster's calendar has Seattle and Vegas
+// (places 30 / 31; in the AHL's, Coachella Valley and Henderson): in a league saved with 30 teams those keys are
+// other clubs (30 / 31 the first AHL clubs, and a home team past the count is read as the All-Star game). Such
+// a league plays the rest of the 2026-27 calendar, the 30 teams' games.
+extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t count, int32_t first) {
+  if (nhl_gmc32 || !nhl_gmc32_roster_ready() || !games) return count;
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t g = games + i * 28;
+    const int32_t home = int32_t(REX_LOAD_U32(g + 8)) - first, away = int32_t(REX_LOAD_U32(g + 12)) - first;
+    if (home == 30 || home == 31 || away == 30 || away == 31) continue;
+    if (kept != i)
+      for (uint32_t w = 0; w < 28; w += 4) REX_STORE_U32(games + kept * 28 + w, REX_LOAD_U32(g + w));
+    ++kept;
+  }
+  if (kept != count)
+    REXLOG_INFO("[bagm32] a 30-team league's next calendar: {} of {} games kept (the 30 teams')", kept, count);
+  return kept;
+}

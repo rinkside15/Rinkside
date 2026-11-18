@@ -608,3 +608,12 @@ STAGE_RECORDS = [
     count(0x82B3F760, "cmpwi cr6,r24,30", 30, 32, "NHL team records: 32"),
 ]
 STAGES["records"] = STAGE_RECORDS
+
+# A league's next season's calendar (0x82B218E0, Puck Peak's stage R; its team map has room for 32 here): a league
+# saved with 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (src/online/bagm32.cpp).
+STAGE_R = [
+    before(0x82B2196C, "lis r11,-31810",
+           "ctx.r3.u64 = nhl_bagm32_calendar(base, ctx.r30.u32, ctx.r3.u32, ctx.r15.s32);",
+           "next season's calendar: a 30-team league plays its own teams' games"),
+]
+STAGES["R"] = STAGE_R

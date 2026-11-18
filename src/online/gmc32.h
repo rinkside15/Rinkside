@@ -32,6 +32,12 @@ extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr);
 
 // The roster in _mods has the 32-team calendars and clubs (tools/bagm32_roster.py writes db/teams32.txt).
 extern "C" void nhl_gmc32_roster(bool ready);
+extern "C" int nhl_gmc32_roster_ready();
+
+// A league's next season's calendar was loaded (sub_82B218E0): `count` games of 28 bytes at `games`, team keys
+// from `first`. A league of 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (places 30 /
+// 31). Returns the games kept (src/online/bagm32.cpp).
+extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t count, int32_t first);
 
 // The roster tables' rooms are set (sub_82A07E58): the rows table `table` gets (the game's `rows`; with the
 // 32-team roster the calendars get 1,345).
