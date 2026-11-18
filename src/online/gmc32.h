@@ -4,9 +4,11 @@
 
 #include <cstdint>
 
-// 1 while the game runs GM Connected (its leagues have 32 NHL teams), 0 in every other mode
-// (offline Season, Be a GM and Be a Pro keep the game's 30). src/online/gmc32.cpp sets it.
+// 1 while a league of 32 NHL teams is in use: GM Connected's, or an offline Season / Be a GM / Be a Pro made
+// with the 32-team roster (docs/bagm-32-teams.md). 0 with the game's 30. src/online/gmc32.cpp sets it.
 extern "C" int nhl_gmc32;
+// 1 when those 32 teams are an offline league's (the roster's slots), 0 in GM Connected (the service's keys).
+extern "C" int nhl_gmc32_offline;
 
 // A team count: `a` in the game's own 30-team league, `b` in GM Connected's 32.
 #define GMC32(a, b) (nhl_gmc32 ? (b) : (a))
@@ -21,5 +23,22 @@ extern "C" void nhl_gmc32_leave();
 // Dev: with NHL_GMC32_PROBE=1, logs a note (a function and two values).
 extern "C" void nhl_gmc32_note(uint32_t what, uint32_t a, uint32_t b);
 
-// The front end makes its "series" of kind `kind` (sub_82A731E0): GM Connected's turns the mode on.
+// The front end makes its "series" of kind `kind` (sub_82A731E0): GM Connected's turns the mode on, and so
+// does an offline mode's when the roster has 32 teams.
 extern "C" void nhl_gmc32_series(uint32_t kind);
+
+// A league is set up (sub_82B28FB0 / sub_82B3DFC8; `lr` its caller).
+extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr);
+
+// The roster in _mods has the 32-team calendars and clubs (tools/bagm32_roster.py writes db/teams32.txt).
+extern "C" void nhl_gmc32_roster(bool ready);
+extern "C" int nhl_gmc32_roster_ready();
+
+// A league's next season's calendar was loaded (sub_82B218E0): `count` games of 28 bytes at `games`, team keys
+// from `first`. A league of 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (places 30 /
+// 31). Returns the games kept (src/online/bagm32.cpp).
+extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t count, int32_t first);
+
+// The roster tables' rooms are set (sub_82A07E58): the rows table `table` gets (the game's `rows`; with the
+// 32-team roster the calendars get 1,345).
+extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows);

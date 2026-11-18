@@ -228,10 +228,18 @@ STAGES["N"] = STAGE_N
 STAGE_L = [
     count(0x82A1EE88, "cmpwi cr6,r31,61", 61, 63, "farm list: numbers 32-63"),
     count(0x82A1EF3C, "li r4,7", 7, 8, "farm Pacific: 8 clubs"),
-    before(0x82A1EF3C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 62);", "farm Pacific: 62 8th"),
+    before(0x82A1EF3C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, nhl_gmc32_offline ? 234 : 62);",
+           "farm Pacific: Coachella Valley 8th (the roster's slot 234 offline, key 62 in GM Connected)"),
     count(0x82A1F00C, "li r4,7", 7, 8, "farm North: 8 clubs"),
-    before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, 63);", "farm North: 63 8th"),
+    before(0x82A1F00C, "li r4,7", "if (nhl_gmc32) REX_STORE_U32(ctx.r1.u32 + 108, nhl_gmc32_offline ? 235 : 63);",
+           "farm North: Henderson 8th (the roster's slot 235 offline, key 63 in GM Connected)"),
     count(0x82A1F068, "cmpwi cr6,r31,61", 61, 63, "farm places 0-31"),
+    # numbers 62 / 63 are GM Connected's keys of the two clubs; an offline league lists the roster's slots
+    # (62 / 63 are Brynas and Djurgarden): Coachella Valley 234, Henderson 235
+    replace(0x82A1EE78, "mr r4,r31", "ctx.r4.u64 = nhl_gmc32_offline && ctx.r31.s32 >= 62 ? ctx.r31.u64 + 172 : ctx.r31.u64;",
+            "farm list: Coachella Valley / Henderson are the roster's 234 / 235 offline"),
+    replace(0x82A1F058, "mr r4,r31", "ctx.r4.u64 = nhl_gmc32_offline && ctx.r31.s32 >= 62 ? ctx.r31.u64 + 172 : ctx.r31.u64;",
+            "farm places: Coachella Valley / Henderson (234 / 235 offline) are places 30 / 31"),
 ]
 STAGES["L"] = STAGE_L
 
@@ -299,10 +307,10 @@ STAGE_K = [
     # order's post (0x82A2ED68) wrote past its table and crashed. In GM Connected the 16 worst teams of
     # the standings are the lottery's and the 16 best pick 17-32 (in the game's own order of them).
     replace(0x82B74514, "bne cr6,0x82b74540",
-            "if (!nhl_gmc32 && !ctx.cr6.eq) goto loc_82B74540;",
+            "if (!(nhl_gmc32 && !nhl_gmc32_offline) && !ctx.cr6.eq) goto loc_82B74540;",
             "GM Connected's draft lottery: the 16 worst teams of the standings"),
     replace(0x82B74778, "beq cr6,0x82b747f4",
-            "if (!nhl_gmc32 && ctx.cr6.eq) goto loc_82B747F4;",
+            "if (!(nhl_gmc32 && !nhl_gmc32_offline) && ctx.cr6.eq) goto loc_82B747F4;",
             "GM Connected's draft: the 16 best teams of the standings pick 17-32"),
     count(0x82B6F4EC, "li r28,210", 210, 224, "CPU draft: 7 x 32 picks"),
     count(0x82B6AAF0, "li r4,30", 30, 32, "a team flag per team (r1+160, room for 32 before r1+192)"),
@@ -319,9 +327,10 @@ STAGES["K"] = STAGE_K
 # --- The mode switch: an offline league's set-up (its NHL list written in code) turns 32-team mode off. --------
 STAGE_MODE = [
     before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",
-           "the front end opens a mode: GM Connected's series (kind 5) has 32 NHL teams"),
-    before(0x82B28FB0, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
-    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_leave();", "an offline league is set up: 30 NHL teams"),
+           "the front end opens a mode: GM Connected's series (kind 5) and, with the 32-team roster, the offline "
+           "modes' have 32 NHL teams"),
+    before(0x82B28FB0, "mflr r12", "nhl_gmc32_setup(0x82B28FB0, uint32_t(ctx.lr));", "a league is set up"),
+    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_setup(0x82B3DFC8, uint32_t(ctx.lr));", "a league is set up"),
 ]
 STAGES["mode"] = STAGE_MODE
 
@@ -515,3 +524,122 @@ if os.environ.get("GMC32_NOTES"):  # dev: log the series object's making and dro
     ]
 if os.environ.get("GMC32_PROBES"):
     STAGES["probes"] = [probe(int(a, 16)) for a in open(os.environ["GMC32_PROBES"]).read().split()]
+
+
+# --- Offline Season, Be a GM and Be a Pro with 32 teams (docs/bagm-32-teams.md, tools/bagm32_roster.py) ----------
+# Stage S: the game gives a roster's tables a room of its own from a table of (table, rows) pairs at 0x820574E0
+# (read-only data; 0x82A07E58 sets them, whatever db/nhlng.db says): nhlfutureschedule (97) and nhlschedule (98) get 1,291 rows,
+# and a 32-team calendar is 1,344 games. With the 32-team roster they get 1,345 (Puck Peak's stage S).
+# Stage I: a league's season calendar (0x82B3B028) is a buffer of 1,350 games of 0x1c bytes, and the NHL's
+# preseason is added after the season's games without a limit: 1,344 + 4 x 28 ran past it. Room for 1,464.
+STAGE_OFFLINE = [
+    # the pairs are read-only data: the setter's load of a pair's rows answers for the two calendars
+    replace(0x82A07ED8, "lwz r4,0(r30)",
+            "ctx.r4.u64 = nhl_gmc32_room(REX_LOAD_U32(ctx.r30.u32 - 4), REX_LOAD_U32(ctx.r30.u32));",
+            "roster rooms: the calendars hold 1,345 games"),
+    replace(0x82A07F20, "lwz r4,0(r30)",
+            "ctx.r4.u64 = nhl_gmc32_room(REX_LOAD_U32(ctx.r30.u32 - 4), REX_LOAD_U32(ctx.r30.u32));",
+            "roster rooms: the calendars hold 1,345 games"),
+    imm(0x82B3B234, "ori r3,r3,37800", 37800, 1464 * 28, "season calendar: room for 1,464 games (with the preseason)"),
+    imm(0x82B3B244, "li r10,1350", 1350, 1464, "season calendar: clear all 1,464"),
+]
+STAGES["offline"] = STAGE_OFFLINE
+
+# Stage W: "which team is this player on" asks the league's roster table for a row with this player and a team
+# key below 60 (0x82A1A3A0 with its mode thunks at 0x82A259B0.., and 0x82A1AAD0). Coachella Valley's and
+# Henderson's players (keys 62 / 63) were on no team: their shootout had no shooters (the advance never ended)
+# and a Be a Pro career of theirs had no team (Puck Peak's stage W).
+STAGE_W = [
+    count(0x82A1A93C, "li r4,60", 60, 64, "a player's team: a key of the league's 64"),
+    count(0x82A1AB30, "li r4,60", 60, 64, "a player's team: a key of the league's 64"),
+]
+STAGES["W"] = STAGE_W
+
+# An offline league's set-up (0x82B0C1F0, from 0x82B28FB0 / 0x82B3DFC8) gives each NHL team its farm key from the
+# roster's affiliate (the slot): slot - 2 in the game's league (AHL keys 30-59 for slots 32-61). With 32 teams the
+# AHL keys are the slots, and Seattle and Vegas, whose roster names no affiliate (a six-bit field: 234 / 235 do
+# not fit), get Coachella Valley (62) and Henderson (63), the farm list's places 30 / 31 (stage L). Without it
+# every team had the wrong farm club, and Seattle's and Vegas's none: Coachella Valley's and Henderson's
+# lineups were never made (no shootout shooters, no goalies) and Vegas had nobody "In the System".
+_FARM_KEY = ("ctx.r11.s64 = ctx.r11.s64 + (nhl_gmc32 ? 0 : -2);\n"
+             "if (nhl_gmc32 && ctx.r11.s32 < 0 && (ctx.r31.u32 == 31 || ctx.r31.u32 == 32)) ctx.r11.s64 = 31 + ctx.r31.s64;")
+STAGE_FARM_KEYS = [
+    replace(0x82B0C25C, "addi r11,r11,-2", _FARM_KEY, "a team's farm key: the slot; Seattle 62, Vegas 63"),
+    replace(0x82B0C2E0, "addi r11,r11,-2", _FARM_KEY, "a team's farm key: the slot; Seattle 62, Vegas 63"),
+]
+STAGES["farm keys"] = STAGE_FARM_KEYS
+
+# More of Puck Peak's stages C / M in the offline set-up (0x82B3DFC8, 0x82B3EDC0, 0x82B3D2A0, 0x82B3BBE8): a farm
+# club's players get their club's key from its slot (slot - 2 in the game's league: every AHL roster of a 32-team
+# league went to the club two keys down, Utica's and Bakersfield's to Seattle and Vegas, and Coachella Valley's
+# and Henderson's to nobody), and farm keys and farm places are 32 apart, not 30.
+_SLOT_KEY = ("if (nhl_gmc32 && ctx.r11.s32 >= 32 && ctx.r11.s32 <= 61) ctx.r3.s64 = ctx.r11.s64;\n"
+             "else if (nhl_gmc32 && (ctx.r11.s32 == 234 || ctx.r11.s32 == 235)) ctx.r3.s64 = ctx.r11.s64 - 172;\n"
+             "else ctx.r3.s64 = ctx.r11.s64 + -2;")
+STAGE_FARM_PLAYERS = [
+    replace(0x82B3E7E0, "addi r3,r11,-2", _SLOT_KEY, "a farm club's players: its key is its slot (234 / 235: 62 / 63)"),
+    count(0x82B3E940, "addi r4,r3,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3EA78, "addi r9,r15,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3D68C, "addi r4,r3,-30", -30, -32, "farm key to farm place"),
+    count(0x82B3BC8C, "addi r11,r29,30", 30, 32, "farm place to farm key"),
+    count(0x82B3F3F8, "addi r4,r30,30", 30, 32, "farm place to farm key"),
+]
+STAGES["farm players"] = STAGE_FARM_PLAYERS
+
+if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without any loops for ever)
+    STAGES["dev"] = [
+        before(0x82B3F350, "bl 0x82b3b528",
+               "nhl_gmc32_note(0x82B3F350, ctx.r29.u32, ctx.r18.u32 << 16 | (ctx.r20.u32 & 0xffff)); nhl_gmc32_note(0x82B3F351, ctx.r30.u32 << 16 | (ctx.r28.u32 & 0xffff), ctx.r17.u32 << 16 | (ctx.r21.u32 & 0xffff));"),
+        before(0x82B3B528, "mflr r12",
+               "nhl_gmc32_note(0x82B3B528, REX_LOAD_U32(ctx.r6.u32), ctx.r5.u32 << 16 | (REX_LOAD_U32(ctx.r1.u32 + 0x5c) & 0xffff));"),
+        before(0x8298DF00, "mflr r12",
+               "{ static int n = 0; if (n++ < 3) { nhl_gmc32_note(0x8298DF00, REX_LOAD_U32(ctx.r3.u32 + 212), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8952)); nhl_gmc32_note(0x8298DF03, ctx.r3.u32, 0); nhl_gmc32_note(0x8298DF01, REX_LOAD_U32(ctx.r3.u32 + 200), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8940)); nhl_gmc32_note(0x8298DF02, REX_LOAD_U32(ctx.r3.u32 + 204), "
+               "REX_LOAD_U32(ctx.r3.u32 + 8944)); } }"),
+    ]
+
+# Puck Peak's stage C "season set-up, 32 NHL team records": a league's load (0x82B4A540) makes a team record of 300
+# bytes for each NHL team (0x82B57F98 each; a count, then the records) and hands the 30 to the farm set-up
+# (0x82B3EDC0, which walks them itself) and 0x82AFBAD0. Seattle and Vegas had none.
+STAGE_RECORDS = [
+    count(0x82B4AB70, "li r26,30", 30, 32, "NHL team records: 32"),
+    imm(0x82B4ABA0, "li r3,9004", 9004, 4 + 32 * 300, "NHL team records: room for 32"),
+    count(0x82B4ABB8, "li r31,29", 29, 31, "NHL team records: make 32"),
+    count(0x82B4ABE8, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B4AE3C, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B4AEBC, "li r5,30", 30, 32, "NHL team records: 32"),
+    count(0x82B3F760, "cmpwi cr6,r24,30", 30, 32, "NHL team records: 32"),
+]
+STAGES["records"] = STAGE_RECORDS
+
+# A league's next season's calendar (0x82B218E0, Puck Peak's stage R; its team map has room for 32 here): a league
+# saved with 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (src/online/bagm32.cpp).
+STAGE_R = [
+    before(0x82B2196C, "lis r11,-31810",
+           "ctx.r3.u64 = nhl_bagm32_calendar(base, ctx.r30.u32, ctx.r3.u32, ctx.r15.s32);",
+           "next season's calendar: a 30-team league plays its own teams' games"),
+]
+STAGES["R"] = STAGE_R
+
+# Be a Pro (Puck Peak's stage W, its own code): the pro's team key (+0x34) is an NHL team only below 30 (0x82A4FB58;
+# a Seattle / Vegas pro took the farm branch), and a pro's draft round is his pick number over 30 (0x82A4BBF8).
+STAGE_PRO = [
+    count(0x82A4FB58, "cmpwi cr6,r29,30", 30, 32, "Be a Pro: Seattle and Vegas are NHL teams"),
+    count(0x82A4BBF8, "cmpwi cr6,r25,30", 30, 32, "Be a Pro: a pick of the first round among 32"),
+    count(0x82A4BC10, "li r10,30", 30, 32, "Be a Pro: a pick's round, 32 picks a round"),
+]
+STAGES["pro"] = STAGE_PRO
+
+# Stage Z, Be a CHL Pro: a Be a Pro career adds the two Top Prospects teams (0x82AF8E80: slots 214 / 215, their keys
+# in states 57 / 58) at 0x82B43FF4. With 32 NHL and 32 AHL teams a CHL career then fills all 128 seven-bit team keys,
+# and key 127 (the last WHL club) is also the field's "no team": Puck Peak's lab careers crashed on the first
+# simulated day (a CHL career here had "Play Next Game" greyed from the start). Only Be a Pro careers reach the call
+# (league mode +48 = 4, or the second way); a 32-team league leaves the two teams out, as Puck Peak's stage Z does
+# (a career keeps 126 keys; the game makes careers without them).
+STAGE_Z = [
+    replace(0x82B43FF4, "bl 0x82af8e80",
+            "if (!(nhl_gmc32 && nhl_gmc32_offline)) {\n\tctx.lr = 0x82B43FF8;\n\tsub_82AF8E80(ctx, base);\n}",
+            "career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)"),
+]
+STAGES["Z"] = STAGE_Z

@@ -229,6 +229,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
     # docs/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
+    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, docs/bagm-32-teams.md).
+    target_sources(nhllegacy PRIVATE src/online/bagm32.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
