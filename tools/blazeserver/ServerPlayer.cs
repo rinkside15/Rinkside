@@ -26,6 +26,9 @@ public class ServerPlayer
     // The games this player was put into (ServerGame.AddGameParticipant), for
     // ServerManager.GetServerGame; it checks each against the game itself.
     public System.Collections.Concurrent.ConcurrentDictionary<ServerGame, byte> Games { get; } = new();
+    // When a matchmade Versus game split in team select with this player left behind (its
+    // opponent left, or it was dropped): see ServerGame.NoteTeamSelectSplit. Cleared by its next search.
+    public DateTime? LeftInTeamSelectAt { get; set; }
 
     public ReplicatedGamePlayer ToReplicatedGamePlayer(byte slot, ulong gameId, bool hideAddress, NetworkAddress address = null)
     {

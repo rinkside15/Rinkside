@@ -107,6 +107,8 @@ internal class GameManager : GameManagerBase.Server
         // A club game is its two clubs' lobbies, never open to a third.
         if (Rule(queued, "OSDK_gameMode") == "5") return false;
         if (game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return false;
+        // A Versus lobby whose opponent left team select may have nobody at the controller.
+        if (game.ServerPlayers.Values.Any(p => p.LeftInTeamSelectAt != null)) return false;
         if (data.mGameAttribs == null ||
             MatchRules.Any(r => Normal(r, data.mGameAttribs.GetValueOrDefault(r) ?? "") != Rule(queued, r)))
             return false;
@@ -239,6 +241,7 @@ internal class GameManager : GameManagerBase.Server
         Slots.RefuseNewGame(serverPlayer?.UserIdentification.mName, "startMatchmaking");
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
+        RefuseAutomaticSearch(serverPlayer, request);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
                     $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
@@ -252,6 +255,21 @@ internal class GameManager : GameManagerBase.Server
         {
             mSessionId = queuedPlayer.MatchmakingSessionId
         });
+    }
+
+    // The search a Versus game starts by itself after its team select split (ServerGame.NoteTeamSelectSplit,
+    // about 5 s; prod logs) is refused once, so the game stops searching (its no-opponents popup, read
+    // from src/online/version_refusal.cpp's notes, not seen in a run). The search after that is the player's own.
+    private static readonly TimeSpan AutomaticSearchWindow = TimeSpan.FromSeconds(30);
+
+    private static void RefuseAutomaticSearch(ServerPlayer player, StartMatchmakingRequest request)
+    {
+        if (player.LeftInTeamSelectAt is not DateTime left) return;
+        player.LeftInTeamSelectAt = null;
+        if (Rule(request, "OSDK_gameMode") != "1" || DateTime.UtcNow - left > AutomaticSearchWindow) return;
+        Logger.Info($"{player.UserIdentification.mName}: search refused, it followed a team select split by " +
+                    $"{(DateTime.UtcNow - left).TotalSeconds:0.0} s");
+        throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES);
     }
 
     public override Task<NullStruct> CancelMatchmakingAsync(CancelMatchmakingRequest request, BlazeRpcContext context)
