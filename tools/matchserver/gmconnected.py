@@ -1405,6 +1405,16 @@ class GmConnected:
                    and (not wanted or d.get("playerId") in wanted)
                    and (year is None or d.get("year") == int(year))
                    and (league_q is None or d.get("league") == int(league_q))]
+            if m.group(4) != "split":
+                # A traded player has a line per team; his new team's has his season totals (the game posts
+                # them so). A "single" or "aggregate" reply with more lines than players asked for was refused
+                # (league service error 2: no game could be simmed).
+                best = {}
+                for d in out:
+                    k = (d.get("playerId"), d.get("year"), d.get("league"), d.get("type"))
+                    if k not in best or d.get("games", 0) >= best[k].get("games", 0):
+                        best[k] = d
+                out = list(best.values())
             out = [{k: v for k, v in d.items() if k != "periodType"} for d in out]
             if player is not None:  # one player: the record alone
                 return 200, out[0] if out else {}
