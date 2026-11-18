@@ -30280,7 +30280,7 @@ loc_82B43FE8:
 	ctx.r3.u64 = ctx.r24.u64;
 	// bl 0x82af8e80
 	// [gmc32] career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)
-	if (!(nhl_gmc32 && nhl_gmc32_offline && REX_LOAD_U32(ctx.r24.u32 + 48) == 4)) {
+	if (!(nhl_gmc32 && nhl_gmc32_offline)) {
 		ctx.lr = 0x82B43FF8;
 		sub_82AF8E80(ctx, base);
 	}

@@ -115,3 +115,22 @@ extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t 
     REXLOG_INFO("[bagm32] a 30-team league's next calendar: {} of {} games kept (the 30 teams')", kept, count);
   return kept;
 }
+
+// sub_82B3B528(r3 = a league's farm set-up, r4, r5 = kind, r6 = &count, ...) adds `count` players to a farm club:
+// free agents first, then new players it makes one at a time. sub_82B3EDC0 works the count out from its NHL
+// club's roster numbers; in a 32-team Be a CHL Pro career one of those came back unset (a WHL junior's career:
+// counts of about 1.4 billion), and making that many players never ended ("Loading Be A Pro" for ever). A
+// farm club never needs more than a roster: a count past 40 is taken as none.
+REX_EXTERN(__imp__sub_82B3B528);
+extern "C" REX_FUNC(sub_82B3B528) {
+  const uint32_t count = ctx.r6.u32;
+  if (count) {
+    const int32_t n = int32_t(REX_LOAD_U32(count));
+    if (n > 40) {
+      static int logged = 0;
+      if (logged++ < 20) REXLOG_WARN("[bagm32] a farm club was to get {} new players; none made", n);
+      REX_STORE_U32(count, 0);
+    }
+  }
+  __imp__sub_82B3B528(ctx, base);
+}
