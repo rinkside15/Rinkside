@@ -37,6 +37,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/online.h"
+#include "src/sim_pass.h"
 
 namespace {
 
@@ -71,6 +72,13 @@ constexpr uint32_t kPenaltyBox = 0x83C87508 + 504;
 constexpr int kTeamSkaters = 3;
 
 uint32_t Penalty(int team, int slot) { return kPenaltyBox + 148 + uint32_t(team * 20 + slot) * 48; }
+
+// The players on the ice now, per team by position (the game state + 216, 6 a team: 0 G, 1 LD, 2 RD,
+// 3 LW, 4 C, 5 RW, as a line's slots; 0 none). sub_833FF810 puts a player back from the box in the
+// first empty one. Only the trace reads it.
+uint32_t OnIce(uint8_t* base, int team, int position) {
+  return REX_LOAD_U32(0x83C87508 + 216 + 4 * uint32_t(team * 6 + position));
+}
 
 // Penalties a team serves now that take a skater off.
 int Serving(uint8_t* base, int team) {
@@ -236,11 +244,17 @@ extern "C" REX_FUNC(sub_83384D08) {
 // time, ...): sub_83324440 calls it with the game-clock seconds, 120 a minor, 300 a major, 600 a
 // misconduct, 99999 a game misconduct (an ejection, served the whole game). In EASHL 3 on 3 every
 // timed penalty is 1 minute; an ejection stays one.
+// Test: NHL_3V3_TEST_SECONDS=<n> makes them n seconds, so penalties called at stoppages minutes apart
+// overlap (2 on 2, 2 on 1, 1 on 0 ...).
 REX_EXTERN(__imp__sub_83322870);
 extern "C" REX_FUNC(sub_83322870) {
+  static const int seconds = [] {
+    const char* e = std::getenv("NHL_3V3_TEST_SECONDS");
+    return e ? std::atoi(e) : 60;
+  }();
   if (WholeGame() && ctx.r6.s32 > 60 && ctx.r6.s32 <= 600) {
-    REXLOG_INFO("[3v3] penalty on team {} roster slot {}: {} s -> 60 s", ctx.r3.s32, ctx.r4.s32, ctx.r6.s32);
-    ctx.r6.u64 = 60;
+    REXLOG_INFO("[3v3] penalty on team {} roster slot {}: {} s -> {} s", ctx.r3.s32, ctx.r4.s32, ctx.r6.s32, seconds);
+    ctx.r6.u64 = uint64_t(seconds);
   }
   __imp__sub_83322870(ctx, base);
 }
@@ -501,16 +515,41 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // not: the lineup line can put a human at C while the stored line's C is a CPU on the bench.
 namespace {
 uint32_t g_box_ticks = 0;
+
+// NHL_3V3_TRACE=1 also logs, when it changes, each team's skaters on the ice (OnIce: G LD RD LW C RW,
+// roster index or "-", "*" in the box) and its box (roster index:time left, "q" stacked).
+void TraceIce(uint8_t* base, const PPCContext& at) {
+  if (!Trace() || !WholeGame()) return;
+  static std::string last_key;
+  std::string text, key;
+  PPCContext ctx = at;
+  for (int team = 0; team < 2; ++team) {
+    std::string ice = "team " + std::to_string(team) + " (" + std::to_string(Skaters(ctx, base, team)) + "): ice";
+    for (int k = 0; k < 6; ++k) {
+      const uint32_t p = OnIce(base, team, k);
+      const int slot = p ? int8_t(REX_LOAD_U8(p + 57)) % 20 : -1;
+      ice += slot < 0 ? " -" : " " + std::to_string(slot) + (REX_LOAD_U8(Penalty(team, slot) + 2) ? "*" : "");
+    }
+    ice += " box";
+    std::string box = ice;
+    for (int slot = 0; slot < 20; ++slot) {
+      const uint32_t p = Penalty(team, slot);
+      if (!REX_LOAD_U8(p + 2)) continue;
+      const std::string queued = REX_LOAD_U8(p + 3) ? "q" : "";
+      box += " " + std::to_string(slot) + ":" + std::to_string(REX_LOAD_U32(p + 4)) + queued;
+      ice += " " + std::to_string(slot) + queued;  // the key: time left changes every tick
+    }
+    text += box + (team ? "" : "; ");
+    key += ice;
+  }
+  if (key == last_key) return;
+  last_key = key;
+  REXLOG_INFO("[3v3] ice: {}", text);
 }
 
-REX_EXTERN(__imp__sub_8331A180);
-extern "C" REX_FUNC(sub_8331A180) {
-  ++g_box_ticks;
-  __imp__sub_8331A180(ctx, base);
-}
-
-REX_EXTERN(__imp__sub_83324440);
-extern "C" REX_FUNC(sub_83324440) {
+// The next test penalty (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
+// (+2168) and NHL_3V3_TEST_GAP box-clock ticks since.
+void TestPenalty(PPCContext& ctx, uint8_t* base) {
   static const std::vector<int> teams = [] {
     std::vector<int> v;
     if (const char* e = std::getenv("NHL_3V3_TEST_PENALTIES"))
@@ -550,5 +589,27 @@ extern "C" REX_FUNC(sub_83324440) {
       break;
     }
   }
+}
+
+// NHL_3V3_TEST_DELAYED=1 calls the test penalties in live play (from the box clock) instead of at
+// stoppages: the game signals a delayed penalty and puts it in the box at its whistle, as in a match.
+bool TestDelayed() {
+  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TEST_DELAYED"); return v && *v == '1'; }();
+  return on;
+}
+
+}  // namespace
+
+REX_EXTERN(__imp__sub_83324440);
+extern "C" REX_FUNC(sub_83324440) {
+  if (!TestDelayed()) TestPenalty(ctx, base);
   __imp__sub_83324440(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_8331A180);
+extern "C" REX_FUNC(sub_8331A180) {
+  ++g_box_ticks;
+  if (TestDelayed() && WholeGame() && ReadPlayState(base).live()) TestPenalty(ctx, base);
+  __imp__sub_8331A180(ctx, base);
+  TraceIce(base, ctx);
 }
