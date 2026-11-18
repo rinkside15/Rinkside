@@ -51,7 +51,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | PostgreSQL tables and user settings | `Database.cs` `Database`, `Clubs.CreateTables` |
 | Ranked name label in lobby | `RankedPlayerDisplay.cs` |
 | News panel / ticker / welcome text | `NewsComponent.cs`, `TickerComponent.cs`, `UtilComponent.LocalizeStringsAsync` |
-| Tests that compile server files alone | `tools/test_node_link.cs`, `tools/test_orchestrator_e2e.cs`, `tools/test_result_trust.cs`, `tools/test_gm_security.cs`, `tools/test_observers.cs`, `tools/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/test_slot_processes.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
+| Tests that compile server files alone | `tools/test_node_link.cs`, `tools/test_orchestrator_e2e.cs`, `tools/test_result_trust.cs`, `tools/test_gm_security.cs`, `tools/test_observers.cs`, `tools/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/test_slot_processes.ps1`, `tools/test_versus_afk.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
 
 ## Big picture
 
@@ -257,6 +257,16 @@ different rosters desync a lockstep game). It pairs two searches (EASHL clubs: d
 EASHL practice with `ClubIDPractice` takes every searching member into one game), drops disconnected searches, and
 `SendToMatchMakingGame` creates the game (`ServerGame.CreateAsync(creator, StartMatchmakingRequest, topology)`),
 adds the host, waits 1 s, adds the second player, then companions (group members), then any others.
+**Away players in Versus.** When a matchmade Versus game (mode 1, 2 players) splits before the match (team select,
+`INITIALIZING`/`PRE_GAME`), `ServerGame.NoteTeamSelectSplit` marks the player left behind (`ServerPlayer.LeftInTeamSelectAt`):
+the other player when someone leaves on their own (Back, a new search, a closed game), the dropped player when the other's
+link report (`PLAYER_CONN_LOST`) or a kick removed them. A host left alone stays in Select Teams ("Waiting for Opponent")
+and matchmaking filled its lobby again; a guest whose host backed out gets "Your opponent has left the match." (OK), but on
+prod the guest left behind after the host's link report searched again about 5 s later. Either way a player away from the
+controller was matched with one opponent after another. `RefuseSearchAfterSplit` refuses a marked player's next mode-1 search
+once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
+Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
+marked player in it. Tests: `tools/test_versus_afk.ps1` (stand-in players), `scripts/versus_afk_queue.ps1` (game copies).
 `CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`. `TopologyFor`: Dedicated if the search
 asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `IsVersus` (`VersusOnGameServer`, mode 1/6, <= 2 players),
 else `ZamboniTopology`.

@@ -572,6 +572,7 @@ public class ServerGame
     private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
     {
         TelemetryForwarder.Left(this, leaver.UserIdentification.mAccountId, reason);
+        NoteTeamSelectSplit(leaver, reason);
         bool wasInMatch = InGameSince != null && ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId);
         if (PlayedSeconds() is double played && ServerPlayers.Count == 2 &&
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
@@ -622,6 +623,29 @@ public class ServerGame
         {
             RemoveGame();
         }
+    }
+
+    // A matchmade Versus game that splits before the match (team select): the player left behind
+    // is marked. A host left alone stays in its lobby, which matchmaking used to fill again; a guest
+    // left behind searched again about 5 s after the split on prod (after the host's link report).
+    // So a player away from the game was matched with one opponent after another. GameManager
+    // refuses that quick search and fills no lobby of a marked player. Leaving on one's own (Back, a new
+    // search, a closed game) marks the other player; being dropped (the other's link report, a
+    // kick) marks the dropped one.
+    private void NoteTeamSelectSplit(ServerPlayer leaver, PlayerRemovedReason reason)
+    {
+        var data = ReplicatedGameData;
+        if (!Matchmade || data.mMaxPlayerCapacity > 2 || data.mGameAttribs?.GetValueOrDefault("OSDK_gameMode") != "1" ||
+            data.mGameState is not (GameState.INITIALIZING or GameState.PRE_GAME) ||
+            ServerPlayers.Count != 2 || !ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
+            return;
+        var other = ServerPlayers.Values.First(p => p.UserIdentification.mAccountId != leaver.UserIdentification.mAccountId);
+        var dropped = reason is PlayerRemovedReason.PLAYER_CONN_LOST or PlayerRemovedReason.PLAYER_KICKED or
+            PlayerRemovedReason.PLAYER_KICKED_WITH_BAN or PlayerRemovedReason.HOST_EJECTED;
+        var left = dropped ? leaver : other;
+        left.LeftInTeamSelectAt = DateTime.UtcNow;
+        Logger.Info($"game {data.mGameId}: Versus split in team select ({leaver.UserIdentification.mName} {reason}), " +
+                    $"{left.UserIdentification.mName} is not searched for again");
     }
 
     // A leaving admin's rights (starting the match, the game's settings) pass to the player in
