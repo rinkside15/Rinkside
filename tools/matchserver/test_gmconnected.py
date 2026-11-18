@@ -357,6 +357,27 @@ class GmConnectedTest(unittest.TestCase):
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 
+    def test_a_played_game_counts_once(self):
+        # Both copies of a played game send its box score; the second's lines count the game again.
+        def box(wins, goals):
+            return {"hometeamstats": {"team_id": 9, "year": 0, "league": 0, "reg_w": wins, "reg_gf": 3 * wins},
+                    "awayteamstats": {"team_id": 24, "year": 0, "league": 0, "reg_l": wins},
+                    "homeplayerstats": [{"playerId": 5, "team": 9, "year": 0, "league": 0, "type": 1, "goals": goals}],
+                    "gameresult": {"gameid": 19, "id": 19, "scorehome": 3, "scoreaway": 0}}
+        self.league_call("POST", "periodType/season/game/19/boxscore/update", box(1, 2))
+        self.league_call("POST", "periodType/season/game/19/boxscore/update", box(2, 4))
+        teams = self.league_call("POST", "stats/team/key/periodType/season", {"consoleKeys": [9 * 150, 24 * 150]})[1]
+        self.assertEqual(sorted((t["team_id"], t.get("reg_w", 0), t.get("reg_l", 0), t.get("reg_gf", 0))
+                                for t in teams["stats"]), [(9, 1, 0, 3), (24, 0, 1, 0)])
+        players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]
+        self.assertEqual([(p["playerId"], p["goals"]) for p in players["stats"]], [(5, 2)])
+        # the next game still counts
+        nxt = box(2, 4)
+        nxt["gameresult"] = {"gameid": 20, "id": 20, "scorehome": 2, "scoreaway": 1}
+        self.league_call("POST", "periodType/season/game/20/boxscore/update", nxt)
+        team = self.league_call("GET", "stats/team/key/1350/periodType/season")[1]
+        self.assertEqual(team["reg_w"], 2)
+
     def test_join_and_roles(self):
         joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]  # team 2
         self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", 2))

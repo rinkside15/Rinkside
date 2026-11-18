@@ -261,7 +261,9 @@ the same `game_slot` keeps its id, new ids come after the highest). Sorted by (y
 
 `periodType/<season|playoffs>/game/<id>/boxscore/update`: splits the body into `*teamstats` (dict), `*playerstats` /
 `*goaliestats` (lists), `gameresult` (mapped through `GAME_RESULT` to a `gamestats` record, e.g. `engoalsaway` ->
-`engaway`) and `gamestats`; stored with the `periodType`. `stats/team/key[/<key>]/periodType/<p>`: console key = team x
+`engaway`) and `gamestats`; stored with the `periodType`. A box score whose `gameresult` names a game already in
+`gamestats` is ignored: every copy of a played game sends one, each with season lines it worked out, and the second
+counted the game again (one loss showed as 0-2). `stats/team/key[/<key>]/periodType/<p>`: console key = team x
 `TEAM_STATS_KEY` (150) + season x `TEAM_STATS_SEASON` (6) + league. `stats/player[/<id>]/periodType/<p>[/year/<y>][/type/<t>]`
 (optional `?league=`, body `listPlayerId`). `stats/game/list` (body `gamestats` gameIds), `stats/game/delete`,
 `stats/player/periodType/latest/delete`.
