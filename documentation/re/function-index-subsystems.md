@@ -15,7 +15,7 @@ No guest function address appears in file I/O code (for example `src/loose_tree_
 
 - `online/hut_goalie.cpp` (10): 8297CAE8, 8297CAF8, 82F82668, 82F82DE0, 82F82FA8, 82FCAC08, 82FCB168, 82FCB220, 82FCC0E8, 82FCF050
 - `online/hut_store.cpp` (3): 82F74128, 82FAE690, 82FB5B30
-- `online/lobby_positions.cpp` (2): 829D8E90, 8313D6F0
+- `online/lobby_positions.cpp` (3): 829D8E90, 8313D6F0, 83147D20
 - `online/match_rules.cpp` (10): 82A712C0, 82AB7AE0, 82E78C30, 8313A320, 8313A340, 831408C0, 832EFF40, 834544B0, 83481650, 83485BD0
 - `online/session_settings.cpp` (11): 831E76E0, 831E99E8, 831EBBF0, 831ECC80, 831ED858, 8326AAB0, 8326E018, 8326E078, 8327BD60, 8327BE20, 832C19B0
 - `online/three_on_three.cpp` (5): 82464AA0, 832F0240, 836110E8, 8369D298, 8369D700

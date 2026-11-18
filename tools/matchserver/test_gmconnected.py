@@ -357,6 +357,20 @@ class GmConnectedTest(unittest.TestCase):
         players = self.league_call("POST", "stats/player/periodType/season/year/0/type/single?league=0", {})[1]["stats"]
         self.assertEqual(sorted(p["playerId"] for p in players), [0, 10])
 
+    def test_traded_player_has_one_single_stats_line(self):
+        # player 0 traded from team 0 to team 1: his next box score carries his season totals with his new team
+        for game, team, goals in ((0, 0, 2), (1, 1, 3)):
+            box = {"homeplayerstats": [{"playerId": 0, "team": team, "year": 0, "league": 0, "type": 1,
+                                        "games": game + 1, "goals": goals}]}
+            self.league_call("POST", f"periodType/season/game/{game}/boxscore/update", box)
+        for kind in ("single", "aggregate"):
+            one = self.league_call("POST", f"stats/player/periodType/season/year/0/type/{kind}?league=0",
+                                   {"listPlayerId": [0]})[1]["stats"]
+            self.assertEqual([(p["team"], p["goals"]) for p in one], [(1, 3)])
+        split = self.league_call("POST", "stats/player/periodType/season/year/0/type/split?league=0",
+                                 {"listPlayerId": [0]})[1]["stats"]
+        self.assertEqual(sorted(p["team"] for p in split), [0, 1])
+
     def test_join_and_roles(self):
         joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]  # team 2
         self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", 2))

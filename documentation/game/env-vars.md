@@ -191,7 +191,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `src/online/rink_feed.cpp`, `src/live_score.cpp` |
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `src/online/rink_feed.cpp` |
 | `NHL_RINK_FEED_SCALE` | Float multiplier for every rink coordinate (default 1; e.g. 0.3048 if the units turn out to be feet) | `src/online/rink_feed.cpp` |
-| `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment (the lineup is still logged) | `src/online/lobby_positions.cpp` |
+| `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `src/online/lobby_positions.cpp` |
+| `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `src/online/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `src/online/gmc32.cpp` |
