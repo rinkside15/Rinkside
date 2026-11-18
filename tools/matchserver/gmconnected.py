@@ -1358,6 +1358,14 @@ class GmConnected:
         m = re.match(r"periodType/(\w+)/game/(\d+)/boxscore/update$", rest)
         if m:
             period, game = m.group(1), int(m.group(2))
+            # Every copy in a played game sends its box score, each with the season lines it worked
+            # out: the second one counted the game again (league 69, 2026-11-17: one loss to Dallas
+            # left both teams' lines at two games, goals and shots doubled). A game keeps its first.
+            result = b.get("gameresult") if isinstance(b, dict) else None
+            if isinstance(result, dict) and str(result.get("gameid", game)) in self.doc_map(db, league, "gamestats"):
+                log.info("gmc: league %d game %s: box score already in, this copy's ignored", league,
+                         result.get("gameid", game))
+                return 200, {}
             teams, players = [], []
             for key, value in (b.items() if isinstance(b, dict) else []):
                 if key.endswith("teamstats") and isinstance(value, dict):

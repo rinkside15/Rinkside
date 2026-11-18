@@ -133,6 +133,7 @@ internal class GameManager : GameManagerBase.Server
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
         RefuseObserver(host);
         Slots.RefuseNewGame(host.UserIdentification.mName, "resetDedicatedServer");
+        LeagueGameRules(request.mGameAttribs);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
 
@@ -963,6 +964,7 @@ internal class GameManager : GameManagerBase.Server
         var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
         RefuseObserver(host);
         Slots.RefuseNewGame(host?.UserIdentification.mName, "createGame");
+        LeagueGameRules(request.mGameAttribs);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
@@ -988,6 +990,22 @@ internal class GameManager : GameManagerBase.Server
     // team's players are ready its captain readies the team, and the game moves on when both
     // captains have. Unranked, it moved on as soon as every player was ready. Nothing here
     // rates Team Play (ResultForwarder.IsRanked is head-to-head only).
+    // A GM Connected league game (MudCompetitionId: the league's id) plays as the game makes it:
+    // Online Team Play with OTP Club Rules off, so each side is the league team's own players,
+    // and standard penalties. GM Connected makes its session from Team Play's settings without
+    // showing them, so it got the defaults RinkSide gives a Create Game Session
+    // (src/online/session_settings.cpp: Club Rules on, Ejections off): every copy then played
+    // the GMs' EASHL pros as a lobby drop-in, and the copies split at the first faceoff (prod
+    // game 3917, league 69, 2026-11-17).
+    private static void LeagueGameRules(IDictionary<string, string>? attribs)
+    {
+        if (attribs == null || !attribs.TryGetValue("MudCompetitionId", out var league) ||
+            league is "" or "0" || !attribs.TryGetValue("OSDK_gameMode", out var mode) || mode != "3")
+            return;
+        if (attribs.TryGetValue("ClubRules", out var rules) && rules == "1") attribs["ClubRules"] = "0";
+        if (attribs.TryGetValue("Ejections", out var ejections) && ejections == "0") attribs["Ejections"] = "1";
+    }
+
     private static GameSettings LobbyDropInSettings(IDictionary<string, string>? attribs, GameSettings settings) =>
         attribs != null && attribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "3" &&
         attribs.TryGetValue("ClubRules", out var rules) && rules == "1" &&
