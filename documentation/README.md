@@ -108,6 +108,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Question or task | Doc | Code location |
 |---|---|---|
 | How an online match comes about | architecture.md | "how an online match comes about" section |
+| Taskbar flash when a match is found / loading | online/client-online.md | `src/attention.cpp`, `nhl::online::OnAssetOpen` |
 | Turn online on / which server | online/client-online.md | `src/online/online.cpp` `Cfg()`; `NHL_ONLINE`, `server.txt` |
 | Every `*.ea.com` name redirected to our server | online/client-online.md | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | Fake Xbox Live sign-in state | online/client-online.md | `online.cpp` `XamUserGetSigninState`, `XNetLogon*` |

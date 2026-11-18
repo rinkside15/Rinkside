@@ -21,6 +21,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Concept or task | File and symbol |
 |---|---|
 | Is online on, server/local IP, tunnel config | `src/online/online.cpp` `Cfg()`, `JoinTunnel`; `src/online/online.h` `Enabled`, `ServerAddr`, `LocalAddr` |
+| Flash taskbar when an online match is found or loading | `src/online/online.cpp` `OnAssetOpen` requests `src/attention.cpp` for the first game-setup screen after joining and online loading screens (including EASHL); `NHL_NO_TASKBAR_FLASH` disables it |
 | Env var reading for online (`NHL_ONLINE*`) | `online.cpp` `Cfg()` |
 | Every `*.ea.com` name resolves to our server | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | XLSP site ("gos-core") for DirtySock | `online.cpp` hook `__imp__XamCreateEnumeratorHandle` (msg 0x58039) |

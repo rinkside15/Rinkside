@@ -6,6 +6,7 @@
 // our definition shadows it only for the guest dispatch table).
 
 #include "src/online/online.h"
+#include "src/attention.h"
 #include "src/dev_watch.h"
 #include "src/lobby_pictures.h"
 #include "src/voice.h"
@@ -1375,6 +1376,7 @@ uint32_t g_presence_session = 0;
 // Friend games (nhl::online::InFriendGame).
 constexpr auto kFriendInviteWindow = std::chrono::minutes(3);
 std::atomic<bool> g_in_game{false}, g_friend_game{false};
+std::atomic<bool> g_flash_on_setup{false};
 std::optional<std::chrono::steady_clock::time_point> g_friend_invite_at;  // under g_live_mutex
 
 // An invite was sent or accepted: the game this console is in is with a friend,
@@ -1925,6 +1927,7 @@ void VoiceSend(uint8_t kind, const void* body, size_t len) {
 void SetInGame(bool in_game) {
   std::lock_guard lock(g_live_mutex);
   if (g_in_game.exchange(in_game) == in_game) return;
+  g_flash_on_setup.store(in_game, std::memory_order_relaxed);
   if (!in_game) {
     if (g_friend_game.exchange(false)) REXLOG_INFO("[online] left the friend game");
     return;
@@ -2624,6 +2627,11 @@ namespace nhl::online {
 // From the asset loader's thread, for every loose asset opened. Each screen and
 // background opens as it shows (loading too); a popup shows over the screen.
 void OnAssetOpen(std::string_view path) {
+  if (PathContains(path, "\\screens\\online\\gamesetup\\") && g_in_game.load() &&
+      g_flash_on_setup.exchange(false))
+    nhl::attention::Request("online match found");
+  if (PathContains(path, "loadingscreenhub.big") && g_in_game.load())
+    nhl::attention::Request("online game loading");
   if (PathContains(path, "\\screens\\online\\gamesetup\\")) {
     g_in_inviteable_game_setup.store(true, std::memory_order_relaxed);
   } else if ((PathContains(path, "\\screens\\") && !PathContains(path, "popup")) ||

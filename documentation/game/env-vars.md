@@ -75,6 +75,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `src/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `src/cpu_affinity.cpp`, `app.h` |
 | `NHL_FAST_BOOT` | `<speed>` > 1: scale the guest clock until the main menu background asset opens | `src/fast_boot.cpp` |
+| `NHL_NO_TASKBAR_FLASH` | Any non-empty value other than `0` disables online match/loading taskbar flashes | `src/attention.cpp` |
 | `NHL_FREELIST_LOCK` | `global` restores the old global-lock path for the allocator atomics (default lock-free hooks) | `src/freelist_lock.cpp` |
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `src/input_block.cpp` |
 | `NHL_PAD_TUNING_LOG` | `1`: log each changed pad 0 sample, raw -> tuned by the advanced controller settings | `src/pad_tuning.cpp` |
