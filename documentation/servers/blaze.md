@@ -260,11 +260,13 @@ adds the host, waits 1 s, adds the second player, then companions (group members
 **Away players in Versus.** When a matchmade Versus game (mode 1, 2 players) splits before the match (team select,
 `INITIALIZING`/`PRE_GAME`), `ServerGame.NoteTeamSelectSplit` marks the player left behind (`ServerPlayer.LeftInTeamSelectAt`):
 the other player when someone leaves on their own (Back, a new search, a closed game), the dropped player when the other's
-link report (`PLAYER_CONN_LOST`) or a kick removed them. The game searches again by itself about 5 s later (prod logs), so
-a player away from the controller was matched with one opponent after another. `RefuseAutomaticSearch` refuses a marked
-player's next mode-1 search once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`; the game should
-show its no-opponents popup, read from code in `src/online/version_refusal.cpp`, not seen in a run); the search after that is
-taken. `IsOpenFor` fills no lobby with a marked player in it (an away host left alone). Test: `tools/test_versus_afk.ps1`.
+link report (`PLAYER_CONN_LOST`) or a kick removed them. A host left alone stays in Select Teams ("Waiting for Opponent")
+and matchmaking filled its lobby again; a guest whose host backed out gets "Your opponent has left the match." (OK), but on
+prod the guest left behind after the host's link report searched again about 5 s later. Either way a player away from the
+controller was matched with one opponent after another. `RefuseSearchAfterSplit` refuses a marked player's next mode-1 search
+once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
+Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
+marked player in it. Tests: `tools/test_versus_afk.ps1` (stand-in players), `scripts/versus_afk_queue.ps1` (game copies).
 `CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`. `TopologyFor`: Dedicated if the search
 asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `IsVersus` (`VersusOnGameServer`, mode 1/6, <= 2 players),
 else `ZamboniTopology`.

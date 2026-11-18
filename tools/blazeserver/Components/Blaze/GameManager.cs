@@ -241,7 +241,7 @@ internal class GameManager : GameManagerBase.Server
         Slots.RefuseNewGame(serverPlayer?.UserIdentification.mName, "startMatchmaking");
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
-        RefuseAutomaticSearch(serverPlayer, request);
+        RefuseSearchAfterSplit(serverPlayer, request);
         Logger.Info($"{serverPlayer.UserIdentification.mName}: searching (mode {genericRulePrefs.mDesiredValues[0]}, " +
                     $"roster {Rule(request, "OSDK_rosterVersion")[..Math.Min(6, Rule(request, "OSDK_rosterVersion").Length)]})");
 
@@ -257,16 +257,16 @@ internal class GameManager : GameManagerBase.Server
         });
     }
 
-    // The search a Versus game starts by itself after its team select split (ServerGame.NoteTeamSelectSplit,
-    // about 5 s; prod logs) is refused once, so the game stops searching (its no-opponents popup, read
-    // from src/online/version_refusal.cpp's notes, not seen in a run). The search after that is the player's own.
-    private static readonly TimeSpan AutomaticSearchWindow = TimeSpan.FromSeconds(30);
+    // A search right after a team select split that left this player behind (ServerGame.NoteTeamSelectSplit;
+    // about 5 s later on prod) is refused once: the game shows "No opponents found..." (Browse, Create,
+    // Cancel) and stays there (scripts/versus_afk_queue.ps1). The search after that is taken.
+    private static readonly TimeSpan SearchAfterSplitWindow = TimeSpan.FromSeconds(30);
 
-    private static void RefuseAutomaticSearch(ServerPlayer player, StartMatchmakingRequest request)
+    private static void RefuseSearchAfterSplit(ServerPlayer player, StartMatchmakingRequest request)
     {
         if (player.LeftInTeamSelectAt is not DateTime left) return;
         player.LeftInTeamSelectAt = null;
-        if (Rule(request, "OSDK_gameMode") != "1" || DateTime.UtcNow - left > AutomaticSearchWindow) return;
+        if (Rule(request, "OSDK_gameMode") != "1" || DateTime.UtcNow - left > SearchAfterSplitWindow) return;
         Logger.Info($"{player.UserIdentification.mName}: search refused, it followed a team select split by " +
                     $"{(DateTime.UtcNow - left).TotalSeconds:0.0} s");
         throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES);

@@ -12,7 +12,7 @@ using BlazeCommon;
 
 // Stand-in Versus players for test_versus_afk.ps1, against a real peer-hosted Blaze server. A player
 // away from the game whose opponent leaves team select must not be matched again: the search
-// their game starts by itself (prod: about 5 s later) is refused, and a lobby they host alone is
+// right after the split (prod: about 5 s later) is refused, and a lobby they host alone is
 // not filled. Prints "ok <check>" / "FAIL <check>"; exit code = failures.
 internal static class VersusAfk
 {
@@ -125,13 +125,13 @@ internal static class VersusAfk
     {
         (_host, _port) = (args[0], int.Parse(args[1]));
 
-        // 1. The host backs out of team select; the guest is away. Its game searches by itself.
+        // 1. The host backs out of team select; the guest is away. It searches again right away.
         {
             var (host, afk, game) = await Match("hostleaves");
             await Leave(host, game);
             Check(await Until(() => afk.Gm.Events.Contains("removed " + game), 5), "hostleaves: the guest's game is removed");
-            await Task.Delay(5000);  // the game's own search comes about 5 s later
-            Check(await Search(afk) == "GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", "hostleaves: the away guest's automatic search is refused");
+            await Task.Delay(5000);  // prod: the search came about 5 s after the split
+            Check(await Search(afk) == "GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", "hostleaves: the away guest's quick search is refused");
             var other = await SignIn("hostleaves_c");
             await Search(other);
             await Task.Delay(11000);
@@ -166,7 +166,7 @@ internal static class VersusAfk
             });
             Check(await Until(() => afk.Gm.Events.Contains($"player removed {afk.Id}"), 5), "dropped: the guest is removed");
             await Task.Delay(5000);
-            Check(await Search(afk) == "GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", "dropped: the dropped guest's automatic search is refused");
+            Check(await Search(afk) == "GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES", "dropped: the dropped guest's quick search is refused");
             var other = await SignIn("dropped_c");
             Check(await Search(other) == "ok", "dropped: a new player searches");
             Check(await Until(() => other.Gm.Game == game, 15), "dropped: ... and joins the active host's lobby");

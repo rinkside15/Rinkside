@@ -626,9 +626,10 @@ public class ServerGame
     }
 
     // A matchmade Versus game that splits before the match (team select): the player left behind
-    // is marked. Its game searches again by itself about 5 s later, so a player away from the game
-    // was matched with one opponent after another, each leaving team select. GameManager refuses
-    // that search and fills no lobby of a marked player. Leaving on one's own (Back, a new
+    // is marked. A host left alone stays in its lobby, which matchmaking used to fill again; a guest
+    // left behind searched again about 5 s after the split on prod (after the host's link report).
+    // So a player away from the game was matched with one opponent after another. GameManager
+    // refuses that quick search and fills no lobby of a marked player. Leaving on one's own (Back, a new
     // search, a closed game) marks the other player; being dropped (the other's link report, a
     // kick) marks the dropped one.
     private void NoteTeamSelectSplit(ServerPlayer leaver, PlayerRemovedReason reason)
