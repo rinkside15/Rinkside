@@ -27,6 +27,8 @@
 #include "generated/default/nhllegacy_init.h"
 #include "sim_pass.h"
 #include "src/online/observer.h"
+#include "src/online/online.h"
+#include "src/online/probe.h"
 
 namespace {
 
@@ -53,13 +55,77 @@ uint64_t g_gate_reads = 0, g_gated = 0, g_differs = 0;
 // where this copy's own camera disagreed with the shared flag. Sim thread only.
 uint32_t g_rec_gated = 0, g_rec_differs = 0;
 
+// Shared release (online team games). The shadow flag ignores every per-copy way a cut-in ends,
+// and during a stoppage (AD+0xC9 set) nothing else clears it before GAME_ON. So a cut-in that
+// started then (a penalty call, prod 2026-11-18) kept every human's input ignored until the next
+// faceoff while the screen showed play: the skater coasted and his arrow went away. Each copy now
+// publishes "my own camera has no cut-in" (kEndedBit, in its flag word in the shared input
+// stream, as story_barrier.cpp does), and the gate opens on the first read where every valid slot
+// of the record being simulated shows it: the same read on every copy. A copy's bit counts only
+// kSettleRecords after the cut-in started, so bits still in flight from an earlier cut-in cannot
+// open a new one. A copy whose camera never ends it keeps everyone gated, as before.
+// Bit 0x08000000: no constant passed to the flag functions sets, clears or tests it (the same
+// census as story_barrier.cpp's bits).
+constexpr uint32_t kEndedBit = 0x08000000;
+constexpr uint32_t kSettleRecords = 10;      // ~333 ms; the flag word reaches the stream in 1-3
+constexpr uint32_t kInputSystem = 0x83D18BE8;  // u32: NHLInputSystem (+0x14 staged flags)
+constexpr uint32_t kNhlLocal = 0x83D18BEC;     // u32: NhlLocal (+0x1C0 + 8 x slot: own flag word)
+constexpr uint32_t kLocalSlot = 0x83D18BF1;    // u8
+uint32_t g_cut_in_start = 0;                   // stream index of the shadow's last set (sim)
+uint32_t g_released = 0;
+
+bool SharedRelease() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_CAMGATE_RELEASE");
+    if (v && *v) return std::strcmp(v, "0") != 0;
+    return true;
+  }();
+  return on && nhl::online::TeamPlayGame();
+}
+
+void PublishEnded(uint8_t* base, bool ended) {
+  if (nhl::observer::On()) return;
+  const uint32_t local = REX_LOAD_U32(kNhlLocal);
+  if (!local) return;
+  const uint32_t entry = local + 0x1C0 + 8 * uint32_t(REX_LOAD_U8(kLocalSlot));
+  if (!REX_LOAD_U8(entry + 4)) return;
+  const uint32_t old = REX_LOAD_U32(entry), v = ended ? old | kEndedBit : old & ~kEndedBit;
+  if (v != old) REX_STORE_U32(entry, v);
+}
+
+bool AllEnded(uint8_t* base) {
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  if (!input) return false;
+  bool any = false;
+  for (uint32_t i = 0; i < 12; ++i) {
+    const uint32_t entry = input + 0x14 + 8 * i;
+    if (!REX_LOAD_U8(entry + 4)) continue;
+    any = true;
+    if (!(REX_LOAD_U32(entry) & kEndedBit)) return false;
+  }
+  return any;
+}
+
 }  // namespace
 
 // vfn 0x280: a cut-in camera is live.
 extern "C" REX_FUNC(sub_83462E58) {
   __imp__sub_83462E58(ctx, base);
   if (!g_gate || !InSimPass()) return;
-  const bool live = ctx.r3.u8 != 0, cut_in = g_cut_in.load(std::memory_order_relaxed);
+  const bool live = ctx.r3.u8 != 0;
+  bool cut_in = g_cut_in.load(std::memory_order_relaxed);
+  if (SharedRelease()) {
+    const uint32_t index = nhl::probe::StreamIndex();
+    const bool settled = cut_in && index - g_cut_in_start >= kSettleRecords;
+    PublishEnded(base, settled && !live);
+    if (settled && AllEnded(base)) {
+      g_cut_in.store(false, std::memory_order_relaxed);
+      cut_in = false;
+      if (++g_released <= 8 || g_released % 100 == 0)
+        REXLOG_INFO("[det] camgate: every copy's cut-in ended, input back at index {} (set at {}, {} times)", index,
+                    g_cut_in_start, g_released);
+    }
+  }
   ++g_gate_reads;
   g_gated += cut_in;
   g_differs += live != cut_in;
@@ -77,7 +143,10 @@ extern "C" REX_FUNC(sub_83462E58) {
 void CamGateCutIn(PPCContext& ctx, uint8_t* base) {
   const bool create = ctx.r4.u32 != 0;
   __imp__sub_834677A0(ctx, base);
-  if (g_gate && InSimPass()) g_cut_in.store(create, std::memory_order_relaxed);
+  if (g_gate && InSimPass()) {
+    if (create) g_cut_in_start = nhl::probe::StreamIndex();
+    g_cut_in.store(create, std::memory_order_relaxed);
+  }
 }
 
 // vfn 0x34: AI1's per-tick cut-in kill.
