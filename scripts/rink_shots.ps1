@@ -25,8 +25,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $repo "out\bench\$Tag"
 $diagFile = Join-Path $env:TEMP "nhl_rink_diag_$Tag.txt"
 Set-Content -Path $diagFile -Value "" -Encoding ascii
-$Diag = @($Diag -split ";" | Where-Object { $_ })
-$n = if ($Diag.Count) { $Diag.Count } else { $Shots }
+$steps = @($Diag -split ";" | Where-Object { $_ })
+$n = if ($steps.Count) { $steps.Count } else { $Shots }
 $secs = [int][math]::Ceiling($StepMs * ($n + 1) / 1000)
 # A small window at the lowest resolution: the test copy stays light on the PC.
 $envs = @("NHL_VK_FULLSCREEN=0", "NHL_VK_WINDOW=960x540", "NHL_VK_SS=1", "NHL_VK_SHADOW_FILTER=0",
@@ -44,11 +44,11 @@ while (-not (Test-Path (Join-Path $run "04_gameplay.png"))) {
     Start-Sleep -Milliseconds 250
 }
 $t0 = Get-Date
-for ($k = 1; $k -le $Diag.Count; $k++) {
+for ($k = 1; $k -le $steps.Count; $k++) {
     $at = $t0.AddMilliseconds(($k - 0.6) * $step)
     while ((Get-Date) -lt $at) { Start-Sleep -Milliseconds 100 }
-    Set-Content -Path $diagFile -Value $Diag[$k - 1] -Encoding ascii
-    Write-Host ("play_{0:D2}: {1}" -f $k, $Diag[$k - 1])
+    Set-Content -Path $diagFile -Value $steps[$k - 1] -Encoding ascii
+    Write-Host ("play_{0:D2}: {1}" -f $k, $steps[$k - 1])
 }
 $bench.WaitForExit()
 
@@ -63,7 +63,7 @@ for ($i = 0; $i -lt $files.Count; $i++) {
     $x = ($i % $cols) * $w; $y = [math]::Floor($i / $cols) * $h
     $g.DrawImage($im, $x, $y, $w, $h); $im.Dispose()
     $label = $files[$i].BaseName
-    if ($label -match "^play_(\d+)$" -and $Diag.Count) { $label += " " + $Diag[[int]$Matches[1] - 1] }
+    if ($label -match "^play_(\d+)$" -and $steps.Count) { $label += " " + $steps[[int]$Matches[1] - 1] }
     $g.FillRectangle([Drawing.Brushes]::Black, $x, $y + $h - 26, 8 + 10 * $label.Length, 26)
     $g.DrawString($label, $font, [Drawing.Brushes]::Yellow, $x + 4, $y + $h - 25)
 }
