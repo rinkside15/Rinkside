@@ -133,6 +133,8 @@ Parameters (all in the script header):
 | `-Tunnel` | peer traffic, voice, invites through the match server's game tunnel (`online_test.ps1 -Tunnel`) |
 | `-Slots` / `-SwitchAt <s>` | blue/green: redirector + Blaze slot a (+ api and tunnel match-server processes). `-SwitchAt` runs a stand-in game (`tools/test_slot_client.cs`) on slot a, starts slot b during load, switches the redirector at `<s>` into play and drains slot a (as `tools/deploy/blaze_deploy.sh`); both players leave from the pause menu, P1 tries a new session on slot a (refused), the stand-in leaves, slot a must exit 0, a fresh Player3 (booted at the switch, held at the title) signs in to slot b. Sets `NHL_UPDATE_POLL_S=5`. Window captures `shots\p<N>_win_*.png` |
 | `-ToEnd` | play until both game reports are in (`submitGameReport` x2 in `blaze.log`), at most `-Seconds`; use with `-PeriodMinutes 1`; release check 10-30 min |
+| `-PostGame <n>` | with `-ToEnd`: after the end, `n` rounds of `shot p<N>_post_<i>` then `A`, 4 s apart, on both copies (post-game screens, e.g. a level up) |
+| `-Database <conn>` | PostgreSQL for Blaze (`online_test.ps1 -Database`): EASHL stats, pro levels, clubs. Needs `NHL_LOG_ASSET_OPENS=1` in the environment like every gated run; test accounts already in a club take the club hub instead |
 | `-ClassicMenu` | game files with the pre-revamp menus (#95): lobby is Community > Lobby |
 | `-InviteKeyCheck` | (implies `-Tunnel`) Player1 taps LS in main menu, room, side select, loading; `[online] invite friends` must appear in the log at side select only. One verdict per screen, shots `p_inv_*.png` |
 | `-JoinerInvite` | (implies `-Tunnel`) Player2/Player3 made friends through the match server; Player2 invites Player3 from side select (LS, A); Player3 accepts and must reach the same side select. Ends there |
@@ -432,6 +434,8 @@ Server side (Blaze and relay; read by C#, not the game)
 | Variable | Where | Effect |
 |---|---|---|
 | `NHL_TEST_PERIOD_LENGTH=<minutes>` | `tools/blazeserver/ServerGame.cs` | every game's period length, whatever the session asks (test rigs only; `otp_match.ps1 -PeriodMinutes`) |
+| `RINKSIDE_TEST_PROGLEVEL=<n>` | `tools/blazeserver/Components/Blaze/UtilComponent.cs` | every player's saved EASHL pro level (17 new ... 0 top), see [../servers/blaze.md](../servers/blaze.md) |
+| `RINKSIDE_TEST_STATS="Group:index=value,...;..."` | `tools/blazeserver/EashlStats.cs` | those EASHL stat values for every player (e.g. `StatPerformanceTracker:0=40,5=25` = 40 games, 25 wins) |
 | `NHL_TEST_CORE_HOST=<addr>` | `tools/blazeserver/Components/Blaze/RedirectorComponent.cs` | the redirector sends every game to that address (a delaying proxy) |
 | `NHL_DEDICATED_OBSERVER_KEY` | Blaze `Program.InitConfig` and the relay | key for observer mint (random per rig run) |
 | `NHL_DEDICATED_LAG="<profile>[;<profile>...]"` | `tools/zamboni/ZamboniDedicated/LagSim.cs` | test-only per-player network trouble |

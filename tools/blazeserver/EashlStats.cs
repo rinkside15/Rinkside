@@ -211,6 +211,7 @@ public static class EashlStats
                 try { values = group.PosOrder.Length == 0 ? await Global(group) : await Count(id, group.Unscoped ? AllSkaters : pos, group); }
                 catch (Exception e) { Logger.Warn($"EASHL: stats {request.mGroupName} for {id}: {e.Message}"); }
             }
+            TestOverride(request.mGroupName ?? "", values);
             list.Add(new EntityStats
             {
                 mEntityId = id, mEntityType = group?.PosOrder.Length == 0 ? new BlazeObjectType() : User, mPeriodOffset = request.mPeriodOffset,
@@ -226,6 +227,22 @@ public static class EashlStats
         };
     }
 
+
+    // Test switch RINKSIDE_TEST_STATS="Group:index=value,index=value;Group2:...": those values for every player.
+    private static void TestOverride(string group, long[] values)
+    {
+        var spec = Environment.GetEnvironmentVariable("RINKSIDE_TEST_STATS");
+        if (string.IsNullOrEmpty(spec)) return;
+        foreach (var part in spec.Split(';'))
+        {
+            var colon = part.IndexOf(':');
+            if (colon < 0 || part[..colon] != group) continue;
+            foreach (var pair in part[(colon + 1)..].Split(','))
+                if (pair.Split('=') is [var i, var v] && int.TryParse(i, out var index) && long.TryParse(v, out var value)
+                    && index >= 0 && index < values.Length)
+                    values[index] = value;
+        }
+    }
 
     // Every player's stats at once: GlobalStats counts the EASHL games (each game once) and the clubs.
     private static async Task<long[]> Global(StatGroup group)

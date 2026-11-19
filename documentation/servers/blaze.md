@@ -340,9 +340,22 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   namespace `cem_ea_id`, QoS ping sites from `GameServerProviders` plus a bandwidth ping site `qos` (`GameServerIp:17502`),
   `mServiceId 1161889797`. `PostAuthAsync` (telemetry server `GameServerIp:6767`, ticker `:6776`, telemetry opt-out;
   no server for those ports exists in this repo (inferred)), `PingAsync`, `UserSettings*` (database; default
-  `skproglevel` / `glproglevel` = "1"; `FirstTimeFlag` never saved), `FetchClientConfigAsync` (adds `OSDK_CLUBS_*`
+  `skproglevel` / `glproglevel` = "17", see below; `FirstTimeFlag` never saved), `FetchClientConfigAsync` (adds `OSDK_CLUBS_*`
   region keys, `OSDK_CLUBS_MIN_USERS_FOR_GAME=1`, `OSDK_OTP_ROOM_CAT_ID`), `LocalizeStringsAsync` (welcome-back strings
   "Welcome to RinkSide"), `FilterForProfanityAsync` (passes everything), `SetClientMetrics` (no-op).
+
+### EASHL pro level (`skproglevel`, `glproglevel`)
+
+The pro level a player reached (skater, goalie) is a user setting the game reads at sign-in and saves itself. It counts
+down: 17 is a new pro, 0 the top (Performance Tracker card: Amateur 1 ... Pro 3 = 9 ...). The game works out the level
+from the EASHL stat groups (`EashlStats.cs`: games, wins, grades), levels the pro up one step at a time while the
+requirements are met (`sub_82A89E00` at the hub, `sub_82A83B20` after a match, `sub_82959A60` per step) and saves the
+new number with `userSettingsSave` (`sub_82943698` saves only a lower one). A saved level better than the stats is
+reported as "LvlCht" and kept (`sub_8295D440`). With no saved level the game skips all of this, so `UserSettingsLoadAsync`
+answers 17 for a player who has none. Saving needs the database. A level-up adds attribute XP and opens Hockey Shop
+items, both overridden on the client (`src/pro_unlocks.cpp`: XP stays 2500 per category).
+Test switches: `RINKSIDE_TEST_PROGLEVEL=<n>` (every player gets that level), `RINKSIDE_TEST_STATS="Group:index=value,...;..."`
+(those stat values for every player, `EashlStats.TestOverride`).
 
 ## Reports, results, forfeits, trust
 
