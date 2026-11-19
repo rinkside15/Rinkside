@@ -123,8 +123,15 @@ internal class UtilComponent : UtilComponentBase.Server
         var setting = Program.Database.isEnabled
             ? await Database.GetUserSetting(serverPlayer.UserIdentification.mAccountId, request.mKey)
             : "";
-        // EA SPORTS Hockey League's player progression (skater, goalie): a new player's is 1.
-        if (setting.Length == 0 && request.mKey is "skproglevel" or "glproglevel") setting = "1";
+        // EA SPORTS Hockey League's pro level (skater, goalie), the highest the pro reached: it counts
+        // down, 17 a new pro (the game's own value for a level it cannot read, sub_829435E8) to 0 the
+        // top. The game levels a pro up from its stats and saves the lower number (sub_82943698
+        // saves only a lower one); with no level the game skips its level checks, so a new pro gets 17.
+        if (setting.Length == 0 && request.mKey is "skproglevel" or "glproglevel") setting = "17";
+        // Test switch: every player gets this progression level (see documentation/workflows/testing-and-rigs.md).
+        if (request.mKey is "skproglevel" or "glproglevel"
+            && Environment.GetEnvironmentVariable("RINKSIDE_TEST_PROGLEVEL") is { Length: > 0 } testLevel)
+            setting = testLevel;
         return new UserSettingsResponse
         {
             mData = setting,

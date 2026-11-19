@@ -51,6 +51,9 @@
 #                      Window captures land in <Out>\shots\p<N>_win_*.png.
 #   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
 #                      -PeriodMinutes 1
+#   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
+#                      both copies (the post-game screens, e.g. a level up)
+#   -Database <conn>   PostgreSQL for Blaze (online_test.ps1 -Database): EASHL stats and levels
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
 #   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
@@ -90,6 +93,8 @@ param(
     [switch]$Slots,
     [int]$SwitchAt = -1,
     [switch]$ToEnd,
+    [int]$PostGame = 0,
+    [string]$Database = "",
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite
 )
@@ -552,7 +557,7 @@ try {
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
     Say "started"
     if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
@@ -746,6 +751,10 @@ try {
             Pause 10   # the last moves queued run out
             Shot "p_10_end"
             foreach ($n in 1, 2) { WindowShot $n "10_end" }
+            for ($i = 1; $i -le $PostGame; $i++) {
+                foreach ($n in 1, 2) { Send $n @("shot p$($n)_post_$i", "A") }
+                Pause 4
+            }
         } else { LeaveMatch }
         if ($SwitchAt -ge 0) { AfterSwitch }
     } else {
