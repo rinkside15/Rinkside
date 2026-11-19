@@ -57,7 +57,10 @@ constexpr int kCount = 41;
 constexpr uint32_t kBodyBytes = 256;
 constexpr size_t kSnapshotBytes = size_t(kCount) * kBodyBytes;
 constexpr size_t kMaxTrace = 3500 * 1024;   // under the match server's 4 MB
-constexpr uint32_t kMaxRecords = 1500;
+// About 1.3 KB a record, ~3 records a second of play: 2700 is ~15 min of play, under kMaxTrace.
+// 1500 (~8 min) ran out in a 6v6 game's long third period (prod 2026-11-18), leaving its end
+// untraced. One upload per stretch of play keeps within the server's per-hour upload cap.
+constexpr uint32_t kMaxRecords = 2700;
 constexpr int64_t kIdleUploadMs = 15000;     // no record for this long = the match is over
 constexpr uint32_t kMinRecords = 20;
 

@@ -433,6 +433,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 | Switch | Default | File | What |
 |---|---|---|---|
 | `NHL_DET_TICKCLOCK=1` | off | `src/det_clock.cpp` | ns stopwatch reads `base + sim ticks x 16,666,667 ns`; re-based at the ScriptsManager constructor `sub_834D1F98`, held until the first A tick |
+| `NHL_DET_SCRIPTCLOCK` | online default | `src/det_clock.cpp` | scopes `sub_8265CAD8` virtualization to calls made by `sub_834C6388`; one stream record maps to 33,333,333 ns (two 60 Hz frames) |
 | `NHL_DET_SYNCJOBS=1` | off | `src/sim_sync_jobs.cpp` | jobs kicked inside a sim pass in live play run on the sim thread; `NHL_DET_PASS_TIMER=1` logs pass cost |
 | `NHL_DET_CAMGATE` | on when `NHL_ONLINE` is set, `=0`/`=1` forces | `src/sim_camera_gate.cpp` | cut-in camera flag shadowed from sim-thread state |
 | `NHL_DET_SIMRNG` | on when `NHL_ONLINE` is set, `=0` off | `src/sim_rng.cpp` | main RNG re-seeded each A tick |
@@ -733,6 +734,7 @@ and the headers listed in section 12 were read in full.
 | `src/online/c1_capture.cpp` | `sub_8331E8A8 sub_8341C8C8` |
 | `src/online/desync_trace.cpp` | `sub_8320EDB0 sub_835443F8` |
 | `src/online/fight_rules.cpp` | `sub_8330EAB0 sub_833C7BA0 sub_83522198` |
+| `src/online/story_barrier.cpp` | `sub_82E268C0 sub_8330D460 sub_83315EB8 sub_834D52F8` |
 | `src/online/gmc_fixes.cpp` | `sub_8298A438 sub_82A2ED68 sub_82A57778 sub_82A5C4D0 sub_82B1FAC8 sub_82E27EC0 sub_8316D6B8 sub_831746E0 sub_83193BA0 sub_831D0FF8` |
 | `src/online/gmc_trace.cpp` | 17 league-reply functions `sub_82983458 ... sub_831AF0F0` (`NHL_GMC_TRACE`) |
 | `src/online/hut_goalie.cpp`, `hut_store.cpp` | `sub_82FCF050`; `sub_82F74128` |

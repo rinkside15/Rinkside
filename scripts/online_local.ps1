@@ -74,12 +74,22 @@ for ($i = 1; $i -le $Count; $i++) {
     } else {
         Remove-Item Env:NHL_DEV_PAD -ErrorAction SilentlyContinue
     }
+    # NHL_TEST_P<N>_ENV="K=V,K2=V2": extra environment for copy N only (e.g. one copy on a
+    # different log2f, NHL_TEST_LOG2=crt), set for its start and removed after.
+    $extra = @(([Environment]::GetEnvironmentVariable("NHL_TEST_P$($i)_ENV") -split ",") | Where-Object { $_ -match "=" })
+    $saved = @{}
+    foreach ($kv in $extra) {
+        $k, $v = $kv -split "=", 2
+        $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+        [Environment]::SetEnvironmentVariable($k, $v)
+    }
     $game = Start-Process -FilePath $exePath -WorkingDirectory $dir -PassThru -ArgumentList @(
         "--game_data_root", "`"$GameRoot`"",
         "--user_data_root", "`"$(Join-Path $dir 'user')`"",
         "--cache_root", "`"$(Join-Path $dir 'cache')`"",
         "--log_file", "`"$(Join-Path $dir "nhllegacy_p$i.log")`""
     )
+    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     if ($light) { try { $game.PriorityClass = "BelowNormal" } catch { } }
     $games[$i] = $game
     Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"

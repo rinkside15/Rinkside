@@ -97,6 +97,14 @@ bool FightTrace() {
 
 }  // namespace
 
+// Netcode StartMatch (src/online/observer.cpp, every copy): the Y history starts empty. Kept
+// from the last match, a Y pressed in its final seconds could still count on copies that
+// played it and not on one that joined fresh, so they would disagree about a fight offer.
+void FightRulesStartMatch() {
+  for (YPlayer &p : g_y) p = YPlayer{};
+  g_next = 0;
+}
+
 extern "C" REX_FUNC(sub_833C7BA0) {
   const uint32_t lr = uint32_t(ctx.lr);
   if (FightTrace())
