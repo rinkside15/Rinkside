@@ -11,6 +11,7 @@
 10212 RCDATA "@RINKSIDE_BRANDING@/fonts/Archivo-Regular.ttf"
 10213 RCDATA "@RINKSIDE_BRANDING@/fonts/Archivo-SemiBold.ttf"
 10214 RCDATA "@RINKSIDE_BRANDING@/fonts/Archivo-ExtraBold.ttf"
+10215 RCDATA "@RINKSIDE_BRANDING@/zamboni-wordmark.png"
 10220 RCDATA "@RINKSIDE_BRANDING@/ps/cross.png"
 10221 RCDATA "@RINKSIDE_BRANDING@/ps/circle.png"
 10222 RCDATA "@RINKSIDE_BRANDING@/ps/square.png"

@@ -1105,7 +1105,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
-enum ArtId { kEmblem, kWordmark, kTitle };
+enum ArtId { kEmblem, kWordmark, kTitle, kZamboni };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
   kContain, // keep the art's proportions inside the footprint
@@ -1747,7 +1747,7 @@ constexpr ArenaSlot Contain(uint64_t hash, ArtId art) {
 // the first file holding each texture.
 // Dasher-board ad strips (512x2048, 16 ads of 128 rows each, shared by every
 // arena): all ads cleared to a plain board, with the RinkSide wordmark on
-// kBoardLogoTiles only.
+// kBoardLogoTiles and the Zamboni.gg partner wordmark on kBoardPartnerTiles.
 const uint64_t kBoardStrips[] = {
     0xC6EDD4DCC8876D38ull, // stadium_0 r6
     0x35104FF1D49DB384ull, // stadium_145 r4
@@ -1763,7 +1763,143 @@ const uint64_t kBoardStrips[] = {
     0xCF3D32A296D10F07ull, // stadium_87 r4
 };
 constexpr unsigned kBoardLogoTiles[] = {0, 8};
-constexpr uint32_t kBoardWhite = 0xE6E6E4;
+constexpr unsigned kBoardPartnerTiles[] = {4, 12};
+constexpr unsigned kBoardTiles = 16;
+// The plain dasher boards between the ad panels (512x512 board atlas: glass
+// clips, red band, white board over the yellow kickplate; one texture shared
+// by almost every arena). Its white is a cooler blue-grey than the ad strip's,
+// so with the ads cleared the joints read as pale rectangles: its light-grey
+// texels are warmed to the strip's tone (WarmBoardTrim).
+constexpr uint64_t kBoardTrims[] = {0x153E4607579F8FA3ull};
+void WarmBoardTrim(Image &img) {
+  // Mean board white: atlas (201, 205, 208), cleaned ad strip (220, 215, 211).
+  constexpr float kGain[3] = {220.f / 201, 215.f / 205, 211.f / 208};
+  for (unsigned y = 0; y < img.h; ++y)
+    for (unsigned x = 0; x < img.w; ++x) {
+      auto p = img.at(x, y);
+      const int mx = std::max({p[0], p[1], p[2]}), mn = std::min({p[0], p[1], p[2]});
+      // Full strength on light greys, fading out towards colours and shadows
+      // so the red band, kickplate and dark edges keep theirs.
+      const float w = std::clamp((mn - 110) / 30.f, 0.f, 1.f) *
+                      std::clamp((40 - (mx - mn)) / 15.f, 0.f, 1.f);
+      if (w <= 0)
+        continue;
+      for (unsigned c = 0; c < 3; ++c)
+        p[c] = uint8_t(std::clamp(int(std::lround(p[c] * (1 + w * (kGain[c] - 1)))), 0, 255));
+    }
+}
+// Removes every ad from a board strip but keeps the boards' scuffed surface:
+// a flat fill reads as a clean white panel next to the worn boards around it.
+// Each ad's lettering (plus a small margin) is refilled with the surface the
+// other ads show at the same spot, shifted to the local brightness of its own
+// ad so no ghost of the letters remains.
+void CleanBoardStrip(Image &img) {
+  constexpr unsigned W = 512, T = kStrip, N = kBoardTiles, kMargin = 3, kBox = 24;
+  if (img.w != W || img.h != T * N)
+    throw std::runtime_error("unexpected board strip size");
+  auto luma = [](const uint8_t *p) { return (int(p[0]) + p[1] + p[2]) / 3; };
+  auto grey = [](const uint8_t *p, int lo) {
+    const int mx = std::max({p[0], p[1], p[2]}), mn = std::min({p[0], p[1], p[2]});
+    return mn >= lo && mx - mn <= 20;
+  };
+  // The bare surface: per texel, the median brightness of the ads' plain
+  // light-grey texels there (gaps take their nearest row neighbour's).
+  std::vector<int> ref(size_t(W) * T, -1);
+  std::vector<int> vals;
+  for (unsigned y = 0; y < T; ++y)
+    for (unsigned x = 0; x < W; ++x) {
+      vals.clear();
+      for (unsigned t = 0; t < N; ++t)
+        if (const auto p = img.at(x, t * T + y); grey(p, 165))
+          vals.push_back(luma(p));
+      if (!vals.empty()) {
+        std::nth_element(vals.begin(), vals.begin() + vals.size() / 2, vals.end());
+        ref[y * W + x] = vals[vals.size() / 2];
+      }
+    }
+  for (unsigned y = 0; y < T; ++y)
+    for (unsigned x = 0; x < W; ++x)
+      for (unsigned d = 1; ref[y * W + x] < 0 && d < W; ++d)
+        for (const int xx : {int(x) - int(d), int(x + d)})
+          if (xx >= 0 && xx < int(W) && ref[y * W + xx] >= 0) {
+            ref[y * W + x] = ref[y * W + xx];
+            break;
+          }
+  // Surface texels: grey and near the bare surface's brightness. Everything
+  // else (lettering, its anti-aliased edge) and kMargin around it is replaced.
+  std::vector<uint8_t> keep(size_t(W) * T * N), bad(size_t(W) * T);
+  for (unsigned t = 0; t < N; ++t) {
+    for (unsigned y = 0; y < T; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        const auto p = img.at(x, t * T + y);
+        bad[y * W + x] = !grey(p, 0) || std::abs(luma(p) - ref[y * W + x]) > 22;
+      }
+    for (unsigned y = 0; y < T; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        bool ok = true;
+        for (unsigned yy = y > kMargin ? y - kMargin : 0; ok && yy < std::min(T, y + kMargin + 1); ++yy)
+          for (unsigned xx = x > kMargin ? x - kMargin : 0; ok && xx < std::min(W, x + kMargin + 1); ++xx)
+            ok = !bad[yy * W + xx];
+        keep[(size_t(t) * T + y) * W + x] = ok;
+      }
+  }
+  // Per ad, its low-frequency brightness offset from the bare surface (box
+  // average over its kept texels, widened where too few are near).
+  std::vector<float> offset(size_t(W) * T * N);
+  std::vector<double> sum(size_t(W + 1) * (T + 1));
+  std::vector<unsigned> cnt(size_t(W + 1) * (T + 1));
+  for (unsigned t = 0; t < N; ++t) {
+    for (unsigned y = 0; y < T; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        const bool k = keep[(size_t(t) * T + y) * W + x];
+        const size_t i = size_t(y + 1) * (W + 1) + x + 1;
+        sum[i] = sum[i - 1] + sum[i - W - 1] - sum[i - W - 2] +
+                 (k ? luma(img.at(x, t * T + y)) - ref[y * W + x] : 0);
+        cnt[i] = cnt[i - 1] + cnt[i - W - 1] - cnt[i - W - 2] + k;
+      }
+    for (unsigned y = 0; y < T; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        double s = 0;
+        unsigned n = 0;
+        for (unsigned b = kBox;; b *= 2) {
+          const size_t y0 = y > b ? y - b : 0, y1 = std::min(T, y + b + 1),
+                       x0 = x > b ? x - b : 0, x1 = std::min(W, x + b + 1);
+          auto box = [&](const auto &v) {
+            return v[y1 * (W + 1) + x1] - v[y0 * (W + 1) + x1] - v[y1 * (W + 1) + x0] +
+                   v[y0 * (W + 1) + x0];
+          };
+          s = box(sum), n = box(cnt);
+          if (n >= 40 || b >= W)
+            break;
+        }
+        offset[(size_t(t) * T + y) * W + x] = n ? float(s / n) : 0.f;
+      }
+  }
+  // Refill from the next ad that shows plain surface there.
+  Image src = img;
+  for (unsigned t = 0; t < N; ++t)
+    for (unsigned y = 0; y < T; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        const size_t i = (size_t(t) * T + y) * W + x;
+        if (keep[i])
+          continue;
+        const uint8_t r = uint8_t(ref[y * W + x]);
+        uint8_t p[3] = {r, r, r};
+        float shift = offset[i];
+        for (unsigned k = 1; k < N; ++k) {
+          const unsigned u = (t + k) % N;
+          if (const size_t j = (size_t(u) * T + y) * W + x; keep[j]) {
+            std::copy_n(src.at(x, u * T + y), 3, p);
+            shift -= offset[j];
+            break;
+          }
+        }
+        auto q = img.at(x, t * T + y);
+        for (unsigned c = 0; c < 3; ++c)
+          q[c] = uint8_t(std::clamp(int(std::lround(p[c] + shift)), 0, 255));
+        q[3] = 255;
+      }
+}
 const ArenaSlot kArenaSlots[] = {
     // EA SPORTS hockey league jumbotron screens (with an "EA.com" tag).
     Backdrop(0x7FD8201DDABDA25Bull, kEmblem, 524, 16, 1016, 496, 520, 1024),
@@ -1928,11 +2064,11 @@ uint64_t Fnv1a(const uint8_t *p, size_t n) {
     h = (h ^ p[i]) * 0x100000001B3ull;
   return h;
 }
-// The three art pieces, decoded once and shared by every thread that opens an
+// The arena art pieces (ArtId order), decoded once and shared by every thread that opens an
 // arena file; Draw calls are serialized.
 struct ArtSet {
   std::mutex draw;
-  std::unique_ptr<Art> art[3];
+  std::unique_ptr<Art> art[4];
 };
 ArtSet &SharedArt() {
   static ArtSet set;
@@ -1943,8 +2079,28 @@ ArtSet &SharedArt() {
       throw std::runtime_error("COM unavailable");
     for (unsigned i = 0; i < 3; ++i)
       set.art[i] = std::make_unique<Art>(10203 + i);
+    set.art[kZamboni] = std::make_unique<Art>(10215);
   });
   return set;
+}
+// Board strip: every ad removed (CleanBoardStrip), RinkSide on kBoardLogoTiles
+// and Zamboni.gg on kBoardPartnerTiles, each in proportion, centred in its box.
+void PaintBoardStrip(Image &img, const ArtSet &set) {
+  CleanBoardStrip(img);
+  auto draw = [&](ArtId id, unsigned tile, unsigned x0, unsigned y0, unsigned x1, unsigned y1) {
+    const Art &art = *set.art[id];
+    unsigned w = x1 - x0, h = y1 - y0;
+    if (w > h * art.aspect())
+      w = std::max(1u, unsigned(h * art.aspect() + 0.5));
+    else
+      h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+    Over(img, art.Draw(w, h, false), x0 + (x1 - x0 - w) / 2,
+         kStrip * tile + y0 + (y1 - y0 - h) / 2);
+  };
+  for (const unsigned tile : kBoardLogoTiles)
+    draw(kWordmark, tile, 72, 24, 440, 104);
+  for (const unsigned tile : kBoardPartnerTiles)
+    draw(kZamboni, tile, 56, 36, 456, 92);
 }
 unsigned RedrawMenuLogos(const std::filesystem::path &root,
                          const std::filesystem::path &cache) {
@@ -2485,15 +2641,31 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
         if (entry.hash == hash)
           slots.push_back(entry);
       if (std::find(std::begin(kBoardStrips), std::end(kBoardStrips), hash) !=
-          std::end(kBoardStrips))
-        for (unsigned tile = 0; tile < 16; ++tile) {
-          const unsigned top = kStrip * tile;
-          slots.push_back({hash, {nullptr, nullptr, kEmblem, Fit::kPlain, false,
-                                  {0, top, 512, top + kStrip}, {}, kBoardWhite}});
-          if (std::find(std::begin(kBoardLogoTiles), std::end(kBoardLogoTiles), tile) !=
-              std::end(kBoardLogoTiles))
-            slots.push_back(Tile(hash, kWordmark, 72, top + 24, 440, top + 104));
-        }
+          std::end(kBoardStrips)) {
+        auto &art = SharedArt();
+        std::lock_guard<std::mutex> guard(art.draw);
+        if (!out)
+          out = std::make_shared<std::vector<uint8_t>>(rx2);
+        img = Decode(*out, layout);
+        PaintBoardStrip(img, art);
+        Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+        EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+        if (redrawn)
+          *redrawn += unsigned(1 + std::size(kBoardLogoTiles) + std::size(kBoardPartnerTiles));
+        continue;
+      }
+      if (std::find(std::begin(kBoardTrims), std::end(kBoardTrims), hash) !=
+          std::end(kBoardTrims)) {
+        if (!out)
+          out = std::make_shared<std::vector<uint8_t>>(rx2);
+        img = Decode(*out, layout);
+        WarmBoardTrim(img);
+        Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+        EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+        if (redrawn)
+          ++*redrawn;
+        continue;
+      }
       for (const auto &entry : slots) {
         auto &art = SharedArt();
         std::lock_guard<std::mutex> guard(art.draw);
