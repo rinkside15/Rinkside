@@ -404,9 +404,19 @@ try {
             $want["=Player3"] = @{ C = "1"; RW = "2"; LW = "0"; RD = "13"; LD = "12"; G = "1[89]" }[$placed]
             Say "Player3 placed by the countdown at '$placed'"
         }
-        if ($ClubRulesOff) {   # a row's player (Any: none, -1)
-            $rowPlayer = @(-1, 1, 2, 0, 13, 12, 18)
-            $want = @{ "=Player1" = $rowPlayer[$pickRow[1]]; "=Player2" = $rowPlayer[$pickRow[2]]; "=Player3" = $rowPlayer[$pickRow[3]] }
+        if ($ClubRulesOff) {   # a row's player: the team's first-line player there (Any: none, -1)
+            # From Player1's "first line in the match's team data" lines: an NHL team's first line is not at
+            # fixed roster numbers (C 1, RW 2, LW 0, RD 13, LD 12 hold only for EASHL club teams).
+            $rowName = @("", "C", "RW", "LW", "RD", "LD", "G")
+            $log1 = LogFrom 1 $mFrom[1]
+            $want = @{}
+            foreach ($n in 1..3) {
+                $pos = $rowName[$pickRow[$n]]
+                if (-not $pos) { $want["=Player$n"] = -1; continue }
+                $team = [regex]::Match($log1, "\[lineup\] first faceoff team (\d):[^\r\n]*=Player$n\(").Groups[1].Value
+                $line = [regex]::Match($log1, "\[lineup\] first faceoff team $team first line in the match's team data:[^\r\n]*").Value
+                $want["=Player$n"] = [regex]::Match($line, " $pos (-?\d+)").Groups[1].Value
+            }
         }
         # Every copy plays the same match: the same human in the same entry of each team (owner differs per copy).
         $views = @(1..3 | ForEach-Object {

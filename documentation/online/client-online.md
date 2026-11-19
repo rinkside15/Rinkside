@@ -359,7 +359,9 @@ With the native Club Rules exchange disabled in lobby sessions (section 3), noth
    the "wrong position, benched" reports from player rooms (rig: `three_humans.ps1 -PlayerRoom -RoomPassword -ClubRulesOff`).
 2. Hook `sub_8313D6F0` (controller pass, setup state 3, once a match): swaps picks out, logs both lineups (`LogLineups`), and for each
    team's lineup calls `Place`, which moves each human into the entry of their picked position (entry index = position: C 0, RW 1, LW 2,
-   RD 3, LD 4, G 5), holds them to its roster player (`+0x28`: C 1, RW 2, LW 0, RD 13, LD 12, G 18), and lets other humans/CPUs fill free entries.
+   RD 3, LD 4, G 5), holds them to its roster player (`+0x28`), and lets other humans/CPUs fill free entries.
+   - The player is the team's first-line player at that position, read from a team data built the way the EASHL CreatedPlayer apply builds one (`sub_82E53E80(38520, 15, 0x8216B378, 0, 16, 0)`, `sub_82C38988`, `sub_82C35328(gd, team, 6, data, 38520)`, then `sub_833FBEA0` and `sub_828A3478`): LW `+38036`, C `+38037`, RW `+38038`, LD `+38048`, RD `+38049`, G `+38086`. Logs `[lineup] team N first line from its team data: ...` and, at the first faceoff, `... first line in the match's team data: ...` (the same bytes in the match's own teams, `*0x83C1D610 + 38520 x team`).
+   - The fixed numbers used before (C 1, RW 2, LW 0, RD 13, LD 12, G 18) are an EASHL club team's. An NHL team lists its players in another order (rig, Club Rules off: team 0 C 0, RW 1, LW 6, RD 11, LD 9), so Team Play humans were held to depth players and watched from the bench (2026-11-19 report: LW pick played the 2nd-line RW, C pick the 3rd-line RW). A byte that is not a roster player falls back to the fixed number.
 3. Lineup location: `u32[0x83BFE99C]` (game data `gd`), team lineup `u32[gd + 0x68 + 4*team]`, six 48-byte entries; entry +0 owner
    (0xFFFFFFFF CPU, 0 local, index<<8 remote), +4 gamertag.
 `nhl::online::LogLineup(base, why)` is the public logger, called from `c1_capture.cpp` at each match's first faceoff.
