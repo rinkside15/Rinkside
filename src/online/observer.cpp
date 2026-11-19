@@ -58,6 +58,9 @@ REX_EXTERN(__imp__sub_8331EBF8);
 REX_EXTERN(__imp__sub_8331E750);
 REX_EXTERN(__imp__sub_8313E798);
 REX_EXTERN(__imp__sub_8313EA38);
+
+void CamGateMatchStart();     // src/sim_camera_gate.cpp
+void FightRulesStartMatch();  // src/online/fight_rules.cpp
 REX_EXTERN(__imp__sub_8330C890);
 REX_EXTERN(__imp__sub_8313D6C0);
 
@@ -560,6 +563,8 @@ extern "C" REX_FUNC(sub_8331E750) {
 extern "C" REX_FUNC(sub_8313E798) {
   g_camera_logged.store(false);
   nhl::det::SimRngStartMatch();
+  CamGateMatchStart();
+  FightRulesStartMatch();
   if (On()) {
     nhl::observer::ResetFeed();
     nhl::observer::OnStartMatch();

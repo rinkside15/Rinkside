@@ -405,6 +405,8 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
   unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (120 input updates, ~2 s). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
 - `sub_83522198(player, ...)` (human input update): counts updates per player (`g_y[32]` ring). `sub_8330EAB0(input, action, ...)`: when
   action 30 (the fight button) returns true from the call site `0x83522FEC`, records the Y press (player in r28).
+- `FightRulesStartMatch()` (called from the `sub_8313E798` StartMatch hook in `observer.cpp`, every copy) empties `g_y`: kept from the last match,
+  a Y pressed in its final seconds could still count on copies that played it and not on one that joined fresh.
 - `NHL_FIGHT_TRACE=1` logs offers and presses.
 
 ---
@@ -431,6 +433,31 @@ them and on a difference counts a desync and everyone rewinds; the 5th disconnec
 - `sub_8320ECA0(queue, buffer, size)`: after the original, the checker copy also copies its records into its own input (frame +464, size r29) when >= 3 players,
   so the relay (`tools/zamboni/ZamboniDedicated/SyncVote.cs`) has everyone's and can drop whoever disagrees with the others.
 - **Sim-adjacent:** it changes whether a rewind happens (state restore), and must be consistent across copies, which it is since all copies decide by player count.
+
+## 8.1 `story_barrier.cpp` - every copy leaves STORYTELLER and PRE_FACEOFF on the same record
+
+Problem (3-copy rig, 2026-11-19): STORYTELLER (SITCOM 0xA) and PRE_FACEOFF (1) move on only when `sub_834D52F8` (presentation scripts done) says so,
+and that answer is per copy (script completion, animation streaming). The game's own barrier (SYNCHING, 0x10) is only at the faceoff, so copies left
+these states up to 40 records apart (STORYTELLER 219/220/222 for a faceoff at 225; PRE_FACEOFF 5792/5833 for 5836) and the sim state (positions,
+AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in those records reached different states on different copies.
+- Gates: STORYTELLER (update `sub_83328930`, readiness call returning to `0x833289DC`, bits `0x10000000` In / `0x20000000` Busy) and PRE_FACEOFF
+  (update `sub_8330D278`, call returning to `0x8330D298`, bits `0x40000000` / `0x80000000`).
+- `sub_834D52F8` hook: calls the original (skip votes, force-advance still run). At a gate's call site: writes this copy's In bit and, while its own
+  answer is false, its Busy bit into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`, slot `0x83D18BF1`, only when that entry is valid, as
+  `sub_8360D630` does); then returns "every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}) shows In and none shows Busy".
+  Every copy reads the same record, its own entry included, so all decide on the same record.
+- Fallbacks: 900 records (30 s) after the first record where every slot showed In; 1800 A ticks of SITCOM age if a slot never shows In.
+- Bits are cleared at the states' exits (`sub_83315EB8`, `sub_8330D460`, table `0x83AA5B20` +8) and whenever `sub_834D52F8` runs in another state.
+- Sub-state hold (`sub_82E268C0`, the latch that applies the requested sub-state game+0x30 to game+0x2C at each A tick's start): a script end writes
+  the resume request (game+0x30 = game+0x38, `0x834D288C`) on its own copy's timing, so in PRE_FACEOFF one copy started physics a few records early
+  (rig: ready on 5988/5997/6000, gate open at 6003). While SITCOM is in a gated state, a change away from sub-state 2 other than the pause (3) is held
+  (the request stays in +0x30); the latch applies it on the first A tick after the gated states are left, the same tick on every copy. Logs
+  `[story-barrier] sub-state 2 -> 1 held in <gate> at index A` and `held sub-state released at index B`.
+- Spare bits: no constant passed to the flag functions `0x8360D068`-`0x8360EFA0` uses `0x10000000`-`0x80000000` (census of constant call sites; a few
+  sites pass computed masks). The rig shows they arrive on every copy (`[story-barrier] <gate>: local ready at index A, all in at B, all ready at index C`).
+- Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
+- **Sim:** every copy in a match must run it (a release).
+- Rig: `scripts\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
 
 ---
 
@@ -492,7 +519,7 @@ puck (tPuck `*0x83C1D274` body position +0x30 and velocity +0x50, plus its black
 Team Play only (`TeamPlayGame()`). Each copy keeps the bytes behind every sync record.
 - `sub_835443F8` (computes the sync value, only for sync records): after the original, snapshots the puck and 40 objects' trajectory bodies (`trajectory::CopyBody`, 256 bytes each, zero padded) into `pending`.
 - `sub_8320EDB0(queue, record)`: when `record` (tag, flag, state, game time) matches the pending snapshot's state, appends the record. Also calls `nhl::observer::NoteOwnSync` (observer self check).
-- Recording stops when the trace is full (`kMaxRecords` 1500 or `kMaxTrace` 3500 KiB). Upload (on a detached thread) when the game time goes back or 15 s (`kIdleUploadMs`) pass with no record, checked on each record and every 2 s by the `Watch` thread; `nhl::account::UploadDesyncTrace` POSTs to the match server `/api/desync`. Fewer than 20 records (`kMinRecords`) are dropped.
+- Recording stops when the trace is full (`kMaxRecords` 2700, ~15 min of play at ~1.3 KB a record, or `kMaxTrace` 3500 KiB; 1500 ran out in a long 6v6 third period). Upload (on a detached thread) when the game time goes back or 15 s (`kIdleUploadMs`) pass with no record, checked on each record and every 2 s by the `Watch` thread; `nhl::account::UploadDesyncTrace` POSTs to the match server `/api/desync`. Fewer than 20 records (`kMinRecords`) are dropped.
 - Format (little-endian): `"NHLDSY1\0"`, u32 version 1, u32 objects 41, u32 bytes per object 256, u64 unix ms of first record, u32 records, then per record: u32 game time, u32 state, u8 tag, u8 camera-gate counts (`CamGateTakeCounts()`, `src/sim_camera_gate.cpp`; 0 before 0.23.5), i16 short (`0x83C876B4`), u32 body address x 41, u32 encoded size, encoded bodies (XOR with the previous record, runs of `{u16 zeros, u16 literals, literals}`). Analysis: `tools/desync_compare.py`.
 - Sync value: puck x+y+z float bits plus floor(x)+floor(z) of the 40 objects at `0x83C1D318` plus the short; recorded every 10 frames of play (`sub_83210970` -> `sub_83557E38` -> `sub_835443F8`).
 - Runs in the sim thread; it copies ~10 KB per sync record. Not simulation-changing.

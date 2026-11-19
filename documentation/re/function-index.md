@@ -323,6 +323,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82CA9618` | Per-track orchestrator: light touch - count invocations to confirm the chain. | hooked | gpu/anim_capture.cpp | render/video path |
 | `82CA9B20` | Clip-sample entry: time -> key. Capture the controller and a window around it (to later resolve the clip name/guid), plus the float time arg in fr1. | hooked | gpu/anim_capture.cpp | render/video path |
 | `82CE3750` | --- Test 1: sub_82CE3750(D, asset) - pure descriptor-D builder --- | hooked | gpu/anim_capture.cpp, anim_decode.cpp, anim_decode.h, nhllegacy_app.h | render/video path; all guest threads |
+| `82E268C0` | Sub-state latch (game vfn 0x14, each A tick's start): applies game+0x30 to +0x2C, saves the old one at +0x34, notifies listeners (sub_8289F300 vfn 0x24); enters pause 3 only from 1, 2, 5. The story barrier holds 2 -> resume in STORYTELLER/PRE_FACEOFF. | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `82E27EC0` | (sub_82E27EC0 is hooked by gmc_fixes.cpp.) | hooked | online/gmc_fixes.cpp, online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82E2CE90` | Glow: the label routine sets constants (sub_836589C8), binds the texture, applies the pass (sub_82E302D0) and draws (sub_82E2CE90). | hooked | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
 | `82E302D0` | Glow: the label routine sets constants (sub_836589C8), binds the texture, applies the pass (sub_82E302D0) and draws (sub_82E2CE90). | hooked | name_tag_hooks.cpp | render thread / draw path (UI only, no sim state) |
@@ -520,10 +521,12 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330C890` | the setter: exit, SYNCHING enter, then the update, which exits at X | hooked | online/observer.cpp, online/observer_join.cpp | spectator copy only |
 | `8330C9B0` | 0x8330CA20 is the presentation skip check sub_8330C9B0 (a1 finding 9); | named in comments only | online/observer_alias.cpp | spectator copy only |
 | `8330D1E0` | STORYTELLER hands the FE the callback sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission screens and holds the intermission (sub-state 3) until every player's input shows 0x4, ... | named in comments only | online/observer_join.cpp | spectator copy only |
+| `8330D460` | PRE_FACEOFF exit (SITCOM table 0x83AA5B20 entry 1, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8330EAB0` | sub_83522198(player, ...): a human player's input update; its Y check is the call to sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28. | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
 | `83310128` | (unknown; no comment in code) | called / referenced in code | overtime.cpp | sim (lockstep-sensitive) |
 | `83311140` | ... get, sub_83381B00 set); +432 an overtime phase the callers below test (2 as it starts, 3 once under way) sub_83311140(team) a penalty: one skater fewer, never below 3 (a further one waits) sub_8330BEA0(team) a ... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83311BA8` | Back to 5 on 5 (a reset, a new game): regulation rules again. | hooked | overtime.cpp | sim (lockstep-sensitive) |
+| `83315EB8` | STORYTELLER exit (SITCOM table 0x83AA5B20 entry 0xA, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8331A180` | ...ox), on a skater it has on the ice and not in the box, at most one every 1200 ticks of the penalty clock (sub_8331A180;... | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `8331AB60` | A power-play goal (sub_8331AB60) clears the penalty after this: the box would still count it. | named in comments only | overtime.cpp | sim (lockstep-sensitive) |
 | `8331B508` | ... fewer, never below 3 (a further one waits) sub_8330BEA0(team) a penalty over: one skater more, at most 5 sub_8331B508() the overtime strength, at its start and at stoppages in overtime:... | hooked | overtime.cpp | sim (lockstep-sensitive) |
@@ -601,10 +604,12 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83481650` | sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0. | hooked | online/match_rules.cpp | session setup |
 | `83485BD0` | Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI took his place. | named in comments only | online/match_rules.cpp | session setup |
 | `834C6C90` | vfn 0x1E8: the requested (profile) camera id. sub_834C6C90 only tests it against 5/0xB. | hooked | online/observer_camera.cpp, sim_camera_gate.cpp | mixed render/sim threads |
+| `834C6388` | ScriptsManager presentation step; reads stopwatch delta and advances the script timeline. Its sole direct caller is `sub_82E51E38` (PresentationModule update). | hooked | det_clock.cpp | Presentation B tick |
 | `834D1F98` | sub_834D1F98(this): ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | hooked | det_clock.cpp | sim (lockstep-sensitive) |
 | `834D22C0` | ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
 | `834D2630` | and the second script end the rematch reset runs | called / referenced in code | online/observer_join.cpp | spectator copy only |
 | `834D51B8` | the game's flush: skip, 20 updates, script end | called / referenced in code | online/observer_join.cpp | spectator copy only |
+| `834D52F8` | ScriptsManager readiness (busy bits +0x3EC/+0x568, skip paths); per copy. STORYTELLER (0x833289DC) and PRE_FACEOFF (0x8330D298) get the story barrier's shared answer. | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `834DCC90` | sub_834DCC90(&hold_any): the box clock's hold on the local pro after his penalty time has run out; 0 under EASHL 3 on 3 (no hold) | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `83502318` | ...s' and goalie's chemistry come out different (0.77 against its owner's 0.62), so do the goalies' ratings (sub_83502318: +1 against -2), and the game falls out of sync at the opening faceoff.... | named in comments only | online/online.cpp | net + session setup (UI thread and net pump |
 | `83514A18` | ...5CC), get no local-controller setup in setup state 7 (sub_83212A88), fire no local stoppage-skip actions (sub_83514A18, sub_8351CAD0), and the owner tests that map a local code to gd+0xA4 - 1 (sub_83141970, ... | named in comments only | online/observer_alias.cpp | spectator copy only |

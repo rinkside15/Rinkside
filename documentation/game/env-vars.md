@@ -147,7 +147,8 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_NETPLAY_SHOT_EVERY` | `<n>`: every n frames write the presented image | `src/netplay.cpp` |
 | `NHL_DET_RNGSEED` | `<u32>`: pin the guest RNG boot seed (hook of `sub_82775F68`); also `src/dev_bench_seed.cpp` mentions it | `src/netplay_hooks.cpp` |
 | `NHL_DEV_BENCHSEED` | `<u32>`: re-seed the main RNG every A tick so benchmarks replay the same match | `src/dev_bench_seed.cpp`, `src/dev_pad.cpp`, `src/online/probe.h` |
-| `NHL_DET_TICKCLOCK` | `1`: drive the guest ns stopwatch from the sim tick | `src/det_clock.cpp` |
+| `NHL_DET_TICKCLOCK` | `1`: force guest ns stopwatch to sim ticks; `0`: force off. Default off (online-by-default deferred pending live-observer tick rebase). | `src/det_clock.cpp` |
+| `NHL_DET_SCRIPTCLOCK` | `0` forces off; any other non-empty value forces the ScriptsManager-only stream-index clock on. Default on when `NHL_ONLINE` is set and not `0`; offline default is off. | `src/det_clock.cpp` |
 | `NHL_DET_CAMGATE` | `1`/`0` forces the cut-in camera input gate on/off (default on when `NHL_ONLINE` is set) | `src/sim_camera_gate.cpp`, `src/camera_director_lock.cpp`, `src/online/observer.cpp` |
 | `NHL_DET_SIMRNG` | `0` disables per-A-tick re-seeding of the main RNG in online matches (default on online) | `src/sim_rng.cpp` |
 | `NHL_DET_SYNCJOBS` | `1`: run every EA::Jobs job kicked inside a live sim pass on the sim thread | `src/sim_sync_jobs.cpp` |
@@ -195,6 +196,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `src/online/lobby_positions.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
+| `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `src/online/story_barrier.cpp` |
+| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `src/online/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `src/online/gmc32.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `src/online/gmc_trace.cpp` |

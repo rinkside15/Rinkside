@@ -86,9 +86,26 @@ void CamGateCutInKill(PPCContext& ctx, uint8_t* base) {
   if (g_gate && InSimPass() && REX_LOAD_U8(kStoppage) == 0) g_cut_in.store(false, std::memory_order_relaxed);
 }
 
-// Camera reset (construction and re-init): zeroes +0x1A0 and +0x14.
+// Camera reset (construction and re-init): zeroes +0x1A0 and +0x14. It also runs on the render
+// thread, at render-timed moments that differ per copy: clearing the shared flag there let one
+// copy apply human input on ticks the others still gated. Only a reset inside a sim pass
+// clears it; the match load and StartMatch (CamGateMatchStart) clear it on every copy.
 void CamGateReset(PPCContext& ctx, uint8_t* base) {
   __imp__sub_83454748(ctx, base);
+  if (!g_gate) return;
+  if (InSimPass()) {
+    g_cut_in.store(false, std::memory_order_relaxed);
+    return;
+  }
+  static std::atomic<uint32_t> ignored{0};
+  const uint32_t n = ++ignored;
+  if (n <= 8 || n % 100 == 0)
+    REXLOG_INFO("[det] camgate: camera reset off the sim pass left the shared flag alone (cut-in {}, {} times)",
+                g_cut_in.load(std::memory_order_relaxed) ? "on" : "off", n);
+}
+
+// Match load (ScriptsManager constructor) and netcode StartMatch: the same point on every copy.
+void CamGateMatchStart() {
   if (g_gate) g_cut_in.store(false, std::memory_order_relaxed);
 }
 
