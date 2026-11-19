@@ -23,7 +23,19 @@
 // Lineup: u32 [gd + 0x68 + 4 x team], gd = u32 [0x83BFE99C]; six 48-byte entries a team, the entry
 // index the position (NHLOTPUser's C 0, RW 1, LW 2, RD 3, LD 4, G 5). An entry: +0 the owner
 // (FFFFFFFF a CPU, 0 the local player, game index << 8 a remote one), +4 the gamertag, +0x28 the
-// roster player the human is held to (C 1, RW 2, LW 0, RD 13, LD 12, G 18; -1 none).
+// roster player the human is held to (-1 none).
+// That player is the team's first-line player at the position, read from the match's team data the
+// way the EASHL CreatedPlayer apply (sub_832170E0, 0x83217178-0x83217204) gets it for sub_83147D20:
+// a 38520-byte team data allocated (sub_82E53E80(38520, 15, name 0x8216B378, 0, 16, 0)),
+// constructed (sub_82C38988), filled from the game data (sub_82C35328(gd, team, 6, data, 38520)),
+// then destroyed (sub_833FBEA0) and freed (sub_828A3478). The bytes: LW +38036, C +38037, RW
+// +38038, LD +38048, RD +38049, G +38086. The fixed numbers this used before (C 1, RW 2, LW 0,
+// RD 13, LD 12, G 18) are an EASHL club team's, where they were measured; an NHL team lists its
+// players in another order (rig, Club Rules off: team 0 C 0, RW 1, LW 6, RD 11, LD 9), so Team Play
+// humans were held to depth players and watched from the bench (2026-11-19 report: a LW pick played
+// the 2nd-line RW, a C pick the 3rd-line RW). The match's own team data shows the same first line at
+// the first faceoff ("first line in the match's team data"). A byte that is not a roster player (or
+// no team data) falls back to the fixed number.
 // NHL_LOBBY_POSITIONS=0 turns it off (the lineup is still logged).
 
 #include <array>
@@ -50,6 +62,8 @@ constexpr uint32_t kEntry = 48, kEntries = 6, kHeld = 0x28;
 constexpr uint32_t kCpu = 0xFFFFFFFFu;
 constexpr const char *kPositions[] = {"C", "RW", "LW", "RD", "LD", "G"};
 constexpr int32_t kPositionPlayer[] = {1, 2, 0, 13, 12, 18};
+constexpr uint32_t kTeamBytes = 38520, kTeamDataName = 0x8216B378;
+constexpr uint32_t kLineOne[] = {38037, 38038, 38036, 38049, 38048, 38086};  // by entry: C RW LW RD LD G
 
 std::mutex g_mutex;
 std::map<std::string, int> g_picks;  // gamertag -> position, from the last start loop
@@ -59,6 +73,47 @@ int g_position = -1;
 bool Enabled() {
   static const bool on = [] { const char *v = std::getenv("NHL_LOBBY_POSITIONS"); return !v || *v != '0'; }();
   return on;
+}
+
+// The team's first-line players by lineup entry (see the header); -1 where none could be read.
+std::array<int32_t, kEntries> FirstLine(PPCContext &ctx, uint8_t *base, uint32_t gd, uint32_t team) {
+  std::array<int32_t, kEntries> out;
+  out.fill(-1);
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = kTeamBytes;
+  ctx.r4.u64 = 15;
+  ctx.r5.u64 = kTeamDataName;
+  ctx.r6.u64 = 0;
+  ctx.r7.u64 = 16;
+  ctx.r8.u64 = 0;
+  sub_82E53E80(ctx, base);
+  uint32_t data = ctx.r3.u32;
+  if (data) {
+    sub_82C38988(ctx, base);
+    data = ctx.r3.u32;
+  }
+  if (data) {
+    ctx.r3.u64 = gd;
+    ctx.r4.u64 = team;
+    ctx.r5.u64 = 6;
+    ctx.r6.u64 = data;
+    ctx.r7.u64 = kTeamBytes;
+    sub_82C35328(ctx, base);
+    for (uint32_t e = 0; e < kEntries; ++e) out[e] = int8_t(REX_LOAD_U8(data + kLineOne[e]));
+    ctx.r3.u64 = data;
+    sub_833FBEA0(ctx, base);
+    ctx.r3.u64 = data;
+    sub_828A3478(ctx, base);
+  }
+  ctx = saved;
+  return out;
+}
+
+int32_t PositionPlayer(const std::array<int32_t, kEntries> &line, uint32_t entry) {
+  const int32_t p = line[entry];
+  const bool goalie = entry == 5;
+  if (p < 0 || p >= 40 || (goalie && p != 18 && p != 19) || (!goalie && (p == 18 || p == 19))) return kPositionPlayer[entry];
+  return p;
 }
 
 std::string Name(uint8_t *base, uint32_t at) {
@@ -95,7 +150,8 @@ void LogLineups(uint8_t *base, const char *why) {
 // player. The others keep their entry when it is free, else take the first free one (CPU entries
 // fill the rest in their order). Two humans with one position (never, the side select refuses it):
 // the first keeps it.
-void Place(uint8_t *base, uint32_t lineup, const std::map<std::string, int> &picks) {
+void Place(uint8_t *base, uint32_t team, uint32_t lineup, const std::array<int32_t, kEntries> &line,
+           const std::map<std::string, int> &picks) {
   std::array<std::array<uint8_t, kEntry>, kEntries> was{}, now{};
   std::array<int, kEntries> to{};
   std::array<bool, kEntries> taken{};
@@ -130,8 +186,12 @@ void Place(uint8_t *base, uint32_t lineup, const std::map<std::string, int> &pic
     if (!human(e)) continue;
     const auto pick = picks.find(Name(base, lineup + e * kEntry + 4));
     if (pick == picks.end() || pick->second != int(e)) continue;
-    if (int32_t(REX_LOAD_U32(lineup + e * kEntry + kHeld)) != kPositionPlayer[e]) moved = true;
-    REX_STORE_U32(lineup + e * kEntry + kHeld, uint32_t(kPositionPlayer[e]));
+    const int32_t player = PositionPlayer(line, e);
+    if (player != kPositionPlayer[e])
+      REXLOG_INFO("[lineup] team {} {}: the team's first-line player is roster {} (not {})", team, kPositions[e], player,
+                  kPositionPlayer[e]);
+    if (int32_t(REX_LOAD_U32(lineup + e * kEntry + kHeld)) != player) moved = true;
+    REX_STORE_U32(lineup + e * kEntry + kHeld, uint32_t(player));
   }
   if (moved) REXLOG_INFO("[lineup] picks placed:{}", Humans(base, lineup));
 }
@@ -177,15 +237,33 @@ extern "C" REX_FUNC(sub_8313D6F0) {
   }
   LogLineups(base, "start");
   const uint32_t gd = REX_LOAD_U32(kGameData);
-  if (gd && Enabled() && nhl::online::LobbySessionClubRules() == 0 && !picks.empty())
+  const bool place = gd && Enabled() && nhl::online::LobbySessionClubRules() == 0 && !picks.empty();
+  if (gd && (place || nhl::online::TeamPlayGame()))
     for (uint32_t team = 0; team < 2; ++team)
-      if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team)) Place(base, lineup, picks);
+      if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team)) {
+        const auto line = FirstLine(ctx, base, gd, team);
+        std::string text;
+        for (uint32_t e = 0; e < kEntries; ++e) text += fmt::format(" {} {}", kPositions[e], line[e]);
+        REXLOG_INFO("[lineup] team {} first line from its team data:{}", team, text);
+        if (place) Place(base, team, lineup, line, picks);
+      }
   __imp__sub_8313D6F0(ctx, base);
 }
 
 // The lineups the match plays with, at its first faceoff (src/online/c1_capture.cpp).
 namespace nhl::online {
-void LogLineup(uint8_t *base, const char *why) { LogLineups(base, why); }
+void LogLineup(uint8_t *base, const char *why) {
+  LogLineups(base, why);
+  // The match's own team data (u32 [0x83C1D610] + 38520 x team, sub_833B8EE0's base): its first
+  // line once the match runs, to check the one read at the placement.
+  if (const uint32_t teams = REX_LOAD_U32(0x83C1D610))
+    for (uint32_t team = 0; team < 2; ++team) {
+      std::string text;
+      for (uint32_t e = 0; e < kEntries; ++e)
+        text += fmt::format(" {} {}", kPositions[e], int8_t(REX_LOAD_U8(teams + team * kTeamBytes + kLineOne[e])));
+      REXLOG_INFO("[lineup] {} team {} first line in the match's team data:{}", why, team, text);
+    }
+}
 
 // Logs both lineups when a human's entry, owner or held player changed since the last call (the
 // EASHL lobby exchange and CreatedPlayer apply, src/online/observer_alias.cpp, call it around the
