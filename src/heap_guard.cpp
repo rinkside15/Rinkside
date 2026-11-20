@@ -79,8 +79,12 @@ void Report(uint8_t* base, int index, uint32_t obj, uint32_t vt) {
 
 }  // namespace
 
+// src/camera_director_lock.cpp: logs (and waits out a camera refresh) when the live camera context is freed.
+void CameraContextFreed(uint8_t* base, uint32_t ptr, uint32_t lr);
+
 extern "C" REX_FUNC(sub_82714390) {
   const uint32_t ptr = ctx.r3.u32;
+  CameraContextFreed(base, ptr, uint32_t(ctx.lr));
   bool corrupt = false;
   const uint32_t g = REX_LOAD_U32(kFramework);
   int32_t count = 0;

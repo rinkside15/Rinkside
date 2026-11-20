@@ -28,12 +28,18 @@
 // milliseconds is given up and the call runs as before (no deadlock with game locks).
 // NHL_CAM_LOCK=0 turns it off (for comparison).
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -85,10 +91,93 @@ void Locked(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
+// The director's context object (*0x83C927AC: made at start-up by sub_834542F0 and handed to the director's
+// constructor sub_83462C68, replaced by vf sub_83434080, cleared by the destructor sub_83463298). The refresh calls
+// its vfs +40..+60 again and again. Crash reports 2026-11-08..20 (six, 0.23-0.29, online games): after the
+// end-of-game win cut-scene the render thread's refresh (sub_834674D8 -> sub_834672F8) read a vtable that was no
+// longer one (guest 000157C8) in the middle of its loop: the object was replaced or freed under it.
+static constexpr uint32_t kCameraContext = 0x83C927AC;
+
+static bool CodePointer(uint32_t p) { return p >= 0x82000000u && p < 0x84000000u; }
+
+// Reads a guest word only if its page is committed: a stale context pointer can point anywhere.
+static bool SafeLoadU32(uint8_t* base, uint32_t guest, uint32_t* out) {
+  uint8_t* host = base + guest + REX_PHYS_HOST_OFFSET(guest);
+  MEMORY_BASIC_INFORMATION mbi{};
+  if (!VirtualQuery(host, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+      (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+    return false;
+  *out = REX_LOAD_U32(guest);
+  return true;
+}
+
+// A context whose vtable or used vfs are not in the image is not the context any more.
+static bool ContextOk(uint8_t* base, uint32_t obj, uint32_t* vt_out) {
+  *vt_out = 0;
+  if (obj < 0x10000u || (obj & 3)) return false;  // the bad one read 000157C8
+  uint32_t vt = 0;
+  if (!SafeLoadU32(base, obj, &vt)) return false;
+  *vt_out = vt;
+  if (!CodePointer(vt) || (vt & 3)) return false;
+  for (uint32_t slot = 40; slot <= 60; slot += 4)
+    if (!CodePointer(REX_LOAD_U32(vt + slot))) return false;
+  return true;
+}
+
+// A refresh in progress and the context it uses (any thread).
+static std::atomic<int> g_refreshing{0};
+static std::atomic<uint32_t> g_refresh_obj{0};
+static thread_local bool t_in_refresh = false;
+
 // Camera state refresh (end orientation into +833..+835).
+static void CheckedRefresh(PPCContext& ctx, uint8_t* base) {
+  // Runs inside the lock (Locked below), so the context cannot be replaced between this check and the refresh.
+  const uint32_t obj = REX_LOAD_U32(kCameraContext);
+  uint32_t vt = 0;
+  if (!ContextOk(base, obj, &vt)) {
+    static std::atomic<int> logged{0};
+    if (logged++ < 8)
+      REXLOG_WARN("[camera-lock] camera context {:08X} is not valid (vtable {:08X}); refresh skipped", obj, vt);
+    return;
+  }
+  // Seen by CameraContextFreed even when Locked gave up on the lock and runs unlocked.
+  g_refresh_obj.store(obj);
+  g_refreshing.fetch_add(1);
+  t_in_refresh = true;
+  ObserverCameraRefresh(ctx, base);
+  t_in_refresh = false;
+  g_refreshing.fetch_sub(1);
+}
+
 extern "C" REX_FUNC(sub_834665C0) {
-  Locked<ObserverCameraRefresh>(ctx, base);
+  Locked<CheckedRefresh>(ctx, base);
   CamProbeRefreshed(base);
+}
+
+// vf: replace the context. Under the lock, so it cannot change while a refresh is using it.
+extern "C" REX_FUNC(sub_83434080) {
+  const uint32_t old = REX_LOAD_U32(kCameraContext);
+  Locked<__imp__sub_83434080>(ctx, base);
+  static std::atomic<int> logged{0};
+  if (logged++ < 8)
+    REXLOG_INFO("[camera-lock] camera context {:08X} -> {:08X} (lr {:08X})", old, ctx.r4.u32, uint32_t(ctx.lr));
+}
+
+// Called from the engine free hook (src/heap_guard.cpp): the live context must not be freed.
+void CameraContextFreed(uint8_t* base, uint32_t ptr, uint32_t lr) {
+  if (!ptr) return;
+  const bool live = ptr == REX_LOAD_U32(kCameraContext);
+  const bool in_use = g_refreshing.load() > 0 && ptr == g_refresh_obj.load();
+  if (!live && !in_use) return;
+  static std::atomic<int> logged{0};
+  if (logged++ < 8)
+    REXLOG_WARN("[camera-lock] camera context {:08X} freed while {} (lr {:08X})", ptr,
+                live ? "live" : "a refresh uses it", lr);
+  // Hold the memory back until a refresh on another thread is done with it (a free from inside the
+  // refresh itself cannot wait for it). Bounded: a refresh takes microseconds.
+  if (t_in_refresh) return;
+  for (int i = 0; i < 1000 && g_refreshing.load() > 0 && ptr == g_refresh_obj.load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 // Director update (render thread): sets +461 around the cut-in camera's update.
