@@ -448,6 +448,11 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
   answer is false, its Busy bit into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`, slot `0x83D18BF1`, only when that entry is valid, as
   `sub_8360D630` does); then returns "every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}) shows In and none shows Busy".
   Every copy reads the same record, its own entry included, so all decide on the same record.
+- Stragglers: once every slot shows In and at least one shows In without Busy (its presentation is done), the others get 90 records (3 s,
+  `NHL_STORY_STRAGGLER=<records>`, `0` = wait for all) and then the gate opens on every copy (log `(first ready at A, busy slots M cut)`). Waiting
+  for the slowest copy froze the faster copies on the presentation's last frame and then jumped to the faceoff (player report 2026-11-20: "replays
+  / cutscenes before a faceoff freeze and end abruptly"; prod logs 2026-11-10..20: STORYTELLER waits over 5 s in 15 of 97 visits, up to 23.5 s;
+  PRE_FACEOFF up to 7.5 s). The record is taken from the staged flags, so it is the same on every copy.
 - Fallbacks: 900 records (30 s) after the first record where every slot showed In; 1800 A ticks of SITCOM age if a slot never shows In.
 - Bits are cleared at the states' exits (`sub_83315EB8`, `sub_8330D460`, table `0x83AA5B20` +8) and whenever `sub_834D52F8` runs in another state.
 - Sub-state hold (`sub_82E268C0`, the latch that applies the requested sub-state game+0x30 to game+0x2C at each A tick's start): a script end writes
