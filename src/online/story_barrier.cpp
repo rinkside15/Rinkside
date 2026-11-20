@@ -59,6 +59,16 @@ constexpr uint32_t kNhlLocal = 0x83D18BEC;     // u32: NhlLocal (+0x1C0 + 8 x sl
 constexpr uint32_t kLocalSlot = 0x83D18BF1;    // u8
 constexpr uint32_t kSitcom = 0x83C1D220;       // SitcomData: +0 state, +0x1C age (A ticks)
 constexpr int64_t kFallbackRecords = 900;      // stream records (33.3 ms each): 30 s
+// Once every slot shows In and at least one shows its presentation done, the others get this long
+// before the gate opens anyway (3 s). Waiting for the slowest copy left the faster copies on a frozen
+// last frame that then jumped to the faceoff: prod logs 2026-11-10..20 had STORYTELLER waits over
+// 5 s in 15 of 97 visits (up to 23.5 s) and PRE_FACEOFF waits up to 7.5 s.
+// NHL_STORY_STRAGGLER=<records> changes it (0: wait for every copy, as before). Every copy in a match
+// must use the same value.
+const int64_t kStragglerRecords = [] {
+  const char* v = std::getenv("NHL_STORY_STRAGGLER");
+  return v && *v ? int64_t(std::strtoll(v, nullptr, 10)) : int64_t(90);
+}();
 
 struct Gate {
   const char* name;
@@ -67,7 +77,7 @@ struct Gate {
   uint32_t in, busy;    // this gate's bits in the flag word
   // One visit, for its log line and the fallback.
   bool logged = false;
-  int64_t local_ready_at = -1, all_in_at = -1;
+  int64_t local_ready_at = -1, all_in_at = -1, first_ready_at = -1;
 };
 
 Gate g_gates[] = {
@@ -104,7 +114,7 @@ void Publish(uint8_t* base, const Gate& g, bool in, bool busy) {
 }
 
 struct Staged {
-  bool all_in = false, any_busy = false;
+  bool all_in = false, any_busy = false, any_ready = false;  // any_ready: a slot In and not Busy
   uint32_t busy_mask = 0;
 };
 
@@ -122,6 +132,8 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
     if (flags & g.busy) {
       s.any_busy = true;
       s.busy_mask |= 1u << i;
+    } else if (flags & g.in) {
+      s.any_ready = true;
     }
   }
   s.all_in = any && all;
@@ -132,7 +144,7 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
 void Leave(uint8_t* base, Gate& g) {
   Publish(base, g, false, false);
   g.logged = false;
-  g.local_ready_at = g.all_in_at = -1;
+  g.local_ready_at = g.all_in_at = g.first_ready_at = -1;
 }
 
 }  // namespace
@@ -211,14 +223,21 @@ extern "C" REX_FUNC(sub_834D52F8) {
     // the same on every copy (the SITCOM age is not: copies can enter a state on different
     // records, as at the pre-game story).
     if (s.all_in && g.all_in_at < 0) g.all_in_at = index;
+    // Same on every copy: it comes from the staged record, like all_in_at.
+    if (s.all_in && s.any_ready && g.first_ready_at < 0) g.first_ready_at = index;
+    const bool stragglers = kStragglerRecords > 0 && s.any_busy && g.first_ready_at >= 0 &&
+                            int64_t(index) - g.first_ready_at >= kStragglerRecords;
     const bool fallback = (g.all_in_at >= 0 && int64_t(index) - g.all_in_at >= kFallbackRecords) ||
                           REX_LOAD_U32(kSitcom + 0x1C) >= 2 * kFallbackRecords;
-    const bool ready = (s.all_in && !s.any_busy) || fallback;
+    const bool ready = (s.all_in && !s.any_busy) || stragglers || fallback;
     if (ready && !g.logged) {
       g.logged = true;
       REXLOG_INFO("[story-barrier] {}: local ready at index {}, all in at {}, all ready at index {}{}", g.name,
                   g.local_ready_at, g.all_in_at, index,
-                  fallback ? fmt::format(" (fallback, busy slots {:03X})", s.busy_mask) : "");
+                  stragglers ? fmt::format(" (first ready at {}, busy slots {:03X} cut)", g.first_ready_at,
+                                           s.busy_mask)
+                  : fallback ? fmt::format(" (fallback, busy slots {:03X})", s.busy_mask)
+                             : "");
     }
     ctx.r3.u64 = ready ? 1 : 0;
   }

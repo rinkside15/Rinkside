@@ -157,6 +157,9 @@ void StopMovie() {
   std::lock_guard<std::mutex> lk(s.m);
   s.frames.clear();
   s.staging.clear();
+  // The next movie may have other dimensions: stage its bytes until its first
+  // publish says how big a frame is (the old size would cut its frames wrong).
+  s.frame_size.store(0);
 }
 
 std::string FfmpegPath() {
@@ -295,7 +298,24 @@ void Vp6BridgePublish(uint8_t* y, uint8_t* u, uint8_t* v, uint32_t w,
     std::lock_guard<std::mutex> lk(s.m);
     if (s.frame_size.load() != fsz) {
       // First publish (or dimension change): teach the reader the frame size
-      // and slice whatever it staged so far.
+      // and slice whatever it staged so far. Frames already queued were cut
+      // at the old size; put their bytes back in stream order in front of the
+      // staging bytes and cut them again. (Copying an old, smaller frame as
+      // if it had the new size read past its end: crash reports 2026-11-17..20,
+      // VCRUNTIME140 memcpy under the plane-publish hook at match start.)
+      if (!s.frames.empty()) {
+        std::vector<uint8_t> stream;
+        size_t total = s.staging.size();
+        for (const auto& f : s.frames) total += f.size();
+        stream.reserve(total);
+        for (const auto& f : s.frames) stream.insert(stream.end(), f.begin(), f.end());
+        stream.insert(stream.end(), s.staging.begin(), s.staging.end());
+        BridgeLog("frame size %zu -> %zu: re-cut %zu queued frames", s.frame_size.load(), fsz,
+                  s.frames.size());
+        s.frames.clear();
+        s.staging = std::move(stream);
+      }
+      BridgeLog("frame size %ux%u (%zu bytes), %zu bytes staged", w, h, fsz, s.staging.size());
       s.frame_size.store(fsz);
       size_t off = 0;
       while (s.staging.size() - off >= fsz) {
@@ -322,6 +342,9 @@ void Vp6BridgePublish(uint8_t* y, uint8_t* u, uint8_t* v, uint32_t w,
     }
     return;  // underrun: keep the guest's own frame this once
   }
+  // The reader can cut a frame with a size read just before this publish
+  // changed it; never copy a frame that is not exactly this publish's size.
+  if (frame.size() != fsz) return;
   // The ring renders vertically flipped relative to write order: write frame
   // row r into plane row (h-1-r).
   const uint8_t* fy = frame.data();

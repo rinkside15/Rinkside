@@ -200,6 +200,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `src/online/lobby_positions.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
+| `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `src/online/story_barrier.cpp` |
 | `NHL_TEST_P<N>_ENV` | Rig only (`scripts\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `src/online/gmc32.cpp` |
@@ -242,6 +243,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_MENU_PROBE` | `1` or `<file>`: menu latency probe | `src/menu_probe.cpp` |
 | `NHL_CRASH_REPORT` | `0` disables the crash-report handler | `src/crash_report.cpp` |
 | `NHL_CRASH_TEST` | `<seconds>`: fault inside generated code after that long (rig check) | `src/crash_report.cpp` |
+| `NHL_CRASH_TEST_GPU` | `<seconds>`: abort on a thread named "GPU Submission" after that long (device-lost report and dialog check) | `src/crash_report.cpp` |
+| `NHL_CRASH_NO_DIALOG` | Any: no message box after a graphics-device-lost crash report | `src/crash_report.cpp` |
 | `NHL_CRASH_STACK` | `1`: log new access-violation call chains to `crash_stack.txt` | `src/dev_watch.cpp` |
 | `NHL_WATCH`, `NHL_WATCH_TEXT`, `NHL_WATCH_TEXT_AFTER`, `NHL_WATCH_READS_LATER`, `NHL_SAMPLE` | Hardware watchpoints and call-chain sampler; syntax in the dev_watch section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `src/dev_watch.cpp` |
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `src/thread_probe.cpp` |

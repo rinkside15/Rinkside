@@ -7,6 +7,7 @@
 // positions has none filled and the draw never ends: the advance hangs on that day. Then the event
 // is left out (as sub_8298A438's guard in gmc_fixes.cpp does for a side with nobody on the ice).
 
+#include <algorithm>
 #include <cstdint>
 
 #include <rex/logging.h>
@@ -133,6 +134,42 @@ extern "C" REX_FUNC(sub_82B3B528) {
     }
   }
   __imp__sub_82B3B528(ctx, base);
+}
+
+// sub_82B94808(r3 = a league game's set-up, the team's block at r3+12) copies the team's players (list one: count
+// +2272, ids +2072; list two: count +2476, ids +2276; room for 50 each) into 49 556-byte records on its stack, then
+// hands them and the set-up's other team (r3+20) to sub_82A38538. With more than 49 players the copy ran up the
+// stack: from the 51st it overwrote the set-up in sub_82B297D0's frame (r3+20 is record 50), so sub_82A38538
+// read a "team" made of player data (crash reports 2026-11-13..20: sub_82A38538+0x14A, reads of guest 001C0D7D
+// and other small addresses, while a league sims its day's games; teams past 40 players, see sub_82B55168 below).
+// The copy takes the first 49; the counts are put back afterwards.
+REX_EXTERN(__imp__sub_82B94808);
+extern "C" REX_FUNC(sub_82B94808) {
+  constexpr int32_t kRoom = 49;
+  const uint32_t team = REX_LOAD_U32(ctx.r3.u32 + 12);
+  int32_t n1 = 0, n2 = 0, c1 = 0, c2 = 0;
+  bool clamped = false;
+  if (team) {
+    n1 = int32_t(REX_LOAD_U32(team + 2272));
+    n2 = int32_t(REX_LOAD_U32(team + 2476));
+    c1 = std::clamp(n1, 0, kRoom);
+    c2 = std::clamp(n2, 0, kRoom - c1);
+    if (c1 != n1 || c2 != n2) {
+      clamped = true;
+      static int logged = 0;
+      if (logged++ < 20)
+        REXLOG_WARN("[bagm32] a league game's team has {} + {} players; its game check takes the first {}", n1, n2,
+                    kRoom);
+      REX_STORE_U32(team + 2272, uint32_t(c1));
+      REX_STORE_U32(team + 2476, uint32_t(c2));
+    }
+  }
+  __imp__sub_82B94808(ctx, base);
+  if (clamped) {
+    // Put the real counts back unless the game changed them meanwhile.
+    if (int32_t(REX_LOAD_U32(team + 2272)) == c1) REX_STORE_U32(team + 2272, uint32_t(n1));
+    if (int32_t(REX_LOAD_U32(team + 2476)) == c2) REX_STORE_U32(team + 2476, uint32_t(n2));
+  }
 }
 
 // sub_82B55168(r3 = a team being set up for a game; the team's block at r3+12) sorts the team's players into the

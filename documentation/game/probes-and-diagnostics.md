@@ -101,6 +101,11 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   while unwinding still leaves the cause on disk.
 - Test: `NHL_CRASH_TEST=<seconds>` starts a thread that calls `PPCFuncMappings[0].host` with a bad context after
   that long (a fault inside generated code, to check the report path on a rig).
+- Graphics device lost: the runtime ends the game with `rex::FatalError` (abort) on its "GPU Submission" thread when
+  Vulkan reports the device lost (a GPU driver reset). An abort on that thread adds `cause: graphics device lost ...`
+  to the report and then shows the player a message box (update the driver, lower Render resolution / supersampling,
+  close GPU overlays) instead of the game just vanishing. `NHL_CRASH_NO_DIALOG=1` skips the box;
+  `NHL_CRASH_TEST_GPU=<seconds>` aborts on a thread named "GPU Submission" after that long (check of both).
 - The launcher uploads new crash files to `/api/reports` and marks them sent (per the file header; the upload code
   is documented in [../launcher-and-release.md](../launcher-and-release.md)).
 - Related older tap: `src/diag_hooks.cpp` `AbortContextTap` (installed at static init via `g_abort_tap_installed`)
