@@ -115,6 +115,9 @@ REXCVAR_DECLARE(std::string, trace_gpu_prefix);
 // buffers for a sharper image. GPU/VRAM cost; auto-clamped to GPU max.
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
+// 1080p render: 1.5x (SDK patch sdk/rexglue-vk-resolution-scale-1-5x.patch).
+REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
+REXCVAR_DECLARE(bool, half_pixel_offset);
 // Host window logical size persisted by the launcher and in-game menu.
 REXCVAR_DECLARE(int32_t, window_width);
 REXCVAR_DECLARE(int32_t, window_height);
@@ -424,7 +427,15 @@ class NhllegacyApp : public rex::ReXApp {
       if (const char* ss = std::getenv("NHL_VK_SS"); ss && *ss) {
         scale = int32_t(std::strtol(ss, nullptr, 10));
       }
-      if (scale >= 1) {
+      if (Render1080pRequested()) {
+        // 1080p: 1.5x (1920x1080 internal), wins over supersampling.
+        REXCVAR_SET(draw_resolution_scale_1_5x, true);
+        // At 1.5x the half-pixel offset is 0.75 host pixel: scene copies then
+        // sample on texel edges and repeat columns (board ads read "ZAMMBONI",
+        // thin details flicker as the camera moves). Off, they map 1:1.
+        REXCVAR_SET(half_pixel_offset, false);
+        REXLOG_INFO("[nhl-vk-ss] internal resolution 1.5x (internal 1920x1080)");
+      } else if (scale >= 1) {
         // Hard cap at 2x (see above). NHL_VK_SS_ALLOW_UNSAFE=1 lifts the cap for
         // developers reproducing the >4 GB scaled-buffer fault; do NOT ship with it.
         int32_t ss_cap = std::getenv("NHL_VK_SS_ALLOW_UNSAFE") ? 4 : 2;
@@ -1135,6 +1146,15 @@ class NhllegacyApp : public rex::ReXApp {
   // void OnCreateDialogs(ui::ImGuiDrawer* drawer) override {}
 
  private:
+  // 1080p render (1.5x): the saved choice (nhl_settings.h render_1080p), or
+  // NHL_VK_SS=1.5 for test rigs; any other NHL_VK_SS value turns it off.
+  static bool Render1080pRequested() {
+    if (const char* ss = std::getenv("NHL_VK_SS"); ss && *ss) {
+      return std::string(ss) == "1.5";
+    }
+    return nhl::LoadRender1080p(false);
+  }
+
   // Deterministic CPU benchmark of the SDK command processor (NHL_REPLAY_BENCH).
   // Replays the frame `iters` times and logs warm min/median/mean ms.
   bool BenchmarkReplayMode(const std::string& xtr_path, int iters) {

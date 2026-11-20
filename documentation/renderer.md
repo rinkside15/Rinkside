@@ -180,16 +180,17 @@ read-modify-write of the whole file (other keys preserved; keys written back in 
 Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on change), `src/voice.cpp`,
 `nhl_chat_overlay.cpp`, and the launcher, which writes the same file
 (`tools/rinkside-rs/crates/core/src/game_settings.rs`; keys set in `tools/rinkside-rs/crates/launcher/src/app.rs`:
-`fps_cap`, `display_mode` + `fullscreen`, `window_width/height`, `supersampling`, `ffx_effect`, `anisotropic`, `fxaa`, `voice`).
+`fps_cap`, `display_mode` + `fullscreen`, `window_width/height`, `supersampling` + `render_1080p`, `ffx_effect`, `anisotropic`, `fxaa`, `voice`).
 
 | Key | Values / default | Applied | Set by | Meaning |
 |---|---|---|---|---|
 | `supersampling` | 1..2 (cap 2x) | restart (OnPreSetup sets `draw_resolution_scale_x/y`) | F1 Graphics > Image quality | Internal render scale. Capped at 2x because 3x/4x scaled buffers exceed 4 GB `maxStorageBufferRange`. `NHL_VK_SS` overrides. |
+| `render_1080p` | bool | restart (OnPreSetup sets SDK cvar `draw_resolution_scale_1_5x` and `half_pixel_offset=false`) | F1 Graphics > Internal render resolution; launchers | 1080p render (1.5x, section 3.1). Wins over `supersampling`, which is saved as 1 with it, so older builds draw 720p. `LoadRenderResolutionIndex`/`SaveRenderResolutionIndex` map 720p/1080p/1440p to both keys. `NHL_VK_SS=1.5` turns it on, any other `NHL_VK_SS` off. |
 | `shadow_filter_linear` | bool, default on | live (SDK cvar `shadow_filter_linear`) | Soft shadows | Bilinear filtering of depth/shadow maps. |
 | `shadow_softness` | 0..4 | live (SDK cvar) | Developer > Shadows (advanced) | Extra depth-domain blur passes. |
 | `anisotropic` | 0..5 (0 off, 1..5 = 1x..16x), default 5 | live (`anisotropic_override`) | Texture filtering | Anisotropic filtering. |
 | `fxaa` | bool | restart (`swap_post_effect=fxaa`) | Anti-aliasing | FXAA on the swap. |
-| `window_width`, `window_height` | 640..7680, 360..4320; default 1920x1080 | live via `set_window_size`; at launch | Render resolution; launcher | Windowed size. The guest still renders 1280x720 x supersampling. `NHL_VK_WINDOW` overrides. |
+| `window_width`, `window_height` | 640..7680, 360..4320; default 1920x1080 | live via `set_window_size`; at launch | Render resolution; launcher | Windowed size. The guest renders at 1280x720, 1920x1080 (`render_1080p`) or 2560x1440 (`supersampling=2`) and is scaled to it. `NHL_VK_WINDOW` overrides. |
 | `fullscreen` | bool | legacy; written by `SaveDisplayMode` | launcher (with `display_mode`) | Older single flag. |
 | `display_mode` | 0 windowed, 1 borderless, 2 fullscreen (exclusive) | live (`set_display_mode`) | Display; F11 | `enum DisplayMode`. Falls back to `fullscreen` if absent. `NHL_VK_FULLSCREEN` overrides. |
 | `fullscreen_kind` | 1 or 2 | - | `SaveFullscreenKind` | The kind F11 goes to from windowed. |
@@ -220,6 +221,34 @@ Gotchas:
 * Each `Load*` call re-reads and each `Save*` rewrites the whole file; do not call them per frame.
 * `SaveFullscreenKind` is written by the app when changing mode (`src/nhllegacy_app.h`), not by the overlay.
 * `monitor`, `ffx_*_sharpness` have no overlay or launcher control in the current code (only read; set them by editing the file).
+
+### 3.1 1080p render (1.5x)
+
+The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p is 1.5x, added by
+`sdk/rexglue-vk-resolution-scale-1-5x.patch` (Vulkan, both render target paths) and the shaders in
+`sdk/shaders-1_5x/` (`setup_sdk.ps1` step 2b copies `generated/*.h` into the SDK).
+
+* Carried as the integer scale 3 with the process-wide flag `rex::graphics::g_draw_resolution_scale_3_2`
+  (set from cvar `draw_resolution_scale_1_5x` in `VulkanCommandProcessor::SetupContext`). The 3-bit scale
+  fields passed to shaders hold 3; the `*_scaled_3_2` shader variants read it as 3/2. Every C++ guest -> host
+  conversion goes through `ScaleAxis` / `StorageAxis` / `ScaleAxisFactor`
+  (`include/rex/graphics/util/resolution_scale.h` in the SDK).
+* Mapping: a guest boundary G is at host floor(3G/2) (EDRAM tiles 80x16 -> 120x24, resolve rectangles 8 -> 12
+  pixels). Host pixel H belongs to guest pixel (2H+1)/3: even guest pixels own one host pixel, odd ones two.
+  Viewports are corrected so guest positions land exactly at 1.5x (`Correct3_2ViewportAxis` in `draw.cpp`).
+* Resolved data keeps the 2x layout of the scaled resolve buffer: host pixel H of guest pixel g is stored at
+  2x position 2g + (H - floor(3g/2)). The 1x readback (`resolve_downscale`, top-left of each 2x2) therefore
+  reads the right pixel; the other positions of an even guest pixel are copies.
+* Shaders (`sdk/shaders-1_5x/src`, Xenia canary 04d5c40d, the version of the SDK's precompiled shaders,
+  with texture loads on push constants): `resolve_full_3_2` / `resolve_fast_3_2` (one thread = 6 host pixels
+  = 8 storage positions, 16x4 groups), `resolve_clear_3_2`, `host_depth_store_3_2` (each 4-sample run
+  addressed on its own: 8-sample runs can cross a 120-sample tile), and the texture loads gathering per block
+  (`XE_TEXTURE_LOAD_3_2_GATHER16`). `sdk/shaders-1_5x/build.ps1` rebuilds `generated/` and checks that the
+  integer-scale variants of the same sources still compile to the SDK's code.
+* The half-pixel offset is a 0.75-pixel shift at 1.5x, so the app turns `half_pixel_offset` off with 1080p:
+  with it on, scene copies sampled on texel edges and repeated columns (board ads read "ZAMMBONI").
+* Known: thin texture detail (board scratches) shimmers more than at 720p or 1440p, since 1080p is shown 1:1.
+  Memory: the scaled resolve buffer is 2 GB of address space (as at 2x).
 
 ---
 
@@ -321,7 +350,7 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | On-screen counter | FPS, Ping to server, Position, Background box, Frame details | toggles/combo | `DrawCounterSettings`; keys `show_fps`, `show_ping`, `hud_corner`, `hud_box`, `hud_details` |
 | Display | Display | Windowed/Borderless/Fullscreen | `set_display_mode_(mode)` (live, persisted by the app) |
 | Display | Render resolution | 720p/1080p/1440p | `SaveWindowSize` + `set_window_size_` |
-| Image quality | Internal render scale (Restart) | Off / 2x | cvars `draw_resolution_scale_x/y`, key `supersampling` |
+| Image quality | Internal render resolution (Restart) | 720p / 1080p / 1440p | keys `render_1080p` + `supersampling` (`SaveRenderResolutionIndex`); shows the saved choice |
 | Image quality | Upscaling (Restart) | Off / FSR 1 / CAS | only with `REX_HAS_FIDELITYFX_SDK`; cvar `present_effect`, key `ffx_effect` |
 | Image quality | Texture filtering | Off,1x..16x | cvar `anisotropic_override`, key `anisotropic` |
 | Image quality | Anti-aliasing (Restart) | Off / FXAA | key `fxaa` |

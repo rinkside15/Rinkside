@@ -190,6 +190,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 |---|---|---|
 | First-time build order | build-and-sdk.md | `BOOTSTRAP.md`, `scripts/setup_sdk.ps1` |
 | SDK pin and patches | build-and-sdk.md | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
+| 1080p render (1.5x scale) | renderer.md section 3.1 | `sdk/rexglue-vk-resolution-scale-1-5x.patch`, `sdk/shaders-1_5x/`, key `render_1080p` |
 | Add an SDK change | build-and-sdk.md | new `sdk/rexglue-<name>.patch`, append to `$patches` |
 | Build the game | build-and-sdk.md | `scripts/_game_ffx_build.bat`, `scripts/_build_vk_opt.bat` |
 | Add a source file to the build | build-and-sdk.md | `CMakeLists.txt` `NHLLEGACY_SOURCES` |

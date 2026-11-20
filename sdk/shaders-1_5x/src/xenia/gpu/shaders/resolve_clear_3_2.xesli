@@ -1,0 +1,59 @@
+// 1.5x (3/2) EDRAM clear. Define XE_RESOLVE_3_2_CLEAR_64BPP (0 or 1) first.
+// 1 thread = 8 host samples like the integer-scale clear, but each 16-byte store
+// is addressed on its own: at 1.5x the area starts at multiples of 12 samples,
+// so an 8-sample run can cross a 120-sample (64bpp: 60-sample) tile; a 4-sample
+// (64bpp: 2-sample) aligned run can't. Stores past the area width are skipped.
+// 16x4 threads per group: host rows are always a multiple of 4.
+
+#define XE_RESOLUTION_SCALE_3_2
+#define XE_RESOLVE_RESOLUTION_SCALED
+#define XE_RESOLVE_CLEAR
+#include "resolve.xesli"
+
+array_buffer_wo_declare_xe(uint4_xe, xe_resolve_edram, set=0, binding=0, u0,
+                           space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_RESOLVE_PUSH_CONST_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(uint4_xe, xe_resolve_edram, buffer(1))
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  XeResolveInfo resolve_info = XeResolveGetInfo(pass_push_consts_xe);
+  uint2_xe extent_scale = uint2_xe(greater_than_equal_xe(
+      uint_x2_xe(resolve_info.edram_msaa_samples),
+      uint2_xe(kXenosMsaaSamples_4X, kXenosMsaaSamples_2X)));
+  uint width_samples = resolve_info.width_host_3_2 << extent_scale.x;
+  uint2_xe sample_index = in_global_thread_id_xe.xy << uint2_xe(3u, 0u);
+  dont_flatten_xe
+  if (sample_index.x >= width_samples) {
+    return;
+  }
+  #if XE_RESOLVE_3_2_CLEAR_64BPP
+    #define XE_RESOLVE_3_2_CLEAR_STEP 2u
+    #define XE_RESOLVE_3_2_CLEAR_VALUE resolve_info.clear_value.xyxy
+  #else
+    #define XE_RESOLVE_3_2_CLEAR_STEP 4u
+    #define XE_RESOLVE_3_2_CLEAR_VALUE resolve_info.clear_value.xxxx
+  #endif
+  uint i;
+  unroll_xe for (i = 0u; i < 8u; i += XE_RESOLVE_3_2_CLEAR_STEP) {
+    if (sample_index.x + i < width_samples) {
+      array_buffer_store_xe(
+          xe_resolve_edram,
+          XeEdramOffsetInts(
+              sample_index + uint2_xe(i, 0u) +
+                  (resolve_info.edram_offset_scaled << extent_scale),
+              resolve_info.edram_base_tiles, true,
+              resolve_info.edram_pitch_tiles, kXenosMsaaSamples_1X,
+              resolve_info.edram_is_depth, XE_RESOLVE_3_2_CLEAR_64BPP, 0u,
+              resolve_info.resolution_scale) >> 2u,
+          XE_RESOLVE_3_2_CLEAR_VALUE);
+    }
+  }
+}
+entry_code_end_compute_xe

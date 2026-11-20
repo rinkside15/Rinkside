@@ -964,7 +964,12 @@ impl App {
                 s.set_int("window_width", w);
                 s.set_int("window_height", h);
             }
-            "render" => s.set_int("supersampling", i as i32 + 1),
+            // 0 = 720p, 1 = 1080p (1.5x, render_1080p), 2 = 1440p (2x
+            // supersampling); same keys as nhl_settings.h SaveRenderResolutionIndex.
+            "render" => {
+                s.set_bool("render_1080p", i == 1);
+                s.set_int("supersampling", if i == 2 { 2 } else { 1 });
+            }
             "upscale" if i < EFFECTS.len() => s.set_str("ffx_effect", EFFECTS[i]),
             "upscale" => return,
             "aniso" => s.set_int("anisotropic", i as i32),
@@ -1618,8 +1623,9 @@ impl App {
             .collect();
         let remap = gs.str("pad_remap", "");
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}",
             gs.int("supersampling", 1),
+            gs.bool("render_1080p", false),
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
             self.mic_names.join("\n"),
@@ -1642,7 +1648,13 @@ impl App {
         };
         v.window_sizes = sizes;
         v.window_size_index = size_index as i32;
-        v.render_index = (gs.int("supersampling", 1) >= 2) as i32;
+        v.render_index = if gs.bool("render_1080p", false) {
+            1
+        } else if gs.int("supersampling", 1) >= 2 {
+            2
+        } else {
+            0
+        };
         let names = App::upscale_names(&effect);
         v.upscale_index = EFFECTS.iter().position(|&e| e == effect).unwrap_or(names.len() - 1) as i32;
         v.upscale_names = names;

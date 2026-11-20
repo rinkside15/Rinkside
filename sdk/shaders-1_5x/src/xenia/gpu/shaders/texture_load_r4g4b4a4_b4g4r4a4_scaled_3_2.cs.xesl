@@ -1,0 +1,2 @@
+#define XE_RESOLUTION_SCALE_3_2
+#include "texture_load_r4g4b4a4_b4g4r4a4_scaled.cs.xesl"

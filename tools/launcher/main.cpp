@@ -720,15 +720,17 @@ void GraphicsSection() {
   }
   ImGui::EndDisabled();
 
-  // Render resolution: the game draws at the console's 1280x720; 2x supersampling
-  // draws at 2560x1440 and scales down (sharper, ~4x the GPU work). Capped at 2x
-  // (renderer/core/nhl_settings.h).
-  int render = s.Int("supersampling", 1) >= 2 ? 1 : 0;
-  static const char* const kRenders[] = {"720p (console, fastest)",
-                                         "1440p (sharper, needs a stronger GPU)"};
+  // Render resolution: the game draws at the console's 1280x720; 1080p draws at
+  // 1.5x (1920x1080, render_1080p); 2x supersampling draws
+  // at 2560x1440 and scales down (sharper, ~4x the GPU work). Same keys as
+  // renderer/core/nhl_settings.h SaveRenderResolutionIndex.
+  int render = s.Int("render_1080p", 0) != 0 ? 1 : (s.Int("supersampling", 1) >= 2 ? 2 : 0);
+  static const char* const kRenders[] = {"720p (console, fastest)", "1080p (sharper)",
+                                         "1440p (sharpest, needs a stronger GPU)"};
   label("Render resolution");
   if (ImGui::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
-    s.Set("supersampling", render + 1);
+    s.Set("render_1080p", render == 1 ? 1 : 0);
+    s.Set("supersampling", render == 2 ? 2 : 1);
     changed = true;
   }
 

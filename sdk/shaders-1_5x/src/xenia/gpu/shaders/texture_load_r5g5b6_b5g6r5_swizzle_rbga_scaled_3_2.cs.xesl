@@ -1,0 +1,2 @@
+#define XE_RESOLUTION_SCALE_3_2
+#include "texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled.cs.xesl"

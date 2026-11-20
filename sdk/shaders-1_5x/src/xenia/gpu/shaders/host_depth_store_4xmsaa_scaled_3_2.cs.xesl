@@ -1,0 +1,2 @@
+#define XE_HOST_DEPTH_STORE_3_2_MSAA 2
+#include "host_depth_store_3_2.xesli"

@@ -368,7 +368,7 @@ Behaviours by feature:
 - Settings: `set_graphic(key, index)` writes `nhl_enhancements.ini` keys: `fps_cap`
   (caps `[0, 60, 120, 144, 165, 240, -1]`: 0 game's own 30/60, -1 uncapped),
   `display_mode` (0/1/2) and `fullscreen`, `window_width`/`window_height`
-  (1280x720 ... 3840x2160), `supersampling` (= index+1), `ffx_effect`
+  (1280x720 ... 3840x2160), `render` (720p/1080p/1440p: `render_1080p` + `supersampling`), `ffx_effect`
   (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`; voice: `voice`, `voice_input_device`.
   Controller: `pad_ls_sens`/`pad_rs_sens` (x100), `pad_ls_antidz`/`pad_rs_antidz`,
   `pad_ls_outer`/`pad_rs_outer`, `pad_ls_curve`/`pad_rs_curve`, `pad_remap`,

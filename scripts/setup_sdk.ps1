@@ -101,6 +101,8 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - readback_resolve_ignore_size_gate: the title reads back a resolve over the
 #      NHL_VK_READBACK_MAX_LEN gate while a texture composite is in flight (1024x1024
 #      composites, EASHL club jerseys, are 4 MB: src/composite_readback.cpp)
+#    - 1080p render: a 1.5x draw resolution scale (cvar draw_resolution_scale_1_5x,
+#      fragment shader interlock path only); its shaders are step 2b
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),
              (Join-Path $repo "sdk\rexglue-netplay-clock.patch"),
              (Join-Path $repo "sdk\rexglue-guest-vblank-rate.patch"),
@@ -134,7 +136,8 @@ $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"
              (Join-Path $repo "sdk\rexglue-intel-no-dynamic-rendering.patch"),
              (Join-Path $repo "sdk\rexglue-sdl-gamepads-on-ui-thread.patch"),
              (Join-Path $repo "sdk\rexglue-composite-size-gate.patch"),
-             (Join-Path $repo "sdk\rexglue-sdl-player-one-slot.patch"))
+             (Join-Path $repo "sdk\rexglue-sdl-player-one-slot.patch"),
+             (Join-Path $repo "sdk\rexglue-vk-resolution-scale-1-5x.patch"))
 # The patches stack on the same files, so they can't be checked one by one
 # against a partly patched tree. Build the patched tree in a scratch index (the
 # real index stays at the pin) and write only the files that differ from it: a
@@ -175,6 +178,17 @@ try {
 } finally {
     Remove-Item -ErrorAction SilentlyContinue $env:GIT_INDEX_FILE
     Remove-Item Env:GIT_INDEX_FILE
+}
+
+# 2b. The 1.5x patch's precompiled shaders (sdk/shaders-1_5x/build.ps1 builds them
+#     from sdk/shaders-1_5x/src). Untracked in the SDK tree, so copied, not patched.
+$spirvDir = Join-Path $SdkDir "src\graphics\shaders\vulkan_spirv"
+foreach ($h in Get-ChildItem (Join-Path $repo "sdk\shaders-1_5x\generated") -Filter "*.h") {
+    $dest = Join-Path $spirvDir $h.Name
+    if (-not (Test-Path $dest) -or (Get-FileHash $dest).Hash -ne (Get-FileHash $h.FullName).Hash) {
+        Copy-Item -Force $h.FullName $dest
+        Write-Host "[sdk] shader $($h.Name)"
+    }
 }
 
 # 3. Materialize git symlinks that Windows git checks out as plain text files.

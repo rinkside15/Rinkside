@@ -21,6 +21,7 @@ The build has three stages, in this order:
 | Fetch, pin and patch the SDK | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`) |
 | The SDK pin | `bd9b51918faa71f962fa38af6d5f744af9aba2ce` (v0.8.1.31-dev, nightly-20260603), `setup_sdk.ps1` parameter `-Pin` |
 | Add a new SDK change | add `sdk/rexglue-<name>.patch` and append it to `$patches` in `setup_sdk.ps1` (order matters; patches stack on the same files) |
+| Change the SDK's precompiled Vulkan shaders | only the 1.5x ones live as source: edit `sdk/shaders-1_5x/src`, run `sdk/shaders-1_5x/build.ps1` (needs the Vulkan SDK; writes `generated/`), re-run `setup_sdk.ps1` (step 2b copies them). See renderer.md 3.1 |
 | Shared build environment (paths, vcvars, ccache, mirrors) | `scripts/_env.bat` |
 | Configure the SDK | `scripts/_ffx_sdk_configure.bat` |
 | FidelityFX DLL (Visual Studio generator, one time) | `scripts/_ffx_dll_build.bat` |
