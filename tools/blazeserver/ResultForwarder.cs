@@ -353,6 +353,31 @@ public static class ResultForwarder
         return null;
     }
 
+    // The account name a XUID belongs to (/api/server/name; XUIDs are derived from names), for a
+    // player the server has not seen sign in. Null when there is none or the match server is
+    // unreachable; one try with a short wait, as a lookup waits for it.
+    public static async Task<string?> AccountName(ulong xuid)
+    {
+        var config = Program.ZamboniConfig;
+        if (string.IsNullOrEmpty(config.MatchServerUrl)) return null;
+        try
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Get, $"{config.MatchServerUrl.TrimEnd('/')}/api/server/name?xuid={xuid}");
+            message.Headers.Add("X-Server-Key", config.MatchServerKey);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var response = await Http.SendAsync(message, timeout.Token);
+            if (!response.IsSuccessStatusCode) return null;
+            var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(cancellationToken: timeout.Token);
+            return body.TryGetProperty("username", out var name) && name.ValueKind == System.Text.Json.JsonValueKind.String
+                ? name.GetString() : null;
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"account name for {xuid:X16}: {e.Message}");
+            return null;
+        }
+    }
+
     // Keyed by the match UUID: the match server counts a retried post once.
     private static Task Send(object payload, string matchId, string path = "/api/server/results") =>
         Queue.Post(path, matchId, System.Text.Json.JsonSerializer.Serialize(payload));

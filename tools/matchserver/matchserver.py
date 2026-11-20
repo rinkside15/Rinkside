@@ -19,6 +19,9 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/server/verify?xuid=&ip= (X-Server-Key)   -> {"verified", "username"}: is a
                                                             verified game of that account online
                                                             from that address (Blaze sign-in)
+    GET    /api/server/name?xuid= (X-Server-Key)         -> {"username"} (null: no such account):
+                                                            Blaze names an offline GM Connected
+                                                            member it has not seen sign in
     POST   /api/password      {"password", "new_password"} (auth) -> {"token"}: every other
                                                             sign-in ends
     GET    /api/release?version=&platform=               -> {"latest", "notice", "title", "restart_at"}:
@@ -3846,6 +3849,16 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         raise ApiError(400, "xuid must be a number")
                     name = tunnel.verify(xuid, q.get("ip", "")) if tunnel else None
                     self._send(200, {"verified": name is not None, "username": name})
+                elif method == "GET" and path == "/api/server/name":
+                    given = self.headers.get("X-Server-Key", "")
+                    if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
+                        raise ApiError(403, "bad server key")
+                    try:
+                        xuid = int(self._query().get("xuid", "0"))
+                    except ValueError:
+                        raise ApiError(400, "xuid must be a number")
+                    user = friends.user_for_xuid(xuid) if friends else None
+                    self._send(200, {"username": user[1] if user else None})
                 elif method == "POST" and path == "/api/logout":
                     self._body()
                     accounts.logout(self._token())
