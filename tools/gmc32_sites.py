@@ -198,7 +198,13 @@ STAGE_B = [
     imm(0x82B3E12C, "addi r30,r23,644", LIST_B, LIST_B_NEW, "list B, new place"),
     count(0x82B3E144, "cmplwi cr6,r11,30", 30, 32, "list B: teams 30 and 31 are NHL teams too"),
     count(0x82B3E15C, "cmpwi cr6,r31,30", 30, 32, "list B for 32 teams"),
-    # list C: a farm club's roster info, by farm place (farm key - 30, - 32 with 32 NHL teams)
+    # list C: a farm club's roster info, by farm place (farm key - 30, - 32 with 32 NHL teams). sub_82AFC418 makes
+    # them (one 3,244-byte object a place, stwu from +768): left at the old place, the new list C stayed empty, and
+    # every farm club's players went to one list at address 0 (in a Be a Pro career every AHL club had the same 38
+    # players, its own past 40 were lost, and junior clubs got AHL rows: docs/bagm-32-teams.md).
+    imm(0x82AFC42C, "addi r30,r3,768", LIST_C - 4, LIST_C_NEW - 4, "list C: its farm clubs' objects at the new place"),
+    count(0x82AFC430, "li r31,30", 30, 32, "list C: an object for each of 32 farm clubs"),
+    imm(0x82B3F3D0, "addi r29,r31,768", LIST_C - 4, LIST_C_NEW - 4, "list C: the farm set-up frees its objects, new place"),
     imm(0x82B3BCB4, "addi r11,r29,193", 193, LIST_C_NEW // 4, "list C, new place"),
     count(0x82B3EA30, "addi r11,r3,-30", -30, -32, "farm key to farm place"),
     imm(0x82B3EA34, "addi r11,r11,193", 193, LIST_C_NEW // 4, "list C, new place"),

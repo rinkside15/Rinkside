@@ -63,6 +63,11 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   players: its game lists have room for 40, and a player's 32-team Be a CHL Pro career had teams of 94 (Anaheim),
   53 and 44 (two junior clubs), so every load of the career and of its autosaves crashed (`[bagm32] team N has M
   players` in the log).
+- Farm clubs' roster info (list C, stage B): the objects are made by `sub_82AFC418` and freed by the farm set-up
+  (`0x82B3F3D0`), both at the list's old place. With the list moved and those two left there, every reader saw
+  none, and every farm club's players went to one list at address 0: in a Be a Pro career each AHL club had the
+  same 38 players (its own past 40 lost), and junior clubs got AHL players' rows (47-56 on a team). Both now use
+  the new place, with 32 clubs (Coachella Valley and Henderson had none).
 - Vegas's human-team bit: a league keeps its human teams as a bit per key in a 31-bit state; when that reads 0
   and the player's team is Vegas, its bit is put back.
 
@@ -88,11 +93,6 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
 
 - Careers made before Stage Y keep their keys: one whose Vancouver / Victoria players wrapped onto Anaheim loads
   with the 40-player guard, but "Play Next Game" stays greyed (a player's save: Ottawa 67's, Memorial Cup, May 2015).
-- A new Be a CHL Pro career moves part of four AHL clubs' roster rows onto QMJHL / OHL clubs at its start (in one
-  WHL career: Colorado, Ontario, Rochester and San Diego kept 4-8 players each, contiguous slots from there on got a
-  junior club's key; Blainville-Boisbriand, Drummondville and Rimouski had 47-56 rows). It was in the player's save
-  too (before Stage Y), so it is not the key overflow. Not found yet.
-
 - No All-Star game in a 32-team league: its teams would come from Seattle's and Vegas's slots.
 - The salary cap stays the game's (Puck Peak's stage X sets the real 2026-27 cap for real-dollar contracts; this
   roster's contracts are on the game's scale). The years shown stay 2015-16 (as in GM Connected).

@@ -17770,6 +17770,97 @@ loc_82AFC410:
 	return;
 }
 
+extern "C" REX_FUNC(sub_82AFC418) {
+	REX_FUNC_PROLOGUE();
+	uint32_t ea{};
+	// mflr r12
+	ctx.r12.u64 = ctx.lr;
+	// bl 0x8289d8b8
+	ctx.lr = 0x82AFC420;
+	__savegprlr_28(ctx, base);
+	// stwu r1,-128(r1)
+	ea = -128 + ctx.r1.u32;
+	REX_STORE_U32(ea, ctx.r1.u32);
+	ctx.r1.u32 = ea;
+	// lis r11,-32248
+	ctx.r11.s64 = -2113404928;
+	// mr r28,r3
+	ctx.r28.u64 = ctx.r3.u64;
+	// addi r30,r3,768
+	// [gmc32] list C: its farm clubs' objects at the new place
+	ctx.r30.s64 = ctx.r3.s64 + (22528);
+	// li r31,30
+	// [gmc32] list C: an object for each of 32 farm clubs
+	ctx.r31.s64 = (GMC32(30, 32));
+	// addi r29,r11,664
+	ctx.r29.s64 = ctx.r11.s64 + 664;
+loc_82AFC438:
+	// mr r5,r29
+	ctx.r5.u64 = ctx.r29.u64;
+	// li r8,0
+	ctx.r8.s64 = 0;
+	// li r7,16
+	ctx.r7.s64 = 16;
+	// li r6,0
+	ctx.r6.s64 = 0;
+	// li r4,9
+	ctx.r4.s64 = 9;
+	// li r3,3244
+	ctx.r3.s64 = 3244;
+	// bl 0x82e53e80
+	ctx.lr = 0x82AFC454;
+	sub_82E53E80(ctx, base);
+	// cmplwi r3,0
+	ctx.cr0.compare<uint32_t>(ctx.r3.u32, 0, ctx.xer);
+	// beq 0x82afc464
+	if (ctx.cr0.eq) goto loc_82AFC464;
+	// bl 0x829748a0
+	ctx.lr = 0x82AFC460;
+	sub_829748A0(ctx, base);
+	// b 0x82afc468
+	goto loc_82AFC468;
+loc_82AFC464:
+	// li r3,0
+	ctx.r3.s64 = 0;
+loc_82AFC468:
+	// addic. r31,r31,-1
+	ctx.xer.ca = ctx.r31.u32 > 0;
+	ctx.r31.s64 = ctx.r31.s64 + -1;
+	ctx.cr0.compare<int32_t>(ctx.r31.s32, 0, ctx.xer);
+	// stwu r3,4(r30)
+	ea = 4 + ctx.r30.u32;
+	REX_STORE_U32(ea, ctx.r3.u32);
+	ctx.r30.u32 = ea;
+	// bne 0x82afc438
+	if (!ctx.cr0.eq) goto loc_82AFC438;
+	// lis r11,-32248
+	ctx.r11.s64 = -2113404928;
+	// lis r3,0
+	ctx.r3.s64 = 0;
+	// li r8,0
+	ctx.r8.s64 = 0;
+	// addi r5,r11,628
+	ctx.r5.s64 = ctx.r11.s64 + 628;
+	// li r7,16
+	ctx.r7.s64 = 16;
+	// li r6,0
+	ctx.r6.s64 = 0;
+	// li r4,9
+	ctx.r4.s64 = 9;
+	// ori r3,r3,38160
+	ctx.r3.u64 = ctx.r3.u64 | 38160;
+	// bl 0x82e53e80
+	ctx.lr = 0x82AFC498;
+	sub_82E53E80(ctx, base);
+	// stw r3,892(r28)
+	REX_STORE_U32(ctx.r28.u32 + 892, ctx.r3.u32);
+	// addi r1,r1,128
+	ctx.r1.s64 = ctx.r1.s64 + 128;
+	// b 0x8289d908
+	__restgprlr_28(ctx, base);
+	return;
+}
+
 extern "C" REX_FUNC(sub_82B07C08) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -27037,7 +27128,8 @@ loc_82B3F354:
 	// mr r30,r27
 	ctx.r30.u64 = ctx.r27.u64;
 	// addi r29,r31,768
-	ctx.r29.s64 = ctx.r31.s64 + 768;
+	// [gmc32] list C: the farm set-up frees its objects, new place
+	ctx.r29.s64 = ctx.r31.s64 + (22528);
 loc_82B3F3D4:
 	// li r3,1
 	ctx.r3.s64 = 1;
