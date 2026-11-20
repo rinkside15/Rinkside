@@ -50,11 +50,24 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   `0x82A4B914`, the pro's NHL vs farm team), a pro's draft round counts 32 picks a round.
 - Stage Z: a 32-team league's careers make no Top Prospects teams (`0x82B43FF4`): with them a Be a CHL Pro career
   filled all 128 seven-bit team keys and "Play Next Game" was greyed.
+- Stage Y: nor the two All-Star teams (`0x82AFBC80`, slots 30 / 31: Seattle and Vegas on this roster; the game's
+  own "no All-Star teams" way, key -16). With them a career's teams were 32 NHL + 32 AHL + 2 All-Star + 60 CHL
+  (+ the Memorial Cup's 4): the last two WHL clubs (Vancouver, Victoria) got keys 128 / 129, their players' roster
+  rows (7-bit team field) wrapped onto Anaheim, and a player's career crashed on every load. A career now has 124
+  teams on keys 0-123 (`[gmc32] league set-up ...` in the log lists each league's teams).
 - Guards (`src/online/bagm32.cpp`): a simulated shootout side without shooters gets its players 0-17 (as the game
   does for a team without a shootout order); a simulated event of a side with no skater at a position is left
   out (both kept advances from hanging while farm clubs were on the wrong keys; kept as guards); a farm club is
   never asked for more than 40 new players (a WHL junior's Be a CHL Pro career read an unset count of about 1.4
-  billion and "Loading Be A Pro" never ended).
+  billion and "Loading Be A Pro" never ended); a team set up for a game (`sub_82B55168`) keeps its first 40
+  players: its game lists have room for 40, and a player's 32-team Be a CHL Pro career had teams of 94 (Anaheim),
+  53 and 44 (two junior clubs), so every load of the career and of its autosaves crashed (`[bagm32] team N has M
+  players` in the log).
+- Farm clubs' roster info (list C, stage B): the objects are made by `sub_82AFC418` and freed by the farm set-up
+  (`0x82B3F3D0`), both at the list's old place. With the list moved and those two left there, every reader saw
+  none, and every farm club's players went to one list at address 0: in a Be a Pro career each AHL club had the
+  same 38 players (its own past 40 lost), and junior clubs got AHL players' rows (47-56 on a team). Both now use
+  the new place, with 32 clubs (Coachella Valley and Henderson had none).
 - Vegas's human-team bit: a league keeps its human teams as a bit per key in a 31-bit state; when that reads 0
   and the player's team is Vegas, its bit is put back.
 
@@ -78,6 +91,8 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
 
 ## Not done
 
+- Careers made before Stage Y keep their keys: one whose Vancouver / Victoria players wrapped onto Anaheim loads
+  with the 40-player guard, but "Play Next Game" stays greyed (a player's save: Ottawa 67's, Memorial Cup, May 2015).
 - No All-Star game in a 32-team league: its teams would come from Seattle's and Vegas's slots.
 - The salary cap stays the game's (Puck Peak's stage X sets the real 2026-27 cap for real-dollar contracts; this
   roster's contracts are on the game's scale). The years shown stay 2015-16 (as in GM Connected).

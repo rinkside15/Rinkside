@@ -13,6 +13,7 @@
 
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <unordered_set>
 
 #include <rex/logging.h>
@@ -97,9 +98,14 @@ extern "C" void nhl_gmc32_series(uint32_t kind) {
   }
 }
 
-extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr) {
-  REXLOG_INFO("[gmc32] league set-up sub_{:08X} from {:08X} (mode {}, offline {})", function, lr, nhl_gmc32,
-              nhl_gmc32_offline);
+// sub_82B28FB0(r3 = a League: one competition, its teams' roster slots at +16: a count, then the slots) gives
+// each of the league's teams the next free team key.
+extern "C" void nhl_gmc32_setup(uint8_t* base, uint32_t function, uint32_t lr, uint32_t league) {
+  const uint32_t count = league ? REX_LOAD_U32(league + 16) : 0;
+  std::string slots;
+  for (uint32_t i = 0; i < count && i < 8; ++i) slots += " " + std::to_string(REX_LOAD_U32(league + 20 + 4 * i));
+  REXLOG_INFO("[gmc32] league set-up sub_{:08X} from {:08X} (mode {}, offline {}): {} teams,{}{}", function, lr,
+              nhl_gmc32, nhl_gmc32_offline, count, slots, count > 8 ? " ..." : "");
 }
 
 extern "C" int nhl_gmc32_roster_ready() { return g_roster32; }
