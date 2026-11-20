@@ -423,6 +423,25 @@ std::optional<UpdateNotice> FetchUpdateNotice(const std::string& version, const 
   return UpdateNotice{StringOr(r.body, "title"), StringOr(r.body, "notice")};
 }
 
+std::string MatchServerUrl() {
+  const char* url = std::getenv("NHL_MATCH_SERVER");
+  std::string out = url ? url : "";
+  while (!out.empty() && out.back() == '/') out.pop_back();
+  return out;
+}
+
+std::optional<std::string> FetchDiscordAppId() {
+  const std::optional<Server> server = ParseServer(MatchServerUrl());
+  if (!server) return {};
+  Client& c = TheClient();
+  Reply r = Request(*server, c.Available() ? c.Token() : std::string(), L"GET", L"/api/discord/app");
+  if (r.status != 200 || !r.body.is_object()) return {};
+  std::string id = StringOr(r.body, "client_id");
+  // A Discord snowflake: digits only.
+  if (id.empty() || id.size() > 24 || id.find_first_not_of("0123456789") != std::string::npos) return {};
+  return id;
+}
+
 std::optional<std::vector<OnlinePicture>> FetchOnlinePictures() {
   Client& c = TheClient();
   if (!c.Available()) return {};

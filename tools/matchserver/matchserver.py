@@ -45,6 +45,9 @@ production - passwords and tokens travel in request bodies/headers):
            (its 401/403 passed on, 502 when it can't be asked), signs in to the staging account
            linked to that main account (made or renamed to match; 409 when an unlinked account
            has the name)
+    GET    /api/discord/app                              -> {"client_id"}: the Discord application's id
+                                                            (public; the game's Rich Presence uses it), 404
+                                                            without Discord sign-in set up
     POST   /api/discord/start {"mode": "login"|"link"}   -> {"url", "poll", "code"}: open url in the browser
                                                             (link: auth), then poll
     POST   /api/discord/poll  {"poll"}                   -> {"status": "pending"} | {"status": "signed_in",
@@ -3892,6 +3895,11 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                                                 self.headers.get("X-Signature-Timestamp", ""),
                                                 self._raw_body(65536))
                     self._send(status, answer)
+                elif method == "GET" and path == "/api/discord/app":
+                    if discord.client_id:
+                        self._send(200, {"client_id": discord.client_id})
+                    else:
+                        self._send(404, {"error": "no Discord application"})
                 elif method == "POST" and path == "/api/discord/start":
                     b = self._body()
                     uid = self._user()[0] if b.get("mode") == "link" else None

@@ -102,6 +102,13 @@ struct OnlinePicture {
 };
 std::optional<std::vector<OnlinePicture>> FetchOnlinePictures();
 
+// The Discord application id for Rich Presence (GET /api/discord/app; src/discord_presence.h):
+// works with only NHL_MATCH_SERVER set. Nothing when the server can't be reached or has no
+// Discord application. Blocks.
+std::optional<std::string> FetchDiscordAppId();
+// NHL_MATCH_SERVER without a trailing '/' ("" when unset), for picture addresses.
+std::string MatchServerUrl();
+
 // The live score of the online game the player is in (src/live_score.h), as JSON for
 // POST /api/live. Blocks: call it from the live score's own thread.
 bool PostLiveScore(const std::string& json);

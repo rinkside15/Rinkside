@@ -40,6 +40,7 @@
 #include "stick_caller_trace.h"
 #include "src/menu_probe.h"
 #include "src/online/observer.h"
+#include "src/discord_presence.h"
 #include "src/online/online.h"
 #include "src/online/online.h"
 #include "src/spectate_ui.h"
@@ -283,6 +284,7 @@ class LooseTreeEntry final : public fs::Entry {
     // Env-gated (checked once); the default path logs nothing.
     nhl::fast_boot::OnAssetOpen(path());
     nhl::online::OnAssetOpen(path());  // the main menu: the player's own roster again
+    nhl::discord_presence::OnAssetOpen(path());  // the mode menus, for Discord
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
     if (log_asset_opens) {

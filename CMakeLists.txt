@@ -39,6 +39,7 @@ set(NHLLEGACY_SOURCES
     src/name_tag_hooks.cpp
     src/lobby_pictures.cpp
     src/live_score.cpp
+    src/discord_presence.cpp
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
@@ -455,7 +456,7 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp src/account.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp src/account.cpp src/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
 # timeBeginPeriod (src/cpu_affinity.cpp).
 target_link_libraries(nhllegacy PRIVATE winmm)

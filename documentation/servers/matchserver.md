@@ -162,6 +162,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | POST | `/api/auth/main` | main-server token in body | only when `--main-server-url`; `main_server_dev` asks the main server `/api/auth/dev` and `/api/me`, `Accounts.link_main` makes/renames the staging dev account -> `{"token","username"}`; 401/403 passed on, 502 unreachable |
 | POST | `/api/account/username` | token | rename (`Accounts.rename`); tells tunnel (`renamed`) and `Friends.forget_names` |
 | POST | `/api/discord/interactions` | Ed25519 signature | slash commands, only when the in-process bot is on (`DiscordBot.handle`); in production Caddy sends it to `nhl-bot` instead |
+| GET | `/api/discord/app` | none | -> `{"client_id"}`: the Discord application id, for the game's Rich Presence (`src/discord_presence.cpp`); 404 when Discord sign-in is not configured |
 | POST | `/api/discord/start` | token only for `mode:"link"` | `{"mode":"login"|"link"|"reset"}` -> `{"url","poll","code"}`; 30 starts / 15 min per IP; 503 if Discord not configured |
 | POST | `/api/discord/poll` | poll key | -> `pending` / `signed_in` (+ token, username, discord info, name info, and `reset` key for reset mode) / `linked`; flow is consumed once finished |
 | POST | `/api/discord/unlink` | token | 409 when the account has no password |
