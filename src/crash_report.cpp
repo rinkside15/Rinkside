@@ -139,6 +139,19 @@ const char* CodeName(DWORD code) {
   }
 }
 
+// The thread the report is written on is the runtime's Vulkan submission thread: it aborts
+// (rex::FatalError) only when the graphics device is lost (GraphicsSystem::OnHostGpuLossFromAnyThread),
+// a GPU driver reset (crash reports 2026-11-19..20: AMD RX 5700 XT / RX 9060 XT, Intel UHD).
+bool OnGpuSubmissionThread() {
+  PWSTR name = nullptr;
+  bool gpu = false;
+  if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name) {
+    gpu = std::wcscmp(name, L"GPU Submission") == 0;
+    LocalFree(name);
+  }
+  return gpu;
+}
+
 bool OpenReport() {
   SYSTEMTIME t;
   GetSystemTime(&t);
@@ -227,8 +240,10 @@ LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
 }
 
 void OnAbort(int) {
+  const bool gpu_lost = OnGpuSubmissionThread();
   if (!g_busy.exchange(true) && OpenReport()) {
     Add("exception: abort() (an assert, std::terminate or a pure virtual call)\n");
+    if (gpu_lost) Add("cause: graphics device lost (the GPU driver stopped responding or reset)\n");
     CONTEXT c{};
     RtlCaptureContext(&c);
     Flush();
@@ -238,6 +253,14 @@ void OnAbort(int) {
     g_file = INVALID_HANDLE_VALUE;
     FlushLog();
   }
+  // The game would otherwise just vanish. Tell the player what happened and what helps.
+  if (gpu_lost && !std::getenv("NHL_CRASH_NO_DIALOG"))
+    MessageBoxW(nullptr,
+                L"Your graphics card stopped responding (the graphics device was lost), so RinkSide has to "
+                L"close.\n\nThis is usually the GPU driver resetting. Update your graphics driver. If it keeps "
+                L"happening, lower \"Render resolution\" or turn off supersampling in the RinkSide launcher's "
+                L"settings, and close other programs that use the GPU (overlays, recorders).",
+                L"RinkSide - graphics device lost", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND);
 }
 
 }  // namespace
@@ -274,6 +297,16 @@ void Install(uint8_t* guest_base) {
       static PPCContext ctx{};
       ctx.r1.u64 = 0x70000000;  // a stack pointer into unmapped (null-based) memory
       PPCFuncMappings[0].host(ctx, reinterpret_cast<uint8_t*>(0x10));
+    }).detach();
+  }
+  // Test: NHL_CRASH_TEST_GPU=<seconds> aborts on a thread named like the runtime's submission
+  // thread after that long, the way a lost graphics device ends the game (report + dialog check).
+  if (const char* v = std::getenv("NHL_CRASH_TEST_GPU"); v && std::atoi(v) > 0) {
+    const int seconds = std::atoi(v);
+    std::thread([seconds] {
+      SetThreadDescription(GetCurrentThread(), L"GPU Submission");
+      std::this_thread::sleep_for(std::chrono::seconds(seconds));
+      std::abort();
     }).detach();
   }
 }
