@@ -11,6 +11,7 @@
 
 #include "favorite_schedule.h"
 #include "src/language.h"
+#include "src/roster_upgrade.h"
 #include "src/dev_pad.h"
 #include "src/crash_report.h"
 #include "src/dev_watch.h"
@@ -196,6 +197,7 @@ class NhllegacyApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     nhl::schedule::Initialize(user_data_root());
     nhl::language::Initialize(user_data_root());
+    nhl::roster_upgrade::Initialize(user_data_root());  // old roster saves, upgraded at boot
     nhl::branding::StartWelcomeFetch();  // answered while the runtime sets up
     // PERF (Intel hybrid): pin the process to P-cores before any guest/SDK threads
     // spin up. Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid.
