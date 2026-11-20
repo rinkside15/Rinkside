@@ -62,7 +62,9 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   billion and "Loading Be A Pro" never ended); a team set up for a game (`sub_82B55168`) keeps its first 40
   players: its game lists have room for 40, and a player's 32-team Be a CHL Pro career had teams of 94 (Anaheim),
   53 and 44 (two junior clubs), so every load of the career and of its autosaves crashed (`[bagm32] team N has M
-  players` in the log).
+  players` in the log); a league game's player check (`sub_82B94808`, run while a league sims its day's games)
+  copies at most 49 players: it copies both of a team's lists into 49 records on its stack, and a bigger team
+  overwrote the callers' frames (crash `sub_82A38538+0x14A`; `[bagm32] a league game's team has N + M players`).
 - Farm clubs' roster info (list C, stage B): the objects are made by `sub_82AFC418` and freed by the farm set-up
   (`0x82B3F3D0`), both at the list's old place. With the list moved and those two left there, every reader saw
   none, and every farm club's players went to one list at address 0: in a Be a Pro career each AHL club had the
