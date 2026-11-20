@@ -1748,6 +1748,17 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
 
 void NhlEnhancementsDialog::DrawProfileTab() {
   const rinkside::Palette& pal = rinkside::P();
+  // Discord Rich Presence (src/discord_presence.h), signed in or not.
+  {
+    static bool discord = nhl::LoadDiscordPresence();
+    rinkside::Section("Discord");
+    RowBegin("Show on Discord",
+             "Your Discord profile shows that you're playing RinkSide: the mode, and in a match the "
+             "score and the clock. Needs the Discord app open on this PC.",
+             ToggleWidth(), true);
+    if (rinkside::Toggle("##discord_presence", &discord)) nhl::SaveDiscordPresence(discord);
+    RowEnd();
+  }
   if (!nhl::account::Available()) {
     rinkside::Section("Profile");
     ImGui::TextWrapped("Sign in to the RinkSide launcher and start the game from it to see your "

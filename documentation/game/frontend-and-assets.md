@@ -28,6 +28,7 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 | Favourite-team TV tile (next game date) | `src/favorite_schedule.*`, `src/favorite_team_probe.cpp` |
 | Language picker memory | `src/language.cpp` (hooks `sub_826F2EC8`, `sub_826F53D0`) |
 | Account (token, friends, profile, online list) | `src/account.h` / `src/account.cpp` |
+| Discord Rich Presence (mode, score, clock on the Discord profile) | `src/discord_presence.h` / `.cpp`, section 7.1 |
 | Player name / XUID given to the game | `src/profile.cpp` (hooks `XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) |
 | Rank/role color of gamertags on the ice | `src/name_tag_hooks.cpp`, `src/name_tags.*` |
 | Player pictures beside names in menus | `src/lobby_pictures.*` |
@@ -279,6 +280,32 @@ The player's RinkSide account on the match server ([../servers/matchserver.md](.
 Blocking functions must be called from their own threads, never the guest or render thread. Consumers: F1 overlay Friends/Profile tabs (`renderer/core/nhl_overlay.cpp`), `chat.cpp`, `lobby_pictures.cpp`, `live_score.cpp`, `src/online/*`.
 
 ---
+
+### 7.1 Discord Rich Presence: `src/discord_presence.h/.cpp` (`nhl::discord_presence`)
+
+Shows on the player's Discord profile what they are doing: "In the menus" (with the mode once its menus open), or in
+a match the mode and `AWAY 2 - 1 HOME · 2nd 12:34`, plus the RinkSide logo and, signed in, the rank badge with name
+and rating.
+
+* Transport: the Discord desktop app's IPC pipe `\.\pipe\discord-ipc-0..9` (8-byte header: opcode, length, little
+  endian; JSON body). Handshake op 0 `{"v":1,"client_id"}`, then `SET_ACTIVITY` op 1 frames; pings answered, a
+  refused activity (`"evt":"ERROR"`) is sent again without pictures. Frames are read only once whole
+  (`PeekNamedPipe`), so the thread never blocks on the pipe. No SDK ships with the game.
+* Application id: `NHL_DISCORD_APP_ID`, else `account::FetchDiscordAppId()` (GET `/api/discord/app`, the sign-in
+  Discord application; works with only `NHL_MATCH_SERVER`), retried with backoff. Pictures are match-server
+  addresses (`/rinkside-discord.png`, `/ranks/discord/<rank>.png`: opaque copies, since Discord fills transparent
+  corners with white); none without a server.
+* Mode: online, `online::OnlineGameMode()` (the joined game's `OSDK_gameMode`) with `EashlRules`, `LobbySession`,
+  `ThreeOnThree` (`OnlineModeName`); offline, the last `game\screens\<folder>\...modeentry.big` the guest opened
+  (`OnAssetOpen` from `loose_tree_device.cpp`; `ModeForAssetPath`: playnow, pro = Be a Pro, dynasty = Be a GM,
+  tournament = Playoffs, shootout, winterclassic, practice, classicmode). `nhlmainmenubackground.big` resets it.
+* In a match: the scoreboard (`live_score::Shown()`; `live_score::Wanted()` is true while presence is on, so
+  offline too) seen within the last 90 s and no main menu since. The elapsed timer starts with the match.
+* Rate: polls every 2 s, sends a changed activity at most every 15 s (Discord allows 5 per 20 s), so the clock shown
+  can lag by up to 15 s.
+* Setting `discord_presence` (default on, read once at launch): F1 > Profile > Show on Discord (Restart);
+  `NHL_DISCORD=0|1` overrides. `NHL_DISCORD_LOG=1` logs each activity and Discord's replies.
+* Not detected: HUT offline and other modes without a `modeentry.big` show no mode name in a match ("In a match").
 
 ## 8. `src/name_tags.h/.cpp` and `src/name_tag_hooks.cpp`
 

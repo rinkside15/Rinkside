@@ -105,6 +105,11 @@ inline void SaveSupersampling(int v) {
 inline bool LoadRender1080p(bool fallback) { return LoadBool("render_1080p", fallback); }
 inline void SaveRender1080p(bool v) { SaveSetting("render_1080p", v ? "1" : "0"); }
 
+// Discord Rich Presence (src/discord_presence.h): your Discord profile shows the mode,
+// the score and the clock. On by default; read once at launch.
+inline bool LoadDiscordPresence() { return LoadBool("discord_presence", true); }
+inline void SaveDiscordPresence(bool v) { SaveSetting("discord_presence", v ? "1" : "0"); }
+
 // Render resolution choice shared by the overlay and the launchers:
 // 0 = 720p (console), 1 = 1080p (1.5x), 2 = 1440p (2x supersampling).
 inline int LoadRenderResolutionIndex() {

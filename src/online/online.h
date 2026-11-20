@@ -117,6 +117,11 @@ void SetThreeOnThreeSession(bool on);
 void LogLineup(uint8_t *base, const char *why);
 void LogLineupChange(uint8_t *base, const char *why);
 void OnAptTrace(std::string_view text);
+// The joined Blaze game's OSDK_gameMode (1 Versus, 3 Team Play, 5 EASHL Club, 6 HUT; -1 none;
+// src/online/match_rules.cpp), for Discord Rich Presence (src/discord_presence.h).
+int OnlineGameMode();
+// In an online game or its lobby (SetInGame).
+bool InOnlineGame();
 // A lobby Team Play session (its ClubRules attribute "0" or "1"; src/online/match_rules.cpp).
 bool LobbySession();
 // Its Club Rules: 1 on, 0 off, -1 not a lobby session.

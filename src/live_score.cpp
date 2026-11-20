@@ -14,6 +14,7 @@
 #include <rex/logging.h>
 
 #include "src/account.h"
+#include "src/discord_presence.h"
 #include "src/online/online.h"
 
 namespace nhl::live_score {
@@ -136,7 +137,9 @@ void Run() {
 
 bool Wanted() {
   // NHL_RINK_FEED: an observer copy's live rink also sends the board (src/online/rink_feed.cpp).
-  static const bool wanted = LogOn() || std::getenv("NHL_RINK_FEED") || (online::Enabled() && account::Available());
+  // Discord Rich Presence shows the score too, offline included (src/discord_presence.h).
+  static const bool wanted = LogOn() || std::getenv("NHL_RINK_FEED") || (online::Enabled() && account::Available()) ||
+                             discord_presence::Enabled();
   return wanted;
 }
 

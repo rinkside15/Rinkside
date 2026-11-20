@@ -84,6 +84,9 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_CAM_LOCK` | `0` disables the camera director lock | `src/camera_director_lock.cpp` |
 | `NHL_SO_CAM_ORIG` | Any: keep the game's own shootout-camera orientation (comparison) | `src/shootout_camera.cpp` |
 | `NHL_AUDIO_MAXQFRAMES` | Audio queue depth in frames (default 16 on the Vulkan path; SDK clamps 4-64) | `app.h` |
+| `NHL_DISCORD` | `0`/`1`: Discord Rich Presence off/on, over the `discord_presence` setting | `src/discord_presence.cpp` |
+| `NHL_DISCORD_APP_ID` | Discord application id for Rich Presence (else asked from the match server, `/api/discord/app`) | `src/discord_presence.cpp` |
+| `NHL_DISCORD_LOG` | `1`: log each Rich Presence activity and Discord's replies (`[discord]`) | `src/discord_presence.cpp` |
 | `NHL_DEV_OVERLAYS` | `1` keeps the SDK developer overlays (F3 debug, F4 settings, backtick console) and shows the overlay's Developer page | `app.h`, `renderer/core/nhl_overlay.cpp` |
 | `NHL_CPU_SAMPLE` / `NHL_CPU_SAMPLE_SECONDS` / `NHL_CPU_SAMPLE_STACKS` | Built-in CPU sampler (delay s / window s, default 20 / stack thread names, default `GPU Commands`) | `src/cpu_sampler.cpp` |
 | `NHL_PGO_DUMP_AFTER` | PGO builds only (`NHL_PGO_INSTRUMENT`): seconds, then write the profile and hard exit | `app.h` |

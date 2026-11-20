@@ -200,6 +200,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `ffx_effect` | `bilinear` (default) / `cas` / `fsr` / ... | restart | Upscaling (only when SDK has `REX_HAS_FIDELITYFX_SDK`) | Present-time FidelityFX effect. The F1 menu offers `bilinear`, `fsr`, `cas`. |
 | `ffx_cas_sharpness`, `ffx_fsr_sharpness` | double | restart | - | Sharpness cvars `present_cas_additional_sharpness`, `present_fsr_sharpness_reduction`. |
 | `grade_enable`, `grade_exposure`, `grade_contrast`, `grade_saturation`, `grade_brightness`, `grade_temperature`, `grade_tint`, `grade_tonemap` | bool + doubles; identity defaults 0/1/1/0/0/0/0 | copied to `present_grade_*` cvars at launch only if `grade_enable`; sliders set them live | F1 Developer > Color grade | Color grade compute pass (section 7). With the current SDK build the cvars are not consumed, so this has no visible effect. |
+| `discord_presence` | bool, default on | restart | F1 Profile > Show on Discord | Discord Rich Presence ([game/frontend-and-assets.md](game/frontend-and-assets.md) 7.1). `NHL_DISCORD` overrides. |
 | `show_fps` | bool, default on | live | Counter FPS; F2 | |
 | `show_ping` | bool, default on | live | Counter | Ping to server line. |
 | `hud_corner` | 0 TL, 1 TR (default), 2 BL, 3 BR | live | Counter > Position | `enum HudCorner`. |

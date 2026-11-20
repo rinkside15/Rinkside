@@ -15,6 +15,7 @@
 #include "src/crash_report.h"
 #include "src/dev_watch.h"
 #include "src/fast_boot.h"
+#include "src/discord_presence.h"
 #include "src/frame_pacing.h"
 #include "src/shader_seed.h"
 #include "modern_teams.h"
@@ -599,6 +600,7 @@ class NhllegacyApp : public rex::ReXApp {
       nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
     }
     nhl::fast_boot::Start();
+    nhl::discord_presence::Start();  // Discord Rich Presence (off with the setting)
   }
 
   void OnPostSetup() override {

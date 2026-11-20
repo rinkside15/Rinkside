@@ -1924,6 +1924,8 @@ void VoiceSend(uint8_t kind, const void* body, size_t len) {
   if (Cfg().enabled && Tunneled()) TunnelSend(kind, body, len);
 }
 
+bool InOnlineGame() { return g_in_game.load(std::memory_order_relaxed); }
+
 void SetInGame(bool in_game) {
   std::lock_guard lock(g_live_mutex);
   if (g_in_game.exchange(in_game) == in_game) return;
