@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `src/`, `src/online/`, `renderer/` and `gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 576 unique function addresses** (558 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 578 unique function addresses** (560 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -303,6 +303,8 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82B94050` | skaters out | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82B940B0` | goalies out | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `82BAC198` | Legacy schedule lookup: r3=favourite ID, r4=44-byte output record. | hooked | favorite_team_probe.cpp | UI only (frontend) |
+| `82BB6E18` | (source, size, out, out size) -> bytes deflated: the roster save's deflate (zlib level -1, memLevel 9) | called | online/online.cpp | roster saves (boot upgrade of old roster saves) |
+| `82BB6EE0` | (source, size, out, out size) -> bytes inflated: Load Roster's inflate | called | online/online.cpp | roster saves (boot upgrade of old roster saves) |
 | `82BB6F98` | what sub_82A14F40 sets up (sub_82BB6F98) | hooked | online/online.cpp | net + session setup (UI thread and net pump |
 | `82BB7F58` | The "rosters" file as the game's roster save writes it (sub_82BB7F58). | named in comments only | online/online.cpp | net + session setup (UI thread and net pump |
 | `82BC1740` | 0..122 boosts (41 kinds x +3/+5/+7), 123..149 boost slots (9 equipment types x 3, sub_82BC1740), 150..162 max boosts. | named in comments only | pro_unlocks.cpp | UI only (frontend) |

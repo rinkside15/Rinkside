@@ -102,5 +102,8 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   affiliate field cannot hold 234 / 235. In the league they have Coachella Valley and Henderson.
 - At a league's start the game takes the NHL rights of AHL players who were not cut from the NHL roster (as in
   the 30-team game: San Diego keeps 4 of Anaheim's 12), so Seattle's and Vegas's "In the System" starts empty.
-- Saved rosters (Roster Management saves) made before do not load: the calendar rows and the rights field
-  changed the roster save's layout.
+- Saved rosters (Roster Management saves) made before changed layout (the calendar rows and the rights field):
+  the game read them as "damaged". Since then the game upgrades them on disk at boot (src/roster_upgrade.h,
+  documentation/game/frontend-and-assets.md section 6.1): the player's rows on the new layout, the 32-team
+  calendars, divisions and farm clubs' team rows, then this tool's fit_players (when an old roster's entry table
+  is full, the farm clubs take AHL clubs' spare players down to 21 / 20 instead of free agents).

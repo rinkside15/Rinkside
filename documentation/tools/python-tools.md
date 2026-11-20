@@ -105,6 +105,9 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 ### tools/roster_gear.py
 - Copies equipment rows (skater table `ajmx`, goalie table `lVMf`; `TABLES`) from the gear roster (`GEAR = tools/data/player_gear.SYS-DATA`) onto the same players of the roster being built. Player match order: game id+last name, first+last+birthday, last+birthday+position, first+last, fuzzy last. Models the game cannot draw are swapped (`equipment.fix_models`). CLI: `--puckpeak <repo> --roster in --out out [--gear save]`. `apply_bytes` is used by `roster_default.py`, `jerseys_x360.py` references it in docs. Current.
 
+### tools/verify_roster_upgrade.py, tools/test_old_roster_upgrade.ps1
+- E2E for the boot upgrade of roster saves made before the 32-team roster ([../game/frontend-and-assets.md](../game/frontend-and-assets.md) 6.1). The script boots a build on a throwaway user data folder (windowed 640x360, light settings), installs an old roster save (default `tools/data/player_gear.SYS-DATA`), boots with `NHL_ROSTER_UPGRADE_DUMP`, checks the log, file size and backup, and runs `verify_roster_upgrade.py <puckpeak> <old.db> <upgraded.db> <loaded.db> <current.db>` (layout, CRCs, calendars, the player's rows kept, Seattle / Vegas / farm clubs, the game's load keeps it). Results: `out/test-old-roster-upgrade/results.log`, `shots/`.
+
 ### tools/roster_xbox.py
 - Move roster saves between PS3 and Xbox 360 builds (same format, only the 16-byte magic differs: `PS3RosterFile` vs `RosterFile`; neither CRC covers it). `python tools/roster_xbox.py export <Xbox save> <SYS-DATA>` and `install <SYS-DATA or save> <user_data_root> [--name NAME]` (installs for every profile under the game's `--user_data_root`; appears in Customize > Save/Load/Delete > Load > Rosters). `TITLE_ID = 0x454109EC`. Also provides the TDB layout reused by `gmc_template.py`. Tool, CI `py_compile`.
 

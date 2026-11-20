@@ -6,7 +6,9 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
+#include <string_view>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -49,6 +51,18 @@ inline void Call(const char* name, const char* sym, int id, PPCContext& ctx, uin
   }
   const uint32_t first = FirstN();
   if (!first) return fn(ctx, base);
+  // NHL_IMPORT_TRACE_ONLY=<name>,<name>,...: only these imports are logged.
+  static const char* only = std::getenv("NHL_IMPORT_TRACE_ONLY");
+  if (only && *only) {
+    const std::string_view list(only), n(name);
+    bool listed = false;
+    for (size_t at = 0; at <= list.size();) {
+      const size_t comma = std::min(list.find(',', at), list.size());
+      if (list.substr(at, comma - at) == n) listed = true;
+      at = comma + 1;
+    }
+    if (!listed) return fn(ctx, base);
+  }
   const uint32_t n = counts[id].fetch_add(1, std::memory_order_relaxed);
   if (n >= first) return fn(ctx, base);
   const uint32_t a[6] = {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32};

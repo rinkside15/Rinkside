@@ -30,6 +30,7 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 | Account (token, friends, profile, online list) | `src/account.h` / `src/account.cpp` |
 | Discord Rich Presence (mode, score, clock on the Discord profile) | `src/discord_presence.h` / `.cpp`, section 7.1 |
 | Player name / XUID given to the game | `src/profile.cpp` (hooks `XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) |
+| Roster saves from before the 32-team roster ("damaged"), upgraded at boot | `src/roster_upgrade.h/.cpp`, `src/online/online.cpp` `UpgradeOldRosterSaves`, section 6.1 |
 | Rank/role color of gamertags on the ice | `src/name_tag_hooks.cpp`, `src/name_tags.*` |
 | Player pictures beside names in menus | `src/lobby_pictures.*` |
 | Live score of an online game sent to the server | `src/live_score.*` |
@@ -258,6 +259,15 @@ With `NHL_PROFILE_NAME=<username>` set (or online mode with no name, which uses 
 - `UseXuidForContent`: the SDK's `UserProfile::xuid_` (default `0xB13EBABEBABEBABE`; first member, no setter) is overwritten in place so save list/open/delete use the same XUID the game creates saves under.
 - Hooks (override SDK entries): `__imp__XamUserGetName`, `__imp__XamUserGetSigninInfo` (xuid at +0, signin state 2 = signed in to Live when online at +0xC, name at +0x18), `__imp__XamUserGetXUID`. Only user index 0.
 - Used by: saves per account, Blaze login identity ([../online/client-online.md](../online/client-online.md)), chat sender name (`NHL_PROFILE_NAME`).
+
+### 6.1 Roster saves from before the 32-team roster: `src/roster_upgrade.h/.cpp` (`nhl::roster_upgrade`)
+
+The game reads a roster save (`<xuid>/454109EC/00000001/ROSTER <time>/ROSTER <time>`) only when the file is exactly its own size: 0x2C header + section, the section = the roster in memory ("rosters", 2,456,936 bytes on the 32-team roster) + 4. The check runs while the file is read (the read asks for 0x257D98 bytes, caller around `0x83254C68`), before Load Roster (`sub_82BB6F98`). The 32-team roster (`tools/bagm32_roster.py`) widened the bio's team rights field (`cPbu.WBbd` 5 -> 6 bits) and gave `nhlschedule` / `nhlfutureschedule` 1,345 rows, so every roster saved before (2,456,120 bytes) showed "<save> appears to be damaged and cannot be used".
+
+- At boot, once the game has set its roster up (`sub_82A14F40` returning to `0x829CD73C`, before a profile signs in and loads its roster), `online.cpp` `UpgradeOldRosterSaves` exports it (`ExportRosterSave`), then for every roster save under the user data folder whose section is another size: inflates it with the game's own inflate (`sub_82BB6EE0`), and when `IsOlderLayout` (narrower `WBbd`), `UpgradeRoster` rebuilds it on the export's layout, appends the 4 bytes, deflates with the game's own deflate (`sub_82BB6E18`), `Rewrap`s it (both CRCs) and writes it back. The original goes to `<user data>/roster-backups/<xuid>/`. Log: `[roster] <save>: saved before the 32-team roster, upgraded (...)`; every Load Roster logs `[roster] a roster save loaded (<bytes>, version <v>)`.
+- `UpgradeRoster`: every table's rows copied field by field onto the game's layout (a widened field keeps its value); `favoriteteamschedule`, `nhlschedule`, `nhlfutureschedule`, `ahlschedule` from the game's roster; the team table's divisions (`uTwO`, `KMGC`, slots 0-61), Seattle's and Vegas's `TxsC` and the farm clubs' rows (234, 235) from the game's roster; then a port of `bagm32_roster.py` `fit_players` (Seattle's and Vegas's players signed with their rights, Coachella Valley and Henderson filled with 2 G, 7 D, 11 F and given lines as team 0's, entry ids renumbered). An old roster often fills its roster entry table (`ulGe`, room 10,879), and free agents need new entries, so then the farm clubs take the AHL clubs' spare players beyond 22, then 21, then 20. A roster that already has players on 234 / 235 (community rosters made those clubs) keeps them, and those holding no NHL rights are signed to Seattle / Vegas on two-way deals.
+- The game's load then re-sorts the roster entries and tidies the roster's own inconsistencies (free agents under contract, some lines), as it does for any roster.
+- Test: `tools/test_old_roster_upgrade.ps1 -Exe <build> -GameRoot <game with the 32-team roster> -PuckPeak <checkout>` (results in `out/test-old-roster-upgrade`), checks with `tools/verify_roster_upgrade.py`.
 
 ---
 
