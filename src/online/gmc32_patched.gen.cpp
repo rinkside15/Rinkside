@@ -17326,6 +17326,150 @@ loc_82AF941C:
 	return;
 }
 
+extern "C" REX_FUNC(sub_82AFBC80) {
+	REX_FUNC_PROLOGUE();
+	uint32_t ea{};
+	// mflr r12
+	ctx.r12.u64 = ctx.lr;
+	// bl 0x8289d8b0
+	ctx.lr = 0x82AFBC88;
+	__savegprlr_26(ctx, base);
+	// stwu r1,-432(r1)
+	ea = -432 + ctx.r1.u32;
+	REX_STORE_U32(ea, ctx.r1.u32);
+	ctx.r1.u32 = ea;
+	// mr r28,r3
+	ctx.r28.u64 = ctx.r3.u64;
+	// mr r31,r4
+	ctx.r31.u64 = ctx.r4.u64;
+	// bl 0x8289f5b0
+	ctx.lr = 0x82AFBC98;
+	sub_8289F5B0(ctx, base);
+	// lwz r11,604(r31)
+	ctx.r11.u64 = REX_LOAD_U32(ctx.r31.u32 + 604);
+	// mr r26,r3
+	ctx.r26.u64 = ctx.r3.u64;
+	// cmpwi cr6,r11,2
+	ctx.cr6.compare<int32_t>(ctx.r11.s32, 2, ctx.xer);
+	// bne cr6,0x82afbd68
+	if (!ctx.cr6.eq) goto loc_82AFBD68;
+	// lis r11,-31811
+	ctx.r11.s64 = -2084765696;
+	// addi r3,r1,88
+	ctx.r3.s64 = ctx.r1.s64 + 88;
+	// lwz r27,30996(r11)
+	ctx.r27.u64 = REX_LOAD_U32(ctx.r11.u32 + 30996);
+	// bl 0x82aeab00
+	ctx.lr = 0x82AFBCB8;
+	sub_82AEAB00(ctx, base);
+	// addi r3,r1,96
+	ctx.r3.s64 = ctx.r1.s64 + 96;
+	// bl 0x82ae9dd8
+	ctx.lr = 0x82AFBCC0;
+	sub_82AE9DD8(ctx, base);
+	// li r11,30
+	ctx.r11.s64 = 30;
+	// li r10,31
+	ctx.r10.s64 = 31;
+	// stw r11,80(r1)
+	REX_STORE_U32(ctx.r1.u32 + 80, ctx.r11.u32);
+	// li r31,0
+	ctx.r31.s64 = 0;
+	// stw r10,84(r1)
+	REX_STORE_U32(ctx.r1.u32 + 84, ctx.r10.u32);
+	// addi r30,r1,80
+	ctx.r30.s64 = ctx.r1.s64 + 80;
+loc_82AFBCD8:
+	// lwz r11,0(r26)
+	ctx.r11.u64 = REX_LOAD_U32(ctx.r26.u32 + 0);
+	// mr r3,r26
+	ctx.r3.u64 = ctx.r26.u64;
+	// li r29,-16
+	ctx.r29.s64 = -16;
+	// lwz r11,28(r11)
+	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 28);
+	// mtctr r11
+	ctx.ctr.u64 = ctx.r11.u64;
+	// bctrl 
+	ctx.lr = 0x82AFBCF0;
+	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+	// clrlwi. r11,r3,24
+	// [gmc32] career set-up: no All-Star teams in a 32-team league (keys 0-127 for its 128 teams)
+	ctx.r11.u64 = (nhl_gmc32 && nhl_gmc32_offline) ? 1 : (ctx.r3.u32 & 0xFF);
+	ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);
+	// bne 0x82afbd30
+	if (!ctx.cr0.eq) goto loc_82AFBD30;
+	// lwz r29,0(r30)
+	ctx.r29.u64 = REX_LOAD_U32(ctx.r30.u32 + 0);
+	// addi r5,r1,176
+	ctx.r5.s64 = ctx.r1.s64 + 176;
+	// addi r3,r1,96
+	ctx.r3.s64 = ctx.r1.s64 + 96;
+	// mr r4,r29
+	ctx.r4.u64 = ctx.r29.u64;
+	// bl 0x82aef510
+	ctx.lr = 0x82AFBD0C;
+	sub_82AEF510(ctx, base);
+	// addi r5,r1,112
+	ctx.r5.s64 = ctx.r1.s64 + 112;
+	// mr r4,r29
+	ctx.r4.u64 = ctx.r29.u64;
+	// addi r3,r1,96
+	ctx.r3.s64 = ctx.r1.s64 + 96;
+	// bl 0x82ae9360
+	ctx.lr = 0x82AFBD1C;
+	sub_82AE9360(ctx, base);
+	// addi r5,r1,112
+	ctx.r5.s64 = ctx.r1.s64 + 112;
+	// addi r4,r1,176
+	ctx.r4.s64 = ctx.r1.s64 + 176;
+	// addi r3,r1,88
+	ctx.r3.s64 = ctx.r1.s64 + 88;
+	// bl 0x82af0618
+	ctx.lr = 0x82AFBD2C;
+	sub_82AF0618(ctx, base);
+	// mr r29,r3
+	ctx.r29.u64 = ctx.r3.u64;
+loc_82AFBD30:
+	// mr r5,r29
+	ctx.r5.u64 = ctx.r29.u64;
+	// lwz r7,8(r28)
+	ctx.r7.u64 = REX_LOAD_U32(ctx.r28.u32 + 8);
+	// addi r4,r31,55
+	ctx.r4.s64 = ctx.r31.s64 + 55;
+	// lwz r6,4(r28)
+	ctx.r6.u64 = REX_LOAD_U32(ctx.r28.u32 + 4);
+	// mr r3,r27
+	ctx.r3.u64 = ctx.r27.u64;
+	// bl 0x82a22028
+	ctx.lr = 0x82AFBD48;
+	sub_82A22028(ctx, base);
+	// addi r31,r31,1
+	ctx.r31.s64 = ctx.r31.s64 + 1;
+	// addi r30,r30,4
+	ctx.r30.s64 = ctx.r30.s64 + 4;
+	// cmpwi cr6,r31,2
+	ctx.cr6.compare<int32_t>(ctx.r31.s32, 2, ctx.xer);
+	// blt cr6,0x82afbcd8
+	if (ctx.cr6.lt) goto loc_82AFBCD8;
+	// addi r3,r1,96
+	ctx.r3.s64 = ctx.r1.s64 + 96;
+	// bl 0x82ae9e28
+	ctx.lr = 0x82AFBD60;
+	sub_82AE9E28(ctx, base);
+	// addi r3,r1,88
+	ctx.r3.s64 = ctx.r1.s64 + 88;
+	// bl 0x82bcc4a0
+	ctx.lr = 0x82AFBD68;
+	sub_82BCC4A0(ctx, base);
+loc_82AFBD68:
+	// addi r1,r1,432
+	ctx.r1.s64 = ctx.r1.s64 + 432;
+	// b 0x8289d900
+	__restgprlr_26(ctx, base);
+	return;
+}
+
 extern "C" REX_FUNC(sub_82AFBED0) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -20873,7 +21017,7 @@ extern "C" REX_FUNC(sub_82B28FB0) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
 	// [gmc32] a league is set up
-	nhl_gmc32_setup(0x82B28FB0, uint32_t(ctx.lr));
+	nhl_gmc32_setup(base, 0x82B28FB0, uint32_t(ctx.lr), ctx.r3.u32);
 	// mflr r12
 	ctx.r12.u64 = ctx.lr;
 	// bl 0x8289d894
@@ -24034,7 +24178,7 @@ extern "C" REX_FUNC(sub_82B3DFC8) {
 	PPCRegister temp{};
 	uint32_t ea{};
 	// [gmc32] a league is set up
-	nhl_gmc32_setup(0x82B3DFC8, uint32_t(ctx.lr));
+	nhl_gmc32_setup(base, 0x82B3DFC8, uint32_t(ctx.lr), ctx.r3.u32);
 	// mflr r12
 	ctx.r12.u64 = ctx.lr;
 	// bl 0x8289d880

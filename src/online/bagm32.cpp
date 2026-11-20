@@ -134,3 +134,26 @@ extern "C" REX_FUNC(sub_82B3B528) {
   }
   __imp__sub_82B3B528(ctx, base);
 }
+
+// sub_82B55168(r3 = a team being set up for a game; the team's block at r3+12) sorts the team's players into the
+// lists a game is played with: a 76-byte record per player at +3756, skaters at +6796, goalies at +9836, and
+// pointers / 71-byte records before them, each with room for 40 players. The count (a signed byte at +21) is
+// what sub_82A24D20 / sub_82A34610 read from the league for the team, with no limit. A Be a CHL Pro career in a
+// 32-team league had a team past 40 after its Entry Draft, and every load of the league (autosaves too) wrote
+// past the block and crashed. The lists keep the first 40.
+REX_EXTERN(__imp__sub_82B55168);
+extern "C" REX_FUNC(sub_82B55168) {
+  constexpr int8_t kRoom = 40;
+  const uint32_t team = REX_LOAD_U32(ctx.r3.u32 + 12);
+  if (team) {
+    const int8_t n = int8_t(REX_LOAD_U8(team + 21));
+    if (n > kRoom) {
+      static int logged = 0;
+      if (logged++ < 20)
+        REXLOG_WARN("[bagm32] team {} has {} players; its game lists keep the first {}", REX_LOAD_U32(ctx.r3.u32),
+                    n, kRoom);
+      REX_STORE_U8(team + 21, uint8_t(kRoom));
+    }
+  }
+  __imp__sub_82B55168(ctx, base);
+}

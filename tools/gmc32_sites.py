@@ -329,8 +329,10 @@ STAGE_MODE = [
     before(0x82A731E0, "mflr r12", "nhl_gmc32_series(ctx.r3.u32);",
            "the front end opens a mode: GM Connected's series (kind 5) and, with the 32-team roster, the offline "
            "modes' have 32 NHL teams"),
-    before(0x82B28FB0, "mflr r12", "nhl_gmc32_setup(0x82B28FB0, uint32_t(ctx.lr));", "a league is set up"),
-    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_setup(0x82B3DFC8, uint32_t(ctx.lr));", "a league is set up"),
+    before(0x82B28FB0, "mflr r12", "nhl_gmc32_setup(base, 0x82B28FB0, uint32_t(ctx.lr), ctx.r3.u32);",
+           "a league is set up"),
+    before(0x82B3DFC8, "mflr r12", "nhl_gmc32_setup(base, 0x82B3DFC8, uint32_t(ctx.lr), ctx.r3.u32);",
+           "a league is set up"),
 ]
 STAGES["mode"] = STAGE_MODE
 
@@ -643,3 +645,17 @@ STAGE_Z = [
             "career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)"),
 ]
 STAGES["Z"] = STAGE_Z
+
+# Stage Y, Be a Pro: a career also adds the two All-Star teams (0x82AFBC80: slots 30 / 31, their keys in states
+# 55 / 56) after the farm league, before the Memorial Cup's 4 teams and the CHL's 60. With 32 NHL and 32 AHL teams
+# that is 130 teams for 128 seven-bit keys: the last two WHL clubs (Vancouver, Victoria) got keys 128 / 129, their
+# players' roster rows wrapped onto Anaheim (94 players), and a career crashed on every load. On the 32-team roster
+# slots 30 / 31 are Seattle and Vegas, and a 32-team league has no All-Star game: the career takes the game's own
+# "no All-Star teams" way (key -16), and its 128 teams take keys 0-127 as the 30-team game's do.
+STAGE_Y = [
+    replace(0x82AFBCF0, "clrlwi. r11,r3,24",
+            "ctx.r11.u64 = (nhl_gmc32 && nhl_gmc32_offline) ? 1 : (ctx.r3.u32 & 0xFF);\n"
+            "ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);",
+            "career set-up: no All-Star teams in a 32-team league (keys 0-127 for its 128 teams)"),
+]
+STAGES["Y"] = STAGE_Y

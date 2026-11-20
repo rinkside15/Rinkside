@@ -27,8 +27,8 @@ extern "C" void nhl_gmc32_note(uint32_t what, uint32_t a, uint32_t b);
 // does an offline mode's when the roster has 32 teams.
 extern "C" void nhl_gmc32_series(uint32_t kind);
 
-// A league is set up (sub_82B28FB0 / sub_82B3DFC8; `lr` its caller).
-extern "C" void nhl_gmc32_setup(uint32_t function, uint32_t lr);
+// A league is set up (sub_82B28FB0 / sub_82B3DFC8; `lr` its caller, `league` its r3): logged with its teams.
+extern "C" void nhl_gmc32_setup(uint8_t* base, uint32_t function, uint32_t lr, uint32_t league);
 
 // The roster in _mods has the 32-team calendars and clubs (tools/bagm32_roster.py writes db/teams32.txt).
 extern "C" void nhl_gmc32_roster(bool ready);
