@@ -18,10 +18,23 @@ internal static class SlotClient
 {
     private const string Protocol = "NHL16_1.00";
 
+    // ProtoFireConnection.ConnectAsync resolves even a literal address with Dns.GetHostEntry, which
+    // on some PCs answers 127.0.0.1 with the machine's own IPv6/LAN addresses: connect to it as given.
+    private static async Task<ProtoFireConnection> Connect(string host, int port)
+    {
+        if (!System.Net.IPAddress.TryParse(host, out var ip)) return await ProtoFireConnection.ConnectAsync(host, port, false);
+        var sock = new System.Net.Sockets.Socket(ip.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+        try { await sock.ConnectAsync(new System.Net.IPEndPoint(ip, port)); }
+        catch (System.Net.Sockets.SocketException) { sock.Dispose(); return null; }
+        var connection = new ProtoFireConnection(sock);
+        connection.SetStream(new System.Net.Sockets.NetworkStream(sock, true));
+        return connection;
+    }
+
     public static async Task<int> Main(string[] args)
     {
         var (host, port) = (args[1], int.Parse(args[2]));
-        var connection = await ProtoFireConnection.ConnectAsync(host, port, false) ?? throw new Exception($"no connection to {host}:{port}");
+        var connection = await Connect(host, port) ?? throw new Exception($"no connection to {host}:{port}");
         var client = Blaze3.CreateBlazeClientConnection(connection);
         if (args[0] == "redirect")
         {
@@ -81,6 +94,15 @@ internal static class SlotClient
                             mPlayerAttribs = new SortedDictionary<string, string>()
                         });
                         Console.WriteLine("join ok " + joined.mGameId);
+                        break;
+                    case "lookup":  // lookupUsers by blaze id, as GM Connected names its league members
+                        var users = await new UserSessionsBase.Client(client).LookupUsersAsync(new LookupUsersRequest
+                        {
+                            mLookupType = LookupUsersRequest.LookupType.BLAZE_ID,
+                            mUserIdentificationList = new List<UserIdentification> { new() { mBlazeId = long.Parse(arg), mName = "" } }
+                        });
+                        Console.WriteLine(users.mUserDataList.Count > 0
+                            ? "lookup ok " + users.mUserDataList[0].mUserInfo.mName : "lookup none");
                         break;
                     case "hold":  // stays signed in (in its game) until the file appears
                         while (!File.Exists(arg)) Thread.Sleep(200);

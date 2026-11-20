@@ -154,6 +154,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/release?version=&platform=` | optional token | -> `{"latest","notice","title","restart_at"}`; `ReleaseGate.required`, `RestartWarning.notice`; "Update ready" when player's Blaze slot is draining or their game is outdated |
 | POST | `/api/game-ticket` | token | `{"version","platform"}` -> `{"ticket"}`; 426 when `ReleaseGate.check` fails; stores version/platform on the ticket |
 | GET | `/api/server/verify?xuid=&ip=` | server key | -> `{"verified","username"}`: is a verified tunnel game of that XUID online from that IP (Blaze sign-in); `tunnel.verify` (outdated release = unverified) |
+| GET | `/api/server/name?xuid=` | server key | -> `{"username"}` (null: no account): the account a XUID belongs to (`Friends.user_for_xuid`, XUIDs are `xuid_for(name)`); Blaze `KnownUsers` names an offline GM Connected member it never saw sign in |
 | POST | `/api/logout` | token | ends this session |
 | POST | `/api/password` | token | `{"password","new_password"[,"reset"]}` -> `{"token"}`; ends every other session and game ticket. `reset` = key from a Discord "reset" sign-in (`DiscordAuth.take_reset`), skips current password |
 | GET | `/api/me` | token | `{"user_id","username","discord","has_password","id_name","next_rename","admin"}`; also pokes `DiscordPictures` |

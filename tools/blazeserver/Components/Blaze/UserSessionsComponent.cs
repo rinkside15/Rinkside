@@ -66,21 +66,20 @@ internal class UserSessionsComponent : UserSessionsBase.Server
         return Task.FromResult(new NullStruct());
     }
 
-    public override Task<UserData> LookupUserAsync(UserIdentification request, BlazeRpcContext context)
+    public override async Task<UserData> LookupUserAsync(UserIdentification request, BlazeRpcContext context)
     {
         var found = !string.IsNullOrEmpty(request.mName) ? Online(ServerManager.GetServerPlayerByName(request.mName))
-            : request.mBlazeId != 0 ? ById(request.mBlazeId) : null;
+            : request.mBlazeId != 0 ? await ById(request.mBlazeId) : null;
         if (found == null) throw new BlazeRpcException(Blaze3RpcError.USER_ERR_USER_NOT_FOUND);
-        return Task.FromResult(found.Value);
+        return found.Value;
     }
 
     // Users the game names by id: GM Connected's league members are their XUIDs (= blaze ids,
     // tools/matchserver/gmconnected.py), and the game shows a commissioner's or a team's GMs by
-    // looking them up (Select Team waits for the answer). One who is not online is answered with
-    // the name he last signed in with since the server started.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, UserIdentification> Known = new();
-
-    public static void Remember(UserIdentification user) => Known[user.mBlazeId] = user;
+    // looking them up (Select Team and the league hub wait for the answer; one id left out of
+    // the reply shows "server not available"). One who is not online is answered by KnownUsers:
+    // the name they last signed in with, or their match server account's.
+    public static void Remember(UserIdentification user) => KnownUsers.Remember(user);
 
     private static UserData? Online(ServerPlayer player) => player == null ? null : new UserData
     {
@@ -89,15 +88,15 @@ internal class UserSessionsComponent : UserSessionsBase.Server
         mUserInfo = player.UserIdentification
     };
 
-    private static UserData? ById(long id)
+    private static async Task<UserData?> ById(long id)
     {
         var online = Online(ServerManager.GetServerPlayerByUserId(id) ??
                             ServerManager.GetServerPlayers().Values.FirstOrDefault(p => p.UserIdentification.mBlazeId == id));
         if (online != null) return online;
-        return Known.TryGetValue(id, out var user) ? new UserData { mUserInfo = user } : null;
+        return await KnownUsers.FindAsync(id) is { } user ? new UserData { mUserInfo = user } : null;
     }
 
-    public override Task<UserDataResponse> LookupUsersAsync(LookupUsersRequest request, BlazeRpcContext context)
+    public override async Task<UserDataResponse> LookupUsersAsync(LookupUsersRequest request, BlazeRpcContext context)
     {
         var response = new UserDataResponse();
         response.mUserDataList = new List<UserData>();
@@ -107,13 +106,13 @@ internal class UserSessionsComponent : UserSessionsBase.Server
             var found = request.mLookupType switch
             {
                 LookupUsersRequest.LookupType.PERSONA_NAME => Online(ServerManager.GetServerPlayerByName(user.mName)),
-                LookupUsersRequest.LookupType.BLAZE_ID => ById(user.mBlazeId),
-                LookupUsersRequest.LookupType.EXTERNAL_ID => ById((long)(user.mExternalId & 0x7FFFFFFFFFFFFFFF)),
+                LookupUsersRequest.LookupType.BLAZE_ID => await ById(user.mBlazeId),
+                LookupUsersRequest.LookupType.EXTERNAL_ID => await ById((long)(user.mExternalId & 0x7FFFFFFFFFFFFFFF)),
                 _ => null
             };
             if (found != null) response.mUserDataList.Add(found.Value);
         }
 
-        return Task.FromResult(response);
+        return response;
     }
 }

@@ -346,8 +346,15 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
   public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
-  `LookupUser(s)Async` (online players, plus the names remembered since start so GM Connected league members can be
-  looked up by id); `UpdateHardwareFlags` (no-op).
+  `LookupUser(s)Async` (online players, plus every player who has signed in, from `KnownUsers`, so GM Connected league
+  members can be looked up by id while offline); `UpdateHardwareFlags` (no-op).
+- `KnownUsers.cs` (static): each sign-in (`AuthenticationComponent` -> `UserSessionsComponent.Remember`) is kept in
+  memory and in PostgreSQL table `known_users` (`blaze_id` PK, `xuid`, `name`, `seen`); `FindAsync(id)`: this server's
+  sign-ins, then the table, then the match server's accounts (`ResultForwarder.AccountName` ->
+  `GET /api/server/name`, 3 s, one try), which it stores, so a member who never signed in since the table began is
+  still named; the write runs off the sign-in (`Task.Run`). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
+  and the game's member lookup (`sub_83143C28`: any id it cannot resolve calls the failure callback `sub_831F6388`)
+  showed "server not available" when loading a GM Connected league. Test: `tools/test_known_users.ps1 -PgBin <pg bin>`.
 - `UtilComponent`: `PreAuthAsync` returns component ids `1,4,5,7,9,10,11,12,13,15,21,25,28,2249,2250,2251,2262,2268,30722`,
   config (`connIdleTimeout 120s`, `pingPeriod 20s`, ...), service names `nhl-2016-xbl2`, platform `xenon`, persona
   namespace `cem_ea_id`, QoS ping sites from `GameServerProviders` plus a bandwidth ping site `qos` (`GameServerIp:17502`),

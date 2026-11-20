@@ -166,6 +166,7 @@ internal class Program
     {
         Database = new Database();
         Clubs.CreateTables();
+        KnownUsers.CreateTable();
     }
 
     private static async Task StartCoreServer()
