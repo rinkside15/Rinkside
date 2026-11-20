@@ -99,6 +99,23 @@ inline void SaveSupersampling(int v) {
   SaveSetting("supersampling", std::to_string(v));
 }
 
+// 1080p render (1.5x, SDK cvar draw_resolution_scale_1_5x): wins over
+// supersampling. Saved as its own key with supersampling=1, so an older build
+// that doesn't know it draws at 720p rather than 1440p.
+inline bool LoadRender1080p(bool fallback) { return LoadBool("render_1080p", fallback); }
+inline void SaveRender1080p(bool v) { SaveSetting("render_1080p", v ? "1" : "0"); }
+
+// Render resolution choice shared by the overlay and the launchers:
+// 0 = 720p (console), 1 = 1080p (1.5x), 2 = 1440p (2x supersampling).
+inline int LoadRenderResolutionIndex() {
+  if (LoadRender1080p(false)) return 1;
+  return LoadSupersampling(1) >= 2 ? 2 : 0;
+}
+inline void SaveRenderResolutionIndex(int index) {
+  SaveRender1080p(index == 1);
+  SaveSupersampling(index == 2 ? 2 : 1);
+}
+
 // Soften shadows: restore bilinear filtering on the guest's depth/shadow maps
 // (SDK `shadow_filter_linear` cvar). Hot-reloadable (read per-draw in the texture
 // cache), but persisted so the overlay choice survives a relaunch and is applied

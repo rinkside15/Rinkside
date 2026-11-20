@@ -830,7 +830,7 @@
       sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
       sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
       sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
-      sel.render.set(["720p (console)", "1440p (sharper)"], S.render_index);
+      sel.render.set(["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);

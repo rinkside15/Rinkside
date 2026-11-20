@@ -969,13 +969,21 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       return 0;
     }();
-    RowBegin("Frame rate", "Uncapped turns V-Sync off. The game speed stays the same.", combo_w, true);
+    RowBegin("Frame rate",
+             "How many pictures per second the game draws. Higher feels smoother but works your PC "
+             "harder. Game default is what the console did (30 or 60). Uncapped turns V-Sync off. "
+             "The game speed stays the same either way.",
+             combo_w, true);
     if (rinkside::Combo("##fps", &cap_index, kCapNames, int(std::size(kCapNames)))) {
       nhl::SaveFpsCap(kCaps[cap_index]);
     }
     RowEnd();
     bool vsync_on = REXCVAR_GET(vsync);
-    RowBegin("V-Sync", "Waits for your display: no tearing, a little more latency.", ToggleWidth(), true);
+    RowBegin("V-Sync",
+             "Keeps each picture in step with your monitor, so there is no tearing (a split line "
+             "across the screen while the camera moves). Adds a little input delay; turn it off for "
+             "the most responsive controls.",
+             ToggleWidth(), true);
     if (rinkside::Toggle("##vsync", &vsync_on)) {
       REXCVAR_SET(vsync, vsync_on);
       nhl::SaveVsync(vsync_on);
@@ -989,10 +997,15 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   if (set_display_mode_ && display_mode_) {
     int mode = display_mode_();
     const char* kModes[] = {"Windowed", "Borderless", "Fullscreen"};
-    const char* help = mode == nhl::kBorderless ? "A window covering the screen: alt-tab and overlays stay smooth."
-                       : mode == nhl::kExclusiveFullscreen
-                           ? "Exclusive while in front: the lowest latency; minimizes on alt-tab."
-                           : "F11 switches between a window and fullscreen.";
+    const char* help =
+        mode == nhl::kBorderless
+            ? "Borderless: a window that fills the whole screen. Switching to other programs "
+              "(alt-tab) is instant. F11 switches between a window and fullscreen."
+        : mode == nhl::kExclusiveFullscreen
+            ? "Fullscreen: the game takes over the screen for the lowest input delay, but "
+              "switching to other programs (alt-tab) minimizes it. F11 switches back to a window."
+            : "Windowed: the game in a normal window you can move and resize. F11 switches to "
+              "fullscreen.";
     RowBegin("Display", help, combo_w);
     if (rinkside::Combo("##display", &mode, kModes, IM_ARRAYSIZE(kModes))) {
       set_display_mode_(mode);  // live; persists internally
@@ -1013,7 +1026,10 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
     }
     const bool fullscreen = display_mode_ && display_mode_() != nhl::kWindowed;
-    RowBegin("Render resolution", fullscreen ? "Fullscreen uses your display's resolution." : "The window's size.",
+    RowBegin("Window size",
+             fullscreen ? "Fullscreen always uses your monitor's own size."
+                        : "How big the game window is on your screen. It doesn't change how sharp the "
+                          "game looks; that's Internal render resolution below.",
              combo_w);
     const bool size_open = ImGui::BeginCombo("##size", preview, ImGuiComboFlags_NoArrowButton);
     rinkside::ComboChevron(size_open);
@@ -1031,15 +1047,20 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
 
   rinkside::Section("Image quality");
   {
-    // Supersampling, capped at 2x (nhl_settings.h).
-    int render = REXCVAR_GET(draw_resolution_scale_x) >= 2 ? 1 : 0;
-    static const char* const kRenders[] = {"Off (native rendering)",
-                                           "2x (sharper, needs a stronger GPU)"};
-    RowBegin("Internal render scale", "Renders the game at twice the size and scales it down.", combo_w, true);
+    // Internal render resolution: 720p, 1080p (1.5x) or 1440p (2x supersampling,
+    // capped there, nhl_settings.h). Restart-required, so this shows the saved
+    // choice, not what the running game uses.
+    static int render = nhl::LoadRenderResolutionIndex();
+    static const char* const kRenders[] = {"720p (console)", "1080p (sharper)",
+                                           "1440p (sharpest, needs a stronger GPU)"};
+    RowBegin("Internal render resolution",
+             "How many pixels the game draws before it's stretched to your screen. More pixels "
+             "means a sharper picture but more work for your graphics card. 720p is what the "
+             "console used and the lightest; 1080p is sharper and matches most monitors; 1440p is "
+             "the sharpest and needs a strong graphics card (about 4x the work of 720p).",
+             combo_w, true);
     if (rinkside::Combo("##render", &render, kRenders, IM_ARRAYSIZE(kRenders))) {
-      REXCVAR_SET(draw_resolution_scale_x, render + 1);
-      REXCVAR_SET(draw_resolution_scale_y, render + 1);
-      nhl::SaveSupersampling(render + 1);
+      nhl::SaveRenderResolutionIndex(render);
     }
     RowEnd();
   }
@@ -1053,7 +1074,11 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     for (int i = 0; i < IM_ARRAYSIZE(kEffects); ++i) {
       if (cur == kEffects[i]) idx = i;
     }
-    RowBegin("Upscaling", "How the picture is scaled to your window.", combo_w, true);
+    RowBegin("Upscaling",
+             "How the drawn picture is stretched to fit your screen. Off is plain, smooth scaling. "
+             "AMD FSR 1 keeps edges sharper when the game draws fewer pixels than your screen has. "
+             "AMD CAS doesn't scale, it only sharpens the picture.",
+             combo_w, true);
     const bool upscale_open =
         ImGui::BeginCombo("##upscale", idx >= 0 ? kEffectNames[idx] : cur.c_str(), ImGuiComboFlags_NoArrowButton);
     rinkside::ComboChevron(upscale_open);
@@ -1073,7 +1098,10 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     static const char* const kAniso[] = {"Off", "1x", "2x", "4x", "8x", "16x (sharpest)"};
     int aniso = REXCVAR_GET(anisotropic_override);
     if (aniso < 0 || aniso > 5) aniso = 5;
-    RowBegin("Texture filtering", "Sharper ice and boards at an angle.", combo_w);
+    RowBegin("Texture filtering",
+             "Keeps surfaces seen at an angle, like the ice and the boards, sharp instead of "
+             "blurry. 16x looks best and costs almost nothing on today's graphics cards.",
+             combo_w);
     if (rinkside::Combo("##aniso", &aniso, kAniso, IM_ARRAYSIZE(kAniso))) {
       REXCVAR_SET(anisotropic_override, aniso);  // live
       nhl::SaveAnisotropic(aniso);
@@ -1083,13 +1111,19 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   {
     static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
     int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
-    RowBegin("Anti-aliasing", "Smooths jagged edges.", combo_w, true);
+    RowBegin("Anti-aliasing",
+             "Smooths jagged, stair-step edges on players, sticks and rink lines. FXAA is light on "
+             "the graphics card but makes the picture and HUD text a little softer.",
+             combo_w, true);
     if (rinkside::Combo("##aa", &aa, kAa, IM_ARRAYSIZE(kAa))) nhl::SaveFxaa(aa == 1);
     RowEnd();
   }
   {
     bool soften = REXCVAR_GET(shadow_filter_linear);
-    RowBegin("Soft shadows", "Smooths the edges of player shadows.", ToggleWidth());
+    RowBegin("Soft shadows",
+             "Blurs the edges of player shadows on the ice so they look natural instead of blocky. "
+             "Very light on performance.",
+             ToggleWidth());
     if (rinkside::Toggle("##shadows", &soften)) {
       REXCVAR_SET(shadow_filter_linear, soften);  // live
       nhl::SaveShadowFilterLinear(soften);

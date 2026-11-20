@@ -1,0 +1,1327 @@
+diff --git a/include/rex/graphics/flags.h b/include/rex/graphics/flags.h
+index 9b570e0..befd841 100644
+--- a/include/rex/graphics/flags.h
++++ b/include/rex/graphics/flags.h
+@@ -27,6 +27,7 @@ REXCVAR_DECLARE(std::string, resolution);
+ REXCVAR_DECLARE(int32_t, resolution_scale);
+ REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
+ REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
++REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
+ REXCVAR_DECLARE(bool, resolve_resolution_scale_fill_half_pixel_offset);
+ REXCVAR_DECLARE(bool, draw_resolution_scaled_texture_offsets);
+ REXCVAR_DECLARE(std::string, readback_resolve);
+diff --git a/include/rex/graphics/util/draw.h b/include/rex/graphics/util/draw.h
+index b6c914d..98daeb9 100644
+--- a/include/rex/graphics/util/draw.h
++++ b/include/rex/graphics/util/draw.h
+@@ -20,6 +20,7 @@
+ #include <rex/graphics/register_file.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/trace_writer.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/graphics/xenos.h>
+ #include <rex/memory.h>
+ 
+@@ -571,6 +572,13 @@ struct ResolveInfo {
+         width_samples_div_8 <<= 1;
+       }
+     }
++    if (IsScale3_2(draw_resolution_scale_x)) {
++      // resolve_clear_*_scaled_3_2: 16x4 threads per group, 8 samples per
++      // thread; host rows are 12 per 8 guest rows, a multiple of 4.
++      uint32_t width_samples = ScaleAxis(width_samples_div_8 << 3, draw_resolution_scale_x);
++      uint32_t height_samples = ScaleAxis(height_samples_div_8 << 3, draw_resolution_scale_y);
++      return std::make_pair((width_samples + (16 * 8 - 1)) / (16 * 8), height_samples / 4);
++    }
+     width_samples_div_8 *= draw_resolution_scale_x;
+     height_samples_div_8 *= draw_resolution_scale_y;
+     return std::make_pair((width_samples_div_8 + uint32_t(7)) >> 3, height_samples_div_8);
+diff --git a/include/rex/graphics/util/resolution_scale.h b/include/rex/graphics/util/resolution_scale.h
+new file mode 100644
+index 0000000..74e585a
+--- /dev/null
++++ b/include/rex/graphics/util/resolution_scale.h
+@@ -0,0 +1,52 @@
++#pragma once
++
++#include <cstdint>
++
++// 1.5x draw resolution scale (1280x720 guest -> 1920x1080 host).
++//
++// Only integer scales existed before. 1.5x is carried as the integer scale 3
++// with the process-wide flag below set: the 3-bit scale fields passed to shaders
++// hold 3, and the *_scaled_3_2 shader variants read 3 as 3/2. Every guest -> host
++// conversion on the C++ side goes through ScaleAxis instead of multiplying by
++// the scale.
++//
++// Conventions (shared with the shaders in the game repo, sdk/shaders-1_5x):
++// - A guest boundary G (origin, end, size, offset) is at host S(G) = floor(3G/2).
++//   EDRAM tiles of 80x16 samples are 120x24 on the host.
++// - Host pixel H belongs to guest pixel (2H+1)/3: even guest pixels own one host
++//   pixel, odd ones two, and [S(a), S(b)) is exactly what guest [a, b) owns.
++// - The scaled resolve buffer keeps the 2x layout (StorageAxis returns 2): host
++//   pixel H of guest pixel g is stored at the 2x position 2g + (H - S(g)).
++//
++// Vulkan only (both render target paths: fragment shader interlock and host render
++// targets).
++
++namespace rex::graphics {
++
++// Set once at GPU setup, before the caches are created. Never changes after.
++extern bool g_draw_resolution_scale_3_2;
++
++inline bool IsScale3_2(uint32_t scale) {
++  return scale == 3 && g_draw_resolution_scale_3_2;
++}
++
++// Guest pixels / samples -> host, rounding down (see S(G) above).
++inline uint32_t ScaleAxis(uint32_t guest, uint32_t scale) {
++  return IsScale3_2(scale) ? (guest * 3) >> 1 : guest * scale;
++}
++
++// The guest pixel that owns host pixel `host`.
++inline uint32_t HostToGuestAxis(uint32_t host, uint32_t scale) {
++  return IsScale3_2(scale) ? (host * 2 + 1) / 3 : host / scale;
++}
++
++inline float ScaleAxisFactor(uint32_t scale) {
++  return IsScale3_2(scale) ? 1.5f : float(scale);
++}
++
++// Scale of the layout in the scaled resolve buffer (and of 1x readbacks of it).
++inline uint32_t StorageAxis(uint32_t scale) {
++  return IsScale3_2(scale) ? 2 : scale;
++}
++
++}  // namespace rex::graphics
+diff --git a/include/rex/graphics/vulkan/render_target_cache.h b/include/rex/graphics/vulkan/render_target_cache.h
+index 43ef7a2..8b866ec 100644
+--- a/include/rex/graphics/vulkan/render_target_cache.h
++++ b/include/rex/graphics/vulkan/render_target_cache.h
+@@ -239,6 +239,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+     size_t unscaled_size_bytes;
+     const uint32_t* scaled;
+     size_t scaled_size_bytes;
++    // 1.5x (resolution_scale.h).
++    const uint32_t* scaled_3_2;
++    size_t scaled_3_2_size_bytes;
+   };
+ 
+   static void GetEdramBufferUsageMasks(EdramBufferUsage usage, VkPipelineStageFlags& stage_mask_out,
+diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
+index 24b2d79..f568017 100644
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -23,6 +23,7 @@
+ #include <rex/cvar.h>
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/pipeline/render_target/cache.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/graphics/register_file.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/util/draw.h>
+@@ -461,8 +462,8 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+       xenos::kEdramTileWidthSamples;
+   if (!interlock_barrier_only) {
+     uint32_t pitch_pixels_tile_aligned_scaled =
+-        pitch_tiles_at_32bpp * (xenos::kEdramTileWidthSamples >> msaa_samples_x_log2) *
+-        draw_resolution_scale_x();
++        ScaleAxis(pitch_tiles_at_32bpp * (xenos::kEdramTileWidthSamples >> msaa_samples_x_log2),
++                  draw_resolution_scale_x());
+     uint32_t max_render_target_width = GetMaxRenderTargetWidth();
+     if (pitch_pixels_tile_aligned_scaled > max_render_target_width) {
+       // TODO(Triang3l): If really needed for some game on some device, clamp
+@@ -976,9 +977,11 @@ uint32_t RenderTargetCache::GetRenderTargetHeight(uint32_t pitch_tiles_at_32bpp,
+                 "Maximum guest render target height is assumed to always be a multiple "
+                 "of an EDRAM tile height");
+   uint32_t max_height_scaled = std::min(
+-      xenos::kTexture2DCubeMaxWidthHeight * draw_resolution_scale_y(), GetMaxRenderTargetHeight());
++      ScaleAxis(xenos::kTexture2DCubeMaxWidthHeight, draw_resolution_scale_y()),
++      GetMaxRenderTargetHeight());
+   uint32_t msaa_samples_y_log2 = uint32_t(msaa_samples >= xenos::MsaaSamples::k2X);
+-  uint32_t tile_height_samples_scaled = xenos::kEdramTileHeightSamples * draw_resolution_scale_y();
++  uint32_t tile_height_samples_scaled =
++      ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y());
+   tile_rows =
+       std::min(tile_rows, (max_height_scaled << msaa_samples_y_log2) / tile_height_samples_scaled);
+   assert_not_zero(tile_rows);
+@@ -1002,6 +1005,18 @@ void RenderTargetCache::GetHostDepthStoreRectangleInfo(
+   rectangle_constant.y_pixels_div_8 = transfer_rectangle.y_pixels >> 3;
+   rectangle_constant.width_pixels_div_8_minus_1 = (transfer_rectangle.width_pixels >> 3) - 1;
+   rectangle_constant_out = rectangle_constant;
++  if (IsScale3_2(draw_resolution_scale_x())) {
++    // host_depth_store_*_scaled_3_2: 16x4 threads of 8 samples = 128x4 host
++    // samples per group; host rows are 12 per 8 guest rows.
++    uint32_t width_samples = ScaleAxis(transfer_rectangle.width_pixels, draw_resolution_scale_x())
++                             << uint32_t(msaa_samples >= xenos::MsaaSamples::k4X);
++    uint32_t height_samples =
++        ScaleAxis(transfer_rectangle.height_pixels, draw_resolution_scale_y())
++        << uint32_t(msaa_samples >= xenos::MsaaSamples::k2X);
++    group_count_x_out = (width_samples + 127) >> 7;
++    group_count_y_out = height_samples >> 2;
++    return;
++  }
+   // 1 thread group = 64x8 host samples.
+   uint32_t pixel_size_x = draw_resolution_scale_x()
+                           << uint32_t(msaa_samples >= xenos::MsaaSamples::k4X);
+@@ -1155,7 +1170,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+   }
+   uint32_t pitch_pixels =
+       pitch_tiles_at_32bpp * (xenos::kEdramTileWidthSamples >> msaa_samples_x_log2);
+-  uint32_t pitch_pixels_scaled = pitch_pixels * draw_resolution_scale_x();
++  uint32_t pitch_pixels_scaled = ScaleAxis(pitch_pixels, draw_resolution_scale_x());
+   uint32_t max_render_target_width = GetMaxRenderTargetWidth();
+   if (pitch_pixels_scaled > max_render_target_width) {
+     // TODO(Triang3l): If really needed for some game on some device, clamp the
+@@ -1305,7 +1320,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
+   assert_true(GetPath() == Path::kHostRenderTargets);
+   constexpr uint32_t kPitchTilesAt32bpp = 16;
+   constexpr uint32_t kWidth = kPitchTilesAt32bpp * xenos::kEdramTileWidthSamples;
+-  if (kWidth * draw_resolution_scale_x() > GetMaxRenderTargetWidth()) {
++  if (ScaleAxis(kWidth, draw_resolution_scale_x()) > GetMaxRenderTargetWidth()) {
+     return nullptr;
+   }
+   // Same render target height is used for 32bpp and 64bpp to allow mixing them.
+@@ -1318,7 +1333,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
+                 "Using width of the render target for EDRAM snapshot restoration that is "
+                 "expect to fully cover the EDRAM without exceeding the maximum guest "
+                 "render target height.");
+-  if (kHeight * draw_resolution_scale_y() > GetMaxRenderTargetHeight()) {
++  if (ScaleAxis(kHeight, draw_resolution_scale_y()) > GetMaxRenderTargetHeight()) {
+     return nullptr;
+   }
+   RenderTargetKey render_target_key;
+diff --git a/src/graphics/pipeline/shader/spirv_translator.cpp b/src/graphics/pipeline/shader/spirv_translator.cpp
+index c709705..0b6acbf 100644
+--- a/src/graphics/pipeline/shader/spirv_translator.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator.cpp
+@@ -23,6 +23,7 @@
+ #include <rex/assert.h>
+ #include <rex/graphics/pipeline/shader/spirv.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/math.h>
+ #include <rex/string/buffer.h>
+ 
+@@ -3061,14 +3062,32 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
+             builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
+                                         id_vector_temp_),
+             spv::NoPrecision);
+-        spv::Id position_mod = builder_->createBinOp(
+-            spv::OpUMod, type_uint_,
+-            builder_->createUnaryOp(spv::OpConvertFToU, type_uint_, position),
+-            builder_->makeUintConstant(i ? draw_resolution_scale_y_ : draw_resolution_scale_x_));
+-        spv::Id position_is_center =
+-            builder_->createBinOp(spv::OpIEqual, type_bool_, position_mod,
+-                                  builder_->makeUintConstant(i ? (draw_resolution_scale_y_ >> 1)
+-                                                               : (draw_resolution_scale_x_ >> 1)));
++        uint32_t axis_scale = i ? draw_resolution_scale_y_ : draw_resolution_scale_x_;
++        spv::Id position_uint = builder_->createUnaryOp(spv::OpConvertFToU, type_uint_, position);
++        spv::Id position_is_center;
++        if (IsScale3_2(axis_scale)) {
++          // 1.5x: host pixel h belongs to guest pixel g = (2h + 1) / 3, whose
++          // first host pixel is floor(3g / 2) - export from that one.
++          spv::Id guest = builder_->createBinOp(
++              spv::OpUDiv, type_uint_,
++              builder_->createBinOp(
++                  spv::OpIAdd, type_uint_,
++                  builder_->createBinOp(spv::OpShiftLeftLogical, type_uint_, position_uint,
++                                        builder_->makeUintConstant(1)),
++                  builder_->makeUintConstant(1)),
++              builder_->makeUintConstant(3));
++          spv::Id guest_first_host = builder_->createBinOp(
++              spv::OpShiftRightLogical, type_uint_,
++              builder_->createBinOp(spv::OpIMul, type_uint_, guest, builder_->makeUintConstant(3)),
++              builder_->makeUintConstant(1));
++          position_is_center =
++              builder_->createBinOp(spv::OpIEqual, type_bool_, position_uint, guest_first_host);
++        } else {
++          spv::Id position_mod = builder_->createBinOp(spv::OpUMod, type_uint_, position_uint,
++                                                       builder_->makeUintConstant(axis_scale));
++          position_is_center = builder_->createBinOp(spv::OpIEqual, type_bool_, position_mod,
++                                                     builder_->makeUintConstant(axis_scale >> 1));
++        }
+         memexport_allowed = memexport_allowed != spv::NoResult
+                                 ? builder_->createBinOp(spv::OpLogicalAnd, type_bool_,
+                                                         memexport_allowed, position_is_center)
+@@ -3162,7 +3181,7 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
+     if (draw_resolution_scale_x_ > 1) {
+       param_gen_x = builder_->createNoContractionBinOp(
+           spv::OpFMul, type_float_, param_gen_x,
+-          builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_x_)));
++          builder_->makeFloatConstant(1.0f / ScaleAxisFactor(draw_resolution_scale_x_)));
+     }
+     param_gen_x = builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_x);
+@@ -3198,7 +3217,7 @@ void SpirvShaderTranslator::StartFragmentShaderInMain() {
+     if (draw_resolution_scale_y_ > 1) {
+       param_gen_y = builder_->createNoContractionBinOp(
+           spv::OpFMul, type_float_, param_gen_y,
+-          builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_y_)));
++          builder_->makeFloatConstant(1.0f / ScaleAxisFactor(draw_resolution_scale_y_)));
+     }
+     param_gen_y = builder_->createUnaryBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_y);
+diff --git a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+index a3de031..cf84108 100644
+--- a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+@@ -20,6 +20,7 @@
+ 
+ #include <rex/assert.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/math.h>
+ 
+ namespace rex::graphics {
+@@ -992,15 +993,15 @@ void SpirvShaderTranslator::ProcessTextureFetchInstruction(
+           const_uint_0_);
+       if (revert_resolution_scale_axes & 0b001) {
+         const_texture_resolution_scale[0] =
+-            builder_->makeFloatConstant(float(draw_resolution_scale_x_));
++            builder_->makeFloatConstant(ScaleAxisFactor(draw_resolution_scale_x_));
+         const_texture_resolution_scale_reciprocal[0] =
+-            builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_x_));
++            builder_->makeFloatConstant(1.0f / ScaleAxisFactor(draw_resolution_scale_x_));
+       }
+       if (revert_resolution_scale_axes & 0b010) {
+         const_texture_resolution_scale[1] =
+-            builder_->makeFloatConstant(float(draw_resolution_scale_y_));
++            builder_->makeFloatConstant(ScaleAxisFactor(draw_resolution_scale_y_));
+         const_texture_resolution_scale_reciprocal[1] =
+-            builder_->makeFloatConstant(1.0f / float(draw_resolution_scale_y_));
++            builder_->makeFloatConstant(1.0f / ScaleAxisFactor(draw_resolution_scale_y_));
+       }
+     }
+ 
+diff --git a/src/graphics/pipeline/shader/spirv_translator_rb.cpp b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
+index 765c141..4e3d4d7 100644
+--- a/src/graphics/pipeline/shader/spirv_translator_rb.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
+@@ -18,6 +18,7 @@
+ #include <rex/assert.h>
+ #include <rex/graphics/pipeline/render_target/cache.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/graphics/util/draw.h>
+ #include <rex/math.h>
+ 
+@@ -903,8 +904,8 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
+       fsi_color_targets_written =
+           builder_->createLoad(var_main_fsi_color_written_, spv::NoPrecision);
+       fsi_const_int_1 = builder_->makeIntConstant(1);
+-      uint32_t tile_width = xenos::kEdramTileWidthSamples * draw_resolution_scale_x_;
+-      uint32_t tile_height = xenos::kEdramTileHeightSamples * draw_resolution_scale_y_;
++      uint32_t tile_width = ScaleAxis(xenos::kEdramTileWidthSamples, draw_resolution_scale_x_);
++      uint32_t tile_height = ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y_);
+       fsi_const_edram_size_dwords =
+           builder_->makeUintConstant(tile_width * tile_height * xenos::kEdramTileCount);
+       for (uint32_t i = 0; i < 4; ++i) {
+@@ -1553,9 +1554,9 @@ void SpirvShaderTranslator::FSI_LoadEdramOffsets(spv::Id msaa_samples) {
+   // Get 40 x 16 x resolution scale 32bpp half-tile or 40x16 64bpp tile index.
+   // Working with 40x16-sample portions for 64bpp and for swapping for depth -
+   // dividing by 40, not by 80.
+-  uint32_t tile_width = xenos::kEdramTileWidthSamples * draw_resolution_scale_x_;
++  uint32_t tile_width = ScaleAxis(xenos::kEdramTileWidthSamples, draw_resolution_scale_x_);
+   spv::Id const_tile_half_width = builder_->makeUintConstant(tile_width >> 1);
+-  uint32_t tile_height = xenos::kEdramTileHeightSamples * draw_resolution_scale_y_;
++  uint32_t tile_height = ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y_);
+   spv::Id const_tile_height = builder_->makeUintConstant(tile_height);
+   spv::Id tile_half_index[2], tile_half_sample_coordinates[2];
+   for (uint32_t i = 0; i < 2; ++i) {
+@@ -1659,7 +1660,7 @@ spv::Id SpirvShaderTranslator::FSI_AddSampleOffset(spv::Id sample_0_address, uin
+     return sample_0_address;
+   }
+   spv::Id sample_offset;
+-  uint32_t tile_width = xenos::kEdramTileWidthSamples * draw_resolution_scale_x_;
++  uint32_t tile_width = ScaleAxis(xenos::kEdramTileWidthSamples, draw_resolution_scale_x_);
+   if (sample_index == 1) {
+     sample_offset = builder_->makeIntConstant(tile_width);
+   } else {
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index c7c824e..9dee01c 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -22,6 +22,7 @@
+ #include <rex/graphics/pipeline/texture/info.h>
+ #include <rex/graphics/pipeline/texture/util.h>
+ #include <rex/graphics/register_file.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/graphics/xenos.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+@@ -71,6 +72,11 @@ REXCVAR_DEFINE_INT32(draw_resolution_scale_y, 1, "GPU", "Draw resolution scale Y
+     .range(1, 8)
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ 
++REXCVAR_DEFINE_BOOL(draw_resolution_scale_1_5x, false, "GPU",
++                    "Draw at 1.5x (1280x720 -> 1920x1080). Vulkan only; overrides "
++                    "draw_resolution_scale_x/y.")
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ REXCVAR_DEFINE_INT32(resolution_scale, 1, "GPU",
+                      "Draw resolution scale for both X and Y axes (same as setting "
+                      "draw_resolution_scale_x and draw_resolution_scale_y)")
+@@ -230,6 +236,13 @@ TextureCache::~TextureCache() {
+ }
+ 
+ bool TextureCache::GetConfigDrawResolutionScale(uint32_t& x_out, uint32_t& y_out) {
++  // 1.5x is carried as 3 (see resolution_scale.h); the command processor sets
++  // g_draw_resolution_scale_3_2 if the backend supports it.
++  if (REXCVAR_GET(draw_resolution_scale_1_5x)) {
++    x_out = 3;
++    y_out = 3;
++    return true;
++  }
+   uint32_t shared_scale = uint32_t(std::max(INT32_C(1), REXCVAR_GET(resolution_scale)));
+   bool use_shared_scale = rex::cvar::HasNonDefaultValue("resolution_scale");
+   uint32_t config_x = use_shared_scale && !rex::cvar::HasNonDefaultValue("draw_resolution_scale_x")
+@@ -257,7 +270,7 @@ void TextureCache::CompletedSubmissionUpdated(uint64_t completed_submission_inde
+   // so subtracting 1 from the scale.
+   uint32_t limit_scaled_resolve_add_mb =
+       REXCVAR_GET(texture_cache_memory_limit_render_to_texture) *
+-      (draw_resolution_scale_x() * draw_resolution_scale_y() - 1);
++      (StorageAxis(draw_resolution_scale_x()) * StorageAxis(draw_resolution_scale_y()) - 1);
+   uint32_t limit_soft_mb =
+       REXCVAR_GET(texture_cache_memory_limit_soft) + limit_scaled_resolve_add_mb;
+   uint32_t limit_hard_mb =
+@@ -776,8 +789,8 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+     host_width_out = key.GetWidth();
+     host_height_out = key.GetHeight();
+     if (key.scaled_resolve) {
+-      host_width_out *= draw_resolution_scale_x();
+-      host_height_out *= draw_resolution_scale_y();
++      host_width_out = ScaleAxis(host_width_out, draw_resolution_scale_x());
++      host_height_out = ScaleAxis(host_height_out, draw_resolution_scale_y());
+     }
+     host_depth_or_array_size_out = key.GetDepthOrArraySize();
+   };
+diff --git a/src/graphics/util/draw.cpp b/src/graphics/util/draw.cpp
+index f191b02..0094def 100644
+--- a/src/graphics/util/draw.cpp
++++ b/src/graphics/util/draw.cpp
+@@ -20,6 +20,7 @@
+ #include <rex/graphics/pipeline/texture/util.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/util/draw.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/graphics/xenos.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
+@@ -28,6 +29,10 @@
+ 
+ REXCVAR_DEFINE_BOOL(half_pixel_offset, true, "GPU", "Enable half pixel offset");
+ 
++namespace rex::graphics {
++bool g_draw_resolution_scale_3_2 = false;
++}  // namespace rex::graphics
++
+ REXCVAR_DEFINE_BOOL(resolve_resolution_scale_fill_half_pixel_offset, true, "GPU",
+                     "Fill half pixel offset during resolution scale resolve");
+ 
+@@ -161,6 +166,22 @@ bool IsPixelShaderNeededWithRasterization(const Shader& shader, const RegisterFi
+   return false;
+ }
+ 
++namespace {
++// 1.5x: the host viewport spans the whole host pixels [S(a0), S(a1)) while the
++// guest pixels [a0, a1) are at [1.5 a0, 1.5 a1) on the host. Remaps the NDC
++// (-1 at a0) so guest positions land exactly at 1.5x.
++void Correct3_2ViewportAxis(uint32_t a0, uint32_t a1, float& ndc_scale, float& ndc_offset) {
++  float host_0 = float((a0 * 3) >> 1), host_1 = float((a1 * 3) >> 1);
++  if (host_1 <= host_0) {
++    return;
++  }
++  float d = 1.5f * float(a1 - a0) / (host_1 - host_0);
++  float c = (1.5f * float(a0) - host_0) / (host_1 - host_0);
++  ndc_scale *= d;
++  ndc_offset = ndc_offset * d + (2.0f * c + d - 1.0f);
++}
++}  // namespace
++
+ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scale_x,
+                          uint32_t draw_resolution_scale_y, bool origin_bottom_left, uint32_t x_max,
+                          uint32_t y_max, bool allow_reverse_z,
+@@ -329,7 +350,9 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
+ 
+   // The maximum value is at least the maximum host render target size anyway -
+   // and a guest pixel is always treated as a whole with resolution scaling.
+-  uint32_t xy_max_unscaled[] = {x_max / draw_resolution_scale_x, y_max / draw_resolution_scale_y};
++  uint32_t xy_max_unscaled[] = {
++      IsScale3_2(draw_resolution_scale_x) ? x_max * 2 / 3 : x_max / draw_resolution_scale_x,
++      IsScale3_2(draw_resolution_scale_y) ? y_max * 2 / 3 : y_max / draw_resolution_scale_y};
+   assert_not_zero(xy_max_unscaled[0]);
+   assert_not_zero(xy_max_unscaled[1]);
+ 
+@@ -347,13 +370,16 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
+       viewport_info_out.xy_offset[i] = 0;
+       uint32_t extent_axis_unscaled =
+           std::min(xenos::kTexture2DCubeMaxWidthHeight, xy_max_unscaled[i]);
+-      viewport_info_out.xy_extent[i] =
+-          extent_axis_unscaled * (i ? draw_resolution_scale_y : draw_resolution_scale_x);
++      uint32_t axis_resolution_scale = i ? draw_resolution_scale_y : draw_resolution_scale_x;
++      viewport_info_out.xy_extent[i] = ScaleAxis(extent_axis_unscaled, axis_resolution_scale);
+       float extent_axis_unscaled_float = float(extent_axis_unscaled);
+       float pixels_to_ndc_axis = 2.0f / extent_axis_unscaled_float;
+       ndc_scale[i] = scale_xy[i] * pixels_to_ndc_axis;
+       ndc_offset[i] = (offset_base_xy[i] - extent_axis_unscaled_float * 0.5f + offset_add_xy[i]) *
+                       pixels_to_ndc_axis;
++      if (IsScale3_2(axis_resolution_scale)) {
++        Correct3_2ViewportAxis(0, extent_axis_unscaled, ndc_scale[i], ndc_offset[i]);
++      }
+     }
+ 
+     // Z.
+@@ -383,8 +409,9 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
+       uint32_t axis_1_int =
+           uint32_t(rex::clamp_float(offset_axis + scale_axis_abs, 0.0f, axis_max_unscaled_float));
+       uint32_t axis_extent_int = axis_1_int - axis_0_int;
+-      viewport_info_out.xy_offset[i] = axis_0_int * axis_resolution_scale;
+-      viewport_info_out.xy_extent[i] = axis_extent_int * axis_resolution_scale;
++      viewport_info_out.xy_offset[i] = ScaleAxis(axis_0_int, axis_resolution_scale);
++      viewport_info_out.xy_extent[i] = ScaleAxis(axis_1_int, axis_resolution_scale) -
++                                       ScaleAxis(axis_0_int, axis_resolution_scale);
+       float ndc_scale_axis;
+       float ndc_offset_axis;
+       if (axis_extent_int) {
+@@ -405,6 +432,9 @@ void GetHostViewportInfo(const RegisterFile& regs, uint32_t draw_resolution_scal
+         ndc_scale_axis = 1.0f;
+         ndc_offset_axis = 0.0f;
+       }
++      if (axis_extent_int && IsScale3_2(axis_resolution_scale)) {
++        Correct3_2ViewportAxis(axis_0_int, axis_1_int, ndc_scale_axis, ndc_offset_axis);
++      }
+       ndc_scale[i] = ndc_scale_axis;
+       ndc_offset[i] = ndc_offset_axis;
+     }
+@@ -1027,8 +1057,11 @@ bool GetResolveInfo(const RegisterFile& regs, const memory::Memory& memory,
+       base_offset_y_tiles * surface_pitch_tiles + base_offset_x_tiles;
+ 
+   // Write the color/depth EDRAM info.
++  // Not with 1.5x: its resolve shaders don't fill, and the half-pixel offset is
++  // a 0.75-pixel shift there, not a whole pixel.
+   bool fill_half_pixel_offset =
+       (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) &&
++      !IsScale3_2(draw_resolution_scale_x) &&
+       REXCVAR_GET(resolve_resolution_scale_fill_half_pixel_offset) &&
+       REXCVAR_GET(half_pixel_offset) &&
+       regs.Get<reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero;
+@@ -1169,10 +1202,21 @@ ResolveCopyShaderIndex ResolveInfo::GetCopyShader(uint32_t draw_resolution_scale
+     uint32_t height =
+         (height_div_8 << xenos::kResolveAlignmentPixelsLog2) * draw_resolution_scale_y;
+     const ResolveCopyShaderInfo& shader_info = resolve_copy_shader_info[size_t(shader)];
+-    group_count_x_out =
+-        (width + ((1 << shader_info.group_size_x_log2) - 1)) >> shader_info.group_size_x_log2;
+-    group_count_y_out =
+-        (height + ((1 << shader_info.group_size_y_log2) - 1)) >> shader_info.group_size_y_log2;
++    if (IsScale3_2(draw_resolution_scale_x)) {
++      // The *_scaled_3_2 shaders: 16x4 threads per group, 6 host pixels per
++      // thread (12 host pixels per 8 guest ones, so both divide exactly).
++      width = ScaleAxis(coordinate_info.width_div_8 << xenos::kResolveAlignmentPixelsLog2,
++                        draw_resolution_scale_x);
++      height = ScaleAxis(height_div_8 << xenos::kResolveAlignmentPixelsLog2,
++                         draw_resolution_scale_y);
++      group_count_x_out = (width + (16 * 6 - 1)) / (16 * 6);
++      group_count_y_out = height / 4;
++    } else {
++      group_count_x_out =
++          (width + ((1 << shader_info.group_size_x_log2) - 1)) >> shader_info.group_size_x_log2;
++      group_count_y_out =
++          (height + ((1 << shader_info.group_size_y_log2) - 1)) >> shader_info.group_size_y_log2;
++    }
+   } else {
+     REXGPU_ERROR("No resolve copy compute shader for the provided configuration");
+     assert_always();
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index e03bd47..de975cc 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -933,7 +933,9 @@ std::string VulkanCommandProcessor::GetWindowTitleText() const {
+         texture_cache_ ? texture_cache_->draw_resolution_scale_x() : 1;
+     uint32_t draw_resolution_scale_y =
+         texture_cache_ ? texture_cache_->draw_resolution_scale_y() : 1;
+-    if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
++    if (IsScale3_2(draw_resolution_scale_x)) {
++      title << " 1.5x";
++    } else if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
+       title << ' ' << draw_resolution_scale_x << 'x' << draw_resolution_scale_y;
+     }
+   }
+@@ -1121,6 +1123,12 @@ bool VulkanCommandProcessor::SetupContext() {
+         "emulator, reducing to {}x{}",
+         draw_resolution_scale_x, draw_resolution_scale_y);
+   }
++  // 1.5x: GetConfigDrawResolutionScale returns 3 for it, which the caches and
++  // shaders read as 3/2 once this is set (both render target paths).
++  g_draw_resolution_scale_3_2 = REXCVAR_GET(draw_resolution_scale_1_5x);
++  if (g_draw_resolution_scale_3_2) {
++    REXGPU_INFO("Vulkan draw resolution scale 1.5x");
++  }
+   if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
+     REXGPU_WARN(
+         "Vulkan draw resolution scaling is experimental and may not affect all "
+@@ -5007,12 +5015,17 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
+     BindExternalComputePipeline(resolve_downscale_pipeline_);
+ 
+     ResolveDownscaleConstants constants;
+-    constants.scale_x = texture_cache_->draw_resolution_scale_x();
+-    constants.scale_y = texture_cache_->draw_resolution_scale_y();
++    // 1.5x data is in the 2x layout, and the top-left position of every 2x2
++    // block is always written there (resolution_scale.h); the other ones may
++    // be empty, so no half-pixel-offset pick.
++    bool three_halves = IsScale3_2(texture_cache_->draw_resolution_scale_x());
++    constants.scale_x = StorageAxis(texture_cache_->draw_resolution_scale_x());
++    constants.scale_y = StorageAxis(texture_cache_->draw_resolution_scale_y());
+     constants.pixel_size_log2 = pixel_size_log2;
+     constants.tile_count = tile_count;
+     constants.source_offset_bytes = uint32_t(scaled_start);
+     constants.half_pixel_offset = (REXCVAR_GET(readback_resolve_half_pixel_offset) &&
++                                   !three_halves &&
+                                    (constants.scale_x > 1 || constants.scale_y > 1))
+                                       ? 1u
+                                       : 0u;
+@@ -5427,6 +5440,10 @@ uint64_t VulkanCommandProcessor::NormalizeOcclusionSamples(uint64_t samples) con
+   if (samples == 0 || !texture_cache_) {
+     return samples;
+   }
++  if (IsScale3_2(texture_cache_->draw_resolution_scale_x())) {
++    // 2.25 host samples per guest sample.
++    return (samples * 4 + 4) / 9;
++  }
+   uint64_t scale_x = texture_cache_->draw_resolution_scale_x();
+   uint64_t scale_y = texture_cache_->draw_resolution_scale_y();
+   uint64_t scale = scale_x * scale_y;
+@@ -6254,10 +6271,13 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
+   // Scissor.
+   draw_util::Scissor scissor;
+   draw_util::GetScissor(regs, scissor);
+-  scissor.offset[0] *= draw_resolution_scale_x;
+-  scissor.offset[1] *= draw_resolution_scale_y;
+-  scissor.extent[0] *= draw_resolution_scale_x;
+-  scissor.extent[1] *= draw_resolution_scale_y;
++  // [S(a), S(b)) is exactly the host pixels of guest pixels [a, b) (also 1.5x).
++  scissor.extent[0] = ScaleAxis(scissor.offset[0] + scissor.extent[0], draw_resolution_scale_x) -
++                      ScaleAxis(scissor.offset[0], draw_resolution_scale_x);
++  scissor.extent[1] = ScaleAxis(scissor.offset[1] + scissor.extent[1], draw_resolution_scale_y) -
++                      ScaleAxis(scissor.offset[1], draw_resolution_scale_y);
++  scissor.offset[0] = ScaleAxis(scissor.offset[0], draw_resolution_scale_x);
++  scissor.offset[1] = ScaleAxis(scissor.offset[1], draw_resolution_scale_y);
+   VkRect2D scissor_rect;
+   scissor_rect.offset.x = int32_t(scissor.offset[0]);
+   scissor_rect.offset.y = int32_t(scissor.offset[1]);
+@@ -6279,7 +6299,8 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
+     // better than less bias, because less bias means Z fighting with the
+     // background is more likely.
+     depth_bias_slope_factor *= xenos::kPolygonOffsetScaleSubpixelUnit *
+-                               float(std::max(draw_resolution_scale_x, draw_resolution_scale_y));
++                               std::max(ScaleAxisFactor(draw_resolution_scale_x),
++                                        ScaleAxisFactor(draw_resolution_scale_y));
+     // std::memcmp instead of != so in case of NaN, every draw won't be
+     // invalidating it.
+     dynamic_depth_bias_update_needed_ |=
+@@ -6712,10 +6733,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+     // to radius conversion to avoid multiplying the per-vertex diameter by an
+     // additional constant in the shader.
+     float point_screen_diameter_to_ndc_radius_x =
+-        (/* 0.5f * 2.0f * */ float(draw_resolution_scale_x)) /
++        (/* 0.5f * 2.0f * */ ScaleAxisFactor(draw_resolution_scale_x)) /
+         std::max(viewport_info.xy_extent[0], uint32_t(1));
+     float point_screen_diameter_to_ndc_radius_y =
+-        (/* 0.5f * 2.0f * */ float(draw_resolution_scale_y)) /
++        (/* 0.5f * 2.0f * */ ScaleAxisFactor(draw_resolution_scale_y)) /
+         std::max(viewport_info.xy_extent[1], uint32_t(1));
+     dirty |= system_constants_.point_screen_diameter_to_ndc_radius[0] !=
+              point_screen_diameter_to_ndc_radius_x;
+@@ -6773,9 +6794,9 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+   dirty |= system_constants_.alpha_to_mask != alpha_to_mask;
+   system_constants_.alpha_to_mask = alpha_to_mask;
+ 
+-  uint32_t edram_tile_dwords_scaled = xenos::kEdramTileWidthSamples *
+-                                      xenos::kEdramTileHeightSamples *
+-                                      (draw_resolution_scale_x * draw_resolution_scale_y);
++  uint32_t edram_tile_dwords_scaled =
++      ScaleAxis(xenos::kEdramTileWidthSamples, draw_resolution_scale_x) *
++      ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y);
+ 
+   // EDRAM pitch for FSI render target writing.
+   if (edram_fragment_shader_interlock) {
+@@ -6866,7 +6887,8 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+     // better than less bias, because less bias means Z fighting with the
+     // background is more likely.
+     float poly_offset_scale_factor = xenos::kPolygonOffsetScaleSubpixelUnit *
+-                                     std::max(draw_resolution_scale_x, draw_resolution_scale_y);
++                                     std::max(ScaleAxisFactor(draw_resolution_scale_x),
++                                              ScaleAxisFactor(draw_resolution_scale_y));
+     poly_offset_front_scale *= poly_offset_scale_factor;
+     poly_offset_back_scale *= poly_offset_scale_factor;
+     dirty |= system_constants_.edram_poly_offset_front_scale != poly_offset_front_scale;
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 981bb91..1774c15 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -37,6 +37,7 @@
+ #include <rex/graphics/xenos.h>
+ #include <rex/logging.h>
+ #include <rex/math.h>
++#include <rex/graphics/util/resolution_scale.h>
+ #include <rex/ui/vulkan/util.h>
+ 
+ REXCVAR_DEFINE_STRING(render_target_path_vulkan, "", "GPU/Vulkan",
+@@ -87,29 +88,43 @@ namespace shaders {
+ #include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_cs.h"
++#include "../shaders/vulkan_spirv/host_depth_store_1xmsaa_scaled_3_2_cs.h"
++#include "../shaders/vulkan_spirv/host_depth_store_2xmsaa_scaled_3_2_cs.h"
++#include "../shaders/vulkan_spirv/host_depth_store_4xmsaa_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/passthrough_position_xy_vs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_32bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_32bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_clear_32bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_64bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_clear_64bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_clear_64bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_fast_32bpp_1x2xmsaa_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_4xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_32bpp_4xmsaa_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_fast_32bpp_4xmsaa_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_64bpp_1x2xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_64bpp_1x2xmsaa_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_fast_64bpp_1x2xmsaa_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_64bpp_4xmsaa_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_fast_64bpp_4xmsaa_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_fast_64bpp_4xmsaa_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_128bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_128bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_full_128bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_16bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_16bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_full_16bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_32bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_32bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_full_32bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_64bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_64bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_full_64bpp_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_8bpp_cs.h"
+ #include "../shaders/vulkan_spirv/resolve_full_8bpp_scaled_cs.h"
++#include "../shaders/vulkan_spirv/resolve_full_8bpp_scaled_3_2_cs.h"
+ }  // namespace shaders
+ 
+ const VulkanRenderTargetCache::ResolveCopyShaderCode
+@@ -117,26 +132,35 @@ const VulkanRenderTargetCache::ResolveCopyShaderCode
+         draw_util::ResolveCopyShaderIndex::kCount)] = {
+         {shaders::resolve_fast_32bpp_1x2xmsaa_cs, sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_cs),
+          shaders::resolve_fast_32bpp_1x2xmsaa_scaled_cs,
+-         sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_scaled_cs)},
++         sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_scaled_cs),
++         shaders::resolve_fast_32bpp_1x2xmsaa_scaled_3_2_cs, sizeof(shaders::resolve_fast_32bpp_1x2xmsaa_scaled_3_2_cs)},
+         {shaders::resolve_fast_32bpp_4xmsaa_cs, sizeof(shaders::resolve_fast_32bpp_4xmsaa_cs),
+          shaders::resolve_fast_32bpp_4xmsaa_scaled_cs,
+-         sizeof(shaders::resolve_fast_32bpp_4xmsaa_scaled_cs)},
++         sizeof(shaders::resolve_fast_32bpp_4xmsaa_scaled_cs),
++         shaders::resolve_fast_32bpp_4xmsaa_scaled_3_2_cs, sizeof(shaders::resolve_fast_32bpp_4xmsaa_scaled_3_2_cs)},
+         {shaders::resolve_fast_64bpp_1x2xmsaa_cs, sizeof(shaders::resolve_fast_64bpp_1x2xmsaa_cs),
+          shaders::resolve_fast_64bpp_1x2xmsaa_scaled_cs,
+-         sizeof(shaders::resolve_fast_64bpp_1x2xmsaa_scaled_cs)},
++         sizeof(shaders::resolve_fast_64bpp_1x2xmsaa_scaled_cs),
++         shaders::resolve_fast_64bpp_1x2xmsaa_scaled_3_2_cs, sizeof(shaders::resolve_fast_64bpp_1x2xmsaa_scaled_3_2_cs)},
+         {shaders::resolve_fast_64bpp_4xmsaa_cs, sizeof(shaders::resolve_fast_64bpp_4xmsaa_cs),
+          shaders::resolve_fast_64bpp_4xmsaa_scaled_cs,
+-         sizeof(shaders::resolve_fast_64bpp_4xmsaa_scaled_cs)},
++         sizeof(shaders::resolve_fast_64bpp_4xmsaa_scaled_cs),
++         shaders::resolve_fast_64bpp_4xmsaa_scaled_3_2_cs, sizeof(shaders::resolve_fast_64bpp_4xmsaa_scaled_3_2_cs)},
+         {shaders::resolve_full_8bpp_cs, sizeof(shaders::resolve_full_8bpp_cs),
+-         shaders::resolve_full_8bpp_scaled_cs, sizeof(shaders::resolve_full_8bpp_scaled_cs)},
++         shaders::resolve_full_8bpp_scaled_cs, sizeof(shaders::resolve_full_8bpp_scaled_cs),
++         shaders::resolve_full_8bpp_scaled_3_2_cs, sizeof(shaders::resolve_full_8bpp_scaled_3_2_cs)},
+         {shaders::resolve_full_16bpp_cs, sizeof(shaders::resolve_full_16bpp_cs),
+-         shaders::resolve_full_16bpp_scaled_cs, sizeof(shaders::resolve_full_16bpp_scaled_cs)},
++         shaders::resolve_full_16bpp_scaled_cs, sizeof(shaders::resolve_full_16bpp_scaled_cs),
++         shaders::resolve_full_16bpp_scaled_3_2_cs, sizeof(shaders::resolve_full_16bpp_scaled_3_2_cs)},
+         {shaders::resolve_full_32bpp_cs, sizeof(shaders::resolve_full_32bpp_cs),
+-         shaders::resolve_full_32bpp_scaled_cs, sizeof(shaders::resolve_full_32bpp_scaled_cs)},
++         shaders::resolve_full_32bpp_scaled_cs, sizeof(shaders::resolve_full_32bpp_scaled_cs),
++         shaders::resolve_full_32bpp_scaled_3_2_cs, sizeof(shaders::resolve_full_32bpp_scaled_3_2_cs)},
+         {shaders::resolve_full_64bpp_cs, sizeof(shaders::resolve_full_64bpp_cs),
+-         shaders::resolve_full_64bpp_scaled_cs, sizeof(shaders::resolve_full_64bpp_scaled_cs)},
++         shaders::resolve_full_64bpp_scaled_cs, sizeof(shaders::resolve_full_64bpp_scaled_cs),
++         shaders::resolve_full_64bpp_scaled_3_2_cs, sizeof(shaders::resolve_full_64bpp_scaled_3_2_cs)},
+         {shaders::resolve_full_128bpp_cs, sizeof(shaders::resolve_full_128bpp_cs),
+-         shaders::resolve_full_128bpp_scaled_cs, sizeof(shaders::resolve_full_128bpp_scaled_cs)},
++         shaders::resolve_full_128bpp_scaled_cs, sizeof(shaders::resolve_full_128bpp_scaled_cs),
++         shaders::resolve_full_128bpp_scaled_3_2_cs, sizeof(shaders::resolve_full_128bpp_scaled_3_2_cs)},
+ };
+ 
+ const VulkanRenderTargetCache::TransferPipelineLayoutInfo
+@@ -499,8 +523,8 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+   // maxStorageBufferRange.
+   if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
+           vulkan_device,
+-          VkDeviceSize(xenos::kEdramSizeBytes *
+-                       (draw_resolution_scale_x() * draw_resolution_scale_y())),
++          VkDeviceSize(ScaleAxis(ScaleAxis(xenos::kEdramSizeBytes, draw_resolution_scale_x()),
++                                 draw_resolution_scale_y())),
+           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+           ui::vulkan::util::MemoryPurpose::kDeviceLocal, edram_buffer_, edram_buffer_memory_)) {
+@@ -642,12 +666,15 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+     // Somewhat verification whether resolve_copy_shaders_ is up to date.
+     assert_true(resolve_copy_shader_code.unscaled && resolve_copy_shader_code.unscaled_size_bytes &&
+                 resolve_copy_shader_code.scaled && resolve_copy_shader_code.scaled_size_bytes);
++    bool three_halves = IsScale3_2(draw_resolution_scale_x());
+     VkPipeline resolve_copy_pipeline = ui::vulkan::util::CreateComputePipeline(
+         vulkan_device, resolve_copy_pipeline_layout_,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled
+-                               : resolve_copy_shader_code.unscaled,
+-        draw_resolution_scaled ? resolve_copy_shader_code.scaled_size_bytes
+-                               : resolve_copy_shader_code.unscaled_size_bytes);
++        three_halves           ? resolve_copy_shader_code.scaled_3_2
++        : draw_resolution_scaled ? resolve_copy_shader_code.scaled
++                                 : resolve_copy_shader_code.unscaled,
++        three_halves           ? resolve_copy_shader_code.scaled_3_2_size_bytes
++        : draw_resolution_scaled ? resolve_copy_shader_code.scaled_size_bytes
++                                 : resolve_copy_shader_code.unscaled_size_bytes);
+     if (resolve_copy_pipeline == VK_NULL_HANDLE) {
+       REXGPU_ERROR(
+           "VulkanRenderTargetCache: Failed to create the resolve copy "
+@@ -700,10 +727,25 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+       Shutdown();
+       return false;
+     }
++    // 1.5x has its own variants (resolution_scale.h): the integer ones store
++    // 8-sample runs that can cross a 120-sample tile.
++    bool host_depth_store_3_2 = IsScale3_2(draw_resolution_scale_x());
+     const std::pair<const uint32_t*, size_t> host_depth_store_shaders[] = {
+-        {shaders::host_depth_store_1xmsaa_cs, sizeof(shaders::host_depth_store_1xmsaa_cs)},
+-        {shaders::host_depth_store_2xmsaa_cs, sizeof(shaders::host_depth_store_2xmsaa_cs)},
+-        {shaders::host_depth_store_4xmsaa_cs, sizeof(shaders::host_depth_store_4xmsaa_cs)},
++        host_depth_store_3_2
++            ? std::make_pair(shaders::host_depth_store_1xmsaa_scaled_3_2_cs,
++                             sizeof(shaders::host_depth_store_1xmsaa_scaled_3_2_cs))
++            : std::make_pair(shaders::host_depth_store_1xmsaa_cs,
++                             sizeof(shaders::host_depth_store_1xmsaa_cs)),
++        host_depth_store_3_2
++            ? std::make_pair(shaders::host_depth_store_2xmsaa_scaled_3_2_cs,
++                             sizeof(shaders::host_depth_store_2xmsaa_scaled_3_2_cs))
++            : std::make_pair(shaders::host_depth_store_2xmsaa_cs,
++                             sizeof(shaders::host_depth_store_2xmsaa_cs)),
++        host_depth_store_3_2
++            ? std::make_pair(shaders::host_depth_store_4xmsaa_scaled_3_2_cs,
++                             sizeof(shaders::host_depth_store_4xmsaa_scaled_3_2_cs))
++            : std::make_pair(shaders::host_depth_store_4xmsaa_cs,
++                             sizeof(shaders::host_depth_store_4xmsaa_cs)),
+     };
+     for (size_t i = 0; i < rex::countof(host_depth_store_shaders); ++i) {
+       const std::pair<const uint32_t*, size_t> host_depth_store_shader =
+@@ -882,10 +924,12 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+     }
+     resolve_fsi_clear_32bpp_pipeline_ = ui::vulkan::util::CreateComputePipeline(
+         vulkan_device, resolve_fsi_clear_pipeline_layout_,
+-        draw_resolution_scaled ? shaders::resolve_clear_32bpp_scaled_cs
+-                               : shaders::resolve_clear_32bpp_cs,
+-        draw_resolution_scaled ? sizeof(shaders::resolve_clear_32bpp_scaled_cs)
+-                               : sizeof(shaders::resolve_clear_32bpp_cs));
++        IsScale3_2(draw_resolution_scale_x()) ? shaders::resolve_clear_32bpp_scaled_3_2_cs
++        : draw_resolution_scaled              ? shaders::resolve_clear_32bpp_scaled_cs
++                                              : shaders::resolve_clear_32bpp_cs,
++        IsScale3_2(draw_resolution_scale_x()) ? sizeof(shaders::resolve_clear_32bpp_scaled_3_2_cs)
++        : draw_resolution_scaled              ? sizeof(shaders::resolve_clear_32bpp_scaled_cs)
++                                              : sizeof(shaders::resolve_clear_32bpp_cs));
+     if (resolve_fsi_clear_32bpp_pipeline_ == VK_NULL_HANDLE) {
+       REXGPU_ERROR(
+           "VulkanRenderTargetCache: Failed to create the 32bpp resolve EDRAM "
+@@ -895,10 +939,12 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+     }
+     resolve_fsi_clear_64bpp_pipeline_ = ui::vulkan::util::CreateComputePipeline(
+         vulkan_device, resolve_fsi_clear_pipeline_layout_,
+-        draw_resolution_scaled ? shaders::resolve_clear_64bpp_scaled_cs
+-                               : shaders::resolve_clear_64bpp_cs,
+-        draw_resolution_scaled ? sizeof(shaders::resolve_clear_64bpp_scaled_cs)
+-                               : sizeof(shaders::resolve_clear_64bpp_cs));
++        IsScale3_2(draw_resolution_scale_x()) ? shaders::resolve_clear_64bpp_scaled_3_2_cs
++        : draw_resolution_scaled              ? shaders::resolve_clear_64bpp_scaled_cs
++                                              : shaders::resolve_clear_64bpp_cs,
++        IsScale3_2(draw_resolution_scale_x()) ? sizeof(shaders::resolve_clear_64bpp_scaled_3_2_cs)
++        : draw_resolution_scaled              ? sizeof(shaders::resolve_clear_64bpp_scaled_cs)
++                                              : sizeof(shaders::resolve_clear_64bpp_cs));
+     if (resolve_fsi_clear_64bpp_pipeline_ == VK_NULL_HANDLE) {
+       REXGPU_ERROR(
+           "VulkanRenderTargetCache: Failed to create the 64bpp resolve EDRAM "
+@@ -955,10 +1001,10 @@ bool VulkanRenderTargetCache::Initialize(uint32_t shared_memory_binding_count) {
+     fsi_framebuffer_create_info.attachmentCount = 0;
+     fsi_framebuffer_create_info.pAttachments = nullptr;
+     fsi_framebuffer_create_info.width =
+-        std::min(xenos::kTexture2DCubeMaxWidthHeight * draw_resolution_scale_x(),
++        std::min(ScaleAxis(xenos::kTexture2DCubeMaxWidthHeight, draw_resolution_scale_x()),
+                  device_properties.maxFramebufferWidth);
+     fsi_framebuffer_create_info.height =
+-        std::min(xenos::kTexture2DCubeMaxWidthHeight * draw_resolution_scale_y(),
++        std::min(ScaleAxis(xenos::kTexture2DCubeMaxWidthHeight, draw_resolution_scale_y()),
+                  device_properties.maxFramebufferHeight);
+     fsi_framebuffer_create_info.layers = 1;
+     if (dfn.vkCreateFramebuffer(device, &fsi_framebuffer_create_info, nullptr,
+@@ -2099,9 +2145,10 @@ RenderTargetCache::RenderTarget* VulkanRenderTargetCache::CreateRenderTarget(Ren
+   image_create_info.pNext = nullptr;
+   image_create_info.flags = 0;
+   image_create_info.imageType = VK_IMAGE_TYPE_2D;
+-  image_create_info.extent.width = key.GetWidth() * draw_resolution_scale_x();
++  image_create_info.extent.width = ScaleAxis(key.GetWidth(), draw_resolution_scale_x());
+   image_create_info.extent.height =
+-      GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples) * draw_resolution_scale_y();
++      ScaleAxis(GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples),
++                draw_resolution_scale_y());
+   image_create_info.extent.depth = 1;
+   image_create_info.mipLevels = 1;
+   image_create_info.arrayLayers = 1;
+@@ -2509,9 +2556,9 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
+   // Limiting to the device limit for the case of no attachments, for which
+   // there's no limit imposed by the sizes of the attachments that have been
+   // created successfully.
+-  host_extent.width = std::min(host_extent.width * draw_resolution_scale_x(),
++  host_extent.width = std::min(ScaleAxis(host_extent.width, draw_resolution_scale_x()),
+                                device_properties.maxFramebufferWidth);
+-  host_extent.height = std::min(host_extent.height * draw_resolution_scale_y(),
++  host_extent.height = std::min(ScaleAxis(host_extent.height, draw_resolution_scale_y()),
+                                 device_properties.maxFramebufferHeight);
+   framebuffer_create_info.width = host_extent.width;
+   framebuffer_create_info.height = host_extent.height;
+@@ -2844,8 +2891,9 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+   // Working with unsigned numbers for simplicity now, bitcasting to signed will
+   // be done at texture fetch.
+ 
+-  uint32_t tile_width_samples = xenos::kEdramTileWidthSamples * draw_resolution_scale_x();
+-  uint32_t tile_height_samples = xenos::kEdramTileHeightSamples * draw_resolution_scale_y();
++  uint32_t tile_width_samples = ScaleAxis(xenos::kEdramTileWidthSamples, draw_resolution_scale_x());
++  uint32_t tile_height_samples =
++      ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y());
+ 
+   // Split the destination pixel index into 32bpp tile and 32bpp-tile-relative
+   // pixel index.
+@@ -4802,13 +4850,17 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+     // Assuming the rectangle is already clamped by the setup function from the
+     // common render target cache.
+     resolve_clear_rect.rect.offset.x =
+-        int32_t(resolve_clear_rectangle->x_pixels * draw_resolution_scale_x());
++        int32_t(ScaleAxis(resolve_clear_rectangle->x_pixels, draw_resolution_scale_x()));
+     resolve_clear_rect.rect.offset.y =
+-        int32_t(resolve_clear_rectangle->y_pixels * draw_resolution_scale_y());
++        int32_t(ScaleAxis(resolve_clear_rectangle->y_pixels, draw_resolution_scale_y()));
+     resolve_clear_rect.rect.extent.width =
+-        resolve_clear_rectangle->width_pixels * draw_resolution_scale_x();
++        ScaleAxis(resolve_clear_rectangle->x_pixels + resolve_clear_rectangle->width_pixels,
++                  draw_resolution_scale_x()) -
++        ScaleAxis(resolve_clear_rectangle->x_pixels, draw_resolution_scale_x());
+     resolve_clear_rect.rect.extent.height =
+-        resolve_clear_rectangle->height_pixels * draw_resolution_scale_y();
++        ScaleAxis(resolve_clear_rectangle->y_pixels + resolve_clear_rectangle->height_pixels,
++                  draw_resolution_scale_y()) -
++        ScaleAxis(resolve_clear_rectangle->y_pixels, draw_resolution_scale_y());
+     resolve_clear_rect.baseArrayLayer = 0;
+     resolve_clear_rect.layerCount = 1;
+   }
+@@ -5225,13 +5277,17 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+             const Transfer::Rectangle& stencil_clear_rectangle =
+                 transfer_stencil_clear_rectangles[j];
+             stencil_clear_rect_write_ptr->rect.offset.x =
+-                int32_t(stencil_clear_rectangle.x_pixels * draw_resolution_scale_x());
++                int32_t(ScaleAxis(stencil_clear_rectangle.x_pixels, draw_resolution_scale_x()));
+             stencil_clear_rect_write_ptr->rect.offset.y =
+-                int32_t(stencil_clear_rectangle.y_pixels * draw_resolution_scale_y());
++                int32_t(ScaleAxis(stencil_clear_rectangle.y_pixels, draw_resolution_scale_y()));
+             stencil_clear_rect_write_ptr->rect.extent.width =
+-                stencil_clear_rectangle.width_pixels * draw_resolution_scale_x();
++                ScaleAxis(stencil_clear_rectangle.x_pixels + stencil_clear_rectangle.width_pixels,
++                          draw_resolution_scale_x()) -
++                ScaleAxis(stencil_clear_rectangle.x_pixels, draw_resolution_scale_x());
+             stencil_clear_rect_write_ptr->rect.extent.height =
+-                stencil_clear_rectangle.height_pixels * draw_resolution_scale_y();
++                ScaleAxis(stencil_clear_rectangle.y_pixels + stencil_clear_rectangle.height_pixels,
++                          draw_resolution_scale_y()) -
++                ScaleAxis(stencil_clear_rectangle.y_pixels, draw_resolution_scale_y());
+             stencil_clear_rect_write_ptr->baseArrayLayer = 0;
+             stencil_clear_rect_write_ptr->layerCount = 1;
+             ++stencil_clear_rect_write_ptr;
+@@ -5253,8 +5309,10 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+       transfer_viewport.minDepth = 0.0f;
+       transfer_viewport.maxDepth = 1.0f;
+       command_processor_.SetViewport(transfer_viewport);
+-      float pixels_to_ndc_x = (2.0f / transfer_viewport.width) * float(draw_resolution_scale_x());
+-      float pixels_to_ndc_y = (2.0f / transfer_viewport.height) * float(draw_resolution_scale_y());
++      float pixels_to_ndc_x =
++          (2.0f / transfer_viewport.width) * ScaleAxisFactor(draw_resolution_scale_x());
++      float pixels_to_ndc_y =
++          (2.0f / transfer_viewport.height) * ScaleAxisFactor(draw_resolution_scale_y());
+       VkRect2D transfer_scissor;
+       transfer_scissor.offset.x = 0;
+       transfer_scissor.offset.y = 0;
+@@ -5765,14 +5823,15 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+   spv::Id global_invocation_id = builder.createLoad(input_global_invocation_id, spv::NoPrecision);
+   spv::Id rectangle_sample_x = builder.createCompositeExtract(global_invocation_id, type_uint, 0);
+   uint32_t tile_width =
+-      (xenos::kEdramTileWidthSamples >> uint32_t(format_is_64bpp)) * draw_resolution_scale_x();
++      ScaleAxis(xenos::kEdramTileWidthSamples >> uint32_t(format_is_64bpp),
++                draw_resolution_scale_x());
+   spv::Id const_tile_width = builder.makeUintConstant(tile_width);
+   spv::Id rectangle_tile_index_x =
+       builder.createBinOp(spv::OpUDiv, type_uint, rectangle_sample_x, const_tile_width);
+   spv::Id tile_sample_x =
+       builder.createBinOp(spv::OpUMod, type_uint, rectangle_sample_x, const_tile_width);
+   spv::Id rectangle_sample_y = builder.createCompositeExtract(global_invocation_id, type_uint, 1);
+-  uint32_t tile_height = xenos::kEdramTileHeightSamples * draw_resolution_scale_y();
++  uint32_t tile_height = ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y());
+   spv::Id const_tile_height = builder.makeUintConstant(tile_height);
+   spv::Id rectangle_tile_index_y =
+       builder.createBinOp(spv::OpUDiv, type_uint, rectangle_sample_y, const_tile_height);
+@@ -6390,12 +6449,13 @@ bool VulkanRenderTargetCache::DumpRenderTargets(uint32_t dump_base, uint32_t dum
+       }
+       command_processor_.SubmitBarriers(true);
+       command_buffer.CmdVkDispatch(
+-          (draw_resolution_scale_x() *
+-               (xenos::kEdramTileWidthSamples >> uint32_t(rt_key.Is64bpp())) *
++          (ScaleAxis(xenos::kEdramTileWidthSamples >> uint32_t(rt_key.Is64bpp()),
++                     draw_resolution_scale_x()) *
+                dispatch.width_tiles +
+            (kDumpSamplesPerGroupX - 1)) /
+               kDumpSamplesPerGroupX,
+-          (draw_resolution_scale_y() * xenos::kEdramTileHeightSamples * dispatch.height_tiles +
++          (ScaleAxis(xenos::kEdramTileHeightSamples, draw_resolution_scale_y()) *
++               dispatch.height_tiles +
+            (kDumpSamplesPerGroupY - 1)) /
+               kDumpSamplesPerGroupY,
+           1);
+diff --git a/src/graphics/vulkan/texture_cache.cpp b/src/graphics/vulkan/texture_cache.cpp
+index 8d680b5..5c6da12 100644
+--- a/src/graphics/vulkan/texture_cache.cpp
++++ b/src/graphics/vulkan/texture_cache.cpp
+@@ -35,6 +35,7 @@
+ #include <rex/ui/vulkan/mem_alloc.h>
+ #include <rex/ui/vulkan/ui_samplers.h>
+ #include <rex/ui/vulkan/util.h>
++#include <rex/graphics/util/resolution_scale.h>
+ 
+ REXCVAR_DEFINE_BOOL(non_seamless_cube_map, false, "GPU", "Use non-seamless cube map sampling");
+ 
+@@ -57,20 +58,27 @@ namespace rex::graphics::vulkan {
+ namespace shaders {
+ #include "../shaders/vulkan_spirv/texture_load_128bpb_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_128bpb_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_128bpb_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_16bpb_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_16bpb_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_16bpb_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_32bpb_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_32bpb_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_32bpb_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_64bpb_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_64bpb_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_64bpb_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_8bpb_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_8bpb_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_8bpb_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_bgrg8_rgb8_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_ctx1_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_depth_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_depth_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_depth_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_depth_unorm_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_depth_unorm_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_dxn_rg8_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_dxt1_rgba8_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_dxt3_rgba8_cs.h"
+@@ -81,32 +89,46 @@ namespace shaders {
+ #include "../shaders/vulkan_spirv/texture_load_gbgr8_rgb8_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_snorm_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_snorm_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r10g11b11_rgba16_snorm_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_snorm_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_snorm_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r11g11b10_rgba16_snorm_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r16_snorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r16_snorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r16_snorm_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r16_unorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r16_unorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r16_unorm_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r4g4b4a4_a4r4g4b4_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r4g4b4a4_a4r4g4b4_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r4g4b4a4_a4r4g4b4_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g5b5a1_b5g5r5a1_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g5b5a1_b5g5r5a1_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r5g5b5a1_b5g5r5a1_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g5b6_b5g6r5_swizzle_rbga_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g6b5_b5g6r5_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_r5g6b5_b5g6r5_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_r5g6b5_b5g6r5_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rg16_snorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rg16_snorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_rg16_snorm_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rg16_unorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rg16_unorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_rg16_unorm_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rgba16_snorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rgba16_snorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_rgba16_snorm_float_scaled_3_2_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rgba16_unorm_float_cs.h"
+ #include "../shaders/vulkan_spirv/texture_load_rgba16_unorm_float_scaled_cs.h"
++#include "../shaders/vulkan_spirv/texture_load_rgba16_unorm_float_scaled_3_2_cs.h"
+ }  // namespace shaders
+ 
+ namespace {
+@@ -1095,8 +1117,10 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
+   if (height_unscaled_out) {
+     *height_unscaled_out = key.GetHeight();
+   }
+-  width_scaled_out = key.GetWidth() * (key.scaled_resolve ? draw_resolution_scale_x() : 1);
+-  height_scaled_out = key.GetHeight() * (key.scaled_resolve ? draw_resolution_scale_y() : 1);
++  width_scaled_out = key.scaled_resolve ? ScaleAxis(key.GetWidth(), draw_resolution_scale_x())
++                                        : key.GetWidth();
++  height_scaled_out = key.scaled_resolve ? ScaleAxis(key.GetHeight(), draw_resolution_scale_y())
++                                         : key.GetHeight();
+   format_out = key.format;
+   return texture_view;
+ }
+@@ -1223,8 +1247,10 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+   image_create_info.extent.width = key.GetWidth();
+   image_create_info.extent.height = key.GetHeight();
+   if (key.scaled_resolve) {
+-    image_create_info.extent.width *= draw_resolution_scale_x();
+-    image_create_info.extent.height *= draw_resolution_scale_y();
++    image_create_info.extent.width =
++        ScaleAxis(image_create_info.extent.width, draw_resolution_scale_x());
++    image_create_info.extent.height =
++        ScaleAxis(image_create_info.extent.height, draw_resolution_scale_y());
+   }
+   image_create_info.extent.depth = is_3d ? depth_or_array_size : 1;
+   image_create_info.mipLevels = key.mip_max_level + 1;
+@@ -1368,6 +1394,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+   uint32_t level_stored_last = std::min(level_last, level_packed);
+   uint32_t texture_resolution_scale_x = texture_key.scaled_resolve ? draw_resolution_scale_x() : 1;
+   uint32_t texture_resolution_scale_y = texture_key.scaled_resolve ? draw_resolution_scale_y() : 1;
++  // texture_resolution_scale_x/y go to the shader as is (3 for 1.5x); sizes go
++  // through ScaleAxis, the scaled buffer layout through StorageAxis.
++  uint32_t texture_storage_scale_area =
++      StorageAxis(texture_resolution_scale_x) * StorageAxis(texture_resolution_scale_y);
+ 
+   // The loop counter can mean two things depending on whether the packed mip
+   // tail is stored as mip 0, because in this case, it would be ambiguous since
+@@ -1431,12 +1461,12 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+       level_guest_z_extent_texels = std::max(depth >> level, UINT32_C(1));
+     }
+     level_host_layout.x_pitch_blocks =
+-        rex::round_up((level_guest_x_extent_texels_unscaled * texture_resolution_scale_x +
++        rex::round_up((ScaleAxis(level_guest_x_extent_texels_unscaled, texture_resolution_scale_x) +
+                        (host_block_width - 1)) /
+                           host_block_width,
+                       host_x_blocks_per_thread);
+     level_host_layout.y_pitch_blocks =
+-        (level_guest_y_extent_texels_unscaled * texture_resolution_scale_y +
++        (ScaleAxis(level_guest_y_extent_texels_unscaled, texture_resolution_scale_y) +
+          (host_block_height - 1)) /
+         host_block_height;
+     level_host_layout.slice_size_bytes =
+@@ -1622,8 +1652,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+     // TODO(Triang3l): guest_offset relative to the storage buffer origin.
+     load_constants.guest_offset = 0;
+     if (!is_base) {
+-      load_constants.guest_offset += guest_layout.mip_offsets_bytes[level] *
+-                                     (texture_resolution_scale_x * texture_resolution_scale_y);
++      load_constants.guest_offset +=
++          guest_layout.mip_offsets_bytes[level] * texture_storage_scale_area;
+     }
+     const texture_util::TextureGuestLayout::Level& level_guest_layout =
+         is_base ? guest_layout.base : guest_layout.mips[level];
+@@ -1652,9 +1682,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+       level_depth = std::max(depth >> level, UINT32_C(1));
+     }
+     load_constants.size_blocks[0] =
+-        (level_width + (block_width - 1)) / block_width * texture_resolution_scale_x;
++        ScaleAxis((level_width + (block_width - 1)) / block_width, texture_resolution_scale_x);
+     load_constants.size_blocks[1] =
+-        (level_height + (block_height - 1)) / block_height * texture_resolution_scale_y;
++        ScaleAxis((level_height + (block_height - 1)) / block_height, texture_resolution_scale_y);
+     load_constants.size_blocks[2] = level_depth;
+     load_constants.height_texels = level_height;
+ 
+@@ -1675,8 +1705,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+                                       sizeof(load_constants), &load_constants);
+ 
+     uint32_t level_array_slice_stride_bytes_scaled =
+-        level_guest_layout.array_slice_stride_bytes *
+-        (texture_resolution_scale_x * texture_resolution_scale_y);
++        level_guest_layout.array_slice_stride_bytes * texture_storage_scale_area;
+     for (uint32_t slice = 0; slice < array_size; ++slice) {
+       if (slice != 0) {
+         command_buffer.CmdVkPushConstants(load_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT,
+@@ -1785,9 +1814,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+         level_depth = std::max(depth >> level, UINT32_C(1));
+       }
+       load_constants_float_convert.size_blocks[0] =
+-          (level_width + (block_width - 1)) / block_width * texture_resolution_scale_x;
++          ScaleAxis((level_width + (block_width - 1)) / block_width, texture_resolution_scale_x);
+       load_constants_float_convert.size_blocks[1] =
+-          (level_height + (block_height - 1)) / block_height * texture_resolution_scale_y;
++          ScaleAxis((level_height + (block_height - 1)) / block_height, texture_resolution_scale_y);
+       load_constants_float_convert.size_blocks[2] = level_depth;
+       load_constants_float_convert.height_texels = level_height;
+ 
+@@ -1871,8 +1900,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+       texture_util::GetPackedMipOffset(width, height, depth, guest_format, level,
+                                        level_offset_blocks_x, level_offset_blocks_y,
+                                        level_offset_z);
+-      uint32_t level_offset_host_blocks_x = texture_resolution_scale_x * level_offset_blocks_x;
+-      uint32_t level_offset_host_blocks_y = texture_resolution_scale_y * level_offset_blocks_y;
++      uint32_t level_offset_host_blocks_x =
++          ScaleAxis(level_offset_blocks_x, texture_resolution_scale_x);
++      uint32_t level_offset_host_blocks_y =
++          ScaleAxis(level_offset_blocks_y, texture_resolution_scale_y);
+       if (!host_format.block_compressed) {
+         level_offset_host_blocks_x *= block_width;
+         level_offset_host_blocks_y *= block_height;
+@@ -1894,9 +1925,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+     copy_region.imageOffset.y = 0;
+     copy_region.imageOffset.z = 0;
+     copy_region.imageExtent.width =
+-        std::max((width * texture_resolution_scale_x) >> level, UINT32_C(1));
++        std::max(ScaleAxis(width, texture_resolution_scale_x) >> level, UINT32_C(1));
+     copy_region.imageExtent.height =
+-        std::max((height * texture_resolution_scale_y) >> level, UINT32_C(1));
++        std::max(ScaleAxis(height, texture_resolution_scale_y) >> level, UINT32_C(1));
+     copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
+   }
+ 
+@@ -1909,8 +1940,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+     int softness_passes = REXCVAR_GET(shadow_softness);
+     if (softness_passes > 0) {
+       SoftenDepthShadowLevel0(vulkan_texture,
+-                              std::max(width * texture_resolution_scale_x, UINT32_C(1)),
+-                              std::max(height * texture_resolution_scale_y, UINT32_C(1)),
++                              std::max(ScaleAxis(width, texture_resolution_scale_x), UINT32_C(1)),
++                              std::max(ScaleAxis(height, texture_resolution_scale_y), UINT32_C(1)),
+                               softness_passes);
+     }
+   }
+@@ -2333,7 +2364,8 @@ VulkanTextureCache::VulkanTextureCache(const RegisterFile& register_file,
+ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
+   assert_true(IsDrawResolutionScaled());
+ 
+-  uint64_t scale_area = uint64_t(draw_resolution_scale_x()) * uint64_t(draw_resolution_scale_y());
++  uint64_t scale_area = uint64_t(StorageAxis(draw_resolution_scale_x())) *
++                        uint64_t(StorageAxis(draw_resolution_scale_y()));
+   scaled_resolve_buffer_size_ = uint64_t(SharedMemory::kBufferSize) * scale_area;
+ 
+   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+@@ -2438,7 +2470,8 @@ bool VulkanTextureCache::GetScaledResolveRange(uint32_t start_unscaled, uint32_t
+     return false;
+   }
+ 
+-  uint64_t scale_area = uint64_t(draw_resolution_scale_x()) * uint64_t(draw_resolution_scale_y());
++  uint64_t scale_area = uint64_t(StorageAxis(draw_resolution_scale_x())) *
++                        uint64_t(StorageAxis(draw_resolution_scale_y()));
+   uint64_t start_scaled = uint64_t(start_unscaled) * scale_area;
+   uint64_t length_scaled = uint64_t(length_unscaled) * scale_area;
+   uint64_t alignment = uint64_t(1) << length_scaled_alignment_log2;
+@@ -3101,65 +3134,50 @@ bool VulkanTextureCache::Initialize() {
+   load_shader_code[kLoadShaderIndexDepthFloat] = std::make_pair(
+       shaders::texture_load_depth_float_cs, sizeof(shaders::texture_load_depth_float_cs));
+   std::pair<const uint32_t*, size_t> load_shader_code_scaled[kLoadShaderCount] = {};
++  // 1.5x has its own shader variants (resolution_scale.h).
++  bool three_halves = IsScale3_2(draw_resolution_scale_x());
++#define REX_SCALED_SHADER(name)                                                          \
++  (three_halves                                                                          \
++       ? std::make_pair(shaders::name##_scaled_3_2_cs, sizeof(shaders::name##_scaled_3_2_cs)) \
++       : std::make_pair(shaders::name##_scaled_cs, sizeof(shaders::name##_scaled_cs)))
+   if (IsDrawResolutionScaled()) {
+-    load_shader_code_scaled[kLoadShaderIndex8bpb] = std::make_pair(
+-        shaders::texture_load_8bpb_scaled_cs, sizeof(shaders::texture_load_8bpb_scaled_cs));
+-    load_shader_code_scaled[kLoadShaderIndex16bpb] = std::make_pair(
+-        shaders::texture_load_16bpb_scaled_cs, sizeof(shaders::texture_load_16bpb_scaled_cs));
+-    load_shader_code_scaled[kLoadShaderIndex32bpb] = std::make_pair(
+-        shaders::texture_load_32bpb_scaled_cs, sizeof(shaders::texture_load_32bpb_scaled_cs));
+-    load_shader_code_scaled[kLoadShaderIndex64bpb] = std::make_pair(
+-        shaders::texture_load_64bpb_scaled_cs, sizeof(shaders::texture_load_64bpb_scaled_cs));
+-    load_shader_code_scaled[kLoadShaderIndex128bpb] = std::make_pair(
+-        shaders::texture_load_128bpb_scaled_cs, sizeof(shaders::texture_load_128bpb_scaled_cs));
++    load_shader_code_scaled[kLoadShaderIndex8bpb] = REX_SCALED_SHADER(texture_load_8bpb);
++    load_shader_code_scaled[kLoadShaderIndex16bpb] = REX_SCALED_SHADER(texture_load_16bpb);
++    load_shader_code_scaled[kLoadShaderIndex32bpb] = REX_SCALED_SHADER(texture_load_32bpb);
++    load_shader_code_scaled[kLoadShaderIndex64bpb] = REX_SCALED_SHADER(texture_load_64bpb);
++    load_shader_code_scaled[kLoadShaderIndex128bpb] = REX_SCALED_SHADER(texture_load_128bpb);
+     load_shader_code_scaled[kLoadShaderIndexR5G5B5A1ToB5G5R5A1] =
+-        std::make_pair(shaders::texture_load_r5g5b5a1_b5g5r5a1_scaled_cs,
+-                       sizeof(shaders::texture_load_r5g5b5a1_b5g5r5a1_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r5g5b5a1_b5g5r5a1);
+     load_shader_code_scaled[kLoadShaderIndexR5G6B5ToB5G6R5] =
+-        std::make_pair(shaders::texture_load_r5g6b5_b5g6r5_scaled_cs,
+-                       sizeof(shaders::texture_load_r5g6b5_b5g6r5_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r5g6b5_b5g6r5);
+     load_shader_code_scaled[kLoadShaderIndexR5G5B6ToB5G6R5WithRBGASwizzle] =
+-        std::make_pair(shaders::texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled_cs,
+-                       sizeof(shaders::texture_load_r5g5b6_b5g6r5_swizzle_rbga_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r5g5b6_b5g6r5_swizzle_rbga);
+     load_shader_code_scaled[kLoadShaderIndexRGBA4ToARGB4] =
+-        std::make_pair(shaders::texture_load_r4g4b4a4_a4r4g4b4_scaled_cs,
+-                       sizeof(shaders::texture_load_r4g4b4a4_a4r4g4b4_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r4g4b4a4_a4r4g4b4);
+     load_shader_code_scaled[kLoadShaderIndexR10G11B11ToRGBA16] =
+-        std::make_pair(shaders::texture_load_r10g11b11_rgba16_scaled_cs,
+-                       sizeof(shaders::texture_load_r10g11b11_rgba16_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r10g11b11_rgba16);
+     load_shader_code_scaled[kLoadShaderIndexR10G11B11ToRGBA16SNorm] =
+-        std::make_pair(shaders::texture_load_r10g11b11_rgba16_snorm_scaled_cs,
+-                       sizeof(shaders::texture_load_r10g11b11_rgba16_snorm_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r10g11b11_rgba16_snorm);
+     load_shader_code_scaled[kLoadShaderIndexR11G11B10ToRGBA16] =
+-        std::make_pair(shaders::texture_load_r11g11b10_rgba16_scaled_cs,
+-                       sizeof(shaders::texture_load_r11g11b10_rgba16_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r11g11b10_rgba16);
+     load_shader_code_scaled[kLoadShaderIndexR11G11B10ToRGBA16SNorm] =
+-        std::make_pair(shaders::texture_load_r11g11b10_rgba16_snorm_scaled_cs,
+-                       sizeof(shaders::texture_load_r11g11b10_rgba16_snorm_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r11g11b10_rgba16_snorm);
+     load_shader_code_scaled[kLoadShaderIndexR16UNormToFloat] =
+-        std::make_pair(shaders::texture_load_r16_unorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_r16_unorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r16_unorm_float);
+     load_shader_code_scaled[kLoadShaderIndexR16SNormToFloat] =
+-        std::make_pair(shaders::texture_load_r16_snorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_r16_snorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_r16_snorm_float);
+     load_shader_code_scaled[kLoadShaderIndexRG16UNormToFloat] =
+-        std::make_pair(shaders::texture_load_rg16_unorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_rg16_unorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_rg16_unorm_float);
+     load_shader_code_scaled[kLoadShaderIndexRG16SNormToFloat] =
+-        std::make_pair(shaders::texture_load_rg16_snorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_rg16_snorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_rg16_snorm_float);
+     load_shader_code_scaled[kLoadShaderIndexRGBA16UNormToFloat] =
+-        std::make_pair(shaders::texture_load_rgba16_unorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_rgba16_unorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_rgba16_unorm_float);
+     load_shader_code_scaled[kLoadShaderIndexRGBA16SNormToFloat] =
+-        std::make_pair(shaders::texture_load_rgba16_snorm_float_scaled_cs,
+-                       sizeof(shaders::texture_load_rgba16_snorm_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_rgba16_snorm_float);
+     load_shader_code_scaled[kLoadShaderIndexDepthUnorm] =
+-        std::make_pair(shaders::texture_load_depth_unorm_scaled_cs,
+-                       sizeof(shaders::texture_load_depth_unorm_scaled_cs));
++        REX_SCALED_SHADER(texture_load_depth_unorm);
+     load_shader_code_scaled[kLoadShaderIndexDepthFloat] =
+-        std::make_pair(shaders::texture_load_depth_float_scaled_cs,
+-                       sizeof(shaders::texture_load_depth_float_scaled_cs));
++        REX_SCALED_SHADER(texture_load_depth_float);
+   }
+ 
+   for (size_t i = 0; i < kLoadShaderCount; ++i) {

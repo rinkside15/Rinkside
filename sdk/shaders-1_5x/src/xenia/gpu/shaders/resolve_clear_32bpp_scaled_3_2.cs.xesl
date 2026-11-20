@@ -1,0 +1,2 @@
+#define XE_RESOLVE_3_2_CLEAR_64BPP 0
+#include "resolve_clear_3_2.xesli"

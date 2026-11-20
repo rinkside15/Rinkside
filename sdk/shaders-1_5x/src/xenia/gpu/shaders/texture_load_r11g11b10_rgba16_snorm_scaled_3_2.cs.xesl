@@ -1,0 +1,2 @@
+#define XE_RESOLUTION_SCALE_3_2
+#include "texture_load_r11g11b10_rgba16_snorm_scaled.cs.xesl"

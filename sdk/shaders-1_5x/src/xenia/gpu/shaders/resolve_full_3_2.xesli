@@ -1,0 +1,165 @@
+// 1.5x (3/2) resolve with format conversion, any destination size.
+//
+// Before including, define XE_RESOLVE_3_2_DEST_BPP_LOG2 (0...4). The resolution
+// scale field holds 3, read as 3/2 (see texture_address.xesli and SPEC_1_5X.md):
+// - EDRAM side: 120x24-sample tiles, read one pixel pair at a time (an even pixel
+//   pair never crosses a tile at 1.5x, wider runs can).
+// - Destination: 2x layout of the scaled resolve buffer. Host pixels 6k...6k+5
+//   (absolute) fill exactly the 2x storage positions 8k...8k+7, so one thread
+//   does 6 host pixels and writes whole 8-position runs, never sharing a store
+//   with another thread. Positions 8k+1 and 8k+5 belong to no host pixel; they get
+//   a copy of their left neighbour.
+// 1 thread = 6 host pixels of one row. Dispatch: ceil(width * 3 / 2 / 6) x
+// (height * 3 / 2) threads, 16x4 per group: the host height (12 rows per 8 guest
+// rows) is always a multiple of 4, so no thread is past the bottom.
+
+#define XE_RESOLUTION_SCALE_3_2
+#define XE_RESOLVE_RESOLUTION_SCALED
+#include "endian.xesli"
+#include "pixel_formats.xesli"
+#define XE_RESOLVE_COPY_EDRAM_IS_UINT_VECTOR_BUFFER
+#include "resolve.xesli"
+
+#if XE_RESOLVE_3_2_DEST_BPP_LOG2 <= 1
+  #define XE_RESOLVE_3_2_DEST_TYPE uint2_xe
+  #define XE_RESOLVE_3_2_DEST_ELEMENT_LOG2 3u
+#else
+  #define XE_RESOLVE_3_2_DEST_TYPE uint4_xe
+  #define XE_RESOLVE_3_2_DEST_ELEMENT_LOG2 4u
+#endif
+
+array_buffer_wo_declare_xe(XE_RESOLVE_3_2_DEST_TYPE, xe_resolve_dest, set=1,
+                           binding=0, u0, space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_RESOLVE_PUSH_CONST_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(XE_RESOLVE_3_2_DEST_TYPE, xe_resolve_dest,
+                             buffer(1))
+  entry_binding_next_xe
+  XE_RESOLVE_COPY_EDRAM_BINDING
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  XeResolveInfo resolve_info = XeResolveGetInfo(pass_push_consts_xe);
+  uint2_xe pixel_index = in_global_thread_id_xe.xy * uint2_xe(6u, 1u);
+  // Group height can't cross resolve granularity (12 host rows at 1.5x).
+  dont_flatten_xe
+  if (pixel_index.x >= resolve_info.width_host_3_2) {
+    return;
+  }
+  float4_xe pixel_0, pixel_1, pixel_2, pixel_3, pixel_4, pixel_5;
+  XeResolveLoad2RGBAColors(
+      pass_uint_vector_buffer_xe(xe_resolve_edram)
+      pass_next_after_uint_vector_buffer_xe
+      resolve_info,
+      XeResolveColorCopySourcePixelAddressIntsYHalfPixelOffsetFilling(
+          resolve_info, pixel_index),
+      pixel_0, pixel_1);
+  XeResolveLoad2RGBAColors(
+      pass_uint_vector_buffer_xe(xe_resolve_edram)
+      pass_next_after_uint_vector_buffer_xe
+      resolve_info,
+      XeResolveColorCopySourcePixelAddressIntsYHalfPixelOffsetFilling(
+          resolve_info, pixel_index + uint2_xe(2u, 0u)),
+      pixel_2, pixel_3);
+  XeResolveLoad2RGBAColors(
+      pass_uint_vector_buffer_xe(xe_resolve_edram)
+      pass_next_after_uint_vector_buffer_xe
+      resolve_info,
+      XeResolveColorCopySourcePixelAddressIntsYHalfPixelOffsetFilling(
+          resolve_info, pixel_index + uint2_xe(4u, 0u)),
+      pixel_4, pixel_5);
+  // Storage positions 0...7 hold host pixels 0, (0), 1, 2, 3, (3), 4, 5.
+  uint2_xe storage = XeResolutionScale3_2HostToStorage(
+      pixel_index + resolve_info.dest_xy_offset_scaled);
+  #if XE_RESOLVE_3_2_DEST_BPP_LOG2 == 0
+    // 8 bytes: all 8 positions in one store.
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info, storage, 0u) >> 3u,
+        uint2_xe(XePackR8G8B8A8UNorm(float4_xe(pixel_0.x, pixel_0.x,
+                                               pixel_1.x, pixel_2.x)),
+                 XePackR8G8B8A8UNorm(float4_xe(pixel_3.x, pixel_3.x,
+                                               pixel_4.x, pixel_5.x))));
+  #elif XE_RESOLVE_3_2_DEST_BPP_LOG2 == 1
+    // 8 bytes = 4 positions per store.
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info, storage, 1u) >> 3u,
+        XeEndianSwap16(XePack16bpp4PixelsInUInt2(pixel_0, pixel_0, pixel_1,
+                                                 pixel_2,
+                                                 resolve_info.dest_format),
+                       resolve_info.dest_endian_128));
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info,
+                                       storage + uint2_xe(4u, 0u), 1u) >> 3u,
+        XeEndianSwap16(XePack16bpp4PixelsInUInt2(pixel_3, pixel_3, pixel_4,
+                                                 pixel_5,
+                                                 resolve_info.dest_format),
+                       resolve_info.dest_endian_128));
+  #elif XE_RESOLVE_3_2_DEST_BPP_LOG2 == 2
+    // 16 bytes = 4 positions per store.
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info, storage, 2u) >> 4u,
+        XeEndianSwap32(XePack32bpp4Pixels(pixel_0, pixel_0, pixel_1, pixel_2,
+                                          resolve_info.dest_format),
+                       resolve_info.dest_endian_128));
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info,
+                                       storage + uint2_xe(4u, 0u), 2u) >> 4u,
+        XeEndianSwap32(XePack32bpp4Pixels(pixel_3, pixel_3, pixel_4, pixel_5,
+                                          resolve_info.dest_format),
+                       resolve_info.dest_endian_128));
+  #elif XE_RESOLVE_3_2_DEST_BPP_LOG2 == 3
+    // 16 bytes = 2 positions per store.
+    uint4_xe packed_01, packed_23;
+    XePack64bpp4Pixels(pixel_0, pixel_0, pixel_1, pixel_2,
+                       resolve_info.dest_format, packed_01, packed_23);
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info, storage, 3u) >> 4u,
+        XeEndianSwap64(packed_01, resolve_info.dest_endian_128));
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info,
+                                       storage + uint2_xe(2u, 0u), 3u) >> 4u,
+        XeEndianSwap64(packed_23, resolve_info.dest_endian_128));
+    XePack64bpp4Pixels(pixel_3, pixel_3, pixel_4, pixel_5,
+                       resolve_info.dest_format, packed_01, packed_23);
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info,
+                                       storage + uint2_xe(4u, 0u), 3u) >> 4u,
+        XeEndianSwap64(packed_01, resolve_info.dest_endian_128));
+    array_buffer_store_xe(
+        xe_resolve_dest,
+        XeResolve3_2DestStorageAddress(resolve_info,
+                                       storage + uint2_xe(6u, 0u), 3u) >> 4u,
+        XeEndianSwap64(packed_23, resolve_info.dest_endian_128));
+  #else
+    // 16 bytes = 1 position per store.
+    #define XE_RESOLVE_3_2_STORE_128(position, pixel)                         \
+      array_buffer_store_xe(                                                  \
+          xe_resolve_dest,                                                    \
+          XeResolve3_2DestStorageAddress(                                     \
+              resolve_info, storage + uint2_xe(position, 0u), 4u) >> 4u,      \
+          XeEndianSwap128(float_bits_to_uint_xe(pixel),                       \
+                          resolve_info.dest_endian_128));
+    XE_RESOLVE_3_2_STORE_128(0u, pixel_0)
+    XE_RESOLVE_3_2_STORE_128(1u, pixel_0)
+    XE_RESOLVE_3_2_STORE_128(2u, pixel_1)
+    XE_RESOLVE_3_2_STORE_128(3u, pixel_2)
+    XE_RESOLVE_3_2_STORE_128(4u, pixel_3)
+    XE_RESOLVE_3_2_STORE_128(5u, pixel_3)
+    XE_RESOLVE_3_2_STORE_128(6u, pixel_4)
+    XE_RESOLVE_3_2_STORE_128(7u, pixel_5)
+  #endif
+}
+entry_code_end_compute_xe

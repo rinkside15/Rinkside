@@ -1,0 +1,146 @@
+// 1.5x (3/2) host depth store: copies host depth render target samples to the
+// EDRAM buffer, for the host render target path. Define XE_HOST_DEPTH_STORE_3_2_MSAA
+// (0 = 1x, 1 = 2x, 2 = 4x) first.
+//
+// Same work per thread as host_depth_store_*xmsaa.cs.xesl (8 samples in a row), but
+// the two 4-sample halves are addressed separately: at 1.5x the rectangle starts at
+// multiples of 12 pixels, so an 8-sample run can cross a 120-sample tile, while an
+// aligned 4-sample run can't. Halves past the rectangle width are skipped. 16x4
+// threads per group: host rows are 12 per 8 guest rows, a multiple of 4.
+// Dispatch: ceil(host samples wide / 128) x (host sample rows / 4) groups.
+
+#define XE_RESOLUTION_SCALE_3_2
+#include "edram.xesli"
+#include "host_depth_store.xesli"
+
+array_buffer_wo_declare_xe(uint4_xe, xe_host_depth_store_dest, set=0, binding=0,
+                           u0, space0)
+#define LOCAL_SIZE_X_XE 16
+#define LOCAL_SIZE_Y_XE 4
+#define LOCAL_SIZE_Z_XE 1
+entry_bindings_begin_compute_xe
+  XE_HOST_DEPTH_STORE_PUSH_CONSTANTS_BINDING
+  entry_binding_next_xe
+  array_buffer_wo_binding_xe(uint4_xe, xe_host_depth_store_dest, buffer(1))
+  entry_binding_next_xe
+  #if XE_HOST_DEPTH_STORE_3_2_MSAA == 0
+    texture_xe(texture_2d_xe, xe_host_depth_store_source, set=1, binding=0, t0,
+               space0, texture(0))
+  #else
+    texture_xe(texture_2d_ms_xe, xe_host_depth_store_source, set=1, binding=0,
+               t0, space0, texture(0))
+  #endif
+entry_bindings_end_inputs_begin_compute_xe
+  entry_in_global_thread_id_xe
+entry_inputs_end_code_begin_compute_xe
+{
+  uint rect_constant = push_const_xe(xe_host_depth_store_rectangle);
+  uint rt_constant = push_const_xe(xe_host_depth_store_render_target);
+  // 3, read as 3/2 by XeEdramOffsetInts with XE_RESOLUTION_SCALE_3_2.
+  uint2_xe resolution_scale = XeHostDepthStoreRTResolutionScale(rt_constant);
+  uint width_pixels = XeHostDepthStoreRectUnscaledWidthDiv8(rect_constant) * 12u;
+  uint2_xe origin =
+      (XeHostDepthStoreRectUnscaledOrigin(rect_constant) * 3u) >> 1u;
+  uint pitch_tiles = XeHostDepthStoreRTPitchTiles(rt_constant);
+  uint half_index;
+  #if XE_HOST_DEPTH_STORE_3_2_MSAA == 0
+    // 8 pixels per thread.
+    uint first_pixel = in_global_thread_id_xe.x << 3u;
+    dont_flatten_xe
+    if (first_pixel >= width_pixels) {
+      return;
+    }
+    int2_xe pixel_index =
+        int2_xe(origin + uint2_xe(first_pixel, in_global_thread_id_xe.y));
+    unroll_xe for (half_index = 0u; half_index < 2u; ++half_index) {
+      if (first_pixel + (half_index << 2u) < width_pixels) {
+        int2_xe p = pixel_index + int2_xe(int(half_index << 2u), 0);
+        array_buffer_store_xe(
+            xe_host_depth_store_dest,
+            XeEdramOffsetInts(uint2_xe(p), 0u, false, pitch_tiles,
+                              kXenosMsaaSamples_1X, false, 0u, 0u,
+                              resolution_scale) >> 2u,
+            float_bits_to_uint_xe(float4_xe(
+                texel_fetch_2d_xe(xe_host_depth_store_source, p, 0).r,
+                texel_fetch_2d_xe(xe_host_depth_store_source,
+                                  p + int2_xe(1, 0), 0).r,
+                texel_fetch_2d_xe(xe_host_depth_store_source,
+                                  p + int2_xe(2, 0), 0).r,
+                texel_fetch_2d_xe(xe_host_depth_store_source,
+                                  p + int2_xe(3, 0), 0).r)));
+      }
+    }
+  #elif XE_HOST_DEPTH_STORE_3_2_MSAA == 1
+    // 8 pixels x 1 vertical sample per thread.
+    uint first_pixel = in_global_thread_id_xe.x << 3u;
+    dont_flatten_xe
+    if (first_pixel >= width_pixels) {
+      return;
+    }
+    int2_xe pixel_index = int2_xe(
+        origin + uint2_xe(first_pixel, in_global_thread_id_xe.y >> 1u));
+    uint dest_sample_index = in_global_thread_id_xe.y & 1u;
+    // Top and bottom to Direct3D 10.1+ and Vulkan top 1 and bottom 0 (for 2x)
+    // or top-left 0 and bottom-right 3 (for 4x).
+    int source_sample_index =
+        XeHostDepthStoreRTMsaa2xSupported(rt_constant)
+            ? (bool(dest_sample_index) ? 0 : 1)
+            : (bool(dest_sample_index) ? 3 : 0);
+    unroll_xe for (half_index = 0u; half_index < 2u; ++half_index) {
+      if (first_pixel + (half_index << 2u) < width_pixels) {
+        int2_xe p = pixel_index + int2_xe(int(half_index << 2u), 0);
+        array_buffer_store_xe(
+            xe_host_depth_store_dest,
+            XeEdramOffsetInts(uint2_xe(p), 0u, false, pitch_tiles,
+                              kXenosMsaaSamples_2X, false, 0u,
+                              dest_sample_index, resolution_scale) >> 2u,
+            float_bits_to_uint_xe(float4_xe(
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source, p,
+                                     source_sample_index).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                                     p + int2_xe(1, 0), source_sample_index).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                                     p + int2_xe(2, 0), source_sample_index).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                                     p + int2_xe(3, 0),
+                                     source_sample_index).r)));
+      }
+    }
+  #else
+    // 4 pixels x 2 horizontal samples (one vertical sample row) per thread;
+    // samples are passed to XeEdramOffsetInts directly, not pixels.
+    uint first_pixel = in_global_thread_id_xe.x << 2u;
+    dont_flatten_xe
+    if (first_pixel >= width_pixels) {
+      return;
+    }
+    int2_xe pixel_index = int2_xe(
+        origin + uint2_xe(first_pixel, in_global_thread_id_xe.y >> 1u));
+    // Render target horizontal sample in bit 0, vertical sample in bit 1.
+    int source_sample_left = int((in_global_thread_id_xe.y & 1u) << 1u);
+    int source_sample_right = source_sample_left + 1;
+    unroll_xe for (half_index = 0u; half_index < 2u; ++half_index) {
+      if (first_pixel + (half_index << 1u) < width_pixels) {
+        int2_xe p = pixel_index + int2_xe(int(half_index << 1u), 0);
+        array_buffer_store_xe(
+            xe_host_depth_store_dest,
+            XeEdramOffsetInts(
+                uint2_xe(uint(p.x) << 1u,
+                         (uint(p.y) << 1u) | (in_global_thread_id_xe.y & 1u)),
+                0u, false, pitch_tiles, kXenosMsaaSamples_1X, false, 0u, 0u,
+                resolution_scale) >> 2u,
+            float_bits_to_uint_xe(float4_xe(
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source, p,
+                                     source_sample_left).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source, p,
+                                     source_sample_right).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                                     p + int2_xe(1, 0), source_sample_left).r,
+                texel_fetch_2d_ms_xe(xe_host_depth_store_source,
+                                     p + int2_xe(1, 0),
+                                     source_sample_right).r)));
+      }
+    }
+  #endif
+}
+entry_code_end_compute_xe
