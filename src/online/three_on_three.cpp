@@ -48,9 +48,19 @@ void SetThreeOnThreeSession(bool on) {
 // In any Team Play session it answers only "3 on 3": the game's own value is a profile setting
 // (the setup service's method +104), and passing it through blocked RD and one wing in 5 on 5
 // sessions for every player who had it on.
+// In an Online Versus game reached through a friend invite it answers "co-op allowed"
+// (nhl::online::CoopVersus): the front end's co-op Play a Friend code (src/coop_versus_assets.inc)
+// asks it for a side's room and the side switch. The game's own reading at boot is outside any game.
 REX_EXTERN(__imp__sub_832F0240);
 extern "C" REX_FUNC(sub_832F0240) {
   if (!nhl::online::TeamPlayGame()) {
+    if (nhl::online::CoopVersus()) {
+      static std::atomic<bool> logged{false};
+      if (!logged.exchange(true)) REXLOG_INFO("[coop-versus] Play a Friend: both friends may take one side");
+      ctx.r3.u64 = 1;
+      sub_82464AA0(ctx, base);  // the bool as the scripts' value
+      return;
+    }
     __imp__sub_832F0240(ctx, base);
     return;
   }

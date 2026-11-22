@@ -120,6 +120,10 @@ void OnAptTrace(std::string_view text);
 // The joined Blaze game's OSDK_gameMode (1 Versus, 3 Team Play, 5 EASHL Club, 6 HUT; -1 none;
 // src/online/match_rules.cpp), for Discord Rich Presence (src/discord_presence.h).
 int OnlineGameMode();
+// Co-op Play a Friend: an Online Versus game reached through a friend invite, where both friends may take
+// one side against the CPU (src/coop_versus_assets.inc; the front end asks through
+// ION_GameSetup.IsSelectPlayNowOnBoot, src/online/three_on_three.cpp). NHL_COOP_VERSUS=0: off.
+bool CoopVersus();
 // In an online game or its lobby (SetInGame).
 bool InOnlineGame();
 // A lobby Team Play session (its ClubRules attribute "0" or "1"; src/online/match_rules.cpp).

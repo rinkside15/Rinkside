@@ -30,6 +30,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Change a menu movie at launch (generated, not shipped) | C++ `With...` functions in `src/branding_assets.cpp`, `src/spectate_ui_assets.inc`, `src/menu_speed_assets.inc` |
 | Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `src/spectate_ui_assets.inc` |
 | Shorten a menu wait | `src/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
+| Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `src/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
 | Add / change a localised text (menus, `ltxt("KEY")`) | `tools/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/roster_default.py` (`write_names`) |
 | See which tools write text DBs | `tools/roster_default.py` `write_names`, `build_in_place` |
 | Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `src/branding_assets.cpp`; art in `resources/branding/` |
@@ -354,7 +355,7 @@ new or changed ones, so the roster pack carries only the new text), and re-reads
 Headers: `src/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `PatchArenaTextures`, `OntoOutdoorIce`),
 `src/spectate_ui_assets.h` (`SpectateState`, `PrepareSpectateAssets`, `SpectateStateMovie`).
 `branding_assets.cpp` is 2500+ lines; the two `.inc` files are `#include`d inside its anonymous namespace
-(`spectate_ui_assets.inc`, `menu_speed_assets.inc`) and share its helpers.
+(`spectate_ui_assets.inc`, `menu_speed_assets.inc`, `coop_versus_assets.inc`) and share its helpers.
 
 ### 5.1 Entry points and call order
 
@@ -379,7 +380,7 @@ Headers: `src/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `PatchArenaText
 `Generate(root, cache)` order (each step has its own try/catch; a failure logs a warning and keeps the stock file. Title, boot movie, logo pass,
 rank card, team select and autosave failures also make `complete` false so no stamp is written; `PrepareSpectateAssets` and
 `PrepareMenuSpeedAssets` catch their own errors and never affect `complete`): title overlays -> boot movie -> `RedrawMenuLogos` (all `kSlots`) -> `PrepareSpectateAssets` ->
-`PrepareMenuSpeedAssets` -> `WriteRankIcons` + `WithRankCard` -> team select -> autosave notice. The spectate and
+`PrepareMenuSpeedAssets` -> `PrepareCoopVersusAssets` (customlibrary + framework, catches its own errors) -> `WriteRankIcons` + `WithRankCard` -> team select -> autosave notice. The spectate and
 menu-speed steps run after the logo pass because the scorebugs' emblems were redrawn into generated copies.
 
 ### 5.2 Shared building blocks

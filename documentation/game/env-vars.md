@@ -168,6 +168,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages | `src/overtime.cpp` |
 | `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `src/overtime.cpp` |
 | `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `src/online/three_on_three.cpp`, `src/online/online.h` |
+| `NHL_COOP_VERSUS` | `0` turns co-op Play a Friend off (both friends on one side vs the CPU) | `src/online/match_rules.cpp` `CoopVersus` |
 | `NHL_3V3_OUTDOOR_ICE` | `0` turns off the outdoor-ice behaviour of 3 on 3 (`ThreeOnThreeOutdoorIce()`; its details are (unknown) here) | `src/online/three_on_three.cpp` |
 
 ## Online, observer and spectating
