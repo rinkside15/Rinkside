@@ -2311,6 +2311,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 
 #include "spectate_ui_assets.inc"
 #include "menu_speed_assets.inc"
+#include "coop_versus_assets.inc"
 
 } // namespace
 
@@ -2488,6 +2489,7 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   // After the menu logos: the scorebugs' logos were redrawn into the generated copies.
   PrepareSpectateAssets(root, cache);
   PrepareMenuSpeedAssets(root, cache);
+  PrepareCoopVersusAssets(root, cache);
   try {
     // After the menu logos: the card's emblem was redrawn into the generated copy.
     const std::filesystem::path card =

@@ -18,6 +18,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | The agent testing rules | `AGENTS.md` ("Testing") |
 | Two-copy online match rig (Team Play, Versus, observer, Watch, slot switch) | `scripts/otp_match.ps1` |
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/versus_afk_queue.ps1`; `tools/test_versus_afk.ps1` |
+| Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
 | Start only the game copies (Blaze already running) | `scripts/online_local.ps1` |
 | Same-PC lockstep netplay (the old two-process rig) | `scripts/netplay_local.ps1` |

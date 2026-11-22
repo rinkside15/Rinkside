@@ -138,6 +138,14 @@ bool LobbySession() { return g_session_club_rules.load(std::memory_order_relaxed
 int OnlineGameMode() { return g_online_game_mode.load(std::memory_order_relaxed); }
 int LobbySessionClubRules() { return g_session_club_rules.load(std::memory_order_relaxed); }
 
+// Co-op Play a Friend (src/coop_versus_assets.inc): an Online Versus game (OSDK_gameMode 1; not HUT,
+// Team Play or EASHL) this console reached through a friend invite, sent or accepted (InFriendGame:
+// ranked and lobby-room games against strangers are not). NHL_COOP_VERSUS=0 turns it off.
+bool CoopVersus() {
+  static const bool off = [] { const char *v = std::getenv("NHL_COOP_VERSUS"); return v && *v == '0'; }();
+  return !off && OnlineGameMode() == 1 && !TeamPlayGame() && InFriendGame();
+}
+
 }  // namespace nhl::online
 
 // sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0.

@@ -47,6 +47,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Create Game Session rows: Ejections, Skaters, Club Rules default (its row reads "Use EASHL Player": `tools/roster_default.py` `RENAMED_TEXTS`) | `src/online/session_settings.cpp` |
 | Each human starts at the position they picked (lobby sessions) | `src/online/lobby_positions.cpp` `OnAptTrace`, `Place`, `sub_8313D6F0` |
 | EASHL 3 on 3 mode, outdoor rink | `src/online/three_on_three.cpp` |
+| Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `src/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `src/online/fight_rules.cpp` `sub_833C7BA0` |
 | Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0` |
 | 3+ player sync check without lobby-wide rewind | `src/online/sync_vote.cpp` `sub_8320E8C0`, `sub_8320ECA0` |
@@ -84,6 +85,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | Variable | Read in | Meaning |
 |---|---|---|
 | `NHL_ONLINE` | `online.cpp` `Cfg()` | `1` enables the online stack. Unset, empty or `0`: every hook chains to the SDK. |
+| `NHL_COOP_VERSUS` | `match_rules.cpp` `CoopVersus` | `0` turns co-op Play a Friend off (Versus team select stays one friend a side). |
 | `NHL_ONLINE_SERVER` | `Cfg()` | Blaze server host or IPv4; every `*.ea.com` lookup resolves here. Default 127.0.0.1. |
 | `NHL_ONLINE_IP` | `Cfg()`, `c1_capture.cpp` | This console's address as peers see it; UDP sockets bound to INADDR_ANY bind to it (two copies on one PC use 127.0.0.2 / .3). Unset: primary LAN address (`PrimaryLanIp`). |
 | `NHL_ONLINE_TUNNEL` | `Cfg()` -> `JoinTunnel` | `<host>[:port]` of the matchserver game tunnel (default port 47801). Gives a virtual address in 10.66/16. On no answer it logs a warning and plays direct. |
@@ -396,6 +398,36 @@ Full feature description (parts table, engine counters, dev flags): [../../docs/
   restores after the call. `src/loose_tree_device.cpp` serves the blank ads / `centerlogo_510` opaque (`kOutdoorIceDecals`).
 - The 3 on 3 strength itself is in `src/overtime.cpp` (`SetBoxStrength`, `KeepSlots`) and is **sim**; it is only gated by `ThreeOnThree()`.
 
+## 5.1 Co-op Play a Friend (the same native, outside Team Play)
+
+Two friends on one side of an Online Versus game against the CPU. Outside Team Play `sub_832F0240` answers `CoopVersus()`
+(`match_rules.cpp`: OSDK_gameMode 1, not a relay game, `InFriendGame()` = an invite sent or accepted for this game, and not
+`NHL_COOP_VERSUS=0`); else the game's own value (its only other reader is the boot flow, outside any game). Logs
+`[coop-versus] Play a Friend: both friends may take one side` once. The menu side is generated at launch by
+`src/coop_versus_assets.inc` (`PrepareCoopVersusAssets`, both files or neither; `[coop-versus] Play a Friend co-op ready` when made):
+- `fe/ion/game/custom/customlibrary.big` (`WithCoopVersusRoom`): `NHLVersusSession.GetMaxUsersPerGroup` 2 and `GetMinUsersPerGroup` 0
+  when the native says co-op (stock 1 and 1). The arbitrator that uses them is `NHLVersusArbitrator` (same file): a move into a group
+  is refused while `GetUserCount() >= max` (`IsGroupFull`), and start needs `min` users in every group (`IsMinimumUsersInGroups`).
+  `NHLHUTSession` (HUT) is untouched. Also `NHLVersusGroup.RequestReadyAllPlayers_Async` (Starting Lineups' Advance readies
+  every user of the presser's group, made for local guests): in co-op only this console's users (`User.IsLocal()`), because the
+  host's Advance otherwise started the match before the friend committed his lineup record and the friend got no player.
+- `fe/ion/online/core/gamesetup/framework.big` (`WithCoopVersusSwitch`): `GameSetupBaseScreen.localEventHandlerBase` (every screen
+  binds it through `cafe.utility.Delegate` when made) gets LEFT (37) / RIGHT (39) on Versus team select
+  (`instanceof game.screens.online.gamesetup.versus.NHLTeamSelectScreen`, session not ranked: a friend invite also marks the
+  next game joined within 3 minutes as a friend game): the local user, if not ready, asks
+  `RequestGroup_Async(VersusSession.GROUP_LEFT | GROUP_RIGHT)` (Away is the left panel; the host's own join takes Home, group 1 on the
+  rig). Every other key and screen goes to the stock handler. Team select had no key for sides: a joiner is placed by
+  `_GetNextEmptyGroupIndex` (Home if empty, else Away), so a friend joins Away as before and RIGHT moves him to Home.
+  The legend: `cafe.utility.Delegate.Create(screen, screen.getCurrentHelpItemsNormal)` (how team select hands the help manager its
+  items at each state change) gets a wrapper that adds `LAS_LR` "Change Sides" in the team-select state, co-op, not ranked.
+- The match needs nothing more: the native lineup puts both humans in one team (`[lineup] first faceoff team 0: C=Player1 ... RW=Player2`,
+  team 1 `no humans`, alike on both copies) and the 2-player comm plays it. Casual Versus results only go to match history.
+- Known gap: team select shows one name per side (the second friend's name is not drawn): the name display is the 1:8 rewrite
+  `UserDisplayV8` (`src/branding_assets.cpp`), which uses 75 of the 81 literal records its function had; a second name needs ~14.
+- RE notes (1:8 team select read with `tools/apt_disasm.py`): `_NonLeagueLocalEventHandlerNormalPlayer` handles UP/DOWN (team),
+  OPTION_LEFT (random team), L1/R1 (league), SELECT (help); `_GetMaxControllersPerSide` is local guests per side (1, or 4 with guests).
+- Rig: `scripts/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
+
 ---
 
 # 6. `fight_rules.cpp` - EASHL fights need both players' Y
@@ -573,6 +605,7 @@ These are the flows as the code in this area handles them. Server sides are in [
 - Failure text: protocol mismatch / draining slot shows "Client version and server version out of sync" (`version_refusal.cpp`).
 
 ## 13.4 Invite flows
+Play a Friend co-op (both friends against the CPU): section 5.1.
 Friends list (kind 5/6), `XamShowFriendsUI` picker or `Invite to Game` from a room, invite (kinds 7/8/9), accept -> `XN_LIVE_INVITE_ACCEPTED` -> the game's own join (`sub_830D74C0` hands it the inviter's `XSESSION_INFO`).
 Spectating reuses this with `AcceptGameInvite`.
 

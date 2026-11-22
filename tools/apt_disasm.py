@@ -72,6 +72,8 @@ class Apt:
         self.count = struct.unpack_from(">I", consts, 24)[0]
         self.seen, self.blocks = set(), []
         self.raw = False
+        # "Apt Data:1:8" (Versus team select...): a Push lists constant-file records itself.
+        self.v18 = data.startswith(b"Apt Data:1:8")
         self.pool = None  # the ConstantPool in effect: constant-file record per index
 
     def u32(self, p, buf=None):
@@ -82,6 +84,18 @@ class Apt:
         if not 0 <= p < len(b):
             return f"<bad {p:#x}>"
         return b[p:b.index(b"\0", p)].decode("latin-1")
+
+    def lit(self, i):
+        """A 1:8 Push operand: a constant-file record (1 string, 2 number, 3 undefined, 4 register,
+        5 bool, 6 float, 7 int, 8 another record), each Push with records of its own."""
+        if i >= self.count:
+            return f"<lit {i:#x}?>"
+        kind, val = struct.unpack_from(">II", self.c, 32 + i * 8)
+        return {1: lambda: repr(self.cstr(val, self.c)), 2: lambda: str(val), 3: lambda: "undef",
+                4: lambda: f"r{val}", 5: lambda: str(bool(val)),
+                6: lambda: str(struct.unpack(">f", struct.pack(">I", val))[0]) + "f",
+                7: lambda: str(struct.unpack(">i", struct.pack(">I", val))[0]),
+                8: lambda: self.lit(val)}.get(kind, lambda: f"<k{kind}:{val:#x}>")()
 
     def const(self, i):
         if self.pool is not None:
@@ -180,6 +194,11 @@ class Apt:
                 p = al(p); arg = repr(self.cstr(self.u32(p))); p += 4
             elif op == 0x83:
                 p = al(p); arg = f"{self.cstr(self.u32(p))!r} {self.cstr(self.u32(p + 4))!r}"; p += 8
+            elif op == 0x96 and self.v18:  # the record list may lie past a function's end
+                p = al(p); n, arr = self.u32(p), self.u32(p + 4); p += 8
+                arg = ", ".join(self.lit(self.u32(arr + 4 * i, self.full)) for i in range(min(n, 64)))
+                if self.raw:
+                    arg += " [" + ", ".join(f"#{self.u32(arr + 4 * i, self.full)}" for i in range(min(n, 64))) + "]"
             elif op == 0x96:
                 p = al(p); n, arr = self.u32(p), self.u32(p + 4); p += 8
                 vals = []
