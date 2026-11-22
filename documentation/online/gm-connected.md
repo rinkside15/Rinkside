@@ -464,7 +464,9 @@ Sibling data tools (Python, not part of the C++ build; read only their docstring
   preferred) using the game's own serializer field names (`LeaguePlayerInfoReader` / `LeagueTeamInfoReader`).
 - `tools/gmc_template32.py --template --db --meta --out [--schedule]`: turns it into the 32-team template: keys moved
   (AHL +2, others +4), Seattle and Vegas added (roster players, lines, contracts, strategies, GM data, picks),
-  Coachella Valley / Henderson farm clubs of free agents, 2026-27 divisions, 84-game real schedule from
+  Coachella Valley / Henderson with the roster's players of the two clubs (topped up with free agents), the AHL clubs'
+  rosters from the roster database where a 30-team league dressed them with other clubs' players (`ahl_from_roster`,
+  docs in documentation/tools/python-tools.md), 2026-27 divisions, 84-game real schedule from
   `tools/data/nhl_schedule_2026_27.json`, picks numbered for 32 teams (224 per year).
 - `tools/gmc32_db.py --game <game folder> --puckpeak <Puck Peak repo>`: writes `_mods/db/nhlng-meta.xml` and `nhlng.db`
   with league-table fields wide enough for team 31 / AHL key 63 and room for 32 teams' GM data, staff and picks; only

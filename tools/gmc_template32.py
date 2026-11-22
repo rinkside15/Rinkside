@@ -10,7 +10,8 @@ of 32 NHL and 32 AHL teams, numbered (keys):
 This turns a 30-team template into that:
 - every team key moves (AHL +2, the others +4);
 - Seattle and Vegas join with their roster's players, lines, contracts, strategies, GM data and draft picks;
-- Coachella Valley and Henderson get a farm roster of free agents (Seattle's / Vegas's rights);
+- Coachella Valley and Henderson get the roster's players of the two clubs, topped up with free agents
+  (Seattle's / Vegas's rights);
 - the 2026-27 divisions (Seattle and Vegas in the Pacific, Utah in the Central);
 - the real 2026-27 schedule, 84 games for every team (tools/data/nhl_schedule_2026_27.json);
 - the draft picks numbered for 32 teams a year (224 picks a year).
@@ -33,6 +34,7 @@ OLD_NHL, NHL = 30, 32
 SEATTLE, VEGAS = 30, 31
 COACHELLA, HENDERSON = 62, 63
 FARM_OF = {SEATTLE: COACHELLA, VEGAS: HENDERSON}
+FARM_SLOT = {COACHELLA: 234, HENDERSON: 235}   # their roster slots (tools/bagm32_roster.py FARM)
 PACIFIC, CENTRAL, WEST = 3, 4, 1
 UTAH = 22
 # NHL.com team codes -> roster slots (= NHL keys)
@@ -175,14 +177,139 @@ def lines_ok(lines, dressed, positions):
     return len(set(regular)) == 20 and positions[lines["g1"]] == positions[lines["g2"]] == "G"
 
 
+def exhibition(E):
+    """The roster database's (E) player lookups: link index -> link, game id -> bio, ratings, gear."""
+    by_id = lambda table: {a["game_id"]: a for a in E[table]}  # noqa: E731
+    return {"players": {p["index"]: p for p in E["exhibitionplayers"]}, "bio": by_id("exhibitionplayerbiotable"),
+            "skaters": by_id("exhibitionskaterai"), "goalies": by_id("exhibitiongoalieai"),
+            "sgear": by_id("exhibitionskaterequipment"), "ggear": by_id("exhibitiongoalieequipment")}
+
+
+def player_record(X, r, player_id):
+    """The template record of the player of roster row `r` (exhibition(E) lookups `X`), as `player_id` on
+    `r`'s team (stored team -> key: the caller sets teamID / proTeamID); None without a bio or ratings."""
+    p = X["players"][r["playerindex"]]
+    b = X["bio"].get(p["playerid"])
+    if b is None:
+        return None
+    rec = {"bio": gt.bio_of(b, player_id, None)}
+    rec["bio"].update(contStatus=max(rec["bio"]["contStatus"], 0),
+                      draftTeam=b["draftteam"] if 0 <= b["draftteam"] < 62 else -1)
+    if (b["position"] == gt.GOALIE_POSITION or p["table"] == gt.GOALIE) and p["playerid"] in X["goalies"]:
+        rec["attributesGoalie"] = gt.goalie_of(X["goalies"][p["playerid"]])
+        rec["equipmentGoalie"] = {k: X["ggear"].get(p["playerid"], {}).get(k, 0) for k in gt.GOALIE_GEAR}
+    elif p["playerid"] in X["skaters"]:
+        rec["attributesSkater"] = gt.skater_of(X["skaters"][p["playerid"]])
+        rec["equipmentSkater"] = {k: X["sgear"].get(p["playerid"], {}).get(k, 0) for k in gt.SKATER_GEAR}
+    else:
+        return None
+    return rec
+
+
+AHL_SLOTS = range(32, 62)   # the AHL clubs: roster slots = 32-team keys
+CONTRACT = ("proTeamID", "contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way",
+            "contNeedsEntryLevel", "contMultiYear", "contStatus")
+
+
+def roster_from_rows(key, rows, players, X):
+    """`key`'s roster record of `players` (template records), with the roster database rows' (`rows`) lines,
+    dressed players and captains when they are whole, else made from positions and overalls (roster_of)."""
+    pid = {p["bio"]["worldPlayerID"]: p["bio"]["playerId"] for p in players}
+    world = lambda r: X["players"][r["playerindex"]]["playerid"]  # noqa: E731
+    lines = {s: next((pid[world(r)] for r in rows if r.get(s) and world(r) in pid), -1) for s in gt.LINE_SLOTS}
+    dressed_ids = {pid[world(r)] for r in rows if r["rosterstatus"] == 1 and world(r) in pid}
+    own = lines_ok(lines, dressed_ids, {p["bio"]["playerId"]: position(p) for p in players})
+    roster = roster_of(key, players, lines if own else None,
+                       [p for p in players if p["bio"]["playerId"] in dressed_ids] if own else None)
+    for r in rows:
+        if world(r) in pid and r["captain"] in (1, 2):
+            k = roster["playerID"].index(pid[world(r)])
+            roster["isCaptain" if r["captain"] == 1 else "isAssistant"][k] = 1
+    return roster
+
+
+def ahl_from_roster(tpl, E):
+    """Every AHL club whose league roster is mostly other clubs' players gets the roster database's. A 30-team Be a GM
+    league made on the 2026-27 community roster (AHL clubs of 21-35 players; the game's 32-team leagues take them as
+    they are) dresses every AHL club with 20 players of other leagues' clubs and leaves its own off the roster
+    (Utica: 20 Finnish and Czech league players, its 28 on no roster). A player the league put on such a club goes
+    back to his own (the database's club; another league's club by the key most of its players have) with his
+    deal from the database; one an NHL club of the same organisation sent down stays on the farm roster."""
+    X = exhibition(E)
+    bio = X["bio"]
+    world = lambda r: X["players"][r["playerindex"]]["playerid"]  # noqa: E731
+    rows_of, slot_of = collections.defaultdict(list), {}
+    for r in sorted(E["exhibitionrostertable"], key=lambda r: r["key"]):
+        rows_of[r["team"]].append(r)
+        slot_of.setdefault(world(r), r["team"])
+    votes = collections.defaultdict(collections.Counter)
+    for p in tpl["players"]:
+        s = slot_of.get(p["bio"]["worldPlayerID"])
+        if s is not None and s >= 62:
+            votes[s][p["bio"]["teamID"]] += 1
+    key_of = {s: c.most_common(1)[0][0] for s, c in votes.items()}
+    teams = {t["teamId"]: t for t in tpl["teams"]}
+    by_world = collections.defaultdict(list)
+    for p in tpl["players"]:
+        by_world[p["bio"]["worldPlayerID"]].append(p)
+    def send_home(p):
+        s = slot_of.get(p["bio"]["worldPlayerID"])
+        b = bio.get(p["bio"]["worldPlayerID"])
+        if b is not None:
+            deal = gt.bio_of(b, p["bio"]["playerId"], None)
+            p["bio"].update({f: deal[f] for f in CONTRACT})  # rights: a roster slot = a 32-team key
+        p["bio"]["teamID"] = s if s is not None and s < 62 else key_of.get(s, -1)
+
+    # Seattle's and Vegas's rights: the 30-team game reads a right of team 30 / 31 (the roster's Seattle / Vegas) as
+    # its own AHL keys 30 / 31 (Utica's, Bakersfield's; 32 / 33 after remap_template): the database's again
+    for p in tpl["players"]:
+        b = bio.get(p["bio"]["worldPlayerID"])
+        if b is not None and b["proteam"] in (SEATTLE, VEGAS) and p["bio"]["proTeamID"] in (key32(SEATTLE), key32(VEGAS)):
+            p["bio"]["proTeamID"] = b["proteam"]
+
+    # an NHL club's player the league left off its roster (Kim Saarinen, HPK with Seattle's rights: the 30-team
+    # game read Seattle's rights as Utica's and put him on Anaheim): back to his own club
+    for key in range(OLD_NHL):
+        team = teams.get(key)
+        if team is None:
+            continue
+        rostered = set(team["roster"]["playerID"])
+        for p in tpl["players"]:
+            if p["bio"]["teamID"] == key and p["bio"]["playerId"] not in rostered:
+                send_home(p)
+    fixed = []
+    for slot in AHL_SLOTS:
+        team = teams.get(slot)
+        if team is None:
+            continue
+        rows = rows_of.get(slot, [])
+        want = [world(r) for r in rows if by_world.get(world(r))]
+        on = {p["bio"]["playerId"]: p for p in tpl["players"] if p["bio"]["teamID"] == slot}
+        rostered = [on[i]["bio"]["worldPlayerID"] for i in team["roster"]["playerID"] if i in on]
+        if 2 * sum(w in want for w in rostered) >= len(rostered):  # the league's roster is mostly the club's own
+            continue
+        members = [by_world[w][0] for w in want]
+        member_ids = {p["bio"]["playerId"] for p in members}
+        for p in on.values():
+            if p["bio"]["playerId"] in member_ids:
+                continue
+            s = slot_of.get(p["bio"]["worldPlayerID"])
+            if s is not None and s < 32 and p["bio"]["proTeamID"] == s:  # sent down by his own NHL club
+                members.append(p)
+                continue
+            send_home(p)
+        for p in members:
+            p["bio"]["teamID"] = slot
+        team["roster"] = roster_from_rows(slot, rows, members, X)
+        fixed.append(team.get("fullname", str(slot)))
+    if fixed:
+        print(f"{len(fixed)} AHL clubs' rosters taken from the roster database (the league's were not): "
+              + ", ".join(fixed[:4]) + (" ..." if len(fixed) > 4 else ""))
+
+
 def add_nhl_teams(tpl, E):
     """Seattle and Vegas from the roster database's exhibition tables (E): their teams, players and lines."""
-    players_tab = {p["index"]: p for p in E["exhibitionplayers"]}
-    bio = {b["game_id"]: b for b in E["exhibitionplayerbiotable"]}
-    skaters = {a["game_id"]: a for a in E["exhibitionskaterai"]}
-    goalies = {a["game_id"]: a for a in E["exhibitiongoalieai"]}
-    sgear = {a["game_id"]: a for a in E["exhibitionskaterequipment"]}
-    ggear = {a["game_id"]: a for a in E["exhibitiongoalieequipment"]}
+    X = exhibition(E)
     teams = {t["index"]: t for t in E["exhibitionteams"]}
     strategies = {s["index"]: s for s in E["exhibitionteamstrategies"]}
     next_id = max(p["bio"]["playerId"] for p in tpl["players"]) + 1
@@ -191,23 +318,12 @@ def add_nhl_teams(tpl, E):
         new_id, players = {}, []
         all_new = players
         for r in rows:
-            p = players_tab[r["playerindex"]]
-            b = bio.get(p["playerid"])
-            if b is None:
+            # under contract (player_record: the roster's Seattle / Vegas players are unsigned, -1: the
+            # league's first day took them all off the team and called the farm club up in their place)
+            rec = player_record(X, r, next_id)
+            if rec is None:
                 continue
-            rec = {"bio": gt.bio_of(b, next_id, None)}
-            # under contract (the roster's Seattle / Vegas players are unsigned, -1: the league's first day
-            # took them all off the team and called the farm club up in their place)
-            rec["bio"].update(teamID=slot, proTeamID=slot, contStatus=max(rec["bio"]["contStatus"], 0),
-                              draftTeam=b["draftteam"] if 0 <= b["draftteam"] < 62 else -1)
-            if (b["position"] == gt.GOALIE_POSITION or p["table"] == gt.GOALIE) and p["playerid"] in goalies:
-                rec["attributesGoalie"] = gt.goalie_of(goalies[p["playerid"]])
-                rec["equipmentGoalie"] = {k: ggear.get(p["playerid"], {}).get(k, 0) for k in gt.GOALIE_GEAR}
-            elif p["playerid"] in skaters:
-                rec["attributesSkater"] = gt.skater_of(skaters[p["playerid"]])
-                rec["equipmentSkater"] = {k: sgear.get(p["playerid"], {}).get(k, 0) for k in gt.SKATER_GEAR}
-            else:
-                continue
+            rec["bio"].update(teamID=slot, proTeamID=slot)
             new_id[r["playerindex"]] = next_id
             next_id += 1
             players.append(rec)
@@ -246,9 +362,14 @@ def add_nhl_teams(tpl, E):
         tpl["strategies"].append(dict({k: v for k, v in st.items() if k != "index"}, teamId=slot))
 
 
-def add_farm_teams(tpl):
-    """Coachella Valley and Henderson: an AHL club's record with their names, and free agents on Seattle's /
-    Vegas's rights (two-way deals like the other farm clubs' players)."""
+def add_farm_teams(tpl, E):
+    """Coachella Valley and Henderson: an AHL club's record with their names, the roster's players of the two
+    clubs (roster slots 234 / 235, tools/bagm32_roster.py; the 30-team template leaves them out) and, for a
+    position they are short of, free agents on Seattle's / Vegas's rights (two-way deals like the other farm
+    clubs' players)."""
+    X = exhibition(E)
+    known = {p["bio"]["worldPlayerID"] for p in tpl["players"]}
+    next_id = max(p["bio"]["playerId"] for p in tpl["players"]) + 1
     base = next(t for t in tpl["teams"] if t["teamId"] == key32(30 + 14))  # an AHL club (Ontario's place)
     farm_contract = collections.Counter()
     for p in tpl["players"]:
@@ -258,12 +379,25 @@ def add_farm_teams(tpl):
     val, length, status = farm_contract.most_common(1)[0][0] if farm_contract else (150, 1, 0)
     free = sorted((p for p in tpl["players"] if p["bio"]["teamID"] == -1 and p["bio"]["proTeamID"] == -1
                    and overall(p) > 0), key=overall, reverse=True)
-    free = free[20:]  # the best free agents stay free (for the GMs)
+    free, best = free[20:], free[:20]  # the best free agents stay free (for the GMs)
     used = set()
     for farm, parent in ((COACHELLA, SEATTLE), (HENDERSON, VEGAS)):
         team_players = [p for p in tpl["players"] if p["bio"]["teamID"] == farm]  # sent down from the NHL roster
+        for r in sorted((r for r in E["exhibitionrostertable"] if r["team"] == FARM_SLOT[farm]),
+                        key=lambda r: r["key"]):
+            rec = player_record(X, r, next_id)
+            if rec is None or rec["bio"]["worldPlayerID"] in known:
+                continue
+            rec["bio"].update(teamID=farm, proTeamID=parent)
+            known.add(rec["bio"]["worldPlayerID"])
+            next_id += 1
+            tpl["players"].append(rec)
+            team_players.append(rec)
         for pos, n in FARM_SIZE.items():
-            pick = [p for p in free if position(p) == pos and id(p) not in used][:n]
+            short = n - sum(1 for p in team_players if position(p) == pos)
+            # a club without two goalies has no lineup: then the best free agents are taken too
+            pool = free + best if pos == "G" else free
+            pick = [p for p in pool if position(p) == pos and id(p) not in used][:max(short, 0)]
             for p in pick:
                 used.add(id(p))
                 p["bio"].update(teamID=farm, proTeamID=parent, contCurrVal=val, contCurrLen=length, contCurr2Way=1,
@@ -329,8 +463,9 @@ def convert(tpl, E, sched=SCHEDULE):
     if tpl.get("nhlTeams") == NHL:
         raise SystemExit("this template has 32 NHL teams already")
     remap_template(tpl)
+    ahl_from_roster(tpl, E)
     add_nhl_teams(tpl, E)
-    add_farm_teams(tpl)
+    add_farm_teams(tpl, E)
     add_team_records(tpl)
     divisions(tpl)
     tpl["schedule"] = schedule(sched)
