@@ -169,6 +169,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Unpack/replace `.big` entries | re/ui-scripts-and-assets.md | `tools/ui_patch.py` `big_entries`, `big_replace`; C++ `Parse`, `Repack` |
 | Add or change a UI text | re/ui-scripts-and-assets.md | `tools/spectate_texts.py` `TEXTS`; `tools/roster_default.py` `write_names` |
 | Build the default roster | re/ui-scripts-and-assets.md | `tools/roster_default.py` |
+| Ship a community roster update (in-game roster save) | tools/python-tools.md | `tools/roster_update.py`, `tools/test_roster_update.ps1` |
 | Roster/picture pack format and apply | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/packs.rs`, `tools/roster_pack.py` |
 | Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |

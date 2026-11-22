@@ -38,6 +38,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Read / write 3D textures (`.rx2`) | `tools/rx2.py` (not covered here in detail); C++ `Rx2Rasters` / `Rx2Raster` |
 | Build the roster (nhlng.db) players ship with | `python tools/roster_default.py --game ... --puckpeak <repo>` (`tools/roster_default.py` `main`, `merge`, `build_roster`) |
 | Take players from the community roster | `tools/roster_sysdata.py` `merge`, `match_people`, `overalls`, `give_photos` |
+| Ship a community roster update made in the game (a roster save on the shipped roster) | `tools/roster_update.py` `update`; E2E `tools/test_roster_update.ps1` (documentation/tools/python-tools.md) |
 | Give players the community roster's gear | `tools/roster_gear.py` `apply_bytes`, `match`, `people` |
 | Move a roster save between PS3 and Xbox, or install one for profiles | `tools/roster_xbox.py` (`export`, `install`, `check`) |
 | Build the roster pack (`.nhlpack`) | `tools/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |

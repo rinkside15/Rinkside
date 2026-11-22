@@ -218,4 +218,6 @@ COPY public.fcc12_leagues (teamid, leagueid) FROM stdin;
 211	11
 212	11
 213	11
+234	1
+235	1
 \.
