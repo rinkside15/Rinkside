@@ -383,6 +383,15 @@ makes the same lookup on the same data. Off with `NHL_LOBBY_POSITIONS=0`. `NHL_T
 there answer `n` first (0 reproduces the report). Rig: `three_humans.ps1 -P3Goalie` with `NHL_TEST_GOALIE_LOOKUP=0` set
 (with `NHL_LOBBY_POSITIONS=0` too, Player3 plays a skater).
 
+The byte itself: each team's starting goalie in the game data's own team block (`u32[gd + 4 x (31 + team)]`, byte +38086;
+`sub_82C35328(gd, team, 6, ...)` copies that block into every team data, the match's included). EASHL club teams start 18 or 19.
+In a 2026-11-21 lobby game (Club Rules on, no human in team 1's goal) it was 0 on three copies and 1 on the fourth: the match's team
+data took it and the copies split from the opening faceoff (`[sync-vote] ... slot(s) 1 differ` from record 6). Before the controller
+pass (`sub_8313D6F0`, every copy, Team Play games), a starting goalie that is not 18 or 19 is set to 18
+(`[lineup] team N starting goalie in the game data is roster M: set to 18`). `NHL_HOLD_GOALIE=0` leaves it;
+`NHL_TEST_TEAM_GOALIE=<n>` (rig) first sets team 1's to n + the last number of the copy's `NHL_ONLINE_IP` (a different wrong goalie
+on each copy). Rig: `three_humans.ps1` with `NHL_TEST_TEAM_GOALIE=0` (and `NHL_HOLD_GOALIE=0` to see the desync).
+
 ---
 
 # 5. `three_on_three.cpp` - EASHL 3 on 3 mode

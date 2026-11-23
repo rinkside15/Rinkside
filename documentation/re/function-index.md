@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `src/`, `src/online/`, `renderer/` and `gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 578 unique function addresses** (560 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 581 unique function addresses** (563 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -230,10 +230,12 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `828972A8` | Guest input manager (r3 of sub_828972A8), captured from the game's input thread. | hooked | netplay_hooks.cpp | sim (lockstep-sensitive) |
 | `82898660` | --- VP6 IDCT differential taps (Path A, iteration 2) ------------------------ sub_827D2FE8 / sub_82898660 are the two scalar VP3-family IDCTs in the image (identified by their fixed-point constants ... | hooked | diag_hooks.cpp | render/video path |
 | `8289F480` | Camera director = sub_8289F480() (also *(0x83B6DD00)). Its end orientation is byte +458; while the director updates its cut-in camera (slot +588) it sets +461 and the getter sub_83463040 returns +459 instead, which ... | named in comments only | camera_probe.cpp | diagnostic, env-gated (NHL_CAM_PROBE) |
+| `8289F5B0` | Getter of the front-end service u32[0x83B6DD58] (made once at boot by sub_8316DF10); a null slot is rebuilt through sub_8316DF10 (0.29.1 Versus team select crash at sub_82A2F470's bctrl 0x82A2FA88). | hooked | null_guards.cpp | front end |
 | `828A0360` | A frame of the pass is about to run (sub_828A0360, hooked in src/det_clock.cpp). | hooked | det_clock.cpp, menu_probe.cpp, online/c1.h, online/probe.cpp ... | sim; UI only |
 | `828AD098` | ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
 | `828ADFD8` | The calling guest thread is inside a sim pass (sub_828ADFD8, src/sim_sync_jobs.cpp). | hooked | det_clock.cpp, online/online.cpp, online/probe.cpp, online/probe.h ... | sim; net + session setup |
 | `828B0720` | Seeded by sub_82775F68(seed) from sub_828B0720 with a system-time word; drawn by sub_82775F58 -> sub_82775E30 (36 call sites). | named in comments only | netplay.cpp, netplay_hooks.cpp | sim (lockstep-sensitive) |
+| `828C20F8` | sub_828C20F8(object): component of the container at object +64 (vtable +8, type 0x31745867), then its +12; a null object/container answers 0 (lobby-wide null-call abort, 0.27-0.29.0). | hooked | null_guards.cpp | simulation |
 | `82958E68` | The shop screens and the equipped-boost check (sub_82958E68, which empties slots holding something locked) ask three functions, made to answer "unlocked": sub_82BC2B48(store, item) a boost / max boost ... | named in comments only | pro_unlocks.cpp | UI only (frontend) |
 | `82966270` | A pro being stored (sub_82966270(owner, 1, pro, slot, ...)): its record, 604 bytes at owner + 0x10000 - 30072 + 4 + 604 * slot (slot -1: the current one, the int at the array's start), keeps the XP per category at ... | hooked | pro_unlocks.cpp | UI only (frontend) |
 | `82975100` | cleanup gate 82975100 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -443,6 +445,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8316CBB8` | cleanup 8316CBB8 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316CF68` | cleanup 8316CF68 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316D6B8` | sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is currently not available": the game words them all alike; tools/roster_default.py adds the cause). | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
+| `8316DF10` | Maker of the front-end service u32[0x83B6DD58] (object 0x83C18DFC): creates it only while the slot is null. | called | null_guards.cpp | front end |
 | `8316EA08` | advance flag cleared (2) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316EA50` | advance step 8316EA50 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316F048` | advance step 8316F048 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |

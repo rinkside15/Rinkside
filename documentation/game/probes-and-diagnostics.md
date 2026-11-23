@@ -95,7 +95,11 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   name, exception code and name (`CodeName`), where it happened (`exe+0x...` plus `sub_XXXXXXXX+0xOFFSET` from the
   generated `PPCFuncMappings` table; `(near sub_...?)` when the host function does not start exactly at a guest
   entry), access-violation read/write address and its guest address, host registers, then up to 64 stack frames
-  (`AddStack`, `RtlVirtualUnwind`, `.pdata` only, so no PDB needed).
+  (`AddStack`, `RtlVirtualUnwind`, `.pdata` only, so no PDB needed). An abort on a guest thread also writes a
+  `guest:` block: `last_indirect_target` (the address a "Call to invalid or unregistered function" called), ctr,
+  r1, r3-r6 and r27-r31. `lr` there is only the last one generated code stored, not the failing `bctrl`'s: map the
+  stack's `exe+0x...` offset to its guest site instead (the generated x64 loads the guest return address as a
+  constant right before each call, e.g. `leaq -0x5d5d0574(%r13)` = 0x82A2FA8C).
 - Constraints stated in the file: in a crashed process it uses no heap and no logging library, only a 48 KiB static
   buffer (`g_buf`), `snprintf` and `WriteFile`; the header is written before the stack walk so a second fault
   while unwinding still leaves the cause on disk.

@@ -228,6 +228,32 @@ void OnAptTrace(std::string_view text) {
 
 }  // namespace nhl::online
 
+// The team's starting goalie in the game data's own team block (what sub_82C35328(gd, team, 6, ...)
+// copies into every team data: u32[gd + 4 x (31 + team)], its byte +38086). EASHL club teams start
+// 18 or 19. 2026-11-21 lobby game (Club Rules on, no human in goal on team 1): that byte was 0 on
+// three copies and 1 on the fourth; the match's team data took it, the copies split at the opening
+// faceoff (sync-vote: slot 1 differs from record 6), and a G pick there was held to roster 0, a skater
+// (the 2026-11-16 "picked G, played LW" report). Before the controller pass, on every copy, a
+// starting goalie that is not 18 or 19 is set to 18. NHL_TEST_TEAM_GOALIE=<n> (rig): team 1's is set
+// to n + the last number of the copy's NHL_ONLINE_IP first, a different wrong goalie on each copy;
+// NHL_HOLD_GOALIE=0 leaves it as it is.
+static void HoldStartingGoalies(uint8_t *base, uint32_t gd, bool repair) {
+  static const char *test = std::getenv("NHL_TEST_TEAM_GOALIE");
+  for (uint32_t team = 0; team < 2; ++team) {
+    const uint32_t data = REX_LOAD_U32(gd + 4 * (31 + team));
+    if (!data || REX_LOAD_U32(gd + 4 * (34 + team)) < kTeamBytes) continue;
+    if (team == 1 && test && *test) {
+      const char *ip = std::getenv("NHL_ONLINE_IP");  // 127.0.0.<n> on the rigs' copies
+      const char *last = ip ? std::strrchr(ip, '.') : nullptr;
+      REX_STORE_U8(data + kLineOne[5], uint8_t(std::atoi(test) + (last ? std::atoi(last + 1) : 0)));
+    }
+    const int32_t goalie = int8_t(REX_LOAD_U8(data + kLineOne[5]));
+    if (goalie == 18 || goalie == 19 || !repair) continue;
+    REXLOG_WARN("[lineup] team {} starting goalie in the game data is roster {}: set to 18", team, goalie);
+    REX_STORE_U8(data + kLineOne[5], 18);
+  }
+}
+
 REX_EXTERN(__imp__sub_8313D6F0);
 extern "C" REX_FUNC(sub_8313D6F0) {
   std::map<std::string, int> picks;
@@ -237,6 +263,10 @@ extern "C" REX_FUNC(sub_8313D6F0) {
   }
   LogLineups(base, "start");
   const uint32_t gd = REX_LOAD_U32(kGameData);
+  if (gd && nhl::online::TeamPlayGame()) {
+    static const bool hold = [] { const char *v = std::getenv("NHL_HOLD_GOALIE"); return !v || *v != '0'; }();
+    HoldStartingGoalies(base, gd, hold && Enabled());
+  }
   const bool place = gd && Enabled() && nhl::online::LobbySessionClubRules() == 0 && !picks.empty();
   if (gd && (place || nhl::online::TeamPlayGame()))
     for (uint32_t team = 0; team < 2; ++team)
