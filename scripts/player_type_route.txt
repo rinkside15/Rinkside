@@ -1,0 +1,54 @@
+A
+wait 5000
+DOWN
+wait 1200
+DOWN
+wait 1200
+DOWN
+wait 1200
+DOWN
+wait 1200
+A
+wait 5000
+DOWN
+wait 1200
+DOWN
+wait 1200
+A
+wait 6000
+A
+wait 8000
+A
+wait 8000
+RIGHT
+wait 1500
+shot sel
+A
+wait 25000
+A
+wait 40000
+shot hub
+X
+wait 3000
+UP
+wait 1200
+A
+wait 35000
+shot hub2
+DOWN
+wait 1500
+A
+wait 5000
+shot g0
+A
+wait 7000
+shot g1
+wait 3000
+shot g1b
+B
+wait 4000
+DOWN
+wait 1500
+A
+wait 7000
+shot g2
