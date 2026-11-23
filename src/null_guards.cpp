@@ -104,19 +104,17 @@ extern "C" REX_FUNC(sub_828C20F8) {
 // reads a null vtable (guest page zero is readable) and calls address 0: "[FATAL] Call to invalid or
 // unregistered function at guest address 0x00000000", guest lr 82AB7080, during a 32-team GM Connected
 // draft. With no object (or no +116) the native now answers 7777, its own "no team" answer.
-// NHL_TEAM_SOURCE_GUARD=0 turns the guard off; NHL_TEST_NULL_TEAM_SOURCE=<n> (rig): the n-th call sees
+// The function is done here instruction for instruction (one guest context through its calls, its
+// 112-byte frame) with the check added: a first version called +24 an extra time to check it, which
+// is not a plain getter - it made every menu that asks (Play Now, Settings, Customize) several times
+// slower (menu_bench: Play Now 569 -> 3047 ms).
+// NHL_TEAM_SOURCE_GUARD=0 runs the original; NHL_TEST_NULL_TEAM_SOURCE=<n> (rig): the n-th call sees
 // no object.
 namespace {
-uint32_t GuestVirtual(PPCContext& outer, uint8_t* base, uint32_t object, uint32_t offset) {
-  if (!object || !REX_LOAD_U32(object)) return 0;
-  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(object) + offset);
-  if (!fn) return 0;
-  PPCContext c = outer;  // a call from this function's entry: the callee makes its frame below r1
-  c.r3.u64 = object;
-  {
-    PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
-    REX_CALL_INDIRECT_FUNC(fn);
-  }
+uint32_t CallVirtual(PPCContext& c, uint8_t* base, uint32_t slot) {
+  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(c.r3.u32) + slot);
+  PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+  REX_CALL_INDIRECT_FUNC(fn);
   return c.r3.u32;
 }
 }  // namespace
@@ -127,23 +125,46 @@ extern "C" REX_FUNC(sub_82AB7010) {
   static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_TEAM_SOURCE"); return v ? std::atoi(v) : 0; }();
   static std::atomic<int> calls{0};
   const int n = calls.fetch_add(1) + 1;
-  const bool injected = test > 0 && n == test;
   if (n == 1) REXLOG_INFO("[null-guard] team-for-side native first called (side {}, from {:08X})", ctx.r4.s32, uint32_t(ctx.lr));
-  if (guard || injected) {
-    const uint32_t source = injected ? 0 : GuestVirtual(ctx, base, REX_LOAD_U32(0x83BD0974), 24);
-    const bool usable = source && REX_LOAD_U32(source) && REX_LOAD_U32(REX_LOAD_U32(source) + 116);
-    if (!usable) {
-      static std::atomic<int> logged{0};
-      if (logged.fetch_add(1) < 8)
-        REXLOG_WARN("[null-guard] team-for-side native (side {}, from {:08X}): no team source {:08X}{}; {}",
-                    ctx.r4.s32, uint32_t(ctx.lr), source, injected ? " (test)" : "", guard ? "answered 7777" : "guard off");
-      if (guard) {
-        ctx.r3.u64 = 7777;
-        return;
-      }
-    }
+  if (!guard) {
+    __imp__sub_82AB7010(ctx, base);
+    return;
   }
-  __imp__sub_82AB7010(ctx, base);
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 112);
+  c.r30.u64 = ctx.r4.u64;  // the side
+  auto answer = [&](uint32_t v) { ctx.r3.u64 = v; };
+  sub_8289F5B0(c, base);                       // the front-end service
+  if (CallVirtual(c, base, 32) & 0xFF) return answer(0);
+  sub_829C3B58(c, base);
+  CallVirtual(c, base, 32);
+  sub_829C3B58(c, base);
+  uint32_t source = CallVirtual(c, base, 24);  // the team source
+  const bool injected = test > 0 && n == test;
+  if (injected || !source || !REX_LOAD_U32(source) || !REX_LOAD_U32(REX_LOAD_U32(source) + 116)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 8)
+      REXLOG_WARN("[null-guard] team-for-side native (side {}, from {:08X}): no team source {:08X}{}; answered 7777",
+                  ctx.r4.s32, uint32_t(ctx.lr), injected ? 0u : source, injected ? " (test)" : "");
+    return answer(7777);
+  }
+  c.r4.u64 = c.r30.u64;
+  const uint32_t team = CallVirtual(c, base, 116);  // r29
+  c.r29.u64 = team;
+  c.r3.u64 = REX_LOAD_U32(REX_LOAD_U32(0x83BCE468));
+  sub_8297CA50(c, base);
+  if (!(c.r3.u32 & 0xFF)) {
+    c.r3.u64 = REX_LOAD_U32(REX_LOAD_U32(0x83BCE468));
+    sub_8297CAB0(c, base);
+    if (!(c.r3.u32 & 0xFF)) return answer(team);
+  }
+  sub_82FC9240(c, base);
+  const uint32_t id = REX_LOAD_U32(c.r3.u32 + ((c.r30.u32 + 12) << 2));
+  c.r31.u64 = id;
+  c.r3.u64 = id;
+  sub_829C7E00(c, base);
+  if ((c.r3.u32 & 0xFF) || int32_t(id) == 130000) return answer(7777);
+  answer(team);
 }
 
 // --- A list's last element (offline 32-team league menus, 0.30.0: koi) ---
@@ -163,7 +184,10 @@ extern "C" REX_FUNC(sub_827992A8) {
     __imp__sub_827992A8(ctx, base);
     return;
   }
-  uintptr_t lo = 0, hi = 0;  // the last committed, readable host region seen, for this walk only
+  // The last committed, readable host region this thread saw, kept across walks: this runs for every
+  // list the game walks (menus walk many a frame), and a VirtualQuery per walk delayed the menus'
+  // input. A region freed after it was seen would fault as before the guard, no worse.
+  thread_local uintptr_t lo = 0, hi = 0;
   auto readable = [&](uint32_t guest) {
     const uintptr_t host = uintptr_t(base + guest + REX_PHYS_HOST_OFFSET(guest));
     if (host >= lo && host + 4 <= hi) return true;
