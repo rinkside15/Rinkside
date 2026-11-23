@@ -15,6 +15,11 @@
 // sub_82A2F470 (Versus team select) first asks; NHL_SERVICE_GUARD=0 turns the guard off, which
 // then ends the way the reports did.
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <atomic>
 #include <cstdlib>
 
@@ -90,4 +95,126 @@ extern "C" REX_FUNC(sub_828C20F8) {
     return;
   }
   __imp__sub_828C20F8(ctx, base);
+}
+
+// --- A team-for-side ActionScript native (GM Connected draft, 0.30.0: koi) ---
+// sub_82AB7010(side) asks the service u32[0x83BD0974] (sub_829C3B58) for an object (its vtable +24)
+// and calls that object's +116 with the side, with no null check; its sibling sub_82AB70F8 makes the
+// same +24 call and does check for null, so the game expects it to be empty at times. A null object
+// reads a null vtable (guest page zero is readable) and calls address 0: "[FATAL] Call to invalid or
+// unregistered function at guest address 0x00000000", guest lr 82AB7080, during a 32-team GM Connected
+// draft. With no object (or no +116) the native now answers 7777, its own "no team" answer.
+// NHL_TEAM_SOURCE_GUARD=0 turns the guard off; NHL_TEST_NULL_TEAM_SOURCE=<n> (rig): the n-th call sees
+// no object.
+namespace {
+uint32_t GuestVirtual(PPCContext& outer, uint8_t* base, uint32_t object, uint32_t offset) {
+  if (!object || !REX_LOAD_U32(object)) return 0;
+  const uint32_t fn = REX_LOAD_U32(REX_LOAD_U32(object) + offset);
+  if (!fn) return 0;
+  PPCContext c = outer;  // a call from this function's entry: the callee makes its frame below r1
+  c.r3.u64 = object;
+  {
+    PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+    REX_CALL_INDIRECT_FUNC(fn);
+  }
+  return c.r3.u32;
+}
+}  // namespace
+
+REX_EXTERN(__imp__sub_82AB7010);
+extern "C" REX_FUNC(sub_82AB7010) {
+  static const bool guard = !Env("NHL_TEAM_SOURCE_GUARD", '0');
+  static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_TEAM_SOURCE"); return v ? std::atoi(v) : 0; }();
+  static std::atomic<int> calls{0};
+  const int n = calls.fetch_add(1) + 1;
+  const bool injected = test > 0 && n == test;
+  if (n == 1) REXLOG_INFO("[null-guard] team-for-side native first called (side {}, from {:08X})", ctx.r4.s32, uint32_t(ctx.lr));
+  if (guard || injected) {
+    const uint32_t source = injected ? 0 : GuestVirtual(ctx, base, REX_LOAD_U32(0x83BD0974), 24);
+    const bool usable = source && REX_LOAD_U32(source) && REX_LOAD_U32(REX_LOAD_U32(source) + 116);
+    if (!usable) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("[null-guard] team-for-side native (side {}, from {:08X}): no team source {:08X}{}; {}",
+                    ctx.r4.s32, uint32_t(ctx.lr), source, injected ? " (test)" : "", guard ? "answered 7777" : "guard off");
+      if (guard) {
+        ctx.r3.u64 = 7777;
+        return;
+      }
+    }
+  }
+  __imp__sub_82AB7010(ctx, base);
+}
+
+// --- A list's last element (offline 32-team league menus, 0.30.0: koi) ---
+// sub_827992A8(list), a list container's vtable +56: the first node at list +4, each node's next at
+// node +4; answers the last node's +12, or 0 when the list is empty. A container iterator calls it
+// (sub_8279ECD8's bctrl 0x8279F0B4) and already handles 0 (its status 21). One report read a node's
+// next of 01000000, unmapped memory, so the list had been overwritten or freed: an access violation
+// reading guest 01000004. A link into unmapped memory now ends the walk with 0 and logs the list and
+// the link (to find who corrupts it); readable links cost one VirtualQuery per memory region.
+// NHL_LIST_GUARD=0 turns it off; NHL_TEST_BAD_LIST_LINK=<n> (rig): the n-th walk from that iterator
+// (return 0x8279F0B8) of a list with a node sees a link of 01000000.
+REX_EXTERN(__imp__sub_827992A8);
+extern "C" REX_FUNC(sub_827992A8) {
+  static const bool guard = !Env("NHL_LIST_GUARD", '0');
+  static const int test = [] { const char* v = std::getenv("NHL_TEST_BAD_LIST_LINK"); return v ? std::atoi(v) : 0; }();
+  if (!guard) {
+    __imp__sub_827992A8(ctx, base);
+    return;
+  }
+  uintptr_t lo = 0, hi = 0;  // the last committed, readable host region seen, for this walk only
+  auto readable = [&](uint32_t guest) {
+    const uintptr_t host = uintptr_t(base + guest + REX_PHYS_HOST_OFFSET(guest));
+    if (host >= lo && host + 4 <= hi) return true;
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(reinterpret_cast<void*>(host), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+      return false;
+    lo = uintptr_t(mbi.BaseAddress);
+    hi = lo + mbi.RegionSize;
+    return host + 4 <= hi;
+  };
+  const uint32_t list = ctx.r3.u32;
+  {
+    static std::atomic<bool> first{false};
+    if (!first.exchange(true)) REXLOG_INFO("[null-guard] list last-element guard first walked a list (from {:08X})", uint32_t(ctx.lr));
+  }
+  if (!readable(list + 4)) {
+    __imp__sub_827992A8(ctx, base);  // not a list we can vouch for: as before
+    return;
+  }
+  uint32_t node = REX_LOAD_U32(list + 4);
+  bool injected = false;
+  if (uint32_t(ctx.lr) == 0x8279F0B8) {
+    static std::atomic<bool> seen{false};
+    if (!seen.exchange(true)) REXLOG_INFO("[null-guard] list last-element first asked by the container iterator (list {:08X})", list);
+  }
+  if (node && test > 0 && uint32_t(ctx.lr) == 0x8279F0B8) {  // the reports' caller, which handles 0
+    static std::atomic<int> walks{0};
+    injected = walks.fetch_add(1) + 1 == test;
+  }
+  int steps = 0;
+  while (node) {
+    uint32_t next = 0;
+    const bool ok = !injected && (node & 3) == 0 && readable(node + 4);
+    if (ok) next = REX_LOAD_U32(node + 4);
+    const bool bad_next = injected || (ok && next && ((next & 3) || !readable(next + 4)));
+    if (!ok || bad_next) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("[null-guard] list {:08X} (vtable {:08X}, from {:08X}): node {} {:08X} links to {:08X}, unmapped{}; "
+                    "answered no last element",
+                    list, REX_LOAD_U32(list), uint32_t(ctx.lr), steps, node, injected ? 0x01000000u : next,
+                    injected ? " (test)" : "");
+      ctx.r3.u64 = 0;
+      return;
+    }
+    if (!next) break;
+    node = next;
+    ++steps;
+  }
+  ctx.r10.u64 = node;
+  ctx.r11.u64 = 0;
+  ctx.r3.u64 = node ? node + 12 : 0;
 }
