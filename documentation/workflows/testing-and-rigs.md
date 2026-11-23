@@ -20,7 +20,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/versus_afk_queue.ps1`; `tools/test_versus_afk.ps1` |
 | Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | A profile's roster save through the online roster swap and the main-menu restore, then a menu tour (`-Save <roster save>`) | `scripts/roster_restore_menus.ps1` (`<Out>\summary.txt`, `RESULT PASS`) |
-| Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
+| Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
 | Start only the game copies (Blaze already running) | `scripts/online_local.ps1` |
 | Same-PC lockstep netplay (the old two-process rig) | `scripts/netplay_local.ps1` |

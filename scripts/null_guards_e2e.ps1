@@ -52,8 +52,23 @@ try {
     Check "guard on: the service was made again" ($text -match "\[null-guard\] the front-end service \(u32\[0x83B6DD58\]\) was null when 82A2F4[0-9A-F]{2} asked; made again: 83C18DFC")
     Check "guard on: no fatal" ($text -notmatch "\[FATAL\]")
     Check "guard on: the Play a Friend match started and played (rig RESULT PASS)" ($summary -match "RESULT PASS")
+
+    # 3. 0.30.0 reports (2026-11-23): the team-for-side native's source emptied once (sub_82AB7010, GM Connected
+    #    draft crash); the guarded list walk (sub_827992A8) runs for every list the game walks.
+    WaitExit
+    Remove-Item Env:NHL_TEST_NULL_SERVICE -ErrorAction SilentlyContinue
+    $env:NHL_TEST_NULL_TEAM_SOURCE = "1"
+    $args3 = @{ Out = (Join-Path $Out "3-team-source"); OneVsOne = $true; Exe = $Exe }
+    if ($GameRoot) { $args3.GameRoot = $GameRoot }
+    & (Join-Path $PSScriptRoot "coop_friend_versus.ps1") @args3 *> $null
+    $text = (Get-ChildItem (Join-Path $Out "3-team-source") -Filter "p*.log" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
+    $summary = Get-Content (Join-Path $Out "3-team-source\summary.txt") -Raw -ErrorAction SilentlyContinue
+    Check "team source: the native met no team source and answered 7777" ($text -match "\[null-guard\] team-for-side native \(side \d+, from [0-9A-F]{8}\): no team source 00000000 \(test\); answered 7777")
+    Check "list guard: walked the game's lists" ($text -match "\[null-guard\] list last-element guard first walked a list")
+    Check "team source + list guard: no fatal" ($text -notmatch "\[FATAL\]")
+    Check "team source + list guard: the match started and played (rig RESULT PASS)" ($summary -match "RESULT PASS")
 }
 finally {
-    Remove-Item Env:NHL_TEST_NULL_SERVICE, Env:NHL_SERVICE_GUARD -ErrorAction SilentlyContinue
-    Say ("RESULT {0}" -f $(if ($ok.Count -eq 8 -and -not ($ok -contains $false)) { "PASS" } else { "FAIL" }))
+    Remove-Item Env:NHL_TEST_NULL_SERVICE, Env:NHL_SERVICE_GUARD, Env:NHL_TEST_NULL_TEAM_SOURCE -ErrorAction SilentlyContinue
+    Say ("RESULT {0}" -f $(if ($ok.Count -eq 12 -and -not ($ok -contains $false)) { "PASS" } else { "FAIL" }))
 }
