@@ -209,6 +209,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |
 | `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `src/null_guards.cpp` |
 | `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `src/null_guards.cpp` |
+| `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `src/null_guards.cpp` |
+| `NHL_TEST_PLAYER_TYPE` | Rig only: every player type the league screens show reads `<n>` (with the guard off too) | `src/null_guards.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
