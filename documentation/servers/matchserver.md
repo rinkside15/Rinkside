@@ -240,6 +240,8 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | GET | `players?q=&sort=rating|joined|games&limit=` | accounts with role, Discord name, verified, online (`game`/`launcher`) |
 | POST | `players/<name>/role` | `{"role": "dev"|"donator"|""}` |
 | POST | `players/<name>/verified` | `{"verified": bool}` |
+| POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
+| POST | `players/<name>/reset-avatar` | -> `{"username"}`: `Accounts.admin_reset_avatar` clears `discord_avatar` and stores it in `avatar_blocked`; `link_discord` / `refresh_discord` keep that same picture off (a new Discord picture shows); unlinking clears the block; 400 when there's no picture; logged |
 | POST | `restart` | `{"minutes"}` (0 cancels) -> `{"restart_at"}`; `RestartWarning.set` |
 | GET | `log` | newest admin actions (`admin_log`) |
 
@@ -251,7 +253,7 @@ Schema is created and migrated here (see below). Key methods: `register`, `login
 `logout`, `change_password` (ends sessions and tickets; `reset=True` after Discord reset), `rename`, `name_info`, `resolve` (current name, else the
 last holder of an old name: old profile links keep working), `set_role`, `set_verified`, `verified_names`, `avatars`, `new_game_ticket`,
 `ticket_info` / `user_for_ticket`, `authenticate` (cache `_auth_cache`; records `_seen` for online presence), `seen_recently`, Discord helpers
-(`link_discord`, `unlink_discord`, `register_discord`, `user_for_discord`, `discord_due`, `refresh_discord`), `link_main` (staging), `admin_reset_password`,
+(`link_discord`, `unlink_discord`, `register_discord`, `user_for_discord`, `discord_due`, `refresh_discord`), `link_main` (staging), `admin_reset_password`, `admin_reset_username`, `admin_reset_avatar`,
 `refused_names`.
 
 Gotchas:
@@ -358,7 +360,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 | File | Purpose |
 |---|---|
 | `web/index.html` | single-page website (~1600 lines of inline CSS/JS): hero with live count; sections `#online`, `#lobbies` (games, Watch button, 2D rink via `EventSource` on `/api/rink/<id>/stream`), `#standings`, `#clubs`, `#results`, `#start`, `#discord`; sign-in/account/friends cards; profile view at `/player/<name>` (client-side route). Calls `/api/online`, `/api/lobbies`, `/api/summary`, `/api/leaderboard`, `/api/eashl`, `/api/players/<name>[/history|/vs/..]`, `/api/me`, `/api/login`, `/api/friends`, `/api/discord/*`, `/api/account/username`, `/api/password`, `/api/spectate`, `/api/spectate/status`. Session in `localStorage` key `rs-session`; theme key `rs-theme`. Meta tags are rewritten per player by `_player_page` |
-| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, restart, log) |
+| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, restart, log); Players tab has Reset Username / Picture buttons (confirm first) |
 | `web/favicon.png`, `logo.svg`, `rinkside.png`, `og-image.png` (default share picture), `l.png`, `r.png` | brand and icon images |
 | `web/ranks/*.png` | rank badges (`rookie`, `prospect`, `starter`, `all-star`, `hall-of-fame`), also used by the share card and bot thumbnails |
 | `web/fonts/Archivo-{Medium,Bold,ExtraBold}.ttf`, `OFL.txt` | fonts for `PlayerCards` (SIL OFL) |
@@ -367,10 +369,10 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 
 | Table | Created in | Columns (summary) |
 |---|---|---|
-| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
+| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `avatar_blocked` (picture an admin took down), `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
 | `sessions` | `Accounts` | `token_hash` (sha256), `user_id`, `expires` |
 | `game_tickets` | `Accounts` | `ticket_hash`, `user_id`, `expires`, `version`, `platform` |
-| `name_history` | `Accounts` | `user_id`, `name`, `changed` (index on name) |
+| `name_history` | `Accounts` | `user_id`, `name`, `changed`, `by_admin` (an admin reset: name held for good) (index on name) |
 | `friends` | `Friends` | `user_id`, `friend_id`, `accepted`, `created` |
 | `matches` | `Records` | `id` (UUID text), `mode`, `host_id`, `guest_id`, `created`, `status`, `host_score`, `guest_score`, `reported_at`, `resolved_at`, `host/guest_elo_change`, `host/guest_elo_after`, `forfeit_by` |
 | `stats` | `Records` | `user_id`, `rating`, `games`, `wins`, `losses`, `draws`, `goals_for`, `goals_against`, `ranked_games` |

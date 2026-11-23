@@ -599,7 +599,7 @@
     if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
     call("GET", "/api/admin/players?" + q).then((d) => {
       $("#playerCount").textContent = `${num(d.total)} accounts. Showing up to 200.`;
-      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th><th>Verified</th></tr></thead><tbody>${
+      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th><th>Verified</th><th>Reset</th></tr></thead><tbody>${
         d.players.map((p) => `<tr><td><a class="person" href="/#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></td>
           <td>${esc(day(p.joined))}</td><td class="num">${p.placed ? num(p.rating) : `<span class="muted">${num(p.rating)}</span>`}</td>
           <td class="num">${num(p.ranked_games)}</td><td class="num">${num(p.wins)}-${num(p.losses)}-${num(p.draws)}</td>
@@ -607,7 +607,9 @@
           <td>${p.online ? `<span class="online">${p.online === "game" ? "In the game" : "In RinkSide"}</span>` : ""}</td>
           <td><select class="field" data-role="${esc(p.username)}" aria-label="${esc(p.username)}'s role">${ROLES.map((r) =>
             `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td>
-          <td><input type="checkbox" data-verified="${esc(p.username)}" aria-label="${esc(p.username)} is verified"${p.verified ? " checked" : ""}></td></tr>`).join("")}</tbody></table>`
+          <td><input type="checkbox" data-verified="${esc(p.username)}" aria-label="${esc(p.username)} is verified"${p.verified ? " checked" : ""}></td>
+          <td><div class="editor"><button class="btn danger" data-reset-name="${esc(p.username)}">Username</button>
+            <button class="btn danger" data-reset-pic="${esc(p.username)}"${p.avatar ? "" : " disabled"}>Picture</button></div></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Nobody like that.</p>`;
     }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
   }
@@ -628,6 +630,18 @@
       .then((d) => { $("#playerMsg").textContent = `${d.username}'s role is now ${d.role || "none"}.`; $("#playerMsg").className = "msg ok"; })
       .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; loadPlayers(); })
       .finally(() => { s.disabled = false; });
+  });
+  $("#playerTable").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-reset-name], button[data-reset-pic]");
+    if (!b) return;
+    const pic = "resetPic" in b.dataset, name = pic ? b.dataset.resetPic : b.dataset.resetName;
+    const ask = pic ? `Remove ${name}'s profile picture? It stays off until they set a new one on Discord.`
+      : `Reset ${name}'s username? They become "Player" plus digits, can pick a new name right away, and "${name}" can never be used again.`;
+    if (!confirm(ask)) return;
+    b.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(name)}/${pic ? "reset-avatar" : "reset-username"}`)
+      .then((d) => { $("#playerMsg").textContent = pic ? `${d.username}'s picture was removed.` : `${d.old} is now ${d.username}.`; $("#playerMsg").className = "msg ok"; loadPlayers(); })
+      .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; b.disabled = false; });
   });
   let searchTimer = 0;
   $("#pSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadPlayers, 300); });
