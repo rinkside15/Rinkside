@@ -755,6 +755,7 @@
       if (i < REMAP_PRESETS.length) padSet({ pad_remap: remapText(remapOf(REMAP_PRESETS[i][1])) });
     }),
     mute: Switch($("#padMute"), (on) => padSet({ pad_mute_p2: on })),
+    kbm: Switch($("#menuKbm"), (on) => padSet({ menu_kbm: on })),
   };
   // Sliders: [element id, key, how the value reads]. The label follows the drag; the value
   // is saved when the slider is let go.
@@ -818,6 +819,7 @@
     pad.remapPreset.set(remapNames, remap < 0 ? remapNames.length - 1 : remap);
     padRemaps.forEach((sel, i) => sel.set(PAD_NAMES, PAD_KEYS.indexOf(map[i])));
     pad.mute.set(S.pad_mute_p2);
+    pad.kbm.set(S.menu_kbm);
   }
   const stagingSwitch = Switch($("#stagingSwitch"), (on) => call("set_staging", { on }));
   let passwordChanges = null;

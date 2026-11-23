@@ -21,6 +21,7 @@
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/chat.h"
+#include "src/menu_kbm.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
 #include "src/spectate_ui.h"
@@ -342,10 +343,13 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   if (game_open && !game_was_open_)
     for (auto r : {nhl::chat::Room::kGame, nhl::chat::Room::kGlobal}) seen_[int(r)] = nhl::chat::Count(r);
   game_was_open_ = game_open;
-  // Enter opens the box; in the menus T does too (it's a game key in play).
-  const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-                        (!nhl::frame_pacing::InGameplay() && ImGui::IsKeyPressed(ImGuiKey_T, false));
+  // Enter opens the box; in the menus T does too (it's a game key in play). With keyboard menu
+  // navigation on (src/menu_kbm.h), Enter is the A button in the menus, so there only T opens it.
+  const bool menus = !nhl::frame_pacing::InGameplay();
+  const bool enter_opens = !menus || !nhl::menu_kbm::Enabled();
+  const bool open_key = (enter_opens && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) ||
+                        (menus && ImGui::IsKeyPressed(ImGuiKey_T, false));
   if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
     open_ = true;
     focus_pending_ = true;

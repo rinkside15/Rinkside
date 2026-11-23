@@ -38,6 +38,7 @@
 #include "ps_buttons.h"
 #include "injection_registry.h"
 #include "stick_caller_trace.h"
+#include "src/menu_kbm.h"
 #include "src/menu_probe.h"
 #include "src/online/observer.h"
 #include "src/discord_presence.h"
@@ -283,6 +284,7 @@ class LooseTreeEntry final : public fs::Entry {
     }
     // Env-gated (checked once); the default path logs nothing.
     nhl::fast_boot::OnAssetOpen(path());
+    nhl::menu_kbm::OnAssetOpen(path().data(), path().size());  // PRESS START takes any button
     nhl::online::OnAssetOpen(path());  // the main menu: the player's own roster again
     nhl::discord_presence::OnAssetOpen(path());  // the mode menus, for Discord
     static const bool log_asset_opens =

@@ -28,6 +28,7 @@
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/account.h"
+#include "src/menu_kbm.h"
 #include "src/online/online.h"
 #include "src/frame_pacing.h"
 #include "src/language.h"
@@ -450,6 +451,53 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   analog(ImGuiKey_GamepadLStickDown, -pad.ly);
 }
 
+// Keyboard and mouse in the game's menus (src/menu_kbm.h): the keys and buttons held now, as pad
+// buttons. Nothing while this menu or a prompt is open, while the chat box types, or while the
+// mouse is over one of RinkSide's own windows (ImGui only sees the keyboard and mouse while the game
+// window has focus).
+void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
+  using namespace rex::input;
+  uint16_t b = 0;
+  float wheel = 0.0f;
+  // Keys still held from the chat box or this menu (Esc that closed it) wait for a release.
+  static bool wait_release = false;
+  const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
+  if (busy) wait_release = true;
+  if (!busy) {
+    auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k); };
+    if (key(ImGuiKey_UpArrow) || key(ImGuiKey_W)) b |= X_INPUT_GAMEPAD_DPAD_UP;
+    if (key(ImGuiKey_DownArrow) || key(ImGuiKey_S)) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
+    if (key(ImGuiKey_LeftArrow) || key(ImGuiKey_A)) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
+    if (key(ImGuiKey_RightArrow) || key(ImGuiKey_D)) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
+    if (key(ImGuiKey_Enter) || key(ImGuiKey_KeypadEnter) || key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
+    if (key(ImGuiKey_Escape) || key(ImGuiKey_Backspace)) b |= X_INPUT_GAMEPAD_B;
+    if (key(ImGuiKey_X)) b |= X_INPUT_GAMEPAD_X;
+    if (key(ImGuiKey_Y)) b |= X_INPUT_GAMEPAD_Y;
+    if (key(ImGuiKey_Q)) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
+    if (key(ImGuiKey_E)) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (key(ImGuiKey_Tab)) b |= X_INPUT_GAMEPAD_START;
+    // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
+    if (nhl::menu_kbm::OnTitle())
+      for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
+        const ImGuiKey kk = ImGuiKey(k);
+        if ((kk >= ImGuiKey_F1 && kk <= ImGuiKey_F24) || (kk >= ImGuiKey_LeftCtrl && kk <= ImGuiKey_RightSuper) ||
+            (kk >= ImGuiKey_GamepadStart && kk <= ImGuiKey_GamepadRStickDown) || kk >= ImGuiKey_MouseLeft)
+          continue;
+        if (ImGui::IsKeyDown(kk)) b |= X_INPUT_GAMEPAD_START;
+      }
+    if (!io.WantCaptureMouse) {
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) b |= X_INPUT_GAMEPAD_A;
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) b |= X_INPUT_GAMEPAD_B;
+      wheel = io.MouseWheel;
+    }
+  }
+  if (wait_release) {
+    if (b) b = 0, wheel = 0.0f;
+    else wait_release = busy;
+  }
+  nhl::menu_kbm::Feed(b, wheel);
+}
+
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
@@ -483,6 +531,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // for a moment while one shows.
   const bool prompt = !visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad));
   nhl::g_block_guest_input.store(visible_ || prompt, std::memory_order_relaxed);
+  FeedMenuKeys(io, visible_ || prompt);
   // Engine tunables only play in games against a friend: write the overrides
   // live while in one and the stock values otherwise (ranked, public, offline).
   const bool friend_game = nhl::online::InFriendGame();
