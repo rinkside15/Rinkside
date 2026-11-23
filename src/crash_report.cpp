@@ -43,6 +43,7 @@
 
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
+#include <rex/system/thread_state.h>
 
 namespace nhl::crash {
 namespace {
@@ -244,6 +245,16 @@ void OnAbort(int) {
   if (!g_busy.exchange(true) && OpenReport()) {
     Add("exception: abort() (an assert, std::terminate or a pure virtual call)\n");
     if (gpu_lost) Add("cause: graphics device lost (the GPU driver stopped responding or reset)\n");
+    // A guest thread's PPC state: for "Call to invalid or unregistered function" last_indirect_target
+    // is the address called and the registers the caller's (lr is only the last one the generated
+    // code stored, not the bctrl's: map the stack's exe offset to its guest site instead).
+    if (auto* ts = rex::runtime::ThreadState::Get(); ts && ts->context()) {
+      const PPCContext* g = ts->context();
+      Add("guest: lr %08X last_indirect_target %08X ctr %08X\n  r1 %08X r3 %08X r4 %08X r5 %08X r6 %08X\n"
+          "  r27 %08X r28 %08X r29 %08X r30 %08X r31 %08X\n",
+          uint32_t(g->lr), g->last_indirect_target, g->ctr.u32, g->r1.u32, g->r3.u32, g->r4.u32, g->r5.u32,
+          g->r6.u32, g->r27.u32, g->r28.u32, g->r29.u32, g->r30.u32, g->r31.u32);
+    }
     CONTEXT c{};
     RtlCaptureContext(&c);
     Flush();

@@ -199,6 +199,11 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `src/online/rink_feed.cpp` |
 | `NHL_RINK_FEED_SCALE` | Float multiplier for every rink coordinate (default 1; e.g. 0.3048 if the units turn out to be feet) | `src/online/rink_feed.cpp` |
 | `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `src/online/lobby_positions.cpp` |
+| `NHL_HOLD_GOALIE` | `0` leaves a Team Play team's starting goalie byte as the game data has it (default: one that is not 18/19 is set to 18 before the controller pass) | `src/online/lobby_positions.cpp` |
+| `NHL_TEST_TEAM_GOALIE` | Rig only: team 1's starting goalie byte is first set to this + the last number of `NHL_ONLINE_IP` (a different wrong goalie per copy) | `src/online/lobby_positions.cpp` |
+| `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `src/null_guards.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
