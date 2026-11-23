@@ -164,6 +164,21 @@ bool g_holding = false;
 uint32_t g_held_from = 0;
 }  // namespace
 
+// Netcode StartMatch (src/online/observer.cpp, every copy, before the pre-game story): every
+// gate and the hold start over. A match ends inside a gated state (the end-of-game story is
+// STORYTELLER; a quit or abort can come in either) without the state's exit running, and the next
+// match's pre-game story is STORYTELLER again, so nothing cleared the last visit: a prod log
+// (2026-11-23) showed a 6v6 pre-game STORYTELLER "all in at 21754", the record of the 3v3 game's
+// end story before it. Only copies that had played an earlier match carried such records, so their
+// straggler cut and fallbacks fired on other records than a fresh copy's and the copies left the
+// pre-game story apart (waits up to 60 s, a match lost 14 s after the opening faceoff) until
+// everyone restarted the game.
+void StoryBarrierMatchStart(uint8_t* base) {
+  for (Gate& g : g_gates) Leave(base, g);
+  g_holding = false;
+  g_held_from = 0;
+}
+
 extern "C" REX_FUNC(sub_82E268C0) {
   const uint32_t game = ctx.r3.u32;
   const uint32_t cur = REX_LOAD_U32(game + 0x2C), req = REX_LOAD_U32(game + 0x30);

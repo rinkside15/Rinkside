@@ -61,6 +61,7 @@ REX_EXTERN(__imp__sub_8313EA38);
 
 void CamGateMatchStart();     // src/sim_camera_gate.cpp
 void FightRulesStartMatch();  // src/online/fight_rules.cpp
+void StoryBarrierMatchStart(uint8_t* base);  // src/online/story_barrier.cpp
 REX_EXTERN(__imp__sub_8330C890);
 REX_EXTERN(__imp__sub_8313D6C0);
 
@@ -565,6 +566,7 @@ extern "C" REX_FUNC(sub_8313E798) {
   nhl::det::SimRngStartMatch();
   CamGateMatchStart();
   FightRulesStartMatch();
+  StoryBarrierMatchStart(base);
   if (On()) {
     nhl::observer::ResetFeed();
     nhl::observer::OnStartMatch();
