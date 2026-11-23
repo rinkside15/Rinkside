@@ -210,6 +210,8 @@ from namefilter import USERNAME_RE, name_problem
 log = logging.getLogger("matchserver")
 
 MODES = ("versus", "ranked_versus")
+# A Discord picture write that keeps one an admin took down (admin_reset_avatar) off; binds the picture twice.
+_UNBLOCKED = "CASE WHEN ? IS avatar_blocked THEN NULL ELSE ? END"
 RENAME_COOLDOWN = 7 * 24 * 3600  # a username change, then a week before the next
 MIN_PASSWORD = 8
 TOKEN_TTL = 30 * 24 * 3600
@@ -429,6 +431,13 @@ class Accounts:
             self._db.execute("CREATE TABLE IF NOT EXISTS name_history (user_id INTEGER NOT NULL "
                              "REFERENCES users(id), name TEXT NOT NULL COLLATE NOCASE, changed REAL NOT NULL)")
             self._db.execute("CREATE INDEX IF NOT EXISTS name_history_name ON name_history(name, changed)")
+            # An admin's reset (admin_reset_username): that name is never taken again, by anyone.
+            if "by_admin" not in {r[1] for r in self._db.execute("PRAGMA table_info(name_history)")}:
+                self._db.execute("ALTER TABLE name_history ADD COLUMN by_admin INTEGER NOT NULL DEFAULT 0")
+            # An admin took the Discord picture down (admin_reset_avatar): that picture stays off
+            # until the player sets another one on Discord.
+            if "avatar_blocked" not in cols:
+                self._db.execute("ALTER TABLE users ADD COLUMN avatar_blocked TEXT")
             self._id_names = {n.lower(): i for n, i in self._db.execute(
                 "SELECT username, id_name FROM users WHERE id_name IS NOT NULL")}
 
@@ -453,6 +462,51 @@ class Accounts:
             if not row:
                 raise ApiError(404, "no such player")
             self._db.execute("UPDATE users SET verified = ? WHERE username = ?", (int(bool(verified)), username))
+        return row[0]
+
+    def admin_reset_username(self, username: str) -> tuple[int, str, str]:
+        """An admin's reset of an unfit username: the account becomes "Player" + digits and may
+        pick a new name at once (no RENAME_COOLDOWN), but the old name is held for good, from
+        everyone. The XUID stays built from id_name, so saves and friends stay. Returns
+        (user id, old name, new name)."""
+        now = time.time()
+        with self._lock, self._db:
+            row = self._db.execute("SELECT id, username, id_name FROM users WHERE username = ?",
+                                   (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            uid, old, id_name = row
+            for _ in range(50):
+                new_name = f"Player{secrets.randbelow(1000000):06d}"
+                if not self._db.execute("SELECT 1 FROM users WHERE username = ?", (new_name,)).fetchone() \
+                        and not self._name_held_locked(new_name, uid):
+                    break
+            else:
+                raise ApiError(500, "couldn't find a free username")
+            id_name = id_name or old
+            self._db.execute("UPDATE users SET username = ?, id_name = ?, renamed_at = NULL WHERE id = ?",
+                             (new_name, id_name, uid))
+            self._db.execute("INSERT INTO name_history (user_id, name, changed, by_admin) VALUES (?, ?, ?, 1)",
+                             (uid, old, now))
+            self._id_names.pop(old.lower(), None)
+            self._id_names[new_name.lower()] = id_name
+            self._forget_sessions_locked(uid)  # cached sign-ins carry the old name
+        log.info("account %s was reset to %s by an admin", old, new_name)
+        return uid, old, new_name
+
+    def admin_reset_avatar(self, username: str) -> str:
+        """An admin takes an account's Discord picture down: the letter shows instead, and that
+        picture stays off (refreshes and Discord sign-ins skip it) until the player sets
+        another one on Discord. Returns the stored username."""
+        with self._lock, self._db:
+            row = self._db.execute("SELECT username, discord_avatar FROM users WHERE username = ?",
+                                   (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            if not row[1]:
+                raise ApiError(400, "that player has no profile picture")
+            self._db.execute("UPDATE users SET discord_avatar = NULL, avatar_blocked = ? WHERE username = ?",
+                             (row[1], username))
         return row[0]
 
     def verified_names(self, names) -> set[str]:
@@ -534,10 +588,11 @@ class Accounts:
 
     def _name_held_locked(self, name: str, user_id: int = 0) -> bool:
         """A name another account can't take: some account's sign-up name (its XUID is built
-        from it), or a name an account gave up within RENAME_COOLDOWN."""
+        from it), a name an account gave up within RENAME_COOLDOWN, or one an admin reset
+        (admin_reset_username: held for good, from its old owner too)."""
         return self._db.execute(
             "SELECT 1 FROM users WHERE id_name = ? AND id != ? UNION ALL "
-            "SELECT 1 FROM name_history WHERE name = ? AND user_id != ? AND changed > ?",
+            "SELECT 1 FROM name_history WHERE name = ? AND (by_admin != 0 OR (user_id != ? AND changed > ?))",
             (name, user_id, name, user_id, time.time() - RENAME_COOLDOWN)).fetchone() is not None
 
     def xuid(self, username: str) -> int:
@@ -682,9 +737,10 @@ class Accounts:
             if row[0] and row[0] != profile["id"]:
                 raise ApiError(409, "this account is linked to another Discord account; unlink it first")
             try:
-                self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = ?, "
-                                 "discord_checked = ? WHERE id = ?",
-                                 (profile["id"], profile["name"], profile["avatar"], time.time(), user_id))
+                self._db.execute("UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = " + _UNBLOCKED +
+                                 ", discord_checked = ? WHERE id = ?",
+                                 (profile["id"], profile["name"], profile["avatar"], profile["avatar"],
+                                  time.time(), user_id))
             except sqlite3.IntegrityError:  # linked elsewhere a moment ago
                 raise ApiError(409, "that Discord account is already linked to another RinkSide account")
 
@@ -697,7 +753,7 @@ class Accounts:
                 # Its only way in: unlinking would lock the player out.
                 raise ApiError(409, "set a password first: this account signs in only with Discord")
             self._db.execute("UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL, "
-                             "discord_checked = NULL WHERE id = ?", (user_id,))
+                             "discord_checked = NULL, avatar_blocked = NULL WHERE id = ?", (user_id,))
 
     def admin_reset_password(self, username: str) -> tuple[str, str]:
         """A temporary password for an account (for a player who can't sign in another way):
@@ -735,8 +791,9 @@ class Accounts:
                 self._db.execute("UPDATE users SET discord_checked = ? WHERE id = ? AND discord_id = ?",
                                  (time.time(), user_id, discord_id))
             else:
-                self._db.execute("UPDATE users SET discord_name = ?, discord_avatar = ?, discord_checked = ? "
-                                 "WHERE id = ? AND discord_id = ?", (name, avatar, time.time(), user_id, discord_id))
+                self._db.execute("UPDATE users SET discord_name = ?, discord_avatar = " + _UNBLOCKED +
+                                 ", discord_checked = ? WHERE id = ? AND discord_id = ?",
+                                 (name, avatar, avatar, time.time(), user_id, discord_id))
 
     def register_discord(self, profile: dict, ip: str = "") -> tuple[int, str]:
         """A new account for a Discord account: its username from the Discord one (made to fit
@@ -3055,8 +3112,10 @@ class AdminDashboard:
     linked Discord id is in the admins file get in."""
 
     def __init__(self, accounts: "Accounts", records: "Records", presence: "Presence",
-                 tunnel: "Tunnel | None", admins_file: str | None, restart: "RestartWarning | None" = None):
+                 tunnel: "Tunnel | None", admins_file: str | None, restart: "RestartWarning | None" = None,
+                 friends: "Friends | None" = None):
         self.accounts, self.records, self.presence, self.tunnel = accounts, records, presence, tunnel
+        self.friends = friends
         self.restart = restart or RestartWarning(None)
         self.admins = AdminList(admins_file)
         self._db, self._lock = accounts._db, accounts._lock
@@ -3295,6 +3354,20 @@ class AdminDashboard:
             name = self.accounts.set_verified(m.group(1), body["verified"])
             self.log(admin, "set verified", name, "yes" if body["verified"] else "no")
             return 200, {"username": name, "verified": body["verified"]}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/reset-username", path)
+        if method == "POST" and m:
+            uid, old, new = self.accounts.admin_reset_username(m.group(1))
+            if self.tunnel:
+                self.tunnel.renamed(uid, new)
+            if self.friends:
+                self.friends.forget_names()
+            self.log(admin, "reset username", old, f"now {new}")
+            return 200, {"username": new, "old": old}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/reset-avatar", path)
+        if method == "POST" and m:
+            name = self.accounts.admin_reset_avatar(m.group(1))
+            self.log(admin, "reset picture", name)
+            return 200, {"username": name}
         raise ApiError(404, "not found")
 
 
@@ -4285,7 +4358,7 @@ class MatchServer:
         self.restart = RestartWarning(str(pathlib.Path(db).resolve()) + ".restart")
         self.restart.clear()
         self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
-                                    self.restart)
+                                    self.restart, self.friends)
         self.http = HttpServer((host, http_port), make_handler(
             self.accounts, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
