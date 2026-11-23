@@ -204,6 +204,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `src/null_guards.cpp` |
+| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
 | `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's null team-source guard (sub_82AB7010) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |
 | `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `src/null_guards.cpp` |

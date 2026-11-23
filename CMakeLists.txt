@@ -145,6 +145,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/input_block.cpp)
     # Advanced controller settings: stick curves, remap, rumble, extra pads (src/pad_tuning.h).
     target_sources(nhllegacy PRIVATE src/pad_tuning.cpp)
+    # Keyboard and mouse in the menus (src/menu_kbm.h).
+    target_sources(nhllegacy PRIVATE src/menu_kbm.cpp)
     # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
     target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.

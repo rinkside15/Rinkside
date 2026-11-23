@@ -178,6 +178,8 @@ pub struct View {
     pub pad_values: BTreeMap<String, i32>,
     pub pad_remap: String,
     pub pad_mute_p2: bool,
+    /// Keyboard and mouse in the game's menus (the game's `menu_kbm`, src/menu_kbm.h).
+    pub menu_kbm: bool,
 
     // --- Settings: Linux, how the game starts ---
     pub show_runner: bool,

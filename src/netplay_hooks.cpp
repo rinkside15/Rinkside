@@ -31,6 +31,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/types.h>
 
+#include "src/menu_kbm.h"
 #include "src/netplay.h"
 #include "src/pad_tuning.h"
 #include "src/online/probe.h"
@@ -78,6 +79,8 @@ struct CachedCaps {
 };
 thread_local CachedCaps t_caps[4];
 
+void FullGamepad(ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps);
+
 u32 SystemGetCapabilities(u32 user_index, u32 flags,
                           ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   const uint32_t slot = uint32_t(user_index) & 3;
@@ -111,7 +114,14 @@ u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
     // "Ignore extra controllers" (src/pad_tuning.h): pads 2-4 read as unplugged.
     const bool any = (user_index & 0xFF) == 0xFF || (flags & kXInputFlagAnyUser);
     if (!any && (user_index & 0xFF) != 0 && nhl::pad_tuning::IgnoreExtraPads()) return X_ERROR_DEVICE_NOT_CONNECTED;
-    return SystemGetCapabilities(user_index, flags, caps);
+    const u32 result = SystemGetCapabilities(user_index, flags, caps);
+    // Keyboard and mouse in the menus (src/menu_kbm.h): with no controller 1, the keyboard is one.
+    const bool gamepad = !(flags & 0xFF) || (flags & kXInputFlagGamepad);
+    if (result != X_ERROR_SUCCESS && caps && gamepad && nhl::menu_kbm::StandsIn(any ? 0 : (user_index & 0xFF))) {
+      FullGamepad(caps);
+      return X_ERROR_SUCCESS;
+    }
+    return result;
   }
   if ((flags & 0xFF) && (flags & kXInputFlagGamepad) == 0) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
@@ -124,7 +134,12 @@ u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
   nhl::netplay::IsUserConnected(actual_user_index, &connected);
   if (!connected) return X_ERROR_DEVICE_NOT_CONNECTED;
 
-  // A standard wired gamepad with every control present.
+  FullGamepad(caps);
+  return X_ERROR_SUCCESS;
+}
+
+// A standard wired gamepad with every control present.
+void FullGamepad(ppc_ptr_t<rex::input::X_INPUT_CAPABILITIES> caps) {
   rex::input::X_INPUT_CAPABILITIES* dst = caps;
   std::memset(dst, 0, sizeof(*dst));
   dst->type = kXInputDevTypeGamepad;
@@ -138,7 +153,6 @@ u32 NhlXamInputGetCapabilities(u32 user_index, u32 flags,
   dst->gamepad.thumb_ry = int16_t(0xFFC0);
   dst->vibration.left_motor_speed = 0xFFFF;
   dst->vibration.right_motor_speed = 0xFFFF;
-  return X_ERROR_SUCCESS;
 }
 
 u32 NhlXamInputGetKeystrokeEx(mapped_u32 user_index_ptr, u32 flags,

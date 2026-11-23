@@ -30,6 +30,7 @@
 #include <chrono>
 
 #include "src/dev_pad.h"
+#include "src/menu_kbm.h"
 #include "src/menu_probe.h"
 #include "src/netplay.h"
 #include "src/pad_tuning.h"
@@ -178,6 +179,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
       }
       TapSpectatorConfirm(actual_user_index, result, dst);
       NoteInviteButton(actual_user_index, result, dst);
+      nhl::menu_kbm::TitleAnyButton(actual_user_index, result, dst);
       return result;
     }
   }
@@ -185,10 +187,15 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   // Advanced controller settings: "ignore extra controllers" unplugs pads 2-4 (a ghost
   // copy of the real pad from Steam Input / DS4Windows / BetterJoy); pad 0 is tuned.
   if (actual_user_index != 0 && nhl::pad_tuning::IgnoreExtraPads()) return kXErrorDeviceNotConnected;
-  const auto result = SystemGetState(actual_user_index, input_state);
+  uint32_t result = SystemGetState(actual_user_index, input_state);
   if (input_state && result == kXErrorSuccess) {
     rex::input::X_INPUT_STATE* dst = input_state;
     nhl::pad_tuning::Apply(actual_user_index, dst);
+  }
+  // Keyboard and mouse in the menus: added to controller 1 (a keyboard alone counts as one).
+  if (input_state) {
+    rex::input::X_INPUT_STATE* dst = input_state;
+    nhl::menu_kbm::Apply(actual_user_index, &result, dst);
   }
   // Overlay open -> the controller stays as connected (or not) as it really is,
   // with a neutral state (zero == no buttons, sticks centered; works for the
@@ -204,6 +211,10 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
   if (input_state) {
     TapSpectatorConfirm(actual_user_index, result, input_state);
     NoteInviteButton(actual_user_index, result, input_state);
+    {
+      rex::input::X_INPUT_STATE* dst = input_state;
+      nhl::menu_kbm::TitleAnyButton(actual_user_index, result, dst);
+    }
     if (actual_user_index == 0 && result == kXErrorSuccess)
       nhl::menu_probe::PadSampled(input_state->gamepad.buttons);
   }

@@ -37,6 +37,7 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 | Text chat (game room + global room) | `src/chat.*`, `src/chat_hooks.cpp`, `src/chat_filter.*` |
 | Voice chat | `src/voice.*`, `src/voice_device.h`, `src/voice_wasapi.cpp` |
 | Controller input hook (overlay block, invite stick, focus, netplay/dev pad priority) | `src/input_block.cpp` (`NhlXamInputGetState`) |
+| Keyboard and mouse in the menus (arrows/WASD = d-pad, Enter/Space/left click = A, Esc/Backspace/right click = B, wheel = up/down, X, Y, Q/E = bumpers, Tab = Start; off in a match; with no controller the keyboard is controller 1, reported connected by the capabilities hook in `src/netplay_hooks.cpp`; Enter opens chat only in a match then, T in the menus; launcher setting `menu_kbm`, on by default). PRESS START takes any button, trigger or key (not modifiers/F-keys), always: from `03_pressstart.big` opening to the next `fe\` file (`menu_kbm::OnAssetOpen` from `src/loose_tree_device.cpp`); buttons held as the title leaves stay hidden from the next screen until released | `src/menu_kbm.*`, fed by `NhlEnhancementsDialog::FeedMenuKeys` (`renderer/core/nhl_overlay.cpp`) |
 | Crash report files (`logs/crash_*.txt`) | `src/crash_report.*` |
 | Helmet/glove composite texture bug fix | `src/composite_readback.cpp` |
 | Pipeline/shader cache seeding | `src/shader_seed.*` |

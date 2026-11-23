@@ -1623,14 +1623,15 @@ impl App {
             .collect();
         let remap = gs.str("pad_remap", "");
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}/{}",
             gs.int("supersampling", 1),
             gs.bool("render_1080p", false),
             gs.int("anisotropic", 5),
             gs.bool("fxaa", false),
             self.mic_names.join("\n"),
             gs.bool("voice", true),
-            gs.bool("pad_mute_p2", false)
+            gs.bool("pad_mute_p2", false),
+            gs.bool("menu_kbm", true)
         );
         if self.settings_key == key {
             return;
@@ -1678,6 +1679,7 @@ impl App {
         v.pad_values = pad;
         v.pad_remap = remap;
         v.pad_mute_p2 = gs.bool("pad_mute_p2", false);
+        v.menu_kbm = gs.bool("menu_kbm", true);
         self.settings_key = key;
     }
 
@@ -1691,7 +1693,7 @@ impl App {
                 if let Some(v) = value.as_i64().filter(|v| (lo as i64..=hi as i64).contains(v)) {
                     s.set_int(key, v as i32);
                 }
-            } else if key == "pad_mute_p2" {
+            } else if key == "pad_mute_p2" || key == "menu_kbm" {
                 if let Some(on) = value.as_bool() {
                     s.set_bool(key, on);
                 }
