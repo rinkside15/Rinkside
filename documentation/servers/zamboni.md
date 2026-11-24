@@ -441,9 +441,9 @@ format also in `documentation/servers/zamboni-node.md`).
     `GameServerCommunicator` to reach providers.
   - `PlayStarted` (static event, `RaisePlayStarted`): heard only by an in-process Blaze
     (`GameServerEvents.PlayStarted`), which uses it to time ranked forfeits from the puck drop.
-- `GameServerProviderConfig`: `MatchmakingServers` (source allowlist; default contains one hard-coded external
-  address plus 127.0.0.1: a freshly generated config trusts that address, see the known-bug list in
-  `docs/orchestrator-design.md` section 11), `PublicIp` (`auto`), `ZProtocolPort` 3737, `PortRangeStart`
+- `GameServerProviderConfig`: `MatchmakingServers` (source allowlist; default 127.0.0.1 only, so a remote
+  Blaze must be listed), `PublicIp` (`auto`: looked up once with a 10 s timeout; a failed lookup is retried at
+  the next reserve, which answers `Error` meanwhile and leaks no port), `ZProtocolPort` 3737, `PortRangeStart`
   17600, `PortRangeEnd` 17700 (half-open, so 100 ports), `MatchServerUrl`, `MatchServerKey`.
 - `PortPool`: FIFO queue of ports (freed ports go to the back), `Capacity`, `InUse`, `AlertPercent` 80; `TryTake`
   reports `alert` once when use first reaches 80% and again only after use dropped below it; `Return`.
@@ -451,9 +451,12 @@ format also in `documentation/servers/zamboni-node.md`).
   `DedicatedInstance` runs an in-process `Dedicated(30, MaxPlayers, port, standalone:false, gameId)`, relays
   `PlayerLeavingAction` to Blaze at `<reserve source IP>:MatchMakerZProtocolPort` as `PlayerLeavingCommand`
   (no timeout set on the TCP connect or read, no retry; a failure is logged and dropped) and `PlayStarted` to `GameServerProvider.RaisePlayStarted`.
-  `H2HRelayInstance` wraps `H2HRelay`: a UDP socket that forwards packets between the first two sender
-  endpoints; `AddJoiningPlayer` is true while fewer than two endpoints are known; `InformPlayerLeaving` does
-  nothing.
+  `H2HRelayInstance` wraps `H2HRelay`: a UDP socket that forwards packets between the two players Blaze
+  announced (`AddJoiningPlayer` -> `Announce(slot, ip)`, false once two other slots are announced). A datagram is
+  taken only from an announced address (every loopback address counts as one): the first from an address binds
+  that slot's endpoint, and with one player on that address a new source port replaces it (NAT rebinding);
+  anything else is dropped. `InformPlayerLeaving` does nothing. If `Start` or the reply fails, the reserve
+  removes the instance and returns its port.
 - Known upstream bugs (from `docs/orchestrator-design.md` section 11, not fixed): an instance that fails to
   start stays in `Servers` and leaks its port; `ReadFrameAsync` has no line-length limit (in ZProtocol).
 

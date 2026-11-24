@@ -66,7 +66,10 @@ serializers. A new league is a copy of the template (`tools/gmc_template.py`, th
 
 `GmConnected(store_path, template_path, identify)`; `identify(headers, ip) -> persona id (XUID) or None`.
 `MatchServer.__init__` (matchserver.py) builds `identify` as `accounts.user_for_ticket(headers["X-RinkSide-Ticket"])`
-then `xuid_for(user)`; the league db path is `<match db dir>/gmconnected.db`. The service is OFF unless
+then `accounts.xuid(user)`: the XUID of the sign-up name (`id_name`), the one the game itself uses, so a rename
+keeps a player's leagues (leagues made after a rename under the old code need the persona migration noted in
+servers/matchserver.md). The match server identifies the caller before it reads the body. The league db path is
+`<match db dir>/gmconnected.db`. The service is OFF unless
 `--gmc-template` is given. `MatchServer` also calls `self.gmc.restart_for_template()` at start and (role != "api")
 sets `self.tunnel.gmc = self.gmc` so the tunnel can call `league_mates`, `note_invite`, `in_league`.
 

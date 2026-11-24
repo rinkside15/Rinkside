@@ -361,8 +361,7 @@ public class ServerGame
         // Complete the bounded lookup before reserving a slot. The label is
         // published in both setup and player-joining notifications, never in identity.
         RankedPlayerDisplay.Display? rankedDisplay = null;
-        if (ReplicatedGameData.mGameSettings.HasFlag(GameSettings.Ranked) &&
-            ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "1")
+        if (ResultForwarder.IsRanked(this))  // the games whose results count as ranked
             rankedDisplay = await RankedPlayerDisplay.FetchAsync(
                 Program.ZamboniConfig.MatchServerUrl, serverPlayer.UserIdentification.mName);
 

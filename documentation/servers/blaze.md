@@ -352,7 +352,9 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
 ## Authentication, sessions, util
 
 - `AuthenticationComponent.XboxLoginAsync` (the only login path): `id = xuid & 0x7FFF...`, name = `mGamerTag` (or
-  `Player<id&0xFFFF>`). Observer path (name starts with `@` and `ObserverKey` set): refused if the account id
+  `Player<id&0xFFFF>`). The XUID is a 32-bit name hash; the match server refuses a new account, rename or link
+  whose XUID is another account's, so two accounts never share an id (ones that already did are logged at match
+  server start). Observer path (name starts with `@` and `ObserverKey` set): refused if the account id
   belongs to a player; waits up to 10 s for the relay hello (`Observers.WaitHello`), then `Observers.TryLogin`.
   Else, with `RequireVerifiedPlayers` and a `MatchServerUrl`: `ResultForwarder.VerifiedName(xuid, ip)` (`GET
   /api/server/verify`, 4 attempts 1 s apart) and the name is replaced by the account name (`AUTH_ERR_INVALID_TOKEN`
@@ -467,9 +469,11 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed). Node frames handled:
   `result`, `heartbeat` (`in_use`, `total`, `draining`), `player_leaving`, `play_started`, `observer_hello`,
   `instance_ended` (abnormal -> failure), `alert` (logged); unknown types ignored. A node silent for `LostAfter` (5 s)
-  is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept. `Reserve`
+  is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept, except a
+  game whose `Reserve` is still waiting (it fails over by itself). `Reserve`
   placement: a node on the creator's best ping site first, then the emptiest; full or draining nodes skipped; answers
-  `ok` / `no_capacity` / `error` with host and port; `ReplyTimeout` 10 s. Under NodeLink a lost relay or host voids its
+  `ok` / `no_capacity` / `error` with host and port; `ReplyTimeout` 10 s, cut short when the link closes. A reserve
+  that got no answer sends a fire-and-forget `destroy` for that game to the node, which may still start it. Under NodeLink a lost relay or host voids its
   games (no forfeit, no rating change). Note: the design doc lists a `drain` command Blaze -> node, but this
   server has no sender for it (only `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke`); the design doc's own
   status notes say Blaze has no caller for the `drain` frame yet, so nodes drain through their `drain_file`.

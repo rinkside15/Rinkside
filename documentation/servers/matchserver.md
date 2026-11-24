@@ -151,7 +151,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 
 | Method | Path | Auth | What it does |
 |---|---|---|---|
-| any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. The caller is identified from the headers (`identify_request`) before the body is read: 401 `not signed in` without reading up to `MAX_LEAGUE_BODY`. The persona is `Accounts.xuid` of the ticket's account (built from `id_name`, so a rename keeps it). See [gm-connected.md](../online/gm-connected.md) |
+| any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. The caller is identified from the headers (`identify_request`) before the body is read: 401 `not signed in` without reading up to `MAX_LEAGUE_BODY`. The persona is `Accounts.xuid` of the ticket's account (built from `id_name`, so a rename keeps it). Upgrade note: before 2026-11-23 the persona came from the current username, so a renamed player's league rows are under `xuid_for(username)`; before deploying this, rewrite `gmc_members` and `gmc_invites` personas from `xuid_for(username)` to `xuid_for(id_name)` for every user whose two differ (keep the `id_name` row where both exist). See [gm-connected.md](../online/gm-connected.md) |
 | POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved; 409 `username is taken` also when the name's XUID is another account's (checked before the password is hashed) |
 | POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user |
 | GET | `/api/release?version=&platform=` | optional token | -> `{"latest","notice","title","restart_at"}`; `ReleaseGate.required`, `RestartWarning.notice`; "Update ready" when player's Blaze slot is draining or their game is outdated |
@@ -347,7 +347,7 @@ See also [../online/spectating.md](../online/spectating.md). Contents:
 - `Observers`: polls Blaze `GET <blaze api>/spectatable` (header `X-Observer-Key`) every `WATCHERS_POLL` 5 s, only while Presence lists a game (`active`); entries expire after `WATCHERS_TTL` 20 s. `watchable`, `can_watch`, `watchers`, `delay`.
 - `SlotObservers`: one `Observers` per Blaze slot; a draining slot's games are not offered (`can_watch`). `blaze_apis` parses `--blaze-api` (`a=<url>,b=<url>`).
 - `RemoteSpectate`: website Watch to the account's running game. `request` stores one pending request per account (TTL `SPECTATE_TTL` 60 s), `pending` is the game's long-poll (cap `SPECTATE_MAX_HELD` 400 held), `ack`, `status`. A recent poll marks the game "open" (`CLIENT_TTL` 15 s). Results: `SPECTATE_RESULTS`.
-- `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams.
+- `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams, 8 per viewer address (`RINK_STREAMS_EACH`).
 Client-side counterparts: `src/online/spectate_remote.cpp`, `src/online/rink_feed.cpp`.
 
 ## telemetry.py

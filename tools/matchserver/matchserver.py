@@ -3997,7 +3997,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             """A game's live rink as server-sent events (spectate.RinkFeed.stream)."""
             if not rink.live(game_id):
                 raise ApiError(404, "no rink for that game")
-            if not rink.open_stream():
+            who = self._ip()  # a cap per viewer address as well as in all (spectate.RINK_STREAMS_EACH)
+            if not rink.open_stream(who):
                 raise ApiError(503, "too many people are watching rinks; try again in a minute")
             try:
                 self.send_response(200)
@@ -4015,7 +4016,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     pass  # the viewer left
             finally:
-                rink.close_stream()
+                rink.close_stream(who)
 
         def _server_post(self, path: str, run) -> None:
             """Answers a result post from the Blaze server once per Idempotency-Key."""
