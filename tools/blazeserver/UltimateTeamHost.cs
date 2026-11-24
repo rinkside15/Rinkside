@@ -1,4 +1,6 @@
 using System.Text;
+using Blaze3SDK;
+using BlazeCommon;
 using NLog;
 using Npgsql;
 using ZamboniUltimateTeam;
@@ -13,8 +15,11 @@ public class UltimateTeamHost : IServerProvider
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    // A connection with no signed-in player (never logged in, or its session was taken over by
+    // a second login) is refused: HUT has no user 0, and every handler acts on this id.
     public long GetUserIdByConnectionId(long connectionId) =>
-        ServerManager.GetServerPlayerByConnectionId(connectionId)?.UserIdentification.mBlazeId ?? 0;
+        ServerManager.GetServerPlayerByConnectionId(connectionId)?.UserIdentification.mBlazeId
+        ?? throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
 
     public string GetUserNameByUserId(long userId) =>
         ServerManager.GetServerPlayers().Values.FirstOrDefault(p => p.UserIdentification.mBlazeId == userId)
@@ -40,10 +45,12 @@ public class UltimateTeamHost : IServerProvider
             UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
             UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
             UltimateTeam.SandboxCredits = Math.Max(0, config.HutSandboxCredits);
-            // HUT Online Seasons: a matchmade HUT game is a season game (none in the sandbox:
-            // nothing in HUT is ranked).
-            UltimateTeam.IsSeasonGame = (_, gameId) => !UltimateTeam.Sandbox &&
-                ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game);
+            // HUT Online Seasons: a matchmade HUT game the club plays in is a season game (none in
+            // the sandbox: nothing in HUT is ranked). Players are keyed by account id, which is
+            // the Blaze id.
+            UltimateTeam.IsSeasonGame = (userId, gameId) => !UltimateTeam.Sandbox &&
+                ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game) &&
+                game.ServerPlayers.ContainsKey(userId);
             UltimateTeam.SeasonGameFinished = (userId, result) =>
                 Components.Blaze.SportsSeasonsComponent.RecordResult(userId, (int)result);
             Logger.Info("Hockey Ultimate Team on");
