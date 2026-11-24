@@ -108,7 +108,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     // the club's Blaze id.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, (int For, int Against)> Goals = new();
 
-    // only: the one player whose goals the report may note (its reporter, ReportTrust Enforce).
+    // only: the one player whose goals the report may note (its reporter; null with ReportTrust Off).
     public static void NoteScores(IEnumerable<(long BlazeId, int Score)> lines, long? only = null)
     {
         var all = lines.ToList();

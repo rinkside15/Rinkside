@@ -64,7 +64,7 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     private static ClubMember ToBlaze(Clubs.Member m) => new()
     {
         mBlazeId = m.UserId, mPersona = m.Name, mMembershipStatus = m.Status, mMembershipSinceTime = m.Since,
-        mMetaData = Clubs.MemberMetadata(m.UserId),
+        mMetaData = Clubs.MemberMetadata(m),
         mOnlineStatus = ServerManager.GetServerPlayerByUserId(m.UserId) != null || ServerManager.GetServerPlayers().Values
             .Any(p => p.UserIdentification.mBlazeId == m.UserId)
             ? MemberOnlineStatus.CLUBS_MEMBER_ONLINE_INTERACTIVE
@@ -162,20 +162,39 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
         return Task.FromResult(new CreateClubResponse { mClubId = clubId });
     }
 
+    // A club's password goes to its own members only (mAllowMemberToRetrievePassword): anyone
+    // else read it from a club listing and joined with it.
+    private static List<Club> WithoutPasswords(List<Club> clubs, ServerPlayer me)
+    {
+        var mine = Clubs.MemberOf(Id(me))?.ClubId;
+        for (var i = 0; i < clubs.Count; i++)
+        {
+            var club = clubs[i];
+            if (club.mClubId == mine) continue;
+            var settings = club.mClubSettings;
+            settings.mPassword = "";
+            club.mClubSettings = settings;
+            clubs[i] = club;
+        }
+        return clubs;
+    }
+
     [BlazeCommand((ushort)ClubsComponentCommand.getClubs)]
     public Task<GetClubsResponse> GetClubsAsync(GetClubsRequest request, BlazeRpcContext context)
     {
+        var me = Me(context);
         if (!Clubs.Enabled) return Task.FromResult(new GetClubsResponse { mClubList = new List<Club>() });
-        var clubs = Clubs.Get(request.mClubIdList ?? new List<uint>());
+        var clubs = WithoutPasswords(Clubs.Get(request.mClubIdList ?? new List<uint>()), me);
         return Task.FromResult(new GetClubsResponse { mClubList = clubs, mTotalCount = (uint)clubs.Count });
     }
 
     [BlazeCommand((ushort)ClubsComponentCommand.findClubs)]
     public Task<FindClubsResponse> FindClubsAsync(FindClubsRequest request, BlazeRpcContext context)
     {
+        var me = Me(context);
         if (!Clubs.Enabled) return Task.FromResult(new FindClubsResponse { mClubList = new List<Club>() });
         var (clubs, total) = Clubs.Find(request);
-        return Task.FromResult(new FindClubsResponse { mClubList = clubs, mTotalCount = total });
+        return Task.FromResult(new FindClubsResponse { mClubList = WithoutPasswords(clubs, me), mTotalCount = total });
     }
 
     [BlazeCommand((ushort)ClubsComponentCommand.findClubs2)]
@@ -188,7 +207,9 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     [BlazeCommand((ushort)ClubsComponentCommand.findClubsAsync)]
     public Task<FindClubsAsyncResponse> FindClubsAsyncAsync(FindClubsRequest request, BlazeRpcContext context)
     {
+        var me = Me(context);
         var (clubs, total) = Clubs.Enabled ? Clubs.Find(request) : (new List<Club>(), 0u);
+        clubs = WithoutPasswords(clubs, me);
         var sequence = context.MsgNum;
         var connection = context.BlazeConnection;
         _ = Task.Run(async () =>
@@ -209,6 +230,7 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     [BlazeCommand((ushort)ClubsComponentCommand.getMembers)]
     public Task<GetMembersResponse> GetMembersAsync(GetMembersRequest request, BlazeRpcContext context)
     {
+        Me(context);
         var members = Members(request);
         return Task.FromResult(new GetMembersResponse { mClubMemberList = members, mTotalCount = (uint)members.Count });
     }
@@ -231,6 +253,7 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     [BlazeCommand((ushort)ClubsComponentCommand.getMembersAsync)]
     public Task<GetMembersAsyncResponse> GetMembersAsyncAsync(GetMembersRequest request, BlazeRpcContext context)
     {
+        Me(context);
         var members = Members(request);
         var sequence = context.MsgNum;
         var connection = context.BlazeConnection;
@@ -246,6 +269,7 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     [BlazeCommand((ushort)ClubsComponentCommand.getClubMembershipForUsers)]
     public Task<GetClubMembershipForUsersResponse> GetClubMembershipForUsersAsync(GetClubMembershipForUsersRequest request, BlazeRpcContext context)
     {
+        Me(context);
         var map = new SortedDictionary<long, ClubMemberships>();
         if (Clubs.Enabled && request.mBlazeIdList is { Count: > 0 })
         {
@@ -396,14 +420,16 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
         RequireDatabase();
         var club = Clubs.Get(request.mClubId) ?? throw Error(Blaze3RpcError.CLUBS_ERR_INVALID_CLUB_ID);
         var settings = club.mClubSettings;
+        // The request carries no password: a password club answers CLUBS_ERR_WRONG_PASSWORD (it
+        // used to be given the club's own, so the password kept nobody out).
         if (settings.mJoinAcceptance == RequestorAcceptance.CLUB_ACCEPT_ALL)
         {
-            await JoinClubAsync(new JoinClubRequest { mClubId = request.mClubId, mPassword = settings.mPassword }, context);
+            await JoinClubAsync(new JoinClubRequest { mClubId = request.mClubId }, context);
             return new JoinOrPetitionClubResponse { mResult = JoinOrPetitionClubResult.CLUB_JOIN_SUCCESS };
         }
         if (settings.mPetitionAcceptance == RequestorAcceptance.CLUB_ACCEPT_NONE)
             throw Error(Blaze3RpcError.CLUBS_ERR_PETITION_DISABLED);
-        await SendPetitionAsync(new SendPetitionRequest { mClubId = request.mClubId, mPassword = settings.mPassword }, context);
+        await SendPetitionAsync(new SendPetitionRequest { mClubId = request.mClubId }, context);
         return new JoinOrPetitionClubResponse { mResult = JoinOrPetitionClubResult.CLUB_PETITION_SUCCESS };
     }
 
@@ -414,9 +440,12 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
         if (Clubs.Enabled)
         {
             var me = Me(context);
+            // A club's petitions are for its own members to see.
             var petitions = request.mPetitionsType == PetitionsType.CLUBS_PETITION_SENT_BY_ME
                 ? Clubs.Messages("m.type = 1 AND m.sender_id = @u", ("u", Id(me)))
-                : Clubs.Messages("m.type = 1 AND m.club_id = @c", ("c", (long)request.mClubId));
+                : Clubs.MemberOf(Id(me))?.ClubId == request.mClubId
+                    ? Clubs.Messages("m.type = 1 AND m.club_id = @c", ("c", (long)request.mClubId))
+                    : new List<Clubs.Message>();
             list = petitions.Select(Clubs.ToBlaze).ToList();
         }
         return Task.FromResult(new GetPetitionsResponse { mClubPetitionsList = list });
@@ -427,8 +456,13 @@ internal class ClubsComponent : BlazeServerComponent<ClubsComponentCommand, Club
     {
         var map = new SortedDictionary<uint, List<ClubMessage>>();
         if (Clubs.Enabled)
+        {
+            // Only the caller's own club's petitions (GetPetitionsAsync).
+            var mine = Clubs.MemberOf(Id(Me(context)))?.ClubId;
             foreach (var clubId in request.mClubIdList ?? new List<uint>())
-                map[clubId] = Clubs.Messages("m.type = 1 AND m.club_id = @c", ("c", (long)clubId)).Select(Clubs.ToBlaze).ToList();
+                map[clubId] = clubId != mine ? new List<ClubMessage>() :
+                    Clubs.Messages("m.type = 1 AND m.club_id = @c", ("c", (long)clubId)).Select(Clubs.ToBlaze).ToList();
+        }
         return Task.FromResult(new GetPetitionsForClubsResponse { mClubPetitionListMap = map });
     }
 
