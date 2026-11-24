@@ -277,6 +277,11 @@ fn h2h_forwards_and_port_alert_has_hysteresis() {
     }
     node.expect("port_alert", |v| v["in_use"] == 4 && v["total"] == 5 && v["pct"] == 80);
 
+    // Only announced players are forwarded: both from this machine.
+    for slot in [0, 1] {
+        let local = format!(r#"{{"Id":4,"IpAddress":"127.0.0.1","Slot":{slot},"Guid":"{}","Version":3}}"#, gs[0]);
+        assert_eq!(node.status(&local), 1);
+    }
     let (a, b) = (UdpSocket::bind("127.0.0.1:0").unwrap(), UdpSocket::bind("127.0.0.1:0").unwrap());
     a.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     a.send_to(b"first", "127.0.0.1:47670").unwrap();
@@ -285,7 +290,7 @@ fn h2h_forwards_and_port_alert_has_hysteresis() {
     let mut buf = [0u8; 16];
     let n = a.recv(&mut buf).unwrap();
     assert_eq!(&buf[..n], b"hello");
-    assert_eq!(node.status(&join(&gs[0], 0)), 2, "both endpoints seen");
+    assert_eq!(node.status(&join(&gs[0], 2)), 2, "both slots announced");
     assert_eq!(node.status(&join(&gs[1], 0)), 1);
 
     assert_eq!(node.status(&destroy(&gs[0])), 1);
