@@ -146,6 +146,7 @@ class DiscordBot:
 
     API = "https://discord.com/api/v10"
     MAX_AGE = 5 * 60  # a signed request older than this is refused (a replay)
+    SETUP_RETRY_SECONDS = 30
 
     MAX_GAMES = 10  # games listed in /lobbies (Discord allows 25 fields an embed)
 
@@ -175,14 +176,18 @@ class DiscordBot:
             return json.loads(r.read() or b"null")
 
     def setup(self) -> None:
-        """Learns the application's public key and registers the slash commands."""
-        try:
-            if not self.public_key:
-                self.public_key = bytes.fromhex(self._discord("GET", "/applications/@me")["verify_key"])
-            self._discord("PUT", f"/applications/{self.app_id}/commands", BOT_COMMANDS)
-            log.info("discord bot: %s registered", ", ".join("/" + c["name"] for c in BOT_COMMANDS))
-        except Exception as e:
-            log.error("discord bot: setup failed: %s", e)
+        """Learns the application's public key and registers the slash commands. Tries again until it
+        has: without the key every interaction is refused, and the process would never restart."""
+        while True:
+            try:
+                if not self.public_key:
+                    self.public_key = bytes.fromhex(self._discord("GET", "/applications/@me")["verify_key"])
+                self._discord("PUT", f"/applications/{self.app_id}/commands", BOT_COMMANDS)
+                log.info("discord bot: %s registered", ", ".join("/" + c["name"] for c in BOT_COMMANDS))
+                return
+            except Exception as e:
+                log.error("discord bot: setup failed (again in %d s): %s", self.SETUP_RETRY_SECONDS, e)
+            time.sleep(self.SETUP_RETRY_SECONDS)
 
     # --- requests ------------------------------------------------------------------------
 
@@ -501,6 +506,7 @@ class RemoteBotData:
 def make_handler(bot: DiscordBot):
     class Handler(BaseHTTPRequestHandler):
         server_version = "rinkside-bot/1"
+        timeout = 15  # a body announced and never sent must not hold a thread for good
 
         def log_message(self, fmt, *args):
             log.debug("%s " + fmt, self.address_string(), *args)
@@ -516,7 +522,12 @@ def make_handler(bot: DiscordBot):
         def do_POST(self):
             if self.path.split("?", 1)[0].rstrip("/") != "/api/discord/interactions":
                 return self._send(404, {"error": "not found"})
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0:
+                return self._send(400, {"error": "bad length"})
             if n > 64 * 1024:
                 return self._send(413, {"error": "too large"})
             raw = self.rfile.read(n)
