@@ -570,6 +570,7 @@
 
   function renderAccount() {
     const busy = S.auth_busy;
+    if (S.signed_in) acct.pass.value = acct.again.value = ""; // don't keep the password once signed in
     const user = acct.user.value, pass = acct.pass.value, again = acct.again.value;
     const short = creating && pass !== "" && [...pass].length < 8;
     const mismatch = creating && again !== "" && again !== pass;
