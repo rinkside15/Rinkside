@@ -23,7 +23,6 @@
 #include <cstring>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include <rex/graphics/graphics_system.h>
@@ -129,43 +128,62 @@ void ChainThread() {
   }
 }
 
+// The guest can free a page between ScanPages and the read: copy it under SEH
+// (no C++ objects here, so __try is allowed).
+bool CopyPage(uint8_t* dst, const uint8_t* src) {
+  __try {
+    std::memcpy(dst, src, kPage);
+    return true;
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
+}
+
 void ProbeThread() {
   auto* mem = REX_KERNEL_STATE()->memory();
   uint8_t* base = mem->virtual_membase();
-  std::unordered_map<uint32_t, std::vector<uint8_t>> prev;  // page -> last snapshot
+  struct Snapshot {
+    std::vector<uint8_t> bytes;  // the page at the last scan
+    std::vector<bool> rejected;  // per byte: changed the way no score does
+  };
+  std::unordered_map<uint32_t, Snapshot> prev;  // page -> last snapshot
   std::unordered_map<uint32_t, Candidate> cands;
-  std::unordered_set<uint32_t> rejected;
+  std::vector<uint8_t> live(kPage);
   auto last_report = std::chrono::steady_clock::now();
   uint32_t report_no = 0;
 
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(2));
     const uint32_t frame = g_frame.load();
-    for (uint32_t page : ScanPages(mem)) {
-      const uint8_t* live = base + page;
+    const std::vector<uint32_t> pages = ScanPages(mem);  // ascending
+    for (uint32_t page : pages) {
+      if (!CopyPage(live.data(), base + page)) continue;
       auto [it, fresh] = prev.try_emplace(page);
-      std::vector<uint8_t>& old = it->second;
+      Snapshot& snap = it->second;
       if (fresh) {
-        old.assign(live, live + kPage);
+        snap.bytes = live;
+        snap.rejected.assign(kPage, false);
         continue;
       }
+      const std::vector<uint8_t>& old = snap.bytes;
       for (uint32_t off = 0; off < kPage; off += 8) {
         uint64_t a, b;
         std::memcpy(&a, old.data() + off, 8);
-        std::memcpy(&b, live + off, 8);
+        std::memcpy(&b, live.data() + off, 8);
         if (a == b) continue;
         for (uint32_t k = 0; k < 8; ++k) {
           const uint8_t ov = old[off + k], nv = live[off + k];
           if (ov == nv) continue;
           const uint32_t addr = page + off + k;
-          if (rejected.count(addr)) continue;
+          if (snap.rejected[off + k]) continue;
           if (nv == ov + 1 && nv <= kMaxScore) {
             Candidate& c = cands[addr];
             c.value = nv;
             c.steps.push_back(frame);
             if (c.steps.size() > 15) {  // a score doesn't climb this often
               cands.erase(addr);
-              rejected.insert(addr);
+              snap.rejected[off + k] = true;
             }
           } else if (nv == 0) {
             if (auto c = cands.find(addr); c != cands.end()) {
@@ -174,12 +192,16 @@ void ProbeThread() {
             }
           } else {
             cands.erase(addr);
-            rejected.insert(addr);
+            snap.rejected[off + k] = true;
           }
         }
       }
-      old.assign(live, live + kPage);
+      snap.bytes.swap(live);
     }
+    // Pages the guest freed: drop their snapshots.
+    std::erase_if(prev, [&](const auto& kv) {
+      return !std::binary_search(pages.begin(), pages.end(), kv.first);
+    });
 
     if (std::chrono::steady_clock::now() - last_report < std::chrono::seconds(30)) continue;
     last_report = std::chrono::steady_clock::now();
@@ -196,8 +218,8 @@ void ProbeThread() {
       std::fclose(f);
     }
     g_shot_requested = true;
-    REXLOG_INFO("[score-probe] report {}: {} candidates, {} rejected", report_no, cands.size(),
-                rejected.size());
+    REXLOG_INFO("[score-probe] report {}: {} candidates, {} pages tracked", report_no,
+                cands.size(), prev.size());
 
     // Team scores are two adjacent big-endian u32s (seen: away at +0, home at +4),
     // so their low bytes are 4 apart at addresses = 3 mod 4. Report each such
@@ -238,8 +260,11 @@ void ProbeThread() {
       // Heap words pointing into [pair - 16K, pair]: (holder address, value).
       std::vector<std::pair<uint32_t, uint32_t>> holders;
       for (uint32_t page : ScanPages(mem)) {
+        if (!CopyPage(live.data(), base + page)) continue;
         for (uint32_t off = 0; off < kPage; off += 4) {
-          uint32_t v = load_be(page + off);
+          uint32_t v;
+          std::memcpy(&v, live.data() + off, 4);
+          v = _byteswap_ulong(v);
           if (v <= pair && pair - v < 0x4000) holders.push_back({page + off, v});
         }
       }
