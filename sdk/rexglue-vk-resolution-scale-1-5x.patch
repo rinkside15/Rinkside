@@ -131,7 +131,7 @@ index 24b2d79..f568017 100644
      uint32_t max_render_target_width = GetMaxRenderTargetWidth();
      if (pitch_pixels_tile_aligned_scaled > max_render_target_width) {
        // TODO(Triang3l): If really needed for some game on some device, clamp
-@@ -976,9 +977,11 @@ uint32_t RenderTargetCache::GetRenderTargetHeight(uint32_t pitch_tiles_at_32bpp,
+@@ -983,9 +984,11 @@ uint32_t RenderTargetCache::GetRenderTargetHeight(uint32_t pitch_tiles_at_32bpp,
                  "Maximum guest render target height is assumed to always be a multiple "
                  "of an EDRAM tile height");
    uint32_t max_height_scaled = std::min(
@@ -145,7 +145,7 @@ index 24b2d79..f568017 100644
    tile_rows =
        std::min(tile_rows, (max_height_scaled << msaa_samples_y_log2) / tile_height_samples_scaled);
    assert_not_zero(tile_rows);
-@@ -1002,6 +1005,18 @@ void RenderTargetCache::GetHostDepthStoreRectangleInfo(
+@@ -1009,6 +1012,18 @@ void RenderTargetCache::GetHostDepthStoreRectangleInfo(
    rectangle_constant.y_pixels_div_8 = transfer_rectangle.y_pixels >> 3;
    rectangle_constant.width_pixels_div_8_minus_1 = (transfer_rectangle.width_pixels >> 3) - 1;
    rectangle_constant_out = rectangle_constant;
@@ -164,7 +164,7 @@ index 24b2d79..f568017 100644
    // 1 thread group = 64x8 host samples.
    uint32_t pixel_size_x = draw_resolution_scale_x()
                            << uint32_t(msaa_samples >= xenos::MsaaSamples::k4X);
-@@ -1155,7 +1170,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+@@ -1162,7 +1177,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
    }
    uint32_t pitch_pixels =
        pitch_tiles_at_32bpp * (xenos::kEdramTileWidthSamples >> msaa_samples_x_log2);
@@ -173,7 +173,7 @@ index 24b2d79..f568017 100644
    uint32_t max_render_target_width = GetMaxRenderTargetWidth();
    if (pitch_pixels_scaled > max_render_target_width) {
      // TODO(Triang3l): If really needed for some game on some device, clamp the
-@@ -1305,7 +1320,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
+@@ -1312,7 +1327,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
    assert_true(GetPath() == Path::kHostRenderTargets);
    constexpr uint32_t kPitchTilesAt32bpp = 16;
    constexpr uint32_t kWidth = kPitchTilesAt32bpp * xenos::kEdramTileWidthSamples;
@@ -182,7 +182,7 @@ index 24b2d79..f568017 100644
      return nullptr;
    }
    // Same render target height is used for 32bpp and 64bpp to allow mixing them.
-@@ -1318,7 +1333,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
+@@ -1325,7 +1340,7 @@ RenderTargetCache::PrepareFullEdram1280xRenderTargetForSnapshotRestoration(
                  "Using width of the render target for EDRAM snapshot restoration that is "
                  "expect to fully cover the EDRAM without exceeding the maximum guest "
                  "render target height.");
@@ -1079,7 +1079,7 @@ index 8d680b5..5c6da12 100644
  }  // namespace shaders
  
  namespace {
-@@ -1095,8 +1117,10 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
+@@ -1098,8 +1120,10 @@ VkImageView VulkanTextureCache::RequestSwapTexture(uint32_t& width_scaled_out,
    if (height_unscaled_out) {
      *height_unscaled_out = key.GetHeight();
    }
@@ -1092,7 +1092,7 @@ index 8d680b5..5c6da12 100644
    format_out = key.format;
    return texture_view;
  }
-@@ -1223,8 +1247,10 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+@@ -1226,8 +1250,10 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
    image_create_info.extent.width = key.GetWidth();
    image_create_info.extent.height = key.GetHeight();
    if (key.scaled_resolve) {
@@ -1105,7 +1105,7 @@ index 8d680b5..5c6da12 100644
    }
    image_create_info.extent.depth = is_3d ? depth_or_array_size : 1;
    image_create_info.mipLevels = key.mip_max_level + 1;
-@@ -1368,6 +1394,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1371,6 +1397,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
    uint32_t level_stored_last = std::min(level_last, level_packed);
    uint32_t texture_resolution_scale_x = texture_key.scaled_resolve ? draw_resolution_scale_x() : 1;
    uint32_t texture_resolution_scale_y = texture_key.scaled_resolve ? draw_resolution_scale_y() : 1;
@@ -1116,7 +1116,7 @@ index 8d680b5..5c6da12 100644
  
    // The loop counter can mean two things depending on whether the packed mip
    // tail is stored as mip 0, because in this case, it would be ambiguous since
-@@ -1431,12 +1461,12 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1434,12 +1464,12 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
        level_guest_z_extent_texels = std::max(depth >> level, UINT32_C(1));
      }
      level_host_layout.x_pitch_blocks =
@@ -1131,7 +1131,7 @@ index 8d680b5..5c6da12 100644
           (host_block_height - 1)) /
          host_block_height;
      level_host_layout.slice_size_bytes =
-@@ -1622,8 +1652,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1625,8 +1655,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      // TODO(Triang3l): guest_offset relative to the storage buffer origin.
      load_constants.guest_offset = 0;
      if (!is_base) {
@@ -1142,7 +1142,7 @@ index 8d680b5..5c6da12 100644
      }
      const texture_util::TextureGuestLayout::Level& level_guest_layout =
          is_base ? guest_layout.base : guest_layout.mips[level];
-@@ -1652,9 +1682,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1655,9 +1685,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
        level_depth = std::max(depth >> level, UINT32_C(1));
      }
      load_constants.size_blocks[0] =
@@ -1154,7 +1154,7 @@ index 8d680b5..5c6da12 100644
      load_constants.size_blocks[2] = level_depth;
      load_constants.height_texels = level_height;
  
-@@ -1675,8 +1705,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1678,8 +1708,7 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
                                        sizeof(load_constants), &load_constants);
  
      uint32_t level_array_slice_stride_bytes_scaled =
@@ -1164,7 +1164,7 @@ index 8d680b5..5c6da12 100644
      for (uint32_t slice = 0; slice < array_size; ++slice) {
        if (slice != 0) {
          command_buffer.CmdVkPushConstants(load_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT,
-@@ -1785,9 +1814,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1788,9 +1817,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
          level_depth = std::max(depth >> level, UINT32_C(1));
        }
        load_constants_float_convert.size_blocks[0] =
@@ -1176,7 +1176,7 @@ index 8d680b5..5c6da12 100644
        load_constants_float_convert.size_blocks[2] = level_depth;
        load_constants_float_convert.height_texels = level_height;
  
-@@ -1871,8 +1900,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1874,8 +1903,10 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
        texture_util::GetPackedMipOffset(width, height, depth, guest_format, level,
                                         level_offset_blocks_x, level_offset_blocks_y,
                                         level_offset_z);
@@ -1189,7 +1189,7 @@ index 8d680b5..5c6da12 100644
        if (!host_format.block_compressed) {
          level_offset_host_blocks_x *= block_width;
          level_offset_host_blocks_y *= block_height;
-@@ -1894,9 +1925,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1897,9 +1928,9 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      copy_region.imageOffset.y = 0;
      copy_region.imageOffset.z = 0;
      copy_region.imageExtent.width =
@@ -1201,7 +1201,7 @@ index 8d680b5..5c6da12 100644
      copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
    }
  
-@@ -1909,8 +1940,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1912,8 +1943,8 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      int softness_passes = REXCVAR_GET(shadow_softness);
      if (softness_passes > 0) {
        SoftenDepthShadowLevel0(vulkan_texture,
@@ -1212,7 +1212,7 @@ index 8d680b5..5c6da12 100644
                                softness_passes);
      }
    }
-@@ -2333,7 +2364,8 @@ VulkanTextureCache::VulkanTextureCache(const RegisterFile& register_file,
+@@ -2348,7 +2379,8 @@ VulkanTextureCache::VulkanTextureCache(const RegisterFile& register_file,
  bool VulkanTextureCache::InitializeScaledResolveBuffer() {
    assert_true(IsDrawResolutionScaled());
  
@@ -1222,7 +1222,7 @@ index 8d680b5..5c6da12 100644
    scaled_resolve_buffer_size_ = uint64_t(SharedMemory::kBufferSize) * scale_area;
  
    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
-@@ -2438,7 +2470,8 @@ bool VulkanTextureCache::GetScaledResolveRange(uint32_t start_unscaled, uint32_t
+@@ -2453,7 +2485,8 @@ bool VulkanTextureCache::GetScaledResolveRange(uint32_t start_unscaled, uint32_t
      return false;
    }
  
@@ -1232,7 +1232,7 @@ index 8d680b5..5c6da12 100644
    uint64_t start_scaled = uint64_t(start_unscaled) * scale_area;
    uint64_t length_scaled = uint64_t(length_unscaled) * scale_area;
    uint64_t alignment = uint64_t(1) << length_scaled_alignment_log2;
-@@ -3101,65 +3134,50 @@ bool VulkanTextureCache::Initialize() {
+@@ -3116,65 +3149,50 @@ bool VulkanTextureCache::Initialize() {
    load_shader_code[kLoadShaderIndexDepthFloat] = std::make_pair(
        shaders::texture_load_depth_float_cs, sizeof(shaders::texture_load_depth_float_cs));
    std::pair<const uint32_t*, size_t> load_shader_code_scaled[kLoadShaderCount] = {};
