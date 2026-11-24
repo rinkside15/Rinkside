@@ -16,9 +16,15 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
+# Put back afterwards: run from an open prompt (.\scripts\stage.ps1), the staging address would
+# otherwise stay in the session for a later release.ps1 to ship to every player.
+$serverBefore = $env:NHL_SERVER_URL
 $env:NHL_SERVER_URL = if ($env:NHL_STAGING_URL) { $env:NHL_STAGING_URL } else { "https://rinksidestaging.customrl.dev" }
-
-& "$PSScriptRoot\release.ps1" -Version $Version -NoPublish
+try {
+    & "$PSScriptRoot\release.ps1" -Version $Version -NoPublish
+} finally {
+    $env:NHL_SERVER_URL = $serverBefore
+}
 & "$repo\tools\deploy\publish_update.ps1" -Version $Version -Ssh $Ssh -Key $Key -Root /srv/rinkside-staging/updates
 Remove-Item -Recurse -Force "$repo\out\updates" -ErrorAction SilentlyContinue  # the upload's copy
 Write-Host "`nStaging $Version is published: dev accounts signed in to the staging server get it on their next start."

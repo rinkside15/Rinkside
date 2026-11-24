@@ -10,21 +10,22 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_rosters.ps1 -Game "C:\...\NHL Legacy\game"
 #     -Name   <text>       the pack's name in the launcher (default "Puck Peak 2026-27")
-#     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
-#     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle)
+#     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
+#     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; neither = the SSH config's)
 #     -NoJerseys2627       publish without the 2026-27 jerseys option (it is removed from the server)
 param(
     [Parameter(Mandatory = $true)][string]$Game,
     [string]$Name = "Puck Peak 2026-27",
-    [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
-    [string]$Key = "$HOME\.ssh\nhl_oracle",
+    [string]$Ssh = $env:NHL_PROD_SSH,
+    [string]$Key = $env:NHL_PROD_KEY,
     [switch]$NoJerseys2627
 )
 $ErrorActionPreference = "Stop"
+if (-not $Ssh) { throw "no server: pass -Ssh user@host or set NHL_PROD_SSH" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $out = Join-Path $repo "out\rosters"
 New-Item -ItemType Directory -Force $out | Out-Null
-$opts = @("-i", $Key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
+$opts = @(if ($Key) { "-i"; $Key }) + @("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
 
 python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"
 if ($LASTEXITCODE) { throw "roster pack failed" }

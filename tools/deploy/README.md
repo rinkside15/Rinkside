@@ -5,8 +5,8 @@ One Linux VM runs everything online play needs:
 | Service | Ports | What |
 | --- | --- | --- |
 | `nhl-redirector` | TCP 42124 | Blaze redirector: sends each game that signs in to the active Blaze slot |
-| `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP 17600-17700 | Blaze server (`tools/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
-| `nhl-match` | TCP 8470 | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, the website |
+| `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP and TCP 17600-17700 | Blaze server (`tools/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
+| `nhl-match` | TCP 8470 (loopback only behind Caddy, with a domain) | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, the website |
 | `nhl-tunnel` | UDP 47801 | The match server's UDP side: the game tunnel that carries players' game traffic (no router setup for anyone) and voice |
 
 Traffic is small (about 10 KB/s per match through the tunnel); a 1-CPU VM holds
@@ -33,7 +33,7 @@ linux-x64 (self-contained, no .NET on the VM), the match server, the roster pack
    ("Out of capacity": try another availability domain, or again later.)
 3. **Networking > Virtual cloud networks > (the VCN) > Security Lists > Default**:
    add ingress rules from `0.0.0.0/0`: TCP 8470, TCP 42124, TCP 16767, TCP 16768,
-   UDP 47801, UDP 17600-17700.
+   UDP 47801, UDP and TCP 17600-17700 (TCP: the relays' spectator streams).
 4. Upload and install (the VM's user is `ubuntu`):
 
 ```
@@ -54,7 +54,7 @@ subdomain, set its IP to the VM's), open TCP 80 and 443 too, and run
 `https://<name>` with a Let's Encrypt certificate it renews itself, and the
 launcher's server is `https://<name>` (the game reaches the Blaze server and the
 tunnel by the same name). Moving the server later only means pointing the name
-at the new VM. Live: `https://nhllegacy.duckdns.org` (the server the launcher and
+at the new VM. Live: `https://<server>` (the server the launcher and
 the game connect to); the website players visit is `https://zamboni.gg/rinkside`,
 which forwards to it.
 
@@ -134,7 +134,16 @@ The redirector's own build (`/opt/nhl/redirector/build`) changes only by hand (c
 
 **Firewall:** slot b's core port, TCP 16768, must be open in the cloud firewall (the VM's
 own is opened by `setup.sh`). UDP 17600-17700 already is: slot a's game servers use
-17600-17649, slot b's 17650-17699.
+17600-17649, slot b's 17650-17699. TCP on the same range carries each relay's spectator stream
+and players' faceoff checkpoints: open it too (`setup.sh` opens the VM's own). The slots' APIs
+(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/rink_observer.ps1`) use an
+SSH tunnel, e.g. `ssh -L 8082:127.0.0.1:8082 <user>@<name>`, and `-BlazeApi http://127.0.0.1:8082/nhl14`.
+
+**Ownership:** `setup.sh` gives the service user `nhl` what is inside `/opt/nhl`, but
+`/opt/nhl`, `/opt/nhl/slots` and `slots/active` stay root's and `/opt/nhl/updates` stays the
+publishing SSH user's: a compromised service can't replace the launcher updates or move
+sign-ins. `/opt/nhl/match` (the accounts database) is readable by `nhl` only, and the units run
+with `UMask=0077`.
 
 ## Updating only the Discord bot
 
@@ -185,11 +194,13 @@ install folder included (`tools/launcher/updater.h`). To ship a new version:
 
 ```
 scripts\_build_vk_opt.bat                                     (the game, optimized)
-powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://nhllegacy.duckdns.org
+powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://<server>
 powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
 ```
 
-`publish_update.ps1` uploads the release to `/opt/nhl/updates/<version>/` and
+`publish_update.ps1` (and `publish_rosters.ps1`) take the server's SSH target from `-Ssh` or
+`$env:NHL_PROD_SSH` and its key from `-Key` or `$env:NHL_PROD_KEY` (neither: the SSH config's); the
+repository names no server. It uploads the release to `/opt/nhl/updates/<version>/` and
 switches `manifest.json` to it last (the previous version is kept). Files unchanged
 since the live version are not uploaded but hard-linked from its folder. The
 zip from `package_online.ps1` is only needed for new players.

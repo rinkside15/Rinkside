@@ -12,7 +12,8 @@
 #   -Server <ipv4>    Blaze server address (default 127.0.0.1)
 #   -Trace <0|1|2>    NHL_ONLINE_TRACE (2 = also per-packet calls)
 #   -Tunnel <h:port>  route peer traffic through the match server's game tunnel
-#   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2
+#   -Tickets t1,t2    game tickets (/api/game-ticket) of the accounts Player1 / Player2; needed
+#                     with -Tunnel: the tunnel forwards peer traffic only for verified tickets
 #   -Accounts t1,t2   account sessions (NHL_ACCOUNT_TOKEN) of Player1 / Player2, for the
 #                     F1 menu and the global chat on $env:NHL_MATCH_SERVER
 #   -Only <N>         start only copy N (e.g. a second copy next to a running first)
@@ -37,6 +38,9 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = Join-Path $repo $Exe
 if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\_game_ffx_build.bat)" }
+if ($Tunnel -and -not $Tickets) {
+    Write-Warning "-Tunnel without -Tickets: the tunnel forwards peer traffic only for endpoints whose ticket verified, so the copies will not reach each other (scripts\online_test.ps1 -Tunnel fetches tickets)"
+}
 $runRoot = Join-Path $repo "out\online-local"
 
 Remove-Item Env:NHL_NETPLAY -ErrorAction SilentlyContinue

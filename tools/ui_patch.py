@@ -1333,16 +1333,19 @@ def main():
         out, _, how = patch((game / "_compiled" / path).read_bytes())
         target = game / "_mods" / path
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)  # a hard link into another game folder stays as it was
         target.write_bytes(out)
         print(f"{path}: {what} ({how}) -> {target}")
     for path, source in MATCHMAKING_ICON.items():
         target = game / "_mods" / path
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
         target.write_bytes((game / "_compiled" / source).read_bytes())
         print(f"{path}: Online Versus' Play a Friend tile picture ({source}) -> {target}")
     for path, source in roster_pack.KIT_CARD_PICTURES.items():
         target = game / "_mods" / path
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
         target.write_bytes((game / "_compiled" / source).read_bytes())
         print(f"{path}: Hockey Ultimate Team's jersey card picture ({source}) -> {target}")
 

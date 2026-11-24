@@ -132,9 +132,16 @@ function Shots([string]$name) { foreach ($n in 1..3) { Send $n @("shot p_$name")
 function Down { @(1..3 | Where-Object { (LogMatch (LogOf $_) "\[FATAL\]") -or -not (Get-Process -Id $pids[$_] -ErrorAction SilentlyContinue) }) }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[three-humans] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[three-humans] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 function BlazeCount([string]$pattern) { @(Select-String -Path $blazeLog -Pattern $pattern -ErrorAction SilentlyContinue).Count }
@@ -456,9 +463,9 @@ try {
             py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName | Set-Content $file
             $text = Get-Content $file
             $first = $text | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
-            $kick = $text | Select-String -Pattern "kickoff: (\d+)" | Select-Object -First 1
-            $same = [bool]($text -match "identical on every") -or ($kick -and -not @($text | Select-String -Pattern "^\s+(\d+)\.\.\d+: DIFFER" |
-                Where-Object { [int]$_.Matches[0].Groups[1].Value -ge [int]$kick.Matches[0].Groups[1].Value }).Count)
+            # No differing tick at or after kickoff (digest_compare counts every one).
+            $fromKick = $text | Select-String -Pattern "differing ticks from kickoff: (\d+)" | Select-Object -First 1
+            $same = [bool]($text -match "identical on every") -or ($fromKick -and [int]$fromKick.Matches[0].Groups[1].Value -eq 0)
             Verdict "Player1 and Player$n identical from kickoff ($(Split-Path $file -Leaf))" $same $(if ($first) { $first.Line })
         }
     } elseif ($ok) { Verdict "every copy wrote probe digests" $false }

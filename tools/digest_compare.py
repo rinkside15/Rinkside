@@ -70,6 +70,9 @@ def compare(a, b, kickoff=None):
         home = GROUPS.index("home") + 1
         kickoff = next((k[0] for prev, k in zip(keys, keys[1:]) if a[k][home] != a[prev][home]), None)
     res["kickoff"] = kickoff
+    # Every tick, not only the printed runs (40 at most): the rigs' "identical from kickoff" verdict.
+    res["differ_from_kickoff"] = (None if kickoff is None else
+                                  sum(1 for k in keys if k[0] >= kickoff and a[k][0] != b[k][0]))
     res["runs"] = runs(keys, a, b, 0)
     first = next((k for k in keys if a[k][0] != b[k][0]), None)
     res["first"] = first
@@ -98,6 +101,8 @@ def report(res, out=sys.stdout):
     if not res["common"]:
         return
     w(f"index range: {res['range'][0]}..{res['range'][1]}; kickoff: {res['kickoff']}")
+    if res["kickoff"] is not None:
+        w(f"differing ticks from kickoff: {res['differ_from_kickoff']}")
     first = res["first"]
     if first is None:
         w("full hash: identical on every common tick")

@@ -25,7 +25,7 @@ if ($w -le 0 -or $hgt -le 0) { Write-Output "BAD_RECT $w x $hgt"; exit 1 }
 $bmp = New-Object System.Drawing.Bitmap $w, $hgt
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size($w, $hgt)))
-$full = Join-Path "C:\Users\thrif\Documents\Github\nhl12-recomp" $Out
+$full = Join-Path (Get-Location) $Out  # run from the nhl12-recomp checkout
 $bmp.Save($full, [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose(); $bmp.Dispose()
 Write-Output "SAVED $full ($w x $hgt)"

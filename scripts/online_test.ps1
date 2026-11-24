@@ -124,10 +124,18 @@ if ($StartSlot) {
 }
 
 if (Test-Path $pids) {
-    foreach ($id in Get-Content $pids) { Stop-Process -Id $id -ErrorAction SilentlyContinue }
+    # Only processes this rig starts, and started before the list was written: after a reboot or
+    # a killed rig a saved PID may belong to anything.
+    $since = (Get-Item $pids).LastWriteTime
+    foreach ($id in Get-Content $pids) {
+        Get-Process -Id $id -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessName -in "blazeserver", "py", "python", "nhllegacy" -and $_.StartTime -le $since } |
+            Stop-Process -ErrorAction SilentlyContinue
+    }
     Remove-Item $pids
 }
-Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" } |
+# "$repo\*": not the copies of a sibling checkout (D:\rinkside-wt\..., D:\rinkside-view\...).
+Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" } |
     Stop-Process -ErrorAction SilentlyContinue
 if ($Stop) { Write-Host "[online-test] stopped"; return }
 
@@ -222,7 +230,7 @@ $tunnelArgs = if ($Tunnel) {
     @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
 } else { @{} }
 & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs @exeArgs
-$started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
+$started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" }).Id
 $started | Set-Content $pids
 foreach ($name in $names) {
     $p = Invoke-RestMethod "$api/api/players/$name"

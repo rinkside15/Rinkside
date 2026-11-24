@@ -24,6 +24,8 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $repo "out\bench\$Tag"
 $log = Join-Path $run "bench.log"
+# The build bench_playnow.ps1 runs by default (no -Exe is passed): only its copies are touched.
+$exePath = Join-Path $repo "out\build\win-amd64-vk-opt\nhllegacy.exe"
 
 # bench_playnow.ps1 in its own process. Empty arguments are dropped by Windows
 # PowerShell when starting a process, so only pass -Env when it is set.
@@ -52,7 +54,7 @@ public static class Fg {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 }
 '@
-$game = Get-Process nhllegacy -ErrorAction SilentlyContinue | Select-Object -First 1
+$game = Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath } | Select-Object -First 1
 if ($game -and $game.MainWindowHandle -ne [IntPtr]::Zero) {
     [Fg]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)   # Alt down
     [Fg]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)   # Alt up
@@ -71,7 +73,7 @@ for ($i = 0; $i -lt $Seconds; $i++) {
     Start-Sleep -Seconds 1
 }
 $pm.WaitForExit(30000) | Out-Null
-Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath } | Stop-Process -Force
 if (-not $bench.HasExited) { $bench.Kill() }
 
 $gpuAvg = if ($gpu.Count) { ($gpu | Measure-Object -Average).Average } else { -1 }
