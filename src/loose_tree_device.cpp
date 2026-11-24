@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -81,10 +82,27 @@ bool StartsWithCi(std::string_view s, std::string_view prefix) {
 }
 
 std::vector<uint8_t> ReadFile(const std::filesystem::path& p) {
-  std::ifstream f(p, std::ios::binary);
-  if (!f) return {};
-  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),
-                              std::istreambuf_iterator<char>());
+  std::ifstream f(p, std::ios::binary | std::ios::ate);
+  const std::streamoff size = f ? std::streamoff(f.tellg()) : -1;
+  if (size <= 0) return {};
+  std::vector<uint8_t> bytes(static_cast<size_t>(size));
+  f.seekg(0);
+  if (!f.read(reinterpret_cast<char*>(bytes.data()), size)) return {};
+  return bytes;
+}
+
+// A name as the guest sees it, in UTF-8. path::string() converts to the ANSI code page and
+// throws on a character it lacks, which ended the game at start for such a file in _mods.
+std::string Utf8(const std::filesystem::path& p) {
+  const std::u8string s = p.u8string();
+  return std::string(s.begin(), s.end());
+}
+
+// Guards an entry's branded_ / outdoor_ / unbranded_. Entries share these in stripes: a
+// mutex in each of the ~45,000 entries cost ~3.5 MB for the few arena files that lock one.
+std::mutex& BrandingMutex(const void* entry) {
+  static std::mutex stripes[64];
+  return stripes[std::hash<const void*>{}(entry) % std::size(stripes)];
 }
 
 // File backed by an in-memory buffer (synthesized .rx2).
@@ -188,13 +206,13 @@ class LooseTreeEntry final : public fs::Entry {
       std::error_code lec;
       for (const auto& oe : std::filesystem::directory_iterator(dir, lec)) {
         std::error_code rec;
-        if (oe.is_regular_file(rec)) files.emplace(Lower(oe.path().filename().string()), oe);
+        if (oe.is_regular_file(rec)) files.emplace(Lower(Utf8(oe.path().filename())), oe);
       }
     }
     for (const auto& de : std::filesystem::directory_iterator(host_, ec)) {
       if (ec) break;
       const bool dir = de.is_directory(ec);
-      const std::string leaf = de.path().filename().string();
+      const std::string leaf = Utf8(de.path().filename());
       const std::string child_rel = path().empty() ? leaf : path() + "\\" + leaf;
       // Use a dedicated error_code so a stat failure here doesn't pollute the
       // iterator's ec; on failure file_size() returns (uintmax_t)-1, so clamp to 0
@@ -220,7 +238,7 @@ class LooseTreeEntry final : public fs::Entry {
           // file is served instead.
           if (msz == 0 && sz != 0) {
             REXLOG_WARN("[mods] {} is empty (a failed write? disk full?): the game's own file is used",
-                        it->second.path().string());
+                        Utf8(it->second.path()));
             continue;
           }
           ++g_mods_replaced;
@@ -246,7 +264,7 @@ class LooseTreeEntry final : public fs::Entry {
     std::error_code mec;
     for (const auto& de : std::filesystem::directory_iterator(mods_dir, mec)) {
       if (mec) break;
-      const std::string leaf = de.path().filename().string();
+      const std::string leaf = Utf8(de.path().filename());
       if (names.count(Lower(leaf))) continue;
       const bool dir = de.is_directory(mec);
       size_t sz = 0;
@@ -322,8 +340,8 @@ class LooseTreeEntry final : public fs::Entry {
     // opens so the bridge (src/vp6_bridge.cpp) can decode the same movie with
     // a host decoder. See docs/vp6-fork-investigation.md.
     if (EndsWithCi(name_, ".vp6")) {
-      SetEnvironmentVariableA("NHL_VP6_LAST_OPEN_HOST",
-                              host_.string().c_str());
+      SetEnvironmentVariableW(L"NHL_VP6_LAST_OPEN_HOST",
+                              host_.c_str());
     }
     // TEMP diagnostic: log .db opens so we can see which databases the game
     // loads (and when) and confirm a grown DB is served. Remove after testing.
@@ -376,7 +394,7 @@ class LooseTreeEntry final : public fs::Entry {
     if (nhl::online::ThreeOnThreeOutdoorIce() && StartsWithCi(path(), "rendering\\icesurface\\") &&
         std::any_of(std::begin(kOutdoorIceDecals), std::end(kOutdoorIceDecals),
                     [&](const char *n) { return name_.size() == std::strlen(n) && EndsWithCi(name_, n); })) {
-      std::lock_guard<std::mutex> guard(branding_mu_);
+      std::lock_guard<std::mutex> guard(BrandingMutex(this));
       auto data = outdoor_.lock();
       if (!data) {
         const auto raw = ReadFile(host_);
@@ -411,7 +429,7 @@ class LooseTreeEntry final : public fs::Entry {
                                       StartsWithCi(path(), "rendering\\icesurface\\") ||
                                       StartsWithCi(path(), "rendering\\puck\\") ||
                                       StartsWithCi(path(), "rendering\\banner\\"))) {
-      std::lock_guard<std::mutex> guard(branding_mu_);
+      std::lock_guard<std::mutex> guard(BrandingMutex(this));
       auto data = branded_.lock();
       if (!data && !unbranded_) {
         unsigned redrawn = 0;
@@ -438,8 +456,7 @@ class LooseTreeEntry final : public fs::Entry {
   bool synth_resolved_ = false;
   std::optional<size_t> disk_size_;  // the file's own size, once a redrawn icon was served
   bool registered_ = false;  // Stage-1: registered served bytes with the registry once
-  std::mutex branding_mu_;   // guards branded_ / unbranded_
-  std::weak_ptr<const std::vector<uint8_t>> branded_;
+  std::weak_ptr<const std::vector<uint8_t>> branded_;  // guarded by BrandingMutex(this)
   std::weak_ptr<const std::vector<uint8_t>> outdoor_;  // the 3 on 3 rink's copy (guarded too)
   bool unbranded_ = false;   // arena file checked: no EA logos in it
 };
@@ -472,13 +489,15 @@ std::vector<std::filesystem::path> LooseTreeDevice::overlay_roots() const {
 bool LooseTreeDevice::Initialize() {
   std::error_code ec;
   if (!std::filesystem::is_directory(compiled_root_, ec)) return false;
+  // No override folder: BuildSynth then skips its three probes on every .rx2's first open.
+  if (!override_root_.empty() && !std::filesystem::is_directory(override_root_, ec)) override_root_.clear();
   auto root = std::make_unique<LooseTreeEntry>(this, /*parent=*/nullptr,
                                                /*path=*/"", compiled_root_,
                                                /*is_dir=*/true, /*size=*/0);
   root->Populate();
   root_ = std::move(root);
   if (g_mods_replaced || g_mods_added)
-    REXLOG_INFO("[mods] {}: {} files replace the game's, {} added", mods_root().string(), g_mods_replaced,
+    REXLOG_INFO("[mods] {}: {} files replace the game's, {} added", Utf8(mods_root()), g_mods_replaced,
                 g_mods_added);
   // The 32-team roster (tools/bagm32_roster.py) marks itself: offline leagues then get 32 NHL teams.
   nhl_gmc32_roster(std::filesystem::is_regular_file(mods_root() / "db" / "teams32.txt", ec));
@@ -519,7 +538,7 @@ std::shared_ptr<const std::vector<uint8_t>> LooseTreeDevice::BuildSynth(
       if (ec) break;
       if (!de.is_regular_file(ec)) continue;
       const std::filesystem::path& p = de.path();
-      if (!EndsWithCi(p.extension().string(), ".dds")) continue;
+      if (!EndsWithCi(Utf8(p.extension()), ".dds")) continue;
       uint32_t slot = 0;
       try {
         // On MSVC `unsigned long` is 32-bit, so stoul's range == uint32_t's and an

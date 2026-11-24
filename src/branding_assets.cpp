@@ -10,6 +10,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -721,6 +722,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   for (unsigned i = update_first + update_count; i < count; ++i)
     Store(actions, refs[i], i - removed);
   a.Link(code, actions, update_first, arrays);
+  if (code.size() > actions.size() - user_display) // a _mods copy may cut the function short
+    throw std::runtime_error("team-select user display runs past the script");
   std::copy(code.begin(), code.end(), actions.begin() + user_display);
   Bytes records;
   for (const auto &[kind, value] : literals) {
@@ -2198,7 +2201,7 @@ Bytes WithRankCard(const Bytes &original) {
     throw std::runtime_error("player card _loadUserAttributes not found");
   const size_t body = size_t(found - actions.begin()) + 8, header = body - 28;
   constexpr size_t kSize = 0x129;
-  if (body % 4 || Word(actions, header + 16) != kSize || actions[header + 9] != 2 ||
+  if (body % 4 || body < 28 || Word(actions, header + 16) != kSize || actions[header + 9] != 2 ||
       actions[header + 11] != 0x29)
     throw std::runtime_error("unexpected player card _loadUserAttributes");
   // Registers: 1 this (preloaded), 2 mData, 3 the badge clip.
@@ -2238,6 +2241,8 @@ Bytes WithRankCard(const Bytes &original) {
   cell(3);
   a({0x47, 0xA2, 0x06, 0x47, 0x5A, 0xB9, 0x03, 0xB2, 0x2B, 0x76, 0x3E});
   const Bytes code = a.Finish(kSize);
+  if (code.size() > actions.size() - body) // a _mods copy may cut the function short
+    throw std::runtime_error("player card function runs past the script");
   std::copy(code.begin(), code.end(), actions.begin() + body);
   actions[header + 9] = 4;
   // customlibrary defines the same class first, and the card only defines it
@@ -2305,8 +2310,11 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
   file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
   file.close();
   if (!file || !MoveFileExW(temp.c_str(), output.c_str(),
-                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    std::error_code ec;
+    std::filesystem::remove(temp, ec);
     throw std::runtime_error("title overlay write failed");
+  }
 }
 
 #include "spectate_ui_assets.inc"
@@ -2577,8 +2585,19 @@ void PrepareAssets(const std::filesystem::path &root,
     stored.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   }
   std::error_code ec;
-  if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
-      InputsStamp(StampInputs(stored)) == stored) {
+  // A copy of the game already running on this install mounted these files with their
+  // sizes, so they are left as they are. The mutex lives as long as the process (its
+  // handle is never closed) and is owned while the files are made: a copy started
+  // meanwhile waits for them.
+  const auto key = std::hash<std::wstring>{}(std::filesystem::absolute(cache, ec).wstring());
+  const HANDLE instance =
+      CreateMutexW(nullptr, TRUE, (L"Local\\RinkSide-generated-" + std::to_wstring(key)).c_str());
+  const bool other_copy = instance && GetLastError() == ERROR_ALREADY_EXISTS;
+  if (other_copy) {
+    WaitForSingleObject(instance, 60000);
+    REXLOG_INFO("[branding] another copy of the game is running: its generated files are used");
+  } else if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
+             InputsStamp(StampInputs(stored)) == stored) {
     REXLOG_INFO("[branding] generated files reused (inputs unchanged)");
   } else {
     std::filesystem::remove(stamp_path, ec);
@@ -2589,17 +2608,23 @@ void PrepareAssets(const std::filesystem::path &root,
     g_inputs = nullptr;
     std::sort(inputs.begin(), inputs.end());
     inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
-    if (complete)
-      try {
-        Write(stamp_path, [&] {
-          const auto stamp = InputsStamp(inputs);
-          return Bytes(stamp.begin(), stamp.end());
-        }());
-      } catch (const std::exception &e) {
-        REXLOG_WARN("[branding] input stamp not saved: {}", e.what());
-      }
+    // Stamped even when a patch failed: the failing archive was read, so it is in the
+    // inputs and is tried again once it (or the exe) changes, not at every launch.
+    if (!complete)
+      REXLOG_INFO("[branding] some files left stock: retried when their inputs change");
+    try {
+      Write(stamp_path, [&] {
+        const auto stamp = InputsStamp(inputs);
+        return Bytes(stamp.begin(), stamp.end());
+      }());
+    } catch (const std::exception &e) {
+      REXLOG_WARN("[branding] input stamp not saved: {}", e.what());
+    }
   }
-  WriteNotification(root, cache);
+  if (!other_copy)
+    WriteNotification(root, cache);
+  if (instance)
+    ReleaseMutex(instance); // fails harmlessly when the wait above timed out
   LoadSpectateStateBase(root);
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
