@@ -287,10 +287,11 @@ pub fn run_update(
     Ok(r)
 }
 
-/// The Visual C++ runtime DLLs the game and rexruntime.dll import. A release's payload
-/// carries them (release/package_online.ps1), but only PCs without a recent runtime get
-/// them: the update skips them (`run_update`), the setup zip leaves them out, and
-/// `ensure_vc_runtime` downloads them into the game folder before Play when they're needed.
+/// The Visual C++ runtime DLLs the game and rexruntime.dll import. A release publishes them
+/// apart from its files (the manifest's "vc_runtime", tools/deploy/publish_update.ps1), so
+/// no update (old launchers included) downloads them and the setup zip leaves them out; only
+/// `ensure_vc_runtime` downloads them, into the game folder before Play, on a PC without a
+/// recent runtime.
 pub const VC_RUNTIME: &[&str] = &["msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
 /// The oldest runtime the game runs on: the MSVC toolset it is built with (14.44, VS 2022
@@ -335,7 +336,7 @@ pub fn ensure_vc_runtime(server: &str, install: &Path, token: &str) -> Result<us
     }
     let version = m.body["version"].as_str().unwrap_or("").to_string();
     let mut got = 0;
-    for f in m.body["files"].as_array().cloned().unwrap_or_default() {
+    for f in m.body["vc_runtime"].as_array().cloned().unwrap_or_default() {
         let rel = f["path"].as_str().unwrap_or("");
         let sha = f["sha256"].as_str().unwrap_or("");
         if !rel.starts_with("payload/") || !is_vc_runtime(rel) {
