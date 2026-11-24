@@ -354,31 +354,41 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
     std::string text;
     ImU32 color;
   };
-  std::vector<Line> lines;
-  const ImU32 dim = IM_COL32(205, 212, 222, 200);
-  if (show_fps_ && presented_fps_ > 0.0) {
-    // Green at or above 144, amber from 60, red below.
-    const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
-                        : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
-                                                 : IM_COL32(255, 115, 102, 255);
-    lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
-    if (hud_details_) {
-      lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
-      const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-      if (p.valid && p.frames_total > 0) {
-        lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+  // Rebuilt only when what it shows can have changed: the 1 s FPS window, the ping or the options.
+  static std::vector<Line> lines;
+  static std::chrono::steady_clock::time_point built_window;
+  static int built_ping = -3, built_flags = -1;
+  const int ping = show_ping_ ? nhl::online::ServerPingMs() : -1;
+  const int flags = (show_fps_ ? 1 : 0) | (hud_details_ ? 2 : 0) | (show_ping_ ? 4 : 0);
+  if (built_window != present_window_start_ || built_ping != ping || built_flags != flags) {
+    built_window = present_window_start_;
+    built_ping = ping;
+    built_flags = flags;
+    lines.clear();
+    const ImU32 dim = IM_COL32(205, 212, 222, 200);
+    if (show_fps_ && presented_fps_ > 0.0) {
+      // Green at or above 144, amber from 60, red below.
+      const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
+                          : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
+                                                   : IM_COL32(255, 115, 102, 255);
+      lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
+      if (hud_details_) {
+        lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
+        const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+        if (p.valid && p.frames_total > 0) {
+          lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+        }
       }
     }
-  }
-  if (show_ping_) {
-    const int ping = nhl::online::ServerPingMs();
-    if (ping >= 0) {
-      const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
-                          : ping < 150 ? IM_COL32(255, 209, 89, 255)
-                                       : IM_COL32(255, 115, 102, 255);
-      lines.push_back({fmt::format("Ping {} ms", ping), color});
-    } else if (ping == -2) {
-      lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+    if (show_ping_) {
+      if (ping >= 0) {
+        const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
+                            : ping < 150 ? IM_COL32(255, 209, 89, 255)
+                                         : IM_COL32(255, 115, 102, 255);
+        lines.push_back({fmt::format("Ping {} ms", ping), color});
+      } else if (ping == -2) {
+        lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+      }
     }
   }
   if (lines.empty()) return;
@@ -415,6 +425,7 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
   rex::ui::UnregisterBind("bind_nhl_overlay");
   rex::ui::UnregisterBind("bind_nhl_fullscreen");
+  rex::ui::UnregisterBind("bind_nhl_fps_counter");
   // Never leave the guest with input blocked if we're torn down while open.
   nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
 }
@@ -1066,7 +1077,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     static const Size kSizes[] = {{1280, 720, "720p (1280 x 720)"},
                                   {1920, 1080, "1080p (1920 x 1080)"},
                                   {2560, 1440, "1440p (2560 x 1440)"}};
-    const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
+    // Read once, not every frame; only this page saves it.
+    static int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
     const char* preview = "Custom";
     for (const Size& sz : kSizes) {
       if (sz.w == cur_w && sz.h == cur_h) {
@@ -1086,6 +1098,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       for (const Size& sz : kSizes) {
         if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
           nhl::SaveWindowSize(sz.w, sz.h);
+          cur_w = sz.w, cur_h = sz.h;
           if (set_window_size_) set_window_size_(sz.w, sz.h);
         }
       }
@@ -1159,7 +1172,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
   {
     static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
-    int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
+    static int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
     RowBegin("Anti-aliasing",
              "Smooths jagged, stair-step edges on players, sticks and rink lines. FXAA is light on "
              "the graphics card but makes the picture and HUD text a little softer.",
@@ -1258,8 +1271,10 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
     prev = 0xFFFF;  // a press held through the match doesn't answer it once the match is over
     return false;   // the game keeps the controller
   }
-  const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
-  const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  // Enter and Esc typed into the chat box are the chat's (send, cancel), not an answer.
+  const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
+  const bool accept = (pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+  const bool decline = (pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
   if (accept || decline) {
     nhl::online::AnswerInvite(accept);
     answered = true;
@@ -1352,7 +1367,9 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
     if (!(pad.buttons & (kPadA | kPadB))) closing = false;
     return true;
   }
-  if ((pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+  // Keys typed into the chat box are the chat's.
+  const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
+  if ((pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
     nhl::online::CloseInvitePicker();
     closing = true;
     return true;
@@ -1375,10 +1392,10 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
     step = dir;
     next_repeat = now + 0.08;
   }
-  if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) step = 1;
-  if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
-  if ((pressed & kPadRShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) step = kInviteRows;
-  if ((pressed & kPadLShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) step = -kInviteRows;
+  if (keys && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) step = 1;
+  if (keys && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
+  if ((pressed & kPadRShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageDown))) step = kInviteRows;
+  if ((pressed & kPadLShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageUp))) step = -kInviteRows;
   selected = std::clamp(selected + step, 0, std::max(count - 1, 0));
   // The view moves only when the choice leaves it.
   if (selected < first) first = selected;
@@ -1386,7 +1403,7 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   first = std::clamp(first, 0, std::max(count - kInviteRows, 0));
 
   // No game session yet (Online Versus before Create Session): nothing to invite to.
-  if (((pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) && selected < count &&
+  if (((pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) && selected < count &&
       friends[selected].online && nhl::online::HasInviteSession())
     nhl::online::InviteToGame(friends[selected].xuid);
 
