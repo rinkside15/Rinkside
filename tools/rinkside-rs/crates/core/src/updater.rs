@@ -199,6 +199,9 @@ pub fn run_update(
     let self_canonical = std::fs::canonicalize(&self_path).unwrap_or(self_path.clone());
     let self_is_legacy = self_path.file_name().map(|n| n == LEGACY_LAUNCHER).unwrap_or(false);
 
+    // The Visual C++ runtime the payload carries is only for PCs without a recent one.
+    let skip_vc = system_vc_runtime();
+
     // 1. Download what differs, next to its target as <name>.new, checked.
     let mut staged: Vec<(PathBuf, PathBuf, &str)> = Vec::new();
     let count = files.len().max(1);
@@ -207,6 +210,9 @@ pub fn run_update(
         let rel = f["path"].as_str().unwrap_or("");
         let sha = f["sha256"].as_str().unwrap_or("");
         if rel == LEGACY_LAUNCHER && !self_is_legacy {
+            continue;
+        }
+        if skip_vc && is_vc_runtime(rel) {
             continue;
         }
         let Some(target) = join_rel(app_dir, rel) else { continue };
@@ -256,6 +262,9 @@ pub fn run_update(
     if let (Some(install), Some(map)) = (install, m.body["install"].as_object()) {
         for (from_rel, to_rel) in map {
             let to_rel = to_rel.as_str().unwrap_or("");
+            if skip_vc && is_vc_runtime(from_rel) {
+                continue;
+            }
             let (Some(from), Some(to)) = (join_rel(app_dir, from_rel), join_rel(install, to_rel)) else { continue };
             if !from.is_file() {
                 continue;
@@ -276,6 +285,79 @@ pub fn run_update(
     }
     progress.store(1000, Ordering::Relaxed);
     Ok(r)
+}
+
+/// The Visual C++ runtime DLLs the game and rexruntime.dll import. A release's payload
+/// carries them (release/package_online.ps1), but only PCs without a recent runtime get
+/// them: the update skips them (`run_update`), the setup zip leaves them out, and
+/// `ensure_vc_runtime` downloads them into the game folder before Play when they're needed.
+pub const VC_RUNTIME: &[&str] = &["msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+
+/// The oldest runtime the game runs on: the MSVC toolset it is built with (14.44, VS 2022
+/// 17.14). A program built with a newer toolset than the runtime it finds isn't supported.
+/// Raise it when the game's build moves to a newer toolset.
+const VC_RUNTIME_MIN: [u32; 2] = [14, 44];
+
+/// Whether Windows already has the runtime the game needs: all four DLLs in System32 at
+/// `VC_RUNTIME_MIN` or newer. Always true off Windows (Wine and Proton bring their own).
+/// RINKSIDE_SYSTEM32 names another folder to look in (tests: a PC without the runtime).
+pub fn system_vc_runtime() -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    let system32 = match (std::env::var_os("RINKSIDE_SYSTEM32"), std::env::var_os("SystemRoot")) {
+        (Some(dir), _) if !dir.is_empty() => PathBuf::from(dir),
+        (_, Some(root)) => PathBuf::from(root).join("System32"),
+        _ => return false,
+    };
+    VC_RUNTIME.iter().all(|dll| {
+        crate::launcher_log::file_version_parts(&system32.join(dll))
+            .map(|v| [v[0], v[1]] >= VC_RUNTIME_MIN)
+            .unwrap_or(false)
+    })
+}
+
+fn is_vc_runtime(rel: &str) -> bool {
+    let name = rel.rsplit(['/', '\\']).next().unwrap_or("");
+    VC_RUNTIME.iter().any(|d| d.eq_ignore_ascii_case(name))
+}
+
+/// Before Play: when Windows has no recent Visual C++ runtime and the game folder has no
+/// copy of its own, downloads the release's into the game folder. The number of DLLs
+/// downloaded (0 when none were needed, or the release carries none).
+pub fn ensure_vc_runtime(server: &str, install: &Path, token: &str) -> Result<usize, String> {
+    if system_vc_runtime() || VC_RUNTIME.iter().all(|d| install.join(d).is_file()) {
+        return Ok(0);
+    }
+    let m = http::request("GET", server, &format!("{}/manifest.json", channel()), http::Body::None, token);
+    if !m.ok() || !m.body.is_object() {
+        return Err(if m.error.is_empty() { "no update information".into() } else { m.error });
+    }
+    let version = m.body["version"].as_str().unwrap_or("").to_string();
+    let mut got = 0;
+    for f in m.body["files"].as_array().cloned().unwrap_or_default() {
+        let rel = f["path"].as_str().unwrap_or("");
+        let sha = f["sha256"].as_str().unwrap_or("");
+        if !rel.starts_with("payload/") || !is_vc_runtime(rel) {
+            continue;
+        }
+        let to = install.join(rel.rsplit('/').next().unwrap_or(""));
+        if crate::sha256_file(&to).ok().as_deref() == Some(sha) {
+            continue;
+        }
+        let tmp = with_suffix(&to, ".new");
+        let path = format!("{}/{}", channel(), http::url_path(&format!("{version}/{rel}")));
+        let d = download(server, &path, token, &tmp);
+        if d.as_deref() != Ok(sha) || replace(&tmp, &to).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(match d {
+                Err(e) => format!("downloading {rel}: {e}"),
+                Ok(_) => format!("{rel} arrived damaged; try again"),
+            });
+        }
+        got += 1;
+    }
+    Ok(got)
 }
 
 /// Removes what a previous self-update left behind (the old launcher, and the

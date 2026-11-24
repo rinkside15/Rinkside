@@ -92,6 +92,9 @@ if (-not ($files | Where-Object { $_.path -eq $launcherName })) { throw "$launch
 $install = [ordered]@{
     "payload/nhllegacy.exe" = "nhllegacy.exe"; "payload/rexruntime.dll" = "rexruntime.dll"
     "payload/amd_fidelityfx_vk.dll" = "amd_fidelityfx_vk.dll"; "payload/tunables_schema.tsv" = "tunables_schema.tsv"
+    # The Visual C++ runtime beside the game (release/package_online.ps1).
+    "payload/msvcp140.dll" = "msvcp140.dll"; "payload/msvcp140_atomic_wait.dll" = "msvcp140_atomic_wait.dll"
+    "payload/vcruntime140.dll" = "vcruntime140.dll"; "payload/vcruntime140_1.dll" = "vcruntime140_1.dll"
 }
 $manifest = [ordered]@{
     version = $Version; published = (Get-Date).ToUniversalTime().ToString("o"); files = $files; install = $install
