@@ -618,6 +618,12 @@ impl App {
             self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
             return;
         }
+        if let Some(feature) = missing_cpu_feature() {
+            self.toast(format!(
+                "This PC's processor lacks {feature}, which RinkSide needs (Intel Haswell, AMD Excavator or newer)."
+            ));
+            return;
+        }
         // The startup syncs write the same files, and an update the game's
         // program: Play waits for them.
         if self.busy_with_game_files() || self.game_running() {
@@ -1830,6 +1836,30 @@ fn initial(name: &str) -> String {
 /// shows the Mac version of the pages on any system.
 fn game_runs_here() -> bool {
     rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
+}
+
+/// The game is built for x86-64-v3 (scripts/_build_vk_opt.bat): on an older processor it dies at
+/// start with an illegal instruction and no message. The first feature this one lacks, if any.
+fn missing_cpu_feature() -> Option<&'static str> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if !is_x86_feature_detected!("avx2") {
+            return Some("AVX2");
+        }
+        if !is_x86_feature_detected!("fma") {
+            return Some("FMA");
+        }
+        if !is_x86_feature_detected!("bmi1") || !is_x86_feature_detected!("bmi2") {
+            return Some("BMI");
+        }
+        if !is_x86_feature_detected!("lzcnt") {
+            return Some("LZCNT");
+        }
+        if !is_x86_feature_detected!("f16c") {
+            return Some("F16C");
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- window --
