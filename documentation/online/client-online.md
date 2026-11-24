@@ -123,17 +123,21 @@ Included hook sections, in file order:
 
 - `Config` / `Cfg()`: a function-local static built on first use from env vars (table above). Resolves the server with
   `ResolveHost`, picks `local` (`NHL_ONLINE_IP`, else `PrimaryLanIp()` which connects a UDP socket to a public address only to
-  learn the outbound route; no packet is sent), and calls `JoinTunnel` if `NHL_ONLINE_TUNNEL` is set. If the tunnel answers,
-  `c.local` becomes the virtual address.
+  learn the outbound route; no packet is sent), and calls `JoinTunnel` if `NHL_ONLINE_TUNNEL` is set. `LocalAddr()` (what the
+  XNADDR advertises) is the tunnel's virtual address (`g_tunnel_address`) once a WELCOME gave one, else `c.local`.
 - `TunnelXuid()` / `XuidForName()`: XUID = `0x0009000000000000 | FNV-1a32(lowercase(name[0..15]))`. Same derivation as
   `src/profile.cpp` and the server's `xuid_for`; keeps a player's tunnel address stable. `OnlineXuid(offline)` is the
   `0x0009...` form of an offline profile XUID. `ProfileIdName()` prefers `NHL_PROFILE_ID` (the signup name; stays when the
   username changes) over `NHL_PROFILE_NAME`.
 - `Identity()` / `IdentityMac()`: FNV-1a 64 over local address + profile name; a locally-administered MAC and machine id so two
   copies on a PC are distinct consoles.
-- `JoinTunnel(c, spec)`: sends HELLO (`"NHLT"`, kind 1, nonce, XUID, optional ticket) up to 8 times with a 1.5 s receive
-  timeout; WELCOME (kind 2) returns the virtual address (bytes 12..15). Then starts a detached thread that re-sends HELLO
-  every `kPingEvery` (2 s) with an incrementing nonce: it keeps the server registration and each answer is a ping reading.
+- `JoinTunnel(c, spec)`: sends HELLO (`"NHLT"`, kind 1, nonce, XUID, optional ticket) up to 2 times with a 1.5 s receive
+  timeout. The socket is kept whether or not a WELCOME (kind 2) came (only a failed DNS lookup or connect plays direct for the
+  session). Then starts a detached thread that re-sends HELLO every `kPingEvery` (2 s) with an incrementing nonce and starts
+  the receive thread: it keeps the server registration and each answer is a ping reading.
+- `OnTunnelWelcome`: a WELCOME whose nonce matches the last HELLO is a ping reading and sets `g_tunnel_address` from bytes
+  12..15 (logged when it changes). So a server that answers late, or hands out another address (endpoint changed, tunnel
+  restarted), is followed; XNADDRs already handed out keep the old address.
 - Ping: `NotePingSent`, `OnTunnelWelcome` (smoothed 3:1), `ServerPingMs()` returns -1 (not tunneled), -2 (no answer for 7 s), else ms.
 
 ### Tunnel packet kinds seen by the client (header `"NHLT"`, u8 kind, 3 zero bytes; little-endian bodies)
@@ -154,7 +158,11 @@ Authoritative table is the comment above `TUNNEL_MAGIC` in `tools/matchserver/ma
 | 15 | in | message / league invite | `OnTunnelLive` (league invite, `Invite::league`) |
 
 `TunnelReceive` (one detached thread, started by `StartTunnelReceiver`, which several paths call lazily) demultiplexes by kind.
-Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
+Unlisted kinds are dropped. DATA is queued only for a port a datagram socket stands for (`PortInUse`: its `PortOf`, the
+bound or stand-in port, cached in `g_dgram_port` by the bind hook; an unbound socket stands for 0), else dropped; the queue per
+port is capped at 512 datagrams and erased when the last socket standing for that port closes.
+Invites (kind 8 and 15) go through `QueueInvite`: a repeat of a sender's last id is ignored (`g_last_invite_id`), a newer
+one from the same sender replaces its pending one, and at most 8 wait in all. `g_invite_acks` is cleared at 256 entries.
 
 ## 1.2 Sockets and NetDll hooks
 
@@ -172,7 +180,10 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
   (`NetDll_getsockname`, an SDK stub otherwise) and the tunnel packets report the asked port.
 - `NetDll_getsockname`, `NetDll_closesocket`, `NetDll_WSAWaitForMultipleEvents` (fixes the SDK's wait-all/any inversion and
   absolute timeouts): hooked because the SDK versions are stubs or wrong.
-- `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; answers XLIVEBASE `XStringVerify` (msg 0x5000C)
+- `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; before the SDK answers XGI
+  `XSessionArbitrationRegister` (0xB001A, which it completes without writing results), zeroes the results header (count,
+  registrants pointer: request +24, size at +20 >= 3592) so the game reads 0 registrants, not heap garbage, and retries as on
+  a short count; answers XLIVEBASE `XStringVerify` (msg 0x5000C)
   with "all strings pass" (a new Ultimate Team club name was refused before). `XMsgCancelIORequest`: completes a pending request
   with ERROR_CANCELLED instead of the SDK's block-forever wait (a Play a Friend host once froze at the puck drop).
 - `XMsgInProcessCall`: only XLIVEBASE 0x58020 (friends enumerate) is handled; others chain to the SDK.
@@ -185,7 +196,7 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
 | `XamCreateEnumeratorHandle` | For XTitleServerCreateEnumerator (msg 0x58039) returns one `XTITLE_SERVER_INFO` named `gos-core` at the server (how DirtySock finds EA's XLSP site). Others -> SDK. |
 | `XNetServerToInAddr` | A site address (or none) maps to the server; a loopback site maps to the real server when the server is not on this PC. Always logs (rare). |
 | `XNetGetTitleXnAddr` / `FillXnAddr` | Reports a static+gateway+DNS+online XNADDR: ina=inaOnline=`Cfg().local`, port 3074, per-instance MAC. |
-| `XNetXnAddrToInAddr` | Our own XNADDR -> local; a peer -> its LAN `ina` if same /24, tunnel (10.66/16) or no online address, else its `inaOnline` (public address the Blaze server saw). Sets `g_last_peer`. |
+| `XNetXnAddrToInAddr` | Our own XNADDR -> local; a peer -> its LAN `ina` if same /24, tunnel (10.66/16) or no online address, else its `inaOnline` (public address the Blaze server saw). Sets `g_last_peer` and `g_resolved_peer`. |
 | `XNetConnect`, `XNetGetConnectStatus`, `XNetUnregisterInAddr`, `XNetGetEthernetLinkStatus` | Always succeed / connected / active 100 Mbps full duplex. |
 | `XNetRandom`, `XNetCreateKey`, `XNetRegisterKey`, `XNetUnregisterKey` | Real random bytes (the SDK fills a constant 0xBB, making both peers' nonces equal); fake keys; register/unregister no-ops. |
 | `XNetQosServiceLookup`, `XNetQosLookup` | Return a fake successful `XNQOS` (`FakeQos`: 10 ms rtt, 5 MB/s). |
@@ -198,18 +209,25 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
   through the XLSP mapping, so the wire address is the Blaze server's (or 127.0.0.1) and is redirected to the real peer
   (`g_last_peer`, or `PeerFor(t_tunnel_client)` for a host with 2+ clients). Ports 17500-17999 are the server's own (QoS and
   dedicated game servers) and are not redirected. Tunnel addresses (10.66/16) are sent wrapped as kind 4 DATA.
+- Arriving datagrams set `g_last_peer` (`LearnLastPeer`) only while `g_resolved_peer` is 0: a joiner that resolved its host
+  keeps sending there whoever else sends to it; a host (it never resolves its joiner) learns the joiner from its packets.
+  `g_resolved_peer` is cleared when the Blaze game is left (`SetInGame(false)`) and on an `XSessionCreate` with the host flag.
 - `LearnPeer` keeps each address's first 24 packets (48 bytes each); `PeerFor(client_id)` searches them for a ProtoTunnel client id
-  (the connect header carries it in the clear) so a host with several clients answers each by address.
+  (the connect header carries it in the clear) so a host with several clients answers each by address. The kept packets are
+  cleared when the Blaze game is left; client ids already found stay in `g_peer_of_client`.
 - `sub_82595A78` (ProtoTunnel send): sets `t_tunnel_client` (the tunnel's remote client id) for the duration of the call so
   `SendDatagram` can pick the right peer. Runs in the network layer, not simulation. `sub_82595D48` (ProtoTunnel's pre-encryption
   buffering of one packet) only logs when `NHL_TUNNEL_DUMP=1`.
 - Receives: `WSARecvFrom` completes immediately if a packet is queued; otherwise a `PendingRecv` is stored and the watcher thread
-  (`WatchPendingRecvs`, select with 5 ms timeout, or the tunnel receiver waking it) signals the guest event.
+  (`WatchPendingRecvs`, select with 5 ms timeout, or the tunnel receiver waking it) signals the guest event. `PendingRecv` holds
+  a reference to the event object, not its handle: DirtySock closes the event before the socket, and a handle looked up again
+  could by then name someone else's new event.
 - Adapted from 3on3ArcadeRecomp's `nhl3on3_net.cpp` (MIT) per the file comment.
 
 ## 1.4 Friends, invites, sessions
 
-- `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: `FriendList()` sends kind 5 and waits 1.5 s for kind 6; entries
+- `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: the first call waits in `FriendList()` (sends kind 5, waits
+  1.5 s for kind 6); once a list has arrived, later calls return it at once and send kind 5 for the next one; entries
   written as `XONLINE_FRIEND` (0xC4 bytes, `WriteFriend`), presence text "Playing RinkSide". Title id constant `kTitleId = 0x454109EC`.
 - `OnSessionRequest` (XGI 0xB0010 create / 0xB0011 delete): fills a host session's `XSESSION_INFO` (random XNKID with
   XNET_XNKID_ONLINE_PEER bit, our XNADDR, key) and tracks it in `g_sessions` / `g_presence_session` (what an invite carries).
@@ -270,8 +288,8 @@ These run in the front end and the pre-game setup; the ones marked sim-relevant 
 Club ids: 130000 local user's club, 140000 single-player opponent, 130001 the online opponent (`online.cpp` comments).
 
 ## 1.9 Gotchas (online.cpp)
-- `Cfg()` is evaluated once; changing env after the first call has no effect. It blocks up to ~12 s at startup if `NHL_ONLINE_TUNNEL`
-  is set and the server does not answer (8 attempts x 1.5 s).
+- `Cfg()` is evaluated once; changing env after the first call has no effect. It blocks up to ~3 s (plus DNS) at startup if
+  `NHL_ONLINE_TUNNEL` is set and the server does not answer (2 attempts x 1.5 s); the address can come later (section 1.1).
 - The tunnel receive thread starts lazily (first datagram socket, friends request, voice, ping query). `ServerPingMs()` starts it.
 - `thread_local` state: `t_tunnel_client` (set by the `sub_82595A78` hook, read by `SendDatagram`) and `g_seasons_menu` (set by the
   `sub_831855A8`/`sub_83185758` hooks, read by the `sub_82C43360` hook). Outside those hooks the values are 0/None.

@@ -29,6 +29,8 @@ bool Enabled();
 bool Trace();
 // Network byte order, as stored in guest in_addr fields.
 uint32_t ServerAddr();
+// The address this console advertises: the game tunnel's virtual address once a WELCOME gave
+// one (it can change), else NHL_ONLINE_IP or the LAN address.
 uint32_t LocalAddr();
 // True when NHL_ONLINE_IP was given (bind INADDR_ANY to LocalAddr()).
 bool PinnedLocalAddr();
