@@ -54,6 +54,9 @@ uint32_t g_script_last_index = 0;
 uint64_t g_script_index_epoch = 0;
 uint64_t g_script_base_ns = 0;
 uint64_t g_script_last_ns = 0;
+// From the match load (ScriptsManager constructor) to the netcode StartMatch the script clock reads 0:
+// the stream index there is still the last match's on a copy that played one (0 on a fresh copy).
+std::atomic<bool> g_script_held{false};
 
 bool ScriptClock() {
   static const bool on = [] {
@@ -66,7 +69,24 @@ bool ScriptClock() {
   return on;
 }
 
+// The first script reads after each match load, for the log: what each copy's scripts saw.
+uint32_t g_script_trace = 0;
+uint64_t g_script_trace_base = 0;
+
+uint64_t ScriptNsRaw();
 uint64_t ScriptNs() {
+  const bool held = g_script_held.load(std::memory_order_acquire);
+  const uint64_t ns = held ? 0 : ScriptNsRaw();
+  if (g_script_trace) {
+    --g_script_trace;
+    REXLOG_INFO("[det] script clock trace: index {}{}, {} ns ({} records after the load's reading)",
+                nhl::probe::StreamIndex(), held ? " (held)" : "", ns,
+                double(int64_t(ns - g_script_trace_base)) / double(kNsPerRecord));
+  }
+  return ns;
+}
+
+uint64_t ScriptNsRaw() {
   uint32_t index = nhl::probe::StreamIndex();
   // Preserve forward time if the stream index restarts or an observer restores a checkpoint.
   if (index < g_script_last_index) g_script_index_epoch += uint64_t(g_script_last_index - index) + 1;
@@ -130,9 +150,44 @@ REX_HOOK_RAW(sub_834D1F98) {
   __imp__sub_834D1F98(ctx, base);
   CamGateMatchStart();  // the cut-in shadow starts clear (its reset no longer clears it off the sim)
   if (ScriptClock()) {
-    g_script_base_ns = 0;
-    const uint64_t now = ScriptNs();
-    REX_STORE_U64(scripts_manager + 0x580, now);
+    REXLOG_INFO("[det] script clock: match load at stream index {} (last index {}, epoch {}, last {} ns)",
+                nhl::probe::StreamIndex(), g_script_last_index, g_script_index_epoch, g_script_last_ns);
+    // Every copy's script time starts the same way, whatever it played before: 0 until StartMatch
+    // (ScriptClockMatchStart), then the match's stream index. The clock used to carry its epoch and
+    // last reading across matches, so on a copy that had played a match the stream index's restart
+    // at StartMatch was taken for a step back and the clock went on from the old index: its script
+    // time was off from a fresh copy's by the index of its first script read, which follows that
+    // copy's load timing (rig trace: a copy with a match to index 20000 read 20001 records at index 50,
+    // 49 behind the fresh copies). Suspected in prod 2026-11-23 (match port 17632: objects 13, 22 and 33
+    // apart on the first record of play, three groups of copies, until everyone restarted); the rig
+    // showed the offset, not a lasting desync from it.
+    // NHL_SCRIPT_CLOCK_MATCH_RESET=0: the clock as before (rig contrast). NHL_TEST_SCRIPT_HISTORY=<index>
+    // (rig, one copy): the first match load sees the clock and stream index a copy that had played a
+    // match up to that index would (the index is reset at StartMatch, just after).
+    static const bool reset = [] { const char* v = std::getenv("NHL_SCRIPT_CLOCK_MATCH_RESET"); return !v || *v != '0'; }();
+    static const uint32_t history = [] { const char* v = std::getenv("NHL_TEST_SCRIPT_HISTORY"); return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0u; }();
+    static bool history_done = false;
+    if (history && !history_done) {
+      history_done = true;
+      nhl::probe::SetStreamIndex(history);
+      g_script_last_index = history;
+      g_script_last_ns = uint64_t(history) * kNsPerRecord;
+      REXLOG_INFO("[det] script clock: test history, as after a match that ended at index {}", history);
+    }
+    if (reset) {
+      g_script_held.store(true, std::memory_order_release);
+      g_script_base_ns = 0;
+      g_script_index_epoch = 0;
+      g_script_last_index = 0;
+      g_script_last_ns = 0;
+      REX_STORE_U64(scripts_manager + 0x580, uint64_t(0));
+      g_script_trace_base = 0;
+    } else {
+      g_script_base_ns = 0;
+      g_script_trace_base = ScriptNs();
+      REX_STORE_U64(scripts_manager + 0x580, g_script_trace_base);
+    }
+    g_script_trace = 12;
   }
   if (!TickClock()) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);
@@ -162,7 +217,48 @@ REX_HOOK_RAW(sub_834C6388) {
   g_scripts_clock_read = was_scripts_clock_read;
 }
 
+// The netcode StartMatch installed the match's input queue and the stream index is 0 again
+// (src/online/probe.cpp, sub_8360E098): script time runs from here, index x 33.3 ms.
+// Only a held clock (a match load since) starts over: sub_8360E098 also runs as a match ends, while
+// the post-game scripts still read the clock, and there it must keep running forward.
+// The constructor, sub_8360E098 and the script reads all run on the game thread (one thread id
+// for all three in player logs), so the plain state needs no lock.
+void nhl::det::ScriptClockMatchStart() {
+  if (ScriptClock()) {
+    REXLOG_INFO("[det] script clock: stream index reset (last index {}, epoch {}, last {} ns{})", g_script_last_index,
+                g_script_index_epoch, g_script_last_ns, g_script_held.load() ? ", held" : "");
+    g_script_trace = 12;
+  }
+  if (!g_script_held.load(std::memory_order_acquire)) return;
+  g_script_index_epoch = 0;
+  g_script_last_index = 0;
+  g_script_last_ns = 0;
+  g_script_held.store(false, std::memory_order_release);
+  REXLOG_INFO("[det] script clock runs from stream index 0 (match start)");
+}
+
+namespace {
+// A match load with no StartMatch after it (an offline game) must not keep script time at 0: after
+// 300 A ticks (about 10 s) of a held clock it runs from the stream index as it is.
+void ScriptClockFallback() {
+  static uint32_t held_ticks = 0;
+  if (!g_script_held.load(std::memory_order_acquire)) {
+    held_ticks = 0;
+    return;
+  }
+  if (++held_ticks < 300) return;
+  held_ticks = 0;
+  g_script_index_epoch = 0;
+  g_script_last_index = nhl::probe::StreamIndex();
+  g_script_last_ns = 0;
+  g_script_held.store(false, std::memory_order_release);
+  REXLOG_WARN("[det] script clock: no match start 300 A ticks after the match load; runs from stream index {}",
+              g_script_last_index);
+}
+}  // namespace
+
 void OnATick() {
+  ScriptClockFallback();
   if (!g_held.load(std::memory_order_acquire)) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);
   g_base_tick.store(ticks, std::memory_order_relaxed);

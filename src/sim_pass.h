@@ -32,5 +32,6 @@ void OnATick();
 // Online matches: the main RNG re-seeded at every A tick from shared values (src/sim_rng.cpp).
 namespace nhl::det {
 void SimRngStartMatch();   // the netcode's StartMatch, every copy
+void ScriptClockMatchStart();  // StartMatch's input queue install: script time from index 0 (det_clock.cpp)
 void SimRngBeforeATick();  // start of an A tick (AI0's Module::Update)
 }  // namespace nhl::det

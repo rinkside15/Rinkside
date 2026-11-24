@@ -369,5 +369,6 @@ extern "C" REX_FUNC(sub_8313A8B8) {
 extern "C" REX_FUNC(sub_8360E098) {
   if (g_on) FinishMatch();
   g_index.store(0);
+  nhl::det::ScriptClockMatchStart();
   __imp__sub_8360E098(ctx, base);
 }

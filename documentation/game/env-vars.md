@@ -151,6 +151,8 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DET_RNGSEED` | `<u32>`: pin the guest RNG boot seed (hook of `sub_82775F68`); also `src/dev_bench_seed.cpp` mentions it | `src/netplay_hooks.cpp` |
 | `NHL_DEV_BENCHSEED` | `<u32>`: re-seed the main RNG every A tick so benchmarks replay the same match | `src/dev_bench_seed.cpp`, `src/dev_pad.cpp`, `src/online/probe.h` |
 | `NHL_DET_TICKCLOCK` | `1`: force guest ns stopwatch to sim ticks; `0`: force off. Default off (online-by-default deferred pending live-observer tick rebase). | `src/det_clock.cpp` |
+| `NHL_SCRIPT_CLOCK_MATCH_RESET` | `0`: the script clock keeps its state across matches, as before 0.31.2 (rig contrast) | `src/det_clock.cpp` |
+| `NHL_TEST_SCRIPT_HISTORY` | Rig only: the first match load sees the script clock and stream index of a copy that had played a match to `<index>` | `src/det_clock.cpp` |
 | `NHL_DET_SCRIPTCLOCK` | `0` forces off; any other non-empty value forces the ScriptsManager-only stream-index clock on. Default on when `NHL_ONLINE` is set and not `0`; offline default is off. | `src/det_clock.cpp` |
 | `NHL_DET_CAMGATE` | `1`/`0` forces the cut-in camera input gate on/off (default on when `NHL_ONLINE` is set) | `src/sim_camera_gate.cpp`, `src/camera_director_lock.cpp`, `src/online/observer.cpp` |
 | `NHL_CAMGATE_RELEASE` | `0` turns off the cut-in gate's shared release (on by default in online team games: the gate opens once every copy's own camera has ended the cut-in) | `src/sim_camera_gate.cpp` |
