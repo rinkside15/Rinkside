@@ -363,6 +363,7 @@ With the native Club Rules exchange disabled in lobby sessions (section 3), noth
    team's lineup calls `Place`, which moves each human into the entry of their picked position (entry index = position: C 0, RW 1, LW 2,
    RD 3, LD 4, G 5), holds them to its roster player (`+0x28`), and lets other humans/CPUs fill free entries.
    - The player is the team's first-line player at that position, read from a team data built the way the EASHL CreatedPlayer apply builds one (`sub_82E53E80(38520, 15, 0x8216B378, 0, 16, 0)`, `sub_82C38988`, `sub_82C35328(gd, team, 6, data, 38520)`, then `sub_833FBEA0` and `sub_828A3478`): LW `+38036`, C `+38037`, RW `+38038`, LD `+38048`, RD `+38049`, G `+38086`. Logs `[lineup] team N first line from its team data: ...` and, at the first faceoff, `... first line in the match's team data: ...` (the same bytes in the match's own teams, `*0x83C1D610 + 38520 x team`).
+   - Also logs every lineup entry's raw 48 bytes (`[lineup] controller pass bytes team N <pos>: <hex>` before the controller pass, `[lineup] first faceoff bytes ...` at the first faceoff) so copies can be compared field by field; entry +0x1D differs per copy by nature (team-relative numbering) and +0x18 is cleared to FFFFFFFF by the first faceoff.
    - The fixed numbers used before (C 1, RW 2, LW 0, RD 13, LD 12, G 18) are an EASHL club team's. An NHL team lists its players in another order (rig, Club Rules off: team 0 C 0, RW 1, LW 6, RD 11, LD 9), so Team Play humans were held to depth players and watched from the bench (2026-11-19 report: LW pick played the 2nd-line RW, C pick the 3rd-line RW). A byte that is not a roster player falls back to the fixed number.
 3. Lineup location: `u32[0x83BFE99C]` (game data `gd`), team lineup `u32[gd + 0x68 + 4*team]`, six 48-byte entries; entry +0 owner
    (0xFFFFFFFF CPU, 0 local, index<<8 remote), +4 gamertag.
@@ -545,6 +546,12 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
   `NHL_C1_DIR` also writes a file. `OnSkipCheck` (called from `src/det_clock.cpp` hooking `sub_828A0360`) records each frame's skip counter and staged inputs.
 - Spectators never capture (`nhl::observer::On()`). Capture only runs when `NHL_C1_DIR` is set or a relay port exists.
 - **Sim:** changing the archive at the restore is a state change; it is done identically for every copy because every copy loads the first one received by the relay for that X.
+- Relay players (not observers) also emit `[faceoff-state]` diagnostics. Immediately after agreement, `kind=archive` records the hash and take tick of the archive actually left for the restore, with `source=own|first`. The `sub_833DEAE0` phase-1 wrapper reads AD at `0x83C87508` before the original and, after it returns, logs once per probe stream index: `kind=hash` is FNV-1a over the 64 trajectory bytes at body+0x30 for the puck and each valid object in `0x83C1D318`; `kind=team` lists the seven TS[t]+0x1A8 on-ice entries with object index (or guest address), x/z float and raw bits, and player+0x1F8/+0x1FC as raw slot fields. The current human controller for a slot is not inferred; compare those raw words. All lines use `[faceoff-state]` and include `R` (the stream index), while the archive line also includes `X`.
+- Log formats (one hash, one line per team, and one archive line per faceoff):
+  - `[faceoff-state] kind=archive X=<x> R=<r> hash=<16 hex> take_tick=<tick> source=<own|first>`
+  - `[faceoff-state] kind=hash R=<r> fnv1a=<16 hex> trajectories=<count> skipped=<count>`
+  - `[faceoff-state] kind=team R=<r> team=<0|1> entries=<position>:obj=<index>|addr=<address>,x=<float>/<raw32>,z=<float>/<raw32>,slot=<raw1f8>/<raw1fc>;...`
+- The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 
 ---
