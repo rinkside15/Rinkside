@@ -25,7 +25,7 @@ public sealed class Dedicated
     // Slots the matchmaker reserved, by the player's address. Players behind one
     // router share an address, so each address holds a queue of slots.
     private readonly Dictionary<string, Queue<byte>> _joiningPlayers = new();
-    public event Action<byte> PlayerLeavingAction;
+    public event Action<byte>? PlayerLeavingAction;
     // Play began: the first sync record of the match came in (the games record only while the
     // clock runs, so not while loading or during the intro). The Blaze server times forfeits from it.
     public event Action? PlayStarted;
@@ -103,6 +103,25 @@ public sealed class Dedicated
     // player's next input, until the pile is down to CatchUpBacklog. NHL_DEDICATED_CATCHUP=0: off.
     private static readonly bool CatchUpEnabled = Environment.GetEnvironmentVariable("NHL_DEDICATED_CATCHUP") != "0";
     private const int CatchUpBacklog = 4;
+    // Each player may cause at most CatchUpBurstMs of catch-up rounds at a stretch, earned back at
+    // one round per CatchUpRefillTicks ticks. A real backlog fits: after a stall the game's queue
+    // (about 62 inputs) drains in about 10 s (docs/netcode-research/l5-post-hold-silence.md). A
+    // client that sends more than one input a tick to run every copy at double speed gets at most
+    // a sixth more rounds, and its queue then grows until MaxPendingInputs kicks it.
+    private const int CatchUpBurstMs = 20000;
+    private const int CatchUpRefillTicks = 6;
+    private readonly double _catchUpBurstRounds;
+    // The game copies each entry of a CombinedInputs block into a 252-byte buffer (honest inputs
+    // fit), and the block's framing has 4-bit kinds and 1-byte lengths.
+    private const int MaxInputBytes = 252;
+    // After a 4 s outage a game bursts about 600 inputs at the relay (its send clock has no floor
+    // and it ignores a full send ring: STATUS.md, known bugs), so the cap sits well above that.
+    // At most 252 bytes each, it holds a player's queue to about 256 KB.
+    private const int MaxPendingInputs = 1024;
+    private long _tickErrors;
+    private long _lastTickErrorLogMs = -5000;
+    // Datagrams that did not decode, since the last stats line (ReceiveLoop, network thread).
+    private long _undecodable;
     // NHL_DEDICATED_TICKCLOCK=1: ticks on TickClock (30.000 Hz, no back-to-back ticks after a
     // stall) from a thread above normal priority. Off: the Sleep loop below.
     private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
@@ -153,6 +172,7 @@ public sealed class Dedicated
         _roster = new Roster();
 
         _tickPeriodMs = 1000.0 / ticksPerSecond;
+        _catchUpBurstRounds = CatchUpBurstMs / _tickPeriodMs;
 
         _standalone = standalone;
 
@@ -167,6 +187,7 @@ public sealed class Dedicated
             _observerStream.PlayersAt = address =>
                 string.Join("+", _players.Where(p => p is not null && p.IpEndpoint.Address.Equals(address)).Select(p => p!.ToString()));
             _observerStream.PlayerCount = () => _players.Count(p => p is not null);
+            _observerStream.SlotsAt = address => _players.Count(p => p is not null && p.IpEndpoint.Address.Equals(address));
         }
     }
 
@@ -263,18 +284,32 @@ public sealed class Dedicated
 
     private void Tick()
     {
-        _telemetry?.Tick(_clock.Elapsed.TotalMilliseconds);
-        ProcessIncomingPackets();
-        BuildAndSendCombinedInputs();
-        if (CatchUpEnabled) BuildAndSendCatchUpTick();
-        KeepaliveConnections();
-        KeepObservers();
-        CheckLaggingPlayers();
-        CheckSyncVote();
-        if (_lobbyGrouper is not null) ForwardLobbyFragments(_lobbyGrouper.Expire(_clock.ElapsedMilliseconds));
-        LogConnectionStats();
-        // One wake of the observers' fan-out for everything this tick added.
-        _observerStream?.Kick();
+        // Relays run inside the Blaze process: an exception leaving this thread would end every
+        // match on the server. A failed tick is logged (at most every 5 s) and the next one runs.
+        try
+        {
+            _telemetry?.Tick(_clock.Elapsed.TotalMilliseconds);
+            ProcessIncomingPackets();
+            BuildAndSendCombinedInputs();
+            if (CatchUpEnabled) BuildAndSendCatchUpTick();
+            KeepaliveConnections();
+            KeepObservers();
+            CheckLaggingPlayers();
+            CheckSyncVote();
+            if (_lobbyGrouper is not null) ForwardLobbyFragments(_lobbyGrouper.Expire(_clock.ElapsedMilliseconds));
+            LogConnectionStats();
+            // One wake of the observers' fan-out for everything this tick added.
+            _observerStream?.Kick();
+        }
+        catch (Exception ex)
+        {
+            _tickErrors++;
+            long now = _clock.ElapsedMilliseconds;
+            if (now - _lastTickErrorLogMs < 5000) return;
+            Logger.Error(ex, $"ServerTick: {_ticksRun} failed ({_tickErrors} failed ticks since the last report)");
+            _lastTickErrorLogMs = now;
+            _tickErrors = 0;
+        }
     }
 
     private void CheckLaggingPlayers()
@@ -395,6 +430,8 @@ public sealed class Dedicated
             _lastInfoStatsMs = now;
             level = LogLevel.Info;
         }
+        long undecodable = Interlocked.Exchange(ref _undecodable, 0);
+        if (undecodable > 0) Logger.Info($"NETSTATS {undecodable} undecodable datagrams in the last {StatsIntervalMs / 1000} s");
         foreach (var player in _players)
         {
             if (player is null) continue;
@@ -429,21 +466,20 @@ public sealed class Dedicated
             player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
             TakeCounters(player);
         }
-        if (_observerStream is not null)
-        {
-            foreach (var observer in _observerStream.Live())
-                lock (observer) observer.Connection?.SendSignalPacket(new DisconnectPacket());
-            _observerStream.Close();
-        }
+        foreach (var observer in _observerStream?.Live() ?? [])
+            lock (observer) observer.Connection?.SendSignalPacket(new DisconnectPacket());
 
-        _serverUdpClient.Close();
         _telemetry?.End(_clock.Elapsed.TotalMilliseconds);
         TelemetrySink.WakeSender();
         _tickLog?.Close();
         if (_tickLog?.Error is { } tickLogError) Logger.Warn($"Tick log {_tickLog.Path} failed: {tickLogError}");
 
-        _networkThread?.Join(TimeSpan.FromSeconds(1));
+        // Stopped before the observers' last flush (up to 2 s): a managed relay exits on it, and
+        // its node allows 2 s from stop to exit (Managed.StopGraceMs).
         Stopped?.Invoke(this);
+        _observerStream?.Close();
+        _serverUdpClient.Close();
+        _networkThread?.Join(TimeSpan.FromSeconds(1));
         Logger.Info("Server stopped");
     }
 
@@ -484,10 +520,10 @@ public sealed class Dedicated
             }
             catch (Exception ex)
             {
-                Logger.Warn($"Error while parsing packet\n" +
-                            $"From: {result.RemoteEndPoint.Address}\n " +
-                            $"Data: {BitConverter.ToString(result.Buffer)}");
-                Logger.Warn(ex);
+                // Anyone can send the port garbage: counted (LogConnectionStats), never dumped.
+                Interlocked.Increment(ref _undecodable);
+                if (Logger.IsDebugEnabled)
+                    Logger.Debug($"Undecodable datagram from {result.RemoteEndPoint} ({result.Buffer.Length} bytes): {ex.Message}");
             }
         }
     }
@@ -592,7 +628,8 @@ public sealed class Dedicated
                 long now = _clock.ElapsedMilliseconds;
 
                 uint missingSeq = 0;
-                for (int j = packet.SubPackets.Count - 1; j >= 0; j--)
+                bool kicked = false;
+                for (int j = packet.SubPackets.Count - 1; j >= 0 && !kicked; j--)
                 {
                     var subPacket = packet.SubPackets[j];
                     uint effectiveSeq = packet.Header.SequenceNumber - (uint)j;
@@ -620,6 +657,8 @@ public sealed class Dedicated
                         case LobbyMessageSubPacket lobby:
                         {
                             _tickLog?.Write(new { k = "lobby", slot = player.Slot, seq = effectiveSeq, n = _lobbyMessages++, p = TickLog.Bytes(subPacket) });
+                            // Its sync block is about the sender's link to us, not anyone else's.
+                            lobby.Sync = null;
                             var ready = _lobbyGrouper?.Add(player.Slot, lobby, lobby.Payload.Length, now) ?? [(player.Slot, lobby)];
                             // Experiment D3: fragment order and framing. The header layout is unknown, so its first bytes.
                             if (Logger.IsDebugEnabled)
@@ -658,6 +697,23 @@ public sealed class Dedicated
                             break;
                         }
                         case PlayerInputSubPacket playerInput:
+                            // An input every other game would get mis-framed or oversized
+                            // (MaxInputBytes), or a queue no stall explains (MaxPendingInputs):
+                            // only a modified or broken client sends these, and it is kicked before
+                            // the input is queued. Dropping the input or sending Empty in its place
+                            // would leave its own copy applying inputs nobody else has (the consumed
+                            // counts no longer match what it queued) until the sync vote dropped it;
+                            // a kick is a roster change every remaining copy gets the same way.
+                            // Kinds: 1..4, optionally with bit 8, a flag the game's own parser masks
+                            // off (src/online/versus_repeat.cpp); above 15 it overflows the 4-bit nibble.
+                            byte inputKind = (byte)playerInput.InputKind;
+                            if (inputKind > 15 || (inputKind & ~8) is < 1 or > 4 ||
+                                playerInput.Payload.Length > MaxInputBytes || player.PendingInputCount >= MaxPendingInputs)
+                            {
+                                Kick(player, $"bad input: kind {(byte)playerInput.InputKind}, {playerInput.Payload.Length} bytes, {player.PendingInputCount} queued");
+                                kicked = true;
+                                break;
+                            }
                             // Test rigs: every input (Guaranteed ones end with the sender's
                             // sync-check record: tag byte, then two 32-bit values).
                             if (LagSim.Instance is not null && Logger.IsDebugEnabled)
@@ -677,6 +733,7 @@ public sealed class Dedicated
                             break;
                     }
                 }
+                if (kicked) continue;
 
                 if (missingSeq > 0)
                 {
@@ -746,7 +803,7 @@ public sealed class Dedicated
             long silence = now - player.ReliableConnection.LastReceiveMs;
 
             long stallKickMs = _matchStartedMs < 0 ? StallKickLoadingMs : StallKickMs;
-            if (player.ReliableConnection.LastReceiveMs != 0 && silence >= stallKickMs)
+            if (silence >= stallKickMs)
             {
                 _telemetry?.Event("kick", player.Slot, $"stalled (silent {silence} ms)");
                 RemovePlayer(player, "stalled");
@@ -758,7 +815,10 @@ public sealed class Dedicated
     private void CreatePlayer(uint playerIdentifier, IPEndPoint ipEndPoint, byte slot)
     {
         Logger.Info($"{playerIdentifier},  {ipEndPoint}, {slot}");
-        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock) { Slot = slot, JoinedMs = _clock.ElapsedMilliseconds };
+        var newPlayer = new Player(playerIdentifier, ipEndPoint, _serverUdpClient, _clock)
+            { Slot = slot, JoinedMs = _clock.ElapsedMilliseconds, CatchUpCredit = _catchUpBurstRounds };
+        // Its connection request counts as heard from: one that never sends again is stall-kicked.
+        newPlayer.ReliableConnection.LastReceiveMs = _clock.ElapsedMilliseconds;
         // One joining a match in progress: its own start is now.
         if (_matchStartedMs >= 0) newPlayer.MatchStartSequence = newPlayer.ReliableConnection.NextOutgoingSequence;
         _players[slot] = newPlayer;
@@ -798,7 +858,7 @@ public sealed class Dedicated
 
         if (!_standalone)
         {
-            PlayerLeavingAction.Invoke(index);
+            PlayerLeavingAction?.Invoke(index);
         }
     }
 
@@ -1128,17 +1188,23 @@ public sealed class Dedicated
     {
         if (_headToHeadOver) return;
         var connected = Connected();
+        foreach (var p in connected) p.CatchUpCredit = Math.Min(_catchUpBurstRounds, p.CatchUpCredit + 1.0 / CatchUpRefillTicks);
         if (connected.Count < 2) return;
         bool backlog = false;
-        foreach (var p in connected) backlog |= p.PendingInputCount > CatchUpBacklog;
+        foreach (var p in connected) backlog |= CatchingUp(p);
         if (!backlog) return;
 
-        foreach (var p in connected) if (p.PendingInputCount > CatchUpBacklog) _telemetry?.Player(p.Slot).CatchUp();
+        foreach (var p in connected) if (CatchingUp(p)) _telemetry?.Player(p.Slot).CatchUp();
         _inputs.Clear();
         foreach (var p in connected)
-            _inputs[p] = p.PendingInputCount > CatchUpBacklog
-                ? p.TakeInputForTick()
-                : new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>());
+        {
+            if (CatchingUp(p))
+            {
+                p.CatchUpCredit--;
+                _inputs[p] = p.TakeInputForTick();
+            }
+            else _inputs[p] = new PlayerInputSubPacket(InputPayloadKind.Empty, Array.Empty<byte>());
+        }
         LogRound(true, connected);
         _observerStream?.Tick((uint)_ticksRun, true, _roster.Version, connected, _inputs);
         _catchUpTicks++;
@@ -1155,4 +1221,6 @@ public sealed class Dedicated
             recipient.ResetConsumedCount();
         }
     }
+
+    private static bool CatchingUp(Player p) => p.PendingInputCount > CatchUpBacklog && p.CatchUpCredit >= 1;
 }

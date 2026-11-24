@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using NLog;
@@ -68,8 +69,9 @@ public sealed class Observer
 //             earlier ones reach the observer's game over its DirtySDK connection (C3b).
 //   SNAP (4): a faceoff checkpoint ("RSC1", src/online/c1.h), as a player's game sent it
 //             (docs/spectating-live-join.md section 4): "RSC1 1\n", u32 length, the checkpoint,
-//             on this port, from a player's address. The first for each faceoff is kept; a
-//             joiner gets the newest one before anything else, then the log.
+//             on this port, from a player's address. Each faceoff's goes in once the agreement
+//             decided it (TakeSnap, Decide); a joiner gets the newest one before anything else,
+//             then the log.
 //
 // Cost (the host has 2 cores): the tick thread writes each frame once into a shared log of
 // pooled 64 KB blocks, with no allocation or lock, and wakes one fan-out thread at most once a
@@ -104,6 +106,8 @@ public sealed class ObserverStream
     // For CheckpointCompare: the players at an address ("[id][ip][slot n]"), and how many play.
     public Func<IPAddress, string>? PlayersAt { get; set; }
     public Func<int>? PlayerCount { get; set; }
+    // How many players play from an address: its copies' votes on a faceoff's checkpoint (1 when unset).
+    public Func<IPAddress, int>? SlotsAt { get; set; }
     private readonly CheckpointCompare _compare = new();
     // A good hello (relay game id, observer name, its address). Blaze takes an '@' sign-in only
     // from an address that said one for that name (the pending-name gap).
@@ -169,8 +173,8 @@ public sealed class ObserverStream
     private readonly List<LobbyMessageSubPacket> _preMatchLobby = new();   // under _lock
     private int _preMatchCount;
     private readonly AutoResetEvent _wake = new(false);
-    // Checkpoints received, for the tick thread to append; the newest appended (its whole frame)
-    // and its faceoff's record index.
+    // Checkpoints received, for the tick thread's CheckpointCompare; the newest SNAP appended (its
+    // whole frame) and its faceoff's record index.
     private readonly ConcurrentQueue<(byte[] Checkpoint, string Who)> _snaps = new();
     private volatile byte[]? _latestSnap;
     private uint _latestSnapX;
@@ -240,16 +244,24 @@ public sealed class ObserverStream
     // Tick thread, once per tick after the round's frames: wakes the fan-out if anything is new.
     public void Kick()
     {
-        while (_snaps.TryDequeue(out var snap))
-        {
-            _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
-            AppendSnap(snap.Checkpoint);
-        }
+        while (_snaps.TryDequeue(out var snap)) _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
+        List<byte[]>? agreed = null;
+        lock (_agreements)
+            foreach (var x in _agreementOrder)
+                if (_agreements[x] is { Appended: false } a && Decide(a) is { } checkpoint)
+                {
+                    a.Appended = true;
+                    (agreed ??= new()).Add(checkpoint);
+                }
+        foreach (var c in agreed ?? []) AppendSnap(c);
         _compare.Judge(PlayerCount?.Invoke() ?? 0, _clock.ElapsedMilliseconds);
-        if (_live.Length != 0 && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
+        // With nobody watching the fan-out still has to move old blocks to the spill file, or the
+        // log stays in memory for the whole match.
+        bool spill = (Volatile.Read(ref _published) >> BlockShift) - Volatile.Read(ref _firstInMemory) >= MemoryBlocks;
+        if ((_live.Length != 0 || spill) && Interlocked.Exchange(ref _dirty, 0) != 0) _wake.Set();
     }
 
-    // Tick thread. Every player's game sends each faceoff's checkpoint: the first is kept.
+    // Tick thread: a faceoff's checkpoint once the agreement decided it (Decide).
     private void AppendSnap(byte[] checkpoint)
     {
         uint x = BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8));
@@ -516,7 +528,7 @@ public sealed class ObserverStream
             {
                 if (why is null && _revoked.Contains(name)) why = "expired";
                 // ponytail: two hellos at once may both pass this by one; Blaze holds the real cap.
-                if (why is null && (_observers.Count >= _maxObservers || _closing)) why = "full";
+                if (why is null && (_observers.Count(o => o.Name != name) >= _maxObservers || _closing)) why = "full";
             }
             if (why is not null) { await Refuse(tcp, peer, why); return; }
             // OK goes out before the fan-out knows it, so it is the first thing on the stream; then
@@ -527,11 +539,15 @@ public sealed class ObserverStream
             socket.SendBufferSize = SocketBuffer;
             socket.Blocking = false;   // the fan-out never waits on a full socket
             observer = new Observer(peer, name, socket, _clock.ElapsedMilliseconds);
+            Observer? replaced;
             lock (_lock)
             {
+                replaced = _observers.Find(o => o.Name == name);
                 _observers.Add(observer);
                 _live = _observers.ToArray();
             }
+            // One stream per token: a reconnect replaces the old one, and one token cannot fill every slot.
+            if (replaced is not null) Drop(replaced, "its token opened a new stream");
             Logger.Info($"Observer {observer} joined ({Volatile.Read(ref _published)} bytes to catch up)");
             _tickLog?.Write(new { k = "observer", ev = "join", name });
             try { Hello?.Invoke(_gameId, name, peer); }
@@ -556,14 +572,19 @@ public sealed class ObserverStream
     }
 
     // A player's faceoff checkpoint, after its hello ("RSC1 1"): u32 length, then the checkpoint;
-    // `early` is what came with the hello. Answered "OK\n" once queued, or refused. A forged one
-    // could only mislead spectators, and players behind one NAT share an address: the address
-    // check is best effort.
+    // `early` is what came with the hello. Answered "OK\n" once queued, or refused. Players behind
+    // one NAT share an address, so an address is a player's only as far as its vote goes: each
+    // checkpoint is a vote for its faceoff X, an address having one per player at it (SlotsAt).
     //
     // "RSC1 2" (faceoff agreement, src/online/c1_capture.cpp): the answer is "C1 <length>\n" and
-    // the first checkpoint taken for that faceoff X, which every copy then loads, so all copies
-    // restore the same archive even where in-place patches during the stoppage made theirs differ
-    // (prod 2026-11-11: two copies' archives differed at the opening faceoff in 6 of ~27 games).
+    // the checkpoint (take tick and archive) more than half the players' copies sent for that X,
+    // which every copy then loads, so all copies restore the same archive even where in-place
+    // patches during the stoppage made theirs differ (prod 2026-11-11: two copies' archives
+    // differed at the opening faceoff in 6 of ~27 games). With no majority once every player voted
+    // or AgreeWaitMs after X's first vote, the first checkpoint taken for X (Decide). The answer is
+    // kept, so every copy of X gets the same one, and it is X's SNAP. The first upload used to
+    // decide alone, so one modified client could have every copy load its archive; now it does
+    // only where the players' copies find no majority.
     private async Task TakeSnap(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early, bool agree = false)
     {
         if (IsPlayer?.Invoke(peer) != true) { await Refuse(tcp, peer, "not-a-player"); return; }
@@ -580,11 +601,16 @@ public sealed class ObserverStream
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
         _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
-        if (agree && checkpoint.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
+        var agreement = Vote(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), peer, checkpoint);
+        byte[]? agreed = null;
+        // Decided at the latest AgreeWaitMs after X's first vote, so at most that long after ours.
+        if (agree && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
+            while ((agreed = Decided(agreement)) is null && !_closing)
+                await Task.Delay(20);
+        if (agreed is not null)
         {
-            var first = FirstCheckpoint(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), checkpoint);
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {first.Length}\n"));
-            await stream.WriteAsync(first);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {agreed.Length}\n"));
+            await stream.WriteAsync(agreed);
         }
         else
         {
@@ -593,18 +619,74 @@ public sealed class ObserverStream
         tcp.Close();
     }
 
-    // The first checkpoint taken for each faceoff X (the agreement's answer); the newest 32 kept.
-    private readonly Dictionary<uint, byte[]> _firstByX = new();
+    // Under the game's own wait (kAgreeWaitMs, 1.5 s per receive) with room for the transfer.
+    private const int AgreeWaitMs = 1000;
 
-    private byte[] FirstCheckpoint(uint x, byte[] checkpoint)
+    // The votes on one faceoff X's checkpoint, in arrival order. Under lock (_agreements).
+    private sealed class Agreement
     {
-        lock (_firstByX)
+        public readonly List<(IPAddress From, string Key, byte[] Checkpoint)> Votes = new();
+        public long FirstMs;
+        public byte[]? Decided;
+        public bool Appended;      // in the log as its SNAP (Kick)
+    }
+
+    // The 32 newest faceoffs, oldest out first (not the smallest X: forged large ones would push
+    // every real one out).
+    private readonly Dictionary<uint, Agreement> _agreements = new();
+    private readonly Queue<uint> _agreementOrder = new();
+
+    private Agreement Vote(uint x, IPAddress from, byte[] checkpoint)
+    {
+        var key = VoteKey(checkpoint);
+        lock (_agreements)
         {
-            if (_firstByX.TryGetValue(x, out var first)) return first;
-            _firstByX[x] = checkpoint;
-            if (_firstByX.Count > 32) _firstByX.Remove(_firstByX.Keys.Min());
-            return checkpoint;
+            if (!_agreements.TryGetValue(x, out var a))
+            {
+                _agreements[x] = a = new Agreement { FirstMs = _clock.ElapsedMilliseconds };
+                _agreementOrder.Enqueue(x);
+                if (_agreementOrder.Count > 32) _agreements.Remove(_agreementOrder.Dequeue());
+            }
+            if (a.Decided is null && a.Votes.Count(v => v.From.Equals(from)) < Math.Max(1, SlotsAt?.Invoke(from) ?? 1))
+                a.Votes.Add((from, key, checkpoint));
+            return a;
         }
+    }
+
+    // Under lock (_agreements). X's answer, kept once there is one so every copy gets the same:
+    // the checkpoint more than half the match's players sent; failing that, once every player
+    // voted or AgreeWaitMs after the first vote, the first checkpoint taken for X, as before
+    // majorities (a split 2-player match is still healed).
+    // ponytail: with no majority the first uploader decides, so a player that uploads X before
+    // anyone else can still choose it (always so in a 2-player match); only an archive the
+    // relay can check itself would close that.
+    private byte[]? Decide(Agreement a)
+    {
+        if (a.Decided is not null) return a.Decided;
+        if (a.Votes.Count == 0) return null;
+        int players = Math.Max(1, PlayerCount?.Invoke() ?? 0);
+        var best = a.Votes.GroupBy(v => v.Key).MaxBy(g => g.Count())!;
+        if (best.Count() * 2 > players) a.Decided = best.First().Checkpoint;
+        else if (a.Votes.Count >= players || _clock.ElapsedMilliseconds - a.FirstMs >= AgreeWaitMs)
+            a.Decided = a.Votes[0].Checkpoint;
+        else return null;
+        a.Votes.Clear();
+        return a.Decided;
+    }
+
+    private byte[]? Decided(Agreement a)
+    {
+        lock (_agreements) return Decide(a);
+    }
+
+    // What a copy loads from the answer (c1_capture.cpp): the take tick and the archive. The
+    // whole checkpoint when it is not one CheckpointCompare can parse.
+    private static string VoteKey(byte[] checkpoint)
+    {
+        var parts = CheckpointCompare.Parts(checkpoint, out _);
+        var loaded = parts is null ? checkpoint
+            : parts.Where(p => p.Name is "take tick" or "archive").SelectMany(p => p.Bytes).ToArray();
+        return Convert.ToHexString(SHA256.HashData(loaded));
     }
 
     private static async Task Refuse(TcpClient tcp, IPAddress peer, string why)
@@ -808,6 +890,12 @@ public sealed class LobbyAssembler(int fullSize)
             body.AddRange(fragment.Skip(Math.Min(open.Header, fragment.Length)));
         }
         else return [fragment];
+        // A LOBBY frame's length is 16 bits; a message that outgrows it is no real one: dropped.
+        if (body.Count > ushort.MaxValue)
+        {
+            _open.Remove(sender);
+            return [];
+        }
         if (fullSize > 0 && fragment.Length >= fullSize) return [];
         _open.Remove(sender);
         return [body.ToArray()];
