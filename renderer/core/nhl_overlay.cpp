@@ -469,7 +469,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_DownArrow) || key(ImGuiKey_S)) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
     if (key(ImGuiKey_LeftArrow) || key(ImGuiKey_A)) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
     if (key(ImGuiKey_RightArrow) || key(ImGuiKey_D)) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
-    if (key(ImGuiKey_Enter) || key(ImGuiKey_KeypadEnter) || key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
+    if (key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
     if (key(ImGuiKey_Escape) || key(ImGuiKey_Backspace)) b |= X_INPUT_GAMEPAD_B;
     if (key(ImGuiKey_X)) b |= X_INPUT_GAMEPAD_X;
     if (key(ImGuiKey_Y)) b |= X_INPUT_GAMEPAD_Y;
