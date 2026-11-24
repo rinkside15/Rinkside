@@ -562,14 +562,16 @@ public class ServerGame
             ? Math.Min(players, GameManager.ThreeOnThreePlayers) : players;
     }
 
-    public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
+    // kicked: another player's RemovePlayer took the leaver out (a host's kick). The other player
+    // would win a ranked match that way, so the match is left without a forfeit.
+    public void RemoveGameParticipant(ServerPlayer leaver, PlayerRemovedReason reason, bool kicked = false)
     {
-        try { RemoveParticipant(leaver, reason); }
+        try { RemoveParticipant(leaver, reason, kicked); }
         // Game browsers (a lobby room's games) show the freed place, or drop the ended game.
         finally { GameManager.UpdateGameLobbies(); }
     }
 
-    private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason)
+    private void RemoveParticipant(ServerPlayer leaver, PlayerRemovedReason reason, bool kicked)
     {
         TelemetryForwarder.Left(this, leaver.UserIdentification.mAccountId, reason);
         NoteTeamSelectSplit(leaver, reason);
@@ -578,9 +580,9 @@ public class ServerGame
             ServerPlayers.ContainsKey(leaver.UserIdentification.mAccountId))
         {
             var opponent = ServerPlayers.Values.First(p => p.UserIdentification.mAccountId != leaver.UserIdentification.mAccountId);
-            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} left " +
-                        $"{opponent.UserIdentification.mName} after {played:0.0} s of play");
-            ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent, played);
+            Logger.Info($"game {ReplicatedGameData.mGameId}: {leaver.UserIdentification.mName} {(kicked ? "removed by" : "left")} " +
+                        $"{opponent.UserIdentification.mName} after {played:0.0} s of play{(kicked ? ", no forfeit" : "")}");
+            if (!kicked) ResultForwarder.Forfeit(this, leaver.UserIdentification.mName, opponent, played);
             InGameSince = null;  // the remaining player leaving afterwards is not a second forfeit
             MatchStartedAt = null;
         }
@@ -741,9 +743,11 @@ public class ServerGame
     private static SortedDictionary<string, string> ToStringDictionary(MatchmakingCriteriaData matchmakingCriteriaData)
     {
         SortedDictionary<string, string> returningList = new();
+        // A rule named twice, unnamed or with no value used to throw and lose both searches.
         foreach (var variable in matchmakingCriteriaData.mGenericRulePrefsList)
         {
-            returningList.Add(variable.mRuleName, variable.mDesiredValues[0]);
+            if (variable.mRuleName != null && variable.mDesiredValues is { Count: > 0 })
+                returningList.TryAdd(variable.mRuleName, variable.mDesiredValues[0]);
         }
 
         return returningList;

@@ -18,6 +18,10 @@ public static class BlazePolicy
     public static string? RemovePlayer(long sender, long target, bool member, bool privileged) =>
         sender == target ? (member ? null : "not-member") : HostOnly(member, privileged);
 
+    // A member sets its own player attributes; another player's are the host's or an admin's.
+    public static string? PlayerAttributes(long sender, long target, bool member, bool privileged) =>
+        RemovePlayer(sender, target, member, privileged);
+
     // An admin of the game, or its topology or platform host.
     public static bool Privileged(long id, IEnumerable<long>? admins, long topologyHost, long platformHost) =>
         admins?.Contains(id) == true || id == topologyHost || id == platformHost;

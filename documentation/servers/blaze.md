@@ -165,7 +165,7 @@ name. Keys not in the file keep the defaults below.
 | `ObserverKey` | `""` | Key for `POST /<id>/observers` (`X-Observer-Key`) and for the relays (`NHL_DEDICATED_OBSERVER_KEY`). Empty = no observers. |
 | `MaxObserversPerGame` | 50 | Cap; the mint answers 429 past it. |
 | `ObserverAliasSlot` | false | Observer takes game index 12 instead of the last slot (needs the alias hooks in the game; see [../online/spectating.md](../online/spectating.md)). |
-| `EnforceGameManagerRoles` | false | Refuse GameManager calls `BlazePolicy` disallows (else only log `gm-auth ... action=logged`). |
+| `EnforceGameManagerRoles` | false | Also refuse a member's GameManager call that `BlazePolicy` keeps for the host or admins (else only log `gm-auth ... action=logged`). A caller outside the game (`not-member`) is always refused, and one that never signed in gets `ERR_AUTHENTICATION_REQUIRED`, whatever this says. |
 | `RefuseInGameJoins` | false | Refuse `joinGame` into an `IN_GAME` game (always logs `ingame-join ... outcome=`). |
 | `RollBackFailedJoins` | true | A failed join takes the player out again (`GameJoin`). |
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
@@ -230,18 +230,18 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
 - `ServerManager.cs` (static): `ServerPlayers` (by account id), `QueuedPlayers`, `ServerGames`, plus indexes by
   Blaze connection id and by name. `AddServerPlayer` drops an old session of the same name/id ("logged in
   again"), notifies `UserSessions` (authenticated/added/extended data) and calls `ClubsComponent.PlayerLoggedIn`.
-  `ForgetPlayer` (disconnect or new login) removes the player from queue and game (`RemoveGameParticipant`),
+  `ForgetPlayer` (disconnect or new login) removes the player from queue and every game (`GamesOf`, `RemoveGameParticipant`),
   `Observers`, playgroups, rooms, game lists. `SetUserGame` puts the game into the player's session
   `BlazeObjectIdList` (so lobby rooms can offer "Join Session"). `GetServerGame(player)` checks the player's
   `Games` set against real membership.
 - `ServerPlayer.cs`: connection, `UserIdentification`, `ExtendedData`, `SessionInfo`, `Observer` ticket, `Games`;
   `ToReplicatedGamePlayer` builds the roster entry (slot, name, `ACTIVE_CONNECTING`, optional address).
 - `QueuedPlayer.cs`: one matchmaking search (`MatchmakingSessionId` counter, `Companions` from the playgroup id
-  in `mGroupId`, `Size`).
+  in `mGroupId`, only when the searcher is one of the group's members; `Size`).
 - `GameJoin.cs` `GameJoin.AddAsync`: the join transaction (add member, add roster entry under a lock so two joiners
   cannot take the same slot (master #110), reserve the slot at the game server, roll back on failure).
 - `Util.cs`: IP <-> uint helpers, `TimeNow()` (unix seconds).
-- `BlazePolicy.cs`: pure rules; null = allowed, else a reason string: `HostOnly`, `RemovePlayer`, `MeshReport`,
+- `BlazePolicy.cs`: pure rules; null = allowed, else a reason string: `HostOnly`, `RemovePlayer`, `PlayerAttributes`, `MeshReport`,
   `Privileged` (admin, topology host or platform host), `IsReservedName` (`@`), `DigitsOnly` (sanitize attribute
   values in logs). "Security fix N" comments refer to `docs/netcode-plan-detail.md`.
 
@@ -267,7 +267,11 @@ controller was matched with one opponent after another. `RefuseSearchAfterSplit`
 once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
 Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
 marked player in it. Tests: `tools/test_versus_afk.ps1` (stand-in players), `scripts/versus_afk_queue.ps1` (game copies).
-`CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`. `TopologyFor`: Dedicated if the search
+A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpenGame` throwing) is told
+`SESSION_TERMINATED` (`SearchFailed`) unless its player got into the game; a rule named twice, unnamed or without a
+value is skipped when the game's attributes are built (`ToStringDictionary`).
+`CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`; with no search queued (already matched,
+drained or refused) it answers `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. `TopologyFor`: Dedicated if the search
 asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `IsVersus` (`VersusOnGameServer`, mode 1/6, <= 2 players),
 else `ZamboniTopology`.
 
@@ -284,6 +288,17 @@ Session defaults RinkSide gives lobby sessions (`src/online/session_settings.cpp
 "RSWP" with the game id in the low half), then `FindByXnetSession` (part of the host's XNKID). A caller not in a game
 that joins a `Spectatable` game spectates (`Spectate`). Else `RefuseNewGame`, optional `RefuseInGameJoins`, protocol
 string must match (`GAME_PROTOCOL_VERSION_MISMATCH`), `HasSpaceForPlayer` (`GAME_FULL`), `AddGameParticipant`.
+A player is in one game at a time: `createGame`, `resetDedicatedServer` and a `joinGame` that passes its checks first
+take the caller out of any other game (`LeaveCurrentGames`, `PLAYER_LEFT`), as `startMatchmaking` does.
+
+**Who may change a game.** `SignedIn`: `RemovePlayer`, `UpdateMeshConnection`, `SetPlayerAttributes` and the host-only
+calls (`CheckHostOnly`) answer `ERR_AUTHENTICATION_REQUIRED` to a connection that never signed in. `Refused` always
+refuses a caller outside the game (`not-member`); a member's call kept for the host or admins (`not-admin`, `not-host`,
+a kick) is refused only with `EnforceGameManagerRoles`, else logged. A `RemovePlayer` for a player already out of the
+game is answered with its `NotifyPlayerRemoved` and nothing else. `SetPlayerAttributes` follows
+`BlazePolicy.PlayerAttributes` (own entry; another's for the host or an admin). A player removed by another player's
+`RemovePlayer` during play is not charged a forfeit (`RemoveGameParticipant(..., kicked: true)`). `DestroyGameList`
+removes only the caller's own list; a player keeps at most `MaxListsPerPlayer` (16) lists, the oldest going first.
 
 **Other RPCs.** `FinalizeGameCreationAsync` / `UpdateGameSessionAsync` (store Xbox session `mXnetNonce` /
 `mXnetSession`, broadcast `GameSessionUpdated`); `AdvanceGameStateAsync` (state change, `ServerGame.NoteState`,
@@ -303,7 +318,7 @@ in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Pl
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `src/online/three_on_three.cpp`).
 
-`ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets raw in hex (to see fields the SDK type lacks),
+`ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).
 
 **ServerGame (one live game).**
@@ -322,7 +337,8 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   transaction; roster `NotifyGameSetup` to the joiner; `NotifyPlayerJoining` to the others; `ReportTrust.Note`;
   `TelemetryForwarder.Joined`.
 - `RemoveParticipant`: a Versus game in play with 2 players calls `ResultForwarder.Forfeit` (timing from
-  `PlayedSeconds`); notifies removal; dedicated games end only when the last player leaves (or a 2-player Versus
+  `PlayedSeconds`), unless another player's `RemovePlayer` took the leaver out (`kicked`: no forfeit, the match is
+  left without a result); notifies removal; dedicated games end only when the last player leaves (or a 2-player Versus
   match loses one during play), otherwise `HandOverAdmin`; peer games end when the platform host or the last player
   leaves (`RemoveGame` destroys the instance, notifies, updates lobbies).
 - `PlayedSeconds`: dedicated games under a local provider or NodeLink count from `MatchStartedAt` (puck drop, set by
@@ -347,12 +363,14 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
   public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
   `LookupUser(s)Async` (online players, plus every player who has signed in, from `KnownUsers`, so GM Connected league
-  members can be looked up by id while offline); `UpdateHardwareFlags` (no-op).
+  members can be looked up by id while offline; signed-in callers only, at most `MaxLookup` (256) ids per
+  `lookupUsers`, and another player's `mAddress` is left out of the answer); `UpdateHardwareFlags` (no-op).
 - `KnownUsers.cs` (static): each sign-in (`AuthenticationComponent` -> `UserSessionsComponent.Remember`) is kept in
   memory and in PostgreSQL table `known_users` (`blaze_id` PK, `xuid`, `name`, `seen`); `FindAsync(id)`: this server's
   sign-ins, then the table, then the match server's accounts (`ResultForwarder.AccountName` ->
   `GET /api/server/name`, 3 s, one try), which it stores, so a member who never signed in since the table began is
-  still named; the write runs off the sign-in (`Task.Run`). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
+  still named; the write runs off the sign-in (`Task.Run`). An id nobody can name is remembered as a miss for a
+  minute (`Misses`, cleared whole past 100,000). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
   and the game's member lookup (`sub_83143C28`: any id it cannot resolve calls the failure callback `sub_831F6388`)
   showed "server not available" when loading a GM Connected league. Test: `tools/test_known_users.ps1 -PgBin <pg bin>`.
 - `UtilComponent`: `PreAuthAsync` returns component ids `1,4,5,7,9,10,11,12,13,15,21,25,28,2249,2250,2251,2262,2268,30722`,
@@ -493,7 +511,8 @@ result is <= 31 chars (the game cuts longer ones; see `tools/lobby_picture.py`).
 Commands: `selectViewUpdates`, `selectCategoryUpdates`, `getViews`, `joinRoom` (by id, or the category's first room with
 space; password and ban checks), `leaveRoom`, `createRoom` (name cut to 32 chars, unique, max 50 player rooms, capacity 2..24,
 always mode 3), `kickUser` (+ban), `transferRoomHost`, `setRoomAttributes`, `setMemberAttributes`, `lookupRoomData`,
-`toggleJoinedRoomNotifications` (no-op), `checkEntryCriteria` (empty). Notifications go out after the command answer
+`toggleJoinedRoomNotifications` (no-op), `checkEntryCriteria` (empty). `setRoomAttributes` (members only) keeps the
+server's `OSDK.*` metadata (`RoomMeta`) and at most `MaxRoomAttributes` (64) keys. Notifications go out after the command answer
 (`Later`, `LaterInOrder`). A player is in at most one room. Public helpers: `PlayersOf`, `RoomIdOf`, `PlayerLeft`,
 `Snapshot` (presence), `RefreshPopulation` (the Team Play Lobby also counts everyone in mode-3 search/lobby/game).
 Comments cite guest functions `sub_82EABA58` (a boolean metadata value reads as true when it starts with T or Y) and
@@ -523,7 +542,9 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   not be decoded.
 - `PlaygroupsComponent.cs` (component 6): in-memory parties (a club's dressing room is one, keyed by `mUniqueKey`).
   Commands: create (with `mJoinIfExists`), join, leave, destroy, set attributes (group/member), kick, join controls,
-  finalize creation (Xbox session), lookup, reset session. A leader leaving hands over to the longest member; the last
+  finalize creation (Xbox session), lookup, reset session. Every command needs a signed-in caller; changing a group
+  (attributes, join controls, its Xbox session) needs its membership, another member's attributes its leader;
+  `lookupPlaygroupInfo` leaves the leader's address out for non-members. A leader leaving hands over to the longest member; the last
   one out closes it. `ResendState` repeats room and member attributes to a joiner at +0.5 s and +2 s (fix for a
   production issue where a third member waited 26-59 s). `PlayersOf` is used by `QueuedPlayer` and chat.
 
@@ -603,8 +624,6 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Slots must not share `CoreServerZProtocolPort`, the provider's `ZProtocolPort` or relay port ranges (each slot resets
   only its own provider at start).
 - Game ids come from the shared database sequence; two slots without a database repeat ids.
-- `CancelMatchmakingAsync` dereferences `queuedPlayer` after a null check that only guards the removal: with no queued
-  search it would throw a NullReferenceException (then `ERR_SYSTEM`). Reported here, not fixed.
 - `GameManager` and several components are `internal` with static state: one core server per process.
 - When changing report handling remember both `GameReportingComponent` (new format) and `GameReportingLegacyComponent`.
 - A new RPC the game sends that the SDK has no type for needs its own component or a `ZamboniCoreServer` packet intercept

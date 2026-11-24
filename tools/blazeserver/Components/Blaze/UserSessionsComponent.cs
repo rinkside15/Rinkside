@@ -68,8 +68,9 @@ internal class UserSessionsComponent : UserSessionsBase.Server
 
     public override async Task<UserData> LookupUserAsync(UserIdentification request, BlazeRpcContext context)
     {
-        var found = !string.IsNullOrEmpty(request.mName) ? Online(ServerManager.GetServerPlayerByName(request.mName))
-            : request.mBlazeId != 0 ? await ById(request.mBlazeId) : null;
+        var me = SignedIn(context);
+        var found = !string.IsNullOrEmpty(request.mName) ? Online(ServerManager.GetServerPlayerByName(request.mName), me)
+            : request.mBlazeId != 0 ? await ById(request.mBlazeId, me) : null;
         if (found == null) throw new BlazeRpcException(Blaze3RpcError.USER_ERR_USER_NOT_FOUND);
         return found.Value;
     }
@@ -81,33 +82,46 @@ internal class UserSessionsComponent : UserSessionsBase.Server
     // the name they last signed in with, or their match server account's.
     public static void Remember(UserIdentification user) => KnownUsers.Remember(user);
 
-    private static UserData? Online(ServerPlayer player) => player == null ? null : new UserData
-    {
-        mExtendedData = player.ExtendedData,
-        mStatusFlags = UserDataFlags.Online,
-        mUserInfo = player.UserIdentification
-    };
+    // Lookups answer signed-in players only: they used to map gamertags to public addresses and
+    // games for anyone, and each unknown id costs a database query and a match server request.
+    private static ServerPlayer SignedIn(BlazeRpcContext context) =>
+        ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ??
+        throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
 
-    private static async Task<UserData?> ById(long id)
+    // Another player's address (its public one, SetPublicAddress) is left out: a peer-hosted game
+    // gives its members each other's addresses in the game's own roster.
+    private static UserData? Online(ServerPlayer player, ServerPlayer asker)
+    {
+        if (player == null) return null;
+        var data = player.ExtendedData;
+        if (!ReferenceEquals(player, asker)) data.mAddress = null;
+        return new UserData { mExtendedData = data, mStatusFlags = UserDataFlags.Online, mUserInfo = player.UserIdentification };
+    }
+
+    private static async Task<UserData?> ById(long id, ServerPlayer asker)
     {
         var online = Online(ServerManager.GetServerPlayerByUserId(id) ??
-                            ServerManager.GetServerPlayers().Values.FirstOrDefault(p => p.UserIdentification.mBlazeId == id));
+                            ServerManager.GetServerPlayers().Values.FirstOrDefault(p => p.UserIdentification.mBlazeId == id), asker);
         if (online != null) return online;
         return await KnownUsers.FindAsync(id) is { } user ? new UserData { mUserInfo = user } : null;
     }
 
+    // Ids per lookupUsers: a GM Connected league's members are far fewer (30 teams, a few GMs each).
+    private const int MaxLookup = 256;
+
     public override async Task<UserDataResponse> LookupUsersAsync(LookupUsersRequest request, BlazeRpcContext context)
     {
+        var me = SignedIn(context);
         var response = new UserDataResponse();
         response.mUserDataList = new List<UserData>();
 
-        foreach (var user in request.mUserIdentificationList)
+        foreach (var user in (request.mUserIdentificationList ?? new List<UserIdentification>()).Take(MaxLookup))
         {
             var found = request.mLookupType switch
             {
-                LookupUsersRequest.LookupType.PERSONA_NAME => Online(ServerManager.GetServerPlayerByName(user.mName)),
-                LookupUsersRequest.LookupType.BLAZE_ID => await ById(user.mBlazeId),
-                LookupUsersRequest.LookupType.EXTERNAL_ID => await ById((long)(user.mExternalId & 0x7FFFFFFFFFFFFFFF)),
+                LookupUsersRequest.LookupType.PERSONA_NAME => Online(ServerManager.GetServerPlayerByName(user.mName), me),
+                LookupUsersRequest.LookupType.BLAZE_ID => await ById(user.mBlazeId, me),
+                LookupUsersRequest.LookupType.EXTERNAL_ID => await ById((long)(user.mExternalId & 0x7FFFFFFFFFFFFFFF), me),
                 _ => null
             };
             if (found != null) response.mUserDataList.Add(found.Value);
