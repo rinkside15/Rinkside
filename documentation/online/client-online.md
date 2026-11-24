@@ -49,7 +49,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | EASHL 3 on 3 mode, outdoor rink | `src/online/three_on_three.cpp` |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `src/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `src/online/fight_rules.cpp` `sub_833C7BA0` |
-| Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0` |
+| 2-player input guards and Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
 | 3+ player sync check without lobby-wide rewind | `src/online/sync_vote.cpp` `sub_8320E8C0`, `sub_8320ECA0` |
 | "Update your game" text on protocol mismatch | `src/online/version_refusal.cpp` |
 | Dedicated game after a peer game fails (stale ProtoTunnel) | `src/online/tunnel_reuse.cpp` `sub_82503C18` |
@@ -463,9 +463,8 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
 - `sub_833C7BA0(player, ?, ?, opponent, reason, ..., hit)`: the single entry that offers a fight (the "Fight? Y" prompt). If the call's
   return address is one of the automatic offer sites in `kAutomatic[]` (`0x83596B30` in `sub_83596948` hit; `0x833D8F8C` in `sub_833D8DF0` fighter search;
   `0x83477DFC` in `sub_83477BA8` hit event; `0x83478460` / `0x8347863C` in `sub_83478358` / `sub_834784D8` goalie contact), the offer is suppressed (returns 0)
-  unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (120 input updates, ~2 s). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
-- `sub_83522198(player, ...)` (human input update): counts updates per player (`g_y[32]` ring). `sub_8330EAB0(input, action, ...)`: when
-  action 30 (the fight button) returns true from the call site `0x83522FEC`, records the Y press (player in r28).
+  unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (60 input records, ~2 s, counted with `nhl::probe::StreamIndex()`). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
+- `sub_8330EAB0`: when action 30 returns true from `0x83522FEC`, records the Y press with the record index (player in r28).
 - `FightRulesStartMatch()` (called from the `sub_8313E798` StartMatch hook in `observer.cpp`, every copy) empties `g_y`: kept from the last match,
   a Y pressed in its final seconds could still count on copies that played it and not on one that joined fresh.
 - `NHL_FIGHT_TRACE=1` logs offers and presses.
@@ -474,8 +473,12 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
 
 # 7. `versus_repeat.cpp` - late input repeats in Versus/HUT
 
-Opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
-Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what input is consumed, so both copies must have it on).
+The repeat rules are opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
+Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
+- Input guards (every 2-player game, no env needed): the `sub_825831F0` hook runs on its own frame with both lengths zeroed and does the empty-ring receive (`sub_825844A0`) itself first.
+  An input that would overflow the 256-byte buffers (or come out negative) is posted as empty, with a `[versus-input]` log line.
+  Decoder tail guard (`sub_831454F8`): an input shorter than its own records, or whose tail would pass 256 bytes, is decoded without the tail.
+  CommUDP slot guard (`sub_82598B60`): a packet longer than the slot width minus 20 is dropped.
 - Problem: the 2-player comm drops Empty entries, so on the relay one late input stalls both games. The multi comm repeats the last wire bytes.
 - Hooks: `sub_8320F170(comm)` (the StartMatch reset) clears state and sets `g_on`; `sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len)` re-implements
   the 2-player query by calling `sub_82583288` itself, keeping kinds, opening a start gate once both slots sent a non-Empty (`[versus-repeat] start gate open`),
@@ -486,11 +489,11 @@ Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what inpu
 
 # 8. `sync_vote.cpp` - sync check with 3 or more players
 
-Background: records of 12 bytes (tag, 3 bytes, state, game time) per player in a 1280-entry ring; only the checker copy (player slot in the byte at `0x83918BF1`, the host) compares
+Background: records of 12 bytes (tag, 3 bytes, state, game time) per player in a 1280-entry ring; only the checker copy (player slot in the byte at `0x83D18BF1`, the host) compares
 them and on a difference counts a desync and everyone rewinds; the 5th disconnects everyone. A lagging copy therefore rewound the lobby.
 - `sub_831417E0(manager)` (per-frame sync check): returns immediately for an observer (`nhl::observer::On()`), else stores `g_manager` and calls the original.
 - `sub_8320E8C0(ring, count, list)` (compare): result 0 not all in, 1 equal, 2..4 differ. With >= 3 players the hook logs `[sync-vote]` (who differs) and forces result 1
-  (no rewind); with 2 players the game's check stands (logs `[sync-check]`). Counts compared/differed every 100.
+  (no rewind; unchanged: with 3 or more players the checker still never rewinds the lobby); with 2 players the game's check stands (logs `[sync-check]`). Counts compared/differed every 100.
 - `sub_8320ECA0(queue, buffer, size)`: after the original, the checker copy also copies its records into its own input (frame +464, size r29) when >= 3 players,
   so the relay (`tools/zamboni/ZamboniDedicated/SyncVote.cs`) has everyone's and can drop whoever disagrees with the others.
 - **Sim-adjacent:** it changes whether a rewind happens (state restore), and must be consistent across copies, which it is since all copies decide by player count.
