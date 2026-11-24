@@ -37,6 +37,8 @@ void CamGateMatchStart();  // src/sim_camera_gate.cpp
 namespace {
 
 constexpr uint32_t kNsStopwatch = 0x83BF9248;
+constexpr uint32_t kInputSystem = 0x83D18BE8;  // NHLInputSystem*, +0x10 active queue
+constexpr uint32_t kOnlineQueue = 0x83C17054;  // OnlineControllerUpdateQueue*
 // The offline tick generator sub_8360C2A0 counts due ticks from this same stopwatch; fed
 // the tick clock it would never see a tick fall due.
 constexpr uint32_t kTickGeneratorReturn = 0x8360C2C4;
@@ -57,6 +59,7 @@ uint64_t g_script_last_ns = 0;
 // From the match load (ScriptsManager constructor) to the netcode StartMatch the script clock reads 0:
 // the stream index there is still the last match's on a copy that played one (0 on a fresh copy).
 std::atomic<bool> g_script_held{false};
+bool g_script_virtual = false;  // clock domain of ScriptsManager +0x580 (game thread)
 
 bool ScriptClock() {
   static const bool on = [] {
@@ -67,6 +70,21 @@ bool ScriptClock() {
     return enabled;
   }();
   return on;
+}
+
+bool ScriptClockForQueue(uint8_t* base) {
+  if (!ScriptClock()) return false;
+  // Explicit opt-in retains the old behavior for regression comparisons.
+  static const bool forced = [] {
+    const char* e = std::getenv("NHL_DET_SCRIPTCLOCK");
+    return e && *e && *e != '0';
+  }();
+  if (forced) return true;
+  // NHL_ONLINE enables services even in offline modes. Only the OCUQ pop hook
+  // advances StreamIndex; offline/replay/post-game queues cannot drive this clock.
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  const uint32_t ocuq = REX_LOAD_U32(kOnlineQueue);
+  return input && ocuq && REX_LOAD_U32(input + 0x10) == ocuq;
 }
 
 // The first script reads after each match load, for the log: what each copy's scripts saw.
@@ -150,6 +168,7 @@ REX_HOOK_RAW(sub_834D1F98) {
   __imp__sub_834D1F98(ctx, base);
   CamGateMatchStart();  // the cut-in shadow starts clear (its reset no longer clears it off the sim)
   if (ScriptClock()) {
+    g_script_virtual = true;
     REXLOG_INFO("[det] script clock: match load at stream index {} (last index {}, epoch {}, last {} ns)",
                 nhl::probe::StreamIndex(), g_script_last_index, g_script_index_epoch, g_script_last_ns);
     // Every copy's script time starts the same way, whatever it played before: 0 until StartMatch
@@ -212,7 +231,28 @@ REX_HOOK_RAW(sub_834D1F98) {
 // Scope the virtual stopwatch to ScriptsManager's wall-clock delta read only.
 REX_HOOK_RAW(sub_834C6388) {
   const bool was_scripts_clock_read = g_scripts_clock_read;
-  g_scripts_clock_read = true;
+  const bool stream = ScriptClockForQueue(base);
+  if (stream != g_script_virtual) {
+    // The previous timestamp must use the same clock as the upcoming delta read.
+    // Otherwise switching queues subtracts wall time from stream time (or vice
+    // versa), causing an unsigned jump and the guest's five-frame delta clamp.
+    const uint32_t manager = ctx.r3.u32;
+    uint64_t now;
+    if (stream) {
+      now = ScriptNs();
+    } else {
+      PPCContext real = ctx;
+      real.r3.u64 = kNsStopwatch;
+      __imp__sub_8265CAD8(real, base);
+      // Preserve the optional global tick-clock override too (normally off).
+      now = g_active.load(std::memory_order_acquire) ? VirtualNs() : real.r3.u64;
+    }
+    REX_STORE_U64(manager + 0x580, now);
+    g_script_virtual = stream;
+    REXLOG_INFO("[det] script clock domain: {} at stream index {}", stream ? "stream" : "wall",
+                nhl::probe::StreamIndex());
+  }
+  g_scripts_clock_read = stream;
   __imp__sub_834C6388(ctx, base);
   g_scripts_clock_read = was_scripts_clock_read;
 }

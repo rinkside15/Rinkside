@@ -214,6 +214,7 @@ try {
     }
     Until "all at the welcome" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
     Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
+    Pause 2   # Flow announces the screen before its intro accepts the first DOWN.
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
     # -Private: Players 2 and 3 wait in the main menu for Player1's invites.
     # -InviteInRoom: they wait in the room instead, as players in a lobby room do.

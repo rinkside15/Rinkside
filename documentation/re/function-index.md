@@ -613,7 +613,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83481650` | sub_83481650(rules, player, penalty type): the game misconduct a major brings (32) or 0. | hooked | online/match_rules.cpp | session setup |
 | `83485BD0` | Its caller (sub_83485BD0) ORs that into the penalty's flags, and the misconduct ejects the player: in EASHL a human who sat out a 5-minute major never came back and an AI took his place. | named in comments only | online/match_rules.cpp | session setup |
 | `834C6C90` | vfn 0x1E8: the requested (profile) camera id. sub_834C6C90 only tests it against 5/0xB. | hooked | online/observer_camera.cpp, sim_camera_gate.cpp | mixed render/sim threads |
-| `834C6388` | ScriptsManager presentation step; reads stopwatch delta and advances the script timeline. Its sole direct caller is `sub_82E51E38` (PresentationModule update). | hooked | det_clock.cpp | Presentation B tick |
+| `834C6388` | ScriptsManager presentation step; reads stopwatch delta and advances the script timeline. Direct caller in generated code: `sub_834D50D8`. The clock hook uses stream time only with the online input queue and rebases +0x580 when switching clock domains. | hooked | det_clock.cpp | presentation (lockstep-sensitive) |
 | `834D1F98` | sub_834D1F98(this): ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | hooked | det_clock.cpp | sim (lockstep-sensitive) |
 | `834D22C0` | ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
 | `834D2630` | and the second script end the rematch reset runs | called / referenced in code | online/observer_join.cpp | spectator copy only |
