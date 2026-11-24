@@ -14,7 +14,9 @@ game ids as <game>/_mods/db/nhlng.db, so its roster tables can replace the shipp
     (Vlasic's id held Cayden Lindstrom): that record and every Create Player record go back to the shipped
     roster's (a player taken off that way is on no team and holds no rights). His years are put on the
     shipped clock (birth + 1, draft + 11, UFA year + 1) and a name audio number that was the old
-    record's is switched off;
+    record's is switched off. With --ids-from <nhlng.db> (the roster now shipped, when the save was made on
+    the one before it, e.g. a revised version of the same update) a person that roster already has keeps
+    its game id there, so HUT cards and players' saves keep naming the same person;
   * everything else of the save's roster tables is taken as it is: rosters and lines (ulGe), free agents
     (QEoV), draft picks (vaHq), bio, contracts, ratings, potential, growth (cPbu, yvSd, yuHm), gear.
 
@@ -45,8 +47,9 @@ def person(P, i):
     return roster_gear.plain(P.get(i, "firstname")), roster_gear.plain(P.get(i, "lastname"))
 
 
-def update(tdb, live_db, save_bytes, log=print):
-    """The save's roster tables made fit for the shipped roster `live_db` (module text); the save's bytes."""
+def update(tdb, live_db, save_bytes, log=print, ids_from=None):
+    """The save's roster tables made fit for the shipped roster `live_db` (module text); the save's bytes.
+    `ids_from`: a later roster (db bytes) whose game ids people new to `live_db` keep where they are free."""
     S = tdb.RosterFile(data=save_bytes)
     D = roster_default.parse_db(tdb, live_db)
     for tag in S.order:
@@ -74,6 +77,19 @@ def update(tdb, live_db, save_bytes, log=print):
     C = S["caBZ"]
     busy = set(live_row) | {C.get(i, "qFky") for i in range(C.cur_rec)} \
         | {S[tag].get(i, "game_id") for tag in AI_TABLES for i in range(S[tag].cur_rec)}
+    keep_id = {}
+    if ids_from:
+        K = roster_default.parse_db(tdb, ids_from).tables["cPbu"]
+        names = {}
+        for i in range(K.cur_rec):
+            names.setdefault(person(K, i), []).append(K.get(i, "game_id"))
+        wanted = [person(P, i) for i in new]
+        for who in set(wanted):
+            ids = names.get(who, [])
+            if wanted.count(who) == 1 and len(ids) == 1 and ids[0] not in busy and ids[0] < LINK_LIMIT:
+                keep_id[who] = ids[0]
+        busy |= set(keep_id.values())
+        log(f"{len(keep_id)} of {len(new)} new people keep the game id of --ids-from")
     free_ids = (n for n in range(1, LINK_LIMIT) if n not in busy)
     used_links = {C.get(i, "qEfv") for i in range(C.cur_rec)}
     free_links = (n for n in range(LINK_LIMIT) if n not in used_links)
@@ -84,7 +100,7 @@ def update(tdb, live_db, save_bytes, log=print):
     for i in new:
         old = P.get(i, "game_id")
         j = live_row[old]
-        gid = next(free_ids)
+        gid = keep_id.get(person(P, i)) or next(free_ids)
         k = _append(P, P, i)
         P.set(k, "game_id", gid)
         for f, d in SAVE_CLOCK.items():
@@ -180,13 +196,14 @@ def main():
     ap.add_argument("--game", required=True, help="the game folder (its _mods holds the shipped roster)")
     ap.add_argument("--puckpeak", required=True, help="the Puck Peak roster updater repo (table code)")
     ap.add_argument("--save", required=True, help="the community roster save (Xbox RosterFile or SYS-DATA)")
+    ap.add_argument("--ids-from", help="a later shipped nhlng.db whose game ids new people keep (see above)")
     args = ap.parse_args()
     target = pathlib.Path(args.game) / "_mods" / "db" / "nhlng.db"
     tdb = roster_default.load_puckpeak(args.puckpeak)[3]
     raw = pathlib.Path(args.save).read_bytes()
     roster_xbox.check(raw)
     live = target.read_bytes()
-    out = roster_default.link_card_players(tdb, roster_default.merge(tdb, live, update(tdb, live, raw)))
+    out = roster_default.link_card_players(tdb, roster_default.merge(tdb, live, update(tdb, live, raw, ids_from=args.ids_from and pathlib.Path(args.ids_from).read_bytes())))
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
 
