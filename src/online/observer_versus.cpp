@@ -33,6 +33,7 @@ REX_EXTERN(__imp__sub_83210EE8);
 namespace {
 
 constexpr uint32_t kGameMode = 0x83C172E4;  // u32: OSDK_gameMode (1 Versus, 6 HUT; 0x83C172E0 + 4)
+constexpr uint32_t kGameData = 0x83BFE99C;  // u32: gd (+0xA4: 1-based local index)
 
 nhl::observer::PairRules g_pair;
 bool g_mode_checked = false;
@@ -100,7 +101,18 @@ std::vector<Contribution> ApplyPair(const TickFrame& f) {
 
 }  // namespace nhl::observer
 
-// 2-player comm receive (r3 comm): muted on an observer; the feeder replaces it.
+// 2-player comm receive (r3 comm): muted on an observer; the feeder replaces it. A player posts
+// ours to gd+0xA4 - 1 and theirs to 1 - that, and the input handler writes that slot unchecked,
+// so with any local index but 1 or 2 (a roster that lists another member first) it does not run.
 extern "C" REX_FUNC(sub_83210EE8) {
-  if (!nhl::observer::On()) __imp__sub_83210EE8(ctx, base);
+  if (nhl::observer::On()) return;
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  const uint32_t local = gd ? REX_LOAD_U32(gd + 0xA4) : 0;
+  if (local != 1 && local != 2) {
+    static bool logged = false;
+    if (!logged) REXLOG_ERROR("[versus-input] local index {} is not a 2-player slot: inputs not read", local);
+    logged = true;
+    return;
+  }
+  __imp__sub_83210EE8(ctx, base);
 }
