@@ -371,10 +371,11 @@ Behaviours by feature:
 - VC++ runtime: every Play first runs `updater::ensure_vc_runtime` in the prep job (the
   classic-rosters start too). When System32 has all four DLLs at `VC_RUNTIME_MIN` (14.44,
   the game's MSVC toolset) or newer, or the game folder already has them, nothing is
-  fetched; otherwise the release's copies are downloaded into the game folder. A failure is
-  logged and the game starts anyway. `run_update` skips the four DLLs (download and install
-  copy) on a PC that has the runtime. `RINKSIDE_SYSTEM32` replaces the System32 folder
-  looked in (tests). E2E: `scripts/launcher_vc_runtime_test.mjs`.
+  fetched; otherwise the release's copies (the manifest's `vc_runtime`) are downloaded into
+  the game folder. A failure is logged and the game starts anyway. Updates never download
+  them: they are not in `files` or `install`, so launchers from before this (which download
+  every `files` entry) don't get them either. `RINKSIDE_SYSTEM32` replaces the System32
+  folder looked in (tests). E2E: `scripts/launcher_vc_runtime_test.mjs`.
 - Game exit: `note_game_exit` logs the exit code. A loader failure (`0xC0000142`,
   `0xC0000135`, `0xC000007B`, `0xC0000139`: the game never ran, so no game log or crash
   report) also logs the DLL list and shows a notice pointing at Report a problem.
@@ -461,8 +462,9 @@ Code: `crates/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`
   manifest means "no updates published".
 - Manifest `<channel>/manifest.json`: `{version, published, files: [{path, sha256, size}],
   install: {"payload/nhllegacy.exe": "nhllegacy.exe", "payload/rexruntime.dll": ...,
-  "payload/amd_fidelityfx_vk.dll": ..., "payload/tunables_schema.tsv": ..., and the four
-  VC++ runtime DLLs}}`.
+  "payload/amd_fidelityfx_vk.dll": ..., "payload/tunables_schema.tsv": ...},
+  vc_runtime: [{path: "payload/msvcp140.dll", sha256, size}, ...]}` (the VC++ runtime, only
+  fetched by `ensure_vc_runtime`; publish_update.ps1 moves those four out of `files`).
 - Files are fetched from `<channel>/<version>/<path>` (Caddy serves the `.gz` copies as
   gzip content encoding; see publisher).
 - Procedure in `run_update(server, app_dir, install, cache_file, progress, token)`:

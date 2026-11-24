@@ -3,11 +3,15 @@
 //
 //   node scripts/launcher_vc_runtime_test.mjs <launcher exe> <run dir> <Microsoft.VC143.CRT folder>
 //
-//   has-runtime: Windows' System32 has a recent runtime. The update downloads none of the
-//     four DLLs and copies none into the game folder; Play downloads nothing either.
+// The mock release publishes the four DLLs the way tools/deploy/publish_update.ps1 does: in
+// the manifest's "vc_runtime", not in "files" or "install", so no update (old launchers
+// included) downloads them.
+//
+//   has-runtime: Windows' System32 has a recent runtime. Neither the update nor Play
+//     downloads any of the four DLLs.
 //   no-runtime:  RINKSIDE_SYSTEM32 points at an empty folder (a PC without the runtime).
-//     The update downloads all four into payload/ and copies them beside the game; with
-//     them deleted from the game folder, Play downloads them again before starting it.
+//     The update downloads none; Play downloads all four into the game folder before
+//     starting the game, and the next Play downloads nothing.
 //
 // <run dir>/<scenario>/ gets app\ (the launcher + payload\manifest.toml), cfg\, install\
 // (an nhllegacy.exe that exits at once), requests.txt (what the mock server was asked) and
@@ -46,8 +50,8 @@ const bytes = Object.fromEntries(DLLS.map((d) => [d, fs.readFileSync(path.join(c
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const manifest = {
   version: VERSION, published: new Date().toISOString(),
-  files: DLLS.map((d) => ({ path: `payload/${d}`, sha256: sha(bytes[d]), size: bytes[d].length })),
-  install: Object.fromEntries(DLLS.map((d) => [`payload/${d}`, d])),
+  files: [], install: {},
+  vc_runtime: DLLS.map((d) => ({ path: `payload/${d}`, sha256: sha(bytes[d]), size: bytes[d].length })),
 };
 let requests = [];
 const server = http.createServer((req, res) => {
@@ -123,12 +127,10 @@ async function scenario(name, extraEnv) {
       step(`${name}: Play starts the game`, await play());
       step(`${name}: Play downloads nothing`, dllGets() === 0 && has(install).length === 0 && !/Visual C\+\+ runtime/.test(log()));
     } else {
-      step(`${name}: update downloads all four into payload`, dllGets() === 4 && has(path.join(app, "payload")).length === 4, `${dllGets()} downloads`);
-      step(`${name}: update copies them beside the game`, has(install).length === 4 &&
-        DLLS.every((d) => sha(fs.readFileSync(path.join(install, d))) === sha(bytes[d])));
-      for (const d of DLLS) fs.rmSync(path.join(install, d));
+      step(`${name}: update downloads none of the runtime DLLs`, dllGets() === 0, `${dllGets()} downloads`);
+      step(`${name}: none in payload or the game folder`, has(path.join(app, "payload")).length === 0 && has(install).length === 0);
       const before = dllGets();
-      step(`${name}: Play (game folder emptied) starts the game`, await play());
+      step(`${name}: Play starts the game`, await play());
       step(`${name}: Play downloaded all four into the game folder first`, dllGets() - before === 4 && has(install).length === 4 &&
         DLLS.every((d) => sha(fs.readFileSync(path.join(install, d))) === sha(bytes[d])) &&
         /downloaded 4 Visual C\+\+ runtime DLLs into the game folder[\s\S]*game started: /.test(log()), `${dllGets() - before} downloads`);
