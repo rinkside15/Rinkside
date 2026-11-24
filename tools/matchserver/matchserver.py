@@ -235,7 +235,9 @@ TICKET_TTL_GAME = 3 * 24 * 3600
 RANKED_MODES = ("ranked_versus",)
 START_RATING = 1000.0
 ELO_K = 32.0
-MAX_DATAGRAM = 1200
+# The most a tunnel datagram is read as: a game datagram (DirtySock's, up to 1264 bytes) and the
+# tunnel's 16-byte header fit, with room to spare.
+MAX_DATAGRAM = 2048
 
 
 PLACEMENT_GAMES = 5         # ranked games before a player gets a rank and a leaderboard spot
@@ -337,6 +339,8 @@ class RateLimit:
         """Seconds until `key` may try again (0: now)."""
         now = time.time()
         with self._lock:
+            if key not in self._events:  # only add() makes an entry: asking with new keys costs nothing
+                return 0
             q = self._recent(key, now)
             return int(q[0] + self.window - now) + 1 if len(q) >= self.limit else 0
 
@@ -440,6 +444,15 @@ class Accounts:
                 self._db.execute("ALTER TABLE users ADD COLUMN avatar_blocked TEXT")
             self._id_names = {n.lower(): i for n, i in self._db.execute(
                 "SELECT username, id_name FROM users WHERE id_name IS NOT NULL")}
+            # XUID -> account id. An XUID is a 32-bit hash of a name (xuid_for), so two names can
+            # share one, and the tunnel, Blaze and the league service know a player by it alone: a
+            # name whose XUID is another account's is refused (_xuid_taken_locked).
+            self._xuids: dict[int, int] = {}
+            for uid, name, id_name in self._db.execute("SELECT id, username, id_name FROM users ORDER BY id"):
+                xuid = xuid_for(id_name or name)
+                if xuid in self._xuids:  # signed up before the check: for the operator to settle
+                    log.warning("accounts %d and %d share the XUID %016X", self._xuids[xuid], uid, xuid)
+                self._xuids.setdefault(xuid, uid)
 
     def set_role(self, username: str, role: str) -> str:
         """Grant a role from ROLES, or clear it with "". Returns the stored username."""
@@ -551,17 +564,22 @@ class Accounts:
             raise ApiError(409, "username taken")
         if len(password or "") < MIN_PASSWORD:
             raise ApiError(400, f"password must be at least {MIN_PASSWORD} characters")
+        with self._lock:  # before the costly hash: a taken name is refused for nothing
+            if self._db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone() \
+                    or self._name_held_locked(username) or self._xuid_taken_locked(username):
+                raise ApiError(409, "username is taken")
         salt = secrets.token_bytes(16)
         pw_hash = self._hash_password(password, salt)
         try:
             with self._lock, self._db:
-                if self._name_held_locked(username):
+                if self._name_held_locked(username) or self._xuid_taken_locked(username):
                     raise ApiError(409, "username is taken")
                 cur = self._db.execute(
                     "INSERT INTO users (username, pw_salt, pw_hash, created) VALUES (?, ?, ?, ?)",
                     (username, salt, pw_hash, time.time()),
                 )
                 user_id = cur.lastrowid
+                self._xuids[xuid_for(username)] = user_id
         except sqlite3.IntegrityError:
             raise ApiError(409, "username is taken")
         self.register_by_ip.add(ip)
@@ -594,6 +612,11 @@ class Accounts:
             "SELECT 1 FROM users WHERE id_name = ? AND id != ? UNION ALL "
             "SELECT 1 FROM name_history WHERE name = ? AND (by_admin != 0 OR (user_id != ? AND changed > ?))",
             (name, user_id, name, user_id, time.time() - RENAME_COOLDOWN)).fetchone() is not None
+
+    def _xuid_taken_locked(self, name: str, user_id: int = 0) -> bool:
+        """Another account's XUID is the one `name` hashes to (32 bits: names collide), so a game
+        signed in with the name would be that account to the tunnel, Blaze and GM Connected."""
+        return self._xuids.get(xuid_for(name), user_id) != user_id
 
     def xuid(self, username: str) -> int:
         """The XUID an account's game signs in with: built from the name it signed up with."""
@@ -636,7 +659,7 @@ class Accounts:
                     raise ApiError(429, f"you can change your username again in {days} day{plural}")
                 taken = self._db.execute("SELECT 1 FROM users WHERE username = ? AND id != ?",
                                          (new_name, user_id)).fetchone()
-                if taken or self._name_held_locked(new_name, user_id):
+                if taken or self._name_held_locked(new_name, user_id) or self._xuid_taken_locked(new_name, user_id):
                     raise ApiError(409, "username is taken")
             id_name = id_name or old
             self._db.execute("UPDATE users SET username = ?, id_name = ?, renamed_at = ? WHERE id = ?",
@@ -689,9 +712,10 @@ class Accounts:
             self.login_by_user.add(key)
             raise ApiError(403, "the current password is wrong")
         salt = secrets.token_bytes(16)
+        pw_hash = self._hash_password(new_password, salt)  # not under the lock every request waits on
         with self._lock, self._db:
             self._db.execute("UPDATE users SET pw_salt = ?, pw_hash = ?, pw_set = 1 WHERE id = ?",
-                             (salt, self._hash_password(new_password, salt), user_id))
+                             (salt, pw_hash, user_id))
             self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
             self._forget_sessions_locked(user_id)
@@ -700,6 +724,7 @@ class Accounts:
     def _new_session(self, user_id: int) -> str:
         token = secrets.token_urlsafe(32)
         with self._lock, self._db:
+            self._db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
             self._db.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)",
                 (self._hash_token(token), user_id, time.time() + TOKEN_TTL),
@@ -814,12 +839,13 @@ class Accounts:
                 continue
             try:
                 with self._lock, self._db:
-                    if self._name_held_locked(name):
+                    if self._name_held_locked(name) or self._xuid_taken_locked(name):
                         continue
                     cur = self._db.execute(
                         "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, discord_id, "
                         "discord_name, discord_avatar) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
                         (name, salt, unusable, time.time(), profile["id"], profile["name"], profile["avatar"]))
+                    self._xuids[xuid_for(name)] = cur.lastrowid
                 self.register_by_ip.add(ip)
                 return cur.lastrowid, name
             except sqlite3.IntegrityError:
@@ -841,18 +867,21 @@ class Accounts:
             uid = row[0] if row else 0
             if (not row or row[1] != username) and (
                     self._db.execute("SELECT 1 FROM users WHERE username = ? AND id != ?",
-                                     (username, uid)).fetchone() or self._name_held_locked(username, uid)):
+                                     (username, uid)).fetchone() or self._name_held_locked(username, uid)
+                    or self._xuid_taken_locked(username, uid)):
                 raise taken
             if not row:
                 salt = secrets.token_bytes(16)
-                unusable = self._hash_password(secrets.token_urlsafe(32), salt)
+                unusable = secrets.token_bytes(32)  # no password hashes to it (no scrypt under the lock)
                 try:
-                    return self._db.execute(
+                    uid = self._db.execute(
                         "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, role, main_id) "
                         "VALUES (?, ?, ?, ?, 0, 'dev', ?)",
                         (username, salt, unusable, time.time(), main_id)).lastrowid
                 except sqlite3.IntegrityError:  # made meanwhile
                     raise taken
+                self._xuids[xuid_for(username)] = uid
+                return uid
             if row[1] != username:
                 # As rename(): the XUID stays built from the first name, so the staging saves stay.
                 id_name = row[2] or row[1]
@@ -1088,6 +1117,7 @@ class Records:
                 CREATE INDEX IF NOT EXISTS matches_host ON matches(host_id, created);
                 CREATE INDEX IF NOT EXISTS matches_guest ON matches(guest_id, created);
                 CREATE INDEX IF NOT EXISTS matches_status ON matches(status, reported_at);
+                CREATE INDEX IF NOT EXISTS matches_status_created ON matches(status, created);
                 CREATE TABLE IF NOT EXISTS eashl_clubs (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -1513,8 +1543,9 @@ class Records:
 # own endpoint holds. Packets: "NHLT", u8 kind, 3 zero bytes, then (little-endian;
 # addresses as 4 bytes in network order)
 #   1 HELLO     u32 nonce, u64 xuid[, game ticket] -> 2 WELCOME u32 nonce, address
-#               the ticket (/api/game-ticket) proves the account behind the XUID: friends,
-#               invites and the Blaze sign-in (/api/server/verify) need it
+#               the ticket (/api/game-ticket) proves the account behind the XUID: DATA,
+#               friends, invites and the Blaze sign-in (/api/server/verify) need it, and only
+#               a game it proves takes an XUID another verified game holds
 #   3 KEEPALIVE (keeps the registration; one every few seconds)
 #   4 DATA      out: dest address, u16 dest port, u16 source port, payload
 #               in:  source address, u16 source port, u16 dest port, payload
@@ -1567,6 +1598,13 @@ def invite_what(status: str | None) -> str:
     return ""
 TUNNEL_IDLE_TTL = 60.0
 TUNNEL_ONLINE_TTL = 30.0  # games re-register every 10 s
+# Live registrations from one address (a household or a LAN party), so one host can't take the
+# 62,500 addresses; and the addresses tried for a new game before it is refused (the table is then
+# all but full).
+TUNNEL_PER_IP, TUNNEL_PROBES = 32, 64
+# --role tunnel: lookups waiting for the api process, in all and per endpoint. Past them a datagram
+# is dropped (the game sends it again).
+TUNNEL_MAX_PENDING, TUNNEL_PENDING_EACH = 256, 4
 VOICE_TTL = 6.0
 
 
@@ -1604,7 +1642,12 @@ class Tunnel(threading.Thread):
         # the forwarding. None: looked up here, as the datagram comes.
         self.later = None
         self._checking: set = set()  # endpoints whose ticket is being looked up (self.later)
+        self._pending = collections.Counter()  # endpoint -> its lookups waiting on self.later
+        self._pending_total = 0
+        self._pending_lock = threading.Lock()
         self._voice_games = {}  # game id -> its endpoints in _voice (a voice packet's fan-out)
+        self._per_ip = collections.Counter()  # source address -> its endpoints in _by_endpoint
+        self._swept = self._refused_at = self._voice_swept = 0.0
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1615,7 +1658,8 @@ class Tunnel(threading.Thread):
             self._verify_ticket(ticket, xuid, endpoint)
         elif endpoint not in self._checking:  # else the game's next HELLO (every few seconds) asks again
             self._checking.add(endpoint)
-            self._run(self._verify_ticket, ticket, xuid, endpoint)
+            if not self._run(self._verify_ticket, ticket, xuid, endpoint):
+                self._checking.discard(endpoint)
 
     def _verify_ticket(self, ticket: str, xuid: int, endpoint) -> None:
         try:
@@ -1623,8 +1667,16 @@ class Tunnel(threading.Thread):
         finally:
             self._checking.discard(endpoint)
         user = (info[0], info[1]) if info else None
-        # Looked up off this thread: the endpoint may have registered as someone else meanwhile.
-        if user and self._xuid(user[1]) == xuid and (self.later is None or self._xuid_of.get(endpoint) == xuid):
+        # Looked up off this thread: the endpoint may have registered as someone else meanwhile. One
+        # that lost the XUID to a newer verified game (no _xuid_of) stays unverified.
+        if user and self._xuid(user[1]) == xuid and self._xuid_of.get(endpoint) == xuid:
+            # Only a game whose ticket proves the account takes the XUID from another endpoint.
+            old = self._endpoint_of.get(xuid)
+            if old is not None and old != endpoint:
+                self._xuid_of.pop(old, None)
+                self._verified.pop(old, None)
+                self._release.pop(old, None)
+            self._endpoint_of[xuid] = endpoint
             self._verified[endpoint] = user
             self._release[endpoint] = (info[2], info[3])
             log.info("tunnel: %s is %s (verified)", endpoint, user[1])
@@ -1632,11 +1684,18 @@ class Tunnel(threading.Thread):
     def _xuid(self, username: str) -> int:
         return self.friends.accounts.xuid(username) if self.friends else xuid_for(username)
 
-    def _run(self, lookup, *args) -> None:
-        """A datagram's lookup: at once, or on self.later's threads (--role tunnel)."""
+    def _run(self, lookup, *args) -> bool:
+        """A datagram's lookup: at once, or on self.later's threads (--role tunnel). False: dropped,
+        too many are waiting (the game sends the datagram again)."""
         if self.later is None:
             lookup(*args)
-            return
+            return True
+        endpoint = args[-1]  # every lookup's last argument
+        with self._pending_lock:
+            if self._pending_total >= TUNNEL_MAX_PENDING or self._pending[endpoint] >= TUNNEL_PENDING_EACH:
+                return False
+            self._pending_total += 1
+            self._pending[endpoint] += 1
 
         def job():
             try:
@@ -1645,7 +1704,14 @@ class Tunnel(threading.Thread):
                 log.warning("tunnel: lookup failed: %s", e)
             except Exception:  # noqa: BLE001 - one bad lookup must not stop the next
                 log.exception("tunnel lookup")
+            finally:
+                with self._pending_lock:
+                    self._pending_total -= 1
+                    self._pending[endpoint] -= 1
+                    if self._pending[endpoint] <= 0:
+                        del self._pending[endpoint]
         self.later.submit(job)
+        return True
 
     def renamed(self, user_id: int, username: str) -> None:
         """An account's games in the tunnel go by its new name."""
@@ -1783,8 +1849,10 @@ class Tunnel(threading.Thread):
         # off (in the match for the roster only), bit 2 voice with its own side only (EASHL).
         side = data[17] if len(data) > 17 else 255
         user = self._verified.get(endpoint)
-        for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
-            self._voice_drop(stale)  # games that went quiet without leaving
+        if now - self._voice_swept >= 1.0:  # a walk of every entry: not on each JOIN
+            self._voice_swept = now
+            for stale in [e for e, v in self._voice.items() if now - v[1] > VOICE_TTL * 10]:
+                self._voice_drop(stale)  # games that went quiet without leaving
         if flags & 1:
             old = self._voice_drop(endpoint)
             status = 3
@@ -1852,20 +1920,50 @@ class Tunnel(threading.Thread):
                     and _hears(entry[4], entry[5], other_side, other_flags)):
                 self._send(11, body, other)
 
-    def _address_for(self, xuid: int, endpoint) -> bytes:
-        """A stable address per player (from the XUID), never one another live endpoint holds."""
-        for i in range(250 * 250):
+    def _address_for(self, xuid: int, endpoint, now: float) -> bytes | None:
+        """A stable address per player (from the XUID), never one another live endpoint holds;
+        None when TUNNEL_PROBES tries find none."""
+        for i in range(TUNNEL_PROBES):
             n = (xuid + i * 7919) % (250 * 250)
             vip = bytes((10, 66, 1 + n // 250, 1 + n % 250))
             held = self._by_addr.get(vip)
-            if not held or held[0] == endpoint or time.time() - held[1] > TUNNEL_IDLE_TTL:
+            if not held or held[0] == endpoint or now - held[1] > TUNNEL_IDLE_TTL:
                 return vip
-        raise RuntimeError("tunnel full")
+        return None
+
+    def _forget_endpoint(self, endpoint) -> None:
+        """Drops an endpoint's entry in _by_endpoint, and its count in _per_ip."""
+        if self._by_endpoint.pop(endpoint, None) is not None:
+            self._per_ip[endpoint[0]] -= 1
+            if self._per_ip[endpoint[0]] <= 0:
+                del self._per_ip[endpoint[0]]
+
+    def _sweep(self, now: float) -> None:
+        """Forgets the endpoints quiet past TUNNEL_IDLE_TTL (their addresses are free already), so
+        made-up XUIDs and gone games don't pile up and _per_ip counts the live ones."""
+        for endpoint in set(self._by_endpoint) | set(self._xuid_of) | set(self._verified):
+            vip = self._by_endpoint.get(endpoint)
+            held = self._by_addr.get(vip) if vip else None
+            if held and held[0] == endpoint and now - held[1] <= TUNNEL_IDLE_TTL:
+                continue
+            self._forget_endpoint(endpoint)
+            if held and held[0] == endpoint:
+                del self._by_addr[vip]
+            xuid = self._xuid_of.pop(endpoint, None)
+            if xuid is not None and self._endpoint_of.get(xuid) == endpoint:
+                del self._endpoint_of[xuid]
+            self._verified.pop(endpoint, None)
+            self._release.pop(endpoint, None)
+
+    def _refuse(self, now: float, why: str) -> None:
+        if now - self._refused_at > 60:  # once a minute at most: a flood must not fill the log
+            self._refused_at = now
+            log.warning("tunnel: a new game was refused: %s", why)
 
     def run(self) -> None:
         while True:
             try:
-                data, endpoint = self.sock.recvfrom(MAX_DATAGRAM + 64)
+                data, endpoint = self.sock.recvfrom(MAX_DATAGRAM)
                 self.handle(data, endpoint)
             except OSError:
                 if self.sock.fileno() < 0:
@@ -1877,32 +1975,47 @@ class Tunnel(threading.Thread):
         if len(data) < 8 or not data.startswith(TUNNEL_MAGIC):
             return
         kind, now = data[4], time.time()
+        if now - self._swept > TUNNEL_IDLE_TTL:
+            self._swept = now
+            self._sweep(now)
         if kind == 1 and len(data) >= 20:
             nonce, xuid = struct.unpack_from("<IQ", data, 8)
             # A game re-registers every few seconds as its keepalive: it keeps the
-            # address it has (it advertises that one to its opponents).
+            # address it has (it advertises that one to its opponents). The same endpoint
+            # with another XUID (another account's game on it) registers anew.
             vip = self._by_endpoint.get(endpoint)
-            if vip is not None and self._by_addr.get(vip, [None])[0] == endpoint:
+            if (vip is not None and self._by_addr.get(vip, [None])[0] == endpoint
+                    and self._xuid_of.get(endpoint, xuid) == xuid):
                 self._by_addr[vip][1] = now
+                self._endpoint_of.setdefault(xuid, endpoint)  # its holder was swept
                 self._check_ticket(data, xuid, endpoint)
                 self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
                 return
-            self._by_endpoint.pop(endpoint, None)
-            vip = self._address_for(xuid, endpoint)
+            if endpoint not in self._by_endpoint and self._per_ip[endpoint[0]] >= TUNNEL_PER_IP:
+                self._refuse(now, f"{TUNNEL_PER_IP} games already registered from its address")
+                return
+            self._forget_endpoint(endpoint)
+            vip = self._address_for(xuid, endpoint, now)
+            if vip is None:
+                self._refuse(now, "no free address")
+                return
+            prev = self._xuid_of.get(endpoint)
+            if prev is not None and prev != xuid and self._endpoint_of.get(prev) == endpoint:
+                del self._endpoint_of[prev]  # the account whose game this endpoint was is gone from it
             stale = self._by_addr.get(vip)
             if stale:
-                self._by_endpoint.pop(stale[0], None)
+                self._forget_endpoint(stale[0])
             self._by_addr[vip] = [endpoint, now]
             self._by_endpoint[endpoint] = vip
+            self._per_ip[endpoint[0]] += 1
+            # A verified game keeps its XUID until a game whose ticket proves the account takes
+            # it (_verify_ticket): a HELLO alone names no one.
             old = self._endpoint_of.get(xuid)
-            if old is not None and old != endpoint:
-                self._xuid_of.pop(old, None)
-                self._verified.pop(old, None)
-                self._release.pop(old, None)
+            if old is None or old == endpoint or old not in self._verified:
+                self._endpoint_of[xuid] = endpoint
             self._verified.pop(endpoint, None)
             self._release.pop(endpoint, None)
             self._xuid_of[endpoint] = xuid
-            self._endpoint_of[xuid] = endpoint
             self._check_ticket(data, xuid, endpoint)
             self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
             log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
@@ -1911,14 +2024,26 @@ class Tunnel(threading.Thread):
         if vip is None:
             return
         self._by_addr[vip][1] = now
+        # A game no ticket proved gets the answers the lookups would give it (no friends, "not
+        # friends") at once: it makes no lookups, and sends no game data.
+        verified = endpoint in self._verified
         if kind == 5 and len(data) >= 12:
-            self._run(self._friends_reply, struct.unpack_from("<I", data, 8)[0], endpoint)
+            if verified:
+                self._run(self._friends_reply, struct.unpack_from("<I", data, 8)[0], endpoint)
+            else:
+                self._send(6, data[8:12] + bytes((0,)), endpoint)
             return
         if kind == 7 and len(data) >= 21:
-            self._run(self._invite, data, endpoint)
+            if verified:
+                self._run(self._invite, data, endpoint)
+            else:
+                self._send(9, data[8:12] + bytes((2,)), endpoint)
             return
         if kind == 14 and len(data) >= 22:
-            self._run(self._message, data, endpoint)
+            if verified:
+                self._run(self._message, data, endpoint)
+            else:
+                self._send(9, data[8:12] + bytes((2,)), endpoint)
             return
         if kind == 12:
             self._voice_join(data, endpoint, now)
@@ -1926,7 +2051,7 @@ class Tunnel(threading.Thread):
         if kind == 10:
             self._voice_packet(data, endpoint, now)
             return
-        if kind == 4 and len(data) >= 16:
+        if kind == 4 and len(data) >= 16 and verified:
             dest = self._by_addr.get(data[8:12])
             if dest and now - dest[1] <= TUNNEL_IDLE_TTL:
                 dport, sport = struct.unpack_from("<HH", data, 12)
@@ -2128,8 +2253,9 @@ class Presence:
             return [dict(r, members=list(r["members"])) for s in self._fresh() for r in s["rooms"]]
 
     def get(self, username: str) -> str | None:
-        with self._lock:
-            return self._statuses().get(username.lower())
+        name = username.lower()
+        with self._lock:  # the newest slot's, as _statuses() merges them, without merging them all
+            return next((s["statuses"][name] for s in reversed(self._fresh()) if name in s["statuses"]), None)
 
     def slot_draining(self, slot: str) -> bool:
         """The slot still reports and is draining."""
@@ -2855,6 +2981,9 @@ class PlayerCards:
         self._cards: collections.OrderedDict[str, tuple[str, bytes, float, bool]] = collections.OrderedDict()
         self._avatars: collections.OrderedDict[str, tuple[bytes | None, float]] = collections.OrderedDict()
         self._fonts: dict = {}
+        # Cards drawn at once: anyone may ask for any player's, and past CARD_CACHE names every
+        # ask draws, so drawing never takes more of the process than this.
+        self._drawing = threading.BoundedSemaphore(2)
 
     @staticmethod
     def version(p: dict) -> str:
@@ -2889,8 +3018,13 @@ class PlayerCards:
             if hit and hit[0] == ver and not (hit[3] and now - hit[2] > CARD_RETRY):
                 self._cards.move_to_end(key)
                 return hit[1]
-        picture = self._avatar(p.get("avatar") or "")
-        raw = self.draw(p, picture)
+        if not self._drawing.acquire(timeout=10):
+            raise ApiError(503, "busy; try again in a minute")
+        try:
+            picture = self._avatar(p.get("avatar") or "")
+            raw = self.draw(p, picture)
+        finally:
+            self._drawing.release()
         with self._lock:
             self._cards[key] = (ver, raw, now, bool(p.get("avatar")) and picture is None)
             self._cards.move_to_end(key)
@@ -3530,18 +3664,23 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     "releases": {platform: releases.latest(platform)[1] for platform in ("windows", "linux")}}
         raise ValueError(op)
 
-    def status_now(name: str) -> str | None:
+    def status_now(name: str, seen: set[str]) -> str | None:
+        """`seen`: the lower-cased seen_recently(), built once per request."""
         game_open = bool(tunnel and tunnel.online(accounts.xuid(name)))
-        return status_of(name, game_open, name.lower() in {n.lower() for n in accounts.seen_recently()})
+        return status_of(name, game_open, name.lower() in seen)
 
     # The answers to the Blaze server's result posts, by (path, Idempotency-Key): it retries a
     # post whose answer it lost, and the repeat gets the first answer and changes nothing.
     # ponytail: in memory, so a repeat after a restart gets the records' "already recorded".
     server_posts: dict[tuple[str, str], str] = {}
     server_posts_lock = threading.Lock()
+    rosters_info: list = [None, b""]  # the roster pack's (mtime, size) and /rosters/latest.json's answer
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "nhl-matchserver/1"
+        # Each read or write of the connection: a client that stalls (or never sends) lets go of
+        # its thread. Long-polls wait on events, not the socket, and the rink stream writes every 15 s.
+        timeout = 60
 
         def log_message(self, fmt, *args):  # route through logging
             log.debug("%s %s", self.address_string(), fmt % args)
@@ -3565,33 +3704,50 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
 
         def _length(self) -> int:
             self._unread = False
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
             if n < 0:  # read(-1) would read until the client closes, past every limit
+                self.close_connection = True  # where the body ends is unknown
                 raise ApiError(400, "bad Content-Length")
             return n
+
+        def _chunk_size(self) -> int:
+            # A bounded readline: a line with no end would otherwise be kept whole, past every limit.
+            line = self.rfile.readline(65537)
+            try:
+                if not line.endswith(b"\n"):  # longer than any size line, or the body ended
+                    raise ValueError
+                size = int(line.split(b";")[0].strip() or b"0", 16)
+                if size < 0:
+                    raise ValueError
+            except ValueError:
+                self.close_connection = True
+                raise ApiError(400, "bad chunk size")
+            return size
 
         def _raw_body(self, limit: int) -> bytes:
             """The request body, also when it is sent chunked (no Content-Length)."""
             self._unread = False
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-                data, dropped = b"", None  # dropped: bytes read past the limit, once over it
+                parts, total, dropped = [], 0, None  # dropped: bytes read past the limit, once over it
                 while True:
-                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
-                    if size < 0:
-                        raise ApiError(400, "bad chunk size")
+                    size = self._chunk_size()
                     if size == 0:
-                        self.rfile.readline()
+                        self.rfile.readline(65537)
                         break
-                    if dropped is None and len(data) + size <= limit:
-                        data += self.rfile.read(size)
+                    if dropped is None and total + size <= limit:
+                        parts.append(self.rfile.read(size))  # joined once: += copies the whole body per chunk
+                        total += size
                     elif (dropped or 0) + size > MAX_DRAIN:
                         break
                     else:
                         dropped = (dropped or 0) + len(self.rfile.read(size))
-                    self.rfile.readline()
+                    self.rfile.readline(65537)
                 if dropped is not None or size:
                     raise self._too_large("request too large", 0)
-                return data
+                return b"".join(parts)
             n = self._length()
             if n > limit:
                 raise self._too_large("request too large", n)
@@ -3739,15 +3895,19 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             """The pack's identity, so launchers update only when it changed."""
             if not rosters or not pathlib.Path(rosters).is_file():
                 return False
-            raw = pathlib.Path(rosters).read_bytes()
-            name = "rosters"
-            if raw[:8] == b"NHLRPAK1" and len(raw) >= 12:
-                header_len = int.from_bytes(raw[8:12], "little")
-                try:
-                    name = json.loads(raw[12:12 + header_len]).get("name", name)
-                except ValueError:
-                    pass
-            self._send(200, {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)})
+            st = pathlib.Path(rosters).stat()
+            if rosters_info[0] != (st.st_mtime_ns, st.st_size):  # read and hashed once per pack
+                raw = pathlib.Path(rosters).read_bytes()
+                name = "rosters"
+                if raw[:8] == b"NHLRPAK1" and len(raw) >= 12:
+                    header_len = int.from_bytes(raw[8:12], "little")
+                    try:
+                        name = json.loads(raw[12:12 + header_len]).get("name", name)
+                    except ValueError:
+                        pass
+                info = {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
+                rosters_info[:] = [(st.st_mtime_ns, st.st_size), json.dumps(info).encode()]
+            self._send_raw(200, rosters_info[1])
             return True
 
         def _rosters(self) -> bool:
@@ -3815,6 +3975,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             """GM Connected's league service (tools/matchserver/gmconnected.py): the game asks
             <server>:80/nhl16_hm/... (Caddy hands those to this server)."""
             import gmconnected  # only with a league template (MatchServer imports it then)
+            # The caller first (the headers say who): no one unknown gets up to MAX_LEAGUE_BODY read.
+            if gmc.identify_request(self.headers, self._ip(), self._conn()) is None:
+                log.info("gmc: %s %s from %s refused: no ticket", method, self.path.split("?", 1)[0], self._ip())
+                raise ApiError(401, "not signed in")
             raw = self._raw_body(MAX_LEAGUE_BODY)
             big = len(raw or b"") >= gmconnected.TRIM_AFTER_BYTES
             status, obj = gmc.handle(method, self.path, self.headers, raw, self._ip(), self._conn())
@@ -4133,7 +4297,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         listing = friends.listing(uid)
                         online = (lambda n: tunnel.online(accounts.xuid(n))) if tunnel else (lambda n: False)
                         pics = accounts.avatars(listing["friends"] + listing["incoming"] + listing["outgoing"])
-                        listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n),
+                        seen = {n.lower() for n in accounts.seen_recently()}
+                        listing["friends"] = [{"username": n, "online": online(n), "status": status_now(n, seen),
                                                "avatar": pics.get(n.lower(), "")} for n in listing["friends"]]
                         listing["avatars"] = {n: pics[n.lower()] for n in listing["incoming"] + listing["outgoing"]
                                               if n.lower() in pics}
@@ -4243,21 +4408,23 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 else:
                     raise ApiError(404, "not found")
             except ApiError as e:
-                self._drain()
-                self._send(e.status, {"error": e.message})
+                refused = self._drain() or e
+                self._send(refused.status, {"error": refused.message})
             except Exception:
                 log.exception("unhandled error")
-                self._drain()
-                self._send(500, {"error": "internal error"})
+                refused = self._drain() or ApiError(500, "internal error")
+                self._send(refused.status, {"error": refused.message})
 
-        def _drain(self) -> None:
+        def _drain(self) -> ApiError | None:
             """Reads a body no route read (refused before reading it, or no such route): answering
-            with it unread resets the connection, sometimes before the client reads the answer."""
+            with it unread resets the connection, sometimes before the client reads the answer.
+            A body that can't be read (a bad Content-Length or chunk) gives its 400, the answer then."""
             if self._unread:
                 try:
                     self._raw_body(MAX_DRAIN)
-                except ApiError:
-                    pass
+                except ApiError as e:
+                    return e if e.status == 400 else None
+            return None
 
         def do_GET(self):
             self._dispatch("GET")
@@ -4336,7 +4503,7 @@ class MatchServer:
                 """The league service's player: the launcher's game ticket (the game sends it
                 with each league request, src/online/online.cpp), as the game's XUID."""
                 user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
-                return xuid_for(user[1]) if user else None
+                return accounts.xuid(user[1]) if user else None  # a renamed account's stays its first name's
 
             self.gmc = GmConnected(str(pathlib.Path(db).resolve().parent / "gmconnected.db"), gmc_template, identify)
             # Leagues of a 30-team template start again on a 32-team one (GmConnected.restart_for_template).
