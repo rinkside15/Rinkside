@@ -421,8 +421,9 @@ Local helpers in `nhl_overlay.cpp` (anonymous namespace): `RowBegin/RowEnd`, `Pe
 ### 5.6 Engine tunables (inside Developer, friend games only)
 
 * Interface: `renderer/core/nhl_tunable_store.h` `ITunableStore` (backend free). States `kIdle`, `kBuilding`, `kReady`,
-  `kUnavailable` (`GetState()`). `RequestBuild()` starts a worker that scans committed guest memory (about 1.7 GB, per the header) for the
-  name-to-value records of the engine's `gXxx` tweak constants (value at record address + 8). Entries are `TunableEntry`
+  `kUnavailable` (`GetState()`). `RequestBuild()` starts a worker that scans the game image (about 30 MB, each region under SEH) for the
+  tweak objects of the engine's `gXxx` tweak constants (the object is the name slot minus 8: vtable at +0, type code at +0x10,
+  a bool's value the byte at +0x1D, an int's or float's the word at +0x28). Entries are `TunableEntry`
   (`name`, `group`, `label`, `type` float/int/bool/unknown, `scalar`, `captured_bits` = stock value). Methods `Count`, `Info`, `Get`, `Set`, `Reset`,
   `IsOverridden`, `GroupCount`, `Group`, `SetApplied`, `OverrideCount`, `Save` (writes `nhl_tunables.json`), `ClearAll`.
   Concrete class is `nhllegacy::TunableRuntimeStore` in `src/tunable_runtime.h` (outside this doc's scope).

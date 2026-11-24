@@ -599,7 +599,9 @@ copies only add rows (`WhoReportedTuple`). `GetNextGameId` can overflow at 2^63 
 ## Production and staging layout
 
 Production (Linux VM, `/opt/nhl`, systemd; `tools/deploy/setup.sh`): services `nhl-redirector` (TCP 42124),
-`nhl-blaze@a` / `@b` (TCP 16767/16768, API 8082/8083, UDP 17600-17700), `nhl-match`, `nhl-tunnel`, `nhl-bot`. Each slot
+`nhl-blaze@a` / `@b` (TCP 16767/16768, API 8082/8083, UDP 17600-17700), `nhl-match`, `nhl-tunnel`, `nhl-bot`. The slots' APIs (8082, 8083)
+are loopback-only (the firewall drops other interfaces); an operator reaches them through an SSH tunnel. The relay port
+range 17600-17700 is open for UDP and TCP (TCP carries the spectator streams). Each slot
 folder `/opt/nhl/slots/<a|b>/` holds `zamboni-config.yml`, `game-server-provider-config.yml`, `build/` (self-contained
 `blazeserver`), `result-queue/`, `logs/`, `drain`, and the HUT yml files; `/opt/nhl/slots/active` names the active port.
 Secrets (not in the repo): `/opt/nhl/server.key` (match server key), `db.key`, `observer.key`. `setup.sh` creates the

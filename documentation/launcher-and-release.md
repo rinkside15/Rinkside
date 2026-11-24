@@ -597,13 +597,13 @@ Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `src/vp6_bridge.cpp`) 
 
 ### `tools/deploy/publish_update.ps1`
 Params: `-Version`, `-Stage` (default `out\release\RinkSide-<Version>[-linux]`), `-Zip`,
-`-Setup`, `-Ssh` (default is the production SSH target), `-Key` (default key under `~\.ssh`;
-`""` uses the SSH config), `-Platform windows|linux`, `-Root` (default `/opt/nhl/updates`).
+`-Setup`, `-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
+`$env:NHL_PROD_KEY`; `""` or neither uses the SSH config), `-Platform windows|linux`, `-Root` (default `/opt/nhl/updates`).
 Steps: read the live manifest over SSH; for every staged file except `server.txt` compute SHA-256
 and write the manifest; unchanged files (same SHA) are not uploaded and are hard-linked on the
 server by `link_kept.sh`; changed files get a `.gz` copy; require the launcher at the top
 (`RinkSide.exe` or `rinkside`); build `install` map (payload game files, see updates section);
-tar and `scp` to the server; unpack into `<version>.new`, move to `<version>`, then replace
+tar and `scp` to the server; unpack into `<version>.new`, move any existing `<version>` folder aside (`<version>.old`) and the new one in, then replace
 `manifest.json` atomically (that is the switch to the new release); delete all but the newest
 other version folder (names starting with a digit). `-Zip` is installed as
 `<root>/download/RinkSide.zip` or `RinkSide-linux.tar.gz`, `-Setup` as `RinkSide-Setup.exe` or
@@ -611,7 +611,8 @@ other version folder (names starting with a digit). `-Zip` is installed as
 
 ### `tools/deploy/publish_rosters.ps1`
 Params `-Game <game folder>`, `-Name` (pack name shown in the launcher, default "Puck Peak 2026-27"),
-`-Ssh`, `-Key`, `-NoJerseys2627`. Runs `tools/roster_pack.py` to make `out\rosters\latest.nhlpack`,
+`-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
+`$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/roster_pack.py` to make `out\rosters\latest.nhlpack`,
 `tools/art_pack.py` for picture chunks (option `jerseys2627` from `out\jerseys2627`, required
 unless `-NoJerseys2627`; the code comment records that omitting it once dropped the option for every
 launcher). Uploads new picture chunks and index files (chunk file names carry their SHA-256), runs
@@ -622,7 +623,7 @@ a roster that names new photos arrives after them.
 ### `scripts/release.ps1`
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
-`NHL_SERVER_URL` (default production URL). Steps: link inputs; build the optimized game with
+`NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
 `scripts\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
 programs with `tools\rinkside-rs\build.ps1`; delete older `out\release` content; run
 `package_online.ps1 -Rust`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
@@ -636,7 +637,8 @@ attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImage
 ### `scripts/stage.ps1`
 `-Version`, `-Ssh` (default `vps`, an SSH alias), `-Key`. Sets `NHL_SERVER_URL` to
 `NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev`, runs `release.ps1 -NoPublish` and
-`publish_update.ps1 -Root /srv/rinkside-staging/updates`. Only dev accounts signed in to staging get
+`publish_update.ps1 -Root /srv/rinkside-staging/updates`; afterwards it restores the earlier
+`NHL_SERVER_URL`. Only dev accounts signed in to staging get
 the update (the launcher sends its token). See also `tools/deploy/staging/README.md` and
 [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md).
 

@@ -74,6 +74,7 @@ def write(game, roster_data, builder, say=print):
         for inner, blob in sorted(maker.files(look).items()):
             target = game / "_mods" / GameFiles.xbox_path(inner)
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)  # a hard link here would write through into the game's own file
             target.write_bytes(blob)
             written += 1
     say(f"jerseys and ice: {written} files for {len(made)} teams")

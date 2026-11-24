@@ -10,7 +10,7 @@ profiles, /api/lobbies) and, read-only, its database (which account a Discord id
 to). The match server can also answer the commands itself (matchserver.py, LocalBotData).
 
     python3 discordbot.py --match-server http://127.0.0.1:8470 --db matchserver.db --port 8475 \\
-        --public-url https://nhllegacy.duckdns.org --discord-client-id <id> --discord-bot-token-file <file>
+        --public-url https://<server> --discord-client-id <id> --discord-bot-token-file <file>
 """
 
 import argparse

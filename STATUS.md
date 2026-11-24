@@ -42,7 +42,7 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Rig tools:**
   - `digest_compare.py` doesn't flag rows only one copy has, and its kickoff guess misfires on long intros;
   - `hold_rate.py` can't see stalls under 1 s; `probe_ticks.py` mixes stoppages in.
-- **Pre-existing:** the tunable editor reads record+8 (the type code); a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
+- **Pre-existing:** a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
 
 ## Next
 1. On a quiet PC: time the merged test-speed build, then merge. User decisions (2026-11-12): fast boot stays off by default; the language is remembered (branch `feat/remember-language`: `<user data>\language.txt`, picker skipped, RinkSide menu > Graphics > Language > "Ask at launch"; `docs/launch-speed.md`). Open: the match's play length. Then the global-lock fix.

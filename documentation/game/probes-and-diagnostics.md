@@ -449,9 +449,10 @@ Key symbols (namespace `nhllegacy`):
 - `DumpTunableRegistry(img, base_va, size, txt_path, json_path)`: static dump: top-level category histogram plus full catalog (text) and a
   JSON array with `category`, `name`, `label`, `group`, `type`, `name_va`, optional `default_bits`, `default_va`, `default_f32`.
 - `DumpTunableValuesRuntime(vbase, txt, json, catalog_path)`: runtime pass after the guest registered its tweaks: one page-safe walk of
-  committed guest memory (`VirtualQuery`) looking for big-endian pointers to each name string; the registry is a fixed-stride array where
-  the matched word is a pointer to the name at `record_va+0` and the live 32-bit value is at `record_va+8` (`kValueOff`; the comment says 99.7% of
-  values resolved there). Records `value_bits`, `value_f32`, `value_i32`, `value_va` (patch site), `record_va`, and `scalar` (decodes to a
+  the game image only (about 30 MB, `VirtualQuery` per region, each region scanned under SEH) looking for big-endian pointers to each name string.
+  A matched word is the name slot of a tweak object (`tr_decode_tweak`): the object starts 8 bytes before it, with the vtable at +0 and the
+  type code at +0x10 (1 = bool, 2 = int, 4 = float; other codes are skipped). A bool's live value is the byte at +0x1D, an int's or
+  float's the word at +0x28. Records `value_bits`, `value_f32`, `value_i32`, `value_va` (patch site), `record_va`, and `scalar` (decodes to a
   plausible non-pointer scalar). Writes the text, a JSON and the merged schema `tunables_catalog.json` the editors consume (name, `name_va`,
   `category`, `category_ok`, `group`, `label`, `type`, `located`, live fields).
 - Helpers: `tr_infer_type(name, have_value, bits)` guesses `float`/`int`/`bool` from the name (bool prefixes `gIs`, `gHas`, `gEnable`, `gUse`,

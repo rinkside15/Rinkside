@@ -4617,7 +4617,7 @@ def main() -> None:
     ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
                     ".json or .json.gz); the league service is off without it")
     ap.add_argument("--public-url", help="the address players reach this server at "
-                    "(https://nhllegacy.duckdns.org): Discord sends sign-ins back to <it>/auth/discord")
+                    "(https://<server>): Discord sends sign-ins back to <it>/auth/discord")
     ap.add_argument("--discord-client-id", help="the Discord application's client id (sign in with Discord)")
     ap.add_argument("--discord-secret-file", help="file holding the Discord application's client secret")
     ap.add_argument("--discord-bot-token-file", help="file holding the Discord application's bot token: "

@@ -21,7 +21,7 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 | RinkSide logos replacing EA logos in menus/arenas | `src/branding_assets.cpp`: `kSlots`, `RedrawMenuLogos`, `PatchArenaTextures`, `kArenaSlots` |
 | Ranked name/Elo/rank color on team select, leaderboard card, welcome message | `src/branding_assets.cpp`: `WithRankedPlayerNames`, `WithRankCard`, `WithWelcomeMessage`, `WriteRankIcons` |
 | Hiding the EA intro movie / autosave notice | `src/branding_assets.cpp`: `WithInvisibleBootMovie`, `WithoutAutosaveNotice` |
-| PlayStation button icons with a PlayStation controller | `src/ps_buttons.cpp` (detection, `Serve`), `src/branding_assets.cpp` `PlayStationButton`, art `tools/ps_button_art.py` -> `resources/branding/ps/` |
+| PlayStation button icons with a PlayStation controller | `src/ps_buttons.cpp` (detection, `Serve`; the PlayStation-pad answer is cached for 1 s), `src/branding_assets.cpp` `PlayStationButton`, art `tools/ps_button_art.py` -> `resources/branding/ps/` |
 | Faster menu transitions | `src/menu_speed_assets.inc`: `PrepareMenuSpeedAssets` |
 | Spectator front-end movies (generated) | `src/spectate_ui_assets.inc`, `src/spectate_ui_assets.h` (flow: [../online/spectating.md](../online/spectating.md)) |
 | Seattle / Vegas / Utah as frontend teams | `src/modern_teams.h`, `src/modern_team_assets.cpp`, `src/favorite_team_probe.cpp` |
@@ -358,7 +358,7 @@ Guest hooks (UI only):
 | `sub_825AC9D0` | the menus draw a frame | increments a frame counter to tell what is drawn over a name |
 | `sub_825AF628` | draw a layout (r3 layout, r4 draw state: 4x4 transform with scale at +0/+20 and translation at +48/+52, color transform alpha at +68) | feeds scoreboard boxes (right edge 70.5) to `live_score::OnBoxDrawn`; temporarily shifts the label's x translation (+48) to make room for the picture and restores it after the draw; skips see-through, off-screen or covered labels |
 
-Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, narrowed to names the game received from the Blaze server in the last 30 minutes (`SawNetworkData(data, size)`, called from the socket path in `src/online/online.cpp`). Pictures: downloaded only from `https://cdn.discordapp.com/` (<= 2 MB) on this file's own thread, decoded with WIC to `kPicturePixels = 64` square RGBA, kept in memory (`kMaxPictures` 128). API: `Current()`, `PictureFor(url)`, `PictureForName(name)` (also used by the chat box). Env: `NHL_LOBBY_PICTURES=0` off, `NHL_LOBBY_PICTURES_LOG=1`, `NHL_LOBBY_PICTURES_TEST=[*]<label>[=<url>][,...]` (offline test; `*` = verified).
+Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, narrowed to names the game received from the Blaze server in the last 30 minutes (`SawNetworkData(data, size)`, called from the socket path in `src/online/online.cpp`). Pictures: downloaded only from `https://cdn.discordapp.com/` (<= 2 MB) on this file's own thread, decoded with WIC to `kPicturePixels = 64` square RGBA, kept in memory (`kMaxPictures` 128; at the limit the least recently used picture is dropped first, and online players' pictures are prefetched only while there is room: pictures of labels on screen are fetched on demand). API: `Current()`, `PictureFor(url)`, `PictureForName(name)` (also used by the chat box). Env: `NHL_LOBBY_PICTURES=0` off, `NHL_LOBBY_PICTURES_LOG=1`, `NHL_LOBBY_PICTURES_TEST=[*]<label>[=<url>][,...]` (offline test; `*` = verified).
 
 ---
 
@@ -488,7 +488,7 @@ Replaces the decoded pixels of VP6 menu movies with frames decoded by ffmpeg on 
 
 ## 18. `src/shader_seed.h/.cpp`
 
-`nhl::shader_seed::Merge(seed_dir, cache_root)` (from `OnPostSetup`, Vulkan build, before the SDK opens shader storage). Files `shader_seed.<name>` beside the exe are merged into `<cache_root>/shaders/shareable/<name>` (`<title>.xsh` shaders, `<title>.fsi.vk.xpso` pipelines): copied if the storage file is missing or has a different header (`.xsh` header 8 bytes, `.xpso` 12), otherwise records are appended; a marker `<name>.seeded-<seed size>` prevents repeats. Avoids a 0.2-0.8 s freeze at the first draw needing each pipeline. Seeds are guest Xenos state (driver independent).
+`nhl::shader_seed::Merge(seed_dir, cache_root)` (from `OnPostSetup`, Vulkan build, before the SDK opens shader storage). Files `shader_seed.<name>` beside the exe are merged into `<cache_root>/shaders/shareable/<name>` (`<title>.xsh` shaders, `<title>.fsi.vk.xpso` pipelines): copied if the storage file is missing or has a different header (`.xsh` header 8 bytes, `.xpso` 12), otherwise records are appended, unless the storage already holds the seed's records in one piece (then nothing is appended). A marker `<name>.seeded-<seed size>` prevents repeats; it is written only after a successful write, and older `.seeded-*` markers of that file are removed. Avoids a 0.2-0.8 s freeze at the first draw needing each pipeline. Seeds are guest Xenos state (driver independent).
 
 ---
 
