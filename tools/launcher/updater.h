@@ -129,7 +129,7 @@ inline UpdateResult RunUpdate(const std::string& server, const std::filesystem::
   for (const auto& f : files) {
     const std::string rel = f.value("path", ""), sha = f.value("sha256", "");
     if (progress) *progress = float(done++) / float(std::max<size_t>(files.size(), 1));
-    if (rel.empty() || rel.find("..") != std::string::npos) continue;
+    if (!SafeRel(rel)) continue;
     if (Widen(rel) == kLegacyLauncher && self.filename() != kLegacyLauncher) continue;
     const std::filesystem::path target = app_dir / Widen(rel);
     if (hashes.Sha(target) == sha) continue;
@@ -170,6 +170,7 @@ inline UpdateResult RunUpdate(const std::string& server, const std::filesystem::
   // 3. The game program and its runtime: payload -> install folder.
   if (!install.empty()) {
     for (const auto& [from_rel, to_rel] : m.body.value("install", json::object()).items()) {
+      if (!to_rel.is_string() || !SafeRel(from_rel) || !SafeRel(to_rel.get<std::string>())) continue;
       const std::filesystem::path from = app_dir / Widen(from_rel);
       const std::filesystem::path to = install / Widen(to_rel.get<std::string>());
       if (!std::filesystem::exists(from) || hashes.Sha(from) == hashes.Sha(to)) continue;
