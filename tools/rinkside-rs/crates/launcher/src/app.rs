@@ -99,6 +99,12 @@ pub struct App {
     /// Who is online (/api/online), polled with the friends.
     online: Job<HttpResult>,
     online_body: Value,
+    /// The friends answer, the online answer and the username the people
+    /// lists were last built from (refresh_people).
+    people_from: (Value, Value, String),
+    /// The install folder the rosters_in_use line was last read for; None
+    /// after something changed the rosters.
+    rosters_for: Option<String>,
     /// Games, queues and lobby rooms (/api/lobbies), polled on the Play page.
     lobbies: Job<HttpResult>,
     lobbies_at: Option<Instant>,
@@ -142,10 +148,11 @@ pub struct App {
     settings_for: String,
     settings_at: Instant,
     settings_key: String,
-    /// The microphones (voice chat's input device), listed when Settings opens and every 10 s.
+    /// The microphones (voice chat's input device), listed when Settings opens.
     mics: Job<Vec<String>>,
     mic_names: Vec<String>,
-    mics_at: Option<Instant>,
+    /// The microphones were listed on this visit to Settings (each listing starts PowerShell).
+    mics_listed: bool,
     runners: Vec<Runner>,
     runner_key: String,
     pub quit: bool,
@@ -218,6 +225,8 @@ impl App {
             friends_at: None,
             online: Job::default(),
             online_body: Value::Null,
+            people_from: (Value::Null, Value::Null, String::new()),
+            rosters_for: None,
             lobbies: Job::default(),
             lobbies_at: None,
             known_incoming: BTreeSet::new(),
@@ -250,7 +259,7 @@ impl App {
             settings_key: String::new(),
             mics: Job::default(),
             mic_names: Vec::new(),
-            mics_at: None,
+            mics_listed: false,
             runners,
             runner_key: String::new(),
             quit: false,
@@ -271,10 +280,14 @@ impl App {
     }
 
     /// A sign-in the server no longer accepts (another server, expired): back
-    /// to signed out. True when that happened.
+    /// to signed out. True for any 401; one to a session already replaced (a
+    /// password change, back from staging) changes nothing.
     fn signed_out(&mut self, r: &HttpResult) -> bool {
         if r.status != 401 {
             return false;
+        }
+        if r.token != self.cfg.token {
+            return true;
         }
         self.cfg.token.clear();
         self.cfg.offline = false;
@@ -425,6 +438,11 @@ impl App {
         if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
             return;
         }
+        // An install reads the payload and a move or a game start uses the
+        // install folder; and a self-update restart would cut them off.
+        if self.install.lock().unwrap().running || self.moving.busy() || self.launch.busy() {
+            return;
+        }
         self.update_progress.store(0, Ordering::Relaxed);
         let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
         let app_dir = self.exe_dir.clone();
@@ -501,6 +519,7 @@ impl App {
         let install = self.install_path();
         if self.cfg.classic_rosters {
             packs::remove_roster_pack(&install);
+            self.rosters_for = None;
             self.remove_art_packs(install);
             return;
         }
@@ -524,9 +543,9 @@ impl App {
 
     // ------------------------------------------------------------ install --
 
-    /// Downloads or a move write into the game folder.
+    /// Downloads, an update or a move write into the game folder.
     fn busy_with_game_files(&self) -> bool {
-        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy()
+        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy() || self.update.busy()
     }
 
     /// Moves the game into the folder the player picked (mover::target_for).
@@ -547,6 +566,10 @@ impl App {
     fn start_install(&mut self, iso: String, dir: String) {
         if !game_runs_here() {
             self.toast("Installing NHL Legacy on a Mac is coming soon");
+            return;
+        }
+        if self.update.busy() {
+            self.toast("Wait for the update to finish, then install");
             return;
         }
         self.install_failure.clear();
@@ -595,8 +618,9 @@ impl App {
             self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
             return;
         }
-        // The startup syncs write the same files; Play waits for them.
-        if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
+        // The startup syncs write the same files, and an update the game's
+        // program: Play waits for them.
+        if self.busy_with_game_files() || self.game_running() {
             return;
         }
         if self.cfg.classic_rosters {
@@ -683,6 +707,7 @@ impl App {
 
     fn finish_game_start(&mut self) {
         let Some(prep) = self.launch.take() else { return };
+        self.rosters_for = None; // its roster sync may have changed them
         if self.launch_online && self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
             return;
@@ -801,11 +826,8 @@ impl App {
         .into_bytes();
         body.extend(report);
         if let Some(log) = log {
-            if let Ok(mut text) = std::fs::read(&log) {
-                const MAX: usize = 2 << 20; // the end is what matters
-                if text.len() > MAX {
-                    text.drain(..text.len() - MAX);
-                }
+            // The end is what matters.
+            if let Ok(text) = read_tail(&log, 2 << 20) {
                 body.extend(format!("\n--- end of {} ---\n", log.file_name().unwrap_or_default().to_string_lossy()).bytes());
                 body.extend(text);
             }
@@ -825,14 +847,11 @@ impl App {
             self.toast("No game log yet - play first, then report");
             return;
         };
-        let Ok(mut text) = std::fs::read(&log) else {
+        // The end of the log is what matters.
+        let Ok(text) = read_tail(&log, 3 << 20) else {
             self.toast("No game log yet - play first, then report");
             return;
         };
-        const MAX: usize = 3 << 20; // the end of the log is what matters
-        if text.len() > MAX {
-            text.drain(..text.len() - MAX);
-        }
         let mut body = format!(
             "launcher: user {}, server {}, log {}\n",
             self.cfg.username,
@@ -1082,12 +1101,19 @@ impl App {
                     self.cfg.save();
                     self.view.page = "Play".into();
                     self.toast(format!("Using {dir}"));
+                    // It may hold an older game program than this release's.
+                    if self.cfg.auto_update {
+                        self.start_update();
+                    }
                 } else {
                     self.toast(format!("No {} in that folder", paths::GAME_EXE));
                 }
             }
             "get_rosters" => {
-                if !self.game_running() {
+                // Both write the folder the syncs write.
+                if self.launch.busy() || self.moving.busy() {
+                    self.toast("Wait for the game start or move to finish");
+                } else if !self.game_running() {
                     self.sync_rosters_now();
                     self.start_art_sync();
                 }
@@ -1328,11 +1354,18 @@ impl App {
         let installed = self.cfg.installed();
         self.view.installed = installed;
         self.view.current_install = self.cfg.install_dir.clone();
-        if installed {
+        // Read again on every tick while a sync may still change it.
+        let syncing = self.roster.busy() || self.launch.busy();
+        if installed && (syncing || self.rosters_for.as_deref() != Some(self.cfg.install_dir.as_str())) {
             let pack = packs::installed_pack(&self.install_path());
             self.view.rosters_in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
+            self.rosters_for = (!syncing).then(|| self.cfg.install_dir.clone());
         }
-        match self.roster.take() {
+        let roster = self.roster.take();
+        if roster.is_some() {
+            self.rosters_for = None;
+        }
+        match roster {
             Some(Ok(true)) => {
                 let pack = packs::installed_pack(&self.install_path());
                 self.toast(format!("Rosters installed: {pack}"));
@@ -1351,7 +1384,7 @@ impl App {
         self.finish_game_start();
         self.upload_crash_reports();
         self.view.game_running = self.game_running();
-        self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
+        self.view.launch_busy = self.busy_with_game_files();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
         if let Some(r) = self.report.take() {
@@ -1479,11 +1512,13 @@ impl App {
             if let Some(names) = self.mics.take() {
                 self.mic_names = names;
             }
-            if !self.mics.busy() && self.mics_at.map_or(true, |at| at.elapsed() > Duration::from_secs(10)) {
+            if !self.mics.busy() && !self.mics_listed {
                 self.mics.run(audio_devices::microphones);
-                self.mics_at = Some(Instant::now());
+                self.mics_listed = true;
             }
             self.refresh_graphics();
+        } else {
+            self.mics_listed = false;
         }
         let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
         if !cfg!(windows) && self.runner_key != runner_key {
@@ -1529,6 +1564,11 @@ impl App {
 
     /// The friends list and who's online, from the server's last answers.
     fn refresh_people(&mut self) {
+        let (friends, online, user) = &self.people_from;
+        if *friends == self.friends_body && *online == self.online_body && *user == self.cfg.username {
+            return; // nothing new: rebuilt only when an answer or the username changes
+        }
+        self.people_from = (self.friends_body.clone(), self.online_body.clone(), self.cfg.username.clone());
         let body = &self.friends_body;
         let friends: Vec<Friend> = body
             .get("friends")
@@ -1815,18 +1855,20 @@ pub fn start(handle: AppHandle, app: Shared) {
     app.lock().unwrap().handle = Some(handle.clone());
     let h = handle.clone();
     std::thread::spawn(move || {
-        let mut last = String::new();
+        let mut last = View::default();
         loop {
             std::thread::sleep(Duration::from_millis(100));
-            let (view, quit) = {
+            let (changed, quit) = {
                 let mut a = app.lock().unwrap();
                 a.tick();
-                (a.view.clone(), a.quit)
+                let changed = a.view != last;
+                if changed {
+                    last = a.view.clone();
+                }
+                (changed, a.quit)
             };
-            let text = serde_json::to_string(&view).unwrap_or_default();
-            if text != last {
-                let _ = handle.emit("state", &view);
-                last = text;
+            if changed {
+                let _ = handle.emit("state", &last);
             }
             if quit {
                 handle.exit(0);
@@ -1843,6 +1885,17 @@ pub fn start(handle: AppHandle, app: Shared) {
             }
         }
     });
+}
+
+/// The last `max` bytes of a file, read from there: a game log can be large.
+fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(max)))?;
+    let mut out = Vec::new();
+    file.take(max).read_to_end(&mut out)?;
+    Ok(out)
 }
 
 /// Signs in to the staging server with this main-server session, which staging checks with

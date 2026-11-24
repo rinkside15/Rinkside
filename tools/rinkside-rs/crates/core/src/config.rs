@@ -247,22 +247,30 @@ impl Config {
 
 /// Writes a file only its owner can read: the settings hold the session
 /// token. On Windows the per-user AppData folder already keeps it private.
+/// Written beside it and renamed over it, so a crash or a full disk mid-write
+/// leaves the old settings, not an empty file that load() would reset.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        // An older file may have been created readable by others.
-        if path.exists() {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-        f.write_all(bytes)
+        use std::os::unix::fs::OpenOptionsExt;
+        // A leftover could be readable by others: the mode applies only to a new file.
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(path, bytes)
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
     }
+    std::fs::rename(&tmp, path)
 }
 
 /// "https://host:port/path" -> "host".

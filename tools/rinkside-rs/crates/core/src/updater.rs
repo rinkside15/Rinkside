@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::http;
+use crate::join_rel;
 use crate::paths;
 
 /// The server folder this system's releases are published in.
@@ -105,7 +106,9 @@ fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
         Ok(()) => Ok(()),
         Err(_) => {
             std::fs::copy(from, to)?;
-            std::fs::remove_file(from)
+            // `to` is in place: a .new left behind is removed by the next update.
+            let _ = std::fs::remove_file(from);
+            Ok(())
         }
     }
 }
@@ -160,17 +163,6 @@ fn mark_executable(p: &Path) {
 
 #[cfg(not(unix))]
 fn mark_executable(_p: &Path) {}
-
-fn join_rel(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.contains(':') {
-        return None;
-    }
-    let mut p = base.to_path_buf();
-    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
-        p.push(part);
-    }
-    Some(p)
-}
 
 /// Brings the launcher folder (`app_dir`) and the game install (`install`, may
 /// be None) up to the server's release. `progress` is updated in thousandths.
@@ -235,32 +227,23 @@ pub fn run_update(
         staged.push((staged_file, target, sha));
     }
 
-    // 2. Swap them in. A running program (this launcher) is renamed, not overwritten.
-    for (from, to, sha) in &staged {
-        let to_canonical = std::fs::canonicalize(to).unwrap_or(to.clone());
-        if to_canonical == self_canonical {
-            let _ = std::fs::rename(to, with_suffix(to, ".old"));
-            r.restart = true;
-        }
-        replace(from, to).map_err(|_| {
-            format!(
-                "can't replace {} (close the game and try again)",
-                to.file_name().unwrap_or_default().to_string_lossy()
-            )
-        })?;
-        hashes.seed(to, sha);
-        r.changed += 1;
-    }
-
-    // 3. The game program and its runtime: payload -> install folder.
+    // 2. The game program and its runtime: payload -> install folder, before
+    // anything beside the launcher is swapped. When the game holds them this
+    // fails with nothing swapped, so payload/manifest.toml (the version the
+    // launcher reports online) still names the release the install has.
     if let (Some(install), Some(map)) = (install, m.body["install"].as_object()) {
         for (from_rel, to_rel) in map {
             let to_rel = to_rel.as_str().unwrap_or("");
             let (Some(from), Some(to)) = (join_rel(app_dir, from_rel), join_rel(install, to_rel)) else { continue };
-            if !from.is_file() {
-                continue;
-            }
-            let sha = hashes.sha(&from);
+            // The payload file just downloaded, else the one in place.
+            let (from, sha) = match staged.iter().find(|(_, target, _)| *target == from) {
+                Some((new, _, sha)) => (new.clone(), sha.to_string()),
+                None if from.is_file() => {
+                    let sha = hashes.sha(&from);
+                    (from, sha)
+                }
+                None => continue,
+            };
             if sha == hashes.sha(&to) {
                 continue;
             }
@@ -273,6 +256,29 @@ pub fn run_update(
             hashes.seed(&to, &sha);
             r.changed += 1;
         }
+    }
+
+    // 3. Swap them in. A running program (this launcher) is renamed, not
+    // overwritten. payload/manifest.toml names the release: it goes last.
+    staged.sort_by_key(|(_, to, _)| to.ends_with("payload/manifest.toml"));
+    for (from, to, sha) in &staged {
+        let is_self = std::fs::canonicalize(to).unwrap_or(to.clone()) == self_canonical;
+        if is_self {
+            let _ = std::fs::rename(to, with_suffix(to, ".old"));
+        }
+        if replace(from, to).is_err() {
+            if is_self {
+                // Not left without a launcher.
+                let _ = std::fs::rename(with_suffix(to, ".old"), to);
+            }
+            return Err(format!(
+                "can't replace {} (close the game and try again)",
+                to.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+        r.restart |= is_self;
+        hashes.seed(to, sha);
+        r.changed += 1;
     }
     progress.store(1000, Ordering::Relaxed);
     Ok(r)
