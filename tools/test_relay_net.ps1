@@ -16,7 +16,7 @@ $globals = Join-Path $build 'GlobalUsings.cs'
 $assembly = Join-Path $build 'tests.dll'
 $zamboni = Join-Path $PSScriptRoot 'zamboni'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
-    (Join-Path $zamboni 'ZamboniDedicated/Protocol/LobbyFragmentGrouper.cs') (Join-Path $zamboni 'ZamboniDedicated/Protocol/RttEstimator.cs') `
+    (Join-Path $zamboni 'ZamboniDedicated/Protocol/LobbyFragmentGrouper.cs') (Join-Path $zamboni 'ZamboniDedicated/Protocol/RttEstimator.cs') (Join-Path $zamboni 'ZamboniDedicated/Protocol/LoadDeadline.cs') `
     (Join-Path $zamboni 'ZamboniGameServerProvider/PortPool.cs') (Join-Path $PSScriptRoot 'test_relay_net.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')

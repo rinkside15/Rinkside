@@ -107,6 +107,7 @@ public sealed class Dedicated
     // stall) from a thread above normal priority. Off: the Sleep loop below.
     private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
     private long _matchStartedMs = -1;
+    private readonly LoadDeadline _loadDeadline = new();
     private readonly SyncVote _syncVote = new();
 
     private int _consecutiveEmptyTicks;
@@ -268,6 +269,7 @@ public sealed class Dedicated
         BuildAndSendCombinedInputs();
         if (CatchUpEnabled) BuildAndSendCatchUpTick();
         KeepaliveConnections();
+        if (_matchStartedMs < 0) CheckLoading();
         KeepObservers();
         CheckLaggingPlayers();
         CheckSyncVote();
@@ -636,23 +638,8 @@ public sealed class Dedicated
                                 if (!player.Ready) _telemetry?.Event("ready", player.Slot, detail: new { ms_since_join = now - player.JoinedMs });
                                 _tickLog?.Write(new { k = "ready", slot = player.Slot });
                                 player.Ready = true;
-
-                                bool nowAllReady = AllPlayersReady();
-                                if (nowAllReady)
-                                {
-                                    Logger.Info("All players are done loading, the game will start now");
-                                    _matchStartedMs = _clock.ElapsedMilliseconds;
-                                    _telemetry?.Event("start", reason: "loaded");
-                                    _tickLog?.Write(new { k = "start" });
-                                    foreach (var peer in _players)
-                                        if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
-                                    foreach (var peer in _players)
-                                    {
-                                        if (peer is null) continue;
-                                        peer.ReliableConnection.Send([new ReadinessSubPacket(true)]);
-                                    }
-                                    foreach (var observer in observers ?? []) SendObserverReady(observer);
-                                }
+                                _loadDeadline.Ready(now);
+                                StartIfAllReady(observers);
                             }
 
                             break;
@@ -959,6 +946,37 @@ public sealed class Dedicated
             }
         while (_observerStream.TryTakeGone(out var gone))
             lock (gone) gone.Connection?.SendSignalPacket(new DisconnectPacket());
+    }
+
+    private void StartIfAllReady(Observer[]? observers)
+    {
+        if (_matchStartedMs >= 0 || !AllPlayersReady()) return;
+        // A head-to-head game left alone in a match crashes (RemovePlayer); Blaze ends that game.
+        if (_maxClients == 2 && _players.Count(p => p is not null) < 2) return;
+        Logger.Info("All players are done loading, the game will start now");
+        _matchStartedMs = _clock.ElapsedMilliseconds;
+        _telemetry?.Event("start", reason: "loaded");
+        _tickLog?.Write(new { k = "start" });
+        foreach (var peer in _players)
+            if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
+        foreach (var peer in _players)
+        {
+            if (peer is null) continue;
+            peer.ReliableConnection.Send([new ReadinessSubPacket(true)]);
+        }
+        foreach (var observer in observers ?? []) SendObserverReady(observer);
+    }
+
+    // Before the match: drop the games still loading past the deadline, and start once the games
+    // left have all loaded. The start was only checked when a ready arrived, so a player who left
+    // (or was kicked as silent) while loading left the others waiting even when all of them were ready.
+    private void CheckLoading()
+    {
+        if (LagKickEnabled && _loadDeadline.Expired(_clock.ElapsedMilliseconds))
+            foreach (var player in _players)
+                if (player is not null && !player.Ready)
+                    Kick(player, $"still loading {LoadDeadline.LimitMs} ms after the first game loaded");
+        StartIfAllReady(_observerStream?.Live());
     }
 
     private bool AllPlayersReady()
