@@ -30,6 +30,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
+| Presentation clock with launcher services enabled in offline play | `scripts/presentation_clock_e2e.ps1` compares the former unconditional stream clock against automatic queue selection, with no presentation skips after starting lineups. Requires a saved profile with matching `-ProfileName` (default local-rig Player1). Artifacts: `out/e2e/presentation-clock/result.txt`, screenshots, logs and digests. |
 | Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
 | Menu latency benchmarks | `scripts/menu_bench.ps1`, `scripts/menu_online_bench.ps1`, `src/menu_probe.cpp` |
 | Compare two copies' sim state tick by tick | `tools/digest_compare.py` on `probe_digest_<pid>.csv` (`NHL_PROBE=1`, `src/online/probe_digest.cpp`) |
