@@ -177,7 +177,7 @@ REX_HOOK_RAW(sub_834D1F98) {
     g_script_held.store(false, std::memory_order_release);  // a lobby load that never started
     REX_STORE_U64(scripts_manager + 0x580, uint64_t(0));
     g_script_virtual = true;  // the next read rebases +0x580 to the wall clock
-    REXLOG_INFO("[det] script clock: offline match load, wall clock");
+    REXLOG_INFO("[det] script clock: match load outside an online game (wall clock)");
   } else if (ScriptClock()) {
     g_script_virtual = true;
     REXLOG_INFO("[det] script clock: match load at stream index {} (last index {}, epoch {}, last {} ns)",
