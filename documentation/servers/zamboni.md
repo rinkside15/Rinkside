@@ -137,6 +137,10 @@ Game-flow state:
   Prod 2026-11-24/25: one player's game never finished loading in 5 lobbies of 8-12 and the others waited 1-25
   minutes; in 115 started lobbies the last ready came at most 5.5 s after the first. A head-to-head relay game
   (`_maxClients == 2`) is not started with one player left.
+  Rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
+  started the other two at once (before: no start). Their games still do not play on: about 25 s later each ends
+  the match on its own (game report, back to the box score), so a stuck load now ends in roughly 85 s instead of
+  never. Playing on without the dropped player needs the game's own load wait (client side) changed.
 - Play started: the first sync record seen after `_matchStartedMs >= 0` raises `PlayStarted` once (the puck
   drop; the games record only while the clock runs). Blaze times ranked forfeits from it.
 - Input: each `PlayerInputSubPacket` is queued per player (`Player.EnqueueInput`). Each tick every connected
