@@ -33,6 +33,8 @@
 #                    (as a player who joined at the end). (Pressing nothing at all leaves him out of the match.)
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
+#   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
+#                    watch them to the end (src/online/story_barrier.cpp: a skip must not cut the others').
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -54,6 +56,7 @@ param(
     [switch]$PlayerRoom,
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
+    [switch]$OnlyP1Skips,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
     [int]$P3Idle = 0,
@@ -384,7 +387,7 @@ try {
             # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
             $onIce = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -match "\[lineup\] first faceoff" })
             if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
-            if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
+            if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
             Pause 1
         }
         # Play on (the copies skate their CPUs and humans with no input) and stay identical.
