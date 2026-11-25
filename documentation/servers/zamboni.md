@@ -111,12 +111,13 @@ Tick (`Dedicated.Tick`), in order:
 3. `BuildAndSendCombinedInputs` (one tick of everyone's input to everyone)
 4. `BuildAndSendCatchUpTick` (if `NHL_DEDICATED_CATCHUP` is not `0`)
 5. `KeepaliveConnections` (resend overdue, sync pings, stall kick)
-6. `KeepObservers`
-7. `CheckLaggingPlayers` (lag/dropout kick)
-8. `CheckSyncVote`
-9. forward expired lobby fragments (`_lobbyGrouper.Expire`)
-10. `LogConnectionStats` (NETSTATS lines)
-11. `_observerStream.Kick()` (one wake of the observers' fan-out)
+6. `CheckLoading` (before the match only: load deadline, start check)
+7. `KeepObservers`
+8. `CheckLaggingPlayers` (lag/dropout kick)
+9. `CheckSyncVote`
+10. forward expired lobby fragments (`_lobbyGrouper.Expire`)
+11. `LogConnectionStats` (NETSTATS lines)
+12. `_observerStream.Kick()` (one wake of the observers' fan-out)
 
 Tick clock: default loop sleeps until about 1 ms before each deadline. With `NHL_DEDICATED_TICKCLOCK=1`
 `MainThread` runs above-normal priority and `TickClockLoop` uses `TickClock` (see below).
@@ -129,7 +130,13 @@ Game-flow state:
   tests register 127.0.0.1 from Blaze while the game sends from 127.0.0.2).
 - Ready: each player sends a Readiness sub-packet. When **all** present players are ready: `_matchStartedMs`
   is set, each player's `MatchStartSequence` is recorded, a Readiness(true) is sent to everyone and to ready
-  observers. Players joining later get their own start sequence.
+  observers. Players joining later get their own start sequence. `StartIfAllReady` runs on each ready and on every
+  tick before the match (`CheckLoading`), so a player leaving or kicked while loading no longer leaves the loaded
+  players waiting. Load deadline (`Protocol/LoadDeadline.cs`): a player still not ready `LoadDeadline.LimitMs`
+  (60 s) after the first ready is kicked (`still loading ...`; gated by `NHL_DEDICATED_LAGKICK` like the lag kick).
+  Prod 2026-11-24/25: one player's game never finished loading in 5 lobbies of 8-12 and the others waited 1-25
+  minutes; in 115 started lobbies the last ready came at most 5.5 s after the first. A head-to-head relay game
+  (`_maxClients == 2`) is not started with one player left.
 - Play started: the first sync record seen after `_matchStartedMs >= 0` raises `PlayStarted` once (the puck
   drop; the games record only while the clock runs). Blaze times ranked forfeits from it.
 - Input: each `PlayerInputSubPacket` is queued per player (`Player.EnqueueInput`). Each tick every connected
@@ -159,6 +166,7 @@ Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disa
 | Stall kick during the match (`KeepaliveConnections`) | `StallKickMs` | 5000 ms silent |
 | Keepalive sync ping | `KeepaliveMs`, `SyncIntervalMs` | 500 ms idle send; 200 ms after a received packet |
 | Grace after match start | `LagKickGraceMs`, `JoinSettleMs` | 30000 ms from `max(match start, player join)`; and 5000 ms after the player's first ack past the start |
+| Still loading before the match | `LoadDeadline.LimitMs` | kicked 60000 ms after the first player's ready |
 | Never reached the match | `LoadLimitMs` | kicked 60000 ms after start without acking the first post-start packet |
 | Lagging = oldest unacked packet age | `LagKickUnackedMs` / `LagRecoveredUnackedMs` | 1000 ms to start, below 500 ms to end |
 | Lag kick | `LagKickSustainMs`, `LagKickSilenceMs` | lagging 10000 ms in a row, or silent 5000 ms |
