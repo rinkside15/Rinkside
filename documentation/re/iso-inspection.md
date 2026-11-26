@@ -15,7 +15,7 @@ of the unmodified executable on this ISO.
 | [Earlier source comparison](../online/desync-investigation-2026-11-25.md) | Executable match and earlier sync-ring study; search for “Ghidra 12.1.4” |
 
 The source was the named ISO inside the same-named directory under
-`C:\Users\vezin\Downloads`. The filename's region/language labels are supplied
+the user's Downloads folder. The filename's region/language labels are supplied
 labels, not evidence that each named localization has been decoded or tested.
 
 | Property | Observed value |
@@ -112,7 +112,7 @@ vtable targets from an unmodified image, and establishing the writer of
 From the repository root, using Python 3.10+:
 
 ```powershell
-$Iso = 'C:\Users\vezin\Downloads\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs)\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso'
+$Iso = '<path-to>\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs)\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso'
 py -3 tools/inspect_disc.py $Iso --out out/iso-repeat/inventory.json
 ```
 

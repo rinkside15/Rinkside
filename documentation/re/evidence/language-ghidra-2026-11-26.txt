@@ -1,5 +1,5 @@
 STATIC OBSERVATIONS OF EXISTING RUNTIME DUMP. Correspondence to unmodified ISO is unproven.
-Input: /C:/Users/vezin/Downloads/nhl-legacy-recomp/out/build/win-amd64-vk-ffx/guest_image_dump.bin
+Input: <repo>/out/build/win-amd64-vk-ffx/guest_image_dump.bin
 Language: PowerPC:BE:64:64-32addr
 Generic PowerPC ABI: verify decompiler arguments against assembly; Xbox helpers are not modeled.
 
