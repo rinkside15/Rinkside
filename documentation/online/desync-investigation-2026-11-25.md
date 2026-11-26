@@ -450,7 +450,7 @@ cross-machine divergence in games 4876 or 4878.
 ## Follow-up: local disc identity and Ghidra research
 
 The launcher's `%APPDATA%/NHLLegacyOnline/launcher.json` selects the ISO at
-`C:/Users/vezin/Downloads/NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs)/NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso`.
+`<downloads>/NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs)/NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso`.
 The file is 8,738,846,720 bytes. A read-only XDVDFS root-directory walk found its
 `default.xex` at byte 4,358,998,016, length 10,448,896. Its SHA-256 and the installed
 `out/build/win-amd64-vk-ffx/game/default.xex` SHA-256 both equal
