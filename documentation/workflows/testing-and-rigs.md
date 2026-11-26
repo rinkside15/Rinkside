@@ -20,7 +20,8 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/versus_afk_queue.ps1`; `tools/test_versus_afk.ps1` |
 | Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | A profile's roster save through the online roster swap and the main-menu restore, then a menu tour (`-Save <roster save>`) | `scripts/roster_restore_menus.ps1` (`<Out>\summary.txt`, `RESULT PASS`) |
-| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
+| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>
+esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Player-type guard (`sub_829D2918`): Season Mode > GM Options > Free Agents with `NHL_TEST_PLAYER_TYPE=53`; guard on = warning + route done, guard off = the game stops responding | `scripts/menu_bench.ps1 -Commands scripts/player_type_route.txt -Env NHL_TEST_PLAYER_TYPE=53` with a profile past the first-run screens in `<Dir>\profile-template` (`out/e2e-player-type/summary.txt`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
@@ -29,6 +30,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
+| Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). No rig uses it yet (plan item 1.5) |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
 | Presentation clock with launcher services enabled in offline play | `scripts/presentation_clock_e2e.ps1` compares the former unconditional stream clock against automatic queue selection, with no presentation skips after starting lineups. Requires a saved profile with matching `-ProfileName` (default local-rig Player1). Artifacts: `out/e2e/presentation-clock/result.txt`, screenshots, logs and digests. |
 | Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
@@ -478,6 +480,16 @@ Renderer bring-up and investigation (historical high-cut / plume path; many use 
 Not read in detail (scope note): the bodies of the renderer-investigation scripts above beyond their header comments.
 
 ## 13. Writing a new rig (what the existing ones agree on)
+
+New rigs should use `scripts/rig/Rig.psm1` (`Import-Module ... -DisableNameChecking`), which does steps 1, 3 and 5
+below and adds: every `Until`/`Pause-Rig` poll first checks each `Add-RigCopy` copy for process exit, `[FATAL]`,
+`[sync-check]`/`[sync-vote]` desync lines and (with `-QuietSec`) a silent log, and the crash folder (`<exe>\logs`) for a
+new `crash_*.txt` (copied to `<Out>\crashes`, summarised with its exception and guest function); `Complete-Rig` writes the
+verdict block and `result.json` (checks, problems, crashes, steps, build hash, seed, `NHL_*`/`RINKSIDE_*` env with secrets
+hidden) and returns the exit code (0 pass, 1 fail, 2 `-Setup` failure). The lock path comes from `-Lock`, else
+`RINKSIDE_RIG_LOCK`, else `D:\rinkside-wt\game-run.lock`; the lock holds `pid=... rig=... started=...`, and one whose owner
+process is gone is removed (an older rig's empty lock still counts as held). The failure modes it covers are listed in
+its header and pinned by `scripts/rig/test_rig.ps1`.
 
 1. Take the game-run lock (create exclusively, retry every 15 s) and release it in `finally` once the games and servers are stopped.
 2. Start servers with `online_test.ps1` and copies with `online_local.ps1 -DevPad` (pad files in `out\online-local\p<N>\pad.txt`).

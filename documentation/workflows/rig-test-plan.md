@@ -2,7 +2,7 @@
 
 Goal: the E2E rigs in `scripts/` find bugs quickly and efficiently, unattended. This page is the plan to get
 there: what to build, in order, rated. Importance (1-5): how much it helps find or fix bugs. Ease (1-5, 5 = easy):
-estimates from reading the code, not measured. Tick items off here as they land, and describe what was built in
+estimates from reading the code, not measured. Mark items here as they land (status column below the table), and describe what was built in
 [testing-and-rigs.md](testing-and-rigs.md). The reasoning and technical notes for every item are in
 [test-optimization-guide.md](test-optimization-guide.md).
 
@@ -59,6 +59,14 @@ estimates from reading the code, not measured. Tick items off here as they land,
 | 7.1 | Profile template generator (past first-run screens, language set) | 3 | 4 | |
 | 7.2 | `tools/shot_compare.py`: masked screenshot comparison | 2 | 3 | |
 | 7.3 | Nightly `otp_match` across `NHL_DEDICATED_LAG` profiles | 3 | 4 | |
+
+## Status
+
+| Item | State |
+|---|---|
+| 1.1 | done: failure list in the header of `scripts/rig/Rig.psm1` |
+| 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | written in `scripts/rig/Rig.psm1` with its self-test `scripts/rig/test_rig.ps1`; **not run yet** (written where no PowerShell could run) - run the self-test on Windows first |
+| 1.5 (`otp_match.ps1` first) | not started |
 
 ## Order
 
