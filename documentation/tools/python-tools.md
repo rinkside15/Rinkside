@@ -10,6 +10,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 
 | Concept / task | File |
 |---|---|
+| Focused Ghidra assembly/decompilation of the guest sync routines | `tools/ghidra/ResearchSync.java`; invocation, provenance and limitations in `documentation/online/desync-investigation-2026-11-25.md` |
 | Menu (Apt script) patches written to `_mods` | `tools/ui_patch.py` (`PATCHES`, `main`) -> documentation/re/ui-scripts-and-assets.md |
 | Disassemble a front-end `.big` Apt movie | `tools/apt_disasm.py` |
 | Check the spectating movies the game generated | `tools/check_spectate_assets.py` |

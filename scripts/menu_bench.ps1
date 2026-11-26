@@ -81,8 +81,13 @@ for ($r = 0; $r -lt $Reps; $r++) {
 $route += @("mark step idle end", "wait 5000", "shot end", "mark done")
 
 function Send([string]$pad, [string[]]$lines) {
+    $bytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n")
     for ($try = 1; ; $try++) {
-        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        try {
+            $file = [IO.File]::Open($pad, 'Append', 'Write', 'ReadWrite, Delete')
+            try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() }
+            return
+        }
         catch [System.IO.IOException] { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 50 }
     }
 }

@@ -30,6 +30,7 @@
 #include "sim_pass.h"
 #include "src/menu_probe.h"
 #include "src/online/c1.h"
+#include "src/online/online.h"
 #include "src/online/probe.h"
 
 void CamGateMatchStart();  // src/sim_camera_gate.cpp
@@ -80,6 +81,9 @@ bool ScriptClockForQueue(uint8_t* base) {
     return e && *e && *e != '0';
   }();
   if (forced) return true;
+  // The online load precedes queue installation. Keep its reset clock held
+  // until StartMatch instead of switching briefly to each machine's wall time.
+  if (g_script_held.load(std::memory_order_acquire)) return true;
   // NHL_ONLINE enables services even in offline modes. Only the OCUQ pop hook
   // advances StreamIndex; offline/replay/post-game queues cannot drive this clock.
   const uint32_t input = REX_LOAD_U32(kInputSystem);
@@ -167,7 +171,13 @@ REX_HOOK_RAW(sub_834D1F98) {
   const uint32_t scripts_manager = ctx.r3.u32;
   __imp__sub_834D1F98(ctx, base);
   CamGateMatchStart();  // the cut-in shadow starts clear (its reset no longer clears it off the sim)
-  if (ScriptClock()) {
+  // Offline matches also run with NHL_ONLINE set, but never call StartMatch.
+  if (ScriptClock() && !nhl::online::InOnlineGame()) {
+    g_script_held.store(false, std::memory_order_release);
+    REX_STORE_U64(scripts_manager + 0x580, uint64_t(0));
+    g_script_virtual = true;  // the next delta read rebases to wall time
+    REXLOG_INFO("[det] script clock: match load outside an online game (wall clock)");
+  } else if (ScriptClock()) {
     g_script_virtual = true;
     REXLOG_INFO("[det] script clock: match load at stream index {} (last index {}, epoch {}, last {} ns)",
                 nhl::probe::StreamIndex(), g_script_last_index, g_script_index_epoch, g_script_last_ns);

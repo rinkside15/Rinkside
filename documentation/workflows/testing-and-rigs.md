@@ -20,7 +20,8 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/versus_afk_queue.ps1`; `tools/test_versus_afk.ps1` |
 | Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | A profile's roster save through the online roster swap and the main-menu restore, then a menu tour (`-Save <roster save>`) | `scripts/roster_restore_menus.ps1` (`<Out>\summary.txt`, `RESULT PASS`) |
-| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
+| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>
+esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Player-type guard (`sub_829D2918`): Season Mode > GM Options > Free Agents with `NHL_TEST_PLAYER_TYPE=53`; guard on = warning + route done, guard off = the game stops responding | `scripts/menu_bench.ps1 -Commands scripts/player_type_route.txt -Env NHL_TEST_PLAYER_TYPE=53` with a profile past the first-run screens in `<Dir>\profile-template` (`out/e2e-player-type/summary.txt`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
@@ -48,6 +49,11 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
 | Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+`menu_bench.ps1` appends controller commands using a write-only file stream with
+read/write/delete sharing, matching the online rig. This avoids PowerShell
+`Add-Content` failing with "Stream was not readable" while the game reads the pad
+file. Writes still retry transient sharing failures.
 
 ## 1. Rules (`AGENTS.md`)
 
@@ -327,6 +333,7 @@ Several need `tools\blazeserver` built first (`dotnet build tools/blazeserver/Bl
 | `test_result_trust.ps1/.cs` | `ReportTrust` (who may report a game, club games' agreement) and `ResultQueue` (result posts retried with one Idempotency-Key, kept on disk while the match server is down): `ReportLines.cs`, `ReportTrust.cs`, `ResultQueue.cs` | |
 | `test_slots.ps1/.cs` (`RedirectTargets`, `Outdated`, `Drain`, `Header`) | blue/green slots in `Slots.cs`: redirect target file, outdated list and refusals, drain steps/exit, slot header | no db/network/Program |
 | `test_sync_vote.ps1/.cs` | `ZamboniDedicated/SyncVote.cs`: who is out of step, when a player is dropped (NLog and the packet class stubbed) | |
+| `test_sync_departures.ps1/.cs` | Full relay over UDP: six clients start, three leave with a vote pending, three continue beyond its timeout; both tick clocks | `-Out` keeps compiled runner, transcripts and tick logs (default `out/sync-departures`) |
 | `test_tick_clock.ps1/.cs` (`-Bench`, `-Clocks 50`, `-Seconds 20`, `-Loaders 4`) | `ZamboniDedicated/TickClock.cs`; `-Bench` (`tools/bench_tick_clock.cs`) runs old and new clocks under load per GC setting (~3 min) | 30 Hz period |
 | `test_managed_relay_smoke.ps1` (PowerShell only, no `.cs`) | `ZamboniDedicated --managed` on loopback: builds the relay (`dotnet build` Debug), checks its stdout events and exit codes for bad arguments, join/stop, stdin EOF and a taken UDP port | sets `NHL_DEDICATED_BIND=127.0.0.1` for the relay |
 | `test_orchestrator_e2e.ps1/.cs` (`Run`, `RunLink`, `RunDrain`) | E2E of `rinkside-node` (Rust) with real managed `ZamboniDedicated` relays on loopback via ZProtocol, then over the node link against Blaze's `NodeLink.cs` (a crashed relay and a killed node void their games; no forfeit stands), a drain deploy with two nodes, and a tick log shipped to `tools/matchserver/matchserver.py` | builds BlazeServer and `rinkside-node` itself; uses TCP 47737, 47740, 47741, 47870 and UDP 47600-47609 on 127.0.0.1; args to the .cs `<node exe> <relay exe> <scratch> <matchserver.py>` |

@@ -457,6 +457,15 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
 
 # 7. `versus_repeat.cpp` - late input repeats in Versus/HUT
 
+StartMatch logs its completed reset, and the first two-player query logs the elapsed
+wait, roster count, relay flag and result. The two-player query also emits
+`[versus-load]` diagnostics with repeat mode off
+(including peer-hosted friend games). After its StartMatch reset, it reports the
+first paired nonempty inputs, or while the query is being polled, every ten seconds reports elapsed host time,
+player count, relay flag, query result, received packet count, current lengths and poll count.
+These messages do not alter input, clocks, timeouts or match state. A paired-input
+message establishes input delivery, not completion of loading or gameplay.
+
 Opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
 Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what input is consumed, so both copies must have it on).
 - Problem: the 2-player comm drops Empty entries, so on the relay one late input stalls both games. The multi comm repeats the last wire bytes.

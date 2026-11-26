@@ -85,6 +85,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | What must never change in the simulation | re/hooking-guide.md, game/simulation-and-netplay.md | sections on lockstep rules; Sim vs UI tag in the hook tables |
 | Sync records, milestones, digests (what they are) | game/simulation-and-netplay.md | section 1.1; `src/online/desync_trace.cpp`, `src/online/probe_digest.cpp` |
 | Sync-check with 3+ players (no lobby-wide rewind) | online/client-online.md | `src/online/sync_vote.cpp`; relay side `tools/zamboni/ZamboniDedicated/SyncVote.cs` |
+| November 25 player desync reports and departure-related relay fix | online/desync-investigation-2026-11-25.md | Evidence, reproduction commands, verification limits; `tools/test_sync_departures.ps1` |
 | Per-tick state digest to compare two copies | game/simulation-and-netplay.md | `NHL_PROBE=1`, `probe_digest_<pid>.csv`, `tools/digest_compare.py` |
 | RNG seeding for deterministic play | game/simulation-and-netplay.md | `src/sim_rng.cpp`, `src/netplay_hooks.cpp` (`sub_82775F68`) |
 | Deterministic clock | game/simulation-and-netplay.md | `src/det_clock.cpp`, `NHL_DET_TICKCLOCK` |

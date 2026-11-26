@@ -23,6 +23,14 @@ internal static class SyncVoteTests
 
     public static void Main()
     {
+        // Failure cases for a vote whose contributors leave before WaitMs expires:
+        // - no active contributor: indexing the empty group list must not crash the relay;
+        // - one/two active contributors: departed records must not supply the three-voter quorum;
+        // - a matching lone contributor must not clear an existing out-of-step run;
+        // - three active contributors still make a valid vote despite departed records.
+        // Written before changing SyncVote; the empty-vote case fails on the old implementation.
+        DepartedVoters();
+
         // Game 2901 (prod 2026-11-11): slots 4 and 9 out of step from the opening faceoff. After a
         // whistle their games send records at other game times than everyone else's.
         var vote = new SyncVote();
@@ -69,6 +77,34 @@ internal static class SyncVoteTests
         Check(dropped.Count == 0, "missing records alone drop nobody");
 
         Console.WriteLine("sync vote tests passed");
+    }
+
+    private static void DepartedVoters()
+    {
+        byte[] active = { 3, 4, 5 };
+        for (int remaining = 0; remaining <= 3; ++remaining)
+        {
+            var vote = new SyncVote();
+            var changes = new List<string>();
+            vote.Changed = (slot, change) => changes.Add($"{slot}:{change}");
+            for (byte slot = 0; slot < 3; ++slot) vote.Add(slot, 10, 0xA, 957, 0);
+            for (byte i = 0; i < remaining; ++i)
+                vote.Add(active[i], 10, i == 0 ? 0xBu : 0xCu, 957, 0);
+            var dropped = vote.Judge(active, 2001, s => $"slot {s}");
+            Check(dropped.Count == 0, "departures do not cause an immediate drop");
+            Check(remaining == 3 ? changes.SequenceEqual(new[] { "3:out of step" }) : changes.Count == 0,
+                  $"only active contributors supply quorum ({remaining} remain)");
+        }
+
+        var recovering = new SyncVote();
+        var recovery = new List<string>();
+        recovering.Changed = (slot, change) => recovery.Add($"{slot}:{change}");
+        Round(recovering, Ten, 957, s => s == 3 ? 0xAu : 0xBu, 0);
+        recovery.Clear();
+        // Old records from departed slots plus slot 3's alone used to mark it recovered.
+        foreach (byte slot in new byte[] { 0, 1, 2, 3 }) recovering.Add(slot, 10, 0xC, 1287, 100);
+        recovering.Judge(active, 2201, s => $"slot {s}");
+        Check(recovery.Count == 0, "one active voter cannot declare recovery");
     }
 }
 

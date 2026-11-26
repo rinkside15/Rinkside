@@ -12,6 +12,7 @@
 // Peer-hosted games (no CombinedInputs: dist+0x5E0 is 0) and team modes are untouched.
 
 #include <cstdint>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -43,6 +44,41 @@ bool g_gate = false;
 Slot g_slot[2];  // 0 = ours, 1 = theirs
 uint32_t g_packets = 0, g_repeats[2] = {};
 
+// Loading diagnostics also cover the stock peer-hosted path, where the relay's
+// loading deadline cannot help. Host time here only controls logging.
+using LoadingClock = std::chrono::steady_clock;
+LoadingClock::time_point g_loading_start{}, g_loading_report{};
+bool g_loading_pending = false;
+uint32_t g_loading_packets = 0;
+uint32_t g_loading_queries = 0;
+
+void LoadingProgress(uint8_t* base, uint32_t dist, int32_t result,
+                     uint32_t ours_len, uint32_t theirs_len) {
+  if (!g_loading_pending) return;
+  ++g_loading_queries;
+  uint32_t ours = 0, theirs = 0;
+  if (result > 0) {
+    ++g_loading_packets;
+    ours = REX_LOAD_U32(ours_len);
+    theirs = REX_LOAD_U32(theirs_len);
+  }
+  const auto now = LoadingClock::now();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_loading_start).count();
+  if (g_loading_queries == 1)
+    REXLOG_INFO("[versus-load] first input query after {} ms: players {}, relay {}, result {}",
+                elapsed, REX_LOAD_U32(dist + kCount), REX_LOAD_U32(dist + kServerMode), result);
+  if (ours && theirs) {
+    g_loading_pending = false;
+    REXLOG_INFO("[versus-load] paired inputs after {} ms, {} packets ({} / {} bytes)",
+                elapsed, g_loading_packets, ours, theirs);
+  } else if (now - g_loading_report >= std::chrono::seconds(10)) {
+    g_loading_report = now;
+    REXLOG_WARN("[versus-load] waiting {} ms: players {}, relay {}, query {}, packets {}, lengths {} / {}, polls {}",
+                elapsed, REX_LOAD_U32(dist + kCount), REX_LOAD_U32(dist + kServerMode),
+                result, g_loading_packets, ours, theirs, g_loading_queries);
+  }
+}
+
 // Seam: decided per match at StartMatch. Today an environment switch; later the match's Blaze
 // attribute, so both copies of a game always agree.
 bool RepeatWanted() {
@@ -61,15 +97,22 @@ extern "C" REX_FUNC(sub_8320F170) {
   g_gate = false;
   std::memset(g_slot, 0, sizeof g_slot);
   g_packets = g_repeats[0] = g_repeats[1] = 0;
+  g_loading_start = g_loading_report = LoadingClock::now();
+  g_loading_pending = true;
+  g_loading_packets = 0;
+  g_loading_queries = 0;
   __imp__sub_8320F170(ctx, base);
+  REXLOG_INFO("[versus-load] StartMatch reset complete; waiting for the first input query");
 }
 
 // sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len): reads one input packet into the
 // two buffers. Returns > 0 if there was one, 0 if not, -4 unless exactly 2 players.
 extern "C" REX_FUNC(sub_825831F0) {
   const uint32_t dist = ctx.r3.u32;
+  const uint32_t ours_len = ctx.r5.u32, theirs_len = ctx.r7.u32;
   if (!g_on || REX_LOAD_U32(dist + kCount) != 2) {
     __imp__sub_825831F0(ctx, base);
+    LoadingProgress(base, dist, int32_t(ctx.r3.u32), ours_len, theirs_len);
     return;
   }
   const uint32_t buf[2] = {ctx.r4.u32, ctx.r6.u32}, len_out[2] = {ctx.r5.u32, ctx.r7.u32};
@@ -132,4 +175,5 @@ extern "C" REX_FUNC(sub_825831F0) {
                   g_repeats[0], g_repeats[1]);
   }
   for (int i = 0; i < 2; ++i) REX_STORE_U32(len_out[i], len[i]);
+  LoadingProgress(base, dist, int32_t(ctx.r3.u32), ours_len, theirs_len);
 }

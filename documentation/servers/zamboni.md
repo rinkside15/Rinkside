@@ -211,7 +211,11 @@ Judges game-state sync records carried in inputs. A record exists when byte 2 of
 `0x80`; it is the last 12 bytes: tag byte (a per-copy frame count, ignored), 3 more bytes, then two big-endian
 u32: game state and game time. `Add` keys records by game time; `Judge` (called from
 `Dedicated.CheckSyncVote`) evaluates a time once all players' records are in or after `WaitMs` (2000 ms), and
-only with 3+ players. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
+only with records from 3+ currently connected players. Records from departed players do not supply
+quorum: a pending vote with zero current contributors otherwise indexed an empty group list and
+threw on the relay tick thread; one or two current contributors could incorrectly declare drift or
+recovery. With fewer than three current contributors the expired record is discarded without a
+judgment. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
 `back in step`), and are returned for dropping only after `OutOfStepKickMs` out of step. A player with no
 record of its own at a time 3+ others agree on keeps counting as out of step. No majority is logged at most
 every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `src/online/sync_vote.cpp`
@@ -220,7 +224,14 @@ the game (as the code comments state: the tag byte comes from `sub_83210970`, wh
 in play and records every 10th; the state is a sum of every player's and the puck's position from
 `sub_835443F8`). The vote goes by state alone; the tag differs between copies that ran one frame more or less.
 These guest functions run in the simulation; the relay only reads their output.
-Test: `tools/test_sync_vote.ps1` / `.cs`.
+Tests: `tools/test_sync_vote.ps1` / `.cs` covers expired votes with zero, one, two and three current
+contributors, and recovery without quorum, alongside the existing drift/kick checks.
+`powershell -File tools/test_sync_departures.ps1 -Out out/sync-departures` builds the full relay and
+drives six UDP clients: three submit a partial vote and leave, while the other three continue beyond
+the vote timeout. It checks continued input rounds and the surviving roster on both default and
+precise clocks, and retains transcripts, the runner and tick logs in `-Out`.
+See [the November 25 investigation](../online/desync-investigation-2026-11-25.md) for the production
+evidence and the limits of this fix.
 
 ### Protocol/ (wire format, reliable layer)
 
