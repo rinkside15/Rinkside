@@ -46,6 +46,7 @@ symbols with a quick grep before relying on them.
 | [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
 | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
+| [workflows/rig-test-plan.md](workflows/rig-test-plan.md) | Plan to make the rigs find bugs quickly and unattended: watchdogs, suite runner, determinism checks, match replay, menu monkey (rated to-do list) |
 | [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) | Production and staging layout, blue/green deploy, Caddy, CI, runbooks |
 | [existing-docs-map.md](existing-docs-map.md) | One line per pre-existing doc (`docs/`, root `.md`), its kind and which doc here replaces it |
 
