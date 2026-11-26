@@ -504,6 +504,11 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
   answer is false, its Busy bit into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`, slot `0x83D18BF1`, only when that entry is valid, as
   `sub_8360D630` does); then returns "every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}) shows In and none shows Busy".
   Every copy reads the same record, its own entry included, so all decide on the same record.
+- Skips (2026-11-25): a copy whose own presentation was still running when `sub_834D52F8` said done (its player's skip: local slot flag 0x10,
+  pad vote, the ready latch, or a pause; the original's "running" test is ScriptsManager +1004 / +1384 bit 0x80) publishes Busy without In for
+  the rest of the visit: done for the "all ready" test, but it never starts the straggler cut. Before, one player's A press cut every other
+  player's replay or story 3 s later; now the others watch theirs to the end, as before the barrier, and the skipper waits on its last frame.
+  Everyone skipping still opens the gate at once. Log: `[story-barrier] <gate>: skipped here at index A`; the cut line adds `skipped <mask>`.
 - Stragglers: once every slot shows In and at least one shows In without Busy (its presentation is done), the others get 90 records (3 s,
   `NHL_STORY_STRAGGLER=<records>`, `0` = wait for all) and then the gate opens on every copy (log `(first ready at A, busy slots M cut)`). Waiting
   for the slowest copy froze the faster copies on the presentation's last frame and then jumped to the faceoff (player report 2026-11-20: "replays

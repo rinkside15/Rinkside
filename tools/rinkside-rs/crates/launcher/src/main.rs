@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rinkside_core::config::Config;
-use rinkside_core::{launch, packs, paths, updater};
+use rinkside_core::http::{self, Body};
+use rinkside_core::{launch, launcher_log, packs, paths, updater};
 
 /// Headless: --apply-roster-pack <pack> <install folder> (scripts, tests).
 fn apply_roster_pack(pack: &str, install: &str) -> i32 {
@@ -51,12 +52,53 @@ fn round_corners(window: &tauri::WebviewWindow) {
     }
 }
 
+/// The launcher's window couldn't open (WebView2 missing or broken, most often): the player
+/// has no "Report a problem" button, so the report goes now, signed in or not able to, and a
+/// plain Windows message box says what happened.
+fn window_failed(what: &str, server: &str, token: &str) {
+    launcher_log::line(format!("window failed: {what}"));
+    let sent = !token.is_empty() && {
+        let mut body = format!("launcher: window failed to open: {what}
+").into_bytes();
+        body.extend(launcher_log::report_section(None).bytes());
+        http::request("POST", server, "/api/reports", Body::Raw(&body, "text/plain; charset=utf-8"), token).ok()
+    };
+    let text = format!(
+        "RinkSide couldn't open its window:
+{what}
+
+Repair or install the Microsoft Edge WebView2 Runtime          (Settings > Apps, or microsoft.com/edge/webview2) and try again.
+
+{}
+Log: {}",
+        if sent { "A report was sent to the developers." } else { "No report could be sent (sign in first)." },
+        launcher_log::path().display()
+    );
+    eprintln!("{text}");
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+        }
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        const MB_ICONERROR: u32 = 0x10;
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("RinkSide").as_ptr(), MB_ICONERROR) };
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 4 && args[1] == "--apply-roster-pack" {
         std::process::exit(apply_roster_pack(&args[2], &args[3]));
     }
     let exe_dir = paths::exe_dir();
+    launcher_log::line(format!("RinkSide {} started on {} from {}", env!("CARGO_PKG_VERSION"), launcher_log::os_version(), exe_dir.display()));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        launcher_log::line(format!("panic: {info}"));
+        default_hook(info);
+    }));
 
     // The launcher under its old name, updated: RinkSide.exe (which the same
     // update brought) takes over and removes this one.
@@ -89,6 +131,7 @@ fn main() {
     }
 
     let auto_update = cfg.auto_update;
+    let (server, token) = (cfg.server.clone(), cfg.token.clone());
     let mut launcher = app::App::new(cfg, exe_dir);
     if auto_update {
         launcher.start_update();
@@ -98,7 +141,7 @@ fn main() {
     let shared: app::Shared = Arc::new(Mutex::new(launcher));
 
     let for_setup = Arc::clone(&shared);
-    let result = tauri::Builder::default()
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(shared)
         .invoke_handler(tauri::generate_handler![app::snapshot, app::call])
@@ -110,9 +153,12 @@ fn main() {
             app::start(t.handle().clone(), for_setup);
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("RinkSide couldn't open its window: {e}");
-        std::process::exit(1);
-    }
+        .run(tauri::generate_context!())));
+    let failed = match result {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => e.to_string(),
+        Err(p) => p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "panic".into()),
+    };
+    window_failed(&failed, &server, &token);
+    std::process::exit(1);
 }

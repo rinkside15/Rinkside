@@ -89,11 +89,12 @@ but `tools/rinkside-rs/README.md` calls them "still build alongside for now".
 |---|---|
 | `%APPDATA%\NHLLegacyOnline\launcher.json` (Linux: `$XDG_CONFIG_HOME/NHLLegacyOnline`, usually `~/.config/NHLLegacyOnline`; dir mode 0700, file mode 0600) | Settings and session token. Same folder as the C++ launcher, so a switch keeps sign-in and saves. `RINKSIDE_CONFIG_DIR` replaces the folder (test builds). |
 | `<config dir>/saves/<id_name or "local">/` | Per-account game save root (`--user_data_root`). |
+| `<config dir>/logs/launcher.log` (`.log.1` past 512 KB) | The launcher's own log (`rinkside_core::launcher_log`): start, game start and exit code (named for loader failures such as `0xC0000142`, with the runtime DLL list), every notice shown, panics, the window failing to open. "Report a problem" sends its end. |
 | `<config dir>/hashes.json` | SHA-256 cache for update checks (size + mtime keyed). |
 | `<config dir>/setup.json` | Written by Setup: `{"install_dir": ...}`, so running Setup again offers to open the install. |
 | `<launcher folder>/` | Launcher, `nhl-legacy-builder`, `payload/`, `server.txt`, `README.txt`, `THIRD-PARTY-NOTICES.txt`. Self-update replaces these. |
 | `<launcher folder>/payload/manifest.toml` | Marks a packaged release and gives its version. |
-| `<install>/nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, `tunables_schema.tsv` | Game port, kept in step with the payload by the updater. |
+| `<install>/nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, `tunables_schema.tsv`, `msvcp140.dll`, `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Game port, kept in step with the payload by the updater. The four VC++ runtime DLLs are there only on a PC whose System32 runtime is missing or older than 14.44 (`updater::system_vc_runtime`). |
 | `<install>/game/_compiled/` | Unpacked game archives (loose tree). |
 | `<install>/game/_mods/` | Overlay the game serves first: `rosterpack.json`, `artpacks.json`, and the pack files. |
 | `<install>/nhl_enhancements.ini` | The game's settings (graphics, voice); the launcher Settings page edits it. |
@@ -361,8 +362,28 @@ Behaviours by feature:
   ticket goes to the game as `NHL_ONLINE_TICKET`. A failed sync does not block starting.
 - Crash reports: `upload_crash_reports` sends the oldest unsent `<install>/logs/crash_*.txt`
   (plus up to 2 MB of the session log created before the crash) to `POST /api/reports`
-  as `text/plain`, then renames the file to `.sent`. `report_problem` sends the newest
-  `.log` (up to 3 MB).
+  as `text/plain`, then renames the file to `.sent`. `report_problem` sends, installed or
+  not (signed in only): a header (`log none` when there is no game log), the launcher
+  version and Windows build, the runtime DLL list (`launcher_log::runtime_dlls`: every copy
+  of the VC++ runtime, `vulkan-1.dll` and common mod DLLs the loader could pick, game
+  folder, System32, then PATH, with file versions, plus the game folder's DLLs), the last
+  256 KB of `launcher.log`, then the newest game `.log` (up to 3 MB).
+- VC++ runtime: every Play first runs `updater::ensure_vc_runtime` in the prep job (the
+  classic-rosters start too). When System32 has all four DLLs at `VC_RUNTIME_MIN` (14.44,
+  the game's MSVC toolset) or newer, or the game folder already has them, nothing is
+  fetched; otherwise the release's copies (the manifest's `vc_runtime`) are downloaded into
+  the game folder. A failure is logged and the game starts anyway. Updates never download
+  them: they are not in `files` or `install`, so launchers from before this (which download
+  every `files` entry) don't get them either. `RINKSIDE_SYSTEM32` replaces the System32
+  folder looked in (tests). E2E: `scripts/launcher_vc_runtime_test.mjs`.
+- Game exit: `note_game_exit` logs the exit code. A loader failure (`0xC0000142`,
+  `0xC0000135`, `0xC000007B`, `0xC0000139`: the game never ran, so no game log or crash
+  report) also logs the DLL list and shows a notice pointing at Report a problem.
+- Window failure (`main.rs` `window_failed`, e.g. no WebView2 runtime): logs it, sends a
+  report with `launcher.log` right away when there is a session token, and shows a Windows
+  message box with the log path. E2E: `scripts/launcher_report_test.mjs` (a real
+  `0xC0000142` from `scripts/launcher_report_e2e`, and a bogus
+  `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
 - Rosters/pictures: `sync_rosters_now`, `start_art_sync`, `apply_pack_choices` (defers
   while the game runs or downloads write; `classic_rosters` removes both pack types).
 - Settings: `set_graphic(key, index)` writes `nhl_enhancements.ini` keys: `fps_cap`
@@ -441,7 +462,9 @@ Code: `crates/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`
   manifest means "no updates published".
 - Manifest `<channel>/manifest.json`: `{version, published, files: [{path, sha256, size}],
   install: {"payload/nhllegacy.exe": "nhllegacy.exe", "payload/rexruntime.dll": ...,
-  "payload/amd_fidelityfx_vk.dll": ..., "payload/tunables_schema.tsv": ...}}`.
+  "payload/amd_fidelityfx_vk.dll": ..., "payload/tunables_schema.tsv": ...},
+  vc_runtime: [{path: "payload/msvcp140.dll", sha256, size}, ...]}` (the VC++ runtime, only
+  fetched by `ensure_vc_runtime`; publish_update.ps1 moves those four out of `files`).
 - Files are fetched from `<channel>/<version>/<path>` (Caddy serves the `.gz` copies as
   gzip content encoding; see publisher).
 - Procedure in `run_update(server, app_dir, install, cache_file, progress, token)`:
@@ -500,10 +523,15 @@ Code: `crates/core/src/packs.rs`. Pack makers: `tools/roster_pack.py`,
 Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`), `-DevBuild`,
 `-SdkInstall`, mandatory `-BasePayload` (an earlier release's `payload\` supplying
 `ffmpeg.exe`, `ffmpeg-LICENSE.txt`, `tunables_schema.tsv`, `extractor\*`, `manifest.toml`),
-`-Server` (written to `server.txt`), `-OutDir` (`out\release`), `-Rust`, `-RustBuild`.
+`-Server` (written to `server.txt`), `-OutDir` (`out\release`), `-Rust`, `-RustBuild`,
+`-VcCrt` (the `Microsoft.VC143.CRT` folder; default: the newest under the vswhere-found VS).
 With `-Rust` it takes `rinkside.exe` (renamed `RinkSide.exe`) and `nhl-legacy-builder.exe` from
 `tools\rinkside-rs\target\release`; without it, the C++ `RinkSide.exe`, `SDL3.dll`, packager and
 DLLs. Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
+After zipping it adds the VC++ runtime the game imports (`msvcp140.dll`,
+`msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) to the staged payload:
+published as update files, not in the zip, and only fetched by PCs without a recent runtime
+(see "VC++ runtime" above). The Rust launcher, setup and installer link the CRT statically.
 Writes `payload/manifest.toml` (`[tool] version`, `sdk_version = "0.8.1"`, `port_build`,
 `runtime_dll`; `[xex] title, sha256, size_bytes` copied from the base payload; `[port] exe,
 exe_sha256`). Copies `README.online.txt` as `README.txt`, appends third-party notices, zips

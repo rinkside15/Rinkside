@@ -23,7 +23,9 @@ param(
     [string]$Server = "",  # match server URL players connect to (server.txt)
     [string]$OutDir = "out\release",
     [switch]$Rust,
-    [string]$RustBuild = "tools\rinkside-rs\target\release"
+    [string]$RustBuild = "tools\rinkside-rs\target\release",
+    # Visual C++ runtime (VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT); found with vswhere when empty.
+    [string]$VcCrt = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -125,6 +127,22 @@ $zip = Join-Path $out "$name.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
 $size = [math]::Round((Get-Item $zip).Length / 1MB)
+# The Visual C++ runtime the game and rexruntime.dll import, for PCs without a recent one:
+# in the staged payload (what publish_update.ps1 publishes) but not in the zip. The launcher
+# downloads it into the game folder before Play only when Windows' own is missing or older
+# than the game's toolset (updater::ensure_vc_runtime); the update skips it otherwise.
+# Beside the exe the loader takes it before a broken or stray system copy (0xC0000142).
+# The Rust launcher, setup and installer link the runtime statically and need none.
+if (-not $VcCrt) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vswhere -latest -products * -property installationPath
+    $VcCrt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory |
+        Sort-Object { [version]($_.Parent.Parent.Name) } | Select-Object -Last 1 -ExpandProperty FullName
+    if (-not $VcCrt) { throw "no Visual C++ redist under '$vs\VC\Redist\MSVC' - pass -VcCrt" }
+}
+foreach ($f in "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+    Copy-Item (Need "$VcCrt\$f") $payload
+}
 # Launchers from before the rename ("NHL Legacy Online.exe") update themselves by
 # name: the update (not the zip) also carries the launcher under that name; it
 # hands over to RinkSide.exe, which then removes it.

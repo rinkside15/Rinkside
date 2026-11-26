@@ -1,6 +1,6 @@
 # E2E: keyboard and mouse in the menus (src/menu_kbm.h). Boots a light copy of a build with NO
 # scripted pad, brings its window to the front and sends real key and mouse events (SendInput):
-# K (any key: PRESS START takes any button) past the title, Enter (A) through the first-run screens, then Down / S, the mouse
+# K (any key: PRESS START takes any button) past the title, Space (A) through the first-run screens, then Down / S, the mouse
 # wheel, Esc, right and left click. Each must reach the game as controller 1's buttons
 # ("[menu-kbm] controller 1 gets buttons=XXXX", NHL_MENU_KBM_LOG=1), the menu must move (the
 # screenshots before and after Down differ), and the game must not end.
@@ -89,14 +89,24 @@ try {
     Snap "boot" | Out-Null
     Key 0x4B; Start-Sleep 3; Snap "k-start" | Out-Null            # K: PRESS START takes any key
     $text = ReadLog $log
-    if ($text -notmatch "\[menu-kbm\] PRESS START left") { Key 0x4B; Start-Sleep 3 }  # the title may not take START yet
+    # A fresh profile can still be leaving the language picker when the first K arrives.
+    # Wait for the title transition before testing menu-only bindings.
+    $titleDeadline = (Get-Date).AddSeconds(30)
+    while ((ReadLog $log) -notmatch '\[menu-kbm\] PRESS START left' -and (Get-Date) -lt $titleDeadline) {
+        Key 0x4B; Start-Sleep 3
+    }
     $text = ReadLog $log
     Step "the title screen was seen (PRESS START: any button starts)" ($text -match "\[menu-kbm\] PRESS START: any button starts")
     Step "K (not a mapped key) reaches the game as Start (0010) on the title" (Got "0010")
     Step "K took the game past PRESS START" ($text -match "\[menu-kbm\] PRESS START left")
-    Key 0x0D; Start-Sleep 4; Snap "enter-a" | Out-Null            # Enter = A
-    Step "Enter reaches the game as A (1000)" (Got "1000")
-    Key 0x0D; Start-Sleep 6
+    $beforeEnter = (ReadLog $log).Length
+    Key 0x0D; Snap "enter-no-confirm" | Out-Null
+    $enterLog = (ReadLog $log).Substring($beforeEnter)
+    Step "Enter does not reach the game as A (reserved for chat)" ($enterLog -notmatch '\[menu-kbm\] controller 1 gets buttons=1000')
+    Key 0x1B  # close chat if this copy has a chat room available
+    Key 0x20; Start-Sleep 4; Snap "space-a" | Out-Null            # Space = A
+    Step "Space reaches the game as A (1000)" (Got "1000")
+    Key 0x20; Start-Sleep 6
     $before = Snap "menu"
     $d = ShotDiff (Join-Path $Dir "01_boot.png") $before
     Step "the keys took the game past the title screen ($d sample points differ)" ($d -gt 3000)

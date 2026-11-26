@@ -30,6 +30,11 @@
 // presentation never finishes cannot hold the lobby; 60 s of SITCOM age is the last resort if a
 // slot never shows In (that copy is out of step already).
 //
+// A copy whose own player skipped (its presentation was still running when sub_834D52F8 said
+// done: the local skip flag, a pad vote, the ready latch or a pause) publishes Busy without In:
+// done, but it does not start the straggler cut, so the others still watch theirs to the end, as
+// they did before the barrier. Without this one player's A press cut everyone's replay 3 s later.
+//
 // The original sub_834D52F8 still runs every time (skip votes, force-advance). A spectator
 // (observer) publishes nothing (it has no slot) and decides from the stream like the players.
 // On in online team games (nhl::online::TeamPlayGame()); NHL_STORY_BARRIER=0 off, =1 forces on.
@@ -76,7 +81,7 @@ struct Gate {
   uint32_t ready_call;  // the state update's call to sub_834D52F8 (bl + 4)
   uint32_t in, busy;    // this gate's bits in the flag word
   // One visit, for its log line and the fallback.
-  bool logged = false;
+  bool logged = false, skipped = false;
   int64_t local_ready_at = -1, all_in_at = -1, first_ready_at = -1;
 };
 
@@ -103,19 +108,20 @@ uint32_t OwnWord(uint8_t* base) {
   return REX_LOAD_U8(entry + 4) ? entry : 0;
 }
 
-void Publish(uint8_t* base, const Gate& g, bool in, bool busy) {
+// In: done; In | Busy: watching; Busy alone: skipped (done, no straggler cut).
+void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = false) {
   if (nhl::observer::On()) return;
   const uint32_t word = OwnWord(base);
   if (!word) return;
   const uint32_t old = REX_LOAD_U32(word);
   uint32_t v = old & ~(g.in | g.busy);
-  if (in) v |= g.in | (busy ? g.busy : 0);
+  if (in) v |= skipped ? g.busy : g.in | (busy ? g.busy : 0);
   if (v != old) REX_STORE_U32(word, v);
 }
 
 struct Staged {
   bool all_in = false, any_busy = false, any_ready = false;  // any_ready: a slot In and not Busy
-  uint32_t busy_mask = 0;
+  uint32_t busy_mask = 0, skipped_mask = 0;
 };
 
 Staged ReadStaged(uint8_t* base, const Gate& g) {
@@ -128,11 +134,15 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
     if (!REX_LOAD_U8(entry + 4)) continue;
     any = true;
     const uint32_t flags = REX_LOAD_U32(entry);
-    if (!(flags & g.in)) all = false;
-    if (flags & g.busy) {
+    const bool in = flags & g.in, busy = flags & g.busy;
+    if (!in && !busy) {
+      all = false;
+    } else if (!in) {
+      s.skipped_mask |= 1u << i;
+    } else if (busy) {
       s.any_busy = true;
       s.busy_mask |= 1u << i;
-    } else if (flags & g.in) {
+    } else {
       s.any_ready = true;
     }
   }
@@ -143,7 +153,7 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
 // Out of the gate's state: its bits off, the next visit starts over.
 void Leave(uint8_t* base, Gate& g) {
   Publish(base, g, false, false);
-  g.logged = false;
+  g.logged = g.skipped = false;
   g.local_ready_at = g.all_in_at = g.first_ready_at = -1;
 }
 
@@ -222,6 +232,10 @@ extern "C" REX_FUNC(sub_8330D460) {
 // sub_834D52F8(ScriptsManager): presentation scripts done. Only the gated states' calls change.
 extern "C" REX_FUNC(sub_834D52F8) {
   const uint32_t lr = uint32_t(ctx.lr);
+  const uint32_t scripts = ctx.r3.u32;
+  // The original's own "scripts running" test (bytes +1004 / +1384, bit 0x80). Done while they
+  // were running is a skip; done with them idle is the presentation's own end.
+  const bool running = ((REX_LOAD_U8(scripts + 1004) | REX_LOAD_U8(scripts + 1384)) & 0x80) != 0;
   __imp__sub_834D52F8(ctx, base);
   if (!On()) return;
   const uint32_t state = REX_LOAD_U32(kSitcom);
@@ -231,8 +245,12 @@ extern "C" REX_FUNC(sub_834D52F8) {
     if (state != g.state || lr != g.ready_call) continue;
     const bool local = (ctx.r3.u32 & 0xFF) != 0;
     const uint32_t index = nhl::probe::StreamIndex();
-    if (local && g.local_ready_at < 0) g.local_ready_at = index;
-    Publish(base, g, true, !local);
+    if (local && g.local_ready_at < 0) {
+      g.local_ready_at = index;
+      g.skipped = running;
+      if (running) REXLOG_INFO("[story-barrier] {}: skipped here at index {}", g.name, index);
+    }
+    Publish(base, g, true, !local, g.skipped);
     const Staged s = ReadStaged(base, g);
     // The fallback counts records from the first one where every slot shows In: that record is
     // the same on every copy (the SITCOM age is not: copies can enter a state on different
@@ -249,8 +267,8 @@ extern "C" REX_FUNC(sub_834D52F8) {
       g.logged = true;
       REXLOG_INFO("[story-barrier] {}: local ready at index {}, all in at {}, all ready at index {}{}", g.name,
                   g.local_ready_at, g.all_in_at, index,
-                  stragglers ? fmt::format(" (first ready at {}, busy slots {:03X} cut)", g.first_ready_at,
-                                           s.busy_mask)
+                  stragglers ? fmt::format(" (first ready at {}, busy slots {:03X} cut, skipped {:03X})",
+                                           g.first_ready_at, s.busy_mask, s.skipped_mask)
                   : fallback ? fmt::format(" (fallback, busy slots {:03X})", s.busy_mask)
                              : "");
     }

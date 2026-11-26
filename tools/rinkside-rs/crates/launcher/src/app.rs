@@ -18,7 +18,7 @@ use rinkside_core::config::Config;
 use rinkside_core::game_settings::GameSettings;
 use rinkside_core::http::{self, Body, HttpResult};
 use rinkside_core::runner::{self, Runner};
-use rinkside_core::{launch, mover, packs, paths, updater};
+use rinkside_core::{launch, launcher_log, mover, packs, paths, updater};
 
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
@@ -59,6 +59,22 @@ struct LaunchPrep {
     ticket: String,
     /// The server turned the game ticket down: a newer release is out (why, to show).
     outdated: String,
+    /// The Visual C++ runtime downloaded into the game folder: DLLs fetched (0 when Windows
+    /// already has a recent one), or why it couldn't be (`updater::ensure_vc_runtime`).
+    runtime: Result<usize, String>,
+}
+
+impl LaunchPrep {
+    fn new() -> Self {
+        LaunchPrep {
+            result: HttpResult::done(String::new()),
+            updated: false,
+            art_error: String::new(),
+            ticket: String::new(),
+            outdated: String::new(),
+            runtime: Ok(0),
+        }
+    }
 }
 
 pub struct App {
@@ -89,6 +105,8 @@ pub struct App {
     launch_env: BTreeMap<String, String>,
     /// Whether the game being started goes online (Play online) or not (Play offline).
     launch_online: bool,
+    /// The game being started uses the game's own rosters (no syncs: `start_game_classic`).
+    launch_classic: bool,
     stats: Job<HttpResult>,
     stats_for: Option<String>,
     friends: Job<HttpResult>,
@@ -137,6 +155,8 @@ pub struct App {
     install: Arc<Mutex<InstallState>>,
     install_failure: String,
     game: Option<Child>,
+    /// When the game was started; taken when its exit is logged (`note_game_exit`).
+    game_started: Option<Instant>,
 
     settings: Option<GameSettings>,
     settings_for: String,
@@ -209,6 +229,7 @@ impl App {
             launch: Job::default(),
             launch_env: BTreeMap::new(),
             launch_online: false,
+            launch_classic: false,
             stats: Job::default(),
             stats_for: None,
             friends: Job::default(),
@@ -244,6 +265,7 @@ impl App {
             install: Arc::default(),
             install_failure: String::new(),
             game: None,
+            game_started: None,
             settings: None,
             settings_for: String::new(),
             settings_at: Instant::now(),
@@ -259,6 +281,7 @@ impl App {
 
     fn toast(&mut self, text: impl Into<String>) {
         self.toast = text.into();
+        launcher_log::line(format!("notice: {}", self.toast));
         self.toast_at = Instant::now();
     }
 
@@ -599,8 +622,16 @@ impl App {
         if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
             return;
         }
+        // Every start first makes sure the game has a Visual C++ runtime: Windows' own when
+        // it's recent enough (nothing downloaded), else the release's, into the game folder.
+        let (server, install, update_token) = (self.cfg.server.clone(), self.install_path(), self.cfg.token.clone());
+        self.launch_classic = self.cfg.classic_rosters;
         if self.cfg.classic_rosters {
-            self.start_game_classic();
+            self.launch_online = false;
+            self.launch.run(move || LaunchPrep {
+                runtime: updater::ensure_vc_runtime(&server, &install, &update_token),
+                ..LaunchPrep::new()
+            });
             return;
         }
         if online && self.cfg.token.is_empty() {
@@ -619,7 +650,6 @@ impl App {
         }
         self.launch_env = env;
         self.launch_online = online;
-        let (server, install) = (self.cfg.server.clone(), self.install_path());
         let token = if online { self.cfg.token.clone() } else { String::new() };
         let (art, options) = (self.cfg.wants_art(), self.cfg.art_options());
         // Online is only for the newest release (everyone in a game runs the same build).
@@ -629,13 +659,8 @@ impl App {
         done.store(0, Ordering::Relaxed);
         total.store(0, Ordering::Relaxed);
         self.launch.run(move || {
-            let mut prep = LaunchPrep {
-                result: HttpResult::done(String::new()),
-                updated: false,
-                art_error: String::new(),
-                ticket: String::new(),
-                outdated: String::new(),
-            };
+            let mut prep = LaunchPrep::new();
+            prep.runtime = updater::ensure_vc_runtime(&server, &install, &update_token);
             // Every game starts with the server's rosters, and its pictures
             // unless turned off (only what changed is downloaded).
             if art {
@@ -674,15 +699,61 @@ impl App {
     fn start_game_classic(&mut self) {
         match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
             Ok(child) => {
-                self.game = Some(child);
+                self.game_spawned(child);
                 self.toast("Game started offline with the game's own 2014-15 rosters");
             }
             Err(e) => self.toast(e),
         }
     }
 
+    fn game_spawned(&mut self, child: Child) {
+        launcher_log::line(format!("game started: {} (pid {})", self.cfg.game_path().display(), child.id()));
+        self.game = Some(child);
+        self.game_started = Some(Instant::now());
+    }
+
+    /// Logs how the game ended. A game Windows couldn't start (0xC0000142: a DLL failed to
+    /// load) writes no log and no crash report, so this line is the only trace of it: the
+    /// notice points at "Report a problem", which sends it.
+    fn note_game_exit(&mut self) {
+        if self.game_started.is_none() {
+            return;
+        }
+        let Some(status) = self.game.as_mut().and_then(|c| c.try_wait().ok().flatten()) else { return };
+        let ran = self.game_started.take().map(|t| t.elapsed()).unwrap_or_default();
+        let Some(code) = status.code() else {
+            launcher_log::line(format!("game ended after {:.1} s: {status}", ran.as_secs_f32()));
+            return;
+        };
+        let code = code as u32;
+        let meaning = launcher_log::exit_code_text(code).unwrap_or("");
+        launcher_log::line(format!("game ended after {:.1} s with code {code:#010X} {meaning}", ran.as_secs_f32()));
+        if launcher_log::is_startup_failure(code) {
+            launcher_log::line(format!(
+                "runtime DLLs ({}):
+{}",
+                launcher_log::os_version(),
+                launcher_log::runtime_dlls(&self.install_path())
+            ));
+            self.toast(format!(
+                "The game couldn't start (error {code:#010X}: {}). Press Report a problem to send the details.",
+                meaning.split(": ").nth(1).unwrap_or("Windows couldn't load it")
+            ));
+        }
+    }
+
     fn finish_game_start(&mut self) {
         let Some(prep) = self.launch.take() else { return };
+        match &prep.runtime {
+            Ok(0) => {}
+            Ok(n) => launcher_log::line(format!("downloaded {n} Visual C++ runtime DLLs into the game folder")),
+            // Started anyway: an older runtime Windows has may still do.
+            Err(e) => launcher_log::line(format!("couldn't download the Visual C++ runtime: {e}")),
+        }
+        if self.launch_classic {
+            self.start_game_classic();
+            return;
+        }
         if self.launch_online && self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
             return;
@@ -718,7 +789,7 @@ impl App {
         let online = self.launch_online;
         match launch::start_game(&self.cfg, &self.launch_env) {
             Ok(child) => {
-                self.game = Some(child);
+                self.game_spawned(child);
                 if online {
                     self.toast(format!("Game started{note} - go to Online Versus"));
                 } else {
@@ -744,6 +815,7 @@ impl App {
     /// session that crashed); marks it sent (".sent") once the server has it. One at a time:
     /// the next goes on the next tick.
     fn upload_crash_reports(&mut self) {
+        self.note_game_exit();
         let running = self.game_running();
         if self.game_was_running && !running {
             self.crash_scan = true;
@@ -817,30 +889,34 @@ impl App {
         });
     }
 
+    /// Sends the end of the launcher's log (game starts and exits, errors: logs/launcher.log in
+    /// the settings folder), the runtime DLLs the game would load, and the end of the newest
+    /// game log. Works with no game log too: a game that never started (0xC0000142) or an
+    /// install that failed leaves only the launcher's.
     fn report_problem(&mut self) {
-        if self.report.busy() || self.cfg.token.is_empty() || !self.cfg.installed() {
+        if self.report.busy() || self.cfg.token.is_empty() {
             return;
         }
-        let Some(log) = self.newest_game_log() else {
-            self.toast("No game log yet - play first, then report");
-            return;
-        };
-        let Ok(mut text) = std::fs::read(&log) else {
-            self.toast("No game log yet - play first, then report");
-            return;
-        };
-        const MAX: usize = 3 << 20; // the end of the log is what matters
-        if text.len() > MAX {
-            text.drain(..text.len() - MAX);
-        }
+        let log = if self.cfg.installed() { self.newest_game_log() } else { None };
         let mut body = format!(
-            "launcher: user {}, server {}, log {}\n",
+            "launcher: user {}, server {}, log {}
+",
             self.cfg.username,
             self.cfg.server,
-            log.file_name().unwrap_or_default().to_string_lossy()
+            log.as_ref().and_then(|l| l.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "none".into())
         )
         .into_bytes();
-        body.extend(text);
+        let install = if self.cfg.installed() { Some(self.install_path()) } else { None };
+        body.extend(launcher_log::report_section(install.as_deref()).bytes());
+        if let Some(text) = log.and_then(|l| std::fs::read(l).ok()) {
+            const MAX: usize = 3 << 20; // the end of the log is what matters
+            let start = text.len().saturating_sub(MAX);
+            body.extend(b"
+--- game log ---
+");
+            body.extend(&text[start..]);
+        }
+        launcher_log::line("report sent");
         let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
         self.report.run(move || {
             http::request("POST", &server, "/api/reports", Body::Raw(&body, "text/plain; charset=utf-8"), &token)
