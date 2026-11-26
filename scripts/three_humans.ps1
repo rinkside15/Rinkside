@@ -34,7 +34,8 @@
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
-#                    watch them to the end (src/online/story_barrier.cpp: a skip must not cut the others').
+#                    watch them to the end. Player1 must keep watching too until everyone votes or the
+#                    presentation ends naturally. Without this switch all three vote and skip together.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -148,11 +149,22 @@ function LeaveMatchAll {
     foreach ($n in 1..3) {
         $back[$n] = LogSize $n
         for ($try = 1; ; $try++) {
-            # A short tap can fall between the light copies' frames: hold it, and again until the menu shows.
+            # A tap, as otp_match.ps1 does (a 400 ms hold never opened the online pause menu in a
+            # match, 2026-11-23), and again until the menu shows. A stoppage as a player pauses makes
+            # it the game's shared pause instead (full pause screen for both teams, ~30 s, the menu
+            # never opens): wait that out and try again.
             $at = LogSize $n
-            for ($press = 1; (LogFrom $n $at) -notmatch "Flow menu change: true"; $press++) {
+            $menu = "\[asset-open\] \S*\\limitedpausemenu\.big|Flow menu change: true"
+            $shared = "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|"
+            for ($press = 1; (LogFrom $n $at) -notmatch $menu; $press++) {
                 if ($press -gt 6) { Shots "99_stuck"; throw "Player$n's pause menu never opened" }
-                Send $n @("START 400", "wait 1500", "shot p_05_pause_$press")
+                if ((LogFrom $n $at) -match $shared) {
+                    Say "a stoppage made it the shared pause: waiting it out"
+                    Until "the shared pause ended" 45 { (LogFrom $n $at) -match "$shared[\s\S]*Handle_OnlineOverlay :: sAction = HIDE" }
+                    Pause 3
+                    $at = LogSize $n
+                }
+                Send $n @("START", "wait 1500", "shot p_05_pause_$press")
                 Pause 4
             }
             Say "Player$n in the pause menu"
@@ -377,7 +389,9 @@ try {
             Send 2 @("A"); if (-not $P3Idle) { Send 3 @("A") }   # captains: Ready Team
             Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 $(if ($P3Goalie) { 'G' } else { 'C' })), captains ready"
         }
-        $end = $clock.Elapsed.TotalSeconds + 150; $skip = 0; $loaded = $false; $played = $false
+        # With a single voter the full presentation runs. Low-resource copies can
+        # render it below realtime, so give that case more time without advancing it.
+        $end = $clock.Elapsed.TotalSeconds + $(if ($OnlyP1Skips) { 360 } else { 150 }); $skip = 0; $loaded = $false; $played = $false
         while ($clock.Elapsed.TotalSeconds -lt $end) {
             $down = Down
             if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
@@ -390,8 +404,20 @@ try {
             if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
             Pause 1
         }
+        # Faceoff entry precedes the puck drop. Slow rendering can spend the
+        # entire old play budget in that countdown, yielding no live samples.
+        $live = $false
+        if ($played) {
+            $liveEnd = [Math]::Min($Budget - $PlaySeconds - 5, $clock.Elapsed.TotalSeconds + 180)
+            while ($clock.Elapsed.TotalSeconds -lt $liveEnd -and -not (Down).Count) {
+                $live = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -notmatch '\[probe\] live play started' }).Count -eq 0
+                if ($live) { Say "live play started on every copy"; break }
+                Start-Sleep -Seconds 1
+            }
+        }
+        Verdict "every copy reached live play" $live
         # Play on (the copies skate their CPUs and humans with no input) and stay identical.
-        $playEnd = $clock.Elapsed.TotalSeconds + $(if ($played) { $PlaySeconds } else { 0 })
+        $playEnd = $clock.Elapsed.TotalSeconds + $(if ($live) { $PlaySeconds } else { 0 })
         while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
         $down = Down
         Shots "04_end"
@@ -399,6 +425,17 @@ try {
         Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
         Verdict "All players are done loading" $loaded
         Verdict "play started" $played
+        foreach ($n in 1..3) {
+            $presentation = LogFrom $n $mFrom[$n]
+            $unanimous = $presentation -match '\[story-barrier\].*unanimous skip'
+            if ($OnlyP1Skips) {
+                Verdict "Player${n}: one voter cannot skip everyone's presentation" (-not $unanimous)
+                $castVote = $presentation -match '\[story-barrier\].*: skip vote at index'
+                Verdict "Player${n}: expected skip voter" ($castVote -eq ($n -eq 1))
+            } else {
+                Verdict "Player${n}: all-player skip vote observed" $unanimous
+            }
+        }
         # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
@@ -454,16 +491,34 @@ try {
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue
     # The copies' per-tick digests, each against Player1's, from kickoff (tools\digest_compare.py).
     $digests = @(1..3 | ForEach-Object { Get-ChildItem (Join-Path $ol "p$_") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 })
+    foreach ($n in 1..3) {
+        $digest = Get-ChildItem (Join-Path $ol "p$n") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($digest) { Copy-Item -LiteralPath $digest.FullName -Destination (Join-Path $Out "probe_p$n.csv") -Force }
+    }
     if ($ok -and @($digests | Where-Object { $_ }).Count -eq 3) {
         foreach ($n in 2, 3) {
             $file = Join-Path $Out "digest_p1_p$n.txt"
-            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName | Set-Content $file
-            $text = Get-Content $file
-            $first = $text | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
-            $kick = $text | Select-String -Pattern "kickoff: (\d+)" | Select-Object -First 1
-            $same = [bool]($text -match "identical on every") -or ($kick -and -not @($text | Select-String -Pattern "^\s+(\d+)\.\.\d+: DIFFER" |
-                Where-Object { [int]$_.Matches[0].Groups[1].Value -ge [int]$kick.Matches[0].Groups[1].Value }).Count)
-            Verdict "Player1 and Player$n identical from kickoff ($(Split-Path $file -Leaf))" $same $(if ($first) { $first.Line })
+            # Queue removals can differ during SYNCHING. Align only when the
+            # opening checkpoints identify the same faceoff and wire record.
+            $pattern = '\[c1\] captured: X (\d+) \(seq (\d+)\).* ordinal (\d+) '
+            $a = Get-Content (Join-Path $Out 'nhllegacy_p1.log') | Select-String $pattern | Select-Object -First 1
+            $b = Get-Content (Join-Path $Out "nhllegacy_p$n.log") | Select-String $pattern | Select-Object -First 1
+            $offset = 0
+            if ($a -and $b -and $a.Matches[0].Groups[2].Value -eq $b.Matches[0].Groups[2].Value -and
+                $a.Matches[0].Groups[3].Value -eq $b.Matches[0].Groups[3].Value) {
+                $offset = [int]$a.Matches[0].Groups[1].Value - [int]$b.Matches[0].Groups[1].Value
+            }
+            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName "--index-offset-b=$offset" | Set-Content $file
+            # X is a local removal count, and its offset can change after a
+            # native alignment frame. Keep that report, but judge actual live
+            # state by the restored native game tick, requiring useful coverage.
+            $liveFile = Join-Path $Out "digest_live_p1_p$n.txt"
+            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName --live-game-time | Set-Content $liveFile
+            $liveText = Get-Content $liveFile
+            $coverage = $liveText | Select-String 'common ticks: (\d+)' | Select-Object -First 1
+            $liveSame = $coverage -and [int]$coverage.Matches[0].Groups[1].Value -ge 30 -and
+                [bool]($liveText -match 'identical on every common tick')
+            Verdict "Player1 and Player$n identical at live game times ($(Split-Path $liveFile -Leaf))" $liveSame
         }
     } elseif ($ok) { Verdict "every copy wrote probe digests" $false }
     Verdict "run completed" $ok
@@ -471,4 +526,4 @@ try {
     Add-Content -Path $summary -Value (@("", "result: $(if ($pass) { 'PASS' } else { 'FAIL' }) in $([int]$clock.Elapsed.TotalSeconds) s") + $verdicts)
     Write-Host "[three-humans] result: $(if ($pass) { 'PASS' } else { 'FAIL' }) ($summary)"
 }
-if (-not $ok) { exit 1 }
+if (-not $ok -or -not $pass) { exit 1 }

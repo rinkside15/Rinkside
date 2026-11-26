@@ -643,3 +643,10 @@ listed). The next game start picks the files up through the `_mods` overlay (sec
 - A generated-patch failure serves the stock movie silently except for a log warning; check `[branding]` / `[spectate-ui]` / `[menu-speed]` lines.
 - `WithoutAutosaveNotice` reads `_compiled` only, not `_mods`.
 - Nothing here was exercised by this documentation pass; statements are from code and comments (anything marked "inferred" or "(unknown)" is not).
+
+## Disc inspection companion
+
+See [ISO inspection](iso-inspection.md) for the supplied disc's file ranges and
+the addressed Ghidra language study. It distinguishes picker service
+`0x83D9431C` from setter service `0x83D9447C`, and records the remaining
+uncertainty around region-based picker visibility.

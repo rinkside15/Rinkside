@@ -580,9 +580,10 @@ public sealed class ObserverStream
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
         _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
-        if (agree && checkpoint.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
+        if (agree && checkpoint.Length >= 32 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
         {
-            var first = FirstCheckpoint(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), checkpoint);
+            var ordinal = BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(20));
+            var first = FirstCheckpoint(ordinal, checkpoint);
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {first.Length}\n"));
             await stream.WriteAsync(first);
         }
@@ -593,16 +594,18 @@ public sealed class ObserverStream
         tcp.Close();
     }
 
-    // The first checkpoint taken for each faceoff X (the agreement's answer); the newest 32 kept.
-    private readonly Dictionary<uint, byte[]> _firstByX = new();
+    // Local queue removals and producer sequence can differ during presentations.
+    // The milestone archive belongs to the faceoff ordinal, not that input header.
+    // Original checkpoint indices remain intact for spectators.
+    private readonly Dictionary<uint, byte[]> _firstByFaceoff = new();
 
-    private byte[] FirstCheckpoint(uint x, byte[] checkpoint)
+    private byte[] FirstCheckpoint(uint faceoff, byte[] checkpoint)
     {
-        lock (_firstByX)
+        lock (_firstByFaceoff)
         {
-            if (_firstByX.TryGetValue(x, out var first)) return first;
-            _firstByX[x] = checkpoint;
-            if (_firstByX.Count > 32) _firstByX.Remove(_firstByX.Keys.Min());
+            if (_firstByFaceoff.TryGetValue(faceoff, out var first)) return first;
+            _firstByFaceoff[faceoff] = checkpoint;
+            if (_firstByFaceoff.Count > 32) _firstByFaceoff.Remove(_firstByFaceoff.Keys.Min());
             return checkpoint;
         }
     }

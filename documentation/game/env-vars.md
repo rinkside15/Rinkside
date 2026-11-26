@@ -188,6 +188,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FIND_STRING` | Dev: `<text>` logs where the game image holds that text | `src/online/online.cpp` |
 | `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `src/online/online.cpp` |
 | `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `src/online/probe.cpp`, `src/online/probe_digest.cpp`, `src/online/c1.h`, `src/online/observer.cpp` |
+| `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `src/online/probe_digest.cpp` |
 | `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `src/online/c1_capture.cpp` |
 | `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `src/online/c1_capture.cpp`, `src/online/observer_join.cpp` |
 | `NHL_C1_TEST_SKEW` | `<hexaddr>[:<hexmask>]`: test skew of the gameplay LCG at a tick | `src/online/c1_capture.cpp` |

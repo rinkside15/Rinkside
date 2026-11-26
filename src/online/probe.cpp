@@ -229,6 +229,10 @@ void EndATick(uint8_t* base) {
   g_in_play.store(game && REX_LOAD_U32(game + 0x2C) == 1);
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   const bool live = ReadPlayState(base).live();
+  static bool was_live = false;
+  if (live && !was_live)
+    REXLOG_INFO("[probe] live play started at index {} game time {}", g_index.load(), REX_LOAD_U32(0x83C875B0));
+  was_live = live;
   nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0, a, live);
   if (!g_watching.exchange(true)) std::thread(Watch).detach();
 }

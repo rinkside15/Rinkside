@@ -27,6 +27,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 | SIGABRT guest-context tap (`nullcall_ctx.txt`) | `src/diag_hooks.cpp`, `AbortContextTap` (installed at static init; superseded by `crash_report.cpp` when that is installed, see "crash_report") |
 | Player crash reports (`logs/crash_<UTC>.txt`) | `src/crash_report.cpp`, `nhl::crash::Install` |
 | Menu latency / pacing event log | `src/menu_probe.cpp`, `src/menu_probe.h` (`NHL_MENU_PROBE`) |
+| Online match loading stalls before the first A tick | `src/online/versus_repeat.cpp`, `sub_828AD300`: `[match-load]` stage/pass/wait log, enabled during online-game loading; unchanged native gate result, ten-second wait updates |
 | Engine tunable (`gXxx`) catalog and live values | `src/tunable_registry_dump.h` (`NHL_DUMP_TUNABLES`, `NHL_DUMP_TUNABLES_RUNTIME`) |
 | Overall-rating weight dump, guest image dump, anim scan | `src/nhllegacy_app.h` `LaunchModule` (`NHL_DUMP_OVERALL_WEIGHTS`, `NHL_DUMP_IMAGE`, `NHL_ANIM_DECODE`) |
 | Favourite-team TV tile bridge + trace | `src/favorite_team_probe.cpp` (`NHL_FAVORITE_TILE_TRACE`) |
@@ -512,3 +513,15 @@ UI/front end timing only.
 | `tunable_registry.*`, `tunable_values_runtime.*`, `tunables_catalog.json`, `overall_weights_*.txt`, `guest_image_dump.bin`, `anim_scan_report.txt` | startup dump modes (`NHL_DUMP_*`, `NHL_ANIM_DECODE`) |
 | `NHL_MIX_DUMP` / `NHL_MIX_STAMPS` / `NHL_VOICE_DUMP` / `NHL_AUDIO_GAINLOG` paths | `src/audio_probe.cpp` |
 | `replay_frame.png`, `live_frame.png`, `gpu_trace/...` | renderer capture and replay modes ([env-vars.md](env-vars.md), [../renderer.md](../renderer.md)) |
+
+`NHL_PROBE_INPUT_TRACE=1` with `NHL_PROBE=1` logs `[probe-input]` for the
+first 32 live A ticks per match: AD+0xA8 game time, local record index, main-RNG
+state hash and the current 0xFC-byte OCUQ record in hex. It is read-only and
+bounded; off by default. Use it to distinguish differing consumed inputs from
+state drift when opening archives and placement already agree. Raw bytes include
+record header/counts as well as flags/pads, so compare their layout before treating
+a byte difference as gameplay input divergence.
+
+With `NHL_PROBE=1`, `[probe] live play started at index ... game time ...` marks
+actual GAME_ON with physics active, rather than the earlier faceoff entry.
+The E2E rigs use this to avoid empty gameplay coverage on slow-rendering clients.
