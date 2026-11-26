@@ -3,7 +3,8 @@
 Goal: the E2E rigs in `scripts/` find bugs quickly and efficiently, unattended. This page is the plan to get
 there: what to build, in order, rated. Importance (1-5): how much it helps find or fix bugs. Ease (1-5, 5 = easy):
 estimates from reading the code, not measured. Tick items off here as they land, and describe what was built in
-[testing-and-rigs.md](testing-and-rigs.md).
+[testing-and-rigs.md](testing-and-rigs.md). The reasoning and technical notes for every item are in
+[test-optimization-guide.md](test-optimization-guide.md).
 
 ## Why (state on 2026-11-26)
 
