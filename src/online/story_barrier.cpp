@@ -17,9 +17,9 @@
 // (NhlLocal *0x83D18BEC +0x1C0 + 8 x slot, the word the game's own SYNCHING 0x10 travels in): a
 // gate's In bit while it is in that state, its Busy bit while its own presentation is not done.
 // The readiness the state consumes is replaced by what the record being simulated shows (the
-// staged flags, NHLInputSystem *0x83D18BE8 +0x14): every valid slot shows In and none shows Busy.
+// staged flags, NHLInputSystem *0x83D18BE8 +0x14): everyone naturally done or everyone voted skip.
 // Every copy reads the same record, its own entry included, so all leave on the same record. A
-// gate's two bits travel in the same word, so a slot's In never arrives without its current Busy,
+// gate's two bits travel in the same word, so a slot's readiness and vote arrive together,
 // and each gate has its own pair so STORYTELLER's bits cannot open PRE_FACEOFF early.
 //
 // Bits 0x10000000-0x80000000: no constant passed to the flag functions 0x8360D068-0x8360EFA0
@@ -30,10 +30,9 @@
 // presentation never finishes cannot hold the lobby; 60 s of SITCOM age is the last resort if a
 // slot never shows In (that copy is out of step already).
 //
-// A copy whose own player skipped (its presentation was still running when sub_834D52F8 said
-// done: the local skip flag, a pad vote, the ready latch or a pause) publishes Busy without In:
-// done, but it does not start the straggler cut, so the others still watch theirs to the end, as
-// they did before the barrier. Without this one player's A press cut everyone's replay 3 s later.
+// A player's skip request publishes Busy without In as a latched vote. The native skip
+// predicate is held false until every valid staged slot votes, so everyone keeps watching
+// until a unanimous skip or natural completion. Votes never start the straggler cut.
 //
 // The original sub_834D52F8 still runs every time (skip votes, force-advance). A spectator
 // (observer) publishes nothing (it has no slot) and decides from the stream like the players.
@@ -56,6 +55,9 @@
 #include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_834D52F8);
+REX_EXTERN(__imp__sub_8330C9B0);
+REX_EXTERN(__imp__sub_8330D000);
+REX_EXTERN(__imp__sub_8360DAD8);
 
 namespace {
 
@@ -90,6 +92,11 @@ Gate g_gates[] = {
     {"PRE_FACEOFF", 0x1, 0x8330D298, 0x40000000, 0x80000000},  // sub_8330D278
 };
 
+// Only the readiness call inside a gated state changes the native skip predicate.
+thread_local Gate* g_skip_gate = nullptr;
+bool g_sync_members_seen = false, g_sync_wait_logged = false;
+uint32_t g_sync_members = 0;
+
 bool On() {
   static const int forced = [] {
     const char* v = std::getenv("NHL_STORY_BARRIER");
@@ -108,7 +115,7 @@ uint32_t OwnWord(uint8_t* base) {
   return REX_LOAD_U8(entry + 4) ? entry : 0;
 }
 
-// In: done; In | Busy: watching; Busy alone: skipped (done, no straggler cut).
+// In: naturally done; In | Busy: watching; Busy alone: skip vote (keeps watching).
 void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = false) {
   if (nhl::observer::On()) return;
   const uint32_t word = OwnWord(base);
@@ -121,6 +128,7 @@ void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = fa
 
 struct Staged {
   bool all_in = false, any_busy = false, any_ready = false;  // any_ready: a slot In and not Busy
+  bool all_skipped = false;
   uint32_t busy_mask = 0, skipped_mask = 0;
 };
 
@@ -128,17 +136,20 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
   Staged s;
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   if (!input) return s;
-  bool any = false, all = true;
+  bool any = false, all = true, all_skipped = true;
   for (uint32_t i = 0; i < 12; ++i) {
     const uint32_t entry = input + 0x14 + 8 * i;
     if (!REX_LOAD_U8(entry + 4)) continue;
     any = true;
     const uint32_t flags = REX_LOAD_U32(entry);
     const bool in = flags & g.in, busy = flags & g.busy;
+    if (in || !busy) all_skipped = false;
     if (!in && !busy) {
       all = false;
     } else if (!in) {
       s.skipped_mask |= 1u << i;
+      s.any_busy = true;  // a vote keeps watching until everyone votes
+      s.busy_mask |= 1u << i;
     } else if (busy) {
       s.any_busy = true;
       s.busy_mask |= 1u << i;
@@ -147,6 +158,7 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
     }
   }
   s.all_in = any && all;
+  s.all_skipped = any && all_skipped;
   return s;
 }
 
@@ -187,11 +199,54 @@ void StoryBarrierMatchStart(uint8_t* base) {
   for (Gate& g : g_gates) Leave(base, g);
   g_holding = false;
   g_held_from = 0;
+  g_sync_members_seen = g_sync_wait_logged = false;
+  g_sync_members = 0;
+}
+
+// SYNCHING entry publishes native 0x200. Readiness 0x10 is also used by other
+// barriers, so seeing it alone does not identify this SYNCHING visit.
+extern "C" REX_FUNC(sub_8330D000) {
+  g_sync_members_seen = g_sync_wait_logged = false;
+  g_sync_members = 0;
+  __imp__sub_8330D000(ctx, base);
+}
+
+extern "C" REX_FUNC(sub_8360DAD8) {
+  // Only sub_8330D2C8's all-ready query changes; frame skipping and all other
+  // callers retain the original result. Spectators use their checkpoint path.
+  const bool gated = uint32_t(ctx.lr) == 0x8330D304 && ctx.r4.u32 == 0x10 &&
+                     nhl::online::TeamPlayGame() && On() && !nhl::observer::On();
+  const uint32_t entries = ctx.r3.u32;
+  __imp__sub_8360DAD8(ctx, base);
+  if (!gated) return;
+  uint32_t valid = 0, members = 0;
+  for (uint32_t i = 0; i < 12; ++i) {
+    const uint32_t entry = entries + 8 * i;
+    if (!REX_LOAD_U8(entry + 4)) continue;
+    valid |= 1u << i;
+    if (REX_LOAD_U32(entry) & 0x200) members |= 1u << i;
+  }
+  if (valid & ~g_sync_members) g_sync_members_seen = false;
+  if (!g_sync_members_seen && valid && members == valid) {
+    g_sync_members_seen = true;
+    g_sync_members = valid;
+    REXLOG_INFO("[story-barrier] SYNCHING: all players entered at index {} (slots {:03X})",
+                nhl::probe::StreamIndex(), valid);
+  }
+  if (!g_sync_members_seen) {
+    if ((ctx.r3.u32 & 0xFF) && !g_sync_wait_logged) {
+      g_sync_wait_logged = true;
+      REXLOG_INFO("[story-barrier] SYNCHING: held early ready at index {} (entered {:03X}, valid {:03X})",
+                  nhl::probe::StreamIndex(), members, valid);
+    }
+    ctx.r3.u64 = 0;
+  }
 }
 
 extern "C" REX_FUNC(sub_82E268C0) {
   const uint32_t game = ctx.r3.u32;
-  const uint32_t cur = REX_LOAD_U32(game + 0x2C), req = REX_LOAD_U32(game + 0x30);
+  const uint32_t cur = REX_LOAD_U32(game + 0x2C);
+  const uint32_t req = REX_LOAD_U32(game + 0x30);
   const uint32_t state = REX_LOAD_U32(kSitcom);
   const bool gated = state == g_gates[0].state || state == g_gates[1].state;
   if (On() && gated && cur == 2 && req != 2 && req != 3) {
@@ -230,13 +285,44 @@ extern "C" REX_FUNC(sub_8330D460) {
 }
 
 // sub_834D52F8(ScriptsManager): presentation scripts done. Only the gated states' calls change.
+// sub_8330C9B0 tests the local skip request before the readiness function calls
+// sub_834CCF50 / sub_834D51B8 to end scripts. Gate here, before those side effects.
+extern "C" REX_FUNC(sub_8330C9B0) {
+  const bool gated = g_skip_gate && uint32_t(ctx.lr) == 0x834D536C;
+  constexpr uint32_t kPresentationReady = 0x01000000;
+  const uint32_t before = gated ? REX_LOAD_U32(kSitcom + 0x24) : 0;
+  __imp__sub_8330C9B0(ctx, base);
+  if (!gated) return;
+  const bool requested = (ctx.r3.u32 & 0xFF) != 0;
+  if (requested && !nhl::observer::On() && !g_skip_gate->skipped) {
+    g_skip_gate->skipped = true;
+    REXLOG_INFO("[story-barrier] {}: skip vote at index {}", g_skip_gate->name,
+                nhl::probe::StreamIndex());
+  }
+  const bool allowed = ReadStaged(base, *g_skip_gate).all_skipped;
+  // The native predicate consumes local requests AND clears this ready latch
+  // (0x8330CAD0). Consume the request normally, but defer the latch side effect
+  // with the skip result. Otherwise one voter changes the native state early.
+  const uint32_t flags = REX_LOAD_U32(kSitcom + 0x24);
+  if (allowed) REX_STORE_U32(kSitcom + 0x24, flags & ~kPresentationReady);
+  else if (requested)
+    REX_STORE_U32(kSitcom + 0x24, (flags & ~kPresentationReady) | (before & kPresentationReady));
+  ctx.r3.u64 = allowed ? 1 : 0;
+}
+
 extern "C" REX_FUNC(sub_834D52F8) {
   const uint32_t lr = uint32_t(ctx.lr);
   const uint32_t scripts = ctx.r3.u32;
-  // The original's own "scripts running" test (bytes +1004 / +1384, bit 0x80). Done while they
-  // were running is a skip; done with them idle is the presentation's own end.
   const bool running = ((REX_LOAD_U8(scripts + 1004) | REX_LOAD_U8(scripts + 1384)) & 0x80) != 0;
+  Gate* const previous = g_skip_gate;
+  g_skip_gate = nullptr;
+  if (On()) {
+    const uint32_t state = REX_LOAD_U32(kSitcom);
+    for (Gate& g : g_gates)
+      if (state == g.state && lr == g.ready_call) g_skip_gate = &g;
+  }
   __imp__sub_834D52F8(ctx, base);
+  g_skip_gate = previous;
   if (!On()) return;
   const uint32_t state = REX_LOAD_U32(kSitcom);
   for (Gate& g : g_gates)
@@ -247,10 +333,8 @@ extern "C" REX_FUNC(sub_834D52F8) {
     const uint32_t index = nhl::probe::StreamIndex();
     if (local && g.local_ready_at < 0) {
       g.local_ready_at = index;
-      g.skipped = running;
-      if (running) REXLOG_INFO("[story-barrier] {}: skipped here at index {}", g.name, index);
     }
-    Publish(base, g, true, !local, g.skipped);
+    Publish(base, g, true, !local, g.skipped && running);
     const Staged s = ReadStaged(base, g);
     // The fallback counts records from the first one where every slot shows In: that record is
     // the same on every copy (the SITCOM age is not: copies can enter a state on different
@@ -262,12 +346,13 @@ extern "C" REX_FUNC(sub_834D52F8) {
                             int64_t(index) - g.first_ready_at >= kStragglerRecords;
     const bool fallback = (g.all_in_at >= 0 && int64_t(index) - g.all_in_at >= kFallbackRecords) ||
                           REX_LOAD_U32(kSitcom + 0x1C) >= 2 * kFallbackRecords;
-    const bool ready = (s.all_in && !s.any_busy) || stragglers || fallback;
+    const bool ready = s.all_skipped || (s.all_in && !s.any_busy) || stragglers || fallback;
     if (ready && !g.logged) {
       g.logged = true;
       REXLOG_INFO("[story-barrier] {}: local ready at index {}, all in at {}, all ready at index {}{}", g.name,
                   g.local_ready_at, g.all_in_at, index,
-                  stragglers ? fmt::format(" (first ready at {}, busy slots {:03X} cut, skipped {:03X})",
+                  s.all_skipped ? " (unanimous skip)"
+                  : stragglers ? fmt::format(" (first ready at {}, busy slots {:03X} cut, skipped {:03X})",
                                            g.first_ready_at, s.busy_mask, s.skipped_mask)
                   : fallback ? fmt::format(" (fallback, busy slots {:03X})", s.busy_mask)
                              : "");

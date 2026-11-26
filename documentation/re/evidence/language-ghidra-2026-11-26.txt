@@ -1,0 +1,269 @@
+STATIC OBSERVATIONS OF EXISTING RUNTIME DUMP. Correspondence to unmodified ISO is unproven.
+Input: /C:/Users/vezin/Downloads/nhl-legacy-recomp/out/build/win-amd64-vk-ffx/guest_image_dump.bin
+Language: PowerPC:BE:64:64-32addr
+Generic PowerPC ABI: verify decompiler arguments against assembly; Xbox helpers are not modeled.
+
+=== sub_826F2EC8 [[826f2ec8, 826f2f1b]] ===
+826f2ec8 mfspr r12,LR
+826f2ecc stw r12,-0x8(r1)
+826f2ed0 stwu r1,-0x60(r1)
+826f2ed4 lis r11,-0x7c27
+826f2ed8 lwz r3,0x431c(r11)
+826f2edc lwz r11,0x0(r3)
+826f2ee0 lwz r11,0x18(r11)
+826f2ee4 mtspr CTR,r11
+826f2ee8 bctrl
+826f2eec rlwinm r11,r3,0x0,0x18,0x1f
+826f2ef0 cmplwi cr6,r11,0x1
+826f2ef4 bne cr6,0x826f2f04
+826f2ef8 lis r11,-0x7c27
+826f2efc lwz r3,0x3718(r11)
+826f2f00 b 0x826f2f0c
+826f2f04 lis r11,-0x7c27
+826f2f08 lwz r3,0x3714(r11)
+826f2f0c addi r1,r1,0x60
+826f2f10 lwz r12,-0x8(r1)
+826f2f14 mtspr LR,r12
+826f2f18 blr
+
+undefined4 sub_826F2EC8(void)
+
+{
+  undefined4 uVar1;
+  char cVar2;
+  
+  cVar2 = (**(code **)(*piRam83d9431c + 0x18))();
+  uVar1 = uRam83d93714;
+  if (cVar2 == '\x01') {
+    uVar1 = uRam83d93718;
+  }
+  return uVar1;
+}
+
+
+
+=== sub_826F53D0 [[826f53d0, 826f542b]] ===
+826f53d0 mfspr r12,LR
+826f53d4 stw r12,-0x8(r1)
+826f53d8 stwu r1,-0x60(r1)
+826f53dc lis r11,-0x7c27
+826f53e0 addi r10,r11,0x53d8
+826f53e4 lwz r11,0x53d8(r11)
+826f53e8 lwz r10,0x8(r10)
+826f53ec rlwinm r11,r11,0x2,0x0,0x1d
+826f53f0 add r11,r11,r10
+826f53f4 lwz r3,-0x4(r11)
+826f53f8 bl 0x8247ae78
+826f53fc lis r11,-0x7c27
+826f5400 or r4,r3,r3
+826f5404 lwz r3,0x447c(r11)
+826f5408 lwz r11,0x0(r3)
+826f540c lwz r11,0x34(r11)
+826f5410 mtspr CTR,r11
+826f5414 bctrl
+826f5418 bl 0x826eae78
+826f541c addi r1,r1,0x60
+826f5420 lwz r12,-0x8(r1)
+826f5424 mtspr LR,r12
+826f5428 blr
+
+void sub_826F53D0(void)
+
+{
+  undefined8 uVar1;
+  
+  uVar1 = func_0x8247ae78(*(undefined4 *)(iRam83d953d8 * 4 + iRam83d953e0 + -4));
+  (**(code **)(*piRam83d9447c + 0x34))(piRam83d9447c,uVar1);
+  func_0x826eae78();
+  return;
+}
+
+
+
+=== sub_8299F578 [[8299f578, 8299f5d3]] ===
+8299f578 mfspr r12,LR
+8299f57c stw r12,-0x8(r1)
+8299f580 std r31,-0x10(r1)
+8299f584 stwu r1,-0x60(r1)
+8299f588 or r31,r4,r4
+8299f58c cmplwi cr6,r4,0x8
+8299f590 bge cr6,0x8299f5a0
+8299f594 bl 0x82941880
+8299f598 or r4,r31,r31
+8299f59c bl 0x82967fa0
+8299f5a0 cmpwi cr6,r31,0x4
+8299f5a4 bne cr6,0x8299f5c0
+8299f5a8 bl 0x82985c20
+8299f5ac rlwinm. r11,r3,0x0,0x18,0x1f
+8299f5b0 beq 0x8299f5c0
+8299f5b4 lis r11,-0x7c43
+8299f5b8 lwz r3,0x3074(r11)
+8299f5bc bl 0x829fa388
+8299f5c0 addi r1,r1,0x60
+8299f5c4 lwz r12,-0x8(r1)
+8299f5c8 mtspr LR,r12
+8299f5cc ld r31,-0x10(r1)
+8299f5d0 blr
+
+void sub_8299F578(undefined8 param_1,ulonglong param_2)
+
+{
+  undefined8 uVar1;
+  char cVar2;
+  
+  if ((param_2 & 0xffffffff) < 8) {
+    uVar1 = func_0x82941880();
+    func_0x82967fa0(uVar1,param_2);
+  }
+  if (((int)param_2 == 4) && (cVar2 = func_0x82985c20(), cVar2 != '\0')) {
+    func_0x829fa388(uRam83bd3074);
+  }
+  return;
+}
+
+
+
+=== sub_82967FA0 [[82967fa0, 8296800f]] ===
+82967fa0 mfspr r12,LR
+82967fa4 stw r12,-0x8(r1)
+82967fa8 std r31,-0x10(r1)
+82967fac stwu r1,-0x60(r1)
+82967fb0 lis r10,-0x7c65
+82967fb4 or r31,r3,r3
+82967fb8 lwz r11,0x3960(r10)
+82967fbc cmpw cr6,r4,r11
+82967fc0 beq cr6,0x82967ffc
+82967fc4 cmpwi cr6,r4,0x0
+82967fc8 blt cr6,0x82967fd4
+82967fcc cmpwi cr6,r4,0x9
+82967fd0 blt cr6,0x82967fd8
+82967fd4 li r4,0x0
+82967fd8 cmpwi cr6,r4,0x8
+82967fdc stw r4,0x3960(r10)
+82967fe0 beq cr6,0x82967ffc
+82967fe4 or r3,r31,r31
+82967fe8 bl 0x82941890
+82967fec li r11,0x0
+82967ff0 or r3,r31,r31
+82967ff4 stw r11,0x8(r31)
+82967ff8 bl 0x82967d18
+82967ffc addi r1,r1,0x60
+82968000 lwz r12,-0x8(r1)
+82968004 mtspr LR,r12
+82968008 ld r31,-0x10(r1)
+8296800c blr
+
+void sub_82967FA0(int param_1,int param_2)
+
+{
+  if (param_2 != iRam839b3960) {
+    if ((param_2 < 0) || (iRam839b3960 = param_2, 8 < param_2)) {
+      iRam839b3960 = 0;
+    }
+    if (iRam839b3960 != 8) {
+      func_0x82941890(param_1);
+      *(undefined4 *)(param_1 + 8) = 0;
+      func_0x82967d18(param_1);
+    }
+  }
+  return;
+}
+
+
+
+=== sub_82AAD2C8 [[82aad2c8, 82aad2fb]] ===
+82aad2c8 mfspr r12,LR
+82aad2cc stw r12,-0x8(r1)
+82aad2d0 stwu r1,-0x60(r1)
+82aad2d4 bl 0x82e54710
+82aad2d8 rlwinm. r11,r3,0x0,0x18,0x1f
+82aad2dc bne 0x82aad2e8
+82aad2e0 li r3,0x1
+82aad2e4 b 0x82aad2ec
+82aad2e8 bl 0x82985c20
+82aad2ec addi r1,r1,0x60
+82aad2f0 lwz r12,-0x8(r1)
+82aad2f4 mtspr LR,r12
+82aad2f8 blr
+
+undefined8 sub_82AAD2C8(void)
+
+{
+  char cVar2;
+  undefined8 uVar1;
+  
+  cVar2 = func_0x82e54710();
+  if (cVar2 == '\0') {
+    uVar1 = 1;
+  }
+  else {
+    uVar1 = func_0x82985c20();
+  }
+  return uVar1;
+}
+
+
+
+=== sub_82E54710 [[82e54710, 82e54727]] ===
+82e54710 lis r11,-0x7c5b
+82e54714 lwz r11,0x701c(r11)
+82e54718 subi r11,r11,0x1
+82e5471c cntlzw r11,r11
+82e54720 rlwinm r3,r11,0x1b,0x1f,0x1f
+82e54724 blr
+
+bool sub_82E54710(void)
+
+{
+  return iRam83a5701c == 1;
+}
+
+
+
+=== sub_82E54558 [[82e54558, 82e545c3]] ===
+82e54558 mfspr r12,LR
+82e5455c stw r12,-0x8(r1)
+82e54560 std r31,-0x10(r1)
+82e54564 stwu r1,-0x60(r1)
+82e54568 lis r31,-0x7c5b
+82e5456c lwz r11,0x7014(r31)
+82e54570 cmpwi cr6,r11,-0x1
+82e54574 bne cr6,0x82e545a4
+82e54578 bl 0x8398ca0c
+82e5457c rlwinm. r11,r3,0x18,0x18,0x1f
+82e54580 beq 0x82e54590
+82e54584 cmplwi cr6,r11,0x7f
+82e54588 li r11,0x1
+82e5458c bne cr6,0x82e54594
+82e54590 li r11,0x0
+82e54594 rlwinm r11,r11,0x0,0x18,0x1f
+82e54598 subic r10,r11,0x1
+82e5459c subfe r11,r10,r11
+82e545a0 stw r11,0x7014(r31)
+82e545a4 subi r11,r11,0x1
+82e545a8 cntlzw r11,r11
+82e545ac rlwinm r3,r11,0x1b,0x1f,0x1f
+82e545b0 addi r1,r1,0x60
+82e545b4 lwz r12,-0x8(r1)
+82e545b8 mtspr LR,r12
+82e545bc ld r31,-0x10(r1)
+82e545c0 blr
+
+bool sub_82E54558(void)
+
+{
+  byte bVar1;
+  ulonglong uVar2;
+  
+  if (uRam83a57014 == 0xffffffff) {
+    uVar2 = func_0x8398ca0c();
+    uVar2 = (uVar2 & 0xffffffff) >> 8 & 0xff;
+    if ((uVar2 == 0) || (bVar1 = 1, uVar2 == 0x7f)) {
+      bVar1 = 0;
+    }
+    uRam83a57014 = (uint)bVar1;
+  }
+  return uRam83a57014 == 1;
+}
+
+

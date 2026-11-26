@@ -10,7 +10,9 @@
 //
 // Faceoff agreement (NHL_C1_AGREE=0 turns it off): in a relay game the copy sends its checkpoint
 // before the restore and waits (at most kAgreeWaitMs) for the relay's answer, the first
-// checkpoint the relay got for that X, and loads that archive instead of its own when they
+// checkpoint for the same faceoff ordinal. Local X counters and input-header sequences
+// can differ after presentations; they remain replay metadata, not agreement keys.
+// The copy loads that archive instead of its own when they
 // differ. Why (prod 2026-11-11, 0.24.1): in 6 of ~27 Team Play games two copies loaded a
 // different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
 // exactly the copies that later went out of step, never in a clean game), so those copies played
@@ -465,7 +467,8 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     } else if (auto first = nhl::c1::Parse(AgreeWithRelay(relay_port, out, c.x))) {
       // Load the first copy's archive where it differs from ours (see the top of this file).
       const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
-      if (first->x != c.x || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+      if (first->ordinal != c.ordinal || first->archive.empty() ||
+          first->archive.size() > kArchiveCapacity) {
         REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
                     first->archive.size());
       } else if (!same) {
@@ -481,6 +484,9 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
                     Fnv(first->archive.data(), first->archive.size()));
       }
+      if (first->ordinal == c.ordinal && (first->x != c.x || first->seq_x != c.seq_x))
+        REXLOG_INFO("[c1] faceoff {}: local X {} seq {}, agreed source X {} seq {}",
+                    c.ordinal, c.x, c.seq_x, first->x, first->seq_x);
     }
     uint32_t loaded_end = 0, loaded_tick = 0;
     const bool archive_ok = GuestReadable(base, archive + 8, 4) && ReadU32(base, archive + 8, loaded_end) &&

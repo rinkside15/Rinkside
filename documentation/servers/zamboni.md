@@ -137,7 +137,7 @@ Game-flow state:
   Prod 2026-11-24/25: one player's game never finished loading in 5 lobbies of 8-12 and the others waited 1-25
   minutes; in 115 started lobbies the last ready came at most 5.5 s after the first. A head-to-head relay game
   (`_maxClients == 2`) is not started with one player left.
-  Rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
+  Upstream rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
   started the other two at once (before: no start). Their games still do not play on: about 25 s later each ends
   the match on its own (game report, back to the box score), so a stuck load now ends in roughly 85 s instead of
   never. Playing on without the dropped player needs the game's own load wait (client side) changed.
@@ -368,7 +368,7 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   round. Lobby messages forwarded before the first round go to the observer's game over its DirtySDK connection
   (`PreMatchLobby`, `SendLobby`).
 - Checkpoint uploads: a player's game connects to the same TCP port from its own address with `RSC1 1` (store)
-  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff `x`,
+  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff ordinal,
   which all copies load). Only from player addresses (`IsPlayer`). `CheckpointCompare` compares all players'
   checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
@@ -403,6 +403,13 @@ Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`
 failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). The design doc (`docs/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
+
+Faceoff agreement uses the version-2 checkpoint's ordinal at offset 20 rather
+than local queue-removal count X or record-header sequence. The header sequence
+is producer metadata which the native simulation does not read (r8 feeder seam,
+claim 4); it can differ for the same faceoff. The newest 32 ordinals are retained.
+Checkpoint X/R and spectator SNAP handling are unchanged. Rebuilt clients check
+the ordinal before loading the archive. Both rebuilt client and relay are needed.
 
 ### CheckpointCompare.cs
 

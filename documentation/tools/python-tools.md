@@ -32,6 +32,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | PlayStation button art (embedded in the game), before/after sheet of redrawn icons | `tools/ps_button_art.py` (`--preview`, `--compare <dump> --game <game> --out`) |
 | Branding wordmark PNG | `tools/make_branding_wordmark.py` |
 | Which guest function contains an address, its callers | `tools/func_at.py` |
+| Read-only ISO inventory, full ISO/XEX hashes and XEX header metadata | `tools/inspect_disc.py <iso> --out <json>`; [evidence and reproduction](../re/iso-inspection.md) |
 | Guest-stack LR annotation | `tools/annotate_guest_stacks.py` |
 | Missing function targets for the recompiler | `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py`, `tools/missing_targets.toml`, `tools/materialized_targets.toml` |
 | Kernel-import logging pass-through generator | `tools/gen_import_trace.py` -> `src/online/import_trace.gen.cpp` |

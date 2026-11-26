@@ -21,9 +21,12 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/online.h"
+#include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_825831F0);
 REX_EXTERN(__imp__sub_8320F170);
+REX_EXTERN(__imp__sub_828AD300);
 
 namespace {
 
@@ -90,6 +93,43 @@ bool RepeatWanted() {
 }
 
 }  // namespace
+
+// Native match-loading gate (loader+0x54: stage 0..27). Team Play can wait
+// before the first A tick, so input-query diagnostics alone cannot identify
+// the blocker. Observe each stage and report long waits without releasing it.
+extern "C" REX_FUNC(sub_828AD300) {
+  if (!nhl::online::InOnlineGame()) return __imp__sub_828AD300(ctx, base);
+  const uint32_t loader = ctx.r3.u32;
+  const uint32_t stage = REX_LOAD_U32(loader + 0x54);
+  __imp__sub_828AD300(ctx, base);
+  struct Progress {
+    uint32_t loader = 0, stage = UINT32_MAX;
+    uint64_t polls = 0;
+    bool passed = false;
+    LoadingClock::time_point started{}, reported{};
+  };
+  static thread_local Progress progress;
+  const bool changed = progress.loader != loader || progress.stage != stage;
+  const bool passed = (ctx.r3.u32 & 0xFF) != 0;
+  // A passing gate advances at its caller; no clock read on further polls of it.
+  if (!changed && passed && progress.passed) return;
+  const auto now = LoadingClock::now();
+  if (changed) {
+    progress.loader = loader;
+    progress.stage = stage;
+    progress.polls = 0;
+    progress.passed = false;
+    progress.started = progress.reported = now;
+  }
+  ++progress.polls;
+  if (changed || passed != progress.passed || now - progress.reported >= std::chrono::seconds(10)) {
+    progress.reported = now;
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - progress.started).count();
+    REXLOG_INFO("[match-load] stage {} {}: {} ms, {} polls, stream index {}", stage,
+                passed ? "passed" : "waiting", elapsed, progress.polls, nhl::probe::StreamIndex());
+  }
+  progress.passed = passed;
+}
 
 // sub_8320F170(comm): the 2-player comm's StartMatch reset (also run by the multi comm's).
 extern "C" REX_FUNC(sub_8320F170) {

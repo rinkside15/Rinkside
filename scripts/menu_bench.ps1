@@ -15,6 +15,10 @@
 #     -Commands <file>  instead of the route: send these dev-pad lines once at the menu
 #                       (exploring the menus; shots land in the run folder)
 #     -Env <k=v,...>    extra environment variables
+#     -ExtraArgs "<a> <b>" extra game command-line arguments (SDK cvars, e.g. --direct_host_resolve=false)
+#     -Light 0          real settings (default 1: a 640x360 window, 1x internal resolution, no 1080p
+#                       scale, no AA/anisotropic/shadow softening, below normal priority: tests stay
+#                       light on the PC; -Display is then ignored)
 #
 # Each run gets <Dir>\<tag>-<n>\ (log, probe file, pad file, shots); the pipeline cache
 # <Dir>\cache is shared, so every run after the first is warm.
@@ -29,6 +33,8 @@ param(
     [string]$Profile = "",
     [string]$Commands = "",
     [string]$Env = "",
+    [string]$ExtraArgs = "",
+    [int]$Light = 1,
     [int]$TimeoutSec = 700
 )
 $ErrorActionPreference = "Stop"
@@ -104,7 +110,18 @@ function RunOnce([string]$name) {
     $pad = Join-Path $run "pad.txt"
     Set-Content -Path $pad -Value ""
     $ini = Join-Path (Split-Path $exePath) "nhl_enhancements.ini"
-    Set-Content -Path $ini -Value "display_mode=$Display`nfullscreen=$([int]($Display -ne 0))`nfps_cap=$FpsCap"
+    if ($Light) {
+        Set-Content -Path $ini -Value (@("display_mode=0", "fullscreen=0", "window_width=640", "window_height=360",
+            "render_1080p=0", "supersampling=1", "anisotropic=0", "fxaa=0", "shadow_filter_linear=0",
+            "ffx_effect=bilinear", "fps_cap=$FpsCap") -join "`n")
+        $env:NHL_VK_FULLSCREEN = "0"
+        $env:NHL_VK_WINDOW = "640x360"
+        $env:NHL_VK_SS = "1"
+        $env:NHL_VK_SHADOW_FILTER = "0"
+        $env:NHL_VK_SHADOW_BLUR = "0"
+    } else {
+        Set-Content -Path $ini -Value "display_mode=$Display`nfullscreen=$([int]($Display -ne 0))`nfps_cap=$FpsCap"
+    }
     $env:NHL_VK_BACKEND = "1"
     $env:NHL_DEV_PAD = $pad
     $env:NHL_LOG_ASSET_OPENS = "1"
@@ -116,7 +133,9 @@ function RunOnce([string]$name) {
     }
     $gameArgs = @("--game_data_root", "`"$GameRoot`"", "--user_data_root", "`"$user`"",
         "--cache_root", "`"$cache`"", "--log_file", "`"$log`"")
+    if ($ExtraArgs) { $gameArgs += ($ExtraArgs -split " " | Where-Object { $_ }) }
     $p = Start-Process -FilePath $exePath -WorkingDirectory $run -PassThru -ArgumentList $gameArgs
+    if ($Light) { try { $p.PriorityClass = "BelowNormal" } catch {} }
     Write-Host "[menu-bench] $name (pid $($p.Id))"
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     $ok = $false

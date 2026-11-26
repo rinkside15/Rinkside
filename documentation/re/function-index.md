@@ -234,6 +234,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8289F5B0` | Getter of the front-end service u32[0x83B6DD58] (made once at boot by sub_8316DF10); a null slot is rebuilt through sub_8316DF10 (0.29.1 Versus team select crash at sub_82A2F470's bctrl 0x82A2FA88). | hooked | null_guards.cpp | front end |
 | `828A0360` | A frame of the pass is about to run (sub_828A0360, hooked in src/det_clock.cpp). | hooked | det_clock.cpp, menu_probe.cpp, online/c1.h, online/probe.cpp ... | sim; UI only |
 | `828AD098` | ScriptsManager constructor, run at match load (sub_828AD098 -> sub_834D22C0). | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
+| `828AD300` | Native match-load gate; loader+0x54 selects stage 0..27. Observes stage transitions and long waits online, preserving the original return and gate behavior. | hooked | online/versus_repeat.cpp | diagnostic only |
 | `828ADFD8` | The calling guest thread is inside a sim pass (sub_828ADFD8, src/sim_sync_jobs.cpp). | hooked | det_clock.cpp, online/online.cpp, online/probe.cpp, online/probe.h ... | sim; net + session setup |
 | `828B0720` | Seeded by sub_82775F68(seed) from sub_828B0720 with a system-time word; drawn by sub_82775F58 -> sub_82775E30 (36 call sites). | named in comments only | netplay.cpp, netplay_hooks.cpp | sim (lockstep-sensitive) |
 | `828C20F8` | sub_828C20F8(object): component of the container at object +64 (vtable +8, type 0x31745867), then its +12; a null object/container answers 0 (lobby-wide null-call abort, 0.27-0.29.0). | hooked | null_guards.cpp | simulation |
@@ -527,7 +528,8 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8330BEA0` | inside sub_8330BEA0: the box still holds the penalty that ended | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `8330C830` | The SITCOM driver (AI0, 0x8340A978). | hooked | online/observer_join.cpp | spectator copy only |
 | `8330C890` | the setter: exit, SYNCHING enter, then the update, which exits at X | hooked | online/observer.cpp, online/observer_join.cpp | spectator copy only |
-| `8330C9B0` | 0x8330CA20 is the presentation skip check sub_8330C9B0 (a1 finding 9); | named in comments only | online/observer_alias.cpp | spectator copy only |
+| `8330C9B0` | Presentation skip predicate; inside the story barrier readiness call, latches the local request and permits skip only after every valid staged slot votes. | hooked | online/story_barrier.cpp; referenced in online/observer_alias.cpp | sim (lockstep-sensitive) |
+| `8330D000` | SYNCHING enter (SITCOM table 0x83AA5B40); raises native 0x200. Online Team Play resets the story barrier's per-visit SYNCHING membership record before the original runs. | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8330D1E0` | STORYTELLER hands the FE the callback sub_8330D1E0 and parks (S+0x3C = 2); the FE runs it (S+0x3C = 3), shows the intermission screens and holds the intermission (sub-state 3) until every player's input shows 0x4, ... | named in comments only | online/observer_join.cpp | spectator copy only |
 | `8330D460` | PRE_FACEOFF exit (SITCOM table 0x83AA5B20 entry 1, +8). | hooked | online/story_barrier.cpp | sim (lockstep-sensitive) |
 | `8330EAB0` | sub_83522198(player, ...): a human player's input update; its Y check is the call to sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28. | hooked | online/fight_rules.cpp | sim (lockstep-sensitive) |
@@ -639,7 +641,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8360C2A0` | The offline tick generator sub_8360C2A0 counts due ticks from this same stopwatch; fed the tick clock it would never see a tick fall due. | named in comments only | det_clock.cpp | sim (lockstep-sensitive) |
 | `8360C910` | Both run with gd+0xA4 = 13, which no record or slot carries, then get it back. - the local slot byte 0x83D18BF1 in "own flag" tests: sub_8360C910(NIS + 0x14, slot, mask) at the call sites listed below. | hooked | online/observer_alias.cpp, online/observer_join.cpp | spectator copy only |
 | `8360D630` | The own-flag writers (sub_8360D630, sub_8360E4D8) are already off: observer.cpp clears the slot's valid byte after SetLocalSlot. | named in comments only | online/observer_alias.cpp | spectator copy only |
-| `8360DAD8` | every valid entry shows it (a leaf: no frame needed) | called / referenced in code | online/observer_alias.cpp | spectator copy only |
+| `8360DAD8` | AllValidSlotsHave(entries, flag). Only the SYNCHING update's 0x10 query (return 0x8330D304; online Team Play, barrier on, not a spectator) is held false until every valid staged slot has shown 0x200 in this visit; all other callers unchanged. | hooked | online/story_barrier.cpp; called in online/observer_alias.cpp | sim (lockstep-sensitive) |
 | `8360E098` | sub_8360E098(input system, queue): installs the input queue; | hooked | online/probe.cpp | diagnostic or checkpoint capture, env-gated |
 | `8360E4D8` | The own-flag writers (sub_8360D630, sub_8360E4D8) are already off: observer.cpp clears the slot's valid byte after SetLocalSlot. | named in comments only | online/observer_alias.cpp | spectator copy only |
 | `8360E5B0` | sub_8360E5B0(controller, pad): applies one 12-byte pad of the record (u16 buttons first; bits 0-11 are buttons) over the controller's current pad at +0x14. | hooked | online/probe.cpp | diagnostic or checkpoint capture, env-gated |
@@ -658,3 +660,14 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `836A2F28` | ...dels loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the zone template in the team colours into ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `836A3088` | ...en a match or a menu with player models loads, it builds each texture once (the "composite" state machine sub_836A3088, target texture cache sub_836A2F28, string "CompositeOp:TargetTexture"): step 2 draw the ... | named in comments only | composite_readback.cpp | render thread / draw path (UI only, no sim state) |
 | `83739050` | (unknown) D3D9 resource/allocator function observed by the resource-graph tap (gpu/hooks/d3d9_resources.cpp) | hooked | gpu/d3d9_resources.cpp | render/video path |
+
+## ISO/Ghidra companion study
+
+The [November 26 disc study](iso-inspection.md#what-ghidra-adds-language-selection)
+retains addressed assembly for `826F2EC8`, `826F53D0`, `8299F578`, `82AAD2C8`,
+`82E54558`, and the additional helpers `82967FA0` and `82E54710`. It refines
+the language.cpp-derived summaries above: picker service `83D9431C` differs
+from setter service `83D9447C`, and the picker helper's observed dependency
+is `82E54710`, not a directly established region-only rule. These are static
+findings from the existing runtime dump, whose vanilla ISO correspondence
+remains unproven.

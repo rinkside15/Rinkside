@@ -26,6 +26,7 @@ symbols with a quick grep before relying on them.
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
 | [re/hooking-guide.md](re/hooking-guide.md) | How hooks work (`REX_FUNC`, `REX_HOOK_RAW`, `__imp__sub_`), safe hooking, finding functions, lockstep rules, overlay devices |
+| [re/iso-inspection.md](re/iso-inspection.md) | Supplied ISO identity, complete disc inventory, XEX metadata, Ghidra language-selection findings and repeatable inspection |
 | [re/function-index.md](re/function-index.md) | Catalog of every guest function address the host code names, hooks or calls (576), with what it is and the file |
 | [re/function-index-subsystems.md](re/function-index-subsystems.md) | The same addresses grouped by subsystem/file |
 | [re/function-index-globals.md](re/function-index-globals.md) | Guest data and other `0x8xxxxxxx` addresses (game data, game state, RNG, tables) |
@@ -57,6 +58,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 
 | Question or task | Doc | Code location |
 |---|---|---|
+| Identify the supplied ISO, locate its files, repeat the Ghidra language study | re/iso-inspection.md | `tools/inspect_disc.py`, `tools/ghidra/ResearchDiscLanguage.java`; retained evidence under `documentation/re/evidence/` |
 | Hook a guest function and call the original | re/hooking-guide.md | `extern "C" REX_FUNC(sub_X)` calling `__imp__sub_X(ctx, base)`; templates `src/det_clock.cpp`, `src/sim_sync_jobs.cpp`, `src/language.cpp` |
 | Raw hook (no argument unpacking) | re/hooking-guide.md | `REX_HOOK_RAW(sub_X)` |
 | Hook a kernel/XAM import | re/hooking-guide.md | `REX_HOOK_RAW(__imp__Name)`, `REX_HOOK(__imp__Name, Fn)`; `src/input_block.cpp`, `src/netplay_hooks.cpp` |

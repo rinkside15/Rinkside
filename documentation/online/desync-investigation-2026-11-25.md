@@ -6,6 +6,212 @@ Downloaded player reports, traces, both slots' November 25 logs and verification
 
 ## Diagnosis and proposed fixes
 
+### Build verification and PR handoff (November 26)
+
+Re-ran `cmake --build out/build/win-amd64-vk-ffx --target nhllegacy`:
+exit code 0, `ninja: no work to do.` The current configured game target is
+up to date. Local artifacts `out/build-verification-20261126.log` and
+`out/build-verification-20261126.json` retain the output, timestamp and game
+executable SHA-256. This is an incremental build check, not a new match E2E;
+the one-voter stress case described below remains unverified.
+
+Attempted to create the requested documentation branch with
+`git switch -c documentation/desync-loading-review`, but the session permits
+only read access to `.git` and Git could not create the branch ref. No branch,
+commit, pull request or merge was created in this verification pass. The
+existing working changes remain on `fix/desync-loading-investigation`.
+
+Follow-up verification after the user's branch/PR authorization again returned
+exit code 0 (`ninja: no work to do.`). Output and the executable SHA-256 are
+saved in `out/build-verification-20261126-followup.log`; SHA-256 is
+`A59409CD1FE8CBA5927D5430DA91496B086E1ECBF2E251CEB5553DD0E4BC86AC`.
+No compile errors required source changes. This repository has no `app/` folder.
+Authorization does not change this session's read-only Git metadata permissions.
+
+To publish from a local terminal with write access to Git metadata:
+
+1. Run `git switch -c fix/desync-review` from the repository folder.
+2. Select the intended changes with `git add -p`. Add any required new source
+   files explicitly (for example `git add src/online/peer_address.h` when staging
+   its callers); local captures and Craft metadata are not PR source files.
+3. Review `git diff --cached`, then run
+   `git commit -m "Fix online desync handling and document investigation"`.
+4. Run `git push -u origin fix/desync-review`. Open
+   <https://github.com/rinkside15/Rinkside/compare/master...fix/desync-review>
+   and choose **Create pull request**, then **Create draft pull request**.
+
+The new branch inherits the existing branch's commits. Review the complete
+GitHub diff against `master`, including inherited commits, before publishing.
+Keep the PR in draft while the remaining one-voter match failure is unresolved;
+the incremental build result alone does not establish a desync fix.
+
+### Master synchronization after investigation (November 26)
+
+Fetched `origin/master` successfully; its current tip is `e9637575e18cc0689211e2fd96a1d1591330f2e3`.
+Merged it into this branch in `062d8ca`. Resolved equivalent script-clock code
+and documentation overlaps, preserving the online hold and offline exception.
+The relay loading deadline, its existing checks and the earlier local-skip
+change are now inherited from master rather than separate working-tree ports.
+
+Restored all 24 saved local files and verified their Git-normalized contents
+match the pre-merge snapshot. The backup stash remains available. Retained the
+user-requested unanimous skip policy, receive-side routing correction and native
+loading diagnostics. Current master does not contain those later changes, and
+its `c1_capture.cpp`, `lobby_positions.cpp` and `sim_camera_gate.cpp` match this
+branch's corresponding code; the merge supplies no additional Team Play
+checkpoint/placement fix. No tests, game launch, push or deployment was performed
+during synchronization. The detailed findings below still have their stated
+verification limits.
+
+### Focused Team Play review (November 26, 04:03 UTC read)
+
+Artifacts: `out/teamplay-review-20261126/`, with the two earlier game-4930 traces
+and analysis script in `out/loading-root-cause-20261126/`. Production remains
+read-only; no service restart, deployment or game launch was performed.
+
+**Desync narrowed to two trajectories.** Added same-match traces from RadMatt and
+proneflipper to EggyB69 and DMy. The first pair agrees with the relay's majority,
+the latter pair with slots 8/9. Recomputed the *original* game's checksum from
+every captured snapshot (puck's single-precision `(z+y)+x` bits, the 40 players'
+`floor(x)+floor(z)` contributions, and the captured signed short): zero
+reconstruction errors across all four files. All 70 shared records can be compared.
+At the first snapshot (game time 297), only player objects 12 and 33 have
+different x/y/z positions. At the first sync mismatch (1617), puck bits are
+`BFB436E2` on all four, short is zero on all four, and the checksum difference
+is exactly those two players' floor contributions: object 12 is 2 versus 1;
+object 33 is -12 versus -13. This yields `BFB43853` versus `BFB43851`.
+The +192 differences reported by the generic byte compare are owner pointers
+(`trajectory_body.h`), not evidence of differing float state.
+
+Repeat the analysis at idle priority with one CPU using:
+
+```powershell
+py -3 out/loading-root-cause-20261126/teamplay_contributions.py `
+  out/loading-root-cause-20261126/20261126-005408-EggyB69.bin `
+  out/teamplay-review-20261126/20261126-005408-RadMatt.bin `
+  out/loading-root-cause-20261126/20261126-005435-DMy.bin `
+  out/teamplay-review-20261126/20261126-005435-proneflipper.bin
+```
+
+Saved result: `4930-contributions-four.json`. The opening C1 at stream record
+1876 already contains a nine-versus-two archive split (62 bytes). That is still
+pre-agreement data. None of these four files supplies loaded-archive hashes,
+post-placement hashes or an on-ice role mapping for objects 12/33, so the first
+faulty calculation remains unknown. A checksum agreement before 1617 also does
+not establish identical simulation state: floor rounding hid the earlier
+position differences. Do not weaken the checksum or suppress these votes.
+
+**A current loading failure is confirmed separately.** Downloaded the new
+`20261126-040152-1emil.log` and game 4965's relay journal. The client logs
+StartMatch at 23:00:26.243 local (04:00:26.243 UTC). All six players continue
+exchanging transport keepalives, with zero gameplay inputs in the 04:00:44
+NETSTATS interval. Five players leave between 04:00:47 and 04:00:50. Only then
+does the relay log all-ready (04:00:50.362). The remaining client leaves its
+session at 23:01:12.611, followed by its first A tick at 23:01:13.984, and never
+reaches the first faceoff. It is a pre-simulation startup wait, not a desync
+during play. That report also drops four stale type-8 lobby messages at five-
+second intervals; their causal role has not been established.
+
+Added bounded `[match-load]` diagnostics to the original `sub_828AD300` loading
+gate: stage, unchanged pass/wait result, elapsed host time, poll count and stream
+index, on transitions and once per ten seconds of waiting. They cover online
+Team Play and Versus, use no extra threads and never force progression. The
+saved report predates this diagnostic, so it cannot identify the waiting stage.
+The next same-session report on a rebuilt client can distinguish the original
+asset/render/setup gate from an input-exchange wait. This is instrumentation,
+not a confirmed Team Play gameplay fix.
+
+The changed `versus_repeat.cpp` object compiles successfully (`object-build.txt`),
+with its existing `getenv` deprecation warning. Compilation and trace analysis
+ran at idle priority with one-CPU affinity. No game executable was linked and
+no game/audio/GPU test was started. Artifact/source hashes are in `sha256.csv`.
+
+### Current-server follow-up (November 26, 03:33 UTC)
+
+Read production journals for both Blaze slots since November 25 21:30 UTC and
+downloaded the six newer client reports, without changing services. Artifacts are
+in `out/loading-root-cause-20261126/`. The user confirms both friend Versus and
+Team Play loading problems; neither should be bypassed by forcing simulation
+through the game's original readiness checks.
+
+Found and corrected a receive-side routing defect in `online.cpp`. Native UDP
+receives remembered any non-local, non-loopback source as `g_last_peer`, including
+the configured server; tunneled receives remembered every source. Server payloads
+also entered the first-packet cache searched by `PeerFor`. A server reply after a
+real player packet therefore replaced the fallback player address with the
+server. `SendDatagram` could send subsequent XLSP-addressed friend traffic back
+to that server instead of the player. Both receive paths now use the same
+`peer_address.h` policy: only nonzero remote player candidates, excluding this
+client, the configured server and the XLSP loopback alias, can update either
+remembered address or client-id packet cache. Real virtual, LAN, public and rig
+player addresses remain accepted. Server packet delivery itself is unchanged.
+
+Recorded failure cases before implementing the correction in the small
+`tools/test_peer_routes.cpp` harness. With the former receive policy, a real
+loopback UDP player packet followed by a server packet fails "server reply
+preserves the remembered player" (`routing-before/result.txt`). With the corrected
+policy, all checks pass, including sending the next game datagram to the real
+player and excluding server payloads from player candidates (`routing-after/`).
+Runs use idle priority and one CPU; no game, sound, GPU or production test clients
+are launched. Repeat with `tools/test_peer_routes.ps1 -Out <new-folder>`.
+
+Compiled the current `online.cpp` and `story_barrier.cpp` objects sequentially
+with Ninja `-j1` at idle priority and single-CPU affinity (`object-build.txt`).
+Both compile successfully with existing `getenv` deprecation warnings. This is
+object compilation only; no new game executable was linked or deployed. The
+final repeatable runner records results and source/executable hashes under
+`routing-final/`.
+
+This establishes a routing defect and a bounded fix, **not** that it caused the
+reported friend stalls. The saved friend report has network tracing disabled;
+the new uploads do not provide both players' diagnostics from a currently stuck
+friend match. Cross-PC game loading on this patch remains unverified.
+
+Team Play is a separate lead: game 4930 has two disagreeing slots (8/9), first
+reported at game time 1617, nine peers `BFB43853` versus two `BFB43851`.
+The EggyB69 and DMy traces reproduce those exact states at 1617 after matching
+through 1287; the comparison is saved in `4930-trace-compare.txt`. Their recorded
+wall-clock starts differ by about two hours, so match association uses the relay
+membership and matching state/time sequence rather than wall time alone. Their
+raw body bytes already differ at time 297; that alone does not identify a causal
+simulation field. No new checkpoint or simulation patch is justified by this
+comparison. Newer reports also include GPU aborts and menu null calls, which are
+separate from a demonstrated loading deadlock.
+
+### Implementation follow-up on this branch (tests deferred)
+
+Subsequent user requirement: skipping must require every active player's vote.
+Verification scenarios for the existing three-copy rig: `-OnlyP1Skips` must leave
+all presentations playing; the default all-player presses must skip together;
+no presses must allow natural completion; a departed slot must not retain a vote
+requirement; a new gate visit or match must clear earlier votes. Spectators must
+not vote. These game scenarios remain unrun to avoid launching GPU/audio clients.
+The implementation now gates the native skip predicate before it can end scripts,
+rather than allowing an individual skip and holding that player on the last frame.
+
+Inspection of `fix/desync-loading-investigation` found the connected-contributor
+quorum guard, online pre-StartMatch clock hold, offline-load exception and bounded
+friend-loading diagnostics already implemented in `4cedcb1`. Two fixes referenced
+below as present on master were still absent from this branch. Ported their code
+from the locally available history:
+
+- `f57a4cd`: `LoadDeadline` starts a 60-second deadline at the first player ready;
+  the relay drops remaining loaders when lag kicks are enabled and checks readiness
+  on every pre-match tick, including after departures. Head-to-head games cannot
+  start with only one player remaining.
+- `f63c401`: presentation skips publish Busy without In, so they count as done
+  without starting the shared straggler cutoff. Gate exit and match start clear
+  the skip latch. All copies still decide readiness from the staged input record.
+
+Ported the existing deadline checks before the relay implementation and added the
+upstream `three_humans.ps1 -OnlyP1Skips` option while preserving the existing local
+pause-menu edits. No tests or builds were run for this follow-up, as requested.
+The earlier verification results below are historical and do not validate these
+working-tree changes. The client-side abort after a dropped loader remains a
+known limitation (see [relay game flow](../servers/zamboni.md)). The causes of the
+cross-machine simulation divergence and friend-loading stall remain unresolved;
+no conditional archive, placement or packet-routing patch was selected.
+
 ### Latest-update review (November 25)
 
 Fetched `origin/master` and reviewed commit `e963757` (PR #232), rather than treating the
@@ -317,3 +523,197 @@ The explicitly requested `rebuild_check` was invoked for this publication turn.
 It timed out after one minute and instructed the builder not to retry; that
 broader check remains unverified. No new cross-PC verification or production
 deployment is claimed.
+
+## Local completion checks (November 26)
+
+User requested muted, low-resource local checks and confirmed no second PC is
+available. Artifacts and repeatable runners are under `out/bug-completion-20261126/`.
+The native client and current local server sources were rebuilt serially, at idle
+priority and one CPU. A workspace-local, SHA-512-verified official ASP.NET 8.0.34
+runtime supplies the missing server framework; nothing was installed globally.
+Game copies use small windows, a 30 FPS cap, mute, disabled voice and reduced
+texture cache budgets. Production has not been changed.
+
+`teamplay-all-checked/`: 5-on-5, three local clients, unanimous votes, loading and
+30 seconds of gameplay passed. All copies opened the storyteller gate at index
+225 and loaded identical archives/placement. Observer TCP was disabled in this
+first run, so agreement requests timed out; this run does not verify that path.
+
+`teamplay-one-checked/`: the one-voter policy passed, but the old 150-second wait
+budget expired before kickoff. `teamplay-one-complete/` extended that wait to 240
+seconds and enabled local observer TCP. Gameplay then exposed a reproducible C1
+agreement defect: ordinal 1 and input sequence 228 matched, but local X was
+2681/2708/2675. The relay grouped by X and returned each copy's own archive.
+P1/P2 archive hash was `710cfe0c1ce9ab62`; P3 was `81b32736ecbb2ab6`.
+Post-placement hashes likewise split. Aligning by game time showed P1/P2 identical
+on all 252 common live samples, while P3 differed on all 252 full hashes. This is
+actual state divergence, rather than only a digest counter alignment issue.
+
+First correction attempt: relay agreement grouped by the existing faceoff ordinal and input
+sequence, and clients validate those fields instead of requiring identical X.
+Ordinal separates repeated sequence bytes; sequence rejects another input
+boundary. The first archive and take tick are loaded through the existing native
+restore. Local X/R, spectator snapshots and native input processing are unchanged.
+Both client and relay must be rebuilt. No cross-PC cure is claimed from this local
+reproduction.
+
+The E2E verdict also missed a DIFFER run starting before kickoff and continuing
+through gameplay. It now checks the run end, returns failure for any failed
+verdict, and supports an explicit counter alignment only with matching C1 identity.
+Raw CSVs and unaligned failing artifacts remain available for review.
+
+The first resumed C1 run (`teamplay-one-resumed/`) correctly grouped ordinal 1,
+sequence 106 despite X=2831/2759/2834. All archives and placement hashes matched,
+but P3 diverged at game time 0xBA. P1/P2 stayed identical on 328 common live game
+times; P3 differed on 320 of 331. The main RNG still uses a private count of A
+ticks since StartMatch. Digest counts before this faceoff were 1863/1807/1864,
+so that count is demonstrably not shared after the full presentation.
+
+Before changing the RNG phase, failure cases to verify: different pre-faceoff
+A counts must converge at the shared restore; the reset must happen before
+native restore/placement draws; all copies and observers must use the same
+ordinal; a match restart must clear the prior phase; offline play and the
+existing RNG-off setting must retain their behavior. Existing full-game failing
+artifacts precede this proposed change. Causal attribution of the later P3
+failure remains provisional until the next E2E run.
+
+`teamplay-one-phase-skew/` deliberately flipped archive byte +0x13A3 on P3.
+The relay returned source X=2565 to clients at X=2567/2582; P3 loaded the first
+archive and all post-placement hashes matched `3fdb7fde704a99cb`. This verifies
+the repair path with differing local counters. A reset of the main RNG's private
+counter at the restore was insufficient: all phase seeds were `7ee22f69`, but
+P1 later differed from P2/P3 at game time 0xC9. The before-reset A counts were
+1687/1689/1689. That candidate is not a verified cure.
+
+The next candidate uses the native restored game tick (AD+0xA8) for per-A seeds
+after the shared faceoff, retaining the ordinal phase. Input trace diagnostics
+are opt-in and bounded to 32 live ticks. This lets the next E2E distinguish
+input differences from state drift at the first bad tick rather than inferring
+causality from an opening hash alone.
+
+The bounded input capture (`teamplay-gameclock-input/`) found producer-header
+sequences 100/228/232 for the same first faceoff. r8-feeder-seam claim 4 confirms
+that the simulation never reads that header sequence. Requiring it for archive
+agreement split the faceoff again; the corrected key/validation is ordinal alone.
+This changes archive agreement only; spectator replay metadata remains intact.
+
+It also exposed active scripts when a presentation gate released on a fallback
+or straggler cut. Readiness alone did not execute the native end/flush path.
+The gate now uses the same flush and second script-end sequence as native
+rematch/live-join cleanup before returning ready, once per visit. The next
+all-voter and one-voter local runs check this combined behavior.
+
+`friend-checked/` passed the real invite, loading, first faceoff and 60 seconds
+of movement/shooting without reported desync or lost connection on both clients.
+This is a local two-client tunnel check, not cross-PC proof. The later native
+AD-tick seeding refinement applies only to Team Play; the friend seed path is
+unchanged from that successful run.
+
+`teamplay-one-cleanup/` reached faceoff on every client, but produced zero live
+samples; the strict coverage check correctly failed. The barrier hold discarded
+its saved pending request when a later script requested sub-state 2 again, and a
+nested presentation could overwrite game+0x38 (resume) with current state 2.
+The next change preserves the native non-script resume state throughout the
+hold rather than assuming the resume state is always 1. Failure cases: retain a
+pending resume across another request for 2; reset it at match start/gate exit;
+honor pause requests; leave offline/barrier-off paths alone; preserve a native
+non-script resume of 0 as well as 1. This full-game no-live artifact predates the
+resume repair.
+
+### Final implementation scope after correcting test coverage
+
+The experimental main-RNG phase/native-clock, forced script cleanup and resume
+repair were removed. The no-live/short-live failures did not establish the
+assumed state bug: a slow client ended at native game time 168, just before the
+puck drop (normally about 175); another had only five live samples. Thirty wall
+seconds from faceoff entry was insufficient under the requested resource limits.
+The rig now waits for `[probe] live play started` on every client before its
+30-second gameplay period, with bounded waits and strict shared-live coverage.
+Native presentation cleanup, resume handling and RNG behavior are retained.
+
+Retained fixes: unanimous Team Play skip voting; server datagrams excluded from
+remembered friend peers; native load-stage diagnostics; archive agreement keyed
+by faceoff ordinal. The first archive is validated by ordinal and size; local
+X/R/header sequence remain replay metadata. The latter fix was exercised by
+real TCP checkpoint exchange and an intentional archive-byte mismatch.
+
+Master was fetched again after the pause; it remains
+`e9637575e18cc0689211e2fd96a1d1591330f2e3`, already merged in `062d8ca`.
+Earlier experimental artifacts remain evidence and are not final-build passes.
+
+`teamplay-one-final/`, with the experimental simulation changes removed, failed:
+P2 never reached faceoff/live play; P1/P3 shared 1566 live game times and differed
+from 222 onward on 1529. The injected archive mismatch was repaired. This is a
+real remaining progression/desync failure, beyond the earlier coverage mistake.
+
+Static reading of sub_8330C9B0 showed its non-return side effect: clearing
+SitcomData+0x24 bit 0x01000000 on an accepted online request. The unanimous hook
+now delays that latch clear with the return result; local request fields still
+consume normally so votes do not leak into another presentation. The upcoming
+`teamplay-one-vote-effects/` checks this correction. No experimental cleanup,
+resume-state rewriting or RNG phase changes are present in that client.
+
+The all-voter control (`teamplay-all-final/`) passed actual live coverage:
+132 shared game times on both comparisons, all full hashes identical. The
+one-voter stress case remains open. Native SYNCHING update sub_8330D2C8 sets
+own 0x10, then accepts AllValidHave(0x10) at return address 0x8330D304. Its entry
+sub_8330D000 separately raises 0x200; exit clears that membership bit. The f5
+research documents stale 0x10 barriers and players chaining states inside one
+A tick. A current-phase membership guard is the next bounded hypothesis.
+
+Before implementing it, failure cases: a stale all-0x10 record must not release
+a client before all active players entered SYNCHING; native waiting/exit work
+must still run; remember an all-0x200 record so a later client is not trapped
+when the first player clears 0x200; reset per visit/match; ignore departed slots
+and require newly valid slots to enter; leave spectators, other flag-query call
+sites, offline play and the barrier-off setting unchanged. The guard will log
+when the original readiness result was true but membership was incomplete, so
+the next real-game run can establish whether this condition actually occurred.
+
+### SYNCHING guard run and frame-skip phase (November 26, evening)
+
+Master re-fetched: still `e963757`, already merged in `062d8ca`; nothing new to merge.
+
+`teamplay-one-sync-members-before-skip-align/` (guard built in, copies in step: live play
+started within 1 s wall time on all three): every copy reached SYNCHING, FACEOFF and live
+play, so the progression failure of `teamplay-one-vote-effects/` did not recur. The guard
+never logged `held early ready`; this run does not show that it was needed. All copies
+loaded archive `710cfe0c1ce9ab62` and placement hash `3fdb7fde704a99cb`. P2 and P3 were
+identical on all 445 shared live game times; P1 (the only skip voter) split at game time
+198 (+22 ticks), first in AD+0xAC for two ticks, then the away team, never re-converging.
+
+Cause found for that split: the frame-skip counter of sub_828A0360 (object +0x1C). While
+every valid staged slot shows 0x200 it counts 1..6, skips the gameplay modules on counts
+5 and 6 and wraps; otherwise it resets to 0. Live play steps 2 of every 3 records. The C1
+archive does not hold the counter. At the same faceoff record (`seq 42` on every copy)
+the captured counters were P1 0, P2 2, P3 2. The local index offsets at X (+25, -17
+records = +50, -34 frames) are both 2 mod 6. From the restore on, P1 reached odd game
+times one record early (`t1` at X+1 against X+2), so it simulated different frames of
+the same input stream. The spectator join already applies `skip_counter` at X
+(`observer_join.cpp` `JoinApplyXEntry`); the player restore did not.
+
+Tried and reverted (`c1_capture.cpp` `AlignSkipCounter`): on a usable agreed checkpoint,
+shift the copy's live counter by (source counter at X - own counter at X) mod 6.
+
+Drifted reruns (`teamplay-one-skip-align-run1-drifted/`, `-run2-drifted/`): under the
+idle-priority, one-CPU limits P3 entered SYNCHING about 45 s (wall time) before P1/P2; P2
+never left SYNCHING and P1 left 50-66 s later. With copies that far apart the relay fills
+a lagging player's slot with Empty while that copy applies its own input locally
+(zamboni.md, "Input"), so those runs compare different records and prove nothing. That
+wall-time drift and P2's SYNCHING stall remain open.
+
+In-step rerun (`teamplay-one-skip-align-normal/`, runner `-Priority Normal`; live play
+within 2 s on all copies; archives repaired to `710cfe0c1ce9ab62`): the shift fired on P1
+and P3 (`0 at X, the first copy's 2: 3 -> 5`), yet every pair split (P1/P2 at +18 ticks,
+P2/P3 at +18, P1/P3 at +75). After the shift P1 and P3 shared one record phase; P2, the
+source, kept another (game time 1 at X+1 on P1/P3, X+2 on P2). P2's restore was also at
+X+2 against X+1, and P2 reached kickoff (game time 175) 14 records later (X+263 against
+X+249). The premise that every copy runs the same records from X to the restore is false,
+so a counter delta at X cannot align them. The change was reverted: it modified sim state
+without an effect on agreement.
+
+Open lead for the next session: identical archives and game time, but a different number
+of non-advancing records between X and kickoff per copy (1 record at the restore, 14 by
+kickoff). Compare per-record skip-check results (sub_828A0360 return and counter) and the
+staged 0x200 mask from X to kickoff on all copies; probe CSVs already give the per-tick
+game time to align them.

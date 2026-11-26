@@ -12,6 +12,7 @@
 #include "src/voice.h"
 #include "src/frame_pacing.h"
 #include "src/online/gmc32.h"
+#include "src/online/peer_address.h"
 #include "src/roster_upgrade.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -383,7 +384,12 @@ std::unordered_map<uint32_t, std::vector<std::vector<uint8_t>>> g_first_packets;
 constexpr size_t kPeerPackets = 24, kPeerBytes = 48;
 
 void LearnPeer(const uint8_t* data, int length, uint32_t ip) {
-  if (length <= 0 || !ip) return;
+  // QoS / dedicated-relay replies are not player addresses. Remembering the
+  // server here redirects a later XLSP-addressed friend packet back to it and
+  // also lets server payloads pollute ProtoTunnel's client-id address lookup.
+  if (length <= 0 || !nhl::online::ShouldLearnDatagramPeer(
+                         ip, Cfg().local, Cfg().server, htonl(INADDR_LOOPBACK))) return;
+  g_last_peer.store(ip);
   std::lock_guard lock(g_peer_mutex);
   auto& kept = g_first_packets[ip];
   if (kept.size() < kPeerPackets) kept.emplace_back(data, data + std::min<size_t>(size_t(length), kPeerBytes));
@@ -2024,7 +2030,6 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       addr.sin_addr.s_addr = packet.ip;
       CountDatagram("recv", socket, packet.ip, packet.port, n);
       LearnPeer(packet.data.data(), int(packet.data.size()), packet.ip);
-      g_last_peer.store(packet.ip);
       StoreFrom(base, from, fromlen, addr);
       return n;
     }
@@ -2045,11 +2050,9 @@ int ReceiveDatagram(uint8_t* base, uint32_t socket, SOCKET native, uint32_t buff
       return -1;
     }
     CountDatagram("recv", socket, addr.sin_addr.s_addr, ntohs(addr.sin_port), n);
-    LearnPeer(base + buffer, n, addr.sin_addr.s_addr);
     // The host never resolves the joiner's XNADDR, so learn the peer from
-    // what arrives (SendDatagram's 127.0.0.1 redirect needs it).
-    if (addr.sin_addr.s_addr != Cfg().local && addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
-      g_last_peer.store(addr.sin_addr.s_addr);
+    // player traffic (SendDatagram's XLSP redirect needs it).
+    LearnPeer(base + buffer, n, addr.sin_addr.s_addr);
     StoreFrom(base, from, fromlen, addr);
     return n;
   }
