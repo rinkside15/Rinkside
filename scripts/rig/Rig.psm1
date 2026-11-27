@@ -44,6 +44,7 @@
 #  11  secrets in the environment (tokens, keys, tickets, passwords) must not reach result.json
 #  12  a copy the rig closes on purpose is not a crash: Remove-RigCopy first, and the final sweep
 #      in Complete-Rig checks crash files and log lines only, not processes
+#      (-QuitOk: an exit with code 0 is left to the rig, e.g. the menu monkey choosing Exit Game)
 #  13  the picture freezes while the log keeps growing (a guest thread deadlocked, the host still
 #      logging): -FrozenSec fails when no new [nhl-vk-fps] line with fps >= 1 came for that long
 #      (off unless set; counted from the first fps line, so boot before the renderer is not judged)
@@ -115,12 +116,13 @@ function Add-RigCopy {
         [Parameter(Mandatory = $true)][string]$Log,
         $Process = $null,
         [int]$QuietSec = 0,
-        [int]$FrozenSec = 0
+        [int]$FrozenSec = 0,
+        [switch]$QuitOk
     )
     if ($Process -is [int]) { $Process = Get-Process -Id $Process -ErrorAction SilentlyContinue }
     if ($Process) { $null = $Process.Handle }   # keeps the exit code readable after exit
     $R.Copies[$Name] = @{ Log = $Log; Process = $Process; QuietSec = $QuietSec; Size = -1L; GrewAt = $R.Clock.Elapsed.TotalSeconds
-        FrozenSec = $FrozenSec; FpsHit = $null; FpsOkAt = -1.0 }
+        FrozenSec = $FrozenSec; FpsHit = $null; FpsOkAt = -1.0; QuitOk = [bool]$QuitOk }
     Add-RigLog -Name $Name -Path $Log -Patterns (Get-RigCopyPatterns)
 }
 
@@ -154,7 +156,8 @@ function Get-RigProblems([switch]$NoProcess) {
             $c = $R.Copies[$name]
             if ($c.Process -and $c.Process.HasExited) {
                 $code = try { $c.Process.ExitCode } catch { "?" }
-                $null = $found.Add("$name exited (code $code)")
+                # -QuitOk: the rig itself decides about a clean exit (the menu monkey may pick Exit Game).
+                if (-not ($c.QuitOk -and $code -eq 0)) { $null = $found.Add("$name exited (code $code)") }
                 continue
             }
             if ($c.QuietSec -gt 0) {
@@ -274,7 +277,7 @@ function Set-RigInfo([string]$key, $value) { $R.Info[$key] = $value }
 # Fresh user-data dir from -Profile (copied, never used in place, so a run cannot spoil the
 # template), English remembered (no language picker), the scripted pad, light settings through
 # the environment (scripts\online_local.ps1 NHL_TEST_LIGHT: nothing written next to the exe), fast
-# boot, asset opens logged (the screen a rig is on = the last fe\ion\...\screens\...\*.big opened).
+# boot, asset opens and the ActionScript trace logged (Get-RigScreen reads the screen from them).
 # Registers the copy with the watchdogs and returns @{ Process; Log; Pad; User; Dir }.
 #   -Env: extra NHL_* variables for this copy (hashtable); set in this session, as Start-Process
 #         passes the session's environment on
@@ -289,6 +292,7 @@ function Start-RigGame {
         [string]$Name = "Player1",
         [int]$QuietSec = 60,
         [int]$FrozenSec = 30,
+        [switch]$QuitOk,
         [switch]$Heavy
     )
     if (-not (Test-Path $Exe)) { throw "build not found: $Exe" }
@@ -308,7 +312,7 @@ function Start-RigGame {
     $pad = Join-Path $Dir "pad.txt"
     Set-Content -Path $pad -Value "" -Encoding ascii
     $vars = @{
-        NHL_VK_BACKEND = "1"; NHL_DEV_PAD = $pad; NHL_FAST_BOOT = "4"; NHL_LOG_ASSET_OPENS = "1"
+        NHL_VK_BACKEND = "1"; NHL_DEV_PAD = $pad; NHL_FAST_BOOT = "4"; NHL_LOG_ASSET_OPENS = "1"; NHL_APT_TRACE = "1"
         NHL_ONLINE = $null; NHL_NETPLAY = $null; NHL_DEV_PAD_REAL = $null
     }
     if (-not $Heavy) {
@@ -322,7 +326,7 @@ function Start-RigGame {
         "--cache_root", "`"$Cache`"", "--log_file", "`"$log`"")
     $p = Start-Process -FilePath $Exe -WorkingDirectory $Dir -PassThru -ArgumentList $gameArgs
     if (-not $Heavy) { try { $p.PriorityClass = "BelowNormal" } catch { } }
-    Add-RigCopy -Name $Name -Log $log -Process $p -QuietSec $QuietSec -FrozenSec $FrozenSec
+    Add-RigCopy -Name $Name -Log $log -Process $p -QuietSec $QuietSec -FrozenSec $FrozenSec -QuitOk:$QuitOk
     Say "$Name started (pid $($p.Id)) in $Dir"
     @{ Process = $p; Log = $log; Pad = $pad; User = $user; Dir = $Dir; Name = $Name }
 }
@@ -333,8 +337,21 @@ function Get-RigDraws([string]$log) {
     if ($m) { [int]$m.Groups[1].Value } else { 0 }
 }
 
-# The front-end screen last opened (fe\ion\...\screens\...\<name>.big -> "game/screens/.../<name>"), or "".
+# The front-end screen a copy shows now, from the ActionScript trace (NHL_APT_TRACE, on in
+# Start-RigGame): the screen manager logs "changeMainScreen() [sScreenId, objContextData] <id>,..."
+# on every change, forward or back (e.g. "game/screens/playNow/01_selectTeams08"), and a popup on
+# top shows as "popup:<strId>" until "[stdPopup] close() stack is clear". Before the first change
+# (boot flow) it falls back to the last screen file opened (asset opens). "" = nothing yet.
 function Get-RigScreen([string]$log) {
+    # One scan over the three events says which came last; a second keeps the latest main screen
+    # (one poll's chunk can hold a screen change and then a popup).
+    # Menus (the main menu and its sub-lists) are not screens to the manager: "loadMenuData <name>"
+    # marks one, shown as "menu:<name>".
+    $last = LogMatch $log '(changeMainScreen\(\) \[sScreenId, objContextData\] [^,\s]+|loadMenuData \S+|\[stdPopup\] showByObj: strId = (\S+)|\[stdPopup\] close\(\) stack is clear)' -Last
+    $main = LogMatch $log '(?:changeMainScreen\(\) \[sScreenId, objContextData\] ([^,\s]+)|\[apt\] loadMenuData (\S+))' -Last
+    if ($last -and $last.Groups[2].Success) { return "popup:" + $last.Groups[2].Value }
+    if ($main -and $main.Groups[1].Success) { return $main.Groups[1].Value }
+    if ($main -and $main.Groups[2].Success) { return "menu:" + $main.Groups[2].Value }
     $m = LogMatch $log '\[asset-open\] fe\\ion\\(\S*\\screens\\\S+)\.big' -Last
     if ($m) { $m.Groups[1].Value -replace '\\', '/' } else { "" }
 }
