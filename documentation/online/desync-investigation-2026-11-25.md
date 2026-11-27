@@ -717,3 +717,155 @@ of non-advancing records between X and kickoff per copy (1 record at the restore
 kickoff). Compare per-record skip-check results (sub_828A0360 return and counter) and the
 staged 0x200 mask from X to kickoff on all copies; probe CSVs already give the per-tick
 game time to align them.
+
+### Skip phase per consumed record (November 26, night)
+
+Branch `diag/skip-phase-trace`. Rig traces, off by default: `NHL_PROBE_SKIP_TRACE=1` logs one
+`[skip-trace]` line per sim frame from the first SYNCHING (skip result, counter, game time,
+staged masks, `used=` = byte 2 of the record the last OCUQ pop read); `NHL_PROBE_INPUT_TRACE=1`
+now also logs the popped record per live A tick. `tools/skip_trace_compare.py p1.log p2.log
+p3.log` lines copies up at X and then per consumed record.
+
+Findings (`out/bug-completion-20261126/teamplay-one-*-trace*/`):
+
+- The 0x83B3A88C `main` hash in `[probe-input]` is per-copy local state; comparing it
+  suggested shifted inputs, which was wrong.
+- Every copy gives each record the same number of frames. Copies enter FACEOFF on
+  different records (X at record 208 / 210 / 208 in `teamplay-one-used-trace-3`), so the
+  skip counter's phase per record differed on every copy (offsets of 2 mod 6), game time per
+  record differed by one tick, and the copies split at kickoff. The run that passed without a
+  fix (`teamplay-one-pop-trace`) happened to share the phase.
+- Keying on the skip trace's `seq` (the next unread record) is arrival-dependent; key on the
+  popped record. Lining up by local index at X (the reverted `AlignSkipCounter`) is wrong for
+  the same reason.
+
+Tried, then removed (it patched a symptom; see the root cause below). `AlignSkipPhase` in `c1_capture.cpp`: each copy kept the
+last 256 frames' (popped seq, frames left, counter before the check). The checkpoint carries
+the X frame's key in an optional `SKP1` tail after the controllers (older readers and the
+relay ignore it; no format version change). At the restore the copy finds the agreed X frame
+among its own (or waits up to 600 frames for it) and shifts its counter by (source - own)
+mod 6, so every copy runs the first copy's phase. `probe.cpp`'s OCUQ pop hook now always
+records the popped seq and frames left (the record hash only under the input trace).
+
+Rig results of that fix:
+
+- Counter shift only (`teamplay-one-phase-align`, `-2`, `-3`): 2 PASS, 1 FAIL. In the failing
+  run the shift jumped over an odd number of non-skipped counts on one copy, which flips the
+  sim trigger's A/B alternation (its tasks run on every other non-skipped frame: A = AI and
+  physics, B = presentation and replay). The passing runs happened to flip every copy alike.
+- Counter plus A/B alignment (`teamplay-one-phase2-1`, `-2`; the third run was stopped for
+  low memory): both FAIL. In `-2` counter, skips and tick type then match on every record,
+  but P3's game time AD+0xA8 is one tick ahead on every record: P3 entered FACEOFF two
+  records earlier and ran one more A tick before the restore, and the archive does not
+  reset AD+0xA8. Patching one phase at a time does not converge.
+
+Open: the copies are already out of phase before FACEOFF (X on different records). The next
+step is to find why X lands on different records although the staged flags that end
+SYNCHING are identical in every record, probably because SYNCHING's update runs on A ticks
+and the A/B phase already differs. A fix there, or aligning the whole sim position at R,
+should replace these patches.
+
+### The copies consume different record streams (November 26, late)
+
+`NHL_PROBE_SKIP_TRACE` now starts at the first STORYTELLER and logs the game
+sub-state and `h=` (FNV-1a of the popped record without byte 3). Do not key frames on the record's byte
+2: it repeats over dozens of records while a sender is idle.
+
+`teamplay-one-hash-trace` (P1/P3 split), lined up on one record hash that occurs once in
+every copy: the records' contents are identical on all three copies for 1708 records, and
+per stream index the counter, skips and A/B ticks match until P3 enters FACEOFF early. At
+index 1783 (PRE_FACEOFF), P3 never consumed record `f89d3552` that P1 and P2 both did; from
+there P3's content runs ahead (51 records off by the faceoff), and P2's drifts by up to 7
+records against P1 during idle stretches. The relay's NETSTATS show starved ticks (80-91
+per window) on every slot, i.e. ticks where it substituted `Empty` for a missing input,
+while each copy merges its own input locally (zamboni.md, "Input").
+
+So the skip-phase symptoms above are downstream: copies reach FACEOFF on different records
+because their input streams already differ. Next: find why a copy consumes a different
+record (Empty substitution on starved ticks against the copy's own local input, or the
+`RecipientInputsConsumedSinceLastTick` pairing) and make every copy consume the relay's
+stream exactly.
+
+Record contents (`teamplay-one-rec-trace-2`, `[skip-rec]` lines: the popped record's bytes,
+logged when they change, not in live play; P1/P2 split). The QueueManager handler hook
+(`[probe-qm]`, `probe.cpp`) shows no input dropped on any copy (`teamplay-one-qm-trace`: 6000
+in per slot, none held, short or lagged). By stream index the records are identical on all
+three copies up to index 1603. From 1604 (PRE_FACEOFF) they differ in byte 2 (the first present
+slot's sequence) and in byte 9 of individual pads (+0x75, +0xBD, +0xC9: pads 0, 6 and 7); the
+same pad values appear on every copy but at different stream indices, ahead on one copy for
+its own pad and behind for another's. So the per-slot inputs are paired with different
+records per copy: a real input-stream divergence, not a hashing artifact. The relay logged
+about 113 starved ticks per 5 s for slot 0 (it receives about half as many inputs as ticks),
+no catch-up ticks, no duplicates.
+
+Next: per slot, list the stream index at which each pad value first appears on each copy, to
+see whether the shift comes from Empty repeats (multi comm, `sub_83210B60`), the own-entry
+consumed-count path (`sub_82583288`) or the relay's folding of Supersedable inputs
+(`Player.EnqueueInput`).
+
+### Root cause: a copy that falls behind drops inputs (November 27)
+
+`[probe-pkt]` (`probe.cpp`, hook on the comm's packet parser `sub_82583288`, rig only): all three
+copies received the same 5144-5146 relay packets with identical entries per slot, the local
+slot's (from the consumed count) included (`teamplay-one-pkt-trace`). The divergence is after
+the packets.
+
+`teamplay-one-room-trace` (P1/P3 split): the QueueManager handler hook now also checks
+whether a post that passes every gate left the slot's queue (`qm+8+4*slot`, first 0x40 bytes)
+unchanged. P1 and P2: never. P3: from stream index 1309 (PRE_FACEOFF, 00:28:21-00:28:25)
+inputs of all three slots were not queued (200 logged, the log cap). P3 ran at 10-14 fps
+then, so its sim fell behind the relay's 30 Hz and its per-slot queues filled; the handler
+(`sub_8313E540`, vfn 0x18 "room" false at 0x8313E6C8) then throws the input away. Every later
+record on P3 pairs inputs differently from the other copies, so it reaches FACEOFF on another
+record and splits. A slow PC in a real match can do the same.
+
+The handler decodes the message and updates the slot's previous-record state
+(`qm+0x19C+slot*0xFC`, `sub_83145230`) before the room check, so a dropped message cannot simply
+be re-posted later. Fix options: give the per-slot queues more room (the queue class and its
+capacity are not identified yet; they are not built in the QueueManager constructor
+`sub_831438D0`), or hold the decoded record host-side when there is no room and push it ahead
+of later ones, replaying the handler's post-push work.
+
+### Fix: room for 3000 received inputs per player (November 27)
+
+`src/online/input_queue_room.cpp` hooks the CUpdateQueue constructor `sub_8360CBC8` and, for
+its call from `sub_8313AA50` (return address 0x8313AA98, capacity 200), passes 3000: about
+100 s of relay ticks, about 740 KB per player from heap category 29 instead of 50 KB. A queue
+only holds what was received, so a copy that keeps up never uses the room; a copy that falls
+behind keeps every input and plays them in order, as the other copies do. Off with
+`NHL_INPUT_QUEUE_ROOM=0`.
+
+Rig (`-Mode one -Priority Normal`, three copies on one PC):
+
+- 600 records (`teamplay-one-queue-room-2`): P1 and P2 still filled their queues. During
+  STORYTELLER / PRE_FACEOFF a presentation (B) tick cost 60-90 ms per copy, so copies consumed
+  about 10 records a second against the relay's 30.
+- Letting a lagging copy run up to 30 frames per pass (OCUQ count `sub_8313A808`, stock cap 10)
+  did not help: throughput is CPU-bound, the render fell to 0.3 fps and the rig counted two
+  copies as down (`teamplay-one-room3000-1`). Removed.
+- 3000 records (`teamplay-one-room3000-2`): PASS, the three copies identical on every compared
+  live tick. P1 and P2 still filled 3000 records near the end of the run (index ~3650), more
+  than 100 s behind the relay after about 270 s of presentation on the overloaded rig; that is
+  past anything playable, and the relay's lag and sync-vote rules handle such a copy.
+
+The skip-phase alignment was removed from `c1_capture.cpp`. The diagnostics stay, rig only:
+`NHL_PROBE_SKIP_TRACE` (`[skip-trace]`, `[skip-rec]`), `NHL_PROBE_INPUT_TRACE` (`[probe-input]`
+with the popped record, `[probe-qm]` handler counts and not-queued posts) and
+`NHL_PROBE_PKT_TRACE` (`[probe-pkt]`, one line per relay packet). `tools/skip_trace_compare.py`
+lines copies' skip traces up at FACEOFF or per consumed record.
+
+Results with the 3000-record queues (one-voter rig): `teamplay-one-room3000-2` PASS,
+`-3` FAIL, `-4` PASS, `-5` PASS (X 3277 on every copy); the all-voter control
+`teamplay-all-room3000-1` PASS (X 208 on every copy). Before the fix about 3 of 25 one-voter
+runs passed. In each, X (FACEOFF enter) was the same stream index on every copy
+(4252, 3581, 4206, 3277); before the fix it differed in every run that reached FACEOFF. `-3` split
+for another reason: P1's own milestone archive differed from P2's (the relay's
+CheckpointCompare: 50 bytes, +24FE and +3F02-+3F12). P1 loaded the first copy's archive, as
+the agreement does, yet its faceoff placement (`[faceoff-state] kind=team`) still differed:
+team 0's wingers and team 1's centre depth. This is the open archive mismatch of
+"Opening faceoff" above (the C-pick split): `[probe-sec]` (`probe.cpp`, BeginSection
+`sub_82E292F0`, rig only) puts +24FE in the second player record (+0x2D of object 1's
+sections, which start at +24D1, 0x60 bytes per skater) and +3F02 after the 40 players
+(tPuck / tReferee / BehaviourModels / GameState). Section starts on this build: AD +1304,
+ACTOR_GLOB +1C94, SitcomData +1D54, TeamStrategy +1D5D / +20E7, ForecheckAnalysis +1E3B /
++21C5, players from +2471. Per-copy state outside the input stream; not addressed here.

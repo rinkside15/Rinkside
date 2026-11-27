@@ -120,7 +120,7 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
     const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
     return v && *v && *v != '0';
   }();
-  if (input_trace && live && g_input_rows++ < 32) {
+  if (input_trace && live && g_input_rows++ < 64) {
     const uint32_t queue = REX_LOAD_U32(0x83C17054);  // OCUQ (same as c1_capture.cpp)
     const uint32_t inner = queue ? REX_LOAD_U32(queue + 0xC) : 0;
     const uint32_t read = inner ? REX_LOAD_U32(REX_LOAD_U32(inner + 8)) : 0;
@@ -131,8 +131,10 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
     }
     Fnv main;
     bytes(main, 0x83B3A88C, 24);
-    REXLOG_INFO("[probe-input] time={:08x} index={} main={:016x} record={}",
-                fields[0], stream_index, main.h, record);
+    const auto pop = LastPopped();
+    REXLOG_INFO("[probe-input] time={:08x} index={} main={:016x} popped_seq={} popped_left={} "
+                "pops={} popped={:016x} record={}",
+                fields[0], stream_index, main.h, pop.seq, pop.left, pop.pops, pop.hash, record);
   }
   // Two A ticks under one record (a pass that added an alignment frame) are told apart by sub.
   g_sub = stream_index == g_index ? g_sub + 1 : 0;

@@ -148,7 +148,9 @@ REX_HOOK_RAW(sub_828A0360) {
   nhl::probe::OnSimFrame();  // one hook per guest function: the probe counts frames here
   nhl::menu_probe::Log("tick");
   nhl::c1::OnSkipCheck(ctx, base);  // faceoff checkpoints: X's first-frame inputs
+  const uint32_t skip_object = ctx.r3.u32;
   __imp__sub_828A0360(ctx, base);
+  nhl::c1::AfterSkipCheck(ctx, skip_object, base);  // opt-in per-frame skip trace
 }
 
 // sub_8265CAD8(stopwatch): EA stopwatch elapsed time, in the stopwatch's units.
