@@ -29,7 +29,7 @@ class Rows(dict):
     columns = list(GROUPS)
 
 
-def load(path):
+def load(path, index_offset=0):
     rows = Rows()
     width = 0
     with open(path) as f:
@@ -44,7 +44,7 @@ def load(path):
                     continue
                 # The last row for a key wins: a live-joined spectator's rows before its
                 # restore reuse indices its later rows have.
-                rows[(int(p[0]), int(p[1]))] = p[3:]
+                rows[(int(p[0]) + index_offset, int(p[1]))] = p[3:]
     return rows
 
 
@@ -57,6 +57,19 @@ def runs(keys, a, b, col):
             out[-1][1] = k
         else:
             out.append([k, k, same])
+    return out
+
+
+def live_game_time(rows):
+    """Compare confirmed live state at native game time, independent of local queue pops."""
+    out = Rows()
+    out.columns = rows.columns
+    if "ad_a8" not in rows.columns:
+        raise ValueError("live game-time alignment needs the ad_a8 and live probe columns")
+    tick = rows.columns.index("ad_a8") + 1  # values start with the full hash
+    for values in rows.values():
+        if values[-1] == "1":
+            out[(int(values[tick], 16), 0)] = values
     return out
 
 
@@ -127,8 +140,18 @@ def main(argv=None):
     ap.add_argument("a")
     ap.add_argument("b")
     ap.add_argument("--kickoff", type=int, help="stream index of the opening faceoff")
+    ap.add_argument("--index-offset-b", type=int, default=0,
+                    help="align B's local queue counter using matching faceoff ordinal and sequence")
+    ap.add_argument("--live-game-time", action="store_true",
+                    help="compare live rows by native AD+0xA8 game time, independent of queue counters")
     args = ap.parse_args(argv)
-    report(compare(load(args.a), load(args.b), args.kickoff))
+    if args.index_offset_b:
+        print(f"B index offset: {args.index_offset_b} (local queue counters aligned at faceoff)")
+    a, b = load(args.a), load(args.b, args.index_offset_b)
+    if args.live_game_time:
+        print("alignment: native game time (live rows only)")
+        a, b = live_game_time(a), live_game_time(b)
+    report(compare(a, b, args.kickoff))
 
 
 if __name__ == "__main__":

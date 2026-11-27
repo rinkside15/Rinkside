@@ -28,9 +28,11 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <process.h>
 #include <mutex>
+#include <string>
 #include <utility>
 
 #include <fmt/format.h>
@@ -66,6 +68,7 @@ bool Guest(uint32_t va, uint32_t size) { return va >= 0x40000000u && va < 0xFFFF
 std::mutex g_mutex;
 nhl::probe::DigestSummary g_summary;
 uint32_t g_index = ~0u, g_sub = 0;
+uint32_t g_input_rows = 0;
 FILE* g_file = nullptr;
 
 }  // namespace
@@ -111,6 +114,28 @@ void Digest(uint8_t* base, uint32_t stream_index, uint32_t frame, float a_ms, bo
   for (const Fnv* g : {&puck, &home, &away, &goalies, &state}) all.Add(g->h);
 
   std::lock_guard lock(g_mutex);
+  // Opt-in E2E evidence: the first live records, not just their resulting state.
+  // Keep this bounded and out of normal play's logging path.
+  static const bool input_trace = [] {
+    const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
+    return v && *v && *v != '0';
+  }();
+  if (input_trace && live && g_input_rows++ < 64) {
+    const uint32_t queue = REX_LOAD_U32(0x83C17054);  // OCUQ (same as c1_capture.cpp)
+    const uint32_t inner = queue ? REX_LOAD_U32(queue + 0xC) : 0;
+    const uint32_t read = inner ? REX_LOAD_U32(REX_LOAD_U32(inner + 8)) : 0;
+    std::string record;
+    if (inner && read != REX_LOAD_U32(inner + 0x18)) {
+      const uint32_t head = REX_LOAD_U32(inner + 4) + read * 0xFC;
+      for (uint32_t i = 0; i < 0xFC; ++i) record += fmt::format("{:02x}", REX_LOAD_U8(head + i));
+    }
+    Fnv main;
+    bytes(main, 0x83B3A88C, 24);
+    const auto pop = LastPopped();
+    REXLOG_INFO("[probe-input] time={:08x} index={} main={:016x} popped_seq={} popped_left={} "
+                "pops={} popped={:016x} record={}",
+                fields[0], stream_index, main.h, pop.seq, pop.left, pop.pops, pop.hash, record);
+  }
   // Two A ticks under one record (a pass that added an alignment frame) are told apart by sub.
   g_sub = stream_index == g_index ? g_sub + 1 : 0;
   g_index = stream_index;
@@ -136,6 +161,7 @@ DigestSummary TakeDigestSummary() {
   std::lock_guard lock(g_mutex);
   DigestSummary out = g_summary;
   g_summary = {};
+  g_input_rows = 0;
   g_index = ~0u;
   if (g_file) std::fprintf(g_file, "# match end: %llu ticks\n", (unsigned long long)out.ticks), std::fflush(g_file);
   return out;

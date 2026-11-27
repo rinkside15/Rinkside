@@ -93,6 +93,10 @@ for ($i = 1; $i -le $Count; $i++) {
     if ($light) { try { $game.PriorityClass = "BelowNormal" } catch { } }
     $games[$i] = $game
     Write-Host "[online-local] started Player$i at 127.0.0.$($i + 1) (cwd $dir)"
+    # Optional low-resource rig setting: avoid starting every renderer at once.
+    if ($light -and $i -lt $Count -and $env:NHL_TEST_START_DELAY_MS) {
+        Start-Sleep -Milliseconds ([Math]::Min(10000, [Math]::Max(0, [int]$env:NHL_TEST_START_DELAY_MS)))
+    }
 }
 # Light copies: the small windows side by side, none covering another (a covered window's
 # presents stall: such copies fell to 1-2 fps in a match while the uncovered one ran at 40+).
@@ -116,7 +120,10 @@ public static class RsTile {
                 # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
                 $r = New-Object RsTile+RECT
                 $w = if ([RsTile]::GetWindowRect($p.MainWindowHandle, [ref]$r)) { $r.R - $r.L } else { 660 }
-                [RsTile]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 8 + ($i - 1) * ($w + 8), 40, 0, 0, 0x15) | Out-Null
+                $h = if ($r.B -gt $r.T) { $r.B - $r.T } else { 400 }
+                $columns = if ($Count -gt 2) { 2 } else { $Count }
+                $column = ($i - 1) % $columns; $row = [Math]::Floor(($i - 1) / $columns)
+                [RsTile]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 8 + $column * ($w + 8), 40 + $row * ($h + 8), 0, 0, 0x15) | Out-Null
                 $placed[$i] = $true
             }
         }

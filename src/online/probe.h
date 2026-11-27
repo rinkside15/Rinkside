@@ -37,6 +37,17 @@ uint32_t StreamIndex();
 // A spectator that joined at a faceoff takes the players' index there (observer_join.cpp).
 void SetStreamIndex(uint32_t index);
 
+// The OCUQ record the last pop read: byte 2 (sequence), byte 3 (frames left before the pop),
+// pops (every pop of the process) and, with NHL_PROBE_INPUT_TRACE only, an FNV-1a over the
+// record without byte 3 (else 0). seq is -1 before the first pop.
+struct LastPop {
+  int seq = -1;
+  uint32_t left = 0, pops = 0;
+  uint64_t hash = 0;
+  uint8_t bytes[0xFC] = {};  // the record, with NHL_PROBE_INPUT_TRACE only
+};
+LastPop LastPopped();
+
 }  // namespace nhl::probe
 
 namespace nhl::dev {

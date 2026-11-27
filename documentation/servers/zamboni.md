@@ -137,7 +137,7 @@ Game-flow state:
   Prod 2026-11-24/25: one player's game never finished loading in 5 lobbies of 8-12 and the others waited 1-25
   minutes; in 115 started lobbies the last ready came at most 5.5 s after the first. A head-to-head relay game
   (`_maxClients == 2`) is not started with one player left.
-  Rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
+  Upstream rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
   started the other two at once (before: no start). Their games still do not play on: about 25 s later each ends
   the match on its own (game report, back to the box score), so a stuck load now ends in roughly 85 s instead of
   never. Playing on without the dropped player needs the game's own load wait (client side) changed.
@@ -223,7 +223,11 @@ Judges game-state sync records carried in inputs. A record exists when byte 2 of
 `0x80`; it is the last 12 bytes: tag byte (a per-copy frame count, ignored), 3 more bytes, then two big-endian
 u32: game state and game time. `Add` keys records by game time; `Judge` (called from
 `Dedicated.CheckSyncVote`) evaluates a time once all players' records are in or after `WaitMs` (2000 ms), and
-only with 3+ players. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
+only with records from 3+ currently connected players. Records from departed players do not supply
+quorum: a pending vote with zero current contributors otherwise indexed an empty group list and
+threw on the relay tick thread; one or two current contributors could incorrectly declare drift or
+recovery. With fewer than three current contributors the expired record is discarded without a
+judgment. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
 `back in step`), and are returned for dropping only after `OutOfStepKickMs` out of step. A player with no
 record of its own at a time 3+ others agree on keeps counting as out of step. No majority is logged at most
 every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `src/online/sync_vote.cpp`
@@ -232,7 +236,14 @@ the game (as the code comments state: the tag byte comes from `sub_83210970`, wh
 in play and records every 10th; the state is a sum of every player's and the puck's position from
 `sub_835443F8`). The vote goes by state alone; the tag differs between copies that ran one frame more or less.
 These guest functions run in the simulation; the relay only reads their output.
-Test: `tools/test_sync_vote.ps1` / `.cs`.
+Tests: `tools/test_sync_vote.ps1` / `.cs` covers expired votes with zero, one, two and three current
+contributors, and recovery without quorum, alongside the existing drift/kick checks.
+`powershell -File tools/test_sync_departures.ps1 -Out out/sync-departures` builds the full relay and
+drives six UDP clients: three submit a partial vote and leave, while the other three continue beyond
+the vote timeout. It checks continued input rounds and the surviving roster on both default and
+precise clocks, and retains transcripts, the runner and tick logs in `-Out`.
+See [the November 25 investigation](../online/desync-investigation-2026-11-25.md) for the production
+evidence and the limits of this fix.
 
 ### Protocol/ (wire format, reliable layer)
 
@@ -357,7 +368,7 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   round. Lobby messages forwarded before the first round go to the observer's game over its DirtySDK connection
   (`PreMatchLobby`, `SendLobby`).
 - Checkpoint uploads: a player's game connects to the same TCP port from its own address with `RSC1 1` (store)
-  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff `x`,
+  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff ordinal,
   which all copies load). Only from player addresses (`IsPlayer`). `CheckpointCompare` compares all players'
   checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
@@ -392,6 +403,13 @@ Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`
 failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). The design doc (`docs/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
+
+Faceoff agreement uses the version-2 checkpoint's ordinal at offset 20 rather
+than local queue-removal count X or record-header sequence. The header sequence
+is producer metadata which the native simulation does not read (r8 feeder seam,
+claim 4); it can differ for the same faceoff. The newest 32 ordinals are retained.
+Checkpoint X/R and spectator SNAP handling are unchanged. Rebuilt clients check
+the ordinal before loading the archive. Both rebuilt client and relay are needed.
 
 ### CheckpointCompare.cs
 

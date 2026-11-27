@@ -10,7 +10,9 @@
 //
 // Faceoff agreement (NHL_C1_AGREE=0 turns it off): in a relay game the copy sends its checkpoint
 // before the restore and waits (at most kAgreeWaitMs) for the relay's answer, the first
-// checkpoint the relay got for that X, and loads that archive instead of its own when they
+// checkpoint for the same faceoff ordinal. Local X counters and input-header sequences
+// can differ after presentations; they remain replay metadata, not agreement keys.
+// The copy loads that archive instead of its own when they
 // differ. Why (prod 2026-11-11, 0.24.1): in 6 of ~27 Team Play games two copies loaded a
 // different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
 // exactly the copies that later went out of step, never in a clean game), so those copies played
@@ -375,6 +377,67 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
   if (input) Copy(g_last.staged, base, input + 0x14);
 }
 
+// NHL_PROBE_SKIP_TRACE=1 (rig only): one line per sim frame from the first STORYTELLER / PRE_FACEOFF / SYNCHING
+// of the process for kSkipTraceFrames frames, covering SYNCHING, the faceoff restore and
+// kickoff. Per frame: the skip check's result and counter (sub_828A0360: counts while every
+// valid staged slot shows 0x200, skips counts 5 and 6), the stream index, game time AD+0xA8,
+// SITCOM state, the next queued record's sequence byte and the staged valid / 0x200 / 0x10
+// masks. Copies of one match are lined up by game time and sequence byte to find the first
+// frame whose skip decision or masks differ. Read-only; bounded; off by default.
+void AfterSkipCheck(PPCContext& ctx, uint32_t object, uint8_t* base) {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_PROBE_SKIP_TRACE");
+    return v && *v && *v != '0';
+  }();
+  constexpr uint32_t kSkipTraceFrames = 12000;
+  static uint32_t frames = 0;
+  static bool started = false;
+  if (!on || frames >= kSkipTraceFrames || nhl::observer::On()) return;
+  const uint32_t state = REX_LOAD_U32(kSitcom);
+  if (!started) {
+    if (state != 10 && state != 1 && state != 2) return;  // from the first STORYTELLER / PRE_FACEOFF
+    started = true;
+  }
+  ++frames;
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  uint32_t valid = 0, m200 = 0, m10 = 0;
+  for (uint32_t i = 0; input && i < 12; ++i) {
+    const uint32_t entry = input + 0x14 + 8 * i;
+    if (!REX_LOAD_U8(entry + 4)) continue;
+    valid |= 1u << i;
+    const uint32_t flags = REX_LOAD_U32(entry);
+    if (flags & 0x200) m200 |= 1u << i;
+    if (flags & 0x10) m10 |= 1u << i;
+  }
+  int seq = -1;
+  const uint32_t ocuq = REX_LOAD_U32(kOcuq);
+  const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
+  if (inner) {
+    const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
+    if (read != REX_LOAD_U32(inner + 0x18)) seq = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+  }
+  // used: byte 2 of the record the last OCUQ pop read (the one this frame consumes when the
+  // pop precedes the check); keying copies on it, not on `seq` (next unread, arrival-dependent).
+  const auto pop = nhl::probe::LastPopped();
+  // Each stream index's record once, whole (rig only), to see which bytes differ by copy.
+  // Only when the contents change (idle stretches repeat one record), and not in live play.
+  static uint32_t rec_idx = ~0u;
+  static uint64_t rec_hash = 0;
+  if (nhl::probe::StreamIndex() != rec_idx && pop.hash != rec_hash && state != 4) {
+    rec_idx = nhl::probe::StreamIndex();
+    rec_hash = pop.hash;
+    std::string hex;
+    hex.reserve(0xFC * 2);
+    for (uint32_t i = 0; i < 0xFC; ++i) hex += fmt::format("{:02x}", pop.bytes[i]);
+    REXLOG_INFO("[skip-rec] idx={} {}", rec_idx, hex);
+  }
+  REXLOG_INFO("[skip-trace] f={} idx={} gt={} sitcom={} skip={} counter={} seq={} valid={:03X} m200={:03X} "
+              "m10={:03X} used={} pops={} sub={} h={:016x}",
+              frames, nhl::probe::StreamIndex(), REX_LOAD_U32(kAD + 0xA8), state, ctx.r3.u32 & 0xFF,
+              REX_LOAD_U32(object + 0x1C), seq, valid, m200, m10, pop.seq, pop.pops,
+              REX_LOAD_U32(0x83BFE998) ? int(REX_LOAD_U32(REX_LOAD_U32(0x83BFE998) + 0x2C)) : -1, pop.hash);
+}
+
 }  // namespace nhl::c1
 
 // FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
@@ -465,7 +528,8 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     } else if (auto first = nhl::c1::Parse(AgreeWithRelay(relay_port, out, c.x))) {
       // Load the first copy's archive where it differs from ours (see the top of this file).
       const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
-      if (first->x != c.x || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+      if (first->ordinal != c.ordinal || first->archive.empty() ||
+          first->archive.size() > kArchiveCapacity) {
         REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
                     first->archive.size());
       } else if (!same) {
@@ -481,6 +545,9 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
                     Fnv(first->archive.data(), first->archive.size()));
       }
+      if (first->ordinal == c.ordinal && (first->x != c.x || first->seq_x != c.seq_x))
+        REXLOG_INFO("[c1] faceoff {}: local X {} seq {}, agreed source X {} seq {}",
+                    c.ordinal, c.x, c.seq_x, first->x, first->seq_x);
     }
     uint32_t loaded_end = 0, loaded_tick = 0;
     const bool archive_ok = GuestReadable(base, archive + 8, 4) && ReadU32(base, archive + 8, loaded_end) &&
