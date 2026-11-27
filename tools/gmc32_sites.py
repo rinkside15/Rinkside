@@ -594,6 +594,21 @@ STAGE_FARM_PLAYERS = [
 ]
 STAGES["farm players"] = STAGE_FARM_PLAYERS
 
+# A league's set-up (0x82B3DFC8, each club of each league) turns a player's NHL rights (+123, a roster NHL team) into
+# that team's key: sub_82B0A178 looks the team up in the team list of the player's own league. For a farm club's
+# player that is the AHL's list, which holds no NHL team: the lookup failed (-1) and every AHL player under an NHL
+# contract came out of a new league on his AHL club with no NHL team, so his contract went too (player reports
+# 2026-11-27: gone from his organisation's call-ups, contracts and "In the System"; 648 players on the 2026-27
+# roster, all 478 on the 2014-15 one; GM Connected's template is made from such a league). A failed lookup of an
+# NHL team keeps the roster's: NHL keys are the roster's slots in every league.
+STAGE_FARM_RIGHTS = [
+    replace(0x82B3E70C, "stb r3,0(r31)",
+            "if (ctx.r3.s32 >= 0 || int8_t(REX_LOAD_U8(ctx.r31.u32)) < 0 || int8_t(REX_LOAD_U8(ctx.r31.u32)) >= GMC32(30, 32)) "
+            "REX_STORE_U8(ctx.r31.u32, ctx.r3.u8);",
+            "a farm club's player keeps his NHL team's rights"),
+]
+STAGES["farm rights"] = STAGE_FARM_RIGHTS
+
 if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without any loops for ever)
     STAGES["dev"] = [
         before(0x82B3F350, "bl 0x82b3b528",

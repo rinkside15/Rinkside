@@ -25308,7 +25308,8 @@ loc_82B3E6E8:
 	// lbz r5,609(r1)
 	ctx.r5.u64 = REX_LOAD_U8(ctx.r1.u32 + 609);
 	// stb r3,0(r31)
-	REX_STORE_U8(ctx.r31.u32 + 0, ctx.r3.u8);
+	// [gmc32] a farm club's player keeps his NHL team's rights
+	if (ctx.r3.s32 >= 0 || int8_t(REX_LOAD_U8(ctx.r31.u32)) < 0 || int8_t(REX_LOAD_U8(ctx.r31.u32)) >= GMC32(30, 32)) REX_STORE_U8(ctx.r31.u32, ctx.r3.u8);
 loc_82B3E710:
 	// addi r30,r30,1
 	ctx.r30.s64 = ctx.r30.s64 + 1;
