@@ -128,7 +128,7 @@ Frames (relay to observer): `u32 len` (bytes after it) | `u8 type` | body, littl
 
 Lobby messages forwarded before the match's first TICK round go over the observer's DirtySDK connection; later ones only as LOBBY frames (C3b).
 
-Player checkpoint hellos on the same TCP port: `RSC1 1\n` + `u32 length` + body (answered `OK`), and `RSC1 2\n` (agreement; answered `C1 <length>\n` + first checkpoint stored for that faceoff ordinal). Only from a connected player's address; up to 64 KB.
+Player checkpoint hellos on the same TCP port: `RSC1 1\n` + `u32 length` + body (answered `OK`), and `RSC1 2\n` (agreement; answered `C1 <length>\n` + first checkpoint stored for that faceoff ordinal, if its X is within 1800 records; the ordinal starts over every period). Only from a connected player's address; up to 64 KB.
 
 Rink batch (C6): see section 7.
 

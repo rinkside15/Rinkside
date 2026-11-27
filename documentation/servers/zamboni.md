@@ -408,6 +408,9 @@ Faceoff agreement uses the version-2 checkpoint's ordinal at offset 20 rather
 than local queue-removal count X or record-header sequence. The header sequence
 is producer metadata which the native simulation does not read (r8 feeder seam,
 claim 4); it can differ for the same faceoff. The newest 32 ordinals are retained.
+The ordinal starts over every period: a stored checkpoint answers only for X within `FaceoffMaxApart`
+(1800 records, 60 s) of its own; one further away (the same ordinal in a later period) replaces it.
+Without this the first faceoff after each intermission got the 1st period's opening checkpoint (0.31.5, 0.31.6).
 Checkpoint X/R and spectator SNAP handling are unchanged. Rebuilt clients check
 the ordinal before loading the archive. Both rebuilt client and relay are needed.
 
