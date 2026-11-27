@@ -48,6 +48,43 @@ settings, GMs with their teams (keys 0-29 are the same teams), invites and news 
 the template's first day. The first period and date are written as a new league's Create League screen posts them
 (`FIRST_PERIOD`, 26 Sep): entering a league does not post them, and without them the hub showed no dates.
 
+## AHL players' NHL rights (player reports 2026-11-27)
+
+The offline Be a GM league the template is made from cleared AHL players' `proTeamID` (the game's league set-up,
+fixed in the game: docs/bagm-32-teams.md "AHL players' NHL rights") and omits prospects without a playing club.
+`gmc_template32.py` restores lost rights and all `CONTRACT` fields by `worldPlayerID` when the player's
+club is his roster bio's club, his rights team, or its `ahlAffiliate`. The roster club rule includes shared
+affiliates and loans to another organisation. AHL slots 32-61 are keys; slots 234/235 map to keys 62/63.
+Existing rights assigned to another team are preserved. Missing rights players get unique ids and their
+roster contracts, including unsigned status. No club, or a club absent from the league, uses `teamID=-1`
+and no roster entry. Missing players on a league AHL club are appended undressed without changing its lines
+or captains. Rights players stay out of `freeagent`, `fa/list`, and a second Entry Draft.
+
+For an existing published 32-team template, pass that file as `--template`: only the rights repair runs.
+The replay uses `out/rosters-2627b/gmc-template32.json.gz`, preserving every NHL roster and lineup and all
+existing AHL roster slots/lines. The older `out/gmc-template.json.gz` is not an equivalent reconstruction
+input: rebuilding it with the current database fails in team 37's lineup (missing goalie Ilya Nabokov,
+world id 1860). Adding players or rebuilding NHL lineups in `ahl_from_roster` is outside this repair.
+The published template and its rights-only repair both pass `check()` without those changes.
+
+Existing leagues get `gmc_fixes` name `ahlrights`, after a corrected template with `ahlRights=1` is loaded.
+The repair requires a unique world-id match, lost rights, an allowed club as above (the template's `teamID`
+is the roster club), `contStatus` 0 or 1, and every current/extension contract field unchanged. Any free-agent
+record, even marked signed/unavailable, blocks repair. Seasons other than 0 are skipped because complete
+release/signing history is unavailable. An active advance defers repair until its snapshot is finished/restored.
+It runs before free-agent/draft repairs so those see the restored rights. Missing players are not imported into
+existing leagues: the service cannot distinguish an omission at creation from a deliberate historical removal.
+
+Verification: signed AHL rights lost **616 -> 3**, unsigned AHL rights lost **8 -> 1**, no-club prospects
+missing **100 -> 0**, and total players **4,401 -> 4,518** (117 added). The four remaining differences
+already have another team's rights; they are preserved and listed in the report. NHL roster world-id sets
+are identical for **32/32** teams, with NHL lineups unchanged; AHL clubs gain only four missing rights players,
+all undressed. The template passes `check()` (64 teams, 4,518 players, 1,344 games); all **161 server tests** pass
+(including 45 GM Connected tests).
+Artifacts and the repeatable `replay.ps1` are in `out/gmc-ahl-rights/`; verification is also available directly:
+`PY_PYTHON=3.14 py tools/verify_gmc_ahl_rights.py --before <published.gz> --after <repaired.gz>
+--db <nhlng.db> --meta <nhlng-meta.xml> --out out/gmc-ahl-rights/verify.txt`.
+
 ## Not done / to watch
 
 - Offline Season / Be a GM / Be a Pro keep 30 teams (by choice for now). Doing them needs more than the code: the
