@@ -104,10 +104,12 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | `1` enables repeat-on-Empty for the 2-player comm (off by default). |
+| `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
 | `NHL_C1_DIR` | `c1_capture.cpp` | Also write each checkpoint to `<dir>\c1_<X>_s<slot>.bin`. |
 | `NHL_C1_TEST_SKEW` | `c1_capture.cpp` | Rig only: `<hexoffset>[:<hexmask>]`, flips one archive byte at the first faceoff and sends 400 ms late. |
 | `NHL_PROBE` | `probe.cpp` `g_on` | `1` enables the Phase 0B probe (latency stages, sim CPU, digest, netstats upload). |
+| `NHL_PROBE_PKT_TRACE` | `probe.cpp` | `1` (rig only) logs every relay input packet's entries per slot (`[probe-pkt]`). |
 | `NHL_IMPORT_TRACE`, `NHL_IMPORT_TRACE_FIRST` | `import_trace.h` `FirstN` | `NHL_IMPORT_TRACE` set to any value: log the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls of every traced import. Only in builds with `-DNHLLEGACY_IMPORT_TRACE=ON`. |
 
 Env vars used by sibling files (`NHL_DEV_BENCHSEED`, `NHL_DEV_PAD`, etc.) are documented in [../game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md).
