@@ -580,7 +580,7 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
 - Hooks: `sub_8331E8A8` (FACEOFF enter, X's A tick): logs lineups at a match's first faceoff, captures X (`probe::StreamIndex()`), staged inputs and sequence byte;
   `sub_8341C8C8(mgr, archive)` when called from `0x834264AC` (the restore in `sub_83426430`): builds the checkpoint, then (relay game: `observer::RelayPort()` nonzero) either
   sends it (`SendToRelay`, `"RSC1 1\n"`, own thread, never retried) or, with agreement on (default), `AgreeWithRelay` (`"RSC1 2\n"`, waits up to `kAgreeWaitMs = 1500` ms on the sim thread
-  for `"C1 <len>\n"` + the first checkpoint the relay got for that faceoff ordinal) and, if archives differ, overwrites its archive and `mgr+0xC` with the relay's. An older relay answers `OK`: keep own.
+  for `"C1 <len>\n"` + the first checkpoint the relay got for that faceoff ordinal; used only when its ordinal matches and its X is within `kAgreeMaxApart = 1800` records of ours) and, if archives differ, overwrites its archive and `mgr+0xC` with the relay's. An older relay answers `OK`: keep own.
   `NHL_C1_DIR` also writes a file. `OnSkipCheck` (called from `src/det_clock.cpp` hooking `sub_828A0360`) records each frame's skip counter and staged inputs.
 - Spectators never capture (`nhl::observer::On()`). Capture only runs when `NHL_C1_DIR` is set or a relay port exists.
 - **Sim:** changing the archive at the restore is a state change; it is done identically for every copy because every rebuilt copy loads the first one received by the relay for the matching faceoff ordinal.
@@ -671,6 +671,11 @@ Spectating reuses this with `AcceptGameInvite`.
 - How `nhl::account::PostNetstats`/`UploadDesyncTrace` authenticate is in `src/account.cpp` (not in this scope).
 
 Faceoff archive agreement is keyed by the existing C1 faceoff ordinal, checked by the client before loading the first archive.
+The ordinal (SitcomData+0x44) starts over every period, so the client also requires the relay's X within 1800
+records (60 s) of its own, and the relay replaces a stored checkpoint whose X is further away. Keyed by the ordinal alone
+(0.31.5, 0.31.6), the first faceoff after each intermission loaded the 1st period's opening checkpoint on every copy:
+period, score and clock back to the start (player report and log, 2026-11-27: "period and score resetting after every
+intermission"; `[c1] ... ordinal 1 take tick 297462 ... loading the first copy's` with take tick 0).
 It does not require equal local queue-removal counts X: long presentation waits can
 leave those counts different even at the same faceoff record. The stock restore
 still executes; only its agreed archive and take tick can be replaced. See the
