@@ -197,6 +197,7 @@ try {
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"   # the screens the steps wait for
     $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\online_local.ps1)
+    $env:NHL_LIVE_SCORE_LOG = "1"    # "[live-score]" lines: the period must never go back
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
@@ -444,6 +445,18 @@ try {
             $opening = $presentation.IndexOf("[story-barrier] SYNCHING: all players entered")
             $afterOpening = if ($opening -ge 0) { $presentation.Substring($opening) } else { "" }
             $fallbacks = [regex]::Matches($afterOpening, '\[story-barrier\] (\w+): local ready[^\r\n]*\(fallback')
+            # The period never goes back (0.31.5/0.31.6: the first faceoff after each intermission
+            # loaded the 1st period's opening checkpoint: period, score and clock back to the start).
+            $order = @{ "1st" = 1; "2nd" = 2; "3rd" = 3; "OT" = 4; "SO" = 5 }
+            $periods = @([regex]::Matches($presentation, '\[live-score\] [^\r\n]*\((1st|2nd|3rd|OT|SO)[ )]') | ForEach-Object { $_.Groups[1].Value })
+            $back = @(for ($i = 1; $i -lt $periods.Count; $i++) { if ($order[$periods[$i]] -lt $order[$periods[$i - 1]]) { "$($periods[$i - 1]) > $($periods[$i])" } })
+            Verdict "Player${n}: the period never goes back" ($back.Count -eq 0) "periods seen: $(($periods | Select-Object -Unique) -join ', ')$(if ($back.Count) { "; went back: $($back -join ', ')" })"
+            # The faceoff agreement may only swap in a checkpoint of the same faceoff (take ticks
+            # close); one from earlier in the match is the reset itself.
+            $stale = @([regex]::Matches($presentation, 'take tick (\d+) vs (\d+)\): loading the first copy') |
+                Where-Object { [Math]::Abs([double]$_.Groups[1].Value - [double]$_.Groups[2].Value) -gt 60000 } |
+                ForEach-Object { "$($_.Groups[1].Value) vs $($_.Groups[2].Value)" })
+            Verdict "Player${n}: no faceoff loads a checkpoint from another part of the match" ($stale.Count -eq 0) $(if ($stale.Count) { "take ticks $($stale -join ', ')" })
             Verdict "Player${n}: no stoppage waits for the 30 s fallback" ($opening -ge 0 -and $fallbacks.Count -eq 0) `
                 $(if ($opening -lt 0) { "no opening SYNCHING" } elseif ($fallbacks.Count) { "$($fallbacks.Count) fallback(s): $(($fallbacks | ForEach-Object { $_.Groups[1].Value }) -join ', ')" })
             if ($OnlyP1Skips) {
