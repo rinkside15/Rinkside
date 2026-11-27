@@ -79,6 +79,12 @@ constexpr uint32_t kTrajectoryOffset = 32;           // object -> body; trajecto
 constexpr uint32_t kTrajectoryBytes = 64;            // position/velocity/acceleration vectors
 
 constexpr int kAgreeWaitMs = 1500;
+// The relay's answer counts only from the same faceoff: same ordinal and X within this many
+// records (60 s). The ordinal (SitcomData+0x44) starts over every period; copies take one
+// faceoff within a few dozen records of each other. Keyed by the ordinal alone (0.31.5,
+// 0.31.6), the first faceoff after each intermission loaded the 1st period's opening
+// checkpoint on every copy: period, score and clock back to the start (prod 2026-11-27).
+constexpr uint32_t kAgreeMaxApart = 1800;
 
 // Faceoff agreement, on unless NHL_C1_AGREE=0.
 const bool g_agree = [] {
@@ -528,7 +534,10 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     } else if (auto first = nhl::c1::Parse(AgreeWithRelay(relay_port, out, c.x))) {
       // Load the first copy's archive where it differs from ours (see the top of this file).
       const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
-      if (first->ordinal != c.ordinal || first->archive.empty() ||
+      // The ordinal starts over every period: an answer from another period (its X a period
+      // away) would put every copy back to that faceoff, period, score and clock included.
+      const uint32_t apart = first->x > c.x ? first->x - c.x : c.x - first->x;
+      if (first->ordinal != c.ordinal || apart > kAgreeMaxApart || first->archive.empty() ||
           first->archive.size() > kArchiveCapacity) {
         REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
                     first->archive.size());

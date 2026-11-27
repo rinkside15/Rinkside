@@ -156,7 +156,13 @@ stoppage may open on the 30 s fallback (0.31.5 did after almost every stoppage),
 and with `-OnlyP1Skips` only Player1's copy may log `skipped here`. Idle pads skip no
 stoppage, so `-SkipStoppages` has every copy (only Player1 with `-OnlyP1Skips`) press A every
 2 s during play, as players skip replays; three copies did not reproduce the 9-player 0.31.5
-freeze, which was found from player logs. That case allows 360 seconds from lineup setup to the
+freeze, which was found from player logs.
+
+Every copy also runs `NHL_LIVE_SCORE_LOG=1`: the period in its `[live-score]` lines must never go back, and no
+faceoff may load a relay checkpoint whose take tick is more than 60000 from its own (0.31.5/0.31.6 loaded the 1st
+period's opening checkpoint after each intermission). The relay answers checkpoints only with
+`NHL_DEDICATED_OBSERVER_KEY` set in the rig's shell (production sets it); without it every copy logs `no agreement`
+and the agreement is not tested. Use `-PlaySeconds 540` to get past the first intermission. That case allows 360 seconds from lineup setup to the
 first faceoff (150 seconds normally), so a full presentation on low-resource
 copies can progress without the rig forcing it forward. The existing shared
 stuck-presentation fallback remains active; inspect the gate log to distinguish
