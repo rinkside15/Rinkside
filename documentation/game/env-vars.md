@@ -264,7 +264,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_CRASH_TEST_GPU` | `<seconds>`: abort on a thread named "GPU Submission" after that long (device-lost report and dialog check) | `src/crash_report.cpp` |
 | `NHL_CRASH_NO_DIALOG` | Any: no message box after a graphics-device-lost crash report | `src/crash_report.cpp` |
 | `NHL_CRASH_STACK` | `1`: log new access-violation call chains to `crash_stack.txt` | `src/dev_watch.cpp` |
-| `NHL_WATCH`, `NHL_WATCH_TEXT`, `NHL_WATCH_TEXT_AFTER`, `NHL_WATCH_READS_LATER`, `NHL_SAMPLE` | Hardware watchpoints and call-chain sampler; syntax in the dev_watch section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `src/dev_watch.cpp` |
+| `NHL_WATCH`, `NHL_WATCH_TEXT`, `NHL_WATCH_TEXT_AFTER`, `NHL_WATCH_TEXT_AT`, `NHL_WATCH_TEXT_UPPER_AT`, `NHL_WATCH_TEXT_EVERY_MS`, `NHL_WATCH_TEXT_NEW`, `NHL_WATCH_READS_LATER`, `NHL_SAMPLE` | Hardware watchpoints and call-chain sampler; syntax in the dev_watch section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `src/dev_watch.cpp` |
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `src/thread_probe.cpp` |
 | `NHL_SCORE_PROBE` | `1` chain logger, `2` plus scan | `src/score_probe.cpp` |
 | `NHL_CAM_PROBE` | `1`: camera probe logging | `src/camera_probe.cpp`, `src/camera_director_lock.cpp` |
