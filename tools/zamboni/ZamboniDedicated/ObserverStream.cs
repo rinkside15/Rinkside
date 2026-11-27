@@ -597,18 +597,30 @@ public sealed class ObserverStream
     // Local queue removals and producer sequence can differ during presentations.
     // The milestone archive belongs to the faceoff ordinal, not that input header.
     // Original checkpoint indices remain intact for spectators.
+    // The ordinal (SitcomData+0x44) starts over every period, so a stored checkpoint answers
+    // only for X within FaceoffMaxApart records of its own: copies take one faceoff within a few
+    // dozen records of each other, the same ordinal of the next period comes a period later.
+    // Keyed by the ordinal alone, the first faceoff after each intermission got the 1st period's
+    // opening checkpoint and every copy loaded it: period, score and clock back to the start
+    // (prod 2026-11-27, 0.31.5 and 0.31.6).
+    private const uint FaceoffMaxApart = 1800;  // records (33.3 ms): 60 s
     private readonly Dictionary<uint, byte[]> _firstByFaceoff = new();
 
     private byte[] FirstCheckpoint(uint faceoff, byte[] checkpoint)
     {
         lock (_firstByFaceoff)
         {
-            if (_firstByFaceoff.TryGetValue(faceoff, out var first)) return first;
+            if (_firstByFaceoff.TryGetValue(faceoff, out var first) &&
+                Apart(BinaryPrimitives.ReadUInt32LittleEndian(first.AsSpan(8)),
+                      BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8))) <= FaceoffMaxApart)
+                return first;
             _firstByFaceoff[faceoff] = checkpoint;
             if (_firstByFaceoff.Count > 32) _firstByFaceoff.Remove(_firstByFaceoff.Keys.Min());
             return checkpoint;
         }
     }
+
+    private static uint Apart(uint a, uint b) => a > b ? a - b : b - a;
 
     private static async Task Refuse(TcpClient tcp, IPAddress peer, string why)
     {
