@@ -34,6 +34,12 @@ public sealed class Dedicated
     private bool _headToHeadOver;
 
     private readonly ConcurrentQueue<(IPEndPoint Sender, Packet Packet, double ReceivedMs)> _incomingPacketQueue = new();
+    // Vote kick (Online Team Play): slots the Blaze server's vote removed, taken on the tick
+    // thread (only it changes _players). Relays in Blaze's process by game id; a managed relay
+    // gets the node's stdin command.
+    private readonly ConcurrentQueue<byte> _voteKicks = new();
+    private static readonly ConcurrentDictionary<ulong, Dedicated> ByGame = new();
+    private readonly ulong _gameId;
     public event Action<Dedicated>? Stopped;
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _clock = new();
@@ -158,6 +164,8 @@ public sealed class Dedicated
         _standalone = standalone;
 
         _logScope = $"[game {gameId} port {port}] ";
+        _gameId = gameId;
+        if (gameId != 0) ByGame[gameId] = this;
         if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
         _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
@@ -187,7 +195,35 @@ public sealed class Dedicated
 
     public void Stop()
     {
+        if (_gameId != 0) ByGame.TryRemove(new KeyValuePair<ulong, Dedicated>(_gameId, this));
         _cts.Cancel();
+    }
+
+    // The players of a game voted this slot out: false when no relay of this process runs the game.
+    public static bool KickByVote(ulong gameId, byte slot)
+    {
+        if (!ByGame.TryGetValue(gameId, out var relay)) return false;
+        relay.KickByVote(slot);
+        return true;
+    }
+
+    public void KickByVote(byte slot) => _voteKicks.Enqueue(slot);
+
+    private void TakeVoteKicks()
+    {
+        while (_voteKicks.TryDequeue(out var slot))
+        {
+            var player = slot < _players.Length ? _players[slot] : null;
+            if (player is null)
+            {
+                Logger.Info($"VOTEKICK slot {slot}: no player there");
+                continue;
+            }
+            Logger.Warn($"VOTEKICK {player}: the other players voted them out");
+            _telemetry?.Event("kick", player.Slot, "vote");
+            player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+            RemovePlayer(player, "vote kick");
+        }
     }
 
     private void MainLoop(CancellationToken cancellationToken)
@@ -266,6 +302,7 @@ public sealed class Dedicated
     {
         _telemetry?.Tick(_clock.Elapsed.TotalMilliseconds);
         ProcessIncomingPackets();
+        TakeVoteKicks();
         BuildAndSendCombinedInputs();
         if (CatchUpEnabled) BuildAndSendCatchUpTick();
         KeepaliveConnections();

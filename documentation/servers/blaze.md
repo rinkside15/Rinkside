@@ -446,7 +446,8 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   `keep` list). Frames are `<64 hex MAC> <json>\n` (max 64 KiB), MAC = HMAC-SHA256(session key, dir || seq_be64 ||
   json), session key = HMAC(node key, "rinkside-link-v1" || blaze nonce || node nonce) (`NodeLinkAuth.cs`
   `LinkChannel`; dir 1 = from node, 2 = from Blaze). No encryption: frames carry player IPs in `join`. Blaze sends
-  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed). Node frames handled:
+  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed), `kick` (vote kick: `uuid`,
+  `slot`; `NodeLinkServer.Kick`). Node frames handled:
   `result`, `heartbeat` (`in_use`, `total`, `draining`), `player_leaving`, `play_started`, `observer_hello`,
   `instance_ended` (abnormal -> failure), `alert` (logged); unknown types ignored. A node silent for `LostAfter` (5 s)
   is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept. `Reserve`
@@ -543,7 +544,20 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   member table at guest `0x82327EE0`; the SDK's version does not match and arrives empty) goes to a playgroup's members,
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
   line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged.
-  Observers' messages reach only themselves.
+  Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
+  to `VoteKick.Received`.
+- `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
+  sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `start	<gamertag>`,
+  `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
+  0/1/2, 3 = you are the target>` (every player, the target too), `passed	<target>`, `failed	<target>	<why>` or (to the starter) `refused	<why>`. Rules:
+  one vote per game; at least 3 players (2 voters besides the target, so two players can't force a forfeit); every
+  player but the target is a voter, the starter votes yes; it passes when every voter still in the game said yes;
+  one no, the target leaving, fewer than 2 voters left or 30 s (`VoteTime`) ends it; a starter waits 60 s
+  (`StarterCooldown`) before the next. On a pass the relay drops the target's slot (in-process
+  `Dedicated.KickByVote(gameId, slot)`, else node link `kick`), whose `PlayerLeaving` removes them from the Blaze
+  game; if they are still in it 3 s later (`RelayGrace`, or at once with no relay slot) `RemoveGameParticipant(...,
+  PLAYER_KICKED)`. `ServerGame.RemoveParticipant` calls `VoteKick.Left`. Logs: `started a vote to kick`, `voted yes`,
+  `the players voted X out`, `vote to kick X failed: <why>`.
 - `NewsComponent` (OSDK dynamic messaging: one message from `NewsTitle`/`NewsText`; `HUT_*` modes get `HutNewsText` with a
   store link), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered

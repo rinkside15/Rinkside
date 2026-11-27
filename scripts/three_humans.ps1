@@ -40,6 +40,10 @@
 #   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
 #                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
 #                    With -OnlyP1Skips only Player1 presses.
+#   -VoteKick yes|no 15 s into play Player1 types "/kick Player3" in chat (src/vote_kick.h); Player2 answers
+#                    (NHL_VOTE_KICK_AUTO). yes: Blaze and the relay must drop Player3, whose copy must say it
+#                    was voted out, and Players 1 and 2 must play on identical. no: the vote must fail and
+#                    Player3 must stay in the match.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -67,7 +71,8 @@ param(
     [switch]$P3Goalie,
     [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
-    [string]$Sides = "L,L,R"
+    [string]$Sides = "L,L,R",
+    [ValidateSet("", "yes", "no")][string]$VoteKick = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -137,6 +142,32 @@ function Press([int[]]$who, [string]$button, [string]$handled) {
         }
     }
 }
+# What a copy's window shows, RinkSide's overlay (the vote kick panel) included: the pad's "shot"
+# has only the game's own picture. <Out>\p<N>_win_<name>.png
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class ThWin {
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+}
+"@
+function WindowShots([string]$name) {
+    foreach ($n in 1..3) {
+        try {
+            $h = (Get-Process -Id $pids[$n] -ErrorAction Stop).MainWindowHandle
+            $r = New-Object ThWin+RECT
+            if ($h -eq 0 -or -not [ThWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { continue }
+            $bmp = New-Object Drawing.Bitmap $r.R, $r.B
+            $g = [Drawing.Graphics]::FromImage($bmp)
+            $dc = $g.GetHdc()
+            [ThWin]::PrintWindow($h, $dc, 3) | Out-Null
+            $g.ReleaseHdc($dc); $g.Dispose()
+            $bmp.Save((Join-Path $Out "p$($n)_win_$name.png")); $bmp.Dispose()
+        } catch { }
+    }
+}
 function Shots([string]$name) { foreach ($n in 1..3) { Send $n @("shot p_$name") } }
 function Down { @(1..3 | Where-Object { (LogMatch (LogOf $_) "\[FATAL\]") -or -not (Get-Process -Id $pids[$_] -ErrorAction SilentlyContinue) }) }
 
@@ -200,6 +231,8 @@ try {
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
+    # Player2 answers Player1's vote 8 s after it comes in (Player3 is its target), so the panel can be captured.
+    if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "${VoteKick}:8" }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
@@ -426,7 +459,21 @@ try {
         # -SkipStoppages: every copy presses A every 2 s, as players skip each replay and story
         # (0.31.5 then froze ~30 s at almost every stoppage). In live play A is a pass.
         $press = 0
+        $voteAt = if ($VoteKick -and $live) { $clock.Elapsed.TotalSeconds + 15 } else { -1 }
+        $voteFrom = @{}
+        $shotAt = -1; $passShotAt = -1
         while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
+            if ($shotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $shotAt) { WindowShots "vote"; $shotAt = -1 }
+            if ($passShotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $passShotAt) { WindowShots "vote_result"; $passShotAt = -1 }
+            if ($voteAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $voteAt) {
+                foreach ($n in 1..3) { $voteFrom[$n] = LogSize $n }
+                Say "Player1 starts a vote to kick Player3 (Player2 answers $VoteKick)"
+                Send 1 @("say /kick Player3")
+                $voteAt = -1
+                $shotAt = $clock.Elapsed.TotalSeconds + 4
+                $passShotAt = $clock.Elapsed.TotalSeconds + 11
+                $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 30)
+            }
             if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
             Start-Sleep -Seconds 1
         }
@@ -434,6 +481,23 @@ try {
         Shots "04_end"
         Pause 2
         Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
+        if ($VoteKick) {
+            $v = @{}; foreach ($n in 1..3) { $v[$n] = if ($voteFrom.Count) { LogFrom $n $voteFrom[$n] } else { "" } }
+            Verdict "the vote reached Player2" ($v[2] -match "\[vote-kick\] Player1 started a vote to kick Player3") ((($v[2] -split "`n") | Select-String "vote-kick") -join " | ")
+            Verdict "Player2 answered $VoteKick" ($v[2] -match "\[vote-kick\] voted $VoteKick on Player3")
+            Verdict "Player3 sees the vote on itself (no ballot)" ($v[3] -match "started a vote to kick Player3 \(this player\)" -and $v[3] -notmatch "\[vote-kick\] voted")
+            if ($VoteKick -eq "yes") {
+                Verdict "Blaze: the players voted Player3 out" (Blaze "the players voted Player3 out")
+                Verdict "relay: VOTEKICK Player3's slot" (Blaze "the other players voted them out")
+                Verdict "Player3's copy was told it was voted out" ($v[3] -match "\[vote-kick\] Player3 was voted out \(this player\)")
+                Verdict "Player1's copy saw Player3 voted out" ($v[1] -match "\[vote-kick\] Player3 was voted out")
+                Verdict "Player1 and Player2 still playing after the kick" (@(1, 2 | Where-Object { (LogFrom $_ $voteFrom[$_]) -match "\[probe\]" }).Count -eq 2)
+            } else {
+                Verdict "Blaze: the vote failed on a no" (Blaze "vote to kick Player3 failed: someone voted no")
+                Verdict "Player1's copy saw the vote fail" ($v[1] -match "\[vote-kick\] vote to kick Player3 failed")
+                Verdict "Player3 not kicked" (-not (Blaze "the other players voted them out") -and $v[3] -notmatch "voted out")
+            }
+        }
         Verdict "All players are done loading" $loaded
         Verdict "play started" $played
         foreach ($n in 1..3) {
