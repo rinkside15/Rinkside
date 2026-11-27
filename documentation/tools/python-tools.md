@@ -19,6 +19,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Make the updated roster the built-in one | `tools/roster_default.py` |
 | Roster save PS3 <-> Xbox, install saves | `tools/roster_xbox.py` |
 | Community players/gear merged into a roster | `tools/roster_sysdata.py`, `tools/roster_gear.py`, data `tools/data/player_gear.SYS-DATA` |
+| NHL players' ratings and overalls from a community save (lineups kept) | `tools/roster_ratings.py` |
 | Roster pack (`.nhlpack`) builder/applier | `tools/roster_pack.py` (`build`, `apply`, `delta`) |
 | Art/audio picture packs and `index.json` | `tools/art_pack.py` |
 | Menu photos/logos (XPR2) for Xbox | `tools/art_x360.py`, `tools/xpr2.py` |
@@ -100,6 +101,9 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 - **Key symbols:** `load_puckpeak`, `build_roster`, `merge`, `link_card_players`, `write_names`, `main`; constant `PORTRAIT_IDS` (`tools/data/portrait_ids.json`, a key `first|last|birthday` -> portrait id registry that keeps photo numbers stable).
 - **Order inside `main`:** build roster (Puck Peak) -> `roster_sysdata.merge` (community players) -> `give_photos` for new players -> `roster_gear.apply_bytes` -> `merge` into the game db -> `link_card_players` -> `write_names` -> art + looks -> `ui_patch` patches. Output is deterministic: the same updater version gives the same file and roster version.
 - **Callers:** manual release step; `tools/deploy/publish_rosters.ps1` expects it was run first.
+
+### tools/roster_ratings.py
+- Gives the shipped roster's NHL players (roster slots 0-31) a community save's attribute ratings (every `c_` field of `yvSd` / `yuHm` but overall and potential) and works their overalls out from them with the formula the shipped overalls follow (least squares per position and player style, `Overall`; the shipped overalls fit it within 0.1). Rosters, lines, contracts, bios, potential, growth, traits and player types are not touched; AHL / European / junior players and free agents neither. A player whose overall would drop by `--hold` (default 5) or more is held (ratings unchanged) until approved (`--approve <game id>`, `--approve-file`, `--approve-all`). Writes `<game>/_mods/db/nhlng.db` (`--dry-run`: report only) and `<report>/changes.csv` + `held.md`. Always run it on the shipped db (re-running on its own output re-fits on changed overalls). 2026-11-27 run on `tools/data/player_gear.SYS-DATA` against the 2026-27 roster: 734 NHL players, 648 changed, 80 held (down 5+), 5 same, 1 not in the save (Viking Gustafsson Nyberg).
 
 ### tools/roster_sysdata.py
 - Merges a community roster save (`tools/data/player_gear.SYS-DATA`, `PLAYERS`) into the Puck Peak roster: NHL/AHL clubs (slots 0-61), lines, free agents, draft picks, and per-player bio/contract/ratings/potential/growth/traits; keeps Puck Peak game ids, faces, photos, name audio; recomputes overalls (`overalls`); matches people with `match_people`/`same_first`. Key functions `load`, `merge`, `photo_links`, `give_photos`, `drop_missing_photos`, `main`. Library for `roster_default.py`, also has a CLI (`--puckpeak --roster --players --out`). Current.
