@@ -31,6 +31,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
 | Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). No rig uses it yet (plan item 1.5) |
+| Suite result summary, JUnit XML, HTML screenshots and JSONL history | `tools/suite_report.py`; subprocess self-test `tools/test_suite_report.py` (hand-made rig artifacts, no game) |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
 | Presentation clock with launcher services enabled in offline play | `scripts/presentation_clock_e2e.ps1` compares the former unconditional stream clock against automatic queue selection, with no presentation skips after starting lineups. Requires a saved profile with matching `-ProfileName` (default local-rig Player1). Artifacts: `out/e2e/presentation-clock/result.txt`, screenshots, logs and digests. |
 | Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
@@ -51,6 +52,17 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
 | Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+### Suite reports
+
+Run `py tools/suite_report.py <suite folder> --junit report.xml --html report.html --history history.jsonl`.
+It recursively reads `Complete-Rig` results and uses a top-level `suite.json`, when present, for scenario
+names, order, retry attempts, classification and budgets. Missing or malformed results fail visibly.
+The HTML opens from disk with relative screenshot, artifact and copied-crash links; failed scenarios
+appear first. History appends one record per run and prints the last 20 runs' non-pass rate per scenario.
+The stdout summary is always printed; exit codes are 0 for all PASS, 1 for any FAIL (or output error),
+and 2 for SETUP failures without FAIL. Run `py tools/test_suite_report.py` to verify the reporter;
+add `--keep` to retain scratch inputs, JUnit XML, HTML and history as repeatable evidence.
 
 `menu_bench.ps1` appends controller commands using a write-only file stream with
 read/write/delete sharing, matching the online rig. This avoids PowerShell

@@ -33,7 +33,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 2.4 | Proof: a deliberate crash (null guard off) fails any migrated rig with the crash file attached | 3 | 4 | |
 | **Phase 3: suite runner and nightly** |||||
 | 3.1 | `scripts/run_suite.ps1` with tiers in a manifest: smoke ~3 min, PR ~20 min, nightly 1-2 h | 4 | 4 | |
-| 3.2 | `tools/rig_report.py` merges `result.json` into JUnit XML + HTML with screenshots | 3 | 4 | |
+| 3.2 | `tools/suite_report.py` merges `result.json` into JUnit XML + HTML with screenshots | 3 | 4 | |
 | 3.3 | `nhl-rig` runner label and a nightly workflow | 5 | 3 | machine setup: GPU, windows in front, lock shared with releases |
 | 3.4 | Done when a nightly report appears on GitHub with nobody starting it | 4 | 4 | |
 | **Phase 4: determinism** |||||
@@ -67,6 +67,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 1.1 | done: failure list in the header of `scripts/rig/Rig.psm1` |
 | 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | written in `scripts/rig/Rig.psm1` with its self-test `scripts/rig/test_rig.ps1`; **not run yet** (written where no PowerShell could run) - run the self-test on Windows first |
 | 1.5 (`otp_match.ps1` first) | not started |
+| 3.2 | written: tools/suite_report.py, self-test tools/test_suite_report.py passes |
 
 ## Order
 
