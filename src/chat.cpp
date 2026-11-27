@@ -19,6 +19,7 @@
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/voice.h"
 #endif
+#include "src/vote_kick.h"
 
 namespace nhl::chat {
 namespace {
@@ -188,6 +189,8 @@ uint64_t Count(Room room) {
 bool Available() { return CurrentRoom() != Room::kNone; }
 
 void Post(std::string_view typed) {
+  // "/kick <gamertag>": a vote kick (src/vote_kick.h), never a chat line.
+  if (nhl::vote_kick::ChatCommand(Clean(typed))) return;
   std::string text = Censor(Clean(typed));
   if (text.empty()) return;
   const Room room = CurrentRoom();

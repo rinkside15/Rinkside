@@ -137,6 +137,8 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 - Drain: `Node::drain(by)` sets `draining`, emits `drain_started` and heartbeats at once. `Node::drained()` =
   draining, no instances, no port in use, no shippers.
 - `revoke(uuid, name)`: writes `{"cmd":"revoke","name":...}` to the game's relay (observer taken out of the game).
+- `kick(uuid, slot)`: writes `{"cmd":"kick","slot":N}` to the game's relay (vote kick); its `{"ev":"kicked"}` reply
+  is emitted as `vote_kick`.
 - Relayed topology (`h2h.rs`): `UdpSocket` bound to `NHL_DEDICATED_BIND` from `relay.env` or `0.0.0.0` and the
   port, forwards between the first two sender endpoints, `peers` counts 0..2; stops via an atomic flag (200 ms
   read timeout) then calls `on_exit` with code 0.
@@ -181,6 +183,7 @@ keep running while the link is down and are reconciled by `welcome.keep` on reco
 | `reset` | `id, protocols` | ResetAll | `result` |
 | `drain` | `id` | `Node::drain("blaze")` | `result ok` |
 | `revoke` | `uuid, name` | `Node::revoke`, fire and forget | none |
+| `kick` | `uuid, slot` | `Node::kick`, fire and forget (vote kick) | none |
 | `heartbeat` and unknown `t` | | ignored | none |
 
 Frames from the node: `hello`, `heartbeat`, `result`, `player_leaving {uuid, slot}`, `play_started {uuid}`,

@@ -56,6 +56,12 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         var account = sender.UserIdentification.mAccountId;
         // Security fix 11: nothing an observer sends reaches anyone else; it gets its own echo.
         if (sender.Observer != null && (request.mFlags & EchoFlag) == 0) return Task.FromResult(response);
+        // Vote kick (VoteKick.cs): for the server only, never passed on.
+        if (request.mType == VoteKick.VoteType)
+        {
+            if (sender.Observer == null) VoteKick.Received(sender, request.mAttrMap.GetValueOrDefault(TextAttribute));
+            return Task.FromResult(response);
+        }
 
         // Who gets it: a playgroup's members (EASHL's club lobby: its chat and the 'pctl'
         // lineup messages the room's arbitrator answers), else the sender's game.

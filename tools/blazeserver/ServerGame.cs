@@ -598,6 +598,7 @@ public class ServerGame
         leaver.Games.TryRemove(this, out _);
         ReplicatedGamePlayers.Remove(leaver.UserIdentification.mAccountId, out _);
         ServerManager.SetUserGame(leaver, ReplicatedGameData.mGameId, false);
+        Components.Blaze.VoteKick.Left(this, leaver.UserIdentification.mAccountId);
 
         // A dedicated game (Online Team Play, EASHL) is hosted by its game server, not by a
         // player, so it goes on until the last player leaves. It used to end when its creator

@@ -42,7 +42,7 @@ public sealed record ManagedArgs(int Port, int MaxPlayers, int TicksPerSecond, i
     }
 }
 
-public enum ManagedCommandKind { Join, Stop, Revoke, Invalid }
+public enum ManagedCommandKind { Join, Stop, Revoke, Kick, Invalid }
 
 public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte Slot = 0, string Ip = "", string Error = "", string Name = "")
 {
@@ -64,6 +64,11 @@ public sealed record ManagedCommand(ManagedCommandKind Kind, uint Id = 0, byte S
                     if (root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } nameValue)
                         return new ManagedCommand(ManagedCommandKind.Revoke, Name: nameValue);
                     return Invalid("revoke needs name (string)");
+                // Vote kick: the game's other players voted the player in this slot out.
+                case "kick":
+                    if (root.TryGetProperty("slot", out var kickSlot) && kickSlot.ValueKind == JsonValueKind.Number && kickSlot.TryGetByte(out var kickSlotValue))
+                        return new ManagedCommand(ManagedCommandKind.Kick, Slot: kickSlotValue);
+                    return Invalid("kick needs slot (u8)");
                 case "join":
                     if (root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetUInt32(out var idValue) &&
                         root.TryGetProperty("slot", out var slot) && slot.ValueKind == JsonValueKind.Number && slot.TryGetByte(out var slotValue) &&
@@ -90,6 +95,7 @@ public static class ManagedEvent
     public static string PlayerLeaving(byte slot) => $"{{\"ev\":\"player_leaving\",\"slot\":{slot}}}";
     public const string PlayStarted = "{\"ev\":\"play_started\"}";
     public static string Revoked(string name) => $"{{\"ev\":\"revoked\",\"name\":{JsonSerializer.Serialize(name)}}}";
+    public static string Kicked(byte slot) => $"{{\"ev\":\"kicked\",\"slot\":{slot}}}";
     public const string Stopped = "{\"ev\":\"stopped\"}";
     // A good observer hello: Blaze takes that observer's sign-in only from this address.
     public static string ObserverHello(string name, string ip) =>

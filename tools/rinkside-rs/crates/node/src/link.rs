@@ -137,6 +137,13 @@ fn dispatch(node: &Arc<Node>, v: Value) {
             }
             return;
         }
+        // Vote kick: the game's other players voted the player in this slot out. No reply.
+        Some("kick") => {
+            if let (Ok(guid), Some(slot)) = (uuid(&v), v["slot"].as_u64().filter(|s| *s < 256)) {
+                node.kick(&guid, slot as u8);
+            }
+            return;
+        }
         // heartbeat, and types a later Blaze adds: ignored.
         _ => return,
     };

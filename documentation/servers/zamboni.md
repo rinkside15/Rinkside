@@ -179,7 +179,13 @@ Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disa
 | Sync-vote kick | `SyncVote.OutOfStepKickMs` | 60000 ms out of step (env `NHL_DEDICATED_DESYNC_KICK_MS`, 0 = never drop) |
 
 `Kick(player, why)` logs `LAGKICK ...` at Warn, emits a telemetry `kick` event, sends a Disconnect and calls
-`RemovePlayer`. Grep the log for `LAGKICK`, `DESYNC`, `NETSTATS`, `ENDPOINT`, `LOBBYFRAG`, `INPUTDUMP`.
+`RemovePlayer`. Grep the log for `LAGKICK`, `DESYNC`, `NETSTATS`, `ENDPOINT`, `LOBBYFRAG`, `INPUTDUMP`, `VOTEKICK`.
+
+Vote kick (Online Team Play, decided by Blaze `VoteKick.cs`): `Dedicated.KickByVote(gameId, slot)` (static, relays in
+Blaze's process, registered by game id in `ByGame`) or the managed relay's stdin `kick` queues the slot in
+`_voteKicks`; `Tick` takes it right after `ProcessIncomingPackets` (`TakeVoteKicks`: `VOTEKICK <player>` at Warn,
+telemetry `kick` "vote", Disconnect, `RemovePlayer(player, "vote kick")`), so the others see the same roster update
+and `PlayerLeaving` as for a lag kick.
 
 Catch-up ticks (`BuildAndSendCatchUpTick`): a game that stalled keeps queueing inputs (up to about 61); while
 any player has more than `CatchUpBacklog` (4) pending inputs, one extra round follows every tick in which each
@@ -396,6 +402,7 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
 | `{"cmd":"join","id":u32,"slot":u8,"ip":"<ip>"}` | `AddJoiningPlayer` | `{"ev":"join_result","id":N,"ok":bool}` |
 | `{"cmd":"stop"}`, or stdin EOF | stop | `{"ev":"stopped"}` then exit |
 | `{"cmd":"revoke","name":"<n>"}` | `RevokeObserver` | `{"ev":"revoked","name":"<n>"}` |
+| `{"cmd":"kick","slot":u8}` | `KickByVote` (vote kick) | `{"ev":"kicked","slot":N}` |
 | anything else | ignored | `{"ev":"error","msg":"..."}` |
 
 Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`slot`), `play_started`,
