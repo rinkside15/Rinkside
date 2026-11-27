@@ -40,7 +40,13 @@ while (`$true) {
     Start-Sleep -Milliseconds $everyMs
 }
 "@
-    Start-Process $ps -ArgumentList "-NoProfile", "-Command", $code -PassThru -WindowStyle Hidden
+    Run-Hidden $code
+}
+# Starts powershell text in a hidden child. -EncodedCommand: a multi-line script with quotes does
+# not survive -Command on a Windows command line (the child exits at once with code 1).
+function Run-Hidden([string]$code) {
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    Start-Process $ps -ArgumentList "-NoProfile", "-EncodedCommand", $enc -PassThru -WindowStyle Hidden
 }
 function Json([string]$dir) { Get-Content -Raw (Join-Path $dir "result.json") | ConvertFrom-Json }
 function Stop([object[]]$procs) { foreach ($p in $procs) { if ($p -and -not $p.HasExited) { $p.Kill() } } }
