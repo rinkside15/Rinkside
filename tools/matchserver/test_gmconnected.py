@@ -204,6 +204,79 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", "tickprocessing/end")
         self.assertEqual((period(), today()), ((22, 8, 5, 9), 42268))
 
+    def test_ahl_rights(self):
+        """Failure modes: wrong world-id match, moves away from the roster club (including shared affiliates/loans), changed status/current/extension
+        contract, free-agent history (even signed), unsigned rights, later seasons, duplicate world ids,
+        missing template fields, repeat migration, shared-template mutation and snapshot restore undoing repair.
+        Missing players must not be resurrected in a league that may have deliberately removed them.
+        """
+        fields = ("contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way",
+                  "contNeedsEntryLevel", "contMultiYear", "contStatus")
+        tpl = self.svc.template()
+        tpl["ahlRights"] = 1
+        originals, records = [], []
+        clubs = [2, 0, 80, -1, 1, 3] + [2] * (len(fields) + 6)
+        for n, club in enumerate(clubs):
+            p = player(200 + n, club, 0)
+            p["bio"].update(dict.fromkeys(fields, 0))
+            p["bio"].update(worldPlayerID=9000 + n, contCurrVal=150, contCurrLen=2)
+            originals.append(p)
+            records.append(dict(p, bio=dict(p["bio"], playerId=400 + n, proTeamID=-1)))
+        # Clubs 1 and 3 are moves away from the source; a loan on club 3 itself must keep rights.
+        originals[4]["bio"]["teamID"] = 2
+        originals[5]["bio"]["teamID"] = 2
+        loan = player(299, 3, 0)
+        loan["bio"].update(originals[0]["bio"], playerId=299, worldPlayerID=9099, teamID=3)
+        originals.append(loan)
+        records.append(dict(loan, bio=dict(loan["bio"], playerId=499, proTeamID=-1)))
+        for n, field in enumerate(fields, 6):
+            records[n]["bio"][field] += 1
+        pool_n = 6 + len(fields)
+        records[pool_n + 1]["bio"]["proTeamID"] = 1
+        originals[pool_n + 2]["bio"]["contStatus"] = -1
+        records[pool_n + 2]["bio"]["contStatus"] = -1
+        del originals[pool_n + 3]["bio"]["contExVal"]
+        del records[pool_n + 3]["bio"]["contExVal"]
+        originals.append(dict(originals[pool_n + 4], bio=dict(originals[pool_n + 4]["bio"])))
+        records[pool_n + 5]["bio"]["worldPlayerID"] = -1
+        tpl["players"] += originals
+        untouched = json.dumps(tpl, sort_keys=True)
+        with self.svc.store.tx() as db:
+            self.svc.put(db, self.league, "players", records)
+            self.svc.put(db, self.league, "freeagent", [{"playerId": records[pool_n]["bio"]["playerId"],
+                                                        "availableStatus": 0, "signedTeamId": 1}])
+            db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'ahlrights'", (self.league,))
+        # A pending snapshot must not be repaired and then restored over a permanent marker.
+        with self.svc.store.tx() as db:
+            self.svc.tick_route(db, self.league, "start", {"season": 0}, {})
+        self.league_call("GET", "info")
+        with self.svc.store.tx() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM gmc_fixes WHERE league=? AND name='ahlrights'",
+                                         (self.league,)).fetchone())
+        self.league_call("GET", "tickprocessing/restore")
+        self.league_call("GET", "info")
+        with self.svc.store.tx() as db:
+            saved = self.svc.doc_map(db, self.league, "players")
+            for n, p in enumerate(records):
+                b = saved[str(p["bio"]["playerId"])]["bio"]
+                self.assertEqual(b["proTeamID"], 0 if n < 4 or p["bio"]["playerId"] == 499 else p["bio"]["proTeamID"], n)
+                for field in fields:
+                    self.assertEqual(b.get(field), p["bio"].get(field), (n, field))
+            self.assertNotIn("200", saved)
+            self.assertIsNotNone(db.execute("SELECT 1 FROM gmc_fixes WHERE league=? AND name='ahlrights'",
+                                            (self.league,)).fetchone())
+        self.assertEqual(json.dumps(tpl, sort_keys=True), untouched)
+        self.league_call("POST", "player/update/skaters", {"players": [{"bio": {"playerId": 400, "proTeamID": -1}}]})
+        self.league_call("GET", "info")
+        with self.svc.store.tx() as db:
+            self.assertEqual(self.svc.doc_map(db, self.league, "players")["400"]["bio"]["proTeamID"], -1)
+        self.league_call("POST", "update", {"season": 1})
+        with self.svc.store.tx() as db:
+            db.execute("DELETE FROM gmc_fixes WHERE league=? AND name='ahlrights'", (self.league,))
+        self.league_call("GET", "info")
+        with self.svc.store.tx() as db:
+            self.assertEqual(self.svc.doc_map(db, self.league, "players")["400"]["bio"]["proTeamID"], -1)
+
     def test_free_agents(self):
         # fa/list: the unsigned players (contStatus -1 or 2), paged
         page = self.league_call("GET", "fa/list?ufa=-1&rfa=2&firstResult=0&maxResults=3")[1]["players"]
@@ -849,7 +922,8 @@ class StoreLockTest(unittest.TestCase):
 
 class MemoryTest(unittest.TestCase):
     """What GM Connected hands back to the OS (release_memory): the idle template, evicted leagues,
-    and big league requests."""
+    and big league requests. Failure mode: a previous test's template timer can call the next test's
+    global release_memory spy, falsely reporting that an active template was released."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -864,6 +938,8 @@ class MemoryTest(unittest.TestCase):
         gmconnected.release_memory = self.count_trim
 
     def tearDown(self):
+        with self.svc._template_lock:
+            self.svc._template = None  # pending timers must not call the next test's release_memory spy
         gmconnected.release_memory = self.real_release
         gmconnected.TEMPLATE_IDLE_SECONDS = self.real_idle
         self.svc.store.close()

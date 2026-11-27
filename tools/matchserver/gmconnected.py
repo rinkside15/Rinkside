@@ -965,11 +965,53 @@ class GmConnected:
         if fixed:
             log.info("gmc: league %d: %d players' junior clubs fixed", league, len(fixed))
 
+    def fix_ahl_rights(self, db, league):
+        """Restore lost rights only with an unchanged signed deal, no free-agent history, and the same
+        organisation or the template roster club. Later seasons cannot prove a player was never released or re-signed: leave them alone.
+        An active advance must finish or restore before this repair, so rollback cannot undo its marker.
+        """
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'ahlrights'", (league,)).fetchone():
+            return
+        tpl = self.template()
+        if not tpl.get("ahlRights") or db.execute("SELECT 1 FROM gmc_tick_info WHERE league = ?", (league,)).fetchone():
+            return
+        info = json.loads(db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()[0])
+        fields = ("contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way",
+                  "contNeedsEntryLevel", "contMultiYear", "contStatus")
+        by_world = collections.defaultdict(list)
+        for p in tpl.get("players", []):
+            if p["bio"].get("worldPlayerID", -1) >= 0:
+                by_world[p["bio"]["worldPlayerID"]].append(p["bio"])
+        teams = {t["teamId"]: t for t in self.docs(db, league, "teams")}
+        pool = {r.get("playerId") for r in self.docs(db, league, "freeagent")}
+        fixed, skipped = [], 0
+        for p in self.docs(db, league, "players"):
+            b = p["bio"]
+            matches = by_world.get(b.get("worldPlayerID"), [])
+            if b.get("proTeamID") != -1 or len(matches) != 1:
+                continue
+            source = matches[0]
+            parent, club = source.get("proTeamID", -1), b.get("teamID", -1)
+            if not 0 <= parent < tpl.get("nhlTeams", 30):
+                continue
+            own = (source.get("teamID", -1), parent, teams.get(parent, {}).get("ahlAffiliate", -2))
+            if (info.get("season") != 0 or b.get("playerId") in pool or b.get("contStatus") not in (0, 1)
+                    or any(f not in b or f not in source or b[f] != source[f] for f in fields)
+                    or club not in own):
+                skipped += 1
+                continue
+            fixed.append(dict(p, bio=dict(b, **{f: source[f] for f in fields}, proTeamID=parent)))
+        self.put(db, league, "players", fixed)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'ahlrights')", (league,))
+        log.info("gmc: league %d: NHL rights restored for %d players, %d left unchanged by safety guards",
+                 league, len(fixed), skipped)
+
     def league_route(self, db, league, rest, q, b, me):
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
             return 404, {"error": "no such league"}
         self.fix_years(db, league)
+        self.fix_ahl_rights(db, league)
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
         self.fix_draftable(db, league)

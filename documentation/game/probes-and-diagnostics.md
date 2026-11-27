@@ -257,6 +257,18 @@ Env vars and their syntax:
   of the first character of copies found in the watch slots `NHL_WATCH` leaves free; each distinct call chain that reads
   it is logged once (`[watch-text] <addr> read by <chain>`, up to 400). Mirrors of an already-watched copy
   (`(guest & 0x1FFFFFFF)` equal) are skipped. `NHL_WATCH_TEXT_AFTER=<s>` delays the first search (default 5 s; search then repeats every 3 s).
+  One field of a record found by its name (e.g. a player's rights byte):
+  - `NHL_WATCH_TEXT_AT=<n>` (decimal, may be negative) watches the byte n bytes from the text instead of its first
+    character, and takes only copies followed by a 0 byte (a padded name field);
+  - `NHL_WATCH_TEXT_UPPER_AT=<n>` also needs a capital letter n bytes from the text (a player object's birthplace after
+    his last name, where a database row has numbers);
+  - `NHL_WATCH_TEXT_EVERY_MS=<ms>` searches again that often (default 3000; a search slows the game: 700 is about the
+    least the menus still take presses at);
+  - `NHL_WATCH_TEXT_NEW=1` leaves the copies of the first search alone and watches only later ones.
+  Used for the Be a GM rights bug (docs/bagm-32-teams.md): `NHL_WATCH_TEXT=Scanlin;NHL_WATCH_TEXT_AT=98;NHL_WATCH_TEXT_UPPER_AT=25`
+  watches a player object's rights (+123; the last name is at +25). For a heap array of player objects, `NHL_WATCH=*<pointer>+<offset>:1`
+  on the array pointer (the league's players: records at `0xBFB2EB60 + 8`, 556 bytes each, slot = player id) followed
+  one player through a whole league set-up.
 - `NHL_WATCH_READS_LATER=1`: keep the watch machinery running so probes can add addresses later via
   `nhl::dev::WatchReads(guest, len)`. (No caller of `WatchReads` exists in `src/` in this checkout; it is an API for
   ad-hoc probes.)

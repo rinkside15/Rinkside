@@ -323,8 +323,8 @@ PRESEASON_ROUND = 6
 
 def load_save(save_path, meta_path):
     raw = pathlib.Path(save_path).read_bytes()
-    if raw[:7] != b"Dynasty":
-        raise SystemExit("not a Be a GM save")
+    if raw[:7] != b"Dynasty" and raw[:10] != b"SeasonFile":  # Be a GM / Season: the same league file
+        raise SystemExit("not a Be a GM or Season save")
     db = zlib.decompressobj().decompress(raw[SAVE_HEADER:])
     size = struct.unpack_from(">I", db, 8)[0]
     return load(None, meta_path, db[:size])

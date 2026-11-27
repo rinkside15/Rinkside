@@ -91,6 +91,59 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
 - The shipped (30-team) roster without the marker: Be a GM stays 30 teams and simulates.
 - GM Connected (prod template): league created, two advances (a period of games) on the new game.
 
+## AHL players' NHL rights (player reports 2026-11-27)
+
+Reports: in a new Be a GM (also Be a Pro, Season, and GM Connected since the 32-team rosters) every AHL player under
+an NHL contract was on his AHL club with no NHL team: gone from his organisation's call-ups, Contracts and "In the
+System" (the team's Roster Moves), his contract status -1 ("648 signed AHL players" in a player's test save).
+
+- Measured (`scripts/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/verify_bagm_rights.py`
+  compares it with the roster): 2026-27 roster 648 of 648 signed AHL players without rights; the 2014-15 roster
+  (classic, 30 teams) 478 of 478. The game's own bug, not the roster's.
+- Cause (found with `NHL_WATCH` on one player's record, then logs inside the set-up): a league's set-up
+  (`sub_82B4A540` -> `sub_82B43DA0` -> `sub_82B43308` -> `sub_82B3DFC8`, once per league and club) copies each club's
+  players (556-byte player records: club +102, NHL rights +123, contract status +500) and turns each player's rights
+  (a roster NHL team) into that team's key with `sub_82B0A178(league, ..., rights)`. That looks the team up in the
+  team list of the player's own league: for an AHL club's player the AHL's list, which holds no NHL team, so it
+  returned -1. The league's later passes then treat him as a farm club's own player (no NHL contract).
+- Fix (`tools/gmc32_sites.py` stage "farm rights", 0x82B3E70C, in `src/online/gmc32_patched.gen.cpp`): a failed lookup
+  of an NHL team (0-29, 0-31 with 32 teams) keeps the roster's; NHL keys are the roster's slots in every league. Both
+  rosters. A league already made keeps its players as they are (their rights are gone from the save).
+- Tested (rig, 2026-11-27): 2026-27 roster 641 of 648 kept (rights and contract), 7 released to free agency: a farm
+  list has room for 40 and the set-up releases the rest (`sub_82B3DFC8` 0x82B3EA5C); the 8 unsigned AHL players with
+  rights are signed (status 0), as every club roster player is in a new league. 2014-15 roster: 477 of 478 kept, 1
+  released, and 4 junior / European players with rights released by the same 40-player room (their organisations
+  are fuller now). Anaheim's Roster Moves lists its AHL players "In the System" (2-way deals).
+- GM Connected: its league template is made from such a league, so it lost them too (616 in the published template);
+  `tools/gmc_template32.py` (`ahl_rights_from_roster`) gives the roster's rights back and adds the prospects, and
+  the league service fixes leagues made before once (`fix_ahl_rights`, docs/gmc-32-teams.md).
+- Not changed: a signed player (status 0) on a junior or European club is put on his NHL team's farm club unless
+  `sub_82976178` says his age lets him stay in junior (the game's own rule, `sub_82B3DFC8` 0x82B3E908, then 0x82B3E958
+  `sub_82B3BBE8` moves him; 51 players on the 2026-27 roster, e.g. Leo Lööf). Left as the game has it: the game
+  has no loan of a signed player to a club outside the NHL and AHL, and how its league and AI treat one kept there
+  is untested.
+
+## Prospects with rights and no club (player reports 2026-11-27)
+
+A roster player with an NHL team's rights and no club (roster `team` -1: a draft pick at a school, a signed
+player left off the rosters) was not in a new league (2026-27 roster: 100, e.g. Tynan Lawrence; 2014-15: 2), and
+one in the roster's free-agent list lost his rights (9).
+
+- Cause: the league takes its players from the clubs' rosters (`sub_82B3DFC8`) and then the free-agent list
+  (`sub_82B40530` reads the roster's QEoV rows through `sub_82BEB5C8`: a roster link each, `sub_82B36C30` makes the
+  player's record from it, his rights cleared at 0x82B406E0 and made a free agent by `sub_82BEEAE0`). Such a
+  player is in neither.
+- Fix (`tools/gmc32_sites.py` stage "prospects", `src/online/bagm32.cpp`): while the pass reads the list, the roster's
+  players (`*0x83BD7188`: 556-byte records at +8, a slot per player id at +16) with an NHL team's rights and club
+  -1 are added after its rows, by their first roster link (`*0x83BDC05C`, `*0x83BDC060` links); the pass skips a
+  player already in the league. A player with an NHL team's rights keeps them, is not made a free agent (nor
+  counted as one: the pool still gets its made-up free agents), and unsigned (-1) is his team's unsigned pick
+  (status 1), as the club pass makes a club's unsigned player with rights. With -1 the league's clubs signed 29 of
+  32 such prospects in the preseason. A player with no roster link (1 on the 2026-27 roster) cannot be added.
+- Tested (rig, 2026-11-27): Be a GM 109 of 110 in the league with rights and contracts (77 signed, 32 status 1),
+  still so after the preseason (`-Sim`: simmed to 2 October, saved again); Season the same; 2014-15 roster 2 of 2.
+  In the league they are on no club, as GM Connected's template has them.
+
 ## Not done
 
 - Careers made before Stage Y keep their keys: one whose Vancouver / Victoria players wrapped onto Anaheim loads
@@ -100,8 +153,6 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   roster's contracts are on the game's scale). The years shown stay 2015-16 (as in GM Connected).
 - Team Select, before a league is made, shows Seattle's and Vegas's AHL affiliate as "Free Agents": the roster's
   affiliate field cannot hold 234 / 235. In the league they have Coachella Valley and Henderson.
-- At a league's start the game takes the NHL rights of AHL players who were not cut from the NHL roster (as in
-  the 30-team game: San Diego keeps 4 of Anaheim's 12), so Seattle's and Vegas's "In the System" starts empty.
 - Saved rosters (Roster Management saves) made before changed layout (the calendar rows and the rights field):
   the game read them as "damaged". Since then the game upgrades them on disk at boot (src/roster_upgrade.h,
   documentation/game/frontend-and-assets.md section 6.1): the player's rows on the new layout, the 32-team
