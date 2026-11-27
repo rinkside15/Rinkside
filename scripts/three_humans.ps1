@@ -34,8 +34,12 @@
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
-#                    watch them to the end. Player1 must keep watching too until everyone votes or the
-#                    presentation ends naturally. Without this switch all three vote and skip together.
+#                    watch them to the end. Only Player1's copy may log "skipped here". Without this
+#                    switch all three skip. Either way no stoppage after the opening faceoff may wait for
+#                    the story barrier's 30 s fallback.
+#   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
+#                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
+#                    With -OnlyP1Skips only Player1 presses.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -58,6 +62,7 @@ param(
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
     [switch]$OnlyP1Skips,
+    [switch]$SkipStoppages,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
     [int]$P3Idle = 0,
@@ -418,7 +423,13 @@ try {
         Verdict "every copy reached live play" $live
         # Play on (the copies skate their CPUs and humans with no input) and stay identical.
         $playEnd = $clock.Elapsed.TotalSeconds + $(if ($live) { $PlaySeconds } else { 0 })
-        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
+        # -SkipStoppages: every copy presses A every 2 s, as players skip each replay and story
+        # (0.31.5 then froze ~30 s at almost every stoppage). In live play A is a pass.
+        $press = 0
+        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
+            if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
+            Start-Sleep -Seconds 1
+        }
         $down = Down
         Shots "04_end"
         Pause 2
@@ -427,13 +438,18 @@ try {
         Verdict "play started" $played
         foreach ($n in 1..3) {
             $presentation = LogFrom $n $mFrom[$n]
-            $unanimous = $presentation -match '\[story-barrier\].*unanimous skip'
+            # After the opening faceoff no stoppage may wait out the story barrier's 30 s fallback
+            # (0.31.5 did after almost every stoppage: "fallback, busy slots 000" after a skipped story).
+            # The pre-game story may: copies finish loading apart.
+            $opening = $presentation.IndexOf("[story-barrier] SYNCHING: all players entered")
+            $afterOpening = if ($opening -ge 0) { $presentation.Substring($opening) } else { "" }
+            $fallbacks = [regex]::Matches($afterOpening, '\[story-barrier\] (\w+): local ready[^\r\n]*\(fallback')
+            Verdict "Player${n}: no stoppage waits for the 30 s fallback" ($opening -ge 0 -and $fallbacks.Count -eq 0) `
+                $(if ($opening -lt 0) { "no opening SYNCHING" } elseif ($fallbacks.Count) { "$($fallbacks.Count) fallback(s): $(($fallbacks | ForEach-Object { $_.Groups[1].Value }) -join ', ')" })
             if ($OnlyP1Skips) {
-                Verdict "Player${n}: one voter cannot skip everyone's presentation" (-not $unanimous)
-                $castVote = $presentation -match '\[story-barrier\].*: skip vote at index'
-                Verdict "Player${n}: expected skip voter" ($castVote -eq ($n -eq 1))
-            } else {
-                Verdict "Player${n}: all-player skip vote observed" $unanimous
+                # A skip ends only the skipper's own presentation (it publishes Busy without In).
+                $skipped = $presentation -match '\[story-barrier\].*: skipped here at index'
+                Verdict "Player${n}: expected skipper" ($skipped -eq ($n -eq 1))
             }
         }
         # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of

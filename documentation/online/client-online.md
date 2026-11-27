@@ -518,15 +518,16 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - `sub_834D52F8` hook: calls the original (skip votes, force-advance still run). At a gate's call site: writes this copy's In bit and, while its own
   answer is false, its Busy bit into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`, slot `0x83D18BF1`, only when that entry is valid, as
   `sub_8360D630` does); then checks every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}):
-  In alone is done, In with Busy is watching, Busy alone is a skip vote that keeps watching, and neither means the slot has not entered.
+  In alone is done, In with Busy is watching, Busy alone is a skip (done, no straggler cut), and neither means the slot has not entered.
   Every copy reads the same record, its own entry included, so all decide on the same record.
-- Skips require every active player's vote. The `sub_8330C9B0` hook runs the native skip predicate, latches this copy's request and overrides
-  its result only inside a gated readiness call (return address `0x834D536C`). Until every valid staged slot shows Busy without In, it returns
-  false, preventing the native script-end/flush calls from skipping an individual's presentation. Each copy keeps watching after voting.
-  Unanimous staged votes allow the native skip and open the gate on the same record. Natural script completion publishes In alone even if
-  that player previously voted. Observers publish no votes. Exit and match-start reset the vote; inactive slots do not participate.
-  Logs: `[story-barrier] <gate>: skip vote at index A`, and the shared gate's `all ready at index B (unanimous skip)` when every vote has arrived. Partial votes do not start the straggler cutoff; the existing natural-completion
-  straggler and stuck-presentation fallbacks still apply. This policy applies to the barrier's online team-game states.
+- A skip is the copy's own. When `sub_834D52F8` says done while the scripts still run (the local skip flag, a pad vote, the ready latch or a
+  pause), that copy publishes Busy without In: done, but it does not start the straggler cut, so the others watch theirs to the end. Log
+  `[story-barrier] <gate>: skipped here at index A`.
+  - 0.31.5 required every player's vote: a `sub_8330C9B0` hook held the native skip predicate false until every slot showed Busy without In,
+    deferred its ready-latch (SitcomData+0x24 `0x01000000`) clear, and counted a vote as still watching. The game requests the skip on every
+    copy by itself at most stoppages, so the story ended at once ("unanimous skip"), but the PRE_FACEOFF after it then waited out the 30 s
+    fallback ("fallback, busy slots 000") at almost every stoppage. Player logs 2026-11-27 (OTP, 9 players): "we are freezing every replay
+    for 30-60 seconds"; vxsmoke's 0.31.4 log had 42 gates and no fallback. Reverted to the 0.31.4 rule; the SYNCHING guard below stays.
 - Stragglers: once every slot has entered or skipped and at least one shows In without Busy (its presentation ended naturally), the others get 90 records (3 s,
   `NHL_STORY_STRAGGLER=<records>`, `0` = wait for all) and then the gate opens on every copy (log `(first ready at A, busy slots M cut)`). Waiting
   for the slowest copy froze the faster copies on the presentation's last frame and then jumped to the faceoff (player report 2026-11-20: "replays
@@ -545,7 +546,7 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
 - **Sim:** every copy in a match must run it (a release).
 - Rig: `scripts\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
-- Playable demo: `scripts\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press records one vote and leaves the presentation playing until the others vote or it ends naturally. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
+- Playable demo: `scripts\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
 
 ---
 
@@ -676,8 +677,5 @@ still executes; only its agreed archive and take tick can be replaced. See the
 November 26 local verification in `desync-investigation-2026-11-25.md`.
 
 The native skip predicate also clears SitcomData+0x24 bit 0x01000000 at
-0x8330CAD0..0x8330CAD4. Before unanimous votes, the hook restores that readiness
-bit while still consuming local request fields normally. At unanimous votes it
-clears the latch on every copy and lets the stock readiness function take its
-normal skip path. Overriding only the return value allowed a single voter to
-change native progression early even though the visible skip was held.
+0x8330CAD0..0x8330CAD4. 0.31.5's unanimous-skip hook deferred that clear until every
+vote had arrived; it was removed (section 8.1), and the predicate runs unhooked.
