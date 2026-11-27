@@ -30,6 +30,11 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
+| Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`; offline copies: `Start-RigGame`, `Wait-RigMainMenu`, `Get-RigScreen`, `Save-RigShot`, `Stop-RigGame`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). Used by `menu_monkey.ps1`, `determinism_check.ps1`; older rigs not moved yet (plan item 1.5) |
+| Menu monkey: seeded random walk of the front end, crash / hang / frozen-picture watchdogs, replayable presses | `scripts/menu_monkey.ps1`, blocklist `scripts/rig/monkey_blocklist.txt` (section "Menu monkey" below) |
+| Same seed twice = same match (offline determinism) | `scripts/determinism_check.ps1` -> `tools/digest_compare.py` (section "Determinism check" below) |
+| Suite result summary, JUnit XML, HTML screenshots and JSONL history | `tools/suite_report.py`; subprocess self-test `tools/test_suite_report.py` (hand-made rig artifacts, no game) |
+| Run sequential smoke / PR / nightly suites with budgets, retries and machine checks | `scripts/run_suite.ps1`; manifest `scripts/rig/suite.json`; E2E self-test `scripts/rig/test_run_suite.ps1` (stand-in child processes, no game) |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
 | Presentation clock with launcher services enabled in offline play | `scripts/presentation_clock_e2e.ps1` compares the former unconditional stream clock against automatic queue selection, with no presentation skips after starting lineups. Requires a saved profile with matching `-ProfileName` (default local-rig Player1). Artifacts: `out/e2e/presentation-clock/result.txt`, screenshots, logs and digests. |
 | Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
@@ -50,6 +55,95 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
 | Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+### Menu monkey
+
+`powershell -ExecutionPolicy Bypass -File scripts\menu_monkey.ps1 -Seed 3 -Steps 300` boots one offline copy
+(`Start-RigGame`: a copy of the profile template, default `out\menu-latency\profile-template`, light settings, fast
+boot) and presses seeded random buttons, weighted toward A and the d-pad, with B weighted up on screens already seen
+a lot. Every press runs the `Rig.psm1` watchdogs. The screen comes from the screen manager's ActionScript trace
+(`NHL_APT_TRACE`): `changeMainScreen() [sScreenId, objContextData] <id>` on each change, `loadMenuData <name>` for
+menus (`menu:<name>`), `[stdPopup] showByObj: strId = <id>` for popups (`popup:<id>`). The walk:
+
+- backs out of screens in `monkey_blocklist.txt` (online flows, which need servers; the boot flow takes START);
+- marks the last two screens before a match as sinks and backs out of them 85% of the time after that, so one match
+  does not eat the run; a match it does enter is played with random presses, then rebooted after `-MatchSec` (90);
+- after 30 presses on one screen tries B, B, START; after 3 such escapes it reboots;
+- treats an exit with code 0 (Exit Game) as a quit and reboots; any other exit, a crash file, `[FATAL]`, a silent log
+  (60 s) or a frozen picture (30 s with no fps >= 1) fails the run.
+
+Artifacts in `-Out` (default `out\monkey\s<seed>-<time>`): `presses.txt` (every press, pause and `#boot` as sent:
+`-Replay presses.txt` replays it), `coverage.json` (screens with visits / presses / first step, stats, and the front
+end's own `[ACTIONSCRIPT_ASSERT]` lines with counts: not failures, retail logs some, but a new one is a lead),
+`repro.txt` on a failure (seed, step, screen, last 25 presses, the commands to rerun), `crashes\`, `boot-<n>\`.
+A replay repeats the presses and their pauses, not the game's own timing, so a crash that does not come back on
+replay is timing-dependent: rerun the seed a few times.
+
+### Determinism check
+
+`powershell -ExecutionPolicy Bypass -File scripts\determinism_check.ps1 -Seed 1 -Seconds 30` plays the same seeded
+Play Now match twice (the `bench_playnow.ps1` fast-path switches: `NHL_DET_TICKCLOCK`, `NHL_DET_RNGSEED`,
+`NHL_DEV_BENCHSEED`, `NHL_DET_CAMGATE`, `NHL_PROBE`; intro skipped by `tick` presses; no press in live play) and runs
+`tools/digest_compare.py` on the two `probe_digest_*.csv`. FAIL when the full hash or any group column differs, or
+when fewer than 80% of the expected ticks are common. A build that cannot repeat a match on one PC will desync online;
+this catches it in ~4 minutes without servers. Artifacts: `run-1\`, `run-2\`, `compare.txt`, `result.json`.
+
+### Suite runner
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_suite.ps1 -Tier smoke`
+from the repo root. Tiers are `smoke` (default), `pr`, and `nightly`. Supply `-Exe`, `-GameRoot`,
+and optionally `-Profile` and `-Seed` (default 1) for game scenarios. Without a build, those
+scenarios record SETUP, never PASS. `-Only name,name` selects scenarios within the tier;
+for seeded scenarios either the base name or an expanded name such as `menu-monkey-nightly-s2`
+works. `-Out` defaults to `out\suite\<tier>-<yyyyMMdd-HHmmss>` and must be empty to prevent
+stale artifacts. `-Manifest` selects another manifest; `-NoReport` skips report generation.
+
+The manifest `scripts/rig/suite.json` lists repo-relative scripts, arguments, tiers, budgets in
+seconds, whether they open game windows (`game`), whether they need generated results (`legacy`),
+and the number of retries after exit 1. `python: true` invokes `py` instead of Windows PowerShell
+5.1. Argument placeholders are `{out}`, `{exe}`, `{gameroot}`, `{profile}`, and `{seed}`.
+`seeds: [1,2,3]` expands a scenario into three runs with `-s1`, `-s2`, `-s3` names.
+The initial manifest includes the rig, logscan and reporter self-tests, menu monkey smoke/nightly,
+and determinism. The game scripts are maintained separately. Logscan's self-test exits 1 on failure.
+
+Runs are sequential because game rigs share a PC and the rig module's game-run lock. Before the
+first game scenario, `machine.txt` records build paths, free disk space (must exceed 5 GB), and
+whether this exact `nhllegacy.exe` is already running. A running copy is left alone and game
+scenarios receive SETUP. Each scenario keeps `console.txt` and its artifacts in `<Out>\<name>`;
+retries use `attempt-2`, etc. Stdout and stderr are captured separately, then stderr is appended
+to `console.txt` (stream ordering is not interleaved). At budget plus 60 seconds the child process
+tree is killed with `taskkill /T /F`, with `over budget, killed` recorded. Non-legacy runs without
+`result.json` stay missing so the reporter can diagnose a death before `Complete-Rig`.
+
+`suite.json` in the output folder is atomically updated after every scenario with relative run
+directories, attempt records, timing, budgets and classifications: `pass`, `hard`, `intermittent`,
+`setup`, or `missing`. A later pass never erases the first failed attempt: intermittent failures
+still fail the suite. Exit 2 is not retried. Legacy results use PASS for exit 0 and FAIL for every
+other exit, with an `exit code 0` check and the last 20 console lines on failure. Thus a legacy
+exit 2 has setup classification but its FAIL result still makes the report fail; runner-generated
+machine/setup results use SETUP. Existing native results are retained, with failure annotation
+if a process fails or is killed after writing PASS.
+
+By default the runner invokes `py tools\suite_report.py`, producing `<Out>\junit.xml`,
+`<Out>\report.html`, and appending `out\suite\history.jsonl`. It prints the HTML path and returns
+the reporter's exit code: 0 for PASS, 1 for any FAIL/missing result, 2 for SETUP without FAIL.
+`-NoReport` uses the same precedence. On this machine set `$env:PY_PYTHON = '3.14'` before using `py`.
+
+Verify with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\rig\test_run_suite.ps1`.
+It uses real child scripts (including a hung process tree), takes about a minute, and retains
+its manifests, stand-ins, suite checkpoints, captured output and reports under the printed
+`out\suite-runner-selftest-<id>` folder as repeatable evidence.
+
+### Suite reports
+
+Run `py tools/suite_report.py <suite folder> --junit report.xml --html report.html --history history.jsonl`.
+It recursively reads `Complete-Rig` results and uses a top-level `suite.json`, when present, for scenario
+names, order, retry attempts, classification and budgets. Missing or malformed results fail visibly.
+The HTML opens from disk with relative screenshot, artifact and copied-crash links; failed scenarios
+appear first. History appends one record per run and prints the last 20 runs' non-pass rate per scenario.
+The stdout summary is always printed; exit codes are 0 for all PASS, 1 for any FAIL (or output error),
+and 2 for SETUP failures without FAIL. Run `py tools/test_suite_report.py` to verify the reporter;
+add `--keep` to retain scratch inputs, JUnit XML, HTML and history as repeatable evidence.
 
 `menu_bench.ps1` appends controller commands using a write-only file stream with
 read/write/delete sharing, matching the online rig. This avoids PowerShell
@@ -495,6 +589,16 @@ Renderer bring-up and investigation (historical high-cut / plume path; many use 
 Not read in detail (scope note): the bodies of the renderer-investigation scripts above beyond their header comments.
 
 ## 13. Writing a new rig (what the existing ones agree on)
+
+New rigs should use `scripts/rig/Rig.psm1` (`Import-Module ... -DisableNameChecking`), which does steps 1, 3 and 5
+below and adds: every `Until`/`Pause-Rig` poll first checks each `Add-RigCopy` copy for process exit, `[FATAL]`,
+`[sync-check]`/`[sync-vote]` desync lines and (with `-QuietSec`) a silent log, and the crash folder (`<exe>\logs`) for a
+new `crash_*.txt` (copied to `<Out>\crashes`, summarised with its exception and guest function); `Complete-Rig` writes the
+verdict block and `result.json` (checks, problems, crashes, steps, build hash, seed, `NHL_*`/`RINKSIDE_*` env with secrets
+hidden) and returns the exit code (0 pass, 1 fail, 2 `-Setup` failure). The lock path comes from `-Lock`, else
+`RINKSIDE_RIG_LOCK`, else `D:\rinkside-wt\game-run.lock`; the lock holds `pid=... rig=... started=...`, and one whose owner
+process is gone is removed (an older rig's empty lock still counts as held). The failure modes it covers are listed in
+its header and pinned by `scripts/rig/test_rig.ps1`.
 
 1. Take the game-run lock (create exclusively, retry every 15 s) and release it in `finally` once the games and servers are stopped.
 2. Start servers with `online_test.ps1` and copies with `online_local.ps1 -DevPad` (pad files in `out\online-local\p<N>\pad.txt`).

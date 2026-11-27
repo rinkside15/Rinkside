@@ -11,3 +11,6 @@
 - Never write unit tests after you write code.
 - Highly prefer E2E tests as the sole testing mechanism. Use them to verify complex features work. At the end of E2E tests, produce a verifiable and repeatable artifact.
 - If you must test a system in isolation, first write down all the ways it could fail, then write the code.
+- Goal for the rigs: they must find bugs quickly and efficiently. When you touch a rig, prefer changes that make it
+  catch more failures (crashes, hangs, desyncs) sooner or run faster, unattended. The plan is
+  `documentation/workflows/rig-test-plan.md`.
