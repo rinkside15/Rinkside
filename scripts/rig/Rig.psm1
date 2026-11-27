@@ -44,6 +44,9 @@
 #  11  secrets in the environment (tokens, keys, tickets, passwords) must not reach result.json
 #  12  a copy the rig closes on purpose is not a crash: Remove-RigCopy first, and the final sweep
 #      in Complete-Rig checks crash files and log lines only, not processes
+#  13  the picture freezes while the log keeps growing (a guest thread deadlocked, the host still
+#      logging): -FrozenSec fails when no new [nhl-vk-fps] line with fps >= 1 came for that long
+#      (off unless set; counted from the first fps line, so boot before the renderer is not judged)
 $ErrorActionPreference = "Stop"
 . (Join-Path (Split-Path $PSScriptRoot) "logscan.ps1")   # LogMatch, exported below
 
@@ -80,7 +83,7 @@ function Start-Rig {
         Copies = [ordered]@{}; Logs = [ordered]@{}
         Steps = New-Object Collections.ArrayList; Checks = New-Object Collections.ArrayList
         Problems = New-Object Collections.ArrayList; Reported = @{}
-        Started = (Get-Date).ToUniversalTime().ToString("o")
+        Started = (Get-Date).ToUniversalTime().ToString("o"); Info = [ordered]@{}
     }
     Set-Content -Path $R.Summary -Value @() -Encoding utf8
     if ($CrashDir -and (Test-Path $CrashDir)) {
@@ -111,11 +114,13 @@ function Add-RigCopy {
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][string]$Log,
         $Process = $null,
-        [int]$QuietSec = 0
+        [int]$QuietSec = 0,
+        [int]$FrozenSec = 0
     )
     if ($Process -is [int]) { $Process = Get-Process -Id $Process -ErrorAction SilentlyContinue }
     if ($Process) { $null = $Process.Handle }   # keeps the exit code readable after exit
-    $R.Copies[$Name] = @{ Log = $Log; Process = $Process; QuietSec = $QuietSec; Size = -1L; GrewAt = $R.Clock.Elapsed.TotalSeconds }
+    $R.Copies[$Name] = @{ Log = $Log; Process = $Process; QuietSec = $QuietSec; Size = -1L; GrewAt = $R.Clock.Elapsed.TotalSeconds
+        FrozenSec = $FrozenSec; FpsHit = $null; FpsOkAt = -1.0 }
     Add-RigLog -Name $Name -Path $Log -Patterns (Get-RigCopyPatterns)
 }
 
@@ -156,6 +161,18 @@ function Get-RigProblems([switch]$NoProcess) {
                 $size = try { (Get-Item $c.Log -ErrorAction Stop).Length } catch { 0L }
                 if ($size -ne $c.Size) { $c.Size = $size; $c.GrewAt = $now }
                 elseif ($now - $c.GrewAt -ge $c.QuietSec) { $null = $found.Add("$name silent for $($c.QuietSec) s (log not growing, process up: hung?)") }
+            }
+            if ($c.FrozenSec -gt 0) {
+                # LogMatch -Last hands back the same Match until a newer line matches.
+                $m = LogMatch $c.Log '\[nhl-vk-fps\] fps=([\d.]+)' -Last
+                if ($m -and -not [object]::ReferenceEquals($m, $c.FpsHit)) {
+                    $c.FpsHit = $m
+                    if ([double]$m.Groups[1].Value -ge 1) { $c.FpsOkAt = $now }
+                    elseif ($c.FpsOkAt -lt 0) { $c.FpsOkAt = $now }
+                }
+                if ($c.FpsOkAt -ge 0 -and $now - $c.FpsOkAt -ge $c.FrozenSec) {
+                    $null = $found.Add("$name picture frozen for $($c.FrozenSec) s (no frames presented, process up: hung?)")
+                }
             }
         }
     }
@@ -249,6 +266,110 @@ function Send-Pad([string]$path, [string[]]$lines, [int]$Tries = 20) {
     }
 }
 
+# Extra top-level fields for result.json (artifacts, repro, coverage, scenario, tier). Strings,
+# numbers, lists and hashtables; a key set twice keeps the last value.
+function Set-RigInfo([string]$key, $value) { $R.Info[$key] = $value }
+
+# One offline game copy for rigs that need no servers (menu monkey, determinism check, boot smoke).
+# Fresh user-data dir from -Profile (copied, never used in place, so a run cannot spoil the
+# template), English remembered (no language picker), the scripted pad, light settings through
+# the environment (scripts\online_local.ps1 NHL_TEST_LIGHT: nothing written next to the exe), fast
+# boot, asset opens logged (the screen a rig is on = the last fe\ion\...\screens\...\*.big opened).
+# Registers the copy with the watchdogs and returns @{ Process; Log; Pad; User; Dir }.
+#   -Env: extra NHL_* variables for this copy (hashtable); set in this session, as Start-Process
+#         passes the session's environment on
+function Start-RigGame {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][string]$GameRoot,
+        [Parameter(Mandatory = $true)][string]$Dir,
+        [string]$Profile = "",
+        [string]$Cache = "",
+        [hashtable]$Env = @{},
+        [string]$Name = "Player1",
+        [int]$QuietSec = 60,
+        [int]$FrozenSec = 30,
+        [switch]$Heavy
+    )
+    if (-not (Test-Path $Exe)) { throw "build not found: $Exe" }
+    if (-not (Test-Path $GameRoot)) { throw "game files not found: $GameRoot" }
+    New-Item -ItemType Directory -Force $Dir | Out-Null
+    $user = Join-Path $Dir "user"
+    if (Test-Path $user) { Remove-Item -Recurse -Force $user }
+    if ($Profile) {
+        if (-not (Test-Path $Profile)) { throw "profile template not found: $Profile" }
+        Copy-Item -Recurse $Profile $user
+    } else { New-Item -ItemType Directory -Force $user | Out-Null }
+    $lang = Join-Path $user "language.txt"
+    if (-not (Test-Path $lang)) { Set-Content -Path $lang -Value "0" -Encoding ascii }
+    if (-not $Cache) { $Cache = Join-Path $Dir "cache" }
+    New-Item -ItemType Directory -Force $Cache | Out-Null
+    $log = Join-Path $Dir "game.log"
+    $pad = Join-Path $Dir "pad.txt"
+    Set-Content -Path $pad -Value "" -Encoding ascii
+    $vars = @{
+        NHL_VK_BACKEND = "1"; NHL_DEV_PAD = $pad; NHL_FAST_BOOT = "4"; NHL_LOG_ASSET_OPENS = "1"
+        NHL_ONLINE = $null; NHL_NETPLAY = $null; NHL_DEV_PAD_REAL = $null
+    }
+    if (-not $Heavy) {
+        $vars += @{ NHL_VK_FULLSCREEN = "0"; NHL_VK_WINDOW = "640x360"; NHL_VK_SS = "1"; NHL_VK_SHADOW_FILTER = "0"; NHL_VK_SHADOW_BLUR = "0" }
+    }
+    foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
+    foreach ($k in $vars.Keys) {
+        if ($null -eq $vars[$k]) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } else { Set-Item "Env:$k" ([string]$vars[$k]) }
+    }
+    $gameArgs = @("--game_data_root", "`"$GameRoot`"", "--user_data_root", "`"$user`"",
+        "--cache_root", "`"$Cache`"", "--log_file", "`"$log`"")
+    $p = Start-Process -FilePath $Exe -WorkingDirectory $Dir -PassThru -ArgumentList $gameArgs
+    if (-not $Heavy) { try { $p.PriorityClass = "BelowNormal" } catch { } }
+    Add-RigCopy -Name $Name -Log $log -Process $p -QuietSec $QuietSec -FrozenSec $FrozenSec
+    Say "$Name started (pid $($p.Id)) in $Dir"
+    @{ Process = $p; Log = $log; Pad = $pad; User = $user; Dir = $Dir; Name = $Name }
+}
+
+# Draw count of the last [nhl-vk-fps] line: ~55 on the title, 85+ in menus, 1000+ on the ice.
+function Get-RigDraws([string]$log) {
+    $m = LogMatch $log "draws/frame=(\d+)" -Last
+    if ($m) { [int]$m.Groups[1].Value } else { 0 }
+}
+
+# The front-end screen last opened (fe\ion\...\screens\...\<name>.big -> "game/screens/.../<name>"), or "".
+function Get-RigScreen([string]$log) {
+    $m = LogMatch $log '\[asset-open\] fe\\ion\\(\S*\\screens\\\S+)\.big' -Last
+    if ($m) { $m.Groups[1].Value -replace '\\', '/' } else { "" }
+}
+
+# From launch to the main menu with the watchdogs on: the title takes START only once boot loading
+# ends, and pressing stops when the main menu background loads (a START on the menu itself would
+# open Play Now). Fails with a screenshot after $max s.
+function Wait-RigMainMenu($game, [int]$max = 180) {
+    $log = $game.Log
+    Until "$($game.Name) title" $max { (Get-RigDraws $log) -ge 55 }
+    $next = 0
+    Until "$($game.Name) main menu" $max {
+        if (LogMatch $log "nhlmainmenubackground\.big") { return (Get-RigDraws $log) -ge 85 }
+        if ($R.Clock.Elapsed.TotalSeconds -ge $next) { Send-Pad $game.Pad @("START"); $next = $R.Clock.Elapsed.TotalSeconds + 3 }
+        $false
+    }
+}
+
+# Asks a copy for a screenshot (<pad dir>\<name>.png) and waits up to 5 s for it.
+function Save-RigShot($game, [string]$name) {
+    $png = Join-Path (Split-Path $game.Pad) "$name.png"
+    try { Send-Pad $game.Pad @("shot $name") } catch { return $null }
+    $end = (Get-Date).AddSeconds(5)
+    while (-not (Test-Path $png) -and (Get-Date) -lt $end -and -not $game.Process.HasExited) { Start-Sleep -Milliseconds 200 }
+    if (Test-Path $png) { $png } else { $null }
+}
+
+# Closes a copy on purpose (not a crash): leaves the watchdogs' process checks first.
+function Stop-RigGame($game) {
+    Remove-RigCopy $game.Name
+    if ($game.Process -and -not $game.Process.HasExited) {
+        try { $game.Process.Kill(); $game.Process.WaitForExit(10000) | Out-Null } catch { }
+    }
+}
+
 # Ends the run: a last watchdog sweep (crash files and log lines), the verdict block in
 # summary.txt, result.json, the lock released. Returns the exit code (0 pass, 1 fail, 2 setup).
 #   -Failure: why the run stopped early (the caught exception's message)
@@ -278,6 +399,7 @@ function Complete-Rig([string]$Failure = "", [switch]$Setup) {
         crashes = @($R.Crashes | ForEach-Object { [ordered]@{ file = $_.File; exception = $_.Exception; guest_function = $_.GuestFunction } })
         steps = @($R.Steps)
     }
+    foreach ($k in $R.Info.Keys) { $result[$k] = $R.Info[$k] }
     # UTF-8 without a BOM, so Python's json.load reads it as is.
     [IO.File]::WriteAllText((Join-Path $R.Out "result.json"), ($result | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
     Exit-RigLock
@@ -349,4 +471,5 @@ function Exit-RigLock {
 }
 
 Export-ModuleMember -Function Start-Rig, Get-RigSeconds, Say, Verdict, Add-RigCopy, Remove-RigCopy, Get-RigCopyPatterns,
-    Add-RigLog, Get-RigProblems, Assert-RigHealthy, Pause-Rig, Until, Send-Pad, Complete-Rig, LogMatch
+    Add-RigLog, Get-RigProblems, Assert-RigHealthy, Pause-Rig, Until, Send-Pad, Complete-Rig, LogMatch,
+    Set-RigInfo, Start-RigGame, Get-RigDraws, Get-RigScreen, Wait-RigMainMenu, Save-RigShot, Stop-RigGame
