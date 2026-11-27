@@ -7,9 +7,11 @@ contracts of every player on an AHL club and left prospects with no club out.
     py tools/verify_bagm_rights.py --save "<user>/<xuid>/454109EC/00000001/DYNASTY .../DYNASTY ..." \\
         --db "<game>/_mods/db/nhlng.db" --meta "<game>/_mods/db/nhlng-meta.xml" [--out report.txt] [--json out.json]
 
-Exit code 0 when no AHL club's player lost his NHL rights or contract on his club, 1 otherwise. Reported but not
-checked: players the league released past a farm club's 40 (fails above 2% of the AHL's players), and players with
-rights the league left out (unsigned prospects with no club: not fixed yet, docs/bagm-32-teams.md).
+Exit code 0 when no AHL club's player lost his NHL rights or contract on his club and at most 2% of the players
+with rights and no club (prospects, at least 2) are missing or lost their rights, 1 otherwise. The 2% are roster
+players the game cannot load (no roster link). Players the league released past a farm club's 40 fail above 2% of
+the AHL's players. Other clubs' players left out or released are reported, not checked (the game's own rules,
+docs/bagm-32-teams.md).
 
 Ways it could report wrongly (written before the code):
 - the save is not a league save (no leagueplayerbiotable): stop with an error, never a pass on nothing;
@@ -18,7 +20,9 @@ Ways it could report wrongly (written before the code):
 - the league's club keys differ from roster slots (30-team leagues: AHL 30-59, slot - 2): only rights and contract
   status are compared, the club only for the "moved" count, and only for a 32-team roster (teams32.txt);
 - a player the league itself had to release (a farm club past its 40-player room): counted and listed, not hidden;
-- an empty or tiny league (the save made before the league was set up): fewer than 2,000 league players fails.
+- an empty or tiny league (the save made before the league was set up): fewer than 2,000 league players fails;
+- a league that has played days (--simmed) signs and trades players: another NHL team's rights is "moved by the
+  league", not lost; rights -1 or a missing player still fails.
 """
 import argparse
 import collections
@@ -42,7 +46,7 @@ def where(b):
     return "none" if team < 0 else "other"
 
 
-def check(save, db, meta):
+def check(save, db, meta, simmed=False):
     E = gt.load(db, meta)
     S = gt.load_save(save, meta)
     if not S.get("leagueplayerbiotable"):
@@ -58,6 +62,9 @@ def check(save, db, meta):
         lb = league.get(b["game_id"])
         if lb is None:
             result = "missing"
+        elif simmed and lb["proteam"] != b["proteam"] and 0 <= lb["proteam"] < 32:
+            # days played: the league's own signings and trades (a released player signed by another team)
+            result = "moved by the league"
         elif lb["proteam"] != b["proteam"]:
             # a farm club past its 40 players releases the rest (sub_82B3DFC8): no club, no rights
             result = "released (no club)" if kind == "ahl" and lb["team"] < 0 else "rights lost"
@@ -83,8 +90,10 @@ def main():
     ap.add_argument("--meta", required=True)
     ap.add_argument("--out")
     ap.add_argument("--json")
+    ap.add_argument("--simmed", action="store_true",
+                    help="the league has played days: a player now another NHL team's was signed or traded by it")
     a = ap.parse_args()
-    n, counts, examples = check(a.save, a.db, a.meta)
+    n, counts, examples = check(a.save, a.db, a.meta, a.simmed)
     lines = [f"league players: {n}", "roster players with an NHL team's rights, by where the roster has them:"]
     for key in sorted(counts):
         lines.append(f"  {key[0]:5} {key[1]:9} {key[2]:24} {counts[key]}")
@@ -93,11 +102,13 @@ def main():
     released = sum(v for k, v in counts.items() if k[0] == "ahl" and k[2] == "released (no club)")
     ahl = sum(v for k, v in counts.items() if k[0] == "ahl")
     missing = sum(v for k, v in counts.items() if k[2] == "missing")
+    none = sum(v for k, v in counts.items() if k[0] == "none")
+    lost_none = sum(v for k, v in counts.items() if k[0] == "none" and k[2] in ("missing", "rights lost"))
     # Released players are the farm clubs' 40-player room (a few); more than 2% of the AHL's players is not that.
-    ok = n >= 2000 and lost_ahl == 0 and released * 50 <= ahl
+    ok = n >= 2000 and lost_ahl == 0 and released * 50 <= ahl and lost_none <= max(2, none // 50)
     lines.append(f"AHL clubs' players who lost their NHL rights or contract on their club: {lost_ahl}; released past "
-                 f"a farm club's 40: {released} of {ahl}; players with rights not in the league (no club / not dressed, "
-                 f"not checked): {missing}")
+                 f"a farm club's 40: {released} of {ahl}; players with rights and no club missing or without rights: "
+                 f"{lost_none} of {none}; all players with rights not in the league: {missing}")
     lines.append("PASS" if ok else "FAIL")
     text = "\n".join(lines)
     print(text)
@@ -105,6 +116,7 @@ def main():
         pathlib.Path(a.out).write_text(text + "\n", encoding="utf-8")
     if a.json:
         pathlib.Path(a.json).write_text(json.dumps({"league_players": n, "ahl_changed": lost_ahl, "missing": missing,
+                                                    "prospects_lost": lost_none,
                                                     "counts": {"|".join(k): v for k, v in counts.items()}, "pass": ok},
                                                    indent=1), encoding="utf-8")
     sys.exit(0 if ok else 1)
