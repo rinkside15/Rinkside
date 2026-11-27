@@ -37,6 +37,9 @@
 #                    watch them to the end. Only Player1's copy may log "skipped here". Without this
 #                    switch all three skip. Either way no stoppage after the opening faceoff may wait for
 #                    the story barrier's 30 s fallback.
+#   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
+#                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
+#                    With -OnlyP1Skips only Player1 presses.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -59,6 +62,7 @@ param(
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
     [switch]$OnlyP1Skips,
+    [switch]$SkipStoppages,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
     [int]$P3Idle = 0,
@@ -419,7 +423,13 @@ try {
         Verdict "every copy reached live play" $live
         # Play on (the copies skate their CPUs and humans with no input) and stay identical.
         $playEnd = $clock.Elapsed.TotalSeconds + $(if ($live) { $PlaySeconds } else { 0 })
-        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
+        # -SkipStoppages: every copy presses A every 2 s, as players skip each replay and story
+        # (0.31.5 then froze ~30 s at almost every stoppage). In live play A is a pass.
+        $press = 0
+        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
+            if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
+            Start-Sleep -Seconds 1
+        }
         $down = Down
         Shots "04_end"
         Pause 2

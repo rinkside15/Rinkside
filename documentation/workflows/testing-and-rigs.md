@@ -153,7 +153,10 @@ file. Writes still retry transient sharing failures.
 
 `three_humans.ps1` checks the story barrier logs: after the opening faceoff no
 stoppage may open on the 30 s fallback (0.31.5 did after almost every stoppage),
-and with `-OnlyP1Skips` only Player1's copy may log `skipped here`. That case allows 360 seconds from lineup setup to the
+and with `-OnlyP1Skips` only Player1's copy may log `skipped here`. Idle pads skip no
+stoppage, so `-SkipStoppages` has every copy (only Player1 with `-OnlyP1Skips`) press A every
+2 s during play, as players skip replays; three copies did not reproduce the 9-player 0.31.5
+freeze, which was found from player logs. That case allows 360 seconds from lineup setup to the
 first faceoff (150 seconds normally), so a full presentation on low-resource
 copies can progress without the rig forcing it forward. The existing shared
 stuck-presentation fallback remains active; inspect the gate log to distinguish
