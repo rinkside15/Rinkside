@@ -94,12 +94,16 @@ def main():
         assert len(matches) == 1, (b["game_id"], len(matches))
         p = matches[0]
         pb = p["bio"]
+        if pb["proTeamID"] == pt and pb["teamID"] == -1:
+            assert pb["contStatus"] in (0, 1), pb  # an unsigned player with no club is any club's in the preseason
         if pb["proTeamID"] != pt:
             assert pb["proTeamID"] != -1 or pb["teamID"] not in (roster_clubs.get(b["team"], -1), pt, teams[pt]["ahlAffiliate"]), pb
             exceptions.append(f"{b['game_id']} {b['firstname']} {b['lastname']}: roster rights {pt}, "
                               f"template club {pb['teamID']}, template rights {pb['proTeamID']}")
         if b["game_id"] not in before_world:
             want = gt.bio_of(b, pb["playerId"], None)
+            if pb["teamID"] == -1 and want["contStatus"] == -1:
+                want["contStatus"] = 1  # no club, unsigned: his team's unsigned pick (not signable by others)
             assert all(pb[f] == want[f] for f in g32.CONTRACT), pb
             assert not pb["isDraftable"]
             if pb["contStatus"] == -1:

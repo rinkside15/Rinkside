@@ -491,6 +491,13 @@ def ahl_rights_from_roster(tpl, E):
         known.add(world)
         next_id += 1
         added += 1
+    # A player with rights and no club, unsigned, is his team's unsigned pick (1), as the league makes a club's
+    # unsigned player with rights: an unsigned player (-1) with no club is signed by any club in the preseason
+    # (docs/bagm-32-teams.md, "Prospects with rights and no club").
+    for p in tpl["players"]:
+        pb = p["bio"]
+        if 0 <= pb["proTeamID"] < NHL and pb["teamID"] == -1 and pb["contStatus"] not in (0, 1):
+            pb["contStatus"] = 1
     owned = {p["bio"]["playerId"] for p in tpl["players"] if 0 <= p["bio"]["proTeamID"] < NHL}
     tpl["freeagent"] = [r for r in tpl.get("freeagent", []) if r["playerId"] not in owned]
     for coll, field in (("rookies", "playerId"), ("scoutvisit", "playerid")):

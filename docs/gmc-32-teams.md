@@ -56,8 +56,10 @@ fixed in the game: docs/bagm-32-teams.md "AHL players' NHL rights") and omits pr
 club is his roster bio's club, his rights team, or its `ahlAffiliate`. The roster club rule includes shared
 affiliates and loans to another organisation. AHL slots 32-61 are keys; slots 234/235 map to keys 62/63.
 Existing rights assigned to another team are preserved. Missing rights players get unique ids and their
-roster contracts, including unsigned status. No club, or a club absent from the league, uses `teamID=-1`
-and no roster entry. Missing players on a league AHL club are appended undressed without changing its lines
+roster contracts. No club, or a club absent from the league, uses `teamID=-1` and no roster entry. A player
+with rights, no club and no contract (-1) gets `contStatus` 1 (his team's unsigned pick, as the league makes a
+club's unsigned player with rights): with -1 the league's clubs sign such a prospect in the preseason (seen
+offline: 29 of 32, docs/bagm-32-teams.md "Prospects with rights and no club"). Missing players on a league AHL club are appended undressed without changing its lines
 or captains. Rights players stay out of `freeagent`, `fa/list`, and a second Entry Draft.
 
 For an existing published 32-team template, pass that file as `--template`: only the rights repair runs.
