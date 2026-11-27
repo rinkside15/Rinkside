@@ -68,6 +68,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | written in `scripts/rig/Rig.psm1` with its self-test `scripts/rig/test_rig.ps1`; **not run yet** (written where no PowerShell could run) - run the self-test on Windows first |
 | 1.5 (`otp_match.ps1` first) | not started |
 | 3.2 | written: tools/suite_report.py, self-test tools/test_suite_report.py passes |
+| 3.1 | written: scripts/run_suite.ps1 and scripts/rig/suite.json; scripts/rig/test_run_suite.ps1 verifies sequential stand-ins, retries, setup, missing results, process-tree budget kills and reports without a game |
 
 ## Order
 
