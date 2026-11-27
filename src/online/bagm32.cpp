@@ -1,4 +1,4 @@
-// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation and Vegas as a
+﻿// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation and Vegas as a
 // saved league's human team.
 //
 // sub_829896A0(r3 = the simulation, r4) plays one event of a simulated game: it lists the positions
@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -193,4 +194,69 @@ extern "C" REX_FUNC(sub_82B55168) {
     }
   }
   __imp__sub_82B55168(ctx, base);
+}
+
+// A new league's free-agent pass (sub_82B40530) takes the roster's free-agent list (sub_82BEB5C8: the QEoV
+// rows, a roster link each) and adds each player the clubs' set-ups did not, his NHL rights cleared and made a
+// free agent (sub_82BEEAE0). A roster player with an NHL team's rights and no club (an unsigned prospect at a
+// school, a signed player left off the rosters) is in neither, so the league had no such player (2026-27
+// roster: 100), and one in the free-agent list lost his rights (9). While the pass reads the list, those
+// players are added after its rows, by a link of theirs; the pass skips any already in the league. A player
+// with an NHL team's rights keeps them and is not made a free agent: in the league he is on no club, with his
+// team's rights and his contract (as GM Connected's template has them, tools/gmc_template32.py).
+//   the roster's players: *0x83BD7188, records of 556 bytes at +8, a slot per player id at +16 (club +102,
+//     rights +123); the links: *0x83BDC05C, 8 bytes a link (the player id in the first word), *0x83BDC060 of
+//     them (sub_82B1A0D0 reads them, sub_82B1D698 turns a link into a player id).
+namespace {
+constexpr uint32_t kRosterPlayers = 0x83BD7188, kLinks = 0x83BDC05C, kLinkCount = 0x83BDC060;
+constexpr uint32_t kRecord = 556, kClub = 102, kRights = 123, kIds = 32768;
+int g_prospect_scope = 0;
+uint32_t g_prospect_rows = 0;
+std::vector<uint16_t> g_prospects;  // links
+}  // namespace
+
+extern "C" void nhl_league_prospects_scope(int on) { g_prospect_scope = on; }
+
+extern "C" uint32_t nhl_league_prospects(uint8_t* base, uint32_t rows) {
+  g_prospects.clear();
+  g_prospect_rows = rows;
+  if (!g_prospect_scope) return rows;
+  const uint32_t players = REX_LOAD_U32(kRosterPlayers), links = REX_LOAD_U32(kLinks);
+  const uint32_t link_count = std::min<uint32_t>(REX_LOAD_U32(kLinkCount), 0x10000);
+  if (!players || !links || !link_count) return rows;
+  const uint32_t records = REX_LOAD_U32(players + 8), slots = REX_LOAD_U32(players + 16);
+  if (!records || !slots) return rows;
+  std::vector<int32_t> link_of(kIds, -1);
+  for (uint32_t l = link_count; l-- > 0;) {
+    const uint32_t id = REX_LOAD_U32(links + l * 8) & 0xFFFF;
+    if (id < kIds) link_of[id] = int32_t(l);  // the player's first link
+  }
+  const int teams = GMC32(30, 32);
+  uint32_t no_link = 0;
+  for (uint32_t id = 0; id < kIds; ++id) {
+    const int16_t slot = int16_t(REX_LOAD_U16(slots + id * 2));
+    if (slot < 0) continue;
+    const uint32_t rec = records + uint32_t(slot) * kRecord;
+    const int8_t rights = int8_t(REX_LOAD_U8(rec + kRights));
+    if (int16_t(REX_LOAD_U16(rec + kClub)) != -1 || rights < 0 || rights >= teams) continue;
+    if (link_of[id] < 0) {
+      ++no_link;
+      continue;
+    }
+    g_prospects.push_back(uint16_t(link_of[id]));
+  }
+  REXLOG_INFO("[bagm32] new league: {} free-agent rows, {} roster players with NHL rights and no club added "
+              "({} without a link left out)", rows, g_prospects.size(), no_link);
+  return rows + uint32_t(g_prospects.size());
+}
+
+extern "C" uint32_t nhl_league_prospect_row(uint32_t i) { return i < g_prospect_rows ? i : 0; }
+
+extern "C" uint32_t nhl_league_prospect_id(uint32_t i, uint32_t id) {
+  if (i < g_prospect_rows || i - g_prospect_rows >= g_prospects.size()) return id;
+  return g_prospects[i - g_prospect_rows];
+}
+
+extern "C" int nhl_league_keeps_rights(uint8_t rights) {
+  return int8_t(rights) >= 0 && int8_t(rights) < GMC32(30, 32);
 }

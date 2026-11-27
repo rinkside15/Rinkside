@@ -609,6 +609,37 @@ STAGE_FARM_RIGHTS = [
 ]
 STAGES["farm rights"] = STAGE_FARM_RIGHTS
 
+# Prospects with rights and no club (player reports 2026-11-27): a new league's free-agent pass (sub_82B40530)
+# adds the free-agent list's players (sub_82BEB5C8, the roster's QEoV) the clubs' set-ups did not, rights
+# cleared and made free agents. A player with an NHL team's rights and no club is in no list: left out of the
+# league (2026-27 roster: 100). While the pass reads the list, src/online/bagm32.cpp adds them after its rows;
+# a player with an NHL team's rights keeps them and is not made a free agent.
+STAGE_PROSPECTS = [
+    before(0x82B4056C, "bl 0x82beb5c8", "nhl_league_prospects_scope(1);", "the free-agent list, with prospects"),
+    before(0x82B40570, "mr r3,r29", "nhl_league_prospects_scope(0);"),
+    replace(0x82BEB64C, "clrlwi. r11,r3,16",
+            "ctx.r11.u64 = nhl_league_prospects(base, ctx.r3.u32 & 0xFFFF);\n"
+            "ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);",
+            "the list's rows and then the roster's players with NHL rights and no club"),
+    replace(0x82BEB6E0, "mr r5,r29", "ctx.r5.u64 = nhl_league_prospect_row(ctx.r29.u32);",
+            "an added player reads a row that exists"),
+    replace(0x82BEB700, "lwz r28,0(r11)",
+            "ctx.r28.u64 = nhl_league_prospect_id(ctx.r29.u32, REX_LOAD_U32(ctx.r11.u32 + 0));",
+            "an added player's id"),
+    replace(0x82B406E0, "stb r11,427(r1)",
+            "if (!nhl_league_keeps_rights(REX_LOAD_U8(ctx.r1.u32 + 427))) REX_STORE_U8(ctx.r1.u32 + 427, ctx.r11.u8);\n"
+            "else if (int32_t(REX_LOAD_U32(ctx.r1.u32 + 804)) != 0) REX_STORE_U32(ctx.r1.u32 + 804, 1);",
+            "a player with an NHL team's rights keeps them; unsigned, he is his team's unsigned pick (status 1, as "
+            "sub_82B3DFC8 makes a club's unsigned player with rights): an unsigned player with no club (-1) is "
+            "signed by any club in the preseason"),
+    replace(0x82B40718, "bl 0x82beeae0",
+            "if (!nhl_league_keeps_rights(REX_LOAD_U8(ctx.r1.u32 + 427))) {\n"
+            "\tctx.lr = 0x82B4071C;\n\tsub_82BEEAE0(ctx, base);\n"
+            "} else {\n\tctx.r26.s64 += 1;\n\tif (REX_LOAD_U8(ctx.r1.u32 + 425) == 4) ctx.r25.s64 += 1;\n}",
+            "and is not made a free agent (nor counted as one: the pool still gets its made-up free agents)"),
+]
+STAGES["prospects"] = STAGE_PROSPECTS
+
 if os.environ.get("BAGM32_DEV"):  # dev: the shootout's shooters (a side without any loops for ever)
     STAGES["dev"] = [
         before(0x82B3F350, "bl 0x82b3b528",

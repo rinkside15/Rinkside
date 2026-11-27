@@ -42,3 +42,13 @@ extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t 
 // The roster tables' rooms are set (sub_82A07E58): the rows table `table` gets (the game's `rows`; with the
 // 32-team roster the calendars get 1,345).
 extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows);
+
+// A new league's free-agent pass (sub_82B40530, docs/bagm-32-teams.md "Prospects with rights and no club"):
+// the roster players with an NHL team's rights and no club are in no club's roster and not in the free-agent
+// list, so the league left them out. While the pass reads the free-agent list (sub_82BEB5C8) they are added
+// after its `rows` entries, and a player with an NHL team's rights keeps them (and is not made a free agent).
+extern "C" void nhl_league_prospects_scope(int on);
+extern "C" uint32_t nhl_league_prospects(uint8_t* base, uint32_t rows);
+extern "C" uint32_t nhl_league_prospect_row(uint32_t i);
+extern "C" uint32_t nhl_league_prospect_id(uint32_t i, uint32_t id);
+extern "C" int nhl_league_keeps_rights(uint8_t rights);
