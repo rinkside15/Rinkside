@@ -64,11 +64,16 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 
 | Item | State |
 |---|---|
-| 1.1 | done: failure list in the header of `scripts/rig/Rig.psm1` |
-| 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | written in `scripts/rig/Rig.psm1` with its self-test `scripts/rig/test_rig.ps1`; **not run yet** (written where no PowerShell could run) - run the self-test on Windows first |
+| 1.1 | done: failure list in the header of `scripts/rig/Rig.psm1` (13 modes) |
+| 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | done in `scripts/rig/Rig.psm1`; self-test `scripts/rig/test_rig.ps1` passes 16/16 on Windows PowerShell 5.1 (2026-11-27). Used by `menu_monkey.ps1` and `determinism_check.ps1`; also has `Start-RigGame` (one offline copy), `Wait-RigMainMenu`, `Get-RigScreen`, `-FrozenSec` (picture frozen while the log grows) |
 | 1.5 (`otp_match.ps1` first) | not started |
-| 3.2 | written: tools/suite_report.py, self-test tools/test_suite_report.py passes |
-| 3.1 | written: scripts/run_suite.ps1 and scripts/rig/suite.json; scripts/rig/test_run_suite.ps1 verifies sequential stand-ins, retries, setup, missing results, process-tree budget kills and reports without a game |
+| 2.4 | partly: a game killed mid-run fails `menu_monkey.ps1` in 5 s with `repro.txt` (live); a crash file is covered by the self-test only |
+| 3.1 | done: `scripts/run_suite.ps1`, manifest `scripts/rig/suite.json`, self-test `scripts/rig/test_run_suite.ps1`. Smoke tier on the dev build: 5/5 PASS in ~6 min (`out\suite\smoke-e2e-1`) |
+| 3.2 | done: `tools/suite_report.py` (JUnit XML, HTML with shots, history + flake rate), self-test `tools/test_suite_report.py` |
+| 3.3, 3.4 | not started (needs the `nhl-rig` runner) |
+| 4.1, 4.3 | done: `scripts/determinism_check.ps1`, in the smoke tier. Seed 1, 30 s of play twice: 840 common ticks identical. A group column differing alone also fails it |
+| 6.1 | done: `scripts/menu_monkey.ps1` + `scripts/rig/monkey_blocklist.txt`. Seed 3, 300 presses: 16 screens (Play Now flow, manual, pause menu, replay viewer, popups), PASS. Smoke tier 120 presses, nightly 1500 x 3 seeds |
+| 6.4 | nightly tier runs the monkey on the one template profile; mid-season / 32-team profiles not made yet (7.1) |
 
 ## Order
 

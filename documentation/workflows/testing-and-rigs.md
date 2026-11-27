@@ -30,7 +30,9 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
-| Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). No rig uses it yet (plan item 1.5) |
+| Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`; offline copies: `Start-RigGame`, `Wait-RigMainMenu`, `Get-RigScreen`, `Save-RigShot`, `Stop-RigGame`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). Used by `menu_monkey.ps1`, `determinism_check.ps1`; older rigs not moved yet (plan item 1.5) |
+| Menu monkey: seeded random walk of the front end, crash / hang / frozen-picture watchdogs, replayable presses | `scripts/menu_monkey.ps1`, blocklist `scripts/rig/monkey_blocklist.txt` (section "Menu monkey" below) |
+| Same seed twice = same match (offline determinism) | `scripts/determinism_check.ps1` -> `tools/digest_compare.py` (section "Determinism check" below) |
 | Suite result summary, JUnit XML, HTML screenshots and JSONL history | `tools/suite_report.py`; subprocess self-test `tools/test_suite_report.py` (hand-made rig artifacts, no game) |
 | Run sequential smoke / PR / nightly suites with budgets, retries and machine checks | `scripts/run_suite.ps1`; manifest `scripts/rig/suite.json`; E2E self-test `scripts/rig/test_run_suite.ps1` (stand-in child processes, no game) |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
@@ -53,6 +55,38 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
 | Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+### Menu monkey
+
+`powershell -ExecutionPolicy Bypass -File scripts\menu_monkey.ps1 -Seed 3 -Steps 300` boots one offline copy
+(`Start-RigGame`: a copy of the profile template, default `out\menu-latency\profile-template`, light settings, fast
+boot) and presses seeded random buttons, weighted toward A and the d-pad, with B weighted up on screens already seen
+a lot. Every press runs the `Rig.psm1` watchdogs. The screen comes from the screen manager's ActionScript trace
+(`NHL_APT_TRACE`): `changeMainScreen() [sScreenId, objContextData] <id>` on each change, `loadMenuData <name>` for
+menus (`menu:<name>`), `[stdPopup] showByObj: strId = <id>` for popups (`popup:<id>`). The walk:
+
+- backs out of screens in `monkey_blocklist.txt` (online flows, which need servers; the boot flow takes START);
+- marks the last two screens before a match as sinks and backs out of them 85% of the time after that, so one match
+  does not eat the run; a match it does enter is played with random presses, then rebooted after `-MatchSec` (90);
+- after 30 presses on one screen tries B, B, START; after 3 such escapes it reboots;
+- treats an exit with code 0 (Exit Game) as a quit and reboots; any other exit, a crash file, `[FATAL]`, a silent log
+  (60 s) or a frozen picture (30 s with no fps >= 1) fails the run.
+
+Artifacts in `-Out` (default `out\monkey\s<seed>-<time>`): `presses.txt` (every press, pause and `#boot` as sent:
+`-Replay presses.txt` replays it), `coverage.json` (screens with visits / presses / first step, stats, and the front
+end's own `[ACTIONSCRIPT_ASSERT]` lines with counts: not failures, retail logs some, but a new one is a lead),
+`repro.txt` on a failure (seed, step, screen, last 25 presses, the commands to rerun), `crashes\`, `boot-<n>\`.
+A replay repeats the presses and their pauses, not the game's own timing, so a crash that does not come back on
+replay is timing-dependent: rerun the seed a few times.
+
+### Determinism check
+
+`powershell -ExecutionPolicy Bypass -File scripts\determinism_check.ps1 -Seed 1 -Seconds 30` plays the same seeded
+Play Now match twice (the `bench_playnow.ps1` fast-path switches: `NHL_DET_TICKCLOCK`, `NHL_DET_RNGSEED`,
+`NHL_DEV_BENCHSEED`, `NHL_DET_CAMGATE`, `NHL_PROBE`; intro skipped by `tick` presses; no press in live play) and runs
+`tools/digest_compare.py` on the two `probe_digest_*.csv`. FAIL when the full hash or any group column differs, or
+when fewer than 80% of the expected ticks are common. A build that cannot repeat a match on one PC will desync online;
+this catches it in ~4 minutes without servers. Artifacts: `run-1\`, `run-2\`, `compare.txt`, `result.json`.
 
 ### Suite runner
 
