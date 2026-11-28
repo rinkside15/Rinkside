@@ -1,0 +1,116 @@
+//! rinkside-blaze-harness: drives a Blaze server from outside, as games and the match server see
+//! it, so the C# server and its Rust port can be held to the same checks and numbers.
+//!
+//!   conformance [--blaze <exe>] [--out <dir>]
+//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000]
+//!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
+//!
+//! Output goes to out/blaze-harness/<command>-<time>/ under the repo root. Localhost only; the
+//! server runs with the database off. See documentation/workflows/testing-and-rigs.md.
+
+#[cfg(not(windows))]
+compile_error!("the harness measures the server with Windows APIs");
+
+mod bench;
+mod blaze;
+mod client;
+mod conformance;
+mod fakematch;
+mod metrics;
+mod proto;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+/// UTC (date, date-time) without a date crate: days since 1970 to a civil date (H. Hinnant).
+fn now() -> (String, String) {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + (m <= 2) as i64;
+    let date = format!("{y:04}-{m:02}-{d:02}");
+    (date.clone(), format!("{date}T{:02}{:02}{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let cmd = args.get(1).cloned().unwrap_or_default();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo = manifest.join("../../../..").canonicalize().expect("repo root");
+    let exe = match blaze::find_exe(arg(&args, "--blaze").as_deref(), &repo) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let (date, stamp) = now();
+    let out = arg(&args, "--out").map(PathBuf::from).unwrap_or_else(|| repo.join("out/blaze-harness").join(format!("{cmd}-{stamp}")));
+    std::fs::create_dir_all(&out).expect("output folder");
+    let write = |name: &str, v: &serde_json::Value| {
+        let p = out.join(name);
+        std::fs::write(&p, serde_json::to_string_pretty(v).unwrap() + "\n").expect("write result");
+        println!("wrote {}", p.display());
+    };
+    let exe_dir = exe.parent().unwrap_or(Path::new("."));
+    println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
+    match cmd.as_str() {
+        "conformance" => {
+            let r = conformance::run(&exe, &out);
+            println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
+            write("conformance.json", &r);
+            std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
+        }
+        "bench" | "baseline" => {
+            let num = |n: &str, d: u64| arg(&args, n).and_then(|v| v.parse().ok()).unwrap_or(d);
+            let o = bench::Options {
+                clients: arg(&args, "--clients").unwrap_or("50,200,500".into()).split(',').filter_map(|s| s.trim().parse().ok()).collect(),
+                runs: num("--runs", 3) as usize,
+                idle: Duration::from_secs(num("--idle-secs", 30)),
+                ping: Duration::from_millis(num("--ping-ms", 2000)),
+                settle: Duration::from_secs(3),
+            };
+            let machine = metrics::machine(&repo, exe_dir);
+            let r = bench::run(&exe, &out, &o);
+            let imp = arg(&args, "--impl").unwrap_or("csharp".into());
+            let provisional = !args.iter().any(|a| a == "--final");
+            let doc = json!({
+                "impl": imp,
+                "date": date,
+                "provisional": provisional,
+                "provisional_why": if provisional { "measured while other builds and tests ran on the machine: see others_cpu_pct_* (CPU other processes used during each phase); rerun on a quiet machine with --final" } else { "" },
+                "command": format!("cargo run --release -p rinkside-blaze-harness -- baseline --impl {imp}"),
+                "machine": machine,
+                "params": r["params"],
+                // "impl" and "results" as match-harness reports: `rinkside-match-harness compare A B` diffs two baselines.
+                "results": r["median"],
+                "runs": r["runs"],
+            });
+            write("bench.json", &doc);
+            if cmd == "baseline" {
+                let name = format!("{imp}-{date}{}.json", if provisional { "-provisional" } else { "" });
+                let p = manifest.join("baselines").join(name);
+                std::fs::create_dir_all(p.parent().unwrap()).expect("baselines folder");
+                std::fs::write(&p, serde_json::to_string_pretty(&doc).unwrap() + "\n").expect("write baseline");
+                println!("wrote {}", p.display());
+            }
+        }
+        _ => {
+            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            std::process::exit(2);
+        }
+    }
+}

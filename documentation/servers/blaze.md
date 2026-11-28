@@ -11,6 +11,8 @@ match server ([matchserver.md](matchserver.md)), and runs in production and stag
 blue/green "slots" plus a redirector process
 ([../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md)).
 
+The Rust port (inventory of every command and TDF type, codec, harness, plan) is [blaze-rust-port.md](blaze-rust-port.md).
+
 This file covers Blaze only. There is no game hook code here, and nothing in this area is lockstep
 sensitive (the server never touches the simulation). The only `sub_XXXXXXXX` mentions are guest
 functions that code comments cite as the reason for a behaviour; they are marked where they appear.

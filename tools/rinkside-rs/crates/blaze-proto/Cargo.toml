@@ -1,0 +1,14 @@
+[package]
+name = "rinkside-blaze-proto"
+description = "EA Blaze 3 wire format for RinkSide's Blaze server: TDF values and Fire framing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "blaze_proto"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

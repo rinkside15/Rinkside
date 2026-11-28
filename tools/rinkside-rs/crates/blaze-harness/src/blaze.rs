@@ -1,0 +1,211 @@
+//! Starts the Blaze server under test as a child process: its own folder with a written
+//! `zamboni-config.yml`, free loopback ports, database off, and a Windows job object so the
+//! process dies with the harness however the harness ends.
+
+use std::fs;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub struct Settings {
+    /// Extra YAML lines (keys of ZamboniConfig) after the harness's own.
+    pub extra: Vec<String>,
+    pub match_server: Option<SocketAddr>,
+    pub redirector: bool,
+}
+
+pub struct Blaze {
+    pub child: Child,
+    pub dir: PathBuf,
+    pub ip: Ipv4Addr,
+    pub core: SocketAddr,
+    pub redirector: Option<SocketAddr>,
+    pub api: String,
+    /// Spawn to core port and API both answering.
+    pub startup: Duration,
+    #[cfg(windows)]
+    _job: Job,
+}
+
+/// A free TCP port on `ip` (closed again: another process could take it before Blaze does).
+fn free_port(ip: Ipv4Addr) -> io::Result<u16> {
+    Ok(TcpListener::bind((ip, 0))?.local_addr()?.port())
+}
+
+/// A loopback address of its own (127.0.0.x), so the fixed redirector port 42124 clashes with no
+/// other Blaze on this PC. Windows answers on all of 127.0.0.0/8.
+fn free_loopback() -> io::Result<Ipv4Addr> {
+    for x in 0..200u32 {
+        let seed = (std::process::id() + x * 7919) % 200;
+        let ip = Ipv4Addr::new(127, 0, 0, 30 + seed as u8);
+        if TcpListener::bind((ip, 42124)).is_ok() {
+            return Ok(ip);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AddrInUse, "no loopback address with port 42124 free"))
+}
+
+impl Blaze {
+    pub fn start(exe: &Path, dir: &Path, s: &Settings) -> io::Result<Blaze> {
+        fs::create_dir_all(dir)?;
+        let ip = free_loopback()?;
+        let core = free_port(ip)?;
+        let api = free_port(Ipv4Addr::UNSPECIFIED)?;
+        let callback = free_port(Ipv4Addr::UNSPECIFIED)?;
+        let node = free_port(ip)?;
+        // Nothing listens here: Blaze's start-up reset of its game server provider fails fast.
+        let provider = free_port(Ipv4Addr::LOCALHOST)?;
+        let mut yaml = vec![
+            format!("CoreServerIp: {ip}"),
+            format!("CoreServerPort: {core}"),
+            format!("ListenIp: {ip}"),
+            "LogLevel: Info".into(),
+            // Empty: the connection fails at once and Blaze runs with the database off.
+            "DatabaseConnectionString: ''".into(),
+            format!("HostRedirectorInstance: {}", s.redirector),
+            format!("ApiServerPort: '{api}'"),
+            "CertPath: no-certificate.pfx".into(),
+            format!("CoreServerZProtocolPort: {callback}"),
+            format!("NodeLinkPort: {node}"),
+            "ZamboniTopology: PeerHosted".into(),
+            "StartLocalGameServerProvider: false".into(),
+            "ResultQueuePath: ''".into(),
+            "GameServerProviders:".into(),
+            "  this:".into(),
+            format!("    Ip: {ip}"),
+            "    PingSitePort: 17502".into(),
+            format!("    ZProtocolPort: {provider}"),
+        ];
+        if let Some(m) = s.match_server {
+            yaml.push(format!("MatchServerUrl: http://{m}"));
+            yaml.push("MatchServerKey: harness-key".into());
+        }
+        yaml.extend(s.extra.iter().cloned());
+        fs::write(dir.join("zamboni-config.yml"), yaml.join("\n") + "\n")?;
+
+        let start = Instant::now();
+        let mut cmd = Command::new(exe);
+        cmd.current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(fs::File::create(dir.join("blaze.log"))?)
+            .stderr(fs::File::create(dir.join("blaze.err.log"))?)
+            .env("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1")
+            .env_remove("NHL_TEST_CORE_HOST");
+        let child = cmd.spawn()?;
+        #[cfg(windows)]
+        let job = Job::adopt(&child)?;
+        let mut blaze = Blaze {
+            child,
+            dir: dir.to_path_buf(),
+            ip,
+            core: SocketAddr::from((ip, core)),
+            redirector: s.redirector.then(|| SocketAddr::from((ip, 42124))),
+            api: format!("http://127.0.0.1:{api}/nhl14"),
+            startup: Duration::ZERO,
+            #[cfg(windows)]
+            _job: job,
+        };
+        blaze.wait_ready(Duration::from_secs(60))?;
+        blaze.startup = start.elapsed();
+        Ok(blaze)
+    }
+
+    fn wait_ready(&mut self, timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        let up = |a: &SocketAddr| TcpStream::connect_timeout(a, Duration::from_millis(200)).is_ok();
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait()? {
+                return Err(io::Error::other(format!("Blaze exited during start-up ({status}); see {}", self.dir.display())));
+            }
+            let api_up = ureq::get(&format!("{}/status", self.api)).timeout(Duration::from_millis(500)).call().is_ok();
+            if up(&self.core) && api_up && self.redirector.as_ref().is_none_or(up) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Err(io::Error::new(io::ErrorKind::TimedOut, format!("Blaze not ready after {timeout:?}; see {}", self.dir.display())))
+    }
+
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.dir.join("blaze.log")).unwrap_or_default()
+    }
+
+    /// Exit status if it has exited, waiting at most `timeout`.
+    pub fn exited_within(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Ok(Some(s)) = self.child.try_wait() {
+                return Some(s);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Blaze {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A job object that kills its processes when the harness exits, even if it crashes.
+#[cfg(windows)]
+pub struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Job {
+    fn adopt(child: &Child) -> io::Result<Job> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32) == 0
+                || AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0
+            {
+                let e = io::Error::last_os_error();
+                windows_sys::Win32::Foundation::CloseHandle(job);
+                return Err(e);
+            }
+            Ok(Job(job))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// blazeserver.exe: `--blaze`, else $RINKSIDE_BLAZE, else the usual build outputs.
+pub fn find_exe(arg: Option<&str>, repo: &Path) -> io::Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = arg.map(PathBuf::from).into_iter()
+        .chain(std::env::var_os("RINKSIDE_BLAZE").map(PathBuf::from)).collect();
+    for cfg in ["Release", "Debug"] {
+        candidates.push(repo.join(format!("tools/blazeserver/bin/{cfg}/net8.0/blazeserver.exe")));
+    }
+    // The artifacts layout of a build through a junction folder beside the repo (UseArtifactsOutput).
+    if let Some(parent) = repo.parent() {
+        candidates.push(parent.join("artifacts/bin/BlazeServer/release/blazeserver.exe"));
+    }
+    for c in candidates {
+        let c = if c.is_dir() { c.join("blazeserver.exe") } else { c };
+        if c.is_file() {
+            return Ok(c);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "blazeserver.exe not found: build tools/blazeserver and pass --blaze <exe>"))
+}

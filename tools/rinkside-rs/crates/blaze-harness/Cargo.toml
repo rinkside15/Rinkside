@@ -1,0 +1,23 @@
+[package]
+name = "rinkside-blaze-harness"
+description = "Black-box conformance checks and benchmarks for RinkSide's Blaze server (C# now, Rust later)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rinkside-blaze-proto = { path = "../blaze-proto" }
+serde_json.workspace = true
+ureq.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
