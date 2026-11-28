@@ -395,7 +395,70 @@ impl Presence {
 
     pub fn game_playing(&self, game_id: i128) -> bool {
         let st = self.0.lock().unwrap();
-        st.fresh().iter().any(|s| s.playing.contains(&game_id))
+        let now = now();
+        st.slots.values().any(|s| now - s.at <= PRESENCE_TTL && s.playing.contains(&game_id))
+    }
+
+    /// `f` of `game_players(game_id)` without copying it (the tunnel asks per voice frame).
+    pub fn with_game_players<R>(&self, game_id: i128, f: impl FnOnce(&BTreeSet<String>) -> R) -> Option<R> {
+        let st = self.0.lock().unwrap();
+        let now = now();
+        // The newest fresh slot listing the game (max_by keeps the last of equals, as Python's
+        // reversed stable sort does).
+        let slot = st
+            .slots
+            .values()
+            .filter(|s| now - s.at <= PRESENCE_TTL && s.game_players.contains_key(&game_id))
+            .max_by(|a, b| a.at.total_cmp(&b.at))?;
+        Some(f(&slot.game_players[&game_id]))
+    }
+
+    /// `load`: the api process's `snapshot()` in place of this process's own reports (--role
+    /// tunnel). Only what the tunnel reads is kept: statuses, rooms, game players, playing.
+    pub fn load(&self, snapshot: &Value) {
+        let now = now();
+        let mut slots = IndexMap::new();
+        for (k, s) in snapshot.as_object().into_iter().flatten() {
+            let at = now - s.get("age").and_then(Value::as_f64).unwrap_or(f64::INFINITY);
+            let strs = |v: Option<&Value>| -> Vec<String> {
+                v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+            };
+            let statuses = s
+                .get("statuses")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(n, v)| Some((n.clone(), v.as_str()?.to_string())))
+                .collect();
+            let rooms = s
+                .get("rooms")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|r| Room {
+                    name: String::new(),
+                    kind: String::new(),
+                    locked: false,
+                    capacity: json!(0),
+                    host: String::new(),
+                    members: strs(r.get("members")),
+                })
+                .collect();
+            let game_players = s
+                .get("game_players")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(g, p)| Some((py::int_str(g)?, strs(Some(p)).into_iter().collect())))
+                .collect();
+            let playing = s.get("playing").and_then(Value::as_array).into_iter().flatten().filter_map(py::int).collect();
+            let draining = s.get("draining") == Some(&Value::Bool(true));
+            slots.insert(
+                k.clone(),
+                Slot { statuses, at, draining, since: at, rooms, games: Vec::new(), game_players, playing },
+            );
+        }
+        self.0.lock().unwrap().slots = slots;
     }
 
     pub fn game_of(&self, username: &str) -> Option<i128> {

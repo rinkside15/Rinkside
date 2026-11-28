@@ -28,6 +28,9 @@ pub struct ReleaseGate {
     folder: Option<PathBuf>,
     cache: Mutex<HashMap<PathBuf, (SystemTime, Latest)>>,
     announced: Mutex<Option<String>>,
+    /// --role tunnel (tunnelsplit.py PulledGate): the newest releases as the api process last
+    /// said, [windows, linux]; none known yet: no check.
+    pulled: Option<Mutex<[String; 2]>>,
 }
 
 impl ReleaseGate {
@@ -36,11 +39,26 @@ impl ReleaseGate {
             folder: folder.filter(|f| !f.is_empty()).map(PathBuf::from),
             cache: Mutex::new(HashMap::new()),
             announced: Mutex::new(None),
+            pulled: None,
+        }
+    }
+
+    pub fn pulled() -> Self {
+        ReleaseGate { pulled: Some(Mutex::new(Default::default())), ..Self::new(None) }
+    }
+
+    pub fn set_pulled(&self, windows: String, linux: String) {
+        if let Some(p) = &self.pulled {
+            *p.lock().unwrap() = [windows, linux];
         }
     }
 
     /// The channel's release, as (parsed, text); (None, "") when it can't be read.
     pub fn latest(&self, platform: &str) -> Latest {
+        if let Some(p) = &self.pulled {
+            let text = p.lock().unwrap()[(platform == "linux") as usize].clone();
+            return (parse_version(&Value::String(text.clone())), text);
+        }
         let Some(folder) = &self.folder else { return (None, String::new()) };
         let path = if platform == "linux" { folder.join("linux").join("manifest.json") } else { folder.join("manifest.json") };
         let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified()) else { return (None, String::new()) };
@@ -60,7 +78,9 @@ impl ReleaseGate {
 
     /// The release the launcher must update to, or None when it is current.
     pub fn required(&self, version: &Value, platform: &Value) -> Option<String> {
-        self.folder.as_ref()?;
+        if self.folder.is_none() && self.pulled.is_none() {
+            return None;
+        }
         if version.is_null() && platform.is_null() {
             // An old launcher: its platform is unknown, so it may play until both channels
             // have moved past it.
