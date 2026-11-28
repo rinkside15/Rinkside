@@ -50,6 +50,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Convert video to EA VP6 | `tools/vp6-converter/` (`vp6conv`) |
 | Engine tunables schema (overlay) | `tools/tunables/*.py` |
 | Widen the `stick` DB field experiment | `tools/stick_widen/` |
+| Rust ports of the data tools (`rinkside-data <tool>`), checked against these scripts | [datatools-rust.md](datatools-rust.md) |
 | Run a test | section "Tests" below; CI runs a subset (`.github/workflows/ci.yml`) |
 
 ## Conventions that apply to almost every script
