@@ -51,6 +51,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Server replies cannot replace a remembered player address | `tools/test_peer_routes.ps1 -Out out/peer-routes`: tiny native UDP harness, no game/audio/GPU; `result.txt`, `compile.txt`, executable and source/executable hashes in `sha256.csv`. Run at idle priority and one-CPU affinity for minimal impact. |
 | Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
 | Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |
+| Black-box relay checks and benchmark (C# or Rust relay) | `tools/rinkside-rs/crates/relay-harness` (section 9, "Relay harness") |
 | Blue/green deploy script tests in containers | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh` |
 | Blue/green slots on this PC (processes, no Docker) | `tools/test_slot_processes.ps1`, `tools/test_slot_client.cs`, `tools/test_slot_matchserver.py` |
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
@@ -460,6 +461,51 @@ Several need `tools\blazeserver` built first (`dotnet build tools/blazeserver/Bl
 | `test_versus_afk.ps1` (+ `test_versus_afk.cs`, `test_slot_matchserver.py`) | A Versus player away from the game is not matched again after a team select split: a peer-hosted Blaze beside the stand-in match server and stand-in players (`test_versus_afk.cs`). Three scenarios as seen on prod: the host leaves (the guest's quick search is refused, a new searcher is not matched with it, its next search is taken), the guest leaves (the away host's lobby is not filled), the host's link report drops the guest (its search is refused, a new searcher joins the host). `-Out <dir>` keeps `summary.txt` and `blaze.log` | ports 16790, 8091, 3951, `-MatchPort 28091`; build Blaze Debug first; prints `ok`/`FAIL` per check and `PASS` |
 
 `tools/test_slot_client.cs` is also the stand-in game `otp_match.ps1 -SwitchAt` and `tools/deploy/test/slots.sh` use.
+
+### Relay harness (`tools/rinkside-rs/crates/relay-harness`)
+`rinkside-relay-harness` judges a game relay binary from outside: it starts the C# `ZamboniDedicated.exe` or the Rust
+`rinkside-relay.exe` (`--exe`) as a child process and talks to it only over UDP, the observer TCP port, the CLI and the
+managed stdin/stdout lines, so one set of checks pins both. Its game client and wire codec are written from
+`documentation/servers/zamboni.md`, not from either relay. Every relay it starts is killed when its check ends; all
+traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness -p rinkside-node` in `tools/rinkside-rs`
+(the `node` check runs the real node beside the harness exe). The C# relay builds with the pinned deps beside the repo:
+`dotnet build tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj -c Release -o <dir>`.
+
+- `conformance --exe <relay> [--only a,b] [--slow]`: 21 checks, about 75 s (`--slow` adds `deadlines`, 61 s). Report:
+  `out/relay-harness/<csharp|rust>-conformance-<utc>/conformance.json` (every passed item per check, the failure), relay
+  logs in `logs/`. Exit 1 if any failed. Checks: `managed-cli` (from `test_managed_relay_smoke.ps1`: exit codes 2/3/0,
+  ready/join/stop/EOF/revoke/kick/error lines, self-stop), `standalone-cli` (positional errors, admission, log file),
+  `framing` (seq 256 start, acks, bundles with 1- and 2-byte trailing sizes, gaps: one ResendRequest per 50 ms, go-back-N,
+  old sequences ignored), `reliable` (keepalive Sync and its echo, resends, a 24-packet burst from the sequence asked,
+  redundant copies), `rounds` (CombinedInputs layout, folds and consumed counts, Empty entries, three Empty rounds then a
+  pause, a Guaranteed tail), `catch-up`, `head-to-head` (no rounds after a Versus leave; full relay refuses joins),
+  `malformed` (about 230 bad datagrams from a stranger and a player: dropped, counted in NETSTATS, never dumped),
+  `bad-inputs` (252 bytes and kind 9 forwarded; 253 bytes, kinds 0/5/16 and a 1100-input queue kick the sender),
+  `sync-vote` (play start, drop after `NHL_DEDICATED_DESYNC_KICK_MS`, back in step, no majority, no quorum with two),
+  `departures` (from `test_sync_departures.cs`), `vote-kick`, `token-vector`, `observer-stream`, `observer-limits`,
+  `observer-in-match` (from `test_observer_relay.cs`: refusals, TICK frames equal the tick log, late joiner, LIVE, lobby
+  replay, cap, rate limit, one stream per token, revoke, LOBBY order), `checkpoints` (RSC1 refusals; agreement by
+  ordinal and X within 1800, majority by take tick + archive, else the first vote once all voted or after 1000 ms; SNAP
+  order), `ticklog` (name, key order of every line kind, flushed while running, end line at exit, retention, sampling),
+  `telemetry` (a fake match server: path, key, content type, contract fields and order, events, no addresses; needs the
+  test-only `NHL_DEDICATED_TELEMETRY_URL`), `node` (the real `rinkside-node` with a fake Blaze on the node link and a fake
+  tick-log store: reserve, join, play, vote kick, destroy, MAC-checked tick log shipped whole, killed relay, killed node),
+  `deadlines` (30 s silent before the match, 60 s load deadline, 5 s stall in the match, 60 s never in the match).
+- `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--baseline <json>]`: 4 concurrent matches of 2, 3 and 6
+  synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the node runs them; samples
+  every relay's CPU time, working set and private bytes every 100 ms, the machine's busy time (`others_cpu_pct_of_machine`
+  is everyone else's load) and the harness's own CPU; reports packets/s, input-to-round latency, tick interval p50/p99/max
+  and jitter, startup (spawn to `ready`); median of the runs. Raw runs and 100 ms samples (CSV) go to
+  `out/relay-harness/<label>-bench-<utc>/`. Baselines: `crates/relay-harness/baselines/`
+  (`csharp-2026-11-28-provisional.json` was taken while other agents built on the machine). Rerun it on a quiet machine:
+  `rinkside-relay-harness bench --exe <ZamboniDedicated.exe> --baseline crates/relay-harness/baselines/csharp-<date>.json`.
+- `machine`: the machine info both reports carry (CPU, cores, RAM, OS, .NET and rustc versions, git commit; no host or
+  user names).
+
+Not covered (and why): LagSim (`NHL_DEDICATED_LAG`, a test aid itself); the 32 MB observer spill to disk (inputs are now
+capped at 252 bytes, so filling it through a relay takes about 12 minutes of play); NAT port changes beyond one stray
+endpoint; the Blaze side of the node link (`test_node_link.cs`, Blaze code); `test_observers.cs` (Blaze's observer
+tickets); timing equality with and without observers (too noisy on a shared machine).
 
 ### C++ standalone checks (no game)
 Compiled with clang and run directly; production source is included or linked unchanged, logging stubbed.
