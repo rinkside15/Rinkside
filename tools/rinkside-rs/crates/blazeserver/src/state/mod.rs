@@ -1,5 +1,5 @@
 //! Server state: the signed-in players (C# `ServerManager`, `ServerPlayer`), the users seen this
-//! run (`KnownUsers`, database off), and what the presence answer says.
+//! run (`KnownUsers`, kept in known_users too when the database is on), and what the presence answer says.
 
 pub mod presence;
 
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use blaze_proto::types::{NotifyUserAdded, NotifyUserAuthenticated, UserIdentification, UserSessionExtendedData, UserSessionExtendedDataUpdate};
 
 use crate::config::Config;
-use crate::log::log_info;
+use crate::log::{log_info, log_warn};
 use crate::net::Conn;
 
 pub const USER_SESSIONS: u16 = 30722;
@@ -43,6 +43,8 @@ pub struct Server {
     pub cfg: Config,
     /// CoreServerIp, or the public address when it is "auto" (C# `Program.GameServerIp`).
     pub game_server_ip: String,
+    /// PostgreSQL; None when it is off.
+    pub db: Option<Arc<crate::db::Db>>,
     // ponytail: one lock for every player; shard by id if sign-ins ever contend on it.
     players: Mutex<Players>,
     /// Blaze id -> identity, every sign-in this run (KnownUsers without its database table).
@@ -55,10 +57,11 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(cfg: Config, game_server_ip: String) -> Server {
+    pub fn new(cfg: Config, game_server_ip: String, db: Option<Arc<crate::db::Db>>) -> Server {
         Server {
             cfg,
             game_server_ip,
+            db,
             players: Mutex::default(),
             known: Mutex::default(),
             misses: Mutex::default(),
@@ -123,6 +126,15 @@ impl Server {
 
     pub fn remember(&self, user: &UserIdentification) {
         self.known.lock().unwrap().insert(user.blaze_id, user.clone());
+        // Off the sign-in: a slow or lost database must not hold the login up.
+        if let Some(db) = self.db.clone() {
+            let (id, xuid, name) = (user.blaze_id, user.external_id, user.name.clone().unwrap_or_default());
+            tokio::spawn(async move {
+                if let Err(e) = db.store_known_user(id, xuid, &name).await {
+                    log_warn!("KnownUsers", "known_users: couldn't remember {name}: {e}");
+                }
+            });
+        }
     }
 }
 

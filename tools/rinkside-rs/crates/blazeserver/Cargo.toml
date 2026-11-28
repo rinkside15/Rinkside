@@ -16,3 +16,4 @@ serde_json.workspace = true
 ureq.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }

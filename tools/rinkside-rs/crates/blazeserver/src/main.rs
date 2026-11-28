@@ -1,11 +1,12 @@
 //! rinkside-blaze: the Rust port of RinkSide's Blaze server (tools/blazeserver), phase 4.2 of
 //! documentation/servers/blaze-rust-port.md. Reads `zamboni-config.yml` from the working folder as
 //! the C# server does, then runs the core server, the redirector (port 42124), presence and the
-//! HTTP status API. Database off: user settings, clubs, known users and HUT are not stored.
+//! HTTP status API, with the PostgreSQL database (db/) when it is reachable.
 
 mod api;
 mod components;
 mod config;
+mod db;
 mod state;
 mod links;
 mod log;
@@ -73,16 +74,18 @@ fn main() {
         // C# would force SSL (SSLv3 / TLS 1.0 for the Xbox) on the redirector with it.
         log_warn!("Program", "{}: certificates are not supported; the redirector stays plain TCP", cfg.cert_path);
     }
-    if !cfg.database_connection_string.is_empty() {
-        log_warn!("Program", "the database is not ported yet: running with it off");
-    }
     let redirector_only = cfg.redirector_only;
     let host_redirector = cfg.host_redirector_instance;
     let core_port = cfg.core_server_port;
-    let srv = Arc::new(Server::new(cfg, game_server_ip));
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let code = rt.block_on(async move {
+        // The redirector alone needs no database (C# opens it in every role).
+        let db = if redirector_only { None } else { db::Db::open(&cfg.database_connection_string, !cfg.slot.is_empty()).await };
+        if !cfg.slot.is_empty() && db.is_none() {
+            log_error!("Program", "slot without a database: its game ids repeat the other slot's");
+        }
+        let srv = Arc::new(Server::new(cfg, game_server_ip, db));
         let mut tasks = Vec::new();
         let redirector = SocketAddr::new(listen_ip, REDIRECTOR_PORT);
         if redirector_only {
