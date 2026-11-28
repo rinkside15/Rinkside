@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
 
+use crate::components::clubs;
 use crate::state::{identity, Player, Server};
 use crate::links::matchserver;
 use crate::log::{log_info, log_warn};
@@ -64,8 +65,10 @@ pub async fn xbox_login(srv: &Arc<Server>, conn: &Arc<Conn>, req: &Struct) -> An
         },
         user_id: id,
     };
-    srv.add_player(Arc::new(Player { conn: conn.clone(), user: user.clone(), name: name.clone(), ext: Mutex::default() }));
+    let player = Arc::new(Player { conn: conn.clone(), user: user.clone(), name: name.clone(), ext: Mutex::default() });
+    srv.add_player(player.clone());
     srv.remember(&user);
+    clubs::player_logged_in(srv, &player).await;
     log_info!("AuthenticationComponent", "{name}: logged in from {}", conn.peer);
     Ok(ConsoleLoginResponse {
         can_age_up: false,

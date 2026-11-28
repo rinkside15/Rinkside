@@ -1,11 +1,12 @@
-//! UtilComponent (9): pre-auth, post-auth, ping, client config, strings, user settings (database
-//! off: none are stored), profanity filter.
+//! UtilComponent (9): pre-auth, post-auth, ping, client config, strings, user settings (in
+//! user_settings; with the database off none are stored), profanity filter.
 
 use std::collections::BTreeMap;
 
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
 
+use crate::log::log_warn;
 use crate::state::Server;
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
@@ -128,22 +129,50 @@ pub fn localize_strings(req: &Struct) -> Answer {
     Ok(LocalizeStringsResponse { localized_strings: pairs(out) }.to_struct())
 }
 
-pub fn user_settings_load(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
+fn sys(e: impl std::fmt::Display) -> Fail {
+    log_warn!("UtilComponent", "user settings: {e}");
+    Fail::Code(ERR_SYSTEM)
+}
+
+pub async fn user_settings_load(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
     let req = UserSettingsLoadRequest::from_struct(req)?;
     // C# dereferences a missing player (ERR_SYSTEM); refused as unauthenticated here.
-    srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
+    let p = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
     let key = req.key.as_deref();
+    let mut data = match (&srv.db, key) {
+        (Some(db), Some(k)) => db.user_setting(p.user.account_id, k).await.map_err(sys)?,
+        _ => String::new(),
+    };
+    // EASHL's pro level (skater, goalie) counts down, 17 a new pro (the game's own value for a
+    // level it cannot read): with none stored the game skips its level checks.
     let pro_level = matches!(key, Some("skproglevel" | "glproglevel"));
-    // Database off: nothing stored. A new pro's level is 17 (the game's own value for none).
-    let mut data = if pro_level { "17".to_string() } else { String::new() };
+    if pro_level && data.is_empty() {
+        data = "17".to_string();
+    }
     if let (true, Some(level)) = (pro_level, std::env::var("RINKSIDE_TEST_PROGLEVEL").ok().filter(|l| !l.is_empty())) {
         data = level;
     }
     Ok(UserSettingsResponse { data: Some(data), key: req.key }.to_struct())
 }
 
-pub fn user_settings_load_all() -> Answer {
-    Ok(UserSettingsLoadAllResponse::default().to_struct())
+pub async fn user_settings_load_all(srv: &Server, conn: &Conn) -> Answer {
+    let Some(db) = &srv.db else { return Ok(UserSettingsLoadAllResponse::default().to_struct()) };
+    let p = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
+    let all = db.user_settings(p.user.account_id).await.map_err(sys)?;
+    Ok(UserSettingsLoadAllResponse { data_map: Some(all) }.to_struct())
+}
+
+pub async fn user_settings_save(srv: &Server, conn: &Conn, req: &Struct) -> Answer {
+    let req = UserSettingsSaveRequest::from_struct(req)?;
+    let Some(db) = &srv.db else { return Ok(Struct::new()) };
+    // C# throws on a missing key or value (ERR_SYSTEM).
+    let (Some(key), Some(data)) = (req.key.as_deref(), req.data.as_deref()) else { return Err(Fail::Code(ERR_SYSTEM)) };
+    if key == "FirstTimeFlag" {
+        return Ok(Struct::new());
+    }
+    let p = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
+    db.set_user_setting(p.user.account_id, key, data).await.map_err(sys)?;
+    Ok(Struct::new())
 }
 
 pub fn filter_for_profanity(req: &Struct) -> Answer {

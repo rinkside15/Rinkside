@@ -1,5 +1,5 @@
 //! Starts the Blaze server under test as a child process: its own folder with a written
-//! `zamboni-config.yml`, free loopback ports, database off, and a Windows job object so the
+//! `zamboni-config.yml`, free loopback ports, the database off unless given, and a Windows job object so the
 //! process dies with the harness however the harness ends.
 
 use std::fs;
@@ -14,6 +14,8 @@ pub struct Settings {
     pub extra: Vec<String>,
     pub match_server: Option<SocketAddr>,
     pub redirector: bool,
+    /// DatabaseConnectionString (Npgsql format); None: empty, the database off.
+    pub db: Option<String>,
 }
 
 pub struct Blaze {
@@ -63,7 +65,7 @@ impl Blaze {
             format!("ListenIp: {ip}"),
             "LogLevel: Info".into(),
             // Empty: the connection fails at once and Blaze runs with the database off.
-            "DatabaseConnectionString: ''".into(),
+            format!("DatabaseConnectionString: '{}'", s.db.as_deref().unwrap_or("")),
             format!("HostRedirectorInstance: {}", s.redirector),
             format!("ApiServerPort: '{api}'"),
             "CertPath: no-certificate.pfx".into(),

@@ -10,7 +10,7 @@ use blaze_proto::{Message, Struct};
 
 use crate::state::{identity, Player, Server, NOTIFY_EXTENDED_DATA_UPDATE, USER_SESSIONS};
 use crate::links::matchserver;
-use crate::log::log_info;
+use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
 
@@ -81,6 +81,14 @@ async fn by_id(srv: &Arc<Server>, id: i64, asker: &Player) -> Option<UserData> {
     }
     if srv.misses.lock().unwrap().get(&id).is_some_and(|t| t.elapsed() < MISS_TTL) {
         return None;
+    }
+    // known_users: not cached, a sign-in on the other slot may rename them.
+    if let Some(db) = &srv.db {
+        match db.known_user(id).await {
+            Ok(Some((xuid, name))) => return Some(UserData { user_info: identity(id, xuid, &name), ..Default::default() }),
+            Ok(None) => {}
+            Err(e) => log_warn!("KnownUsers", "known_users: couldn't look up {id:016X}: {e}"),
+        }
     }
     match matchserver::account_name(&srv.cfg, id as u64).await.filter(|n| !n.is_empty()) {
         Some(name) => {

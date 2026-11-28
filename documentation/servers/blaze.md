@@ -621,6 +621,8 @@ report fields by `CollectColumns` / `EnsureColumn`, written by `UpsertRow`); leg
 `GetAllUserSettings`, `GetUserSetting`, `SetUserSetting`, `Columns` (cached column set). Club tables come from
 `Clubs.CreateTables`; HUT tables from `UltimateTeamHost` / the HUT project. A player's own report line is kept; other
 copies only add rows (`WhoReportedTuple`). `GetNextGameId` can overflow at 2^63 in theory (TODO in code).
+The Rust port makes the same tables with the same statements (`tools/rinkside-rs/crates/blazeserver/src/db/`); either
+server opens a database the other made (`rinkside-blaze-harness dbcompat`, [blaze-rust-port.md](blaze-rust-port.md)).
 
 ## Production and staging layout
 
@@ -656,6 +658,12 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Slots must not share `CoreServerZProtocolPort`, the provider's `ZProtocolPort` or relay port ranges (each slot resets
   only its own provider at start).
 - Game ids come from the shared database sequence; two slots without a database repeat ids.
+- HUT never starts on an empty database: `UltimateTeamHost.ResetClubs` runs `SELECT CASE WHEN
+  to_regclass('public.hut_gamer_info') IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM hut_gamer_info) END` before
+  `UltimateTeam.Initialize` makes the HUT tables, and PostgreSQL resolves the subquery's table at parse time (42P01), so
+  the log says `Hockey Ultimate Team off: ... "hut_gamer_info" does not exist` and CardHouse is not registered. A database
+  whose `hut_reset` already holds the current generation (every production one) skips that query. The Blaze harness
+  seeds `hut_reset` for its HUT check (found 2026-11-28, phase 4.4).
 - `GameManager` and several components are `internal` with static state: one core server per process.
 - When changing report handling remember both `GameReportingComponent` (new format) and `GameReportingLegacyComponent`.
 - A new RPC the game sends that the SDK has no type for needs its own component or a `ZamboniCoreServer` packet intercept

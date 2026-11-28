@@ -257,9 +257,10 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
     let mut made = None;
     let r: Result<(), String> = async {
         let topology = topology_for(&srv, &host.req);
+        let game_id = games::new_game_id(&srv).await.ok_or("no game id from the database")?;
         let id = {
             let mut gm = srv.gm.lock().unwrap();
-            games::create(&mut gm, &host.player, matchmade_request(&host.req, topology), topology, true).ok_or("no slots")?
+            games::create(&mut gm, &host.player, matchmade_request(&host.req, topology), topology, true, game_id).ok_or("no slots")?
         };
         made = Some(id);
         join(&srv, id, &host, matchmaking_reason(host.session, MatchmakingResult::SUCCESS_CREATED_GAME)).await?;

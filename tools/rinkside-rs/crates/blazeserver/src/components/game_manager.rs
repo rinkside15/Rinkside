@@ -127,7 +127,7 @@ fn code(e: u32) -> Fail {
     Fail::Code(e)
 }
 
-pub fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
+pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = CreateGameRequest::from_struct(req)?;
     let host = signed_in(srv, conn)?;
     refuse_new_game(srv, &host.name, "createGame")?;
@@ -140,15 +140,16 @@ pub fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     if attr(&r.game_attribs, "OSDK_gameMode").is_some_and(|m| is_versus(srv, m, players)) {
         topology = Topology::Dedicated;
     }
+    let game_id = games::new_game_id(srv).await.ok_or(code(ERR_SYSTEM))?;
     let mut gm = srv.gm.lock().unwrap();
     leave_current_game(srv, &mut gm, &host);
-    let id = games::create(&mut gm, &host, r, topology, false).ok_or(code(ERR_SYSTEM))?;
+    let id = games::create(&mut gm, &host, r, topology, false, game_id).ok_or(code(ERR_SYSTEM))?;
     games::add(srv, &mut gm, id, &host, created_reason(), None).map_err(code)?;
     Ok(CreateGameResponse { game_id: id }.to_struct())
 }
 
 /// An EASHL club lobby or a Team Play host asking for a dedicated game.
-pub fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
+pub async fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = CreateGameRequest::from_struct(req)?;
     let host = signed_in(srv, conn)?;
     refuse_new_game(srv, &host.name, "resetDedicatedServer")?;
@@ -156,9 +157,10 @@ pub fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> A
     league_game_rules(&mut r.game_attribs);
     r.game_settings = lobby_drop_in_settings(&r.game_attribs, r.game_settings);
     log_create("resetDedicatedServer", &host, &r);
+    let game_id = games::new_game_id(srv).await.ok_or(code(ERR_SYSTEM))?;
     let mut gm = srv.gm.lock().unwrap();
     leave_current_game(srv, &mut gm, &host);
-    let id = games::create(&mut gm, &host, r, Topology::Dedicated, false).ok_or(code(ERR_SYSTEM))?;
+    let id = games::create(&mut gm, &host, r, Topology::Dedicated, false, game_id).ok_or(code(ERR_SYSTEM))?;
     games::add(srv, &mut gm, id, &host, reset_server_reason(), None).map_err(code)?;
     Ok(JoinGameResponse { game_id: id, ..Default::default() }.to_struct())
 }
