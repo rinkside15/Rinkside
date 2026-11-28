@@ -27,6 +27,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "src/chat.h"
+#include "src/vote_kick.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/online/online.h"
 #include "src/voice.h"
@@ -126,7 +127,8 @@ uint32_t CurrentGame(PPCContext &ctx, uint8_t *base, uint64_t *id = nullptr) {
 // the allocation context at service + 24, which lasts: it is kept from the
 // lobby and handed to them in a stand-in service. The target must be a real
 // game: the message constructor calls into it.
-void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text) {
+// `type`: 'gcht' for a chat line, 'vkck' for a vote kick line (src/vote_kick.h, for the server only).
+void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text, uint32_t type = kChatType) {
   const Scratch &scratch = SendScratch(base);
   if (!scratch.listener) return;
   if (!REX_LOAD_U32(scratch.service + 24)) {
@@ -137,7 +139,7 @@ void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text
   REX_STORE_U8(scratch.text + uint32_t(std::min<size_t>(text.size(), 0x3FF)), 0);
   PPCContext c = ctx;
   c.r3.u64 = scratch.service;
-  c.r4.u64 = kChatType;
+  c.r4.u64 = type;
   c.r5.u64 = 0;
   c.r6.u64 = game + 364;
   c.r7.u64 = scratch.text;
@@ -163,7 +165,7 @@ void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text
   c = ctx;
   c.r3.u64 = message;
   __imp__sub_82E75548(c, base);  // and drop it
-  REXLOG_INFO("[chat] line sent");
+  if (type == kChatType) REXLOG_INFO("[chat] line sent");
 }
 }  // namespace
 
@@ -186,6 +188,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
 #ifdef NHL_HAVE_VULKAN_BACKEND
   nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
+  nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
 #endif
   nhl::chat::SetConnected(connected);
   if (!connected) return;
@@ -199,6 +202,11 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line);
   }
+  for (int i = 0; i < 2; ++i) {
+    auto line = nhl::vote_kick::TakeOutgoing();
+    if (!line) break;
+    Send(ctx, base, game, *line, nhl::vote_kick::kType);
+  }
 }
 
 // The SDK messaging component's NotifyMessage dispatch, r4 = the decoded
@@ -209,6 +217,22 @@ extern "C" REX_FUNC(sub_82E972E8) {
 //   u32[map + 8]; NAME char* at u32[m + 32].
 extern "C" REX_FUNC(sub_82520218) {
   const uint32_t message = ctx.r4.u32;
+  // Vote kick lines from the server (src/vote_kick.h): no listener of the game's knows the type.
+  if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
+      payload && REX_LOAD_U32(payload + 52) == nhl::vote_kick::kType) {
+    if (const uint32_t map = REX_LOAD_U32(payload + 100)) {
+      const uint32_t first = REX_LOAD_U32(map + 4), end = REX_LOAD_U32(map + 8);
+      for (uint32_t entry = first; first && entry < end && entry - first < 16 * 32; entry += 16)
+        if (REX_LOAD_U32(entry) == kTextAttribute) {
+          nhl::vote_kick::Received(GuestString(base, REX_LOAD_U32(entry + 4), 999));
+          break;
+        }
+    }
+    REX_STORE_U32(payload + 52, 0);
+    __imp__sub_82520218(ctx, base);
+    REX_STORE_U32(payload + 52, nhl::vote_kick::kType);
+    return;
+  }
   if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
       payload && REX_LOAD_U32(payload + 52) == kChatType) {
     std::string text;

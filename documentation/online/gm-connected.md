@@ -631,6 +631,18 @@ release. Treat it as the executable spec when changing `gmconnected.py`.
 
 ## 7. Gotchas and open problems
 
+The AHL rights repair (2026-11-27) is in `gmc_template32.py` (`ahl_rights_from_roster`) and
+`gmconnected.py` (`fix_ahl_rights`, `gmc_fixes` name `ahlrights`). The corrected template restores roster
+rights/contracts on the roster club (including shared affiliates/loans), rights team, or its affiliate and imports
+missing rights players with their unsigned status, excluding them from free agency and a second draft. A published
+32-team template can be repaired directly: NHL rosters/lines and existing AHL lines stay unchanged; missing AHL
+rights players are appended undressed, and missing no-club/absent-club players use teamID -1 with no roster. Existing
+leagues only restore unchanged signed/rookie contracts in season 0, with no free-agent record and a unique
+world-id match; later seasons and missing players are left alone because release/removal history is incomplete.
+An active advance defers repair so snapshot restore cannot undo it. Templates without `ahlRights=1` do not
+consume the migration. See [the report and reproduction instructions](../../docs/gmc-32-teams.md#ahl-players-nhl-rights-player-reports-2026-11-27)
+and `tools/verify_gmc_ahl_rights.py`; the artifact is `out/gmc-ahl-rights/verify.txt`.
+
 - The game's JSON field names must match its serializers exactly; a wrong key stops the read (error 10000). Use
   `NHL_GMC_TRACE=1` (`sub_8312D960`) to see what the game parsed.
 - Reply buffers are fixed: team info 50 KB (rosters are served separately), league lists 200 KB (`COMPACT`), draftable

@@ -104,10 +104,12 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | `1` enables repeat-on-Empty for the 2-player comm (off by default). |
+| `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
 | `NHL_C1_DIR` | `c1_capture.cpp` | Also write each checkpoint to `<dir>\c1_<X>_s<slot>.bin`. |
 | `NHL_C1_TEST_SKEW` | `c1_capture.cpp` | Rig only: `<hexoffset>[:<hexmask>]`, flips one archive byte at the first faceoff and sends 400 ms late. |
 | `NHL_PROBE` | `probe.cpp` `g_on` | `1` enables the Phase 0B probe (latency stages, sim CPU, digest, netstats upload). |
+| `NHL_PROBE_PKT_TRACE` | `probe.cpp` | `1` (rig only) logs every relay input packet's entries per slot (`[probe-pkt]`). |
 | `NHL_IMPORT_TRACE`, `NHL_IMPORT_TRACE_FIRST` | `import_trace.h` `FirstN` | `NHL_IMPORT_TRACE` set to any value: log the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls of every traced import. Only in builds with `-DNHLLEGACY_IMPORT_TRACE=ON`. |
 
 Env vars used by sibling files (`NHL_DEV_BENCHSEED`, `NHL_DEV_PAD`, etc.) are documented in [../game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md).
@@ -215,6 +217,12 @@ one from the same sender replaces its pending one, and at most 8 wait in all. `g
 - `LearnPeer` keeps each address's first 24 packets (48 bytes each); `PeerFor(client_id)` searches them for a ProtoTunnel client id
   (the connect header carries it in the clear) so a host with several clients answers each by address. The kept packets are
   cleared when the Blaze game is left; client ids already found stay in `g_peer_of_client`.
+  Receive-side learning excludes the configured server, this client (its tunnel address when tunneled), zero and the XLSP
+  loopback alias (`peer_address.h`). Only accepted player packets enter the client-id cache and update `g_last_peer`, on
+  both native and tunneled receives; `g_last_peer` only on a console that resolved no peer (`g_resolved_peer`).
+  Previously a QoS/relay reply from the server overwrote the remembered player; a later friend packet using the XLSP
+  fallback could then be sent back to the server. `tools/test_peer_routes.ps1` reproduces the sequence with real local UDP.
+  This corrects address routing without bypassing the original loading handshake or changing simulation inputs.
 - `sub_82595A78` (ProtoTunnel send): sets `t_tunnel_client` (the tunnel's remote client id) for the duration of the call so
   `SendDatagram` can pick the right peer. Runs in the network layer, not simulation. `sub_82595D48` (ProtoTunnel's pre-encryption
   buffering of one packet) only logs when `NHL_TUNNEL_DUMP=1`.
@@ -267,7 +275,7 @@ and calls `nhl_gmc32_enter()` (src/online/gmc32.h). Details: [gm-connected.md](g
 |---|---|
 | `sub_831ECC80` (setting registration) | Adds a 3 minute option before 5/10/15/20 for setting 1 (period length; label key `3MIN` added by `tools/roster_default.py`). Also calls `BeforeSettingRegistered` (section 2). |
 | `sub_82BCB3C0` / `sub_82BCB480` | Tuner-set "not current" and "download failed" (r5 != 1) are turned into the "success" event `sub_82BCB360`; online only. Spectators' loading otherwise stopped at "Dynamic Ratings could not be downloaded". |
-| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps only Play Game (0) and My Team (2). |
+| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps Play Game (0), My Team (2) and Leaderboards (3: the World Table of division sizes, then the `HUTSeasonalPlay` board, see servers/blaze.md), and omits Playoffs (1) and Trophies (4). |
 | `sub_82E6DF78` | OSDK sign-in task: sets `g_sign_in_started` (`SignInStarted()`), and ends the 20 s wait for the country once the Live user-info request (NetConnStatus `'xnfo'`) is not `'~inp'`. |
 
 ## 1.8 HUT hooks (gameplay-adjacent; HUT is peer hosted, mode 6)
@@ -381,6 +389,7 @@ With the native Club Rules exchange disabled in lobby sessions (section 3), noth
    team's lineup calls `Place`, which moves each human into the entry of their picked position (entry index = position: C 0, RW 1, LW 2,
    RD 3, LD 4, G 5), holds them to its roster player (`+0x28`), and lets other humans/CPUs fill free entries.
    - The player is the team's first-line player at that position, read from a team data built the way the EASHL CreatedPlayer apply builds one (`sub_82E53E80(38520, 15, 0x8216B378, 0, 16, 0)`, `sub_82C38988`, `sub_82C35328(gd, team, 6, data, 38520)`, then `sub_833FBEA0` and `sub_828A3478`): LW `+38036`, C `+38037`, RW `+38038`, LD `+38048`, RD `+38049`, G `+38086`. Logs `[lineup] team N first line from its team data: ...` and, at the first faceoff, `... first line in the match's team data: ...` (the same bytes in the match's own teams, `*0x83C1D610 + 38520 x team`).
+   - Also logs every lineup entry's raw 48 bytes (`[lineup] controller pass bytes team N <pos>: <hex>` before the controller pass, `[lineup] first faceoff bytes ...` at the first faceoff) so copies can be compared field by field; entry +0x1D differs per copy by nature (team-relative numbering) and +0x18 is cleared to FFFFFFFF by the first faceoff.
    - The fixed numbers used before (C 1, RW 2, LW 0, RD 13, LD 12, G 18) are an EASHL club team's. An NHL team lists its players in another order (rig, Club Rules off: team 0 C 0, RW 1, LW 6, RD 11, LD 9), so Team Play humans were held to depth players and watched from the bench (2026-11-19 report: LW pick played the 2nd-line RW, C pick the 3rd-line RW). A byte that is not a roster player falls back to the fixed number.
 3. Lineup location: `u32[0x83BFE99C]` (game data `gd`), team lineup `u32[gd + 0x68 + 4*team]`, six 48-byte entries; entry +0 owner
    (0xFFFFFFFF CPU, 0 local, index<<8 remote), +4 gamertag.
@@ -473,6 +482,23 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
 
 # 7. `versus_repeat.cpp` - late input repeats in Versus/HUT
 
+Online match loads (Team Play/EASHL and friend Versus) also log `[match-load]`
+from the native `sub_828AD300` gate, whose loader+0x54 selects stages 0..27.
+It logs stage changes, pass/wait transitions and a waiting-stage update every
+ten seconds with elapsed host time, poll count and stream index. The native
+gate always runs and retains its return value; this neither releases a gate
+nor introduces a simulation timeout. It identifies a stall before input-query
+or first-A-tick diagnostics can run. No extra threads or files are created.
+
+StartMatch logs its completed reset, and the first two-player query logs the elapsed
+wait, roster count, relay flag and result. The two-player query also emits
+`[versus-load]` diagnostics whether repeat mode is on or off
+(including peer-hosted friend games). After its StartMatch reset, it reports the
+first paired nonempty inputs, or while the query is being polled, every ten seconds reports elapsed host time,
+player count, relay flag, query result, received packet count, current lengths and poll count.
+These messages do not alter input, clocks, timeouts or match state. A paired-input
+message establishes input delivery, not completion of loading or gameplay.
+
 The repeat rules are opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
 Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
 - Input guards (every 2-player game, no env needed): the `sub_825831F0` hook runs on its own frame with both lengths zeroed and does the empty-ring receive (`sub_825844A0`) itself first.
@@ -500,6 +526,11 @@ them and on a difference counts a desync and everyone rewinds; the 5th disconnec
 
 ## 8.1 `story_barrier.cpp` - every copy leaves STORYTELLER and PRE_FACEOFF on the same record
 
+Presentation outside the online input queue runs on the game's original clock. The barrier synchronizes readiness and the return to physics;
+it does not need to stop the presentation clock. The former default stream-index script clock could stop indefinitely when
+no input records were consumed, including in offline modes launched with `NHL_ONLINE=1`. Automatic stream timing is now restricted to the active online queue; unconditional timing is diagnostic opt-in only
+(`NHL_DET_SCRIPTCLOCK=1`; see [simulation clocks](../game/simulation-and-netplay.md#32-srcdet_clockcpp-ns-stopwatch-follows-the-sim-tick)).
+
 Problem (3-copy rig, 2026-11-19): STORYTELLER (SITCOM 0xA) and PRE_FACEOFF (1) move on only when `sub_834D52F8` (presentation scripts done) says so,
 and that answer is per copy (script completion, animation streaming). The game's own barrier (SYNCHING, 0x10) is only at the faceoff, so copies left
 these states up to 40 records apart (STORYTELLER 219/220/222 for a faceoff at 225; PRE_FACEOFF 5792/5833 for 5836) and the sim state (positions,
@@ -508,9 +539,18 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
   (update `sub_8330D278`, call returning to `0x8330D298`, bits `0x40000000` / `0x80000000`).
 - `sub_834D52F8` hook: calls the original (skip votes, force-advance still run). At a gate's call site: writes this copy's In bit and, while its own
   answer is false, its Busy bit into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`, slot `0x83D18BF1`, only when that entry is valid, as
-  `sub_8360D630` does); then returns "every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}) shows In and none shows Busy".
+  `sub_8360D630` does); then checks every valid staged entry (`*0x83D18BE8 + 0x14`, 12 x {u32 flags, u8 valid}):
+  In alone is done, In with Busy is watching, Busy alone is a skip (done, no straggler cut), and neither means the slot has not entered.
   Every copy reads the same record, its own entry included, so all decide on the same record.
-- Stragglers: once every slot shows In and at least one shows In without Busy (its presentation is done), the others get 90 records (3 s,
+- A skip is the copy's own. When `sub_834D52F8` says done while the scripts still run (the local skip flag, a pad vote, the ready latch or a
+  pause), that copy publishes Busy without In: done, but it does not start the straggler cut, so the others watch theirs to the end. Log
+  `[story-barrier] <gate>: skipped here at index A`.
+  - 0.31.5 required every player's vote: a `sub_8330C9B0` hook held the native skip predicate false until every slot showed Busy without In,
+    deferred its ready-latch (SitcomData+0x24 `0x01000000`) clear, and counted a vote as still watching. The game requests the skip on every
+    copy by itself at most stoppages, so the story ended at once ("unanimous skip"), but the PRE_FACEOFF after it then waited out the 30 s
+    fallback ("fallback, busy slots 000") at almost every stoppage. Player logs 2026-11-27 (OTP, 9 players): "we are freezing every replay
+    for 30-60 seconds"; vxsmoke's 0.31.4 log had 42 gates and no fallback. Reverted to the 0.31.4 rule; the SYNCHING guard below stays.
+- Stragglers: once every slot has entered or skipped and at least one shows In without Busy (its presentation ended naturally), the others get 90 records (3 s,
   `NHL_STORY_STRAGGLER=<records>`, `0` = wait for all) and then the gate opens on every copy (log `(first ready at A, busy slots M cut)`). Waiting
   for the slowest copy froze the faster copies on the presentation's last frame and then jumped to the faceoff (player report 2026-11-20: "replays
   / cutscenes before a faceoff freeze and end abruptly"; prod logs 2026-11-10..20: STORYTELLER waits over 5 s in 15 of 97 visits, up to 23.5 s;
@@ -528,7 +568,7 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
 - **Sim:** every copy in a match must run it (a release).
 - Rig: `scripts\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
-- Playable demo: `scripts\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle: skip a story or presentation with A on Player1 and the faceoff comes within 3 s; `-Old` (`NHL_STORY_STRAGGLER=0`) shows the old freeze.
+- Playable demo: `scripts\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
 
 ---
 
@@ -562,10 +602,16 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
 - Hooks: `sub_8331E8A8` (FACEOFF enter, X's A tick): logs lineups at a match's first faceoff, captures X (`probe::StreamIndex()`), staged inputs and sequence byte;
   `sub_8341C8C8(mgr, archive)` when called from `0x834264AC` (the restore in `sub_83426430`): builds the checkpoint, then (relay game: `observer::RelayPort()` nonzero) either
   sends it (`SendToRelay`, `"RSC1 1\n"`, own thread, never retried) or, with agreement on (default), `AgreeWithRelay` (`"RSC1 2\n"`, waits up to `kAgreeWaitMs = 1500` ms on the sim thread
-  for `"C1 <len>\n"` + the first checkpoint the relay got for that X) and, if archives differ, overwrites its archive and `mgr+0xC` with the relay's. An older relay answers `OK`: keep own.
+  for `"C1 <len>\n"` + the first checkpoint the relay got for that faceoff ordinal; used only when its ordinal matches and its X is within `kAgreeMaxApart = 1800` records of ours) and, if archives differ, overwrites its archive and `mgr+0xC` with the relay's. An older relay answers `OK`: keep own.
   `NHL_C1_DIR` also writes a file. `OnSkipCheck` (called from `src/det_clock.cpp` hooking `sub_828A0360`) records each frame's skip counter and staged inputs.
 - Spectators never capture (`nhl::observer::On()`). Capture only runs when `NHL_C1_DIR` is set or a relay port exists.
-- **Sim:** changing the archive at the restore is a state change; it is done identically for every copy because every copy loads the first one received by the relay for that X.
+- **Sim:** changing the archive at the restore is a state change; it is done identically for every copy because every rebuilt copy loads the first one received by the relay for the matching faceoff ordinal.
+- Relay players (not observers) also emit `[faceoff-state]` diagnostics. Immediately after agreement, `kind=archive` records the hash and take tick of the archive actually left for the restore, with `source=own|first`. The `sub_833DEAE0` phase-1 wrapper reads AD at `0x83C87508` before the original and, after it returns, logs once per probe stream index: `kind=hash` is FNV-1a over the 64 trajectory bytes at body+0x30 for the puck and each valid object in `0x83C1D318`; `kind=team` lists the seven TS[t]+0x1A8 on-ice entries with object index (or guest address), x/z float and raw bits, and player+0x1F8/+0x1FC as raw slot fields. The current human controller for a slot is not inferred; compare those raw words. All lines use `[faceoff-state]` and include `R` (the stream index), while the archive line also includes `X`.
+- Log formats (one hash, one line per team, and one archive line per faceoff):
+  - `[faceoff-state] kind=archive X=<x> R=<r> hash=<16 hex> take_tick=<tick> source=<own|first>`
+  - `[faceoff-state] kind=hash R=<r> fnv1a=<16 hex> trajectories=<count> skipped=<count>`
+  - `[faceoff-state] kind=team R=<r> team=<0|1> entries=<position>:obj=<index>|addr=<address>,x=<float>/<raw32>,z=<float>/<raw32>,slot=<raw1f8>/<raw1fc>;...`
+- The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 
 ---
@@ -645,3 +691,18 @@ Spectating reuses this with `AcceptGameInvite`.
 - The `observer::OnGame` attribute behaviour and `RelayPort()` source are in `observer*.cpp` (not read for this doc).
 - `src/online/import_trace.gen.cpp` below the first 70 lines was not read; it is a generated list (237 `NHL_IT` lines).
 - How `nhl::account::PostNetstats`/`UploadDesyncTrace` authenticate is in `src/account.cpp` (not in this scope).
+
+Faceoff archive agreement is keyed by the existing C1 faceoff ordinal, checked by the client before loading the first archive.
+The ordinal (SitcomData+0x44) starts over every period, so the client also requires the relay's X within 1800
+records (60 s) of its own, and the relay replaces a stored checkpoint whose X is further away. Keyed by the ordinal alone
+(0.31.5, 0.31.6), the first faceoff after each intermission loaded the 1st period's opening checkpoint on every copy:
+period, score and clock back to the start (player report and log, 2026-11-27: "period and score resetting after every
+intermission"; `[c1] ... ordinal 1 take tick 297462 ... loading the first copy's` with take tick 0).
+It does not require equal local queue-removal counts X: long presentation waits can
+leave those counts different even at the same faceoff record. The stock restore
+still executes; only its agreed archive and take tick can be replaced. See the
+November 26 local verification in `desync-investigation-2026-11-25.md`.
+
+The native skip predicate also clears SitcomData+0x24 bit 0x01000000 at
+0x8330CAD0..0x8330CAD4. 0.31.5's unanimous-skip hook deferred that clear until every
+vote had arrived; it was removed (section 8.1), and the predicate runs unhooked.

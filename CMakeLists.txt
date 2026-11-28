@@ -44,6 +44,7 @@ set(NHLLEGACY_SOURCES
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
+    src/vote_kick.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
@@ -221,6 +222,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
     # Online team games: every copy leaves STORYTELLER and PRE_FACEOFF on the same record (flag-word barrier).
     target_sources(nhllegacy PRIVATE src/online/story_barrier.cpp)
+    # Online: room for 600 received inputs per player, so a copy that falls behind keeps them.
+    target_sources(nhllegacy PRIVATE src/online/input_queue_room.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).

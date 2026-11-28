@@ -111,11 +111,11 @@ public class ZamboniConfig
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
-    public string HutNewsText { get; set; } = "Ultimate Team with this season's players: unlimited coins, open every pack and build any team.";
+    public string HutNewsText { get; set; } = "Ultimate Team with this season's players: earn coins in games, open packs and climb the Online Seasons divisions.";
     // Hockey Ultimate Team as a mode to mess around in: every club always has this many credits
-    // (buying takes none, games pay none), contracts never run out, no Online Seasons. 0: the
-    // economy below.
-    public int HutSandboxCredits { get; set; } = 9_999_999;
+    // (buying takes none, games pay none), contracts never run out. 0 (the default since
+    // 2026-11-27): the economy below.
+    public int HutSandboxCredits { get; set; } = 0;
     // Hockey Ultimate Team: credits a club never goes below (0: off, the club spends what it earns).
     public int HutMinimumCredits { get; set; } = 0;
     // The credits of a new club, and of every game by its result (besides the game's own award;

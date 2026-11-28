@@ -1,0 +1,941 @@
+{
+  "iso_name": "NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso",
+  "iso_size": 8738846720,
+  "iso_sha256": "f1a34862ab5c630af461e04c53b4878e4b4a205cefedbad99c8ce112a46afa1a",
+  "game_partition_offset": 34078720,
+  "volume_descriptor_offset": 34144256,
+  "root_sector": 2116879,
+  "root_size": 2048,
+  "file_count": 171,
+  "file_bytes": 6450973987,
+  "directory_count": 3,
+  "extensions": {
+    ".xzp": 115,
+    ".xex": 26,
+    ".big": 17,
+    "<none>": 6,
+    ".lex": 4,
+    ".manifest": 1,
+    ".xtt": 1,
+    ".viv": 1
+  },
+  "default_xex": {
+    "path": "default.xex",
+    "offset": 4358998016,
+    "size": 10448896,
+    "sha256": "d818eb15775c1fee34b057b0fc494b211535d07123230ee45bd7d40991c55624",
+    "metadata": {
+      "module_flags": "0x1",
+      "pe_data_offset": "0x5000",
+      "security_offset": "0xa0",
+      "optional_headers": {
+        "0x2ff": "0x3014",
+        "0x3ff": "0x3028",
+        "0x4304": "0x304c",
+        "0x10100": "0x82899a80",
+        "0x10201": "0x82000000",
+        "0x103ff": "0x45a0",
+        "0x18002": "0x305c",
+        "0x183ff": "0x3064",
+        "0x200ff": "0x3074",
+        "0x20104": "0x31a8",
+        "0x20200": "0x40000",
+        "0x30000": "0x2600",
+        "0x40006": "0x31b8",
+        "0x40201": "0xe0000",
+        "0x40310": "0x31d0",
+        "0x40404": "0x3210",
+        "0x405ff": "0x3220"
+      },
+      "execution_id": {
+        "media_id": "3CF2A23F",
+        "version": "00000004",
+        "base_version": "00000004",
+        "title_id": "454109EC",
+        "platform": 0,
+        "executable_type": 0,
+        "disc_number": 1,
+        "disc_count": 1,
+        "savegame_id": "00000000"
+      }
+    }
+  },
+  "directories": [
+    {
+      "path": "$SystemUpdate",
+      "offset": 7195559936,
+      "size": 6520
+    },
+    {
+      "path": "gamedata",
+      "offset": 4369448960,
+      "size": 2048
+    },
+    {
+      "path": "gamedata/anim",
+      "offset": 4448962560,
+      "size": 2048
+    }
+  ],
+  "files": [
+    {
+      "path": "$SystemUpdate/AvatarEditor.xex",
+      "offset": 7195568128,
+      "size": 18378752
+    },
+    {
+      "path": "$SystemUpdate/BiometricSetup.xex",
+      "offset": 7213946880,
+      "size": 5808128
+    },
+    {
+      "path": "$SystemUpdate/dash.ExtraAVCodecs.xex",
+      "offset": 7219755008,
+      "size": 3448832
+    },
+    {
+      "path": "$SystemUpdate/dash.ExtraAVCodecs2.xex",
+      "offset": 7223203840,
+      "size": 495616
+    },
+    {
+      "path": "$SystemUpdate/Dash.FieldCalibration.lex",
+      "offset": 7223699456,
+      "size": 630784
+    },
+    {
+      "path": "$SystemUpdate/Dash.Kiosk.lex",
+      "offset": 7224330240,
+      "size": 303104
+    },
+    {
+      "path": "$SystemUpdate/dash.natalpregame.xex",
+      "offset": 7224633344,
+      "size": 593920
+    },
+    {
+      "path": "$SystemUpdate/Dash.NetworkStorage.lex",
+      "offset": 7225227264,
+      "size": 200704
+    },
+    {
+      "path": "$SystemUpdate/Dash.NuiTroubleshooter.lex",
+      "offset": 7225427968,
+      "size": 2465792
+    },
+    {
+      "path": "$SystemUpdate/Dash.Search.xex",
+      "offset": 7227893760,
+      "size": 761856
+    },
+    {
+      "path": "$SystemUpdate/dash.xex",
+      "offset": 7228655616,
+      "size": 15683584
+    },
+    {
+      "path": "$SystemUpdate/dashnui.xex",
+      "offset": 7244339200,
+      "size": 3219456
+    },
+    {
+      "path": "$SystemUpdate/FFFE07DF00000001",
+      "offset": 7247558656,
+      "size": 1150976
+    },
+    {
+      "path": "$SystemUpdate/FFFE07DF00000002",
+      "offset": 7248709632,
+      "size": 16064512
+    },
+    {
+      "path": "$SystemUpdate/FFFE07DF00000006",
+      "offset": 7264774144,
+      "size": 7962624
+    },
+    {
+      "path": "$SystemUpdate/FFFE07DF00000008",
+      "offset": 7272736768,
+      "size": 33013760
+    },
+    {
+      "path": "$SystemUpdate/Guide.AccountRecovery.xex",
+      "offset": 7305750528,
+      "size": 958464
+    },
+    {
+      "path": "$SystemUpdate/Guide.AvatarMiniCreator.xex",
+      "offset": 7306708992,
+      "size": 495616
+    },
+    {
+      "path": "$SystemUpdate/Guide.CSVTrans.xex",
+      "offset": 7307204608,
+      "size": 102400
+    },
+    {
+      "path": "$SystemUpdate/Guide.Fitness.xex",
+      "offset": 7307307008,
+      "size": 200704
+    },
+    {
+      "path": "$SystemUpdate/Guide.NuiTroubleshooter.xex",
+      "offset": 7307507712,
+      "size": 729088
+    },
+    {
+      "path": "$SystemUpdate/Guide.TFA.xex",
+      "offset": 7308236800,
+      "size": 729088
+    },
+    {
+      "path": "$SystemUpdate/L.AvatarEditor.xex.common.xzp",
+      "offset": 7308965888,
+      "size": 53103
+    },
+    {
+      "path": "$SystemUpdate/L.AvatarEditor.xex.controlp.xzp",
+      "offset": 7309019136,
+      "size": 7531
+    },
+    {
+      "path": "$SystemUpdate/L.AvatarEditor.xex.MEDIA.xzp",
+      "offset": 7309027328,
+      "size": 39169
+    },
+    {
+      "path": "$SystemUpdate/L.BiometricSetup.xex.biometri.xzp",
+      "offset": 7309068288,
+      "size": 32797
+    },
+    {
+      "path": "$SystemUpdate/L.BiometricSetup.xex.controlp.xzp",
+      "offset": 7309103104,
+      "size": 7531
+    },
+    {
+      "path": "$SystemUpdate/L.CreateProfile.xex.cp.xzp",
+      "offset": 7309111296,
+      "size": 18903
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.FamilyCenter.xex.familyce.xzp",
+      "offset": 7309131776,
+      "size": 2707
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.FamilyCenter.xex.familyco.xzp",
+      "offset": 7309135872,
+      "size": 3799
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.FamilyWizard.lex.familyco.xzp",
+      "offset": 7309139968,
+      "size": 3799
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.FamilyWizard.lex.xzp.xzp",
+      "offset": 7309144064,
+      "size": 41660
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.FieldCalibration.lex.fieldxzp.xzp",
+      "offset": 7309187072,
+      "size": 8765
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.LF.GamerTagChange.lex.DashUI.xzp",
+      "offset": 7309197312,
+      "size": 11728
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.AccountMgmt.lex.DashUI.xzp",
+      "offset": 7309209600,
+      "size": 16802
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.ContentExplorer.lex.DashUI.xzp",
+      "offset": 7309228032,
+      "size": 42136
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.Core.xex.SharedUI.xzp",
+      "offset": 7309271040,
+      "size": 79922
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.LiveSignup.lex.DashUI.xzp",
+      "offset": 7309352960,
+      "size": 36861
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.LiveSignup.lex.media.xzp",
+      "offset": 7309389824,
+      "size": 30216
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.MicrosoftStore.lex.CntryUI.xzp",
+      "offset": 7309420544,
+      "size": 22906
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.MicrosoftStore.lex.DashUI.xzp",
+      "offset": 7309445120,
+      "size": 10912
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.MicrosoftStore.lex.media.xzp",
+      "offset": 7309457408,
+      "size": 30216
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.MP.Purchase.lex.DashUI.xzp",
+      "offset": 7309488128,
+      "size": 2128
+    },
+    {
+      "path": "$SystemUpdate/L.dash.natalpregame.xex.natalpre.xzp",
+      "offset": 7309492224,
+      "size": 5078
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.NetworkStorage.lex.xzp.xzp",
+      "offset": 7309498368,
+      "size": 10510
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.NuiTroubleshooter.lex.nuitsxzp.xzp",
+      "offset": 7309510656,
+      "size": 43186
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.OnlineCommon.lex.ekmedia.xzp",
+      "offset": 7309555712,
+      "size": 561
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.OnlineCommon.lex.vkmedia.xzp",
+      "offset": 7309557760,
+      "size": 11859
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.PrivacyUI.xex.familyco.xzp",
+      "offset": 7309570048,
+      "size": 3799
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.PrivacyUI.xex.privacyu.xzp",
+      "offset": 7309574144,
+      "size": 92634
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.Search.lex.dashsear.xzp",
+      "offset": 7309668352,
+      "size": 2984
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.Search.lex.vkmedia.xzp",
+      "offset": 7309672448,
+      "size": 11859
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.Search.xex.dashsear.xzp",
+      "offset": 7309684736,
+      "size": 36267
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.Search.xex.vkmedia.xzp",
+      "offset": 7309721600,
+      "size": 11859
+    },
+    {
+      "path": "$SystemUpdate/L.Dash.Social.lex.xzp.xzp",
+      "offset": 7309733888,
+      "size": 20494
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.arcade.xzp",
+      "offset": 7309756416,
+      "size": 1996
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.consoles.xzp",
+      "offset": 7309758464,
+      "size": 362899
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.controlp.xzp",
+      "offset": 7310123008,
+      "size": 7531
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.contui.xzp",
+      "offset": 7310131200,
+      "size": 14286
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.dashcomm.xzp",
+      "offset": 7310145536,
+      "size": 53103
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.dashmain.xzp",
+      "offset": 7310198784,
+      "size": 1215
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.download.xzp",
+      "offset": 7310200832,
+      "size": 24303
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.dvd.xzp",
+      "offset": 7310225408,
+      "size": 13566
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.epix.xzp",
+      "offset": 7310239744,
+      "size": 15091
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.gamer.xzp",
+      "offset": 7310256128,
+      "size": 2288
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.gamercar.xzp",
+      "offset": 7310260224,
+      "size": 6357
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.hubui.xzp",
+      "offset": 7310268416,
+      "size": 2386
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.iptv.xzp",
+      "offset": 7310272512,
+      "size": 5486
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.memory.xzp",
+      "offset": 7310278656,
+      "size": 70344
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.music.xzp",
+      "offset": 7310350336,
+      "size": 25496
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.network.xzp",
+      "offset": 7310376960,
+      "size": 123321
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.oobe.xzp",
+      "offset": 7310501888,
+      "size": 15809
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.parental.xzp",
+      "offset": 7310518272,
+      "size": 5881
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.pictures.xzp",
+      "offset": 7310524416,
+      "size": 5697
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.SharedUI.xzp",
+      "offset": 7310530560,
+      "size": 79922
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.signinpr.xzp",
+      "offset": 7310612480,
+      "size": 5276
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.signupbo.xzp",
+      "offset": 7310618624,
+      "size": 3699
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.slots.xzp",
+      "offset": 7310622720,
+      "size": 3249
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.socxzp.xzp",
+      "offset": 7310626816,
+      "size": 18394
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.thermal.xzp",
+      "offset": 7310645248,
+      "size": 4425
+    },
+    {
+      "path": "$SystemUpdate/L.dash.xex.videos.xzp",
+      "offset": 7310651392,
+      "size": 12068
+    },
+    {
+      "path": "$SystemUpdate/L.dashnui.xex.speechpa.xzp",
+      "offset": 7310663680,
+      "size": 4481
+    },
+    {
+      "path": "$SystemUpdate/L.deviceselector.xex.media.xzp",
+      "offset": 7310669824,
+      "size": 16178
+    },
+    {
+      "path": "$SystemUpdate/L.DvdXPlayer.xex.dashcomm.xzp",
+      "offset": 7310686208,
+      "size": 53103
+    },
+    {
+      "path": "$SystemUpdate/L.DvdXPlayer.xex.dvd.xzp",
+      "offset": 7310739456,
+      "size": 13566
+    },
+    {
+      "path": "$SystemUpdate/L.GamerProfile.xex.gp.xzp",
+      "offset": 7310753792,
+      "size": 50001
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.AccountRecovery.xex.media.xzp",
+      "offset": 7310804992,
+      "size": 5411
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.AccountRecovery.xex.shdmedia.xzp",
+      "offset": 7310811136,
+      "size": 71613
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.AvatarMiniCreator.xex.avatarmc.xzp",
+      "offset": 7310882816,
+      "size": 2611
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.Beacons.xex.media.xzp",
+      "offset": 7310886912,
+      "size": 16050
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.ChatAndMessenger.xex.media.xzp",
+      "offset": 7310903296,
+      "size": 8701
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.CSVTrans.xex.CSVTrans.xzp",
+      "offset": 7310913536,
+      "size": 12275
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.Fitness.xex.fitness.xzp",
+      "offset": 7310925824,
+      "size": 44301
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.Friends.xex.friends.xzp",
+      "offset": 7310970880,
+      "size": 59244
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Download.xex.HudDLUI.xzp",
+      "offset": 7311030272,
+      "size": 9045
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Download.xex.SharedUI.xzp",
+      "offset": 7311040512,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.LiveAccount.xex.HudLAUI.xzp",
+      "offset": 7311122432,
+      "size": 49340
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.LiveAccount.xex.SharedUI.xzp",
+      "offset": 7311173632,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.NuiPurchase.xex.HudPurUI.xzp",
+      "offset": 7311255552,
+      "size": 28117
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.NuiPurchase.xex.SharedUI.xzp",
+      "offset": 7311284224,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Payment.xex.HudPayUI.xzp",
+      "offset": 7311366144,
+      "size": 32135
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Payment.xex.SharedUI.xzp",
+      "offset": 7311398912,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.PaymentInst.xex.HudPiUI.xzp",
+      "offset": 7311480832,
+      "size": 49876
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.PaymentInst.xex.SharedUI.xzp",
+      "offset": 7311532032,
+      "size": 73306
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Purchase.xex.HudPurUI.xzp",
+      "offset": 7311605760,
+      "size": 23903
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Purchase.xex.SharedUI.xzp",
+      "offset": 7311630336,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Subscriptions.xex.HudSubUI.xzp",
+      "offset": 7311712256,
+      "size": 12602
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.MP.Subscriptions.xex.SharedUI.xzp",
+      "offset": 7311726592,
+      "size": 81773
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.NetworkStorage.xex.media.xzp",
+      "offset": 7311808512,
+      "size": 6935
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.NuiCommunity.xex.media.xzp",
+      "offset": 7311816704,
+      "size": 24091
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.NuiTroubleshooter.xex.media.xzp",
+      "offset": 7311841280,
+      "size": 75302
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.PlayerFeedback.xex.Feedback.xzp",
+      "offset": 7311917056,
+      "size": 48264
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.SocialPost.xex.media.xzp",
+      "offset": 7311966208,
+      "size": 25567
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.TFA.xex.media.xzp",
+      "offset": 7311992832,
+      "size": 45293
+    },
+    {
+      "path": "$SystemUpdate/L.Guide.Voicemail.xex.media.xzp",
+      "offset": 7312039936,
+      "size": 6596
+    },
+    {
+      "path": "$SystemUpdate/L.hud.xex.hud.xzp",
+      "offset": 7312048128,
+      "size": 42667
+    },
+    {
+      "path": "$SystemUpdate/L.huduiskin.xex.xam.xzp",
+      "offset": 7312091136,
+      "size": 59756
+    },
+    {
+      "path": "$SystemUpdate/L.LiveSignup.xex.controlp.xzp",
+      "offset": 7312152576,
+      "size": 7531
+    },
+    {
+      "path": "$SystemUpdate/L.LiveSignup.xex.media1.xzp",
+      "offset": 7312160768,
+      "size": 197704
+    },
+    {
+      "path": "$SystemUpdate/L.LiveSignup.xex.media2.xzp",
+      "offset": 7312359424,
+      "size": 22906
+    },
+    {
+      "path": "$SystemUpdate/L.MiniMediaPlayer.xex.media.xzp",
+      "offset": 7312384000,
+      "size": 14981
+    },
+    {
+      "path": "$SystemUpdate/L.nuihud.xex.media.xzp",
+      "offset": 7312400384,
+      "size": 2873
+    },
+    {
+      "path": "$SystemUpdate/L.signin.xex.signin.xzp",
+      "offset": 7312404480,
+      "size": 36187
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.app.xzp",
+      "offset": 7312441344,
+      "size": 68106
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.ccapp.xzp",
+      "offset": 7312510976,
+      "size": 30216
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.controlp.xzp",
+      "offset": 7312541696,
+      "size": 7531
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.embedded.xzp",
+      "offset": 7312549888,
+      "size": 561
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.media.xzp",
+      "offset": 7312551936,
+      "size": 71613
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.media2.xzp",
+      "offset": 7312623616,
+      "size": 22906
+    },
+    {
+      "path": "$SystemUpdate/L.Title.NewLiveSignup.xex.vkmedia.xzp",
+      "offset": 7312648192,
+      "size": 11859
+    },
+    {
+      "path": "$SystemUpdate/L.updater.xex.updater.xzp",
+      "offset": 7312660480,
+      "size": 9804
+    },
+    {
+      "path": "$SystemUpdate/L.vk.xex.vk.xzp",
+      "offset": 7312670720,
+      "size": 11859
+    },
+    {
+      "path": "$SystemUpdate/L.xam.xex.controlp.xzp",
+      "offset": 7312683008,
+      "size": 958
+    },
+    {
+      "path": "$SystemUpdate/L.xam.xex.gamercrd.xzp",
+      "offset": 7312685056,
+      "size": 6389
+    },
+    {
+      "path": "$SystemUpdate/L.xam.xex.mplayer.xzp",
+      "offset": 7312693248,
+      "size": 1492
+    },
+    {
+      "path": "$SystemUpdate/L.xam.xex.shrdres.xzp",
+      "offset": 7312695296,
+      "size": 14021
+    },
+    {
+      "path": "$SystemUpdate/L.xam.xex.xam.xzp",
+      "offset": 7312709632,
+      "size": 874
+    },
+    {
+      "path": "$SystemUpdate/natalsu.xex",
+      "offset": 7312711680,
+      "size": 69632
+    },
+    {
+      "path": "$SystemUpdate/nuihud.xex",
+      "offset": 7312781312,
+      "size": 69632
+    },
+    {
+      "path": "$SystemUpdate/PlayReady.xex",
+      "offset": 7312850944,
+      "size": 3219456
+    },
+    {
+      "path": "$SystemUpdate/su20076000_00000000",
+      "offset": 7316070400,
+      "size": 11784192
+    },
+    {
+      "path": "$SystemUpdate/system.manifest",
+      "offset": 7327854592,
+      "size": 32036
+    },
+    {
+      "path": "$SystemUpdate/Title.Zune.xex",
+      "offset": 7327887360,
+      "size": 21938176
+    },
+    {
+      "path": "$SystemUpdate/Xam.Community.xex",
+      "offset": 7349825536,
+      "size": 335872
+    },
+    {
+      "path": "$SystemUpdate/Xam.WordRegister.xex",
+      "offset": 7350161408,
+      "size": 69632
+    },
+    {
+      "path": "$SystemUpdate/XenonSCLatin.xtt",
+      "offset": 7350231040,
+      "size": 1392640
+    },
+    {
+      "path": "$SystemUpdate/XimeDic.xex",
+      "offset": 7351623680,
+      "size": 659456
+    },
+    {
+      "path": "$SystemUpdate/XimeDic_CHS.xex",
+      "offset": 7352881152,
+      "size": 69632
+    },
+    {
+      "path": "$SystemUpdate/XimeDicCh.xex",
+      "offset": 7352283136,
+      "size": 167936
+    },
+    {
+      "path": "$SystemUpdate/ximedicex.xex",
+      "offset": 7352451072,
+      "size": 430080
+    },
+    {
+      "path": "$SystemUpdate/Xna_TitleLauncher.xex",
+      "offset": 7352950784,
+      "size": 512000
+    },
+    {
+      "path": "audioboot.big",
+      "offset": 4345964544,
+      "size": 1381808
+    },
+    {
+      "path": "audioboot2.big",
+      "offset": 4308621312,
+      "size": 5635728
+    },
+    {
+      "path": "boot.big",
+      "offset": 4347346944,
+      "size": 11184432
+    },
+    {
+      "path": "cache.big",
+      "offset": 4580747264,
+      "size": 312439568
+    },
+    {
+      "path": "cacheaudio.big",
+      "offset": 4501020672,
+      "size": 79725376
+    },
+    {
+      "path": "cacheboot.big",
+      "offset": 4314257408,
+      "size": 31705408
+    },
+    {
+      "path": "cachemovie.big",
+      "offset": 4489932800,
+      "size": 11086736
+    },
+    {
+      "path": "cacheoverlay.big",
+      "offset": 4486443008,
+      "size": 3487968
+    },
+    {
+      "path": "cacherender.big",
+      "offset": 2840664064,
+      "size": 1458552880
+    },
+    {
+      "path": "data0.big",
+      "offset": 4457015296,
+      "size": 29427680
+    },
+    {
+      "path": "default.xex",
+      "offset": 4358998016,
+      "size": 10448896
+    },
+    {
+      "path": "gamedata/aidata.big",
+      "offset": 4369451008,
+      "size": 1504
+    },
+    {
+      "path": "gamedata/anim/faceposer.big",
+      "offset": 4448964608,
+      "size": 8050064
+    },
+    {
+      "path": "gamedata/gps.big",
+      "offset": 4369453056,
+      "size": 2487
+    },
+    {
+      "path": "gamedata/nis.big",
+      "offset": 4369457152,
+      "size": 79504208
+    },
+    {
+      "path": "nocache.big",
+      "offset": 4893188096,
+      "size": 2301830880
+    },
+    {
+      "path": "nocacherender.big",
+      "offset": 901808128,
+      "size": 1938855744
+    },
+    {
+      "path": "nxeart",
+      "offset": 4358535168,
+      "size": 462848
+    },
+    {
+      "path": "options.viv",
+      "offset": 4358533120,
+      "size": 284
+    },
+    {
+      "path": "renderboot.big",
+      "offset": 4299218944,
+      "size": 9401248
+    }
+  ],
+  "limitations": [
+    "File payloads other than default.xex are inventoried, not individually hashed or decoded.",
+    "No disc authentication, executable signature verification, decryption, or execution."
+  ]
+}

@@ -187,8 +187,9 @@ def exhibition(E):
 
 def player_record(X, r, player_id):
     """The template record of the player of roster row `r` (exhibition(E) lookups `X`), as `player_id` on
-    `r`'s team (stored team -> key: the caller sets teamID / proTeamID); None without a bio or ratings."""
-    p = X["players"][r["playerindex"]]
+    `r`'s team (stored team -> key: the caller sets teamID / proTeamID); None without a bio or ratings.
+    A bio with ratings but no exhibitionplayers link can be selected by worldPlayerID instead."""
+    p = X["players"][r["playerindex"]] if "playerindex" in r else {"playerid": r["worldPlayerID"], "table": None}
     b = X["bio"].get(p["playerid"])
     if b is None:
         return None
@@ -209,6 +210,20 @@ def player_record(X, r, player_id):
 AHL_SLOTS = range(32, 62)   # the AHL clubs: roster slots = 32-team keys
 CONTRACT = ("proTeamID", "contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way",
             "contNeedsEntryLevel", "contMultiYear", "contStatus")
+
+
+def roster_append(roster, player):
+    """Add an undressed player without changing the club's existing lines or captains."""
+    b = player["bio"]
+    slot = roster["numPlayers"]
+    if slot >= len(roster["playerID"]):
+        raise ValueError(f"team {roster['teamId']}: no roster room for player {b['worldPlayerID']}")
+    for field, value in (("playerID", b["playerId"]), ("rosterStatus", 0), ("jerseys", b["jersey"]),
+                         ("playerStyles", (player.get("attributesSkater") or {}).get("p_style",
+                                           (player.get("attributesGoalie") or {}).get("g_style", 0))),
+                         ("isCaptain", 0), ("isAssistant", 0)):
+        roster[field][slot] = value
+    roster["numPlayers"] += 1
 
 
 def roster_from_rows(key, rows, players, X):
@@ -389,6 +404,11 @@ def add_farm_teams(tpl, E):
             if rec is None or rec["bio"]["worldPlayerID"] in known:
                 continue
             rec["bio"].update(teamID=farm, proTeamID=parent)
+            b = X["bio"][rec["bio"]["worldPlayerID"]]
+            if 0 <= b["proteam"] < NHL:
+                # A farm roster can include another club's prospect. A newly added player keeps his actual rights.
+                deal = gt.bio_of(b, next_id, None)
+                rec["bio"].update({f: deal[f] for f in CONTRACT}, isDraftable=0)
             known.add(rec["bio"]["worldPlayerID"])
             next_id += 1
             tpl["players"].append(rec)
@@ -416,6 +436,75 @@ def add_farm_teams(tpl, E):
 
 def team_salary(tpl, key):
     return sum(p["bio"]["contCurrVal"] for p in tpl["players"] if p["bio"]["teamID"] == key) * gt.MONEY_UNIT
+
+
+def ahl_rights_from_roster(tpl, E):
+    """The offline league drops AHL rights and prospects without a club. Keep the roster's rights and
+    deals for players on their roster club or still in that organisation, and add missing prospects unsigned."""
+    X = exhibition(E)
+    teams = {t["teamId"]: t for t in tpl["teams"]}
+    known = {p["bio"]["worldPlayerID"] for p in tpl["players"]}
+    next_id = max(p["bio"]["playerId"] for p in tpl["players"]) + 1
+    links = collections.defaultdict(list)
+    for p in X["players"].values():
+        links[p["playerid"]].append(p["index"])
+    # Other leagues' slots differ from their league keys. Existing players identify the club; European
+    # clubs absent from the league use -1, like their other players in the offline template.
+    votes = collections.defaultdict(collections.Counter)
+    for p in tpl["players"]:
+        b = X["bio"].get(p["bio"]["worldPlayerID"])
+        if b and b["team"] >= 62 and (p["bio"]["teamID"] >= 64 or p["bio"]["teamID"] == -1):
+            votes[b["team"]][p["bio"]["teamID"]] += 1
+    club_keys = {t["index"]: -1 for t in E["exhibitionteams"]}
+    club_keys.update({s: c.most_common(1)[0][0] for s, c in votes.items()})
+    club_keys.update({s: s for s in range(62)})
+    club_keys.update({-1: -1, 234: COACHELLA, 235: HENDERSON})
+    restored = moved = added = 0
+    for p in tpl["players"]:
+        pb = p["bio"]
+        b = X["bio"].get(pb["worldPlayerID"])
+        if b is None or not 0 <= b["proteam"] < NHL or pb["proTeamID"] != -1:
+            continue
+        parent, club = b["proteam"], pb["teamID"]
+        if club not in (club_keys.get(b["team"], -1), parent, teams[parent]["ahlAffiliate"]):
+            moved += 1
+            continue
+        deal = gt.bio_of(b, pb["playerId"], None)
+        pb.update({f: deal[f] for f in CONTRACT}, isDraftable=0)
+        restored += 1
+    for world, b in X["bio"].items():
+        if not 0 <= b["proteam"] < NHL or world in known:
+            continue
+        if next_id >= 65535:
+            raise ValueError("no free player id for missing rights players")
+        rows = [{"playerindex": link} for link in links[world]] or [{"worldPlayerID": world}]
+        rec = next((p for row in rows if (p := player_record(X, row, next_id)) is not None), None)
+        if rec is None:
+            raise ValueError(f"rights player {world}: no ratings/link")
+        pb = rec["bio"]
+        deal = gt.bio_of(b, next_id, None)
+        pb.update({f: deal[f] for f in CONTRACT}, teamID=club_keys.get(b["team"], -1), isDraftable=0)
+        # Keep the existing lines and dressed players when a missing player belongs on a league roster.
+        if 32 <= pb["teamID"] < 64:
+            roster_append(teams[pb["teamID"]]["roster"], rec)
+        tpl["players"].append(rec)
+        known.add(world)
+        next_id += 1
+        added += 1
+    # A player with rights and no club, unsigned, is his team's unsigned pick (1), as the league makes a club's
+    # unsigned player with rights: an unsigned player (-1) with no club is signed by any club in the preseason
+    # (docs/bagm-32-teams.md, "Prospects with rights and no club").
+    for p in tpl["players"]:
+        pb = p["bio"]
+        if 0 <= pb["proTeamID"] < NHL and pb["teamID"] == -1 and pb["contStatus"] not in (0, 1):
+            pb["contStatus"] = 1
+    owned = {p["bio"]["playerId"] for p in tpl["players"] if 0 <= p["bio"]["proTeamID"] < NHL}
+    tpl["freeagent"] = [r for r in tpl.get("freeagent", []) if r["playerId"] not in owned]
+    for coll, field in (("rookies", "playerId"), ("scoutvisit", "playerid")):
+        tpl[coll] = [r for r in tpl.get(coll, []) if r.get(field) not in owned or r.get("draftTeam", -1) >= 0]
+    # Old service templates must not consume the one-time league repair before the corrected one is deployed.
+    tpl["ahlRights"] = 1
+    print(f"NHL rights: {restored} restored, {moved} left in another organisation, {added} missing players added")
 
 
 def add_team_records(tpl):
@@ -461,11 +550,14 @@ def schedule(path=SCHEDULE):
 
 def convert(tpl, E, sched=SCHEDULE):
     if tpl.get("nhlTeams") == NHL:
-        raise SystemExit("this template has 32 NHL teams already")
+        # Repair a published template without rebuilding any rosters or lineups.
+        ahl_rights_from_roster(tpl, E)
+        return tpl
     remap_template(tpl)
     ahl_from_roster(tpl, E)
     add_nhl_teams(tpl, E)
     add_farm_teams(tpl, E)
+    ahl_rights_from_roster(tpl, E)
     add_team_records(tpl)
     divisions(tpl)
     tpl["schedule"] = schedule(sched)
@@ -509,7 +601,8 @@ def check(tpl):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--template", required=True, help="a 30-team template (tools/gmc_template.py)")
+    ap.add_argument("--template", required=True,
+                    help="a 30-team template to convert, or a published 32-team template to repair rights only")
     ap.add_argument("--db", required=True, help="the roster database (<game>/_mods/db/nhlng.db)")
     ap.add_argument("--meta", required=True, help="<game>/_compiled/db/nhlng-meta.xml")
     ap.add_argument("--schedule", default=str(SCHEDULE))

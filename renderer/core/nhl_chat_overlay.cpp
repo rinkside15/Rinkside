@@ -21,11 +21,11 @@
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/chat.h"
-#include "src/menu_kbm.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
 #include "src/spectate_ui.h"
 #include "src/voice.h"
+#include "src/vote_kick.h"
 
 namespace nhl::ui {
 namespace {
@@ -158,6 +158,10 @@ NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialo
                           [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
     rex::ui::RegisterBind("bind_nhl_voice_mic", "F7", "Mute / unmute the microphone (voice chat)",
                           [] { nhl::voice::SetMicMuted(!nhl::voice::MicMuted()); });
+    rex::ui::RegisterBind("bind_nhl_vote_yes", "F8", "Vote yes on a vote kick (Online Team Play)",
+                          [] { nhl::vote_kick::Vote(true); });
+    rex::ui::RegisterBind("bind_nhl_vote_no", "F9", "Vote no on a vote kick (Online Team Play)",
+                          [] { nhl::vote_kick::Vote(false); });
   });
 }
 
@@ -231,6 +235,129 @@ void DrawUpdateNotice(ImGuiIO& io) {
   draw->AddText(Regular(), body_size, ImVec2(at_body.x + o, at_body.y + o), shadow, notice.c_str(), nullptr, wrap);
   draw->AddText(Bold(), title_size, at_title, Col(p.ink, alpha), title);
   draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
+}
+
+// Vote kick (src/vote_kick.h): a panel at the left edge, as shooters show a kick vote. Every
+// player sees it, its target too (who has no ballot): header with the seconds left and a
+// draining time bar, "Kick <name>?", who called it, then the F8 YES / F9 NO rows with the yes
+// tally against what it needs. After the vote the same panel shows VOTE PASSED / VOTE FAILED for
+// 6 s (20 s for the player voted out), then fades. Fixed dark colours, whatever the chat theme.
+static void DrawVoteKick(ImGuiIO& io) {
+  const nhl::vote_kick::State vk = nhl::vote_kick::Get();
+  float alpha = 1.0f;
+  if (!vk.active) {
+    if (vk.notice.empty()) return;
+    const double show = vk.notice_is_me ? 20.0 : 6.0;
+    if (vk.notice_age >= show + kFadeSeconds) return;
+    if (vk.notice_age > show) alpha = float(1.0 - (vk.notice_age - show) / kFadeSeconds);
+  }
+  auto rgba = [alpha](int r, int g, int b, int a) { return IM_COL32(r, g, b, int(a * alpha)); };
+  const ImU32 panel = rgba(14, 16, 20, 215), head = rgba(28, 31, 38, 235), line = rgba(255, 255, 255, 28);
+  const ImU32 white = rgba(240, 240, 236, 255), grey = rgba(160, 164, 170, 255), faint = rgba(110, 114, 120, 255);
+  const ImU32 green = rgba(76, 175, 80, 255), red = rgba(214, 48, 49, 255), amber = rgba(240, 180, 40, 255);
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float w = 340.0f * scale, pad = 14.0f * scale, accent = 4.0f * scale, round = 6.0f * scale;
+  const float head_h = 34.0f * scale, row_h = 30.0f * scale;
+  const float big = 21.0f * scale, mid = 17.0f * scale, fine = 15.0f * scale;
+  const float x = 16.0f * scale, top = io.DisplaySize.y * 0.36f;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  auto text = [&](ImFont* f, float size, ImVec2 at, ImU32 c, const char* s) {
+    draw->AddText(f, size, ImVec2(at.x + 1, at.y + 1), rgba(0, 0, 0, 160), s);
+    draw->AddText(f, size, at, c, s);
+  };
+  auto right_text = [&](ImFont* f, float size, float right, float y, ImU32 c, const char* s) {
+    text(f, size, ImVec2(right - f->CalcTextSizeA(size, FLT_MAX, 0.0f, s).x, y), c, s);
+  };
+  // A key cap ("F8"); returns its right edge.
+  auto key = [&](ImVec2 at, const char* cap, ImU32 edge) {
+    const ImVec2 t = Bold()->CalcTextSizeA(fine, FLT_MAX, 0.0f, cap);
+    const ImVec2 mx(at.x + t.x + 12.0f * scale, at.y + row_h - 8.0f * scale);
+    draw->AddRectFilled(at, mx, rgba(255, 255, 255, 20), 4.0f * scale);
+    draw->AddRect(at, mx, edge, 4.0f * scale, 0, std::max(1.0f, scale));
+    text(Bold(), fine, ImVec2(at.x + 6.0f * scale, at.y + (mx.y - at.y - t.y) / 2), white, cap);
+    return mx.x;
+  };
+  auto frame = [&](ImVec2 min, ImVec2 max, ImU32 stripe) {
+    draw->AddRectFilled(min, max, panel, round);
+    draw->AddRectFilled(min, ImVec2(max.x, min.y + head_h), head, round, ImDrawFlags_RoundCornersTop);
+    draw->AddRectFilled(min, ImVec2(min.x + accent, max.y), stripe, round, ImDrawFlags_RoundCornersLeft);
+  };
+
+  if (!vk.active) {
+    // The outcome card.
+    const ImU32 c = vk.notice_passed ? green : red;
+    const float wrap = w - 2 * pad - accent;
+    const ImVec2 b = Regular()->CalcTextSizeA(mid, FLT_MAX, wrap, vk.notice.c_str());
+    const ImVec2 min(x, top), max(x + w, top + head_h + pad + b.y + pad);
+    frame(min, max, c);
+    text(Bold(), big, ImVec2(min.x + accent + pad, min.y + (head_h - big) / 2), c,
+         vk.notice_passed ? "VOTE PASSED" : "VOTE FAILED");
+    draw->AddText(Regular(), mid, ImVec2(min.x + accent + pad, min.y + head_h + pad), white, vk.notice.c_str(),
+                  nullptr, wrap);
+    return;
+  }
+
+  const float h = head_h + pad + big + 4.0f * scale + fine + pad + 2 * row_h + pad + fine + pad;
+  const ImVec2 min(x, top), max(x + w, top + h);
+  const float left = min.x + accent + pad, right = max.x - pad;
+  frame(min, max, amber);
+  text(Bold(), big, ImVec2(left, min.y + (head_h - big) / 2), amber, "VOTE KICK");
+  char secs[16];
+  std::snprintf(secs, sizeof(secs), "%ds", vk.seconds);
+  right_text(Bold(), big, right, min.y + (head_h - big) / 2, vk.seconds <= 5 ? red : white, secs);
+  // Time left: a bar under the header that drains over the vote's 30 s.
+  const float frac = std::clamp(vk.seconds / 30.0f, 0.0f, 1.0f);
+  const float bar_top = min.y + head_h - 2.0f * scale;
+  draw->AddRectFilled(ImVec2(min.x + accent, bar_top), ImVec2(max.x, min.y + head_h), line);
+  draw->AddRectFilled(ImVec2(min.x + accent, bar_top),
+                      ImVec2(min.x + accent + (max.x - min.x - accent) * frac, min.y + head_h), amber);
+
+  float y = min.y + head_h + pad;
+  const std::string question = vk.is_target ? "Kick you?" : "Kick " + vk.target + "?";
+  text(Bold(), big, ImVec2(left, y), white, question.c_str());
+  y += big + 4.0f * scale;
+  const std::string called = "Called by " + vk.starter;
+  text(Regular(), fine, ImVec2(left, y), grey, called.c_str());
+  y += fine + pad;
+
+  const float cell = row_h - 4.0f * scale;
+  auto highlight = [&](float at, ImU32 c) {
+    draw->AddRectFilled(ImVec2(left - 6.0f * scale, at), ImVec2(right + 6.0f * scale, at + cell), c, 4.0f * scale);
+  };
+  // YES: key, label, the tally bar and "yes / needed".
+  {
+    const bool chosen = vk.mine == 1;
+    if (chosen) highlight(y, rgba(76, 175, 80, 40));
+    const float after = vk.is_target ? left - 10.0f * scale : key(ImVec2(left, y + 2.0f * scale), "F8", chosen ? green : line);
+    text(Bold(), mid, ImVec2(after + 10.0f * scale, y + (cell - mid) / 2), green, "YES");
+    char tally[24];
+    std::snprintf(tally, sizeof(tally), "%d / %d", vk.yes, vk.needed);
+    right_text(Bold(), mid, right, y + (cell - mid) / 2, white, tally);
+    const float bar_l = after + 60.0f * scale, bar_r = right - 56.0f * scale, bar_y = y + cell / 2 - 3.0f * scale;
+    if (bar_r > bar_l) {
+      draw->AddRectFilled(ImVec2(bar_l, bar_y), ImVec2(bar_r, bar_y + 6.0f * scale), line, 3.0f * scale);
+      const float f = vk.needed > 0 ? std::clamp(float(vk.yes) / float(vk.needed), 0.0f, 1.0f) : 0.0f;
+      if (f > 0)
+        draw->AddRectFilled(ImVec2(bar_l, bar_y), ImVec2(bar_l + (bar_r - bar_l) * f, bar_y + 6.0f * scale), green,
+                            3.0f * scale);
+    }
+    y += row_h;
+  }
+  // NO (one no ends the vote).
+  {
+    const bool chosen = vk.mine == 2;
+    if (chosen) highlight(y, rgba(214, 48, 49, 40));
+    const float after = vk.is_target ? left - 10.0f * scale : key(ImVec2(left, y + 2.0f * scale), "F9", chosen ? red : line);
+    text(Bold(), mid, ImVec2(after + 10.0f * scale, y + (cell - mid) / 2), red, "NO");
+    right_text(Regular(), fine, right, y + (cell - fine) / 2, faint, "one no ends it");
+    y += row_h;
+  }
+  y += pad - 4.0f * scale;
+  const char* footer = vk.is_target    ? "You can't vote on your own kick."
+                       : vk.mine == 1 ? "You voted YES."
+                       : vk.mine == 2 ? "You voted NO."
+                                      : "Everyone else must vote yes.";
+  text(Regular(), fine, ImVec2(left, y), vk.mine || vk.is_target ? white : grey, footer);
 }
 
 // A microphone glyph (capsule, cradle, stem), centred on `c`, `h` tall; crossed out when muted.
@@ -327,6 +454,7 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
 
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   DrawUpdateNotice(io);
+  DrawVoteKick(io);
   DrawVoice(io);
   const nhl::chat::Room room = nhl::chat::CurrentRoom();
   if (room == nhl::chat::Room::kNone) {
@@ -343,12 +471,10 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   if (game_open && !game_was_open_)
     for (auto r : {nhl::chat::Room::kGame, nhl::chat::Room::kGlobal}) seen_[int(r)] = nhl::chat::Count(r);
   game_was_open_ = game_open;
-  // Enter opens the box; in the menus T does too (it's a game key in play). With keyboard menu
-  // navigation on (src/menu_kbm.h), Enter is the A button in the menus, so there only T opens it.
+  // Enter opens the box in menus and gameplay; in the menus T does too (it's a game key in play).
   const bool menus = !nhl::frame_pacing::InGameplay();
-  const bool enter_opens = !menus || !nhl::menu_kbm::Enabled();
-  const bool open_key = (enter_opens && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                                         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) ||
+  const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
                         (menus && ImGui::IsKeyPressed(ImGuiKey_T, false));
   if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
     open_ = true;

@@ -39,5 +39,7 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes);
 
 // The per-frame skip check sub_828A0360 (its hook is src/det_clock.cpp's), before it runs.
 void OnSkipCheck(PPCContext& ctx, uint8_t* base);
+// After it ran: r3 is its result (1 = this frame's gameplay modules are skipped).
+void AfterSkipCheck(PPCContext& ctx, uint32_t object, uint8_t* base);
 
 }  // namespace nhl::c1

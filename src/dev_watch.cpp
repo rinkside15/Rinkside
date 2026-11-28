@@ -21,7 +21,14 @@
 // NHL_WATCH_TEXT_AFTER=<s> starts looking that long after launch (default 5),
 // past copies made earlier (string tables); UTF-16 copies are watched first, and
 // the console's mirrors of a watched copy (the same memory at another address) are
-// skipped.
+// skipped. NHL_WATCH_TEXT_AT=<offset> (decimal, may be negative) watches the byte that far
+// from the text instead, and only copies followed by a 0 byte (a database record's padded
+// field): which code reads one field of a record found by its name. NHL_WATCH_TEXT_UPPER_AT=<n>
+// also needs a capital letter n bytes from the text (an object's next text field, e.g. a
+// player's birthplace after his last name, where a database row has numbers), and
+// NHL_WATCH_TEXT_EVERY_MS=<ms> looks again that often (default 3000) for copies made and
+// changed in a moment. NHL_WATCH_TEXT_NEW=1 leaves the copies of the first look alone and
+// watches only copies made after it (a record a screen creates, not the database's).
 //
 //   NHL_WATCH_READS_LATER=1
 //
@@ -350,6 +357,9 @@ const char* SearchGuarded(const char* p, const char* hi,
 // Looks for the texts in the guest's committed memory; watches new copies while
 // slots are free. True when it added one.
 bool FindTexts() {
+  static const bool only_new = std::getenv("NHL_WATCH_TEXT_NEW") != nullptr;
+  static std::set<uint32_t> first_look;
+  static bool looked = false;
   bool added = false;
   int logged = 0;
   for (uint64_t at = 0; at < 0x100000000ull;) {
@@ -365,19 +375,33 @@ bool FindTexts() {
         const std::boyer_moore_horspool_searcher searcher(text.begin(), text.end());
         for (const char* p = lo; (p = SearchGuarded(p, hi, searcher)) != nullptr && p != hi; p += text.size()) {
           const uint32_t guest = uint32_t(reinterpret_cast<const uint8_t*>(p) - g_guest_base);
+          static const char* at_env = std::getenv("NHL_WATCH_TEXT_AT");
+          const uint32_t at_off = uint32_t(at_env && *at_env ? std::atoi(at_env) : 0);
           const bool known = std::any_of(g_watches.begin(), g_watches.end(), [&](const Watch& w) {
-            return w.read && (w.guest & 0x1FFFFFFF) == (guest & 0x1FFFFFFF);  // or a mirror of it
+            return w.read && ((w.guest - at_off) & 0x1FFFFFFF) == (guest & 0x1FFFFFFF);  // or a mirror of it
           });
           if (known) continue;
+          if (at_env && *at_env) {
+            if (p + text.size() >= hi || p[text.size()] != 0) continue;
+          }
+          static const char* upper_env = std::getenv("NHL_WATCH_TEXT_UPPER_AT");
+          if (upper_env && *upper_env) {
+            const char* u = p + std::atoi(upper_env);
+            if (u < lo || u >= hi || *u < 'A' || *u > 'Z') continue;
+          }
+          if (only_new) {
+            if (!looked) { first_look.insert(guest & 0x1FFFFFFF); continue; }
+            if (first_look.count(guest & 0x1FFFFFFF)) continue;
+          }
           if (logged++ < 48) REXLOG_INFO("[watch-text] text ({}) at {:08X}", text[0] ? "bytes" : "UTF-16", guest);
           if (g_watches.size() < 4) {
             Watch w;
-            w.guest = guest;
-            w.host = g_guest_base + guest;
+            w.guest = guest + at_off;
+            w.host = g_guest_base + w.guest;
             w.len = 1;
             w.read = true;
             g_watches.push_back(w);
-            REXLOG_INFO("[watch-text] watching reads of {:08X}", guest);
+            REXLOG_INFO("[watch-text] watching reads of {:08X}", w.guest);
             added = true;
           }
           ++g_text_copies;
@@ -386,6 +410,7 @@ bool FindTexts() {
     }
     at = end;
   }
+  looked = true;
   return added;
 }
 
@@ -444,7 +469,8 @@ void StartWatch(uint8_t* guest_base) {
       bool moved = g_rearm.exchange(false);
       if (!g_texts.empty() && g_watches.size() < 4 && std::chrono::steady_clock::now() >= next_search) {
         moved = FindTexts();
-        next_search = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        const char* every = std::getenv("NHL_WATCH_TEXT_EVERY_MS");
+        next_search = std::chrono::steady_clock::now() + std::chrono::milliseconds(every ? std::atoi(every) : 3000);
       }
       for (auto& w : g_watches) {
         if (!w.pointer) continue;

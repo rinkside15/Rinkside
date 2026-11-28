@@ -27,6 +27,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -35,11 +36,14 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/online/online.h"
+#include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_825831F0);
 REX_EXTERN(__imp__sub_8320F170);
 REX_EXTERN(__imp__sub_831454F8);
 REX_EXTERN(__imp__sub_82598B60);
+REX_EXTERN(__imp__sub_828AD300);
 
 namespace {
 
@@ -72,6 +76,41 @@ bool g_on = false;
 bool g_gate = false;
 Slot g_slot[2];  // 0 = ours, 1 = theirs
 uint32_t g_packets = 0, g_repeats[2] = {};
+
+// Loading diagnostics also cover the stock peer-hosted path, where the relay's
+// loading deadline cannot help. Host time here only controls logging.
+using LoadingClock = std::chrono::steady_clock;
+LoadingClock::time_point g_loading_start{}, g_loading_report{};
+bool g_loading_pending = false;
+uint32_t g_loading_packets = 0;
+uint32_t g_loading_queries = 0;
+
+void LoadingProgress(uint8_t* base, uint32_t dist, int32_t result,
+                     uint32_t ours_len, uint32_t theirs_len) {
+  if (!g_loading_pending) return;
+  ++g_loading_queries;
+  uint32_t ours = 0, theirs = 0;
+  if (result > 0) {
+    ++g_loading_packets;
+    ours = REX_LOAD_U32(ours_len);
+    theirs = REX_LOAD_U32(theirs_len);
+  }
+  const auto now = LoadingClock::now();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_loading_start).count();
+  if (g_loading_queries == 1)
+    REXLOG_INFO("[versus-load] first input query after {} ms: players {}, relay {}, result {}",
+                elapsed, REX_LOAD_U32(dist + kCount), REX_LOAD_U32(dist + kServerMode), result);
+  if (ours && theirs) {
+    g_loading_pending = false;
+    REXLOG_INFO("[versus-load] paired inputs after {} ms, {} packets ({} / {} bytes)",
+                elapsed, g_loading_packets, ours, theirs);
+  } else if (now - g_loading_report >= std::chrono::seconds(10)) {
+    g_loading_report = now;
+    REXLOG_WARN("[versus-load] waiting {} ms: players {}, relay {}, query {}, packets {}, lengths {} / {}, polls {}",
+                elapsed, REX_LOAD_U32(dist + kCount), REX_LOAD_U32(dist + kServerMode),
+                result, g_loading_packets, ours, theirs, g_loading_queries);
+  }
+}
 
 // Seam: decided per match at StartMatch. Today an environment switch; later the match's Blaze
 // attribute, so both copies of a game always agree.
@@ -116,24 +155,68 @@ uint32_t DecodedHead(uint8_t* base, uint32_t wire) {
 
 }  // namespace
 
+// Native match-loading gate (loader+0x54: stage 0..27). Team Play can wait
+// before the first A tick, so input-query diagnostics alone cannot identify
+// the blocker. Observe each stage and report long waits without releasing it.
+extern "C" REX_FUNC(sub_828AD300) {
+  if (!nhl::online::InOnlineGame()) return __imp__sub_828AD300(ctx, base);
+  const uint32_t loader = ctx.r3.u32;
+  const uint32_t stage = REX_LOAD_U32(loader + 0x54);
+  __imp__sub_828AD300(ctx, base);
+  struct Progress {
+    uint32_t loader = 0, stage = UINT32_MAX;
+    uint64_t polls = 0;
+    bool passed = false;
+    LoadingClock::time_point started{}, reported{};
+  };
+  static thread_local Progress progress;
+  const bool changed = progress.loader != loader || progress.stage != stage;
+  const bool passed = (ctx.r3.u32 & 0xFF) != 0;
+  // A passing gate advances at its caller; no clock read on further polls of it.
+  if (!changed && passed && progress.passed) return;
+  const auto now = LoadingClock::now();
+  if (changed) {
+    progress.loader = loader;
+    progress.stage = stage;
+    progress.polls = 0;
+    progress.passed = false;
+    progress.started = progress.reported = now;
+  }
+  ++progress.polls;
+  if (changed || passed != progress.passed || now - progress.reported >= std::chrono::seconds(10)) {
+    progress.reported = now;
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - progress.started).count();
+    REXLOG_INFO("[match-load] stage {} {}: {} ms, {} polls, stream index {}", stage,
+                passed ? "passed" : "waiting", elapsed, progress.polls, nhl::probe::StreamIndex());
+  }
+  progress.passed = passed;
+}
+
 // sub_8320F170(comm): the 2-player comm's StartMatch reset (also run by the multi comm's).
 extern "C" REX_FUNC(sub_8320F170) {
   g_on = RepeatWanted();
   g_gate = false;
   std::memset(g_slot, 0, sizeof g_slot);
   g_packets = g_repeats[0] = g_repeats[1] = 0;
+  g_loading_start = g_loading_report = LoadingClock::now();
+  g_loading_pending = true;
+  g_loading_packets = 0;
+  g_loading_queries = 0;
   __imp__sub_8320F170(ctx, base);
+  REXLOG_INFO("[versus-load] StartMatch reset complete; waiting for the first input query");
 }
 
 // sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len): reads one input packet into the
 // two buffers. Returns > 0 if there was one, 0 if not, -4 unless exactly 2 players.
 extern "C" REX_FUNC(sub_825831F0) {
   const uint32_t dist = ctx.r3.u32;
+  const uint32_t len_out[2] = {ctx.r5.u32, ctx.r7.u32};
   if (REX_LOAD_U32(dist + kCount) != 2) {
     __imp__sub_825831F0(ctx, base);
+    LoadingProgress(base, dist, int32_t(ctx.r3.u32), len_out[0], len_out[1]);
     return;
   }
-  const uint32_t buf[2] = {ctx.r4.u32, ctx.r6.u32}, len_out[2] = {ctx.r5.u32, ctx.r7.u32};
+  const uint32_t buf[2] = {ctx.r4.u32, ctx.r6.u32};
   const uint32_t ours = REX_LOAD_U32(dist + kLocalIndex) & 1;
   const uint32_t index[2] = {ours, ours ^ 1};
 
@@ -162,6 +245,7 @@ extern "C" REX_FUNC(sub_825831F0) {
     }
     if (REX_LOAD_U32(dist + kRecvHead) == REX_LOAD_U32(dist + kRecvTail)) {
       ctx.r3.u64 = 0;
+      LoadingProgress(base, dist, 0, len_out[0], len_out[1]);
       return;
     }
   }
@@ -240,6 +324,7 @@ extern "C" REX_FUNC(sub_825831F0) {
                   g_repeats[0], g_repeats[1]);
   }
   for (int i = 0; i < 2; ++i) REX_STORE_U32(len_out[i], len[i]);
+  LoadingProgress(base, dist, int32_t(ctx.r3.u32), len_out[0], len_out[1]);
 }
 
 // sub_831454F8(out, wire, len): decodes one input into a 256-byte block (sub_8313E540's r1+96,

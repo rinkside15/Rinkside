@@ -34,6 +34,12 @@ public sealed class Dedicated
     private bool _headToHeadOver;
 
     private readonly ConcurrentQueue<(IPEndPoint Sender, Packet Packet, double ReceivedMs)> _incomingPacketQueue = new();
+    // Vote kick (Online Team Play): slots the Blaze server's vote removed, taken on the tick
+    // thread (only it changes _players). Relays in Blaze's process by game id; a managed relay
+    // gets the node's stdin command.
+    private readonly ConcurrentQueue<byte> _voteKicks = new();
+    private static readonly ConcurrentDictionary<ulong, Dedicated> ByGame = new();
+    private readonly ulong _gameId;
     public event Action<Dedicated>? Stopped;
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _clock = new();
@@ -126,6 +132,7 @@ public sealed class Dedicated
     // stall) from a thread above normal priority. Off: the Sleep loop below.
     private static readonly bool PreciseTickClock = Environment.GetEnvironmentVariable("NHL_DEDICATED_TICKCLOCK") == "1";
     private long _matchStartedMs = -1;
+    private readonly LoadDeadline _loadDeadline = new();
     private readonly SyncVote _syncVote = new();
 
     private int _consecutiveEmptyTicks;
@@ -177,6 +184,8 @@ public sealed class Dedicated
         _standalone = standalone;
 
         _logScope = $"[game {gameId} port {port}] ";
+        _gameId = gameId;
+        if (gameId != 0) ByGame[gameId] = this;
         if (gameId != 0 && TelemetrySink.Enabled) _telemetry = new RelayTelemetry(gameId, _tickPeriodMs, TelemetrySink.Post);
         _syncVote.Changed = (slot, what) => _telemetry?.Event("syncvote", slot, what);
         _tickLog = TickLog.Open(gameId, port, maxClients, ticksPerSecond, _clock);
@@ -207,7 +216,35 @@ public sealed class Dedicated
 
     public void Stop()
     {
+        if (_gameId != 0) ByGame.TryRemove(new KeyValuePair<ulong, Dedicated>(_gameId, this));
         _cts.Cancel();
+    }
+
+    // The players of a game voted this slot out: false when no relay of this process runs the game.
+    public static bool KickByVote(ulong gameId, byte slot)
+    {
+        if (!ByGame.TryGetValue(gameId, out var relay)) return false;
+        relay.KickByVote(slot);
+        return true;
+    }
+
+    public void KickByVote(byte slot) => _voteKicks.Enqueue(slot);
+
+    private void TakeVoteKicks()
+    {
+        while (_voteKicks.TryDequeue(out var slot))
+        {
+            var player = slot < _players.Length ? _players[slot] : null;
+            if (player is null)
+            {
+                Logger.Info($"VOTEKICK slot {slot}: no player there");
+                continue;
+            }
+            Logger.Warn($"VOTEKICK {player}: the other players voted them out");
+            _telemetry?.Event("kick", player.Slot, "vote");
+            player.ReliableConnection.SendSignalPacket(new DisconnectPacket());
+            RemovePlayer(player, "vote kick");
+        }
     }
 
     private void MainLoop(CancellationToken cancellationToken)
@@ -290,9 +327,11 @@ public sealed class Dedicated
         {
             _telemetry?.Tick(_clock.Elapsed.TotalMilliseconds);
             ProcessIncomingPackets();
+            TakeVoteKicks();
             BuildAndSendCombinedInputs();
             if (CatchUpEnabled) BuildAndSendCatchUpTick();
             KeepaliveConnections();
+            if (_matchStartedMs < 0) CheckLoading();
             KeepObservers();
             CheckLaggingPlayers();
             CheckSyncVote();
@@ -675,23 +714,8 @@ public sealed class Dedicated
                                 if (!player.Ready) _telemetry?.Event("ready", player.Slot, detail: new { ms_since_join = now - player.JoinedMs });
                                 _tickLog?.Write(new { k = "ready", slot = player.Slot });
                                 player.Ready = true;
-
-                                bool nowAllReady = AllPlayersReady();
-                                if (nowAllReady)
-                                {
-                                    Logger.Info("All players are done loading, the game will start now");
-                                    _matchStartedMs = _clock.ElapsedMilliseconds;
-                                    _telemetry?.Event("start", reason: "loaded");
-                                    _tickLog?.Write(new { k = "start" });
-                                    foreach (var peer in _players)
-                                        if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
-                                    foreach (var peer in _players)
-                                    {
-                                        if (peer is null) continue;
-                                        peer.ReliableConnection.Send([new ReadinessSubPacket(true)]);
-                                    }
-                                    foreach (var observer in observers ?? []) SendObserverReady(observer);
-                                }
+                                _loadDeadline.Ready(now);
+                                StartIfAllReady(observers);
                             }
 
                             break;
@@ -1019,6 +1043,37 @@ public sealed class Dedicated
             }
         while (_observerStream.TryTakeGone(out var gone))
             lock (gone) gone.Connection?.SendSignalPacket(new DisconnectPacket());
+    }
+
+    private void StartIfAllReady(Observer[]? observers)
+    {
+        if (_matchStartedMs >= 0 || !AllPlayersReady()) return;
+        // A head-to-head game left alone in a match crashes (RemovePlayer); Blaze ends that game.
+        if (_maxClients == 2 && _players.Count(p => p is not null) < 2) return;
+        Logger.Info("All players are done loading, the game will start now");
+        _matchStartedMs = _clock.ElapsedMilliseconds;
+        _telemetry?.Event("start", reason: "loaded");
+        _tickLog?.Write(new { k = "start" });
+        foreach (var peer in _players)
+            if (peer is not null) peer.MatchStartSequence = peer.ReliableConnection.NextOutgoingSequence;
+        foreach (var peer in _players)
+        {
+            if (peer is null) continue;
+            peer.ReliableConnection.Send([new ReadinessSubPacket(true)]);
+        }
+        foreach (var observer in observers ?? []) SendObserverReady(observer);
+    }
+
+    // Before the match: drop the games still loading past the deadline, and start once the games
+    // left have all loaded. The start was only checked when a ready arrived, so a player who left
+    // (or was kicked as silent) while loading left the others waiting even when all of them were ready.
+    private void CheckLoading()
+    {
+        if (LagKickEnabled && _loadDeadline.Expired(_clock.ElapsedMilliseconds))
+            foreach (var player in _players)
+                if (player is not null && !player.Ready)
+                    Kick(player, $"still loading {LoadDeadline.LimitMs} ms after the first game loaded");
+        StartIfAllReady(_observerStream?.Live());
     }
 
     private bool AllPlayersReady()

@@ -72,6 +72,10 @@ public sealed class SyncVote
 
             var groups = records.Where(r => players.Contains(r.Key)).GroupBy(r => r.Value.State).OrderByDescending(g => g.Count()).ToList();
             int voters = groups.Sum(g => g.Count());
+            // Records can wait here while their senders leave the match. Only current
+            // players count toward quorum: zero groups used to throw below, and one or
+            // two remaining voters could falsely declare drift or recovery.
+            if (voters < 3) continue;
             string Slots() => string.Join(" ", records.OrderBy(r => r.Key).Select(r => $"{r.Key}:{r.Value.Tag}/{r.Value.State:X8}"));
             if (groups.Count > 1 && groups[0].Count() * 2 <= voters)
             {

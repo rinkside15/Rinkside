@@ -51,6 +51,9 @@
 #include "src/sim_pass.h"
 
 REX_EXTERN(__imp__sub_8360E5B0);
+REX_EXTERN(__imp__sub_8313E540);
+REX_EXTERN(__imp__sub_82583288);
+REX_EXTERN(__imp__sub_82E292F0);
 REX_EXTERN(__imp__sub_83371880);
 REX_EXTERN(__imp__sub_83438728);
 REX_EXTERN(__imp__sub_828ADFD8);
@@ -229,6 +232,10 @@ void EndATick(uint8_t* base) {
   g_in_play.store(game && REX_LOAD_U32(game + 0x2C) == 1);
   const uint32_t input = REX_LOAD_U32(kInputSystem);
   const bool live = ReadPlayState(base).live();
+  static bool was_live = false;
+  if (live && !was_live)
+    REXLOG_INFO("[probe] live play started at index {} game time {}", g_index.load(), REX_LOAD_U32(0x83C875B0));
+  was_live = live;
   nhl::probe::Digest(base, g_index.load(), input ? REX_LOAD_U32(input + 0x84) : 0, a, live);
   if (!g_watching.exchange(true)) std::thread(Watch).detach();
 }
@@ -355,13 +362,178 @@ void nhl::probe::OnSimFrame() {
 // The inner CUpdateQueue's head is records(+4)[read index (*(+8))[0]], empty when that equals
 // the write index (+0x18) (sub_8360B3C0). Counted with the probe off too: faceoff checkpoints
 // (c1_capture.cpp) are keyed by it.
+namespace {
+std::mutex g_pop_mutex;
+nhl::probe::LastPop g_last_pop;
+}  // namespace
+
+nhl::probe::LastPop nhl::probe::LastPopped() {
+  std::lock_guard lock(g_pop_mutex);
+  return g_last_pop;
+}
+
 extern "C" REX_FUNC(sub_8313A8B8) {
+  static const bool trace = [] {
+    const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
+    return v && *v && *v != '0';
+  }();
   const uint32_t inner = REX_LOAD_U32(ctx.r3.u32 + 0xC);
   const uint32_t read = inner ? REX_LOAD_U32(REX_LOAD_U32(inner + 8)) : 0;
-  const bool removes = inner && read != REX_LOAD_U32(inner + 0x18) &&
-                       REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 3) == 1;
+  const bool present = inner && read != REX_LOAD_U32(inner + 0x18);
+  const uint32_t head = present ? REX_LOAD_U32(inner + 4) + read * 0xFC : 0;
+  const bool removes = present && REX_LOAD_U8(head + 3) == 1;
+  if (present) {
+    // seq/left always (cheap); the record's hash and bytes only for the rig's input trace.
+    uint64_t h = 0;
+    if (trace) {
+      h = 1469598103934665603ull;
+      for (uint32_t i = 0; i < 0xFC; ++i) {
+        if (i == 3) continue;
+        h = (h ^ REX_LOAD_U8(head + i)) * 1099511628211ull;
+      }
+    }
+    std::lock_guard lock(g_pop_mutex);
+    if (trace)
+      for (uint32_t i = 0; i < 0xFC; ++i) g_last_pop.bytes[i] = REX_LOAD_U8(head + i);
+    g_last_pop.seq = REX_LOAD_U8(head + 2);
+    g_last_pop.left = REX_LOAD_U8(head + 3);
+    g_last_pop.hash = h;
+    ++g_last_pop.pops;
+  }
   __imp__sub_8313A8B8(ctx, base);
   if (removes) g_index.fetch_add(1);
+}
+
+// Rig only (NHL_PROBE_INPUT_TRACE): the QueueManager input handler sub_8313E540(qm, message,
+// slot). It queues a type 3/4 input only when qm+4 != 1, its length is > 1, the slot's queue
+// (qm+8+4*slot) has room and qm+0x3C < 5; type 6 is the drop path (sub_8313B1C8). Counts per
+// slot what came in and which gate it met, logged every 300 messages and at each change of
+// qm+0x3C, to tell whether a copy that falls behind loses inputs the others keep.
+extern "C" REX_FUNC(sub_8313E540) {
+  static const bool trace = [] {
+    const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
+    return v && *v && *v != '0';
+  }();
+  if (!trace) return __imp__sub_8313E540(ctx, base);
+  const uint32_t qm = ctx.r3.u32, msg = ctx.r4.u32, slot = ctx.r5.u32;
+  const uint32_t type = REX_LOAD_U32(msg), len = REX_LOAD_U32(msg + 4);
+  const uint32_t hold = REX_LOAD_U32(qm + 4), lag = REX_LOAD_U32(qm + 0x3C);
+  struct Count { uint32_t in = 0, held = 0, short_len = 0, lagged = 0, drop_msgs = 0, other = 0; };
+  static Count counts[12];
+  static uint32_t total = 0, last_lag = 0;
+  if (slot < 12) {
+    Count& c = counts[slot];
+    if (type == 3 || type == 4) {
+      ++c.in;
+      if (hold == 1) ++c.held;
+      else if (len <= 1) ++c.short_len;
+      else if (lag >= 5) ++c.lagged;
+    } else if (type == 6) {
+      ++c.drop_msgs;
+    } else {
+      ++c.other;
+    }
+  }
+  if (lag != last_lag) {
+    REXLOG_INFO("[probe-qm] qm+0x3C {} -> {} at index {} (message type {} slot {})", last_lag, lag, g_index.load(),
+                type, slot);
+    last_lag = lag;
+  }
+  // A post that passes every gate but leaves the slot's queue unchanged: no room (dropped).
+  const uint32_t q = slot < 12 ? REX_LOAD_U32(qm + 8 + 4 * slot) : 0;
+  const bool candidate = q && (type == 3 || type == 4) && hold != 1 && len > 1 && lag < 5;
+  uint8_t before[0x40] = {};
+  if (candidate)
+    for (uint32_t i = 0; i < 0x40; ++i) before[i] = REX_LOAD_U8(q + i);
+  __imp__sub_8313E540(ctx, base);
+  {
+    // Once a match, and at the first not-queued post: the slot queue object, to identify it.
+    static uint32_t dumped = 0;
+    if (q && dumped < 3 && (dumped == 0 || dumped == 1)) {
+      const uint32_t vt = REX_LOAD_U32(q);
+      std::string hex;
+      for (uint32_t i = 0; i < 0x40; i += 4) hex += fmt::format(" {:08x}", REX_LOAD_U32(q + i));
+      REXLOG_INFO("[probe-qm] slot {} queue {:08x} vtable {:08x} vfn14 {:08x} vfn18 {:08x} bytes{}", slot, q, vt,
+                  vt ? REX_LOAD_U32(vt + 0x14) : 0, vt ? REX_LOAD_U32(vt + 0x18) : 0, hex);
+      dumped = 2;
+    }
+  }
+  if (candidate) {
+    bool changed = false;
+    for (uint32_t i = 0; i < 0x40 && !changed; ++i) changed = before[i] != REX_LOAD_U8(q + i);
+    static uint32_t no_room[12] = {}, logged = 0;
+    if (!changed) {
+      ++no_room[slot];
+      if (logged == 0) {
+        std::string hex;
+        for (uint32_t i = 0; i < 0x40; i += 4) hex += fmt::format(" {:08x}", REX_LOAD_U32(q + i));
+        REXLOG_WARN("[probe-qm] full slot queue {:08x} bytes{}", q, hex);
+      }
+      if (logged++ < 200)
+        REXLOG_WARN("[probe-qm] slot {} input not queued (queue unchanged) at index {}, {} so far", slot,
+                    g_index.load(), no_room[slot]);
+    }
+  }
+  if (++total % 300 == 0) {
+    std::string line;
+    for (uint32_t i = 0; i < 12; ++i)
+      if (counts[i].in || counts[i].drop_msgs || counts[i].other)
+        line += fmt::format(" s{}: in {} held {} short {} lagged {} drop-msgs {} other {};", i, counts[i].in,
+                            counts[i].held, counts[i].short_len, counts[i].lagged, counts[i].drop_msgs, counts[i].other);
+    REXLOG_INFO("[probe-qm] index {} messages {}:{}", g_index.load(), total, line);
+  }
+}
+
+// Rig only (NHL_PROBE_PKT_TRACE): one relay CombinedInputs packet as the comm's parser reads
+// it, sub_82583288(dist, kinds[] by dist index, buffers[], lengths[]); > 0 when it read one.
+// Per packet: the dist index's kind (1 Empty, 2 Guaranteed, 3 Supersedable, 4 Disconnected; the
+// local index's is derived from the consumed count), length and an FNV-1a of its bytes, so the
+// copies' packet streams can be lined up and the entries that become repeats counted.
+extern "C" REX_FUNC(sub_82583288) {
+  static const bool trace = [] {
+    const char* v = std::getenv("NHL_PROBE_PKT_TRACE");
+    return v && *v && *v != '0';
+  }();
+  if (!trace) return __imp__sub_82583288(ctx, base);
+  const uint32_t dist = ctx.r3.u32, kinds = ctx.r4.u32, bufs = ctx.r5.u32, lens = ctx.r6.u32;
+  __imp__sub_82583288(ctx, base);
+  if (int32_t(ctx.r3.u32) <= 0) return;
+  static uint32_t packets = 0;
+  ++packets;
+  const uint32_t count = std::min<uint32_t>(REX_LOAD_U32(dist + 0x5DC), 12);
+  std::string line;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t len = REX_LOAD_U32(lens + 4 * i), buf = REX_LOAD_U32(bufs + 4 * i);
+    uint32_t h = 2166136261u;
+    for (uint32_t j = 0; buf && j < len && j < 0x130; ++j) h = (h ^ REX_LOAD_U8(buf + j)) * 16777619u;
+    line += fmt::format(" {}:k{} l{} {:08x}", i, REX_LOAD_U8(kinds + i), len, len ? h : 0);
+  }
+  REXLOG_INFO("[probe-pkt] n={} idx={} local={}{}", packets, g_index.load(), REX_LOAD_U32(dist + 0x5D8), line);
+}
+
+// Rig only (NHL_PROBE_INPUT_TRACE): the milestone serializer's BeginSection sub_82E292F0(ser,
+// name, this), the first 160 calls of the process: the section name with the serializer's words
+// +4/+8 (buffer and write position on a take), to map archive offsets (the relay's
+// CheckpointCompare byte list) to sections.
+extern "C" REX_FUNC(sub_82E292F0) {
+  static const bool trace = [] {
+    const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
+    return v && *v && *v != '0';
+  }();
+  static uint32_t calls = 0;
+  if (trace && calls < 160) {
+    ++calls;
+    const uint32_t ser = ctx.r3.u32, name = ctx.r4.u32;
+    std::string n;
+    for (uint32_t i = 0; name && i < 40; ++i) {
+      const char c = char(REX_LOAD_U8(name + i));
+      if (!c) break;
+      n += c;
+    }
+    REXLOG_INFO("[probe-sec] {} ser {:08x} +4 {:08x} +8 {:08x} +0x28 {:08x} this {:08x} index {}", n, ser,
+                REX_LOAD_U32(ser + 4), REX_LOAD_U32(ser + 8), REX_LOAD_U32(ser + 0x28), ctx.r5.u32, g_index.load());
+  }
+  __imp__sub_82E292F0(ctx, base);
 }
 
 // sub_8360E098(input system, queue): installs the input queue; StartMatch installs the OCUQ

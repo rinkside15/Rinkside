@@ -20,7 +20,8 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/versus_afk_queue.ps1`; `tools/test_versus_afk.ps1` |
 | Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | A profile's roster save through the online roster swap and the main-menu restore, then a menu tour (`-Save <roster save>`) | `scripts/roster_restore_menus.ps1` (`<Out>\summary.txt`, `RESULT PASS`) |
-| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
+| Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>
+esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Player-type guard (`sub_829D2918`): Season Mode > GM Options > Free Agents with `NHL_TEST_PLAYER_TYPE=53`; guard on = warning + route done, guard off = the game stops responding | `scripts/menu_bench.ps1 -Commands scripts/player_type_route.txt -Env NHL_TEST_PLAYER_TYPE=53` with a profile past the first-run screens in `<Dir>\profile-template` (`out/e2e-player-type/summary.txt`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
@@ -29,7 +30,14 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
 | Poll a growing log fast | `scripts/logscan.ps1` `LogMatch`; its test `scripts/test_logscan.ps1` |
+| Shared rig base: lock with stale-lock detection, `Say`/`Verdict`/`Until`/`Send-Pad`, crash / hang / desync watchdogs on every wait, `result.json` | `scripts/rig/Rig.psm1` (`Start-Rig`, `Add-RigCopy`, `Add-RigLog`, `Complete-Rig`; offline copies: `Start-RigGame`, `Wait-RigMainMenu`, `Get-RigScreen`, `Save-RigShot`, `Stop-RigGame`); self-test `scripts/rig/test_rig.ps1` (stand-in copies, no game). Used by `menu_monkey.ps1`, `determinism_check.ps1`; older rigs not moved yet (plan item 1.5) |
+| Menu monkey: seeded random walk of the front end, crash / hang / frozen-picture watchdogs, replayable presses | `scripts/menu_monkey.ps1`, blocklist `scripts/rig/monkey_blocklist.txt` (section "Menu monkey" below) |
+| Same seed twice = same match (offline determinism) | `scripts/determinism_check.ps1` -> `tools/digest_compare.py` (section "Determinism check" below) |
+| A new Be a GM / Season keeps every AHL player's NHL rights and contract, and the prospects with rights and no club | `scripts/bagm_rights_check.ps1` -> `tools/verify_bagm_rights.py` (new league from the installed roster, saved before day one, compared with the roster; `-Mode Season` makes a Season instead; `-Sim <s>` sims the preseason to 2 October, saves again and checks that save (`--simmed`: the league's own signings and trades allowed); `-GameRoot` a full path to a copy without `_mods\db` checks the 2014-15 roster; `-Hold <s>` keeps the game open; docs/bagm-32-teams.md) |
+| Suite result summary, JUnit XML, HTML screenshots and JSONL history | `tools/suite_report.py`; subprocess self-test `tools/test_suite_report.py` (hand-made rig artifacts, no game) |
+| Run sequential smoke / PR / nightly suites with budgets, retries and machine checks | `scripts/run_suite.ps1`; manifest `scripts/rig/suite.json`; E2E self-test `scripts/rig/test_run_suite.ps1` (stand-in child processes, no game) |
 | CPU / fps benchmark of Play Now | `scripts/bench_playnow.ps1` -> `tools/bench_fps.py`, `tools/bench_pair.py` |
+| Presentation clock with launcher services enabled in offline play | `scripts/presentation_clock_e2e.ps1` compares the former unconditional stream clock against automatic queue selection, with no presentation skips after starting lineups. Requires a saved profile with matching `-ProfileName` (default local-rig Player1). Artifacts: `out/e2e/presentation-clock/result.txt`, screenshots, logs and digests. |
 | Launch-time and language-picker checks | `scripts/launch_time.ps1`, `scripts/language_test.ps1`, `tools/launch_time.py` |
 | Menu latency benchmarks | `scripts/menu_bench.ps1`, `scripts/menu_online_bench.ps1`, `src/menu_probe.cpp` |
 | Compare two copies' sim state tick by tick | `tools/digest_compare.py` on `probe_digest_<pid>.csv` (`NHL_PROBE=1`, `src/online/probe_digest.cpp`) |
@@ -40,6 +48,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Admin dashboard page (/admin) in real headless Chrome | `node scripts/admin_page_test.mjs <run dir> [chrome exe]`: throwaway match server with one admin; checks no script error, dashboard and every tab for the admin, the gate for a non-admin and signed out; writes `shot-*.png`, `result.txt` |
 | Controller plugged in after start is player 1 | `powershell -File scripts\late_controller.ps1 -GameRoot <game> -Dir <run dir>`: plugs a ViGEmBus virtual Xbox 360 pad once the language picker is up and drives the boot menus with it alone; checks it is player 1, reaches the main menu, a second pad pressed later does not take player 1, and the game never asks about user 1; writes `late.log`, `result.txt`. Needs ViGEmBus and a `Nefarius.ViGEm.Client.dll` (`-ViGEmClient`; default DualSenseX's copy) and a build with `sdk/rexglue-sdl-player-one-slot.patch` |
 | Blaze / relay isolated C# tests | `tools/test_*.ps1` + `tools/test_*.cs` (compiled with `csc.exe`, no test framework) |
+| Server replies cannot replace a remembered player address | `tools/test_peer_routes.ps1 -Out out/peer-routes`: tiny native UDP harness, no game/audio/GPU; `result.txt`, `compile.txt`, executable and source/executable hashes in `sha256.csv`. Run at idle priority and one-CPU affinity for minimal impact. |
 | Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
 | Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |
 | Blue/green deploy script tests in containers | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh` |
@@ -47,6 +56,118 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | CI definitions | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Test-only environment switches | section "NHL_* test switches" below |
 | Existing prose on test speed / spectating tests | `docs/test-speed.md`, `docs/test-speed-bench.md`, `docs/test-speed-online.md`, `docs/spectating-test-plan.md` |
+
+### Menu monkey
+
+`powershell -ExecutionPolicy Bypass -File scripts\menu_monkey.ps1 -Seed 3 -Steps 300` boots one offline copy
+(`Start-RigGame`: a copy of the profile template, default `out\menu-latency\profile-template`, light settings, fast
+boot) and presses seeded random buttons, weighted toward A and the d-pad, with B weighted up on screens already seen
+a lot. Every press runs the `Rig.psm1` watchdogs. The screen comes from the screen manager's ActionScript trace
+(`NHL_APT_TRACE`): `changeMainScreen() [sScreenId, objContextData] <id>` on each change, `loadMenuData <name>` for
+menus (`menu:<name>`), `[stdPopup] showByObj: strId = <id>` for popups (`popup:<id>`). The walk:
+
+- backs out of screens in `monkey_blocklist.txt` (online flows, which need servers; the boot flow takes START);
+- marks the last two screens before a match as sinks and backs out of them 85% of the time after that, so one match
+  does not eat the run; a match it does enter is played with random presses, then rebooted after `-MatchSec` (90);
+- after 30 presses on one screen tries B, B, START; after 3 such escapes it reboots;
+- treats an exit with code 0 (Exit Game) as a quit and reboots; any other exit, a crash file, `[FATAL]`, a silent log
+  (60 s) or a frozen picture (30 s with no fps >= 1) fails the run.
+
+Artifacts in `-Out` (default `out\monkey\s<seed>-<time>`): `presses.txt` (every press, pause and `#boot` as sent:
+`-Replay presses.txt` replays it), `coverage.json` (screens with visits / presses / first step, stats, and the front
+end's own `[ACTIONSCRIPT_ASSERT]` lines with counts: not failures, retail logs some, but a new one is a lead),
+`repro.txt` on a failure (seed, step, screen, last 25 presses, the commands to rerun), `crashes\`, `boot-<n>\`.
+A replay repeats the presses and their pauses, not the game's own timing, so a crash that does not come back on
+replay is timing-dependent: rerun the seed a few times.
+
+### Determinism check
+
+`powershell -ExecutionPolicy Bypass -File scripts\determinism_check.ps1 -Seed 1 -Seconds 30` plays the same seeded
+Play Now match twice (the `bench_playnow.ps1` fast-path switches: `NHL_DET_TICKCLOCK`, `NHL_DET_RNGSEED`,
+`NHL_DEV_BENCHSEED`, `NHL_DET_CAMGATE`, `NHL_PROBE`; intro skipped by `tick` presses; no press in live play) and runs
+`tools/digest_compare.py` on the two `probe_digest_*.csv`. FAIL when the full hash or any group column differs, or
+when fewer than 80% of the expected ticks are common. A build that cannot repeat a match on one PC will desync online;
+this catches it in ~4 minutes without servers. Artifacts: `run-1\`, `run-2\`, `compare.txt`, `result.json`.
+
+### Suite runner
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_suite.ps1 -Tier smoke`
+from the repo root. Tiers are `smoke` (default), `pr`, and `nightly`. Supply `-Exe`, `-GameRoot`,
+and optionally `-Profile` and `-Seed` (default 1) for game scenarios. Without a build, those
+scenarios record SETUP, never PASS. `-Only name,name` selects scenarios within the tier;
+for seeded scenarios either the base name or an expanded name such as `menu-monkey-nightly-s2`
+works. `-Out` defaults to `out\suite\<tier>-<yyyyMMdd-HHmmss>` and must be empty to prevent
+stale artifacts. `-Manifest` selects another manifest; `-NoReport` skips report generation.
+
+The manifest `scripts/rig/suite.json` lists repo-relative scripts, arguments, tiers, budgets in
+seconds, whether they open game windows (`game`), whether they need generated results (`legacy`),
+and the number of retries after exit 1. `python: true` invokes `py` instead of Windows PowerShell
+5.1. Argument placeholders are `{out}`, `{exe}`, `{gameroot}`, `{profile}`, and `{seed}`.
+`seeds: [1,2,3]` expands a scenario into three runs with `-s1`, `-s2`, `-s3` names.
+The initial manifest includes the rig, logscan and reporter self-tests, menu monkey smoke/nightly,
+and determinism. The game scripts are maintained separately. Logscan's self-test exits 1 on failure.
+
+Runs are sequential because game rigs share a PC and the rig module's game-run lock. Before the
+first game scenario, `machine.txt` records build paths, free disk space (must exceed 5 GB), and
+whether this exact `nhllegacy.exe` is already running. A running copy is left alone and game
+scenarios receive SETUP. Each scenario keeps `console.txt` and its artifacts in `<Out>\<name>`;
+retries use `attempt-2`, etc. Stdout and stderr are captured separately, then stderr is appended
+to `console.txt` (stream ordering is not interleaved). At budget plus 60 seconds the child process
+tree is killed with `taskkill /T /F`, with `over budget, killed` recorded. Non-legacy runs without
+`result.json` stay missing so the reporter can diagnose a death before `Complete-Rig`.
+
+`suite.json` in the output folder is atomically updated after every scenario with relative run
+directories, attempt records, timing, budgets and classifications: `pass`, `hard`, `intermittent`,
+`setup`, or `missing`. A later pass never erases the first failed attempt: intermittent failures
+still fail the suite. Exit 2 is not retried. Legacy results use PASS for exit 0 and FAIL for every
+other exit, with an `exit code 0` check and the last 20 console lines on failure. Thus a legacy
+exit 2 has setup classification but its FAIL result still makes the report fail; runner-generated
+machine/setup results use SETUP. Existing native results are retained, with failure annotation
+if a process fails or is killed after writing PASS.
+
+By default the runner invokes `py tools\suite_report.py`, producing `<Out>\junit.xml`,
+`<Out>\report.html`, and appending `out\suite\history.jsonl`. It prints the HTML path and returns
+the reporter's exit code: 0 for PASS, 1 for any FAIL/missing result, 2 for SETUP without FAIL.
+`-NoReport` uses the same precedence. On this machine set `$env:PY_PYTHON = '3.14'` before using `py`.
+
+Verify with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\rig\test_run_suite.ps1`.
+It uses real child scripts (including a hung process tree), takes about a minute, and retains
+its manifests, stand-ins, suite checkpoints, captured output and reports under the printed
+`out\suite-runner-selftest-<id>` folder as repeatable evidence.
+
+### Suite reports
+
+Run `py tools/suite_report.py <suite folder> --junit report.xml --html report.html --history history.jsonl`.
+It recursively reads `Complete-Rig` results and uses a top-level `suite.json`, when present, for scenario
+names, order, retry attempts, classification and budgets. Missing or malformed results fail visibly.
+The HTML opens from disk with relative screenshot, artifact and copied-crash links; failed scenarios
+appear first. History appends one record per run and prints the last 20 runs' non-pass rate per scenario.
+The stdout summary is always printed; exit codes are 0 for all PASS, 1 for any FAIL (or output error),
+and 2 for SETUP failures without FAIL. Run `py tools/test_suite_report.py` to verify the reporter;
+add `--keep` to retain scratch inputs, JUnit XML, HTML and history as repeatable evidence.
+
+`menu_bench.ps1` appends controller commands using a write-only file stream with
+read/write/delete sharing, matching the online rig. This avoids PowerShell
+`Add-Content` failing with "Stream was not readable" while the game reads the pad
+file. Writes still retry transient sharing failures.
+
+`three_humans.ps1` checks the story barrier logs: after the opening faceoff no
+stoppage may open on the 30 s fallback (0.31.5 did after almost every stoppage),
+and with `-OnlyP1Skips` only Player1's copy may log `skipped here`. Idle pads skip no
+stoppage, so `-SkipStoppages` has every copy (only Player1 with `-OnlyP1Skips`) press A every
+2 s during play, as players skip replays; three copies did not reproduce the 9-player 0.31.5
+freeze, which was found from player logs.
+
+Every copy also runs `NHL_LIVE_SCORE_LOG=1`: the period in its `[live-score]` lines must never go back, and no
+faceoff may load a relay checkpoint whose take tick is more than 60000 from its own (0.31.5/0.31.6 loaded the 1st
+period's opening checkpoint after each intermission). The relay answers checkpoints only with
+`NHL_DEDICATED_OBSERVER_KEY` set in the rig's shell (production sets it); without it every copy logs `no agreement`
+and the agreement is not tested. Use `-PlaySeconds 540` to get past the first intermission. That case allows 360 seconds from lineup setup to the
+first faceoff (150 seconds normally), so a full presentation on low-resource
+copies can progress without the rig forcing it forward. The existing shared
+stuck-presentation fallback remains active; inspect the gate log to distinguish
+it from natural completion. Raw digests are retained as `probe_p<N>.csv` beside
+the comparisons, so later runs cannot erase the evidence.
 
 ## 1. Rules (`AGENTS.md`)
 
@@ -156,7 +277,7 @@ Verdicts written to `summary.txt` (only the checks that apply to the chosen mode
 - `-ToEnd` or `-SwitchAt`, only when p1 and p2 both wrote a probe digest (`NHL_PROBE=1` in `-Env`; without it these two
   verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`:
   identical on every tick, or its `differing ticks from kickoff: 0` line, which counts every tick, also in a run that
-  began before kickoff or past the 40 runs it prints; `three_humans.ps1` uses the same line)
+  began before kickoff or past the 40 runs it prints)
   and `[sync-check] ran, nothing differed or out of step` (the last `[sync-check] N records ... M differed` line of each copy,
   plus any `[sync-check] record ... out of step` line).
 - `-SwitchAt`: `switch mid-match (slot b up, redirect, slot a draining)`, `Player<N> scorebug notice` (x2),
@@ -331,6 +452,7 @@ Several need `tools\blazeserver` built first (`dotnet build tools/blazeserver/Bl
 | `test_result_trust.ps1/.cs` | `ReportTrust` (who may report a game, club games' agreement) and `ResultQueue` (result posts retried with one Idempotency-Key, kept on disk while the match server is down): `ReportLines.cs`, `ReportTrust.cs`, `ResultQueue.cs` | |
 | `test_slots.ps1/.cs` (`RedirectTargets`, `Outdated`, `Drain`, `Header`) | blue/green slots in `Slots.cs`: redirect target file, outdated list and refusals, drain steps/exit, slot header | no db/network/Program |
 | `test_sync_vote.ps1/.cs` | `ZamboniDedicated/SyncVote.cs`: who is out of step, when a player is dropped (NLog and the packet class stubbed) | |
+| `test_sync_departures.ps1/.cs` | Full relay over UDP: six clients start, three leave with a vote pending, three continue beyond its timeout; both tick clocks | `-Out` keeps compiled runner, transcripts and tick logs (default `out/sync-departures`) |
 | `test_tick_clock.ps1/.cs` (`-Bench`, `-Clocks 50`, `-Seconds 20`, `-Loaders 4`) | `ZamboniDedicated/TickClock.cs`; `-Bench` (`tools/bench_tick_clock.cs`) runs old and new clocks under load per GC setting (~3 min) | 30 Hz period |
 | `test_managed_relay_smoke.ps1` (PowerShell only, no `.cs`) | `ZamboniDedicated --managed` on loopback: builds the relay (`dotnet build` Debug), checks its stdout events and exit codes for bad arguments, join/stop, stdin EOF and a taken UDP port | sets `NHL_DEDICATED_BIND=127.0.0.1` for the relay |
 | `test_orchestrator_e2e.ps1/.cs` (`Run`, `RunLink`, `RunDrain`) | E2E of `rinkside-node` (Rust) with real managed `ZamboniDedicated` relays on loopback via ZProtocol, then over the node link against Blaze's `NodeLink.cs` (a crashed relay and a killed node void their games; no forfeit stands), a drain deploy with two nodes, and a tick log shipped to `tools/matchserver/matchserver.py` | builds BlazeServer and `rinkside-node` itself; uses TCP 47737, 47740, 47741, 47870 and UDP 47600-47609 on 127.0.0.1; args to the .cs `<node exe> <relay exe> <scratch> <matchserver.py>` |
@@ -483,9 +605,36 @@ Not read in detail (scope note): the bodies of the renderer-investigation script
 
 ## 13. Writing a new rig (what the existing ones agree on)
 
+New rigs should use `scripts/rig/Rig.psm1` (`Import-Module ... -DisableNameChecking`), which does steps 1, 3 and 5
+below and adds: every `Until`/`Pause-Rig` poll first checks each `Add-RigCopy` copy for process exit, `[FATAL]`,
+`[sync-check]`/`[sync-vote]` desync lines and (with `-QuietSec`) a silent log, and the crash folder (`<exe>\logs`) for a
+new `crash_*.txt` (copied to `<Out>\crashes`, summarised with its exception and guest function); `Complete-Rig` writes the
+verdict block and `result.json` (checks, problems, crashes, steps, build hash, seed, `NHL_*`/`RINKSIDE_*` env with secrets
+hidden) and returns the exit code (0 pass, 1 fail, 2 `-Setup` failure). The lock path comes from `-Lock`, else
+`RINKSIDE_RIG_LOCK`, else `D:\rinkside-wt\game-run.lock`; the lock holds `pid=... rig=... started=...`, and one whose owner
+process is gone is removed (an older rig's empty lock still counts as held). The failure modes it covers are listed in
+its header and pinned by `scripts/rig/test_rig.ps1`.
+
 1. Take the game-run lock (create exclusively, retry every 15 s) and release it in `finally` once the games and servers are stopped.
 2. Start servers with `online_test.ps1` and copies with `online_local.ps1 -DevPad` (pad files in `out\online-local\p<N>\pad.txt`).
 3. Wait on log lines (`LogMatch`), never fixed sleeps, except where a screen cannot be detected; time-box every wait (`Until`).
 4. Drive with dev-pad commands; use `shot <name>` after every step and on timeout; use `mark <text>` for things a log scan must find.
 5. Record `Say` lines with elapsed seconds, `Verdict` lines per check, a final `result: PASS|FAIL`, and copy logs/screenshots/digests to `-Out`. That folder is the verifiable artifact required by `AGENTS.md`.
 6. Always stop everything in `finally` (`online_test.ps1 -Stop`) and check for leftover `nhllegacy` and server processes.
+
+Team Play retains the raw queue-index comparison, with an explicit initial offset
+only when opening C1 logs match in ordinal/sequence. Its verdict uses
+`tools/digest_compare.py --live-game-time`: live rows keyed by native AD+0xA8,
+at least 30 common game ticks and identical full hashes on every common tick.
+Local queue offsets can change during native frame alignment, so they are not
+reliable match-wide identities. Raw CSVs are retained. Any failed verdict exits
+nonzero. Comparing all common live state also catches mismatches starting before
+the first observed kickoff; it does not use the old DIFFER-run-start filter.
+
+For low-resource light rigs, `NHL_TEST_START_DELAY_MS=<0..10000>` optionally
+staggers renderer launches (`scripts/online_local.ps1`); zero/unset keeps the
+normal launch behavior. The November 26 runner uses 2000 ms.
+
+`three_humans.ps1` waits for that actual-live marker on every client (up to
+180 seconds after faceoff entry, within the total budget) before starting
+`-PlaySeconds`. Faceoff countdown time is excluded from the gameplay period.

@@ -21,7 +21,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     public const int GamesPerSeason = 10;
     public const int Divisions = 10;
     public const int PointsWin = 2, PointsOvertimeLoss = 1, PointsTie = 1, PointsLoss = 0;
-    private const string SettingKey = "HutSeason";
+    public const string SettingKey = "HutSeason";
 
     public SportsSeasonsComponent() : base(ZamboniCommonComponents.Bases.SportsSeasonsComponentBase.Id, ZamboniCommonComponents.Bases.SportsSeasonsComponentBase.Name)
     {
@@ -90,6 +90,66 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     public Task<RecentGames> GetRecentGamesAsync(SeasonMemberRequest request, BlazeRpcContext context)
     {
         return Task.FromResult(new RecentGames { mGames = new List<int>() });
+    }
+
+    // How many clubs each division holds: the Leaderboards item's World Table draws it (the
+    // hub asks for it too). Every HUT club counts, one with no season game yet in the bottom
+    // division, where it starts.
+    [BlazeCommand((ushort)SportsSeasonsComponentCommand.getDivisionSizes)]
+    public async Task<DivisionSizes> GetDivisionSizesAsync(DivisionSizesRequest request, BlazeRpcContext context)
+    {
+        var sizes = new SortedDictionary<int, int>();
+        for (var id = 1; id <= Divisions; ++id) sizes[id] = 0;
+        foreach (var club in await Standings())
+            if (sizes.ContainsKey(club.Season.Division)) sizes[club.Season.Division]++;
+        return new DivisionSizes { mDivisionSizes = sizes };
+    }
+
+    // A HUT club in the standings: its name, this season's record and its all-time one.
+    public record Standing(long UserId, string Name, Record Season, int Wins, int Losses, int OvertimeLosses);
+
+    // Every HUT club (hut_gamer_info: made at its first visit), best first: the top division
+    // first, then season points, goal difference and all-time wins.
+    public static async Task<List<Standing>> Standings()
+    {
+        var all = new List<Standing>();
+        if (!Program.Database.isEnabled) return all;
+        var seasons = new Dictionary<long, Record>();
+        foreach (var (userId, json) in await Database.GetUserSettingForAll(SettingKey))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<Record>(json) is { } record) seasons[userId] = record;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        try
+        {
+            await using var conn = new Npgsql.NpgsqlConnection(Database.ConnectionString);
+            await conn.OpenAsync();
+            // hut_general_info.stats: index 8 wins, 9 losses, 10 OTL (HutHelper.IncrementGeneralInfo;
+            // SQL arrays count from 1).
+            await using var cmd = new Npgsql.NpgsqlCommand(
+                "SELECT g.user_id, COALESCE(NULLIF(g.team_name, ''), g.user_id::text), " +
+                "COALESCE(i.stats[9], 0), COALESCE(i.stats[10], 0), COALESCE(i.stats[11], 0) " +
+                "FROM hut_gamer_info g LEFT JOIN hut_general_info i ON i.user_id = g.user_id", conn);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var id = reader.GetInt64(0);
+                all.Add(new Standing(id, reader.GetString(1), seasons.GetValueOrDefault(id) ?? new Record(),
+                    reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4)));
+            }
+        }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "42P01")
+        {
+            // HUT's tables are not there (Hockey Ultimate Team off): no clubs.
+        }
+        return all.OrderBy(c => c.Season.Division).ThenByDescending(c => c.Season.Points)
+            .ThenByDescending(c => c.Season.GoalsFor - c.Season.GoalsAgainst).ThenByDescending(c => c.Wins)
+            .ThenBy(c => c.UserId).ToList();
     }
 
     [BlazeCommand((ushort)SportsSeasonsComponentCommand.registerMember)]
@@ -247,6 +307,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
         SportsSeasonsComponentCommand.getCurrentSeasonInfo => typeof(SeasonMemberRequest),
         SportsSeasonsComponentCommand.getOverallSeasonInfo => typeof(SeasonMemberRequest),
         SportsSeasonsComponentCommand.getRecentGames => typeof(SeasonMemberRequest),
+        SportsSeasonsComponentCommand.getDivisionSizes => typeof(DivisionSizesRequest),
         _ => typeof(NullStruct)
     };
 
@@ -256,6 +317,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
         SportsSeasonsComponentCommand.getCurrentSeasonInfo => typeof(CurrentSeasonInfo),
         SportsSeasonsComponentCommand.getOverallSeasonInfo => typeof(CurrentSeasonInfo),
         SportsSeasonsComponentCommand.getRecentGames => typeof(RecentGames),
+        SportsSeasonsComponentCommand.getDivisionSizes => typeof(DivisionSizes),
         _ => typeof(NullStruct)
     };
 
@@ -365,6 +427,19 @@ public struct SeasonConfig
     [TdfMember("TROL")] public List<SeasonTrophy> mTrophies;
     [TdfMember("ULA")] public bool mUseLeagueAsset;
     [TdfMember("UREW")] public bool mUseRewards;
+}
+
+// GetDivisionSizesRequest / Response (the game's member tables at 0x82161BEC, 0x82161BF8).
+[TdfStruct]
+public struct DivisionSizesRequest
+{
+    [TdfMember("SID")] public int mSeasonId;
+}
+
+[TdfStruct]
+public struct DivisionSizes
+{
+    [TdfMember("DMAP")] public SortedDictionary<int, int> mDivisionSizes;  // division id -> clubs
 }
 
 [TdfStruct]

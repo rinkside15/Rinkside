@@ -35,6 +35,7 @@
 #include "src/live_score.h"
 #include "src/menu_probe.h"
 #include "src/voice.h"
+#include "src/vote_kick.h"
 
 namespace {
 // Unfocused windows can be throttled by Windows and the GPU driver, so frame
@@ -480,7 +481,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_DownArrow) || key(ImGuiKey_S)) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
     if (key(ImGuiKey_LeftArrow) || key(ImGuiKey_A)) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
     if (key(ImGuiKey_RightArrow) || key(ImGuiKey_D)) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
-    if (key(ImGuiKey_Enter) || key(ImGuiKey_KeypadEnter) || key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
+    if (key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
     if (key(ImGuiKey_Escape) || key(ImGuiKey_Backspace)) b |= X_INPUT_GAMEPAD_B;
     if (key(ImGuiKey_X)) b |= X_INPUT_GAMEPAD_X;
     if (key(ImGuiKey_Y)) b |= X_INPUT_GAMEPAD_Y;
@@ -1636,16 +1637,53 @@ void NhlEnhancementsDialog::DrawMatchTab() {
   rinkside::Note(vs.team_only ? "Muting a player silences their voice and hides their chat messages. In EASHL you "
                                 "hear your own team only."
                               : "Muting a player silences their voice and hides their chat messages.");
-  auto row = [](const nhl::voice::Member& m) {
+  // Vote kick (Online Team Play, src/vote_kick.h): the vote going on, and a Kick button per player.
+  const nhl::vote_kick::State vk = nhl::vote_kick::Get();
+  if (vk.active) {
+    rinkside::Section("Vote kick");
+    char help[160];
+    std::snprintf(help, sizeof(help), "Started by %s. %d of %d voted yes, %d s left.%s", vk.starter.c_str(), vk.yes,
+                  vk.needed, vk.seconds, vk.mine == 1 ? " You voted yes." : vk.mine == 2 ? " You voted no." : "");
+    const std::string label = "Kick " + vk.target + "?";
+    const float w = rinkside::ButtonWidth("Yes") + U(8) + rinkside::ButtonWidth("No");
+    RowBegin(label.c_str(), help, w);
+    ImGui::BeginDisabled(vk.mine != 0);
+    if (rinkside::Button("Yes", rinkside::Kind::Solid, ImVec2(rinkside::ButtonWidth("Yes"), 0)))
+      nhl::vote_kick::Vote(true);
+    ImGui::SameLine(0, U(8));
+    if (rinkside::Button("No", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("No"), 0)))
+      nhl::vote_kick::Vote(false);
+    ImGui::EndDisabled();
+    RowEnd();
+  } else if (vk.available) {
+    rinkside::Note("Kick starts a vote: the player is removed when everyone else votes yes (F8 yes, F9 no).");
+  }
+  static const std::string self = [] {
+    const char* v = std::getenv("NHL_PROFILE_NAME");
+    return std::string(v ? v : "");
+  }();
+  auto row = [&vk](const nhl::voice::Member& m) {
     const char* state = m.muted     ? "Muted: no voice or chat messages."
                         : m.talking ? "Talking now."
                         : m.voice   ? "Voice chat on."
                                     : "Voice chat off.";
-    RowBegin(m.name.c_str(), state, rinkside::ButtonWidth("Unmute"));
+    const bool kick = vk.available && !(self.size() == m.name.size() &&
+                                        std::equal(self.begin(), self.end(), m.name.begin(), [](char a, char b) {
+                                          return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b));
+                                        }));
+    const float kick_w = kick ? U(8) + rinkside::ButtonWidth("Kick") : 0.0f;
+    RowBegin(m.name.c_str(), state, rinkside::ButtonWidth("Unmute") + kick_w);
     ImGui::PushID(m.name.c_str());
     if (rinkside::Button(m.muted ? "Unmute" : "Mute", m.muted ? rinkside::Kind::Solid : rinkside::Kind::Line,
                          ImVec2(rinkside::ButtonWidth("Unmute"), 0)))
       nhl::voice::SetMuted(m.name, !m.muted);
+    if (kick) {
+      ImGui::SameLine(0, U(8));
+      ImGui::BeginDisabled(vk.active);
+      if (rinkside::Button("Kick", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("Kick"), 0)))
+        nhl::vote_kick::Start(m.name);
+      ImGui::EndDisabled();
+    }
     ImGui::PopID();
     RowEnd();
   };

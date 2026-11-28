@@ -27,6 +27,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 | SIGABRT guest-context tap (`nullcall_ctx.txt`) | `src/diag_hooks.cpp`, `AbortContextTap` (installed at static init; superseded by `crash_report.cpp` when that is installed, see "crash_report") |
 | Player crash reports (`logs/crash_<UTC>.txt`) | `src/crash_report.cpp`, `nhl::crash::Install` |
 | Menu latency / pacing event log | `src/menu_probe.cpp`, `src/menu_probe.h` (`NHL_MENU_PROBE`) |
+| Online match loading stalls before the first A tick | `src/online/versus_repeat.cpp`, `sub_828AD300`: `[match-load]` stage/pass/wait log, enabled during online-game loading; unchanged native gate result, ten-second wait updates |
 | Engine tunable (`gXxx`) catalog and live values | `src/tunable_registry_dump.h` (`NHL_DUMP_TUNABLES`, `NHL_DUMP_TUNABLES_RUNTIME`) |
 | Overall-rating weight dump, guest image dump, anim scan | `src/nhllegacy_app.h` `LaunchModule` (`NHL_DUMP_OVERALL_WEIGHTS`, `NHL_DUMP_IMAGE`, `NHL_ANIM_DECODE`) |
 | Favourite-team TV tile bridge + trace | `src/favorite_team_probe.cpp` (`NHL_FAVORITE_TILE_TRACE`) |
@@ -259,6 +260,18 @@ Env vars and their syntax:
   of the first character of copies found in the watch slots `NHL_WATCH` leaves free; each distinct call chain that reads
   it is logged once (`[watch-text] <addr> read by <chain>`, up to 400). Mirrors of an already-watched copy
   (`(guest & 0x1FFFFFFF)` equal) are skipped. `NHL_WATCH_TEXT_AFTER=<s>` delays the first search (default 5 s; search then repeats every 3 s).
+  One field of a record found by its name (e.g. a player's rights byte):
+  - `NHL_WATCH_TEXT_AT=<n>` (decimal, may be negative) watches the byte n bytes from the text instead of its first
+    character, and takes only copies followed by a 0 byte (a padded name field);
+  - `NHL_WATCH_TEXT_UPPER_AT=<n>` also needs a capital letter n bytes from the text (a player object's birthplace after
+    his last name, where a database row has numbers);
+  - `NHL_WATCH_TEXT_EVERY_MS=<ms>` searches again that often (default 3000; a search slows the game: 700 is about the
+    least the menus still take presses at);
+  - `NHL_WATCH_TEXT_NEW=1` leaves the copies of the first search alone and watches only later ones.
+  Used for the Be a GM rights bug (docs/bagm-32-teams.md): `NHL_WATCH_TEXT=Scanlin;NHL_WATCH_TEXT_AT=98;NHL_WATCH_TEXT_UPPER_AT=25`
+  watches a player object's rights (+123; the last name is at +25). For a heap array of player objects, `NHL_WATCH=*<pointer>+<offset>:1`
+  on the array pointer (the league's players: records at `0xBFB2EB60 + 8`, 556 bytes each, slot = player id) followed
+  one player through a whole league set-up.
 - `NHL_WATCH_READS_LATER=1`: keep the watch machinery running so probes can add addresses later via
   `nhl::dev::WatchReads(guest, len)`. (No caller of `WatchReads` exists in `src/` in this checkout; it is an API for
   ad-hoc probes.)
@@ -521,3 +534,15 @@ UI/front end timing only.
 | `tunable_registry.*`, `tunable_values_runtime.*`, `tunables_catalog.json`, `overall_weights_*.txt`, `guest_image_dump.bin`, `anim_scan_report.txt` | startup dump modes (`NHL_DUMP_*`, `NHL_ANIM_DECODE`) |
 | `NHL_MIX_DUMP` / `NHL_MIX_STAMPS` / `NHL_VOICE_DUMP` / `NHL_AUDIO_GAINLOG` paths | `src/audio_probe.cpp` |
 | `replay_frame.png`, `live_frame.png`, `gpu_trace/...` | renderer capture and replay modes ([env-vars.md](env-vars.md), [../renderer.md](../renderer.md)) |
+
+`NHL_PROBE_INPUT_TRACE=1` with `NHL_PROBE=1` logs `[probe-input]` for the
+first 32 live A ticks per match: AD+0xA8 game time, local record index, main-RNG
+state hash and the current 0xFC-byte OCUQ record in hex. It is read-only and
+bounded; off by default. Use it to distinguish differing consumed inputs from
+state drift when opening archives and placement already agree. Raw bytes include
+record header/counts as well as flags/pads, so compare their layout before treating
+a byte difference as gameplay input divergence.
+
+With `NHL_PROBE=1`, `[probe] live play started at index ... game time ...` marks
+actual GAME_ON with physics active, rather than the earlier faceoff entry.
+The E2E rigs use this to avoid empty gameplay coverage on slow-rendering clients.

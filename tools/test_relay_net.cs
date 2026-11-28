@@ -4,7 +4,7 @@ using System.Linq;
 using ZamboniDedicated.Protocol;
 using ZamboniGameServerProvider;
 
-// Relay loss handling, lobby fragments and port use: LobbyFragmentGrouper, PortPool.
+// Relay loss handling, lobby fragments, port use and the load deadline: LobbyFragmentGrouper, PortPool, LoadDeadline.
 // "off" runs the lobby case through the relay as it forwards with NHL_DEDICATED_LOBBY_GROUP
 // unset (each fragment as it arrives), which must fail.
 internal static class RelayNetTests
@@ -86,6 +86,14 @@ internal static class RelayNetTests
         pool.Return(17602);
         Check(pool.InUse == 7 && pool.TryTake(out _, out repeat) && repeat, "the alert did not re-arm below 80 %");
         Check(new PortPool(17600, 17600).Capacity == 0 && !new PortPool(17600, 17600).TryTake(out _, out _), "an empty range gave a port");
+
+        // Loading: no deadline before the first game loaded, then LimitMs for the rest.
+        var load = new LoadDeadline();
+        Check(!load.Expired(1_000_000), "expired before any game loaded");
+        load.Ready(1000);
+        load.Ready(5000);
+        Check(!load.Expired(1000 + LoadDeadline.LimitMs - 1), "expired early");
+        Check(load.Expired(1000 + LoadDeadline.LimitMs), "a later ready moved the deadline, or it never expired");
 
         Console.WriteLine("Relay net tests passed");
     }

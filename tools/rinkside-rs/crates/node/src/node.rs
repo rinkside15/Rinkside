@@ -574,6 +574,15 @@ impl Node {
         relay::send(&ctl, &json!({"cmd": "revoke", "name": name}));
     }
 
+    /// Vote kick: the game's relay drops the player in this slot (as its lag kick). No reply.
+    pub fn kick(&self, uuid: &str, slot: u8) {
+        let ctl = match lock(&self.state).live(uuid) {
+            Some((_, Instance { run: Run::Relay(r), .. })) => r.ctl.clone(),
+            _ => return,
+        };
+        relay::send(&ctl, &json!({"cmd": "kick", "slot": slot}));
+    }
+
     /// Forwards a leave to Blaze as ZProtocol 5. 5 s timeout, no retry (parity).
     pub fn on_player_leaving(&self, port: u16, slot: u8) {
         let Some((blaze, guid, tags)) = lock(&self.state)

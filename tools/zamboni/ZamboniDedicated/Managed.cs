@@ -88,6 +88,10 @@ internal static class Managed
                     server.RevokeObserver(command.Name);
                     Emit(ManagedEvent.Revoked(command.Name));
                     break;
+                case ManagedCommandKind.Kick:
+                    server.KickByVote(command.Slot);
+                    Emit(ManagedEvent.Kicked(command.Slot));
+                    break;
                 default:
                     Emit(ManagedEvent.Error(command.Error));
                     break;

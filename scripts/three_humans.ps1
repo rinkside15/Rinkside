@@ -33,6 +33,17 @@
 #                    (as a player who joined at the end). (Pressing nothing at all leaves him out of the match.)
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
+#   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
+#                    watch them to the end. Only Player1's copy may log "skipped here". Without this
+#                    switch all three skip. Either way no stoppage after the opening faceoff may wait for
+#                    the story barrier's 30 s fallback.
+#   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
+#                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
+#                    With -OnlyP1Skips only Player1 presses.
+#   -VoteKick yes|no 15 s into play Player1 types "/kick Player3" in chat (src/vote_kick.h); Player2 answers
+#                    (NHL_VOTE_KICK_AUTO). yes: Blaze and the relay must drop Player3, whose copy must say it
+#                    was voted out, and Players 1 and 2 must play on identical. no: the vote must fail and
+#                    Player3 must stay in the match.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -54,11 +65,14 @@ param(
     [switch]$PlayerRoom,
     [switch]$RoomPassword,
     [int]$MatchCount = 1,
+    [switch]$OnlyP1Skips,
+    [switch]$SkipStoppages,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
     [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
-    [string]$Sides = "L,L,R"
+    [string]$Sides = "L,L,R",
+    [ValidateSet("", "yes", "no")][string]$VoteKick = ""
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -128,6 +142,32 @@ function Press([int[]]$who, [string]$button, [string]$handled) {
         }
     }
 }
+# What a copy's window shows, RinkSide's overlay (the vote kick panel) included: the pad's "shot"
+# has only the game's own picture. <Out>\p<N>_win_<name>.png
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class ThWin {
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+}
+"@
+function WindowShots([string]$name) {
+    foreach ($n in 1..3) {
+        try {
+            $h = (Get-Process -Id $pids[$n] -ErrorAction Stop).MainWindowHandle
+            $r = New-Object ThWin+RECT
+            if ($h -eq 0 -or -not [ThWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { continue }
+            $bmp = New-Object Drawing.Bitmap $r.R, $r.B
+            $g = [Drawing.Graphics]::FromImage($bmp)
+            $dc = $g.GetHdc()
+            [ThWin]::PrintWindow($h, $dc, 3) | Out-Null
+            $g.ReleaseHdc($dc); $g.Dispose()
+            $bmp.Save((Join-Path $Out "p$($n)_win_$name.png")); $bmp.Dispose()
+        } catch { }
+    }
+}
 function Shots([string]$name) { foreach ($n in 1..3) { Send $n @("shot p_$name") } }
 function Down { @(1..3 | Where-Object { (LogMatch (LogOf $_) "\[FATAL\]") -or -not (Get-Process -Id $pids[$_] -ErrorAction SilentlyContinue) }) }
 
@@ -152,11 +192,22 @@ function LeaveMatchAll {
     foreach ($n in 1..3) {
         $back[$n] = LogSize $n
         for ($try = 1; ; $try++) {
-            # A short tap can fall between the light copies' frames: hold it, and again until the menu shows.
+            # A tap, as otp_match.ps1 does (a 400 ms hold never opened the online pause menu in a
+            # match, 2026-11-23), and again until the menu shows. A stoppage as a player pauses makes
+            # it the game's shared pause instead (full pause screen for both teams, ~30 s, the menu
+            # never opens): wait that out and try again.
             $at = LogSize $n
-            for ($press = 1; (LogFrom $n $at) -notmatch "Flow menu change: true"; $press++) {
+            $menu = "\[asset-open\] \S*\\limitedpausemenu\.big|Flow menu change: true"
+            $shared = "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|"
+            for ($press = 1; (LogFrom $n $at) -notmatch $menu; $press++) {
                 if ($press -gt 6) { Shots "99_stuck"; throw "Player$n's pause menu never opened" }
-                Send $n @("START 400", "wait 1500", "shot p_05_pause_$press")
+                if ((LogFrom $n $at) -match $shared) {
+                    Say "a stoppage made it the shared pause: waiting it out"
+                    Until "the shared pause ended" 45 { (LogFrom $n $at) -match "$shared[\s\S]*Handle_OnlineOverlay :: sAction = HIDE" }
+                    Pause 3
+                    $at = LogSize $n
+                }
+                Send $n @("START", "wait 1500", "shot p_05_pause_$press")
                 Pause 4
             }
             Say "Player$n in the pause menu"
@@ -184,9 +235,12 @@ try {
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"   # the screens the steps wait for
     $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\online_local.ps1)
+    $env:NHL_LIVE_SCORE_LOG = "1"    # "[live-score]" lines: the period must never go back
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
+    # Player2 answers Player1's vote 8 s after it comes in (Player3 is its target), so the panel can be captured.
+    if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "${VoteKick}:8" }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
@@ -221,6 +275,7 @@ try {
     }
     Until "all at the welcome" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
     Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
+    Pause 2   # Flow announces the screen before its intro accepts the first DOWN.
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
     # -Private: Players 2 and 3 wait in the main menu for Player1's invites.
     # -InviteInRoom: they wait in the room instead, as players in a lobby room do.
@@ -380,7 +435,9 @@ try {
             Send 2 @("A"); if (-not $P3Idle) { Send 3 @("A") }   # captains: Ready Team
             Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 $(if ($P3Goalie) { 'G' } else { 'C' })), captains ready"
         }
-        $end = $clock.Elapsed.TotalSeconds + 150; $skip = 0; $loaded = $false; $played = $false
+        # With a single voter the full presentation runs. Low-resource copies can
+        # render it below realtime, so give that case more time without advancing it.
+        $end = $clock.Elapsed.TotalSeconds + $(if ($OnlyP1Skips) { 360 } else { 150 }); $skip = 0; $loaded = $false; $played = $false
         while ($clock.Elapsed.TotalSeconds -lt $end) {
             $down = Down
             if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
@@ -390,18 +447,95 @@ try {
             # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
             $onIce = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -match "\[lineup\] first faceoff" })
             if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
-            if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in 1..3) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
+            if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
             Pause 1
         }
+        # Faceoff entry precedes the puck drop. Slow rendering can spend the
+        # entire old play budget in that countdown, yielding no live samples.
+        $live = $false
+        if ($played) {
+            $liveEnd = [Math]::Min($Budget - $PlaySeconds - 5, $clock.Elapsed.TotalSeconds + 180)
+            while ($clock.Elapsed.TotalSeconds -lt $liveEnd -and -not (Down).Count) {
+                $live = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -notmatch '\[probe\] live play started' }).Count -eq 0
+                if ($live) { Say "live play started on every copy"; break }
+                Start-Sleep -Seconds 1
+            }
+        }
+        Verdict "every copy reached live play" $live
         # Play on (the copies skate their CPUs and humans with no input) and stay identical.
-        $playEnd = $clock.Elapsed.TotalSeconds + $(if ($played) { $PlaySeconds } else { 0 })
-        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) { Start-Sleep -Seconds 1 }
+        $playEnd = $clock.Elapsed.TotalSeconds + $(if ($live) { $PlaySeconds } else { 0 })
+        # -SkipStoppages: every copy presses A every 2 s, as players skip each replay and story
+        # (0.31.5 then froze ~30 s at almost every stoppage). In live play A is a pass.
+        $press = 0
+        $voteAt = if ($VoteKick -and $live) { $clock.Elapsed.TotalSeconds + 15 } else { -1 }
+        $voteFrom = @{}
+        $shotAt = -1; $passShotAt = -1
+        while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
+            if ($shotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $shotAt) { WindowShots "vote"; $shotAt = -1 }
+            if ($passShotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $passShotAt) { WindowShots "vote_result"; $passShotAt = -1 }
+            if ($voteAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $voteAt) {
+                foreach ($n in 1..3) { $voteFrom[$n] = LogSize $n }
+                Say "Player1 starts a vote to kick Player3 (Player2 answers $VoteKick)"
+                Send 1 @("say /kick Player3")
+                $voteAt = -1
+                $shotAt = $clock.Elapsed.TotalSeconds + 4
+                $passShotAt = $clock.Elapsed.TotalSeconds + 11
+                $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 30)
+            }
+            if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
+            Start-Sleep -Seconds 1
+        }
         $down = Down
         Shots "04_end"
         Pause 2
         Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
+        if ($VoteKick) {
+            $v = @{}; foreach ($n in 1..3) { $v[$n] = if ($voteFrom.Count) { LogFrom $n $voteFrom[$n] } else { "" } }
+            Verdict "the vote reached Player2" ($v[2] -match "\[vote-kick\] Player1 started a vote to kick Player3") ((($v[2] -split "`n") | Select-String "vote-kick") -join " | ")
+            Verdict "Player2 answered $VoteKick" ($v[2] -match "\[vote-kick\] voted $VoteKick on Player3")
+            Verdict "Player3 sees the vote on itself (no ballot)" ($v[3] -match "started a vote to kick Player3 \(this player\)" -and $v[3] -notmatch "\[vote-kick\] voted")
+            if ($VoteKick -eq "yes") {
+                Verdict "Blaze: the players voted Player3 out" (Blaze "the players voted Player3 out")
+                Verdict "relay: VOTEKICK Player3's slot" (Blaze "the other players voted them out")
+                Verdict "Player3's copy was told it was voted out" ($v[3] -match "\[vote-kick\] Player3 was voted out \(this player\)")
+                Verdict "Player1's copy saw Player3 voted out" ($v[1] -match "\[vote-kick\] Player3 was voted out")
+                Verdict "Player1 and Player2 still playing after the kick" (@(1, 2 | Where-Object { (LogFrom $_ $voteFrom[$_]) -match "\[probe\]" }).Count -eq 2)
+            } else {
+                Verdict "Blaze: the vote failed on a no" (Blaze "vote to kick Player3 failed: someone voted no")
+                Verdict "Player1's copy saw the vote fail" ($v[1] -match "\[vote-kick\] vote to kick Player3 failed")
+                Verdict "Player3 not kicked" (-not (Blaze "the other players voted them out") -and $v[3] -notmatch "voted out")
+            }
+        }
         Verdict "All players are done loading" $loaded
         Verdict "play started" $played
+        foreach ($n in 1..3) {
+            $presentation = LogFrom $n $mFrom[$n]
+            # After the opening faceoff no stoppage may wait out the story barrier's 30 s fallback
+            # (0.31.5 did after almost every stoppage: "fallback, busy slots 000" after a skipped story).
+            # The pre-game story may: copies finish loading apart.
+            $opening = $presentation.IndexOf("[story-barrier] SYNCHING: all players entered")
+            $afterOpening = if ($opening -ge 0) { $presentation.Substring($opening) } else { "" }
+            $fallbacks = [regex]::Matches($afterOpening, '\[story-barrier\] (\w+): local ready[^\r\n]*\(fallback')
+            # The period never goes back (0.31.5/0.31.6: the first faceoff after each intermission
+            # loaded the 1st period's opening checkpoint: period, score and clock back to the start).
+            $order = @{ "1st" = 1; "2nd" = 2; "3rd" = 3; "OT" = 4; "SO" = 5 }
+            $periods = @([regex]::Matches($presentation, '\[live-score\] [^\r\n]*\((1st|2nd|3rd|OT|SO)[ )]') | ForEach-Object { $_.Groups[1].Value })
+            $back = @(for ($i = 1; $i -lt $periods.Count; $i++) { if ($order[$periods[$i]] -lt $order[$periods[$i - 1]]) { "$($periods[$i - 1]) > $($periods[$i])" } })
+            Verdict "Player${n}: the period never goes back" ($back.Count -eq 0) "periods seen: $(($periods | Select-Object -Unique) -join ', ')$(if ($back.Count) { "; went back: $($back -join ', ')" })"
+            # The faceoff agreement may only swap in a checkpoint of the same faceoff (take ticks
+            # close); one from earlier in the match is the reset itself.
+            $stale = @([regex]::Matches($presentation, 'take tick (\d+) vs (\d+)\): loading the first copy') |
+                Where-Object { [Math]::Abs([double]$_.Groups[1].Value - [double]$_.Groups[2].Value) -gt 60000 } |
+                ForEach-Object { "$($_.Groups[1].Value) vs $($_.Groups[2].Value)" })
+            Verdict "Player${n}: no faceoff loads a checkpoint from another part of the match" ($stale.Count -eq 0) $(if ($stale.Count) { "take ticks $($stale -join ', ')" })
+            Verdict "Player${n}: no stoppage waits for the 30 s fallback" ($opening -ge 0 -and $fallbacks.Count -eq 0) `
+                $(if ($opening -lt 0) { "no opening SYNCHING" } elseif ($fallbacks.Count) { "$($fallbacks.Count) fallback(s): $(($fallbacks | ForEach-Object { $_.Groups[1].Value }) -join ', ')" })
+            if ($OnlyP1Skips) {
+                # A skip ends only the skipper's own presentation (it publishes Busy without In).
+                $skipped = $presentation -match '\[story-barrier\].*: skipped here at index'
+                Verdict "Player${n}: expected skipper" ($skipped -eq ($n -eq 1))
+            }
+        }
         # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
@@ -457,16 +591,34 @@ try {
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue
     # The copies' per-tick digests, each against Player1's, from kickoff (tools\digest_compare.py).
     $digests = @(1..3 | ForEach-Object { Get-ChildItem (Join-Path $ol "p$_") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 })
+    foreach ($n in 1..3) {
+        $digest = Get-ChildItem (Join-Path $ol "p$n") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($digest) { Copy-Item -LiteralPath $digest.FullName -Destination (Join-Path $Out "probe_p$n.csv") -Force }
+    }
     if ($ok -and @($digests | Where-Object { $_ }).Count -eq 3) {
         foreach ($n in 2, 3) {
             $file = Join-Path $Out "digest_p1_p$n.txt"
-            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName | Set-Content $file
-            $text = Get-Content $file
-            $first = $text | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
-            # No differing tick at or after kickoff (digest_compare counts every one).
-            $fromKick = $text | Select-String -Pattern "differing ticks from kickoff: (\d+)" | Select-Object -First 1
-            $same = [bool]($text -match "identical on every") -or ($fromKick -and [int]$fromKick.Matches[0].Groups[1].Value -eq 0)
-            Verdict "Player1 and Player$n identical from kickoff ($(Split-Path $file -Leaf))" $same $(if ($first) { $first.Line })
+            # Queue removals can differ during SYNCHING. Align only when the
+            # opening checkpoints identify the same faceoff and wire record.
+            $pattern = '\[c1\] captured: X (\d+) \(seq (\d+)\).* ordinal (\d+) '
+            $a = Get-Content (Join-Path $Out 'nhllegacy_p1.log') | Select-String $pattern | Select-Object -First 1
+            $b = Get-Content (Join-Path $Out "nhllegacy_p$n.log") | Select-String $pattern | Select-Object -First 1
+            $offset = 0
+            if ($a -and $b -and $a.Matches[0].Groups[2].Value -eq $b.Matches[0].Groups[2].Value -and
+                $a.Matches[0].Groups[3].Value -eq $b.Matches[0].Groups[3].Value) {
+                $offset = [int]$a.Matches[0].Groups[1].Value - [int]$b.Matches[0].Groups[1].Value
+            }
+            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName "--index-offset-b=$offset" | Set-Content $file
+            # X is a local removal count, and its offset can change after a
+            # native alignment frame. Keep that report, but judge actual live
+            # state by the restored native game tick, requiring useful coverage.
+            $liveFile = Join-Path $Out "digest_live_p1_p$n.txt"
+            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName --live-game-time | Set-Content $liveFile
+            $liveText = Get-Content $liveFile
+            $coverage = $liveText | Select-String 'common ticks: (\d+)' | Select-Object -First 1
+            $liveSame = $coverage -and [int]$coverage.Matches[0].Groups[1].Value -ge 30 -and
+                [bool]($liveText -match 'identical on every common tick')
+            Verdict "Player1 and Player$n identical at live game times ($(Split-Path $liveFile -Leaf))" $liveSame
         }
     } elseif ($ok) { Verdict "every copy wrote probe digests" $false }
     Verdict "run completed" $ok
@@ -474,4 +626,4 @@ try {
     Add-Content -Path $summary -Value (@("", "result: $(if ($pass) { 'PASS' } else { 'FAIL' }) in $([int]$clock.Elapsed.TotalSeconds) s") + $verdicts)
     Write-Host "[three-humans] result: $(if ($pass) { 'PASS' } else { 'FAIL' }) ($summary)"
 }
-if (-not $ok) { exit 1 }
+if (-not $ok -or -not $pass) { exit 1 }

@@ -148,6 +148,19 @@ void LogLineups(uint8_t *base, const char *why) {
       REXLOG_INFO("[lineup] {} team {}:{}", why, team, Humans(base, lineup));
 }
 
+// Every entry's raw bytes, to compare copies: a field one copy writes for itself only shows here.
+void LogLineupBytes(uint8_t *base, const char *why) {
+  const uint32_t gd = REX_LOAD_U32(kGameData);
+  if (!gd) return;
+  for (uint32_t team = 0; team < 2; ++team)
+    if (const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * team))
+      for (uint32_t e = 0; e < kEntries; ++e) {
+        std::string hex;
+        for (uint32_t i = 0; i < kEntry; ++i) hex += fmt::format("{:02X}", REX_LOAD_U8(lineup + e * kEntry + i));
+        REXLOG_INFO("[lineup] {} bytes team {} {}: {}", why, team, kPositions[e], hex);
+      }
+}
+
 // One team's lineup with every human who picked a position in that position's entry, held to its
 // player. The others keep their entry when it is free, else take the first free one (CPU entries
 // fill the rest in their order). Two humans with one position (never, the side select refuses it):
@@ -279,6 +292,7 @@ extern "C" REX_FUNC(sub_8313D6F0) {
         REXLOG_INFO("[lineup] team {} first line from its team data:{}", team, text);
         if (place) Place(base, team, lineup, line, picks);
       }
+  LogLineupBytes(base, "controller pass");
   __imp__sub_8313D6F0(ctx, base);
 }
 
@@ -286,6 +300,7 @@ extern "C" REX_FUNC(sub_8313D6F0) {
 namespace nhl::online {
 void LogLineup(uint8_t *base, const char *why) {
   LogLineups(base, why);
+  LogLineupBytes(base, why);
   // The match's own team data (u32 [0x83C1D610] + 38520 x team, sub_833B8EE0's base): its first
   // line once the match runs, to check the one read at the placement.
   if (const uint32_t teams = REX_LOAD_U32(0x83C1D610))

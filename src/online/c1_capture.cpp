@@ -10,7 +10,9 @@
 //
 // Faceoff agreement (NHL_C1_AGREE=0 turns it off): in a relay game the copy sends its checkpoint
 // before the restore and waits (at most kAgreeWaitMs) for the relay's answer, the first
-// checkpoint the relay got for that X, and loads that archive instead of its own when they
+// checkpoint for the same faceoff ordinal. Local X counters and input-header sequences
+// can differ after presentations; they remain replay metadata, not agreement keys.
+// The copy loads that archive instead of its own when they
 // differ. Why (prod 2026-11-11, 0.24.1): in 6 of ~27 Team Play games two copies loaded a
 // different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
 // exactly the copies that later went out of step, never in a clean game), so those copies played
@@ -26,6 +28,10 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 #include "src/online/c1.h"
 
@@ -35,12 +41,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <array>
+#include <cstdint>
 #include <string>
 #include <thread>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
+#include <fmt/format.h>
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
@@ -49,6 +58,7 @@
 
 REX_EXTERN(__imp__sub_8331E8A8);
 REX_EXTERN(__imp__sub_8341C8C8);
+REX_EXTERN(__imp__sub_833DEAE0);
 
 namespace {
 
@@ -61,8 +71,20 @@ constexpr uint32_t kSyncCounterBase = 0x83C19FD8;    // u32 -> +0x3C0C, +0x3C0D
 constexpr uint32_t kLocalSlot = 0x83D18BF1;          // u8
 constexpr uint32_t kInputSystem = 0x83D18BE8;        // u32: NHLInputSystem
 constexpr uint32_t kOcuq = 0x83C17054;               // u32: the OCUQ
+constexpr uint32_t kAD = 0x83C87508;                 // game state; faceoff phase at +0x48
+constexpr uint32_t kObjects = 0x83C1D318;            // u32[40]: player objects
+constexpr uint32_t kPuck = 0x83C1D274;               // u32: puck object
+constexpr uint32_t kTeamStrategy = 0x83C1D26C;       // u32[2]: TeamStrategy pointers
+constexpr uint32_t kTrajectoryOffset = 32;           // object -> body; trajectory at body+0x30
+constexpr uint32_t kTrajectoryBytes = 64;            // position/velocity/acceleration vectors
 
 constexpr int kAgreeWaitMs = 1500;
+// The relay's answer counts only from the same faceoff: same ordinal and X within this many
+// records (60 s). The ordinal (SitcomData+0x44) starts over every period; copies take one
+// faceoff within a few dozen records of each other. Keyed by the ordinal alone (0.31.5,
+// 0.31.6), the first faceoff after each intermission loaded the 1st period's opening
+// checkpoint on every copy: period, score and clock back to the start (prod 2026-11-27).
+constexpr uint32_t kAgreeMaxApart = 1800;
 
 // Faceoff agreement, on unless NHL_C1_AGREE=0.
 const bool g_agree = [] {
@@ -186,6 +208,88 @@ uint64_t Fnv(const uint8_t* p, size_t n) {
   return h;
 }
 
+// A valid address range is not enough: an allocated guest page can still be unmapped in the
+// host view. Match the guarded diagnostic reads used by diag_hooks.cpp before using REX_LOAD.
+bool GuestReadable(uint8_t* base, uint32_t address, size_t size) {
+  if (!address || address < 0x40000000u || uint64_t(address) + size > 0xFFFF0000ull) return false;
+  MEMORY_BASIC_INFORMATION mbi{};
+  const auto* host = base + address + REX_PHYS_HOST_OFFSET(address);
+  if (!VirtualQuery(host, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+      (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+  return reinterpret_cast<uintptr_t>(host) + size <= reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+}
+
+bool ReadU32(uint8_t* base, uint32_t address, uint32_t& value) {
+  if (!GuestReadable(base, address, 4)) return false;
+  value = REX_LOAD_U32(address);
+  return true;
+}
+
+uint32_t ObjectIndex(uint8_t* base, uint32_t object) {
+  for (uint32_t i = 0; i < 40; ++i) {
+    uint32_t candidate = 0;
+    if (ReadU32(base, kObjects + 4 * i, candidate) && candidate == object) return i;
+  }
+  return UINT32_MAX;
+}
+
+void LogFaceoffState(uint8_t* base, uint32_t stream_index) {
+  // FNV-1a over each valid puck/object trajectory in table order. Guest bytes stay big-endian.
+  std::array<uint8_t, 41 * kTrajectoryBytes> trajectories{};
+  size_t trajectory_size = 0;
+  uint32_t skipped = 0;
+  for (uint32_t i = 0; i < 41; ++i) {
+    uint32_t object = 0;
+    const uint32_t slot = i == 0 ? kPuck : kObjects + 4 * (i - 1);
+    uint32_t body = 0;
+    if (!ReadU32(base, slot, object) || !GuestReadable(base, object, 4) ||
+        !ReadU32(base, object + kTrajectoryOffset, body) ||
+        !GuestReadable(base, body + 0x30, kTrajectoryBytes)) {
+      ++skipped;
+      continue;
+    }
+    std::memcpy(trajectories.data() + trajectory_size, REX_RAW_ADDR(body + 0x30), kTrajectoryBytes);
+    trajectory_size += kTrajectoryBytes;
+  }
+  REXLOG_INFO("[faceoff-state] kind=hash R={} fnv1a={:016x} trajectories={} skipped={}", stream_index,
+              Fnv(trajectories.data(), trajectory_size), trajectory_size / kTrajectoryBytes, skipped);
+
+  for (uint32_t team = 0; team < 2; ++team) {
+    uint32_t ts = 0;
+    if (!ReadU32(base, kTeamStrategy + team * 4, ts) || !GuestReadable(base, ts + 0x1A8, 28)) {
+      REXLOG_INFO("[faceoff-state] kind=team R={} team={} unavailable", stream_index, team);
+      continue;
+    }
+    std::string line = fmt::format("[faceoff-state] kind=team R={} team={} entries=", stream_index, team);
+    for (uint32_t position = 0; position < 7; ++position) {
+      uint32_t player = 0;
+      if (!ReadU32(base, ts + 0x1A8 + position * 4, player) || !GuestReadable(base, player, 0x200)) {
+        line += fmt::format("{}:invalid;", position);
+        continue;
+      }
+      uint32_t body = 0, slot_index = 0, slot_pointer = 0;
+      ReadU32(base, player + kTrajectoryOffset, body);
+      const uint32_t object_index = ObjectIndex(base, player);
+      const bool pos_ok = GuestReadable(base, body + 0x30, 28);
+      const uint32_t xbits = pos_ok ? REX_LOAD_U32(body + 0x30) : 0;
+      const uint32_t zbits = pos_ok ? REX_LOAD_U32(body + 0x38) : 0;
+      float x = 0, z = 0;
+      std::memcpy(&x, &xbits, sizeof(x));
+      std::memcpy(&z, &zbits, sizeof(z));
+      ReadU32(base, player + 0x1F8, slot_index);
+      ReadU32(base, player + 0x1FC, slot_pointer);
+      // Docs establish these as slot index/cached slot pointer, but not the current human owner;
+      // retain both raw words so copies can be compared without claiming a controller mapping.
+      line += object_index == UINT32_MAX
+                  ? fmt::format("{}:addr={:08X},x={:.3f}/{:08X},z={:.3f}/{:08X},slot={:08X}/{:08X};",
+                                position, player, x, xbits, z, zbits, slot_index, slot_pointer)
+                  : fmt::format("{}:obj={},x={:.3f}/{:08X},z={:.3f}/{:08X},slot={:08X}/{:08X};",
+                                position, object_index, x, xbits, z, zbits, slot_index, slot_pointer);
+    }
+    REXLOG_INFO("{}", line);
+  }
+}
+
 template <size_t N>
 void Copy(std::array<uint8_t, N>& out, uint8_t* base, uint32_t addr) {
   if (addr) std::memcpy(out.data(), REX_RAW_ADDR(addr), N);
@@ -279,6 +383,67 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base) {
   if (input) Copy(g_last.staged, base, input + 0x14);
 }
 
+// NHL_PROBE_SKIP_TRACE=1 (rig only): one line per sim frame from the first STORYTELLER / PRE_FACEOFF / SYNCHING
+// of the process for kSkipTraceFrames frames, covering SYNCHING, the faceoff restore and
+// kickoff. Per frame: the skip check's result and counter (sub_828A0360: counts while every
+// valid staged slot shows 0x200, skips counts 5 and 6), the stream index, game time AD+0xA8,
+// SITCOM state, the next queued record's sequence byte and the staged valid / 0x200 / 0x10
+// masks. Copies of one match are lined up by game time and sequence byte to find the first
+// frame whose skip decision or masks differ. Read-only; bounded; off by default.
+void AfterSkipCheck(PPCContext& ctx, uint32_t object, uint8_t* base) {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_PROBE_SKIP_TRACE");
+    return v && *v && *v != '0';
+  }();
+  constexpr uint32_t kSkipTraceFrames = 12000;
+  static uint32_t frames = 0;
+  static bool started = false;
+  if (!on || frames >= kSkipTraceFrames || nhl::observer::On()) return;
+  const uint32_t state = REX_LOAD_U32(kSitcom);
+  if (!started) {
+    if (state != 10 && state != 1 && state != 2) return;  // from the first STORYTELLER / PRE_FACEOFF
+    started = true;
+  }
+  ++frames;
+  const uint32_t input = REX_LOAD_U32(kInputSystem);
+  uint32_t valid = 0, m200 = 0, m10 = 0;
+  for (uint32_t i = 0; input && i < 12; ++i) {
+    const uint32_t entry = input + 0x14 + 8 * i;
+    if (!REX_LOAD_U8(entry + 4)) continue;
+    valid |= 1u << i;
+    const uint32_t flags = REX_LOAD_U32(entry);
+    if (flags & 0x200) m200 |= 1u << i;
+    if (flags & 0x10) m10 |= 1u << i;
+  }
+  int seq = -1;
+  const uint32_t ocuq = REX_LOAD_U32(kOcuq);
+  const uint32_t inner = ocuq ? REX_LOAD_U32(ocuq + 0xC) : 0;
+  if (inner) {
+    const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
+    if (read != REX_LOAD_U32(inner + 0x18)) seq = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
+  }
+  // used: byte 2 of the record the last OCUQ pop read (the one this frame consumes when the
+  // pop precedes the check); keying copies on it, not on `seq` (next unread, arrival-dependent).
+  const auto pop = nhl::probe::LastPopped();
+  // Each stream index's record once, whole (rig only), to see which bytes differ by copy.
+  // Only when the contents change (idle stretches repeat one record), and not in live play.
+  static uint32_t rec_idx = ~0u;
+  static uint64_t rec_hash = 0;
+  if (nhl::probe::StreamIndex() != rec_idx && pop.hash != rec_hash && state != 4) {
+    rec_idx = nhl::probe::StreamIndex();
+    rec_hash = pop.hash;
+    std::string hex;
+    hex.reserve(0xFC * 2);
+    for (uint32_t i = 0; i < 0xFC; ++i) hex += fmt::format("{:02x}", pop.bytes[i]);
+    REXLOG_INFO("[skip-rec] idx={} {}", rec_idx, hex);
+  }
+  REXLOG_INFO("[skip-trace] f={} idx={} gt={} sitcom={} skip={} counter={} seq={} valid={:03X} m200={:03X} "
+              "m10={:03X} used={} pops={} sub={} h={:016x}",
+              frames, nhl::probe::StreamIndex(), REX_LOAD_U32(kAD + 0xA8), state, ctx.r3.u32 & 0xFF,
+              REX_LOAD_U32(object + 0x1C), seq, valid, m200, m10, pop.seq, pop.pops,
+              REX_LOAD_U32(0x83BFE998) ? int(REX_LOAD_U32(REX_LOAD_U32(0x83BFE998) + 0x2C)) : -1, pop.hash);
+}
+
 }  // namespace nhl::c1
 
 // FACEOFF enter (on X's A tick): X's record index, sequence byte and first-frame inputs.
@@ -361,13 +526,19 @@ extern "C" REX_FUNC(sub_8341C8C8) {
               c.x, c.seq_x, c.r, slot, c.ordinal, c.take_tick, c.skip_counter, used, Fnv(c.archive.data(), used),
               c.controllers.size());
   std::vector<uint8_t> out = nhl::c1::Serialize(c);
-  if (const uint16_t port = nhl::observer::RelayPort()) {
+  const uint16_t relay_port = nhl::observer::RelayPort();
+  const char* loaded_source = "own";
+  if (relay_port) {
     if (!g_agree) {
-      std::thread(SendToRelay, port, out, c.x).detach();
-    } else if (auto first = nhl::c1::Parse(AgreeWithRelay(port, out, c.x))) {
+      std::thread(SendToRelay, relay_port, out, c.x).detach();
+    } else if (auto first = nhl::c1::Parse(AgreeWithRelay(relay_port, out, c.x))) {
       // Load the first copy's archive where it differs from ours (see the top of this file).
       const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
-      if (first->x != c.x || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+      // The ordinal starts over every period: an answer from another period (its X a period
+      // away) would put every copy back to that faceoff, period, score and clock included.
+      const uint32_t apart = first->x > c.x ? first->x - c.x : c.x - first->x;
+      if (first->ordinal != c.ordinal || apart > kAgreeMaxApart || first->archive.empty() ||
+          first->archive.size() > kArchiveCapacity) {
         REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
                     first->archive.size());
       } else if (!same) {
@@ -377,11 +548,28 @@ extern "C" REX_FUNC(sub_8341C8C8) {
         std::memcpy(REX_RAW_ADDR(buffer), first->archive.data(), first->archive.size());
         REX_STORE_U32(archive + 8, buffer + uint32_t(first->archive.size()));
         REX_STORE_U32(mgr + 0xC, first->take_tick);
+        loaded_source = "first";
         REXLOG_WARN("[c1] checkpoint X {}: our archive differed from the first copy's ({} of {} bytes, {} vs {} "
                     "long, take tick {} vs {}): loading the first copy's (hash {:016x})",
                     c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
                     Fnv(first->archive.data(), first->archive.size()));
       }
+      if (first->ordinal == c.ordinal && (first->x != c.x || first->seq_x != c.seq_x))
+        REXLOG_INFO("[c1] faceoff {}: local X {} seq {}, agreed source X {} seq {}",
+                    c.ordinal, c.x, c.seq_x, first->x, first->seq_x);
+    }
+    uint32_t loaded_end = 0, loaded_tick = 0;
+    const bool archive_ok = GuestReadable(base, archive + 8, 4) && ReadU32(base, archive + 8, loaded_end) &&
+                            loaded_end >= buffer && loaded_end - buffer <= kArchiveCapacity &&
+                            GuestReadable(base, buffer, loaded_end - buffer);
+    const bool tick_ok = ReadU32(base, mgr + 0xC, loaded_tick);
+    if (archive_ok && tick_ok) {
+      const uint32_t loaded_used = loaded_end - buffer;
+      REXLOG_INFO("[faceoff-state] kind=archive X={} R={} hash={:016x} take_tick={} source={}", c.x, c.r,
+                  Fnv(static_cast<const uint8_t*>(REX_RAW_ADDR(buffer)), loaded_used), loaded_tick, loaded_source);
+    } else {
+      REXLOG_INFO("[faceoff-state] kind=archive X={} R={} hash=unavailable take_tick={} source={} valid=0", c.x,
+                  c.r, loaded_tick, loaded_source);
     }
   }
   if (!g_dir.empty()) {
@@ -398,4 +586,22 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     }).detach();
   }
   __imp__sub_8341C8C8(ctx, base);
+}
+
+// Faceoff phase 1 places the seven current on-ice skaters per team. Read the phase before
+// calling through, then take the diagnostic snapshot only after the game's placement returns.
+extern "C" REX_FUNC(sub_833DEAE0) {
+  uint32_t phase = 0;
+  const bool relay_player = nhl::observer::RelayPort() != 0 && !nhl::observer::On();
+  const bool phase1 = relay_player && ReadU32(base, kAD + 0x48, phase) && phase == 1;
+  const uint32_t stream_index = nhl::probe::StreamIndex();
+  static bool logged = false;
+  static uint32_t last_stream_index = 0;
+  const bool log_after = phase1 && (!logged || stream_index != last_stream_index);
+  __imp__sub_833DEAE0(ctx, base);
+  if (log_after) {
+    logged = true;
+    last_stream_index = stream_index;
+    LogFaceoffState(base, stream_index);
+  }
 }

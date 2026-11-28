@@ -10,6 +10,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 
 | Concept / task | File |
 |---|---|
+| Focused Ghidra assembly/decompilation of the guest sync routines | `tools/ghidra/ResearchSync.java`; invocation, provenance and limitations in `documentation/online/desync-investigation-2026-11-25.md` |
 | Menu (Apt script) patches written to `_mods` | `tools/ui_patch.py` (`PATCHES`, `main`) -> documentation/re/ui-scripts-and-assets.md |
 | Disassemble a front-end `.big` Apt movie | `tools/apt_disasm.py` |
 | Check the spectating movies the game generated | `tools/check_spectate_assets.py` |
@@ -18,6 +19,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Make the updated roster the built-in one | `tools/roster_default.py` |
 | Roster save PS3 <-> Xbox, install saves | `tools/roster_xbox.py` |
 | Community players/gear merged into a roster | `tools/roster_sysdata.py`, `tools/roster_gear.py`, data `tools/data/player_gear.SYS-DATA` |
+| NHL players' ratings and overalls from a community save (lineups kept) | `tools/roster_ratings.py` |
 | Roster pack (`.nhlpack`) builder/applier | `tools/roster_pack.py` (`build`, `apply`, `delta`) |
 | Art/audio picture packs and `index.json` | `tools/art_pack.py` |
 | Menu photos/logos (XPR2) for Xbox | `tools/art_x360.py`, `tools/xpr2.py` |
@@ -31,6 +33,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | PlayStation button art (embedded in the game), before/after sheet of redrawn icons | `tools/ps_button_art.py` (`--preview`, `--compare <dump> --game <game> --out`) |
 | Branding wordmark PNG | `tools/make_branding_wordmark.py` |
 | Which guest function contains an address, its callers | `tools/func_at.py` |
+| Read-only ISO inventory, full ISO/XEX hashes and XEX header metadata | `tools/inspect_disc.py <iso> --out <json>`; [evidence and reproduction](../re/iso-inspection.md) |
 | Guest-stack LR annotation | `tools/annotate_guest_stacks.py` |
 | Missing function targets for the recompiler | `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py`, `tools/missing_targets.toml`, `tools/materialized_targets.toml` |
 | Kernel-import logging pass-through generator | `tools/gen_import_trace.py` -> `src/online/import_trace.gen.cpp` |
@@ -98,6 +101,9 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 - **Key symbols:** `load_puckpeak`, `build_roster`, `merge`, `link_card_players`, `write_names`, `main`; constant `PORTRAIT_IDS` (`tools/data/portrait_ids.json`, a key `first|last|birthday` -> portrait id registry that keeps photo numbers stable).
 - **Order inside `main`:** build roster (Puck Peak) -> `roster_sysdata.merge` (community players) -> `give_photos` for new players -> `roster_gear.apply_bytes` -> `merge` into the game db -> `link_card_players` -> `write_names` -> art + looks -> `ui_patch` patches. Output is deterministic: the same updater version gives the same file and roster version.
 - **Callers:** manual release step; `tools/deploy/publish_rosters.ps1` expects it was run first.
+
+### tools/roster_ratings.py
+- Gives the shipped roster's NHL players (roster slots 0-31) a community save's attribute ratings (every `c_` field of `yvSd` / `yuHm` but overall and potential) and works their overalls out from them with the formula the shipped overalls follow (least squares per position and player style, `Overall`; the shipped overalls fit it within 0.1). Rosters, lines, contracts, bios, potential, growth, traits and player types are not touched; AHL / European / junior players and free agents neither. A player whose overall would drop by `--hold` (default 5) or more is held (ratings unchanged) until approved (`--approve <game id>`, `--approve-file`, `--approve-all`). Writes `<game>/_mods/db/nhlng.db` (`--dry-run`: report only) and `<report>/changes.csv` + `held.md`. Always run it on the shipped db (re-running on its own output re-fits on changed overalls). `--nhl27` (data `tools/data/nhl27_ratings.json`, EA's NHL 27 top 300 with attributes) gives the skaters EA lists its attributes and overall; `--keep-goalies` leaves goalies alone. The 2026-27 rating update (2026-11-27, user's call): `--nhl27 --keep-goalies` on `tools/data/player_gear.SYS-DATA`: 734 NHL players, 256 NHL 27, 338 SYS-DATA, 70 held (SYS-DATA drop 5+, kept), 67 goalies kept, 2 same, 1 not in the save. The Legacy overall formula puts NHL 27's attributes about 1 above EA's overall (stored overall = EA's). Not on an NHL club in the shipped roster, so untouched although NHL 27 rates them: Quinn Hughes, Malkin, Hanifin, Matheson, Pulock, Hyman, Edvinsson, Mantha, Trouba.
 
 ### tools/roster_sysdata.py
 - Merges a community roster save (`tools/data/player_gear.SYS-DATA`, `PLAYERS`) into the Puck Peak roster: NHL/AHL clubs (slots 0-61), lines, free agents, draft picks, and per-player bio/contract/ratings/potential/growth/traits; keeps Puck Peak game ids, faces, photos, name audio; recomputes overalls (`overalls`); matches people with `match_people`/`same_first`. Key functions `load`, `merge`, `photo_links`, `give_photos`, `drop_missing_photos`, `main`. Library for `roster_default.py`, also has a CLI (`--puckpeak --roster --players --out`). Current.

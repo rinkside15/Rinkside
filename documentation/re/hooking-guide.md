@@ -433,7 +433,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 | Switch | Default | File | What |
 |---|---|---|---|
 | `NHL_DET_TICKCLOCK=1` | off | `src/det_clock.cpp` | ns stopwatch reads `base + sim ticks x 16,666,667 ns`; re-based at the ScriptsManager constructor `sub_834D1F98`, held until the first A tick |
-| `NHL_DET_SCRIPTCLOCK` | online default | `src/det_clock.cpp` | scopes `sub_8265CAD8` virtualization to calls made by `sub_834C6388`; one stream record maps to 33,333,333 ns (two 60 Hz frames) |
+| `NHL_DET_SCRIPTCLOCK` | online queue only by default | `src/det_clock.cpp` | scopes `sub_8265CAD8` virtualization to calls made by `sub_834C6388`; one stream record maps to 33,333,333 ns (two 60 Hz frames) |
 | `NHL_DET_SYNCJOBS=1` | off | `src/sim_sync_jobs.cpp` | jobs kicked inside a sim pass in live play run on the sim thread; `NHL_DET_PASS_TIMER=1` logs pass cost |
 | `NHL_DET_CAMGATE` | on when `NHL_ONLINE` is set, `=0`/`=1` forces | `src/sim_camera_gate.cpp` | cut-in camera flag shadowed from sim-thread state |
 | `NHL_DET_SIMRNG` | on when `NHL_ONLINE` is set, `=0` off | `src/sim_rng.cpp` | main RNG re-seeded each A tick |

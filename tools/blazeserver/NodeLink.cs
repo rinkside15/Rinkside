@@ -359,6 +359,14 @@ public sealed class NodeLinkServer
         catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
     }
 
+    // Vote kick: the node's relay for this game drops the player in this slot. No reply.
+    public async Task Kick(Guid uuid, byte slot)
+    {
+        if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
+        try { await Send(node, new { t = "kick", uuid, slot }); }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+    }
+
     public async Task Reset(string[] protocols)
     {
         foreach (var node in _nodes.Values)

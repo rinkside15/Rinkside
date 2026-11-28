@@ -73,12 +73,21 @@ if (-not $LASTEXITCODE -and $liveJson) {
 # server.txt is each player's own setting; everything else is the release.
 $files = @()
 $kept = @()
+# The Visual C++ runtime (release/package_online.ps1) is listed apart, in "vc_runtime", not in
+# "files": every launcher downloads "files", and only a PC without a recent runtime should
+# get these (the launcher's updater::ensure_vc_runtime fetches them before Play).
+$vcNames = "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"
+$vcRuntime = @()
 foreach ($f in Get-ChildItem -Recurse -File $Stage) {
     $rel = $f.FullName.Substring($Stage.Length + 1).Replace('\', '/')
     if ($rel -eq "server.txt") { continue }
     $sha = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
-    $files += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
-    if ($live.ContainsKey($rel) -and $live[$rel] -eq $sha) { $kept += $rel; continue }
+    if ($rel -in ($vcNames | ForEach-Object { "payload/$_" })) {
+        $vcRuntime += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
+    } else {
+        $files += [ordered]@{ path = $rel; sha256 = $sha; size = $f.Length }
+        if ($live.ContainsKey($rel) -and $live[$rel] -eq $sha) { $kept += $rel; continue }
+    }
     $dest = Join-Path $dir $rel
     New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
     Copy-Item $f.FullName $dest
@@ -96,6 +105,7 @@ $install = [ordered]@{
 }
 $manifest = [ordered]@{
     version = $Version; published = (Get-Date).ToUniversalTime().ToString("o"); files = $files; install = $install
+    vc_runtime = $vcRuntime
 }
 [IO.File]::WriteAllText((Join-Path $out "manifest.json"), ($manifest | ConvertTo-Json -Depth 5))
 

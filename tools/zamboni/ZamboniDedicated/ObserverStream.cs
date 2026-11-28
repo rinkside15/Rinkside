@@ -247,8 +247,8 @@ public sealed class ObserverStream
         while (_snaps.TryDequeue(out var snap)) _compare.Add(snap.Who, snap.Checkpoint, _clock.ElapsedMilliseconds);
         List<byte[]>? agreed = null;
         lock (_agreements)
-            foreach (var x in _agreementOrder)
-                if (_agreements[x] is { Appended: false } a && Decide(a) is { } checkpoint)
+            foreach (var a in _agreements)
+                if (!a.Appended && Decide(a) is { } checkpoint)
                 {
                     a.Appended = true;
                     (agreed ??= new()).Add(checkpoint);
@@ -574,15 +574,15 @@ public sealed class ObserverStream
     // A player's faceoff checkpoint, after its hello ("RSC1 1"): u32 length, then the checkpoint;
     // `early` is what came with the hello. Answered "OK\n" once queued, or refused. Players behind
     // one NAT share an address, so an address is a player's only as far as its vote goes: each
-    // checkpoint is a vote for its faceoff X, an address having one per player at it (SlotsAt).
+    // checkpoint is a vote for its faceoff (Vote), an address having one per player at it (SlotsAt).
     //
     // "RSC1 2" (faceoff agreement, src/online/c1_capture.cpp): the answer is "C1 <length>\n" and
-    // the checkpoint (take tick and archive) more than half the players' copies sent for that X,
-    // which every copy then loads, so all copies restore the same archive even where in-place
-    // patches during the stoppage made theirs differ (prod 2026-11-11: two copies' archives
-    // differed at the opening faceoff in 6 of ~27 games). With no majority once every player voted
-    // or AgreeWaitMs after X's first vote, the first checkpoint taken for X (Decide). The answer is
-    // kept, so every copy of X gets the same one, and it is X's SNAP. The first upload used to
+    // the checkpoint (take tick and archive) more than half the players' copies sent for that
+    // faceoff, which every copy then loads, so all copies restore the same archive even where
+    // in-place patches during the stoppage made theirs differ (prod 2026-11-11: two copies'
+    // archives differed at the opening faceoff in 6 of ~27 games). With no majority once every
+    // player voted or AgreeWaitMs after the faceoff's first vote, the first checkpoint taken for it
+    // (Decide). The answer is kept, so every copy gets the same one, and it is the faceoff's SNAP. The first upload used to
     // decide alone, so one modified client could have every copy load its archive; now it does
     // only where the players' copies find no majority.
     private async Task TakeSnap(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early, bool agree = false)
@@ -601,9 +601,9 @@ public sealed class ObserverStream
         await stream.ReadExactlyAsync(checkpoint.AsMemory(have), timeout.Token);
         if (!checkpoint.AsSpan(0, 4).SequenceEqual("RSC1"u8)) { await Refuse(tcp, peer, "bad-checkpoint"); return; }
         _snaps.Enqueue((checkpoint, PlayersAt?.Invoke(peer) ?? peer.ToString()));
-        var agreement = Vote(BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8)), peer, checkpoint);
+        var agreement = Vote(peer, checkpoint);
         byte[]? agreed = null;
-        // Decided at the latest AgreeWaitMs after X's first vote, so at most that long after ours.
+        // Decided at the latest AgreeWaitMs after the faceoff's first vote, so at most that long after ours.
         if (agree && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
             while ((agreed = Decided(agreement)) is null && !_closing)
                 await Task.Delay(20);
@@ -622,9 +622,22 @@ public sealed class ObserverStream
     // Under the game's own wait (kAgreeWaitMs, 1.5 s per receive) with room for the transfer.
     private const int AgreeWaitMs = 1000;
 
-    // The votes on one faceoff X's checkpoint, in arrival order. Under lock (_agreements).
+    // One faceoff is its ordinal (SitcomData+0x44), not X: local queue removals and the producer
+    // sequence can differ during presentations, so copies take the same faceoff at different X
+    // (their own X stays in the checkpoint for spectators). The ordinal starts over every period,
+    // so a vote joins a faceoff only with X within FaceoffMaxApart records of its first: copies
+    // take one faceoff within a few dozen records of each other, the same ordinal of the next
+    // period comes a period later. Keyed by the ordinal alone, the first faceoff after each
+    // intermission got the 1st period's opening checkpoint and every copy loaded it: period, score
+    // and clock back to the start (prod 2026-11-27, 0.31.5 and 0.31.6). A checkpoint without an
+    // ordinal (not version 2) is its X's alone.
+    private const uint FaceoffMaxApart = 1800;  // records (33.3 ms): 60 s
+
+    // The votes on one faceoff's checkpoint, in arrival order. Under lock (_agreements).
     private sealed class Agreement
     {
+        public required uint? Ordinal;
+        public required uint X;    // the first vote's
         public readonly List<(IPAddress From, string Key, byte[] Checkpoint)> Votes = new();
         public long FirstMs;
         public byte[]? Decided;
@@ -633,19 +646,22 @@ public sealed class ObserverStream
 
     // The 32 newest faceoffs, oldest out first (not the smallest X: forged large ones would push
     // every real one out).
-    private readonly Dictionary<uint, Agreement> _agreements = new();
-    private readonly Queue<uint> _agreementOrder = new();
+    private readonly List<Agreement> _agreements = new();
 
-    private Agreement Vote(uint x, IPAddress from, byte[] checkpoint)
+    private Agreement Vote(IPAddress from, byte[] checkpoint)
     {
         var key = VoteKey(checkpoint);
+        uint x = BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8));
+        uint? ordinal = checkpoint.Length >= 32 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2
+            ? BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(20)) : null;
         lock (_agreements)
         {
-            if (!_agreements.TryGetValue(x, out var a))
+            var a = _agreements.FindLast(g => g.Ordinal == ordinal &&
+                (ordinal is null ? g.X == x : Apart(g.X, x) <= FaceoffMaxApart));
+            if (a is null)
             {
-                _agreements[x] = a = new Agreement { FirstMs = _clock.ElapsedMilliseconds };
-                _agreementOrder.Enqueue(x);
-                if (_agreementOrder.Count > 32) _agreements.Remove(_agreementOrder.Dequeue());
+                _agreements.Add(a = new Agreement { Ordinal = ordinal, X = x, FirstMs = _clock.ElapsedMilliseconds });
+                if (_agreements.Count > 32) _agreements.RemoveAt(0);
             }
             if (a.Decided is null && a.Votes.Count(v => v.From.Equals(from)) < Math.Max(1, SlotsAt?.Invoke(from) ?? 1))
                 a.Votes.Add((from, key, checkpoint));
@@ -653,12 +669,14 @@ public sealed class ObserverStream
         }
     }
 
-    // Under lock (_agreements). X's answer, kept once there is one so every copy gets the same:
-    // the checkpoint more than half the match's players sent; failing that, once every player
-    // voted or AgreeWaitMs after the first vote, the first checkpoint taken for X, as before
+    private static uint Apart(uint a, uint b) => a > b ? a - b : b - a;
+
+    // Under lock (_agreements). The faceoff's answer, kept once there is one so every copy gets the
+    // same: the checkpoint more than half the match's players sent; failing that, once every player
+    // voted or AgreeWaitMs after the first vote, the first checkpoint taken for it, as before
     // majorities (a split 2-player match is still healed).
-    // ponytail: with no majority the first uploader decides, so a player that uploads X before
-    // anyone else can still choose it (always so in a 2-player match); only an archive the
+    // ponytail: with no majority the first uploader decides, so a player that uploads a faceoff
+    // before anyone else can still choose it (always so in a 2-player match); only an archive the
     // relay can check itself would close that.
     private byte[]? Decide(Agreement a)
     {

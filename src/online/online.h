@@ -108,6 +108,9 @@ bool EashlRules();
 bool EashlFights();
 // Online Team Play or EASHL (the dedicated relay's games, 3+ players).
 bool TeamPlayGame();
+// An Online Team Play game (OSDK_gameMode 3: matchmade or a lobby session, not an EASHL club game):
+// where vote kick is (src/vote_kick.h).
+bool OnlineTeamPlay();
 // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
 bool ThreeOnThree();
 // A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,

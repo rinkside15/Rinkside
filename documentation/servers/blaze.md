@@ -169,7 +169,7 @@ name. Keys not in the file keep the defaults below.
 | `RefuseInGameJoins` | false | Refuse `joinGame` into an `IN_GAME` game (always logs `ingame-join ... outcome=`). |
 | `RollBackFailedJoins` | true | A failed join takes the player out again (`GameJoin`). |
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
-| `HutSandboxCredits` | 9,999,999 | HUT sandbox: every club always has this many credits, no Online Seasons. 0 = the real economy. |
+| `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
 | `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 20000, 600, 400, 300 | Economy (online games pay double, per the comment). |
 | `TickerMessages` | two Discord/stats lines | Ticker lines. |
@@ -466,7 +466,8 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   `keep` list). Frames are `<64 hex MAC> <json>\n` (max 64 KiB), MAC = HMAC-SHA256(session key, dir || seq_be64 ||
   json), session key = HMAC(node key, "rinkside-link-v1" || blaze nonce || node nonce) (`NodeLinkAuth.cs`
   `LinkChannel`; dir 1 = from node, 2 = from Blaze). No encryption: frames carry player IPs in `join`. Blaze sends
-  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed). Node frames handled:
+  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed), `kick` (vote kick: `uuid`,
+  `slot`; `NodeLinkServer.Kick`). Node frames handled:
   `result`, `heartbeat` (`in_use`, `total`, `draining`), `player_leaving`, `play_started`, `observer_hello`,
   `instance_ended` (abnormal -> failure), `alert` (logged); unknown types ignored. A node silent for `LostAfter` (5 s)
   is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept, except a
@@ -556,7 +557,13 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 
 - `StatsComponent.cs`: leaderboards. Folder `main` with board `RinkSide_Elo` (id 1; every match-server account by rating;
   columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `src/branding_assets.cpp` reads cells by
-  position, so keep this order) and folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table). The tree
+  position, so keep this order), folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table), and folder
+  `HUTSeasonalPlay` (HUT Online Seasons > Leaderboards) with board `HUTSeasonRankLB`: every HUT club
+  (`SportsSeasonsComponent.Standings`: `hut_gamer_info` joined with `hut_general_info` and the `HutSeason` settings) by
+  division, season points, goal difference, all-time wins; columns rank, team, DIV, PTS, season W-L-OTL, GF-GA, overall
+  W-L-OTL. A leaderboard screen asks for its folder's tree and then for the default group (empty name, id -1); that
+  answer names the board it shows, so the default is the board of the folder the connection asked for last
+  (`LastFolder`), else `RinkSide_Elo`. The tree
   and EASHL stat values are sent as notifications after an empty answer (`GetLeaderboardTreeAsyncAsync`,
   `GetStatsByGroupAsyncAsync`). Entity ids: an online player's Blaze id, else a stable hash of the name.
 - `EashlStats.cs`: stat groups the game asks for by name (`StatPerformanceTracker`, `StatPerformanceTrackerRankedOTP`,
@@ -568,13 +575,30 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   member table at guest `0x82327EE0`; the SDK's version does not match and arrives empty) goes to a playgroup's members,
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
   line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged.
-  Observers' messages reach only themselves.
+  Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
+  to `VoteKick.Received`.
+- `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
+  sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `start	<gamertag>`,
+  `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
+  0/1/2, 3 = you are the target>` (every player, the target too), `passed	<target>`, `failed	<target>	<why>` or (to the starter) `refused	<why>`. Rules:
+  one vote per game; at least 3 players (2 voters besides the target, so two players can't force a forfeit); every
+  player but the target is a voter, the starter votes yes; it passes when every voter still in the game said yes;
+  one no, the target leaving, fewer than 2 voters left or 30 s (`VoteTime`) ends it; a starter waits 60 s
+  (`StarterCooldown`) before the next. On a pass the relay drops the target's slot (in-process
+  `Dedicated.KickByVote(gameId, slot)`, else node link `kick`), whose `PlayerLeaving` removes them from the Blaze
+  game; if they are still in it 3 s later (`RelayGrace`, or at once with no relay slot) `RemoveGameParticipant(...,
+  PLAYER_KICKED)`. `ServerGame.RemoveParticipant` calls `VoteKick.Left`. Logs: `started a vote to kick`, `voted yes`,
+  `the players voted X out`, `vote to kick X failed: <why>`.
 - `NewsComponent` (OSDK dynamic messaging: one message from `NewsTitle`/`NewsText`; `HUT_*` modes get `HutNewsText` with a
   store link), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered
   empty so EASHL screens do not error), `OsdkTournamentsComponent` (2271; no tournament), `SportsCupsComponent` (2069; no
   cup).
-- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`),
+- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`);
+  every matchmade HUT game counts, in the sandbox too. `getDivisionSizes` (8; the game's `GetDivisionSizesRequest {SID}` /
+  `Response {DMAP: division -> clubs}`, member tables at guest `0x82161BEC` / `0x82161BF8`) counts every HUT club, one with
+  no season game in division 10; the hub and the Leaderboards item's World Table ask for it (before, "command not found"
+  left Leaderboards bouncing back to the hub),
   points 2/1/1/0, hold/promotion/title thresholds in `DivisionOf`; a club's record lives in the user setting `HutSeason`
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club

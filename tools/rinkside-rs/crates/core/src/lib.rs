@@ -7,6 +7,7 @@ pub mod config;
 pub mod game_settings;
 pub mod http;
 pub mod launch;
+pub mod launcher_log;
 pub mod mover;
 pub mod packs;
 pub mod paths;

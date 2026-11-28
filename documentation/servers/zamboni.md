@@ -111,12 +111,13 @@ Tick (`Dedicated.Tick`), in order:
 3. `BuildAndSendCombinedInputs` (one tick of everyone's input to everyone)
 4. `BuildAndSendCatchUpTick` (if `NHL_DEDICATED_CATCHUP` is not `0`)
 5. `KeepaliveConnections` (resend overdue, sync pings, stall kick)
-6. `KeepObservers`
-7. `CheckLaggingPlayers` (lag/dropout kick)
-8. `CheckSyncVote`
-9. forward expired lobby fragments (`_lobbyGrouper.Expire`)
-10. `LogConnectionStats` (NETSTATS lines)
-11. `_observerStream.Kick()` (one wake of the observers' fan-out)
+6. `CheckLoading` (before the match only: load deadline, start check)
+7. `KeepObservers`
+8. `CheckLaggingPlayers` (lag/dropout kick)
+9. `CheckSyncVote`
+10. forward expired lobby fragments (`_lobbyGrouper.Expire`)
+11. `LogConnectionStats` (NETSTATS lines)
+12. `_observerStream.Kick()` (one wake of the observers' fan-out)
 
 Tick clock: default loop sleeps until about 1 ms before each deadline. With `NHL_DEDICATED_TICKCLOCK=1`
 `MainThread` runs above-normal priority and `TickClockLoop` uses `TickClock` (see below).
@@ -129,7 +130,17 @@ Game-flow state:
   tests register 127.0.0.1 from Blaze while the game sends from 127.0.0.2).
 - Ready: each player sends a Readiness sub-packet. When **all** present players are ready: `_matchStartedMs`
   is set, each player's `MatchStartSequence` is recorded, a Readiness(true) is sent to everyone and to ready
-  observers. Players joining later get their own start sequence.
+  observers. Players joining later get their own start sequence. `StartIfAllReady` runs on each ready and on every
+  tick before the match (`CheckLoading`), so a player leaving or kicked while loading no longer leaves the loaded
+  players waiting. Load deadline (`Protocol/LoadDeadline.cs`): a player still not ready `LoadDeadline.LimitMs`
+  (60 s) after the first ready is kicked (`still loading ...`; gated by `NHL_DEDICATED_LAGKICK` like the lag kick).
+  Prod 2026-11-24/25: one player's game never finished loading in 5 lobbies of 8-12 and the others waited 1-25
+  minutes; in 115 started lobbies the last ready came at most 5.5 s after the first. A head-to-head relay game
+  (`_maxClients == 2`) is not started with one player left.
+  Upstream rig (2026-11-25, 3 on 3, Player3's game suspended once loading): the relay kicked it after 30 s silent and
+  started the other two at once (before: no start). Their games still do not play on: about 25 s later each ends
+  the match on its own (game report, back to the box score), so a stuck load now ends in roughly 85 s instead of
+  never. Playing on without the dropped player needs the game's own load wait (client side) changed.
 - Play started: the first sync record seen after `_matchStartedMs >= 0` raises `PlayStarted` once (the puck
   drop; the games record only while the clock runs). Blaze times ranked forfeits from it.
 - Input: each `PlayerInputSubPacket` is checked first: a kind above 15 (the combined block has 4-bit kinds) or
@@ -168,6 +179,7 @@ Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disa
 | Stall kick during the match (`KeepaliveConnections`) | `StallKickMs` | 5000 ms silent |
 | Keepalive sync ping | `KeepaliveMs`, `SyncIntervalMs` | 500 ms idle send; 200 ms after a received packet |
 | Grace after match start | `LagKickGraceMs`, `JoinSettleMs` | 30000 ms from `max(match start, player join)`; and 5000 ms after the player's first ack past the start |
+| Still loading before the match | `LoadDeadline.LimitMs` | kicked 60000 ms after the first player's ready |
 | Never reached the match | `LoadLimitMs` | kicked 60000 ms after start without acking the first post-start packet |
 | Lagging = oldest unacked packet age | `LagKickUnackedMs` / `LagRecoveredUnackedMs` | 1000 ms to start, below 500 ms to end |
 | Lag kick | `LagKickSustainMs`, `LagKickSilenceMs` | lagging 10000 ms in a row, or silent 5000 ms |
@@ -176,7 +188,13 @@ Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disa
 | Sync-vote kick | `SyncVote.OutOfStepKickMs` | 60000 ms out of step (env `NHL_DEDICATED_DESYNC_KICK_MS`, 0 = never drop) |
 
 `Kick(player, why)` logs `LAGKICK ...` at Warn, emits a telemetry `kick` event, sends a Disconnect and calls
-`RemovePlayer`. Grep the log for `LAGKICK`, `DESYNC`, `NETSTATS`, `ENDPOINT`, `LOBBYFRAG`, `INPUTDUMP`.
+`RemovePlayer`. Grep the log for `LAGKICK`, `DESYNC`, `NETSTATS`, `ENDPOINT`, `LOBBYFRAG`, `INPUTDUMP`, `VOTEKICK`.
+
+Vote kick (Online Team Play, decided by Blaze `VoteKick.cs`): `Dedicated.KickByVote(gameId, slot)` (static, relays in
+Blaze's process, registered by game id in `ByGame`) or the managed relay's stdin `kick` queues the slot in
+`_voteKicks`; `Tick` takes it right after `ProcessIncomingPackets` (`TakeVoteKicks`: `VOTEKICK <player>` at Warn,
+telemetry `kick` "vote", Disconnect, `RemovePlayer(player, "vote kick")`), so the others see the same roster update
+and `PlayerLeaving` as for a lag kick.
 
 Catch-up ticks (`BuildAndSendCatchUpTick`): a game that stalled keeps queueing inputs (up to about 61); while
 any player has more than `CatchUpBacklog` (4) pending inputs, one extra round follows every tick in which each
@@ -225,7 +243,11 @@ Judges game-state sync records carried in inputs. A record exists when byte 2 of
 `0x80`; it is the last 12 bytes: tag byte (a per-copy frame count, ignored), 3 more bytes, then two big-endian
 u32: game state and game time. `Add` keys records by game time; `Judge` (called from
 `Dedicated.CheckSyncVote`) evaluates a time once all players' records are in or after `WaitMs` (2000 ms), and
-only with 3+ players. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
+only with records from 3+ currently connected players. Records from departed players do not supply
+quorum: a pending vote with zero current contributors otherwise indexed an empty group list and
+threw on the relay tick thread; one or two current contributors could incorrectly declare drift or
+recovery. With fewer than three current contributors the expired record is discarded without a
+judgment. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
 `back in step`), and are returned for dropping only after `OutOfStepKickMs` out of step. A player with no
 record of its own at a time 3+ others agree on keeps counting as out of step. No majority is logged at most
 every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `src/online/sync_vote.cpp`
@@ -234,7 +256,14 @@ the game (as the code comments state: the tag byte comes from `sub_83210970`, wh
 in play and records every 10th; the state is a sum of every player's and the puck's position from
 `sub_835443F8`). The vote goes by state alone; the tag differs between copies that ran one frame more or less.
 These guest functions run in the simulation; the relay only reads their output.
-Test: `tools/test_sync_vote.ps1` / `.cs`.
+Tests: `tools/test_sync_vote.ps1` / `.cs` covers expired votes with zero, one, two and three current
+contributors, and recovery without quorum, alongside the existing drift/kick checks.
+`powershell -File tools/test_sync_departures.ps1 -Out out/sync-departures` builds the full relay and
+drives six UDP clients: three submit a partial vote and leave, while the other three continue beyond
+the vote timeout. It checks continued input rounds and the surviving roster on both default and
+precise clocks, and retains transcripts, the runner and tick logs in `-Out`.
+See [the November 25 investigation](../online/desync-investigation-2026-11-25.md) for the production
+evidence and the limits of this fix.
 
 ### Protocol/ (wire format, reliable layer)
 
@@ -361,14 +390,17 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   (`PreMatchLobby`, `SendLobby`).
 - Checkpoint uploads: a player's game connects to the same TCP port from its own address with `RSC1 1` (store)
   or `RSC1 2` (faceoff agreement). Only from player addresses (`IsPlayer`). Every upload is a vote for its
-  faceoff `x` (an address has as many votes as players at it, `SlotsAt`); votes are grouped by take tick and
-  archive (what a copy loads). `x` is decided (`Decide`) as the checkpoint more than half the match's current
-  players voted for; failing that, once every player voted or `AgreeWaitMs` (1000 ms, under the game's 1.5 s)
-  after `x`'s first vote, as the first checkpoint taken for `x`, so a split (a 2-player match's two differing
-  archives) is still healed. The decision is kept: every `RSC1 2` for `x` gets `C1 <len>\n` and the same
-  checkpoint (an `RSC1 2` waits for the decision), and it is appended as the SNAP. Known limit: with no
-  majority the first uploader still decides (always so in a 2-player match). The 32 newest faceoffs are
-  kept, oldest out. `CheckpointCompare` compares all players' checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
+  faceoff (an address has as many votes as players at it, `SlotsAt`). A faceoff is its ordinal
+  (SitcomData+0x44), not `x`: copies' `x` can differ after presentations. The ordinal starts over every
+  period, so a vote joins a faceoff only with `x` within 1800 records (60 s) of its first vote's; a checkpoint
+  with no ordinal (not version 2) is its `x`'s alone. Votes are grouped by take tick and archive (what a copy loads). A faceoff is
+  decided (`Decide`) as the checkpoint more than half the match's current players voted for; failing that,
+  once every player voted or `AgreeWaitMs` (1000 ms, under the game's 1.5 s) after its first vote, as the
+  first checkpoint taken for it, so a split (a 2-player match's two differing archives) is still healed. The
+  decision is kept: every `RSC1 2` for that faceoff gets `C1 <len>\n` and the same checkpoint (an `RSC1 2`
+  waits for the decision), and it is appended as the SNAP. Known limit: with no majority the first uploader
+  still decides (always so in a 2-player match). The 32 newest faceoffs are kept, oldest out.
+  `CheckpointCompare` compares all players' checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
   a hidden DirtySDK peer (accept, roster, readiness, acks only; a flood over 300 packets/s or 30 s of silence
   drops it). On loopback a player reservation does not take an observer's address.
@@ -396,6 +428,7 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
 | `{"cmd":"join","id":u32,"slot":u8,"ip":"<ip>"}` | `AddJoiningPlayer` | `{"ev":"join_result","id":N,"ok":bool}` |
 | `{"cmd":"stop"}`, or stdin EOF | stop | `{"ev":"stopped"}` then exit |
 | `{"cmd":"revoke","name":"<n>"}` | `RevokeObserver` | `{"ev":"revoked","name":"<n>"}` |
+| `{"cmd":"kick","slot":u8}` | `KickByVote` (vote kick) | `{"ev":"kicked","slot":N}` |
 | anything else | ignored | `{"ev":"error","msg":"..."}` |
 
 Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`slot`), `play_started`,
@@ -403,6 +436,16 @@ Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`
 failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). The design doc (`docs/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
+
+Faceoff agreement uses the version-2 checkpoint's ordinal at offset 20 rather
+than local queue-removal count X or record-header sequence. The header sequence
+is producer metadata which the native simulation does not read (r8 feeder seam,
+claim 4); it can differ for the same faceoff. The newest 32 ordinals are retained.
+The ordinal starts over every period: a stored checkpoint answers only for X within `FaceoffMaxApart`
+(1800 records, 60 s) of its own; one further away (the same ordinal in a later period) replaces it.
+Without this the first faceoff after each intermission got the 1st period's opening checkpoint (0.31.5, 0.31.6).
+Checkpoint X/R and spectator SNAP handling are unchanged. Rebuilt clients check
+the ordinal before loading the archive. Both rebuilt client and relay are needed.
 
 ### CheckpointCompare.cs
 
