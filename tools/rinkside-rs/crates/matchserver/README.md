@@ -126,6 +126,28 @@ It differs from Python in these ways:
   the stream at once (Python notices at its next write, up to 15 s later).
 - The connection's read buffer is 4 KB (a held long-poll or stream keeps it).
 
+## Blocking work and memory
+
+Handlers run on tokio's workers (one a core), where Python gives every request a thread. So:
+
+- **The database lock** (`db.rs`): a `tx` (BEGIN ... COMMIT, its fsyncs: ~6 ms on a VM disk) runs in
+  `block_in_place`, and so does a wait for the lock while a `tx` holds it. Before, a few result writes in
+  flight parked every worker on the mutex and presence or telemetry posts, which need no database,
+  queued behind them: server_posts p50 18 ms against Python's 1.6 (Linux; 10 ms against 2.8 on
+  Windows). A wait behind a read (µs, e.g. the sign-in cache every signed-in request checks) stays on
+  the worker: handing every contended lock off cost signed_in 13 % of its throughput. The lock and the
+  SQLite settings are Python's (one lock for every table, default journal and `synchronous`).
+- **scrypt** (`accounts.rs` `hash_password`): at most one hash a core runs, the rest wait. Each is
+  16 MB; RustCrypto's (no SIMD) is a little faster than OpenSSL's that Python uses (33 vs 35 ms one at
+  a time, 37 vs 43 four at a time, Linux) and byte-identical.
+- **glibc** (`main.rs`): the mmap threshold is fixed at 4 MB and the trim threshold at 8 MB. glibc's
+  own adjustment raises the mmap threshold to the largest block freed, after which every scrypt buffer
+  stayed in its thread's arena: 48 sign-ins at once left 1.7 GB resident (300 MB with
+  `MALLOC_ARENA_MAX=2`, as the `nhl-match` unit runs); now about 200 MB either way.
+- `MALLOC_ARENA_MAX=2` itself costs this server CPU under many threads (signed_in about 2x the CPU a
+  request of the default arenas, about Python's), for less memory. Measurements:
+  `documentation/servers/rust-linux.md`, "Performance gaps on Linux".
+
 ## Game tunnel
 
 `tunnel.rs` is `class Tunnel` (packet kinds 1-15, the XUID holder rules, limits, sweep, voice) as

@@ -96,18 +96,63 @@ taken while other builds used 20-50 % of the CPU; the Windows Rust match run was
 | rink_streams_200 | held WS MB | 53.5 | 12.3 | 50.0 | 46.4 | 13.8 |
 | spectate_polls_400 | held WS MB | 62.1 | 13.8 | 56.6 | 52.1 | 14.5 |
 
-What stands out on Linux:
+What stood out on Linux (these runs predate the bench's `MALLOC_ARENA_MAX=2`; causes and fixes in
+"Performance gaps on Linux" below):
 - Rust's reads are as fast as on Windows (3.6k req/s, 13 ms p99) and 12-60x Python's.
-- **Memory under concurrency is higher than on Windows**: public_reads peaks at 63.5 MB against 19.4 MB, register_login
-  at 205 MB against 75 MB, though idle is 12 MB on both. That is the shape of glibc's per-thread malloc arenas keeping
-  freed memory (inferred, not measured further); `MALLOC_ARENA_MAX=2` in the unit's environment is the usual knob.
-- server_posts (writes to SQLite) is about 300 req/s for both servers on Linux against 567 for Rust on Windows: the
-  Docker VM's disk syncs bound it (inferred). Rust's p50 there is 19 ms against Python's 1.6 ms while their p99 is
-  the same, so Rust's fast posts (presence, telemetry) seem to wait behind the result writes (inferred).
-- register/login (scrypt, n = 2^14, 16 MiB a hash) costs the same CPU on both systems but takes 70 ms instead of 44
-  on Linux (inferred: the 16 MiB buffer is mapped and faulted in fresh for every hash).
+- Memory under concurrency was higher than on Windows: public_reads peaked at 63.5 MB against 19.4 MB, register_login
+  at 205 MB against 75 MB, though idle is 12 MB on both.
+- server_posts: Rust's p50 was 19 ms against Python's 1.6 ms, with the same p99.
+- register/login took 70 ms instead of 44 on Linux for the same CPU.
 - Python 3.12 (`python:3.12-slim`) serves public_reads 5x slower than Debian's Python 3.13 on the same machine. Not
   looked into.
+
+## Performance gaps on Linux (2026-11-28)
+
+The bench now runs the server under test with production's `MALLOC_ARENA_MAX=2` on Linux (the `nhl-match` unit has it,
+`tools/deploy/setup.sh`), both implementations; a `MALLOC_ARENA_MAX` in the harness's own environment is passed on
+instead (96 = glibc's default on 12 cores), and the report states the value. Same PC and Docker VM as above, full runs,
+other load under 10 % unless noted.
+
+| Gap | Root cause (evidence) | Fix |
+|---|---|---|
+| server_posts p50 18 ms (Python 1.5-2.4), Windows 10 ms (Python 2.8) | Result posts commit under the one DB lock (default journal, `synchronous` FULL, as Python; a commit costs 6 ms p50 in the VM: `fsync.py`, 200 commits, the same in `/tmp` and on the volume). The commit and every wait for the lock ran on tokio workers, so a few results in flight parked all 12 workers and the presence and telemetry posts, which take no DB lock, queued behind them. Same p50 with either arena setting, so not the allocator | `db.rs`: `tx` runs in `block_in_place`, and so does a lock wait while a `tx` holds the lock. p50 0.52 ms |
+| Handing every contended lock off (first version of that fix) | signed_in takes the lock for the sign-in cache on every request: 3300 -> 2850 req/s (quick runs) | waits behind a read stay on the worker (a flag set during `tx`) |
+| register_login peak 173 MB default arenas / 123 MB arenas=2 (Python 138 / 128) | glibc raises its mmap threshold to the largest block freed (up to 32 MB), so after the first hash every scrypt's 16 MB comes from, and stays in, the hashing thread's arena. 48 logins at once (`burst.py`): 1.7 GB resident with default arenas, 443 MB with arenas=2 | `main.rs`: `mallopt` mmap threshold 4 MB, trim threshold 8 MB. Burst: 206 / 202 MB. Bench: 75 / 80 MB |
+| Trim threshold | fixing the mmap threshold also fixes the trim threshold at 128 KB: quick runs showed public_reads CPU 0.63 -> 1.00 s/1000 (heaps trimmed and refaulted on every free) | 8 MB (twice the mmap threshold, glibc's own rule). Costs ~2.5 MB idle (12.5 -> 15 MB) |
+| scrypt concurrency | unbounded (one per request thread, as Python, whose hashlib releases the GIL) | at most one a core (`hash_password`); the 48-login burst takes the same 0.55 s wall, arenas=2 peak 443 -> 299 MB before the mallopt fix |
+| login 70 ms vs 44 on Windows | not the hash: RustCrypto's scrypt (scalar, no SIMD) does 33 ms one at a time, 37 ms four at a time; OpenSSL's via hashlib 35 / 43 ms; byte-identical. The rest is the session commit (6 ms in the VM) four logins queue on. Python's login is as slow or slower in the same runs | none (the bench's disk) |
+
+`MALLOC_ARENA_MAX=2` itself: Rust signed_in 3433 req/s at 0.81 CPU s/1000 with default arenas, 2206 at 1.58 with 2
+(Python ~690 at 1.78 either way): two arenas for 12+ threads make allocation contend. Memory is lower with 2
+(public_reads peak 48 vs 67 MB). Left as production has it; the Rust unit could run with more arenas now that the
+scrypt buffers no longer pile up in them (not measured beyond 2, 4, 12, 96 in quick runs: 4 and 12 sit between).
+
+Linux, before (rust-port 6b2000d) and after (this change); Python 3.13 (`rust:1`); req/s, ms, CPU s / 1000, peak MB:
+
+| Workload | metric | Rust before, arenas 2 | Rust after, arenas 2 | Python, arenas 2 | Rust before, default | Rust after, default | Python, default |
+|---|---|---|---|---|---|---|---|
+| startup / idle | s / MB | 0.06 / 12.5 | 0.07 / 15.0 | 0.54 / 41.3 | 0.07 / 12.6 | 0.06 / 15.1 | 0.65 / 41.4 |
+| public_reads | req/s | 3400 | 3517 | 276 | 3579 | 3881 | 275 |
+| | p50 / p99 | 4.31 / 13.6 | 4.18 / 13.6 | 45.0 / 151 | 4.10 / 12.7 | 3.83 / 12.1 | 44.7 / 160 |
+| | CPU / peak MB | 0.67 / 43.4 | 0.65 / 48.2 | 4.20 / 53.5 | 0.64 / 63.7 | 0.59 / 66.7 | 4.24 / 70.0 |
+| signed_in | req/s | 1838 | 2206 | 692 | 3300 | 3433 | 691 |
+| | p50 / p99 | 7.24 / 24.5 | 6.13 / 19.3 | 23.5 / 60.6 | 4.28 / 13.9 | 4.16 / 12.7 | 22.8 / 53.8 |
+| | CPU / peak MB | 1.83 / 20.8 | 1.58 / 20.8 | 1.78 / 47.1 | 0.84 / 27.1 | 0.81 / 29.3 | 1.79 / 59.9 |
+| server_posts | req/s | 296 | 340 | 369 | 315 | 314 | 273 |
+| | p50 / p99 | 18.2 / 167 | **0.52** / 183 | 1.49 / 164 | 18.4 / 166 | **0.54** / 205 | 2.37 / 250 |
+| | CPU / peak MB | 0.51 / 14.1 | 0.56 / 17.1 | 1.08 / 42.9 | 0.40 / 16.7 | 0.60 / 21.6 | 1.53 / 44.1 |
+| register_login (login) | req/s | 51 | 53 | 53 | 55 | 56 | 47 |
+| | p50 / p99 | 66.9 / 123 | 74.4 / 105 | 71.9 / 118 | 68.1 / 119 | 70.4 / 102 | 84.6 / 92.5 |
+| | CPU / peak MB | 45.0 / 123 | 39.5 / **79.5** | 51.3 / 128 | 37.2 / 173 | 44.5 / **74.9** | 51.7 / 138 |
+| tunnel_data | p99 / peak MB | 0.7 / 12.7 | 0.7 / 15.1 | 1.1 / 41.4 | 0.7 / 12.9 | 0.7 / 15.2 | 23.2 / 41.5 |
+| voice_fanout | p99 / peak MB | 1.5 / 12.9 | 1.6 / 15.3 | 2.2 / 41.4 | 1.4 / 13.0 | 1.6 / 15.2 | 2.3 / 41.5 |
+| rink_streams_200 | held MB | 13.5 | 14.9 | 45.3 | 14.0 | 16.4 | 46.4 |
+| spectate_polls_400 | held MB | 13.3 | 15.6 | 50.9 | 14.8 | 17.3 | 52.1 |
+
+The "before, default" Rust run saw 33 % other load during rink_streams_200; the rest stayed under 10 %. Login CPU per
+request moves 37-45 s/1000 between runs of the same binary, so its CPU differences are noise. The server_posts p99
+(the result writes themselves, queued on the lock) and its req/s stay bound by the VM's commit time for both servers.
+The microbenchmarks (`scryptbench`, `fsync.py`, `burst.py`) were throwaway scripts, not committed.
 
 **Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs; Windows numbers are the provisional
 baselines in `crates/relay-harness/baselines/`, taken with 13-50 % other load):
