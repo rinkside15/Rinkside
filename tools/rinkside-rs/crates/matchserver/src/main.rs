@@ -106,6 +106,22 @@ fn or_usage<T>(r: error::Result<T>) -> T {
 }
 
 fn main() {
+    // glibc raises its mmap threshold to the largest block freed (up to 32 MB), so after the first
+    // sign-in every scrypt's 16 MB came from, and stayed in, the hashing thread's arena: 48
+    // sign-ins at once left 1.7 GB resident with the default arenas, 300 MB with
+    // MALLOC_ARENA_MAX=2. A fixed 4 MB threshold maps each hash and unmaps it after: 200 MB
+    // either way, for ~1 ms more a hash (of 35).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_MMAP_THRESHOLD: i32 = -3; // malloc.h
+        // SAFETY: called before any other thread exists; it only sets a glibc malloc parameter.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, 4 << 20);
+        }
+    }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = cli::parse(&argv);
     log::set_verbose(args.flag("--verbose"));
