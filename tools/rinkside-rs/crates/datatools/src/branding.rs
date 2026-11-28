@@ -13,7 +13,7 @@ struct Img {
 fn read_png(path: &Path) -> Img {
     let data = args::read(path);
     if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        die(&format!("AssertionError: {}", args::win(path)));
+        die(&format!("AssertionError: {}", args::pystr(path)));
     }
     let (mut pos, mut idat, mut w, mut h) = (8, Vec::new(), 0, 0);
     while pos < data.len() {

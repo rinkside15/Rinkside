@@ -1,12 +1,12 @@
 //! tools/tunables/*.py: the engine tunables schema the overlay renders. Like the Python
 //! scripts they take no paths: they read and write <repo>/docs (args::repo_root).
 use crate::args::{self, die, repo_root};
-use crate::pyjson::{crlf, dumps, float_repr, loads, Value};
+use crate::pyjson::{dumps, float_repr, loads, text_mode, Value};
 use std::path::Path;
 
 fn load(p: &Path) -> Value {
-    let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::win(p))));
-    loads(&text).unwrap_or_else(|e| die(&format!("{}: {e}", args::win(p))))
+    let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))));
+    loads(&text).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))))
 }
 
 /// `str.isspace`: Rust's White_Space plus the ASCII separators \x1c-\x1f.
@@ -280,9 +280,9 @@ pub fn build_schema(argv: &[String]) {
         ]));
     }
     let schema = Value::List(schema);
-    args::write(&out, &crlf(&dumps(&schema, Some(0), true)));
+    args::write(&out, &text_mode(&dumps(&schema, Some(0), true)));
     let schema = schema.as_list().unwrap();
-    println!("wrote docs\\tunables_schema.json  ({} entries)", schema.len());
+    println!("wrote {}  ({} entries)", args::pystr(Path::new("docs/tunables_schema.json")), schema.len());
     println!("label source: {}", src.repr());
     let (mut t, mut w) = (Counter::default(), Counter::default());
     for s in schema {
@@ -338,9 +338,9 @@ pub fn emit_runtime(argv: &[String]) {
             get("unit", "".into()), get("help", "".into()),
         ].join("\t"));
     }
-    let data = crlf(&(lines.join("\n") + "\n"));
+    let data = text_mode(&(lines.join("\n") + "\n"));
     args::write(&out, &data);
-    println!("wrote docs\\tunables_schema.tsv  ({} lines, {} KB)", lines.len(), data.len() / 1024);
+    println!("wrote {}  ({} lines, {} KB)", args::pystr(Path::new("docs/tunables_schema.tsv")), lines.len(), data.len() / 1024);
 }
 
 // ---- merge_refined.py ----
@@ -364,8 +364,8 @@ pub fn merge_refined(argv: &[String]) {
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    files.retain(|n| { let l = n.to_lowercase(); l.starts_with("chunk_") && l.ends_with(".refined.json") });
-    files.sort_by_key(|n| n.to_lowercase());
+    files.retain(|n| { let l = args::case_key(n); l.starts_with("chunk_") && l.ends_with(".refined.json") });
+    files.sort_by_key(|n| args::case_key(n));
     let (mut refined, mut bad) = (0, 0);
     for f in &files {
         let text = String::from_utf8_lossy(&args::read(&dir.join(f))).into_owned();
@@ -413,7 +413,7 @@ pub fn merge_refined(argv: &[String]) {
         if uses[i] == 0 { std::mem::replace(&mut base[i], Value::Null) } else { base[i].clone() }
     }).collect();
     let merged = Value::List(merged);
-    args::write(&docs.join("tunables_schema.json"), &crlf(&dumps(&merged, Some(0), true)));
+    args::write(&docs.join("tunables_schema.json"), &text_mode(&dumps(&merged, Some(0), true)));
     let merged = merged.as_list().unwrap();
     let (mut src, mut typ, mut wid) = (Counter::default(), Counter::default(), Counter::default());
     for e in merged {
@@ -421,7 +421,7 @@ pub fn merge_refined(argv: &[String]) {
         typ.add(&py_str(e.get("type").unwrap_or_else(|| die("KeyError: 'type'"))));
         wid.add(&e.get("widget").map(py_str).unwrap_or_else(|| "?".into()));
     }
-    println!("wrote docs\\tunables_schema.json  ({} entries)", merged.len());
+    println!("wrote {}  ({} entries)", args::pystr(Path::new("docs/tunables_schema.json")), merged.len());
     println!("refined files: {}  entries refined: {refined}  unknown-name skipped: {bad}", files.len());
     println!("source: {}", src.repr());
     println!("types:  {}", typ.repr());
@@ -468,7 +468,7 @@ pub fn prep_chunks(argv: &[String]) {
     let outdir = docs.join("tunables_chunks");
     args::mkdirs(&outdir);
     for e in std::fs::read_dir(&outdir).unwrap().flatten() {
-        let n = e.file_name().to_string_lossy().to_lowercase();
+        let n = args::case_key(&e.file_name().to_string_lossy());
         if n.starts_with("chunk_") && n.ends_with(".json") {
             std::fs::remove_file(e.path()).unwrap_or_else(|err| die(&format!("{n}: {err}")));
         }
@@ -483,8 +483,8 @@ pub fn prep_chunks(argv: &[String]) {
             ("panels".into(), Value::List(panels.into_iter().map(Value::Str).collect())),
             ("entries".into(), Value::List(part.iter().map(|r| r.3.clone()).collect())),
         ]);
-        args::write(&outdir.join(format!("chunk_{n:03}.json")), &crlf(&dumps(&doc, Some(0), true)));
+        args::write(&outdir.join(format!("chunk_{n:03}.json")), &text_mode(&dumps(&doc, Some(0), true)));
         n += 1;
     }
-    println!("{} tunables -> {n} chunks of {CHUNK} in docs\\tunables_chunks", rows.len());
+    println!("{} tunables -> {n} chunks of {CHUNK} in {}", rows.len(), args::pystr(Path::new("docs/tunables_chunks")));
 }

@@ -58,7 +58,12 @@ pub fn request_timeout(port: u16, method: &str, path: &str, headers: &[(&str, &s
     }
     head.push_str("\r\n");
     s.write_all(head.as_bytes())?;
-    s.write_all(body)?;
+    // A server may answer (a 413) and close before reading the whole body. Linux then fails the
+    // rest of the write with EPIPE or a reset, while the answer already sits in the receive
+    // queue, so read it as curl does; Windows buffers the write and never got here.
+    if let Err(we) = s.write_all(body) {
+        return read_response(&mut s).map_err(|e| Fail(format!("{method} {path}: write: {we}; read: {}", e.0)));
+    }
     read_response(&mut s).map_err(|e| Fail(format!("{method} {path}: {}", e.0)))
 }
 

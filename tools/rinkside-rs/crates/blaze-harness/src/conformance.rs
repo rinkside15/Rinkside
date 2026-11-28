@@ -16,7 +16,9 @@ use serde_json::{json, Value as Json};
 
 use crate::blaze::{Blaze, Settings};
 use crate::client::{self, map_strings, Client};
+use crate::dbchecks;
 use crate::fakematch::FakeMatch;
+use crate::pg::Pg;
 use crate::proto::*;
 
 const S: Duration = Duration::from_secs(1);
@@ -87,7 +89,7 @@ fn game_id(n: &Struct) -> i128 {
 }
 
 /// Two players matched by a Versus search with their own roster version (scenarios never meet).
-fn matched(core: SocketAddr, tag_: &str, xuid: u64) -> Result<(Client, Client, i128), String> {
+pub fn matched(core: SocketAddr, tag_: &str, xuid: u64) -> Result<(Client, Client, i128), String> {
     let mut a = sign(core, &format!("{tag_}_a"), xuid)?;
     let mut b = sign(core, &format!("{tag_}_b"), xuid + 1)?;
     for c in [&mut a, &mut b] {
@@ -115,10 +117,22 @@ fn now_s() -> i128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i128
 }
 
-pub fn run(exe: &Path, out: &Path) -> Json {
+/// `db`: server A runs with a PostgreSQL container, and the database checks (dbchecks.rs) run.
+pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     let report = Report::default();
     let started = Instant::now();
     let fake = FakeMatch::start().expect("fake match server");
+    let pg = if db {
+        match Pg::start("conf") {
+            Ok(p) => Some(p),
+            Err(err) => {
+                report.check("PostgreSQL container starts", false, err);
+                return finish(report, started, json!({}));
+            }
+        }
+    } else {
+        None
+    };
     let dir_a = out.join("blaze-a");
     let observer_key = "harness-observer-key";
     // A drain file an earlier run into this folder left would end the server at once.
@@ -127,6 +141,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         local_provider: None,
         redirector: true,
         match_server: Some(fake.addr),
+        db: pg.as_ref().map(Pg::conn_string),
         extra: vec![
             format!("ObserverKey: {observer_key}"),
             "Slot: a".into(),
@@ -212,7 +227,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         let has = |k: &str, v: &str| conf.iter().any(|(a, b)| a == k && b == v);
         report.check("fetchClientConfig: config file keys and club keys", has("OSDK_MAX_PER_OTP_SIDE", "6") && has("OSDK_CLUBS_MIN_USERS_FOR_GAME", "1"),
             format!("{} keys", conf.len()));
-        report.check("userSettingsLoadAll: nothing without a database", get("userSettingsLoadAll").map("SMAP").is_none_or(|m| m.is_empty()), "");
+        report.check("userSettingsLoadAll: nothing for a new player", get("userSettingsLoadAll").map("SMAP").is_none_or(|m| m.is_empty()), "");
         let strings = map_strings(get("localizeStrings"), "SMAP");
         report.check("localizeStrings: the welcome header", strings.iter().any(|(k, v)| k == "SDB_EA_ACCT_WELCOME_BACK_HEADER" && v == "Welcome to RinkSide"),
             format!("{strings:?}"));
@@ -349,6 +364,10 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         }));
     });
 
+    if let Some(pg) = &pg {
+        dbchecks::game_reports(&report, core, &fake, pg);
+    }
+
     match reserved.join() {
         Ok(Ok(err)) => { report.check("a gamertag starting with '@': AUTH_ERR_INVALID_PERSONA", err == Some(AUTH_ERR_INVALID_PERSONA), format!("{err:?}")); }
         other => { report.check("a gamertag starting with '@': AUTH_ERR_INVALID_PERSONA", false, format!("{:?}", other.map(|r| r.map_err(|e| e.to_string())))); }
@@ -419,6 +438,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         local_provider: None,
         redirector: false,
         match_server: Some(fake.addr),
+        db: None,
         extra: vec!["RequireVerifiedPlayers: true".into(), "Telemetry: false".into()],
     });
     let mut probes = json!({});
@@ -439,6 +459,10 @@ pub fn run(exe: &Path, out: &Path) -> Json {
             });
             probes = probe_malformed(&report, &mut b);
         }
+    }
+    if let Some(pg) = &pg {
+        probes["db"] = dbchecks::persistence(&report, "db: ", exe, exe, &out.join("db"), pg, &fake);
+        dbchecks::hut(&report, exe, &out.join("db-hut"), pg, &fake);
     }
 
     // ---- game servers: provider relays, the node link, observers, vote kick (gameservers.rs) ----

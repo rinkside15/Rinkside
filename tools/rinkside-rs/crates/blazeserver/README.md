@@ -3,18 +3,22 @@
 The Rust port of RinkSide's Blaze server (`tools/blazeserver`, C#). The plan, the inventory and what
 the port must not carry over: [documentation/servers/blaze-rust-port.md](../../../../documentation/servers/blaze-rust-port.md).
 
-Status: phase 4.3 (games). Sign-in, GameManager (create, join, state, settings, sessions, mesh
-reports, leaving, matchmaking, game lists), in-game chat, presence with statuses and games, telemetry
-events, Versus forfeits, draining, `GET /status` and the observer routes. Not yet: rooms, playgroups,
-vote kick, the game server link (ZProtocol, node link: every game is peer hosted, so no game takes
-observers), clubs, stats, the database and Ultimate Team.
-Run it in place of `blazeserver.exe`, in the folder with the slot's `zamboni-config.yml`.
+Status: phase 4.4 (database) on top of 4.3 (games). Sign-in, GameManager (create, join, state,
+settings, sessions, mesh reports, leaving, matchmaking, game lists), rooms and chat, presence with
+statuses and games, telemetry events, Versus forfeits, draining, `GET /status` and the observer
+routes; with `DatabaseConnectionString` reachable: game ids from the shared sequence, user settings,
+known users, every Clubs command, game reports to the reports tables and Versus results to the
+match server. Not yet: playgroups, vote kick, the game server link (ZProtocol, node link), stats and
+Ultimate Team. Run it in place of `blazeserver.exe`, in the folder with the slot's `zamboni-config.yml`.
 
 ```
-cargo build --release -p rinkside-blaze -p rinkside-blaze-proto -p rinkside-blaze-harness   # from tools/rinkside-rs
-target/release/rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe
-target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games]
+cargo build --release -p rinkside-blaze -p rinkside-blaze-harness   # from tools/rinkside-rs
+target/release/rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe [--db]
+target/release/rinkside-blaze-harness dbcompat --blaze <blazeserver.exe> --blaze2 target/release/rinkside-blaze.exe
+target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games] [--db]
 ```
+
+`--db` runs a throwaway `postgres:16-alpine` container (Docker, local image only).
 
 ## Layout
 
@@ -22,30 +26,56 @@ One binary, with the modules the plan gave as crates (they become crates when th
 
 | Module | Plan crate | What |
 |---|---|---|
-| `main.rs` | blazeserver | start-up: config, log, listeners, background tasks |
+| `main.rs` | blazeserver | start-up: config, log, database, listeners, background tasks |
 | `config.rs` | blazeserver | `zamboni-config.yml`: every `ZamboniConfig.cs` key and default, a small YAML parser |
 | `log.rs` | blazeserver | NLog's layout, stdout plus `logs/server-[slot-]<date>.log` beside the binary |
 | `api.rs` | blazeserver | HTTP `GET /<ApiServerIdentifier>/status`, the observer routes with `ObserverKey` |
 | `net/mod.rs` | blaze-net | listeners (accept backlog 4096 through SOMAXCONN_HINT on Windows) |
 | `net/conn.rs` | blaze-net | per-connection reader and bounded writer, frame limit, idle timeout, replies before waiting notifications |
 | `net/dispatch.rs` | blaze-net | (component, command) -> handler, routing errors, the sign-in gate, not-ported commands |
-| `state/mod.rs` | blaze-core | signed-in players, known users, the outdated list, the shared state |
+| `state/mod.rs` | blaze-core | signed-in players, known users, the outdated list, the shared state, the database handle |
 | `state/games.rs` | blaze-core | games, rosters, the search queue and game lists under one lock; join, leave, end, with their notifications |
 | `state/presence.rs` | blaze-core | presence to the match server (statuses, games), signing out outdated players |
 | `state/telemetry.rs` | blaze-core | game events as NDJSON to `/api/server/telemetry` every 10 s |
 | `state/forfeit.rs` | blaze-core | a Versus player leaving in play: decided after 30 s, posted with retries |
 | `state/ranked.rs` | blaze-core | ranked games' name labels from `/api/players/<name>` |
 | `state/drain.rs` | blaze-core | the drain file: no new games, searches ended, exit 0 when nothing is left |
+| `db/mod.rs` | blaze-db | the connection (Npgsql connection string), the C# tables' DDL, text-parameter queries, the game id sequence |
+| `db/settings.rs`, `known_users.rs`, `clubs.rs` | blaze-db | user_settings, known_users, clubs / club_members / club_messages |
+| `db/reports.rs` | blaze-db | games, reports_*, legacy *_l tables; the column allow-list |
+| `db/fields.rs` | blaze-db | C# field names and integer widths from `schema.json`: report columns, club settings JSON |
 | `links/matchserver.rs` | blaze-links | verify, account name, presence, posts (ureq on the blocking pool) |
 | `components/game_manager.rs` | blaze-core | GameManager's game commands and the roles they need |
 | `components/matchmaking.rs` | blaze-core | searches, the 5 s matchmaking tick, open lobbies, matchmade games |
 | `components/game_lists.rs` | blaze-core | game browser lists and the lobby pass |
 | `components/messaging.rs` | blaze-core | chat to a game's players or to users |
-| `components/*.rs` | blaze-core | redirector, util, authentication, user_sessions |
+| `components/clubs.rs` | blaze-core | Clubs (component 11) on db/clubs.rs |
+| `components/reporting.rs` | blaze-core | game reports (28, 12), who may report, Versus results to the match server |
+| `components/*.rs` | blaze-core | redirector, util, authentication, user_sessions, rooms |
 
 Messages are the typed structs `rinkside-blaze-proto` generates at build time from
 `fixtures/schema.json` (`blaze_proto::types`, see that crate's `build.rs`); nothing generated is
 committed.
+
+## The database
+
+`tokio-postgres` 0.7 (no TLS, as C#'s Npgsql string has none), not the sync `postgres` crate: the
+server is tokio already, and the sync crate runs its own runtime per client and would block a
+worker thread for every query. Eight connections, opened as first needed and reopened when one drops,
+taken in turn; tokio-postgres pipelines the queries that share one. (One connection was tried first:
+settings and club lists were 2-3x slower than C# at 200 clients, as one PostgreSQL backend runs its
+queries one after another. A real pool with checkout is the upgrade when HUT's transactions need it.) Every query goes through
+`Db::rows`: `query_typed` with every argument a TEXT parameter cast in the SQL (`$1::bigint`),
+which is one round trip (no prepare) and keeps NUMERIC(20,0) ids exact without a decimal crate.
+
+The tables are made with the C# statements, word for word, in the C# order, all `IF NOT EXISTS`:
+a database made by C# opens unchanged, and C# opens one made here (`rinkside-blaze-harness
+dbcompat` checks both ways). Club settings are stored as C#'s System.Text.Json of `ClubSettings`
+(field names, enums as numbers), so either server reads the other's clubs.
+
+No SQL text comes from a client. Report member tags and attribute names become columns as in C#,
+only through the fix pass's allow-list (`[a-z0-9_]{1,63}` after lower-casing, `ctid` as `ct_id`,
+quoted, at most 1000 columns a table); the table names are fixed.
 
 ## Rules it keeps (and C# does not)
 
@@ -63,4 +93,4 @@ committed.
 
 ## Differences from C#
 
-See the port document, "Phase 4.2: deviations" and "Phase 4.3: deviations".
+See the port document, "Phase 4.2: deviations", "Phase 4.3: deviations" and "Phase 4.4: deviations".

@@ -18,6 +18,7 @@ use crate::blaze::{Blaze, Settings};
 use crate::client;
 use crate::fakematch::FakeMatch;
 use crate::metrics::{self, round1, Sampler};
+use crate::pg::Pg;
 
 pub struct Options {
     pub clients: Vec<usize>,
@@ -25,14 +26,23 @@ pub struct Options {
     pub idle: Duration,
     pub ping: Duration,
     pub settle: Duration,
+    /// A PostgreSQL container (pg.rs), emptied before each run and seeded with clubs; after
+    /// sign-in each client saves and loads a user setting and lists clubs.
+    pub db: bool,
     /// After sign-in, the games workload (`games_phase`) before idling.
     pub games: bool,
 }
+
+/// Clubs in the database for the club list (findClubs) to return.
+const SEED_CLUBS: usize = 50;
 
 #[derive(Default)]
 struct Tally {
     signin_ms: Vec<f64>,
     ping_ms: Vec<f64>,
+    settings_save_ms: Vec<f64>,
+    settings_load_ms: Vec<f64>,
+    club_list_ms: Vec<f64>,
     signed_in: usize,
     errors: Vec<String>,
     last_signin: Option<Instant>,
@@ -123,9 +133,18 @@ fn round2(v: f64) -> f64 {
 }
 
 /// One run: a fresh server, `n` clients.
-fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Result<Json, String> {
+fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &Options) -> Result<Json, String> {
     let presence_before = fake.calls("/api/server/presence").len();
-    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), extra: vec![], local_provider: None }).map_err(|e| e.to_string())?;
+    if let Some(pg) = pg {
+        pg.reset()?;
+    }
+    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), db: pg.map(Pg::conn_string), extra: vec![], local_provider: None })
+        .map_err(|e| e.to_string())?;
+    if let Some(pg) = pg {
+        // The server made its tables; clubs as C# stores them (settings JSON, '{}' = defaults).
+        pg.sql(&format!("INSERT INTO clubs (name, settings, created) SELECT 'Bench club ' || i, '{{}}', 1700000000 FROM generate_series(1, {SEED_CLUBS}) i"))?;
+    }
+    let with_db = pg.is_some();
     #[cfg(windows)]
     let sampler = {
         use std::os::windows::io::AsRawHandle;
@@ -171,6 +190,25 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Resul
                 }
                 Err(e) => return tally.lock().unwrap().errors.push(format!("{name}: sign-in: {e}")),
             };
+            if with_db {
+                let steps = [
+                    ("UtilComponent.userSettingsSave", Struct::new().with("KEY", "bench_key").with("DATA", format!("value {i}"))),
+                    ("UtilComponent.userSettingsLoad", Struct::new().with("KEY", "bench_key")),
+                    ("ClubsComponent.findClubs", Struct::new().with("MXRC", 50u32)),
+                ];
+                for (k, (cmd, body)) in steps.into_iter().enumerate() {
+                    match c.call(cmd, &body) {
+                        Ok(r) if r.error == 0 => {
+                            let ms = r.latency.as_secs_f64() * 1000.0;
+                            let mut g = tally.lock().unwrap();
+                            let t = &mut *g;
+                            [&mut t.settings_save_ms, &mut t.settings_load_ms, &mut t.club_list_ms][k].push(ms);
+                        }
+                        Ok(r) => return tally.lock().unwrap().errors.push(format!("{name}: {cmd} {}", r.error)),
+                        Err(e) => return tally.lock().unwrap().errors.push(format!("{name}: {cmd}: {e}")),
+                    }
+                }
+            }
             if games {
                 while !go.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(5));
@@ -259,6 +297,9 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Resul
         "signin_rate_per_s": round1(t.signed_in as f64 / burst),
         "signin_request_ms": percentiles(&mut t.signin_ms),
         "ping_ms": percentiles(&mut t.ping_ms),
+        "settings_save_ms": percentiles(&mut t.settings_save_ms),
+        "settings_load_ms": percentiles(&mut t.settings_load_ms),
+        "club_list_ms": percentiles(&mut t.club_list_ms),
         "phase_idle_before": metrics::window(&samples, Duration::ZERO, idle_end),
         "phase_signin": metrics::window(&samples, signin_start, signin_end.max(signin_start + Duration::from_millis(200))),
         "phase_idle_with_clients": metrics::window(&samples, games_end, run_end),
@@ -284,6 +325,14 @@ fn flatten(prefix: &str, v: &Json, out: &mut BTreeMap<String, f64>) {
 
 pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
     let fake = FakeMatch::start().expect("fake match server");
+    let pg = if o.db {
+        match Pg::start("bench") {
+            Ok(p) => Some(p),
+            Err(e) => return json!({"failed": e}),
+        }
+    } else {
+        None
+    };
     let mut results = serde_json::Map::new();
     let mut raw = Vec::new();
     for &n in &o.clients {
@@ -291,7 +340,7 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
         for r in 0..o.runs {
             let dir = out.join(format!("run-{n}-{}", r + 1));
             println!("bench: {n} clients, run {}/{} ...", r + 1, o.runs);
-            match one(exe, &dir, &fake, n, o) {
+            match one(exe, &dir, &fake, pg.as_ref(), n, o) {
                 Ok(j) => {
                     println!("  startup {} s, sign-in {}/s ({} ok, {} errors), sign-in p99 {} ms, ping p99 {} ms, peak private {} MB, others' CPU {} %",
                         j["startup_s"], j["signin_rate_per_s"], j["signed_in"], j["errors"], j["signin_request_ms"]["p99"],
@@ -329,7 +378,11 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
         "params": {"clients": o.clients, "runs": o.runs, "idle_s": o.idle.as_secs(), "ping_ms": o.ping.as_millis() as u64,
             "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games,
             "signin": "redirector getServerInstance, then preAuth, xboxLogin, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping",
-            "server_config": "database off (empty connection string), peer hosted, fake match server on loopback (presence every 5 s), no game server provider"},
+            "server_config": if o.db {
+                format!("database on ({}, emptied per run, {SEED_CLUBS} clubs seeded; after sign-in each client userSettingsSave, userSettingsLoad, findClubs), peer hosted, fake match server on loopback, no game server provider", crate::pg::IMAGE)
+            } else {
+                "database off (empty connection string), peer hosted, fake match server on loopback (presence every 5 s), no game server provider".to_string()
+            }},
         "median": results,
         "runs": raw,
     })

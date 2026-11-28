@@ -1,0 +1,284 @@
+//! PostgreSQL (`DatabaseConnectionString`, Npgsql's format): the C# server's tables, made with the
+//! same statements (`Database.cs`, `Clubs.cs`, `KnownUsers.cs`), so one database serves both
+//! during the switch. Off when the string is empty or the server cannot be reached, as in C#; a
+//! slot (`Slot` set) waits for it up to a minute and otherwise exits.
+//!
+//! A fixed set of connections, opened as first needed and reopened when one drops; queries take them in turn,
+//! and tokio-postgres pipelines the ones that share a connection. One connection was 3x slower than
+//! C#'s pool at 200 clients (one PostgreSQL backend runs its queries one after another).
+//! Every value goes as a text parameter (`query_typed`: one round trip) and is cast in the SQL
+//! (`$1::bigint`); no SQL text comes from a client: report column names pass the allow-list in
+//! `reports.rs` first.
+//! ponytail: round robin over CONNECTIONS, no checkout; a real pool if HUT's transactions need one (4.5).
+
+pub mod clubs;
+pub mod fields;
+pub mod known_users;
+pub mod reports;
+pub mod settings;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio_postgres::types::Type;
+use tokio_postgres::{Client, NoTls, Row};
+
+use crate::log::{log_error, log_warn};
+
+pub type Error = tokio_postgres::Error;
+
+/// Connections to PostgreSQL (Npgsql's pool allows 100 a process; PostgreSQL's default `max_connections` is 100).
+const CONNECTIONS: usize = 8;
+
+pub struct Db {
+    cfg: tokio_postgres::Config,
+    clients: Vec<tokio::sync::Mutex<Option<Arc<Client>>>>,
+    next: AtomicUsize,
+    /// Report inserts one at a time (C# `ReportInsertLock`): a game's reports race otherwise.
+    pub report_lock: tokio::sync::Mutex<()>,
+    pub reports: reports::State,
+}
+
+/// The tables as the C# server makes them, statement for statement, in its order (Program.InitDatabase).
+const SCHEMA: &[&str] = &[
+    // Database.cs
+    "CREATE SEQUENCE IF NOT EXISTS zamboni_game_id_seq
+            START 1
+            INCREMENT 1;",
+    "CREATE TABLE IF NOT EXISTS games (
+                    game_id NUMERIC(20,0) PRIMARY KEY,
+                    gtyp VARCHAR,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );",
+    "CREATE TABLE IF NOT EXISTS reports_vs (
+                    game_id NUMERIC(20,0) NOT NULL,
+                    user_id NUMERIC(20,0) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (game_id, user_id)
+                );",
+    "CREATE TABLE IF NOT EXISTS reports_so (
+                    game_id NUMERIC(20,0) NOT NULL,
+                    user_id NUMERIC(20,0) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (game_id, user_id)
+                );",
+    "CREATE TABLE IF NOT EXISTS reports_otp (
+                    game_id NUMERIC(20,0) NOT NULL,
+                    user_id NUMERIC(20,0) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (game_id, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS reports_otp_user ON reports_otp (user_id);",
+    "CREATE TABLE IF NOT EXISTS reports_hut (
+                    game_id NUMERIC(20,0) NOT NULL,
+                    user_id NUMERIC(20,0) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (game_id, user_id)
+                );",
+    "CREATE TABLE IF NOT EXISTS games_l (
+                    game_id BIGINT PRIMARY KEY,
+                    fnsh BOOLEAN,
+                    gtyp INTEGER,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );",
+    "CREATE TABLE IF NOT EXISTS reports_l (
+                game_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (game_id, user_id)
+            );",
+    "CREATE TABLE IF NOT EXISTS otp_reports_l (
+                    game_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (game_id, user_id)
+                );",
+    "CREATE TABLE IF NOT EXISTS so_reports_l (
+                game_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (game_id, user_id)
+            );",
+    "CREATE TABLE IF NOT EXISTS hut_reports_l (
+                game_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (game_id, user_id)
+            );",
+    "CREATE TABLE IF NOT EXISTS user_settings (
+                user_id BIGINT NOT NULL,
+                config_key TEXT NOT NULL,
+                config_value TEXT NOT NULL,
+                PRIMARY KEY (user_id, config_key)
+            );",
+    // Clubs.cs
+    "CREATE TABLE IF NOT EXISTS clubs (
+                club_id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                domain_id BIGINT NOT NULL DEFAULT 1,
+                settings TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                created BIGINT NOT NULL,
+                wins INT NOT NULL DEFAULT 0,
+                losses INT NOT NULL DEFAULT 0,
+                otl INT NOT NULL DEFAULT 0,
+                last_game_time BIGINT NOT NULL DEFAULT 0,
+                last_result TEXT NOT NULL DEFAULT '',
+                last_oppo BIGINT NOT NULL DEFAULT 0,
+                last_oppo_name TEXT NOT NULL DEFAULT ''
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS clubs_name ON clubs (lower(name));
+            CREATE TABLE IF NOT EXISTS club_members (
+                user_id BIGINT PRIMARY KEY,
+                name TEXT NOT NULL,
+                club_id BIGINT NOT NULL,
+                status INT NOT NULL,
+                since BIGINT NOT NULL,
+                metadata TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id);
+            CREATE TABLE IF NOT EXISTS club_messages (
+                message_id BIGSERIAL PRIMARY KEY,
+                type INT NOT NULL,
+                club_id BIGINT NOT NULL,
+                sender_id BIGINT NOT NULL,
+                sender_name TEXT NOT NULL,
+                receiver_id BIGINT NOT NULL,
+                receiver_name TEXT NOT NULL,
+                time BIGINT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS eashl_games (
+                game_id NUMERIC(20,0) PRIMARY KEY,
+                created BIGINT NOT NULL
+            );",
+    // KnownUsers.cs
+    "CREATE TABLE IF NOT EXISTS known_users (
+                    blaze_id BIGINT PRIMARY KEY,
+                    xuid BIGINT NOT NULL,
+                    name TEXT NOT NULL,
+                    seen BIGINT NOT NULL
+                );",
+];
+
+/// Npgsql's `Key=Value;...` to tokio-postgres' config. Keys are Npgsql's (case and spaces
+/// ignored); ones that mean nothing here (Pooling, ...) are ignored.
+pub fn parse(conn: &str) -> Result<tokio_postgres::Config, String> {
+    let mut c = tokio_postgres::Config::new();
+    c.application_name("rinkside-blaze");
+    for part in conn.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (k, v) = part.split_once('=').ok_or_else(|| format!("\"{}\" is not Key=Value", part.split('=').next().unwrap_or("")))?;
+        let v = v.trim();
+        match k.trim().to_ascii_lowercase().replace(' ', "").as_str() {
+            "host" | "server" => {
+                c.host(v);
+            }
+            "port" => {
+                c.port(v.parse().map_err(|_| "Port is not a number".to_string())?);
+            }
+            "username" | "userid" | "user" | "uid" => {
+                c.user(v);
+            }
+            "password" | "pwd" => {
+                c.password(v);
+            }
+            "database" | "db" => {
+                c.dbname(v);
+            }
+            "timeout" => {
+                c.connect_timeout(Duration::from_secs(v.parse().map_err(|_| "Timeout is not a number".to_string())?));
+            }
+            _ => {}
+        }
+    }
+    if c.get_hosts().is_empty() {
+        c.host("localhost");
+    }
+    if c.get_connect_timeout().is_none() {
+        c.connect_timeout(Duration::from_secs(15)); // Npgsql's default
+    }
+    Ok(c)
+}
+
+impl Db {
+    /// The database, its tables made; None when it is off (C# `Database.isEnabled` false).
+    pub async fn open(conn: &str, slot: bool) -> Option<Arc<Db>> {
+        if conn.trim().is_empty() {
+            log_warn!("Database", "Database is not accessible. Gamedata wont be saved");
+            return None;
+        }
+        let cfg = match parse(conn) {
+            Ok(c) => c,
+            Err(e) => {
+                log_warn!("Database", "DatabaseConnectionString: {e}. Gamedata wont be saved");
+                return None;
+            }
+        };
+        let db = Arc::new(Db { cfg, clients: (0..CONNECTIONS).map(|_| Default::default()).collect(), next: AtomicUsize::new(0), report_lock: Default::default(), reports: Default::default() });
+        // A slot waits: PostgreSQL restarting as the slot starts would leave it without one all its life.
+        let attempts = if slot { 30 } else { 1 };
+        for attempt in 1..=attempts {
+            match db.client().await {
+                Ok(_) => break,
+                Err(e) if attempt < attempts => {
+                    log_warn!("Database", "Database not accessible yet ({attempt}/{attempts}): {e}");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                Err(e) if slot => {
+                    log_error!("Database", "Database is not accessible ({e}); the slot stops");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    log_warn!("Database", "Database is not accessible ({e}). Gamedata wont be saved");
+                    return None;
+                }
+            }
+        }
+        log_warn!("Database", "Database is accessible.");
+        for ddl in SCHEMA {
+            if let Err(e) = db.client().await.ok()?.batch_execute(ddl).await {
+                log_error!("Database", "creating the tables failed: {e}");
+                return None;
+            }
+        }
+        Some(db)
+    }
+
+    async fn client(&self) -> Result<Arc<Client>, Error> {
+        let mut c = self.clients[self.next.fetch_add(1, Ordering::Relaxed) % CONNECTIONS].lock().await;
+        if let Some(c) = c.as_ref().filter(|c| !c.is_closed()) {
+            return Ok(c.clone());
+        }
+        let (client, connection) = self.cfg.connect(NoTls).await?;
+        tokio::spawn(async move {
+            if let Err(e) = connection.await {
+                log_warn!("Database", "connection lost: {e}");
+            }
+        });
+        let client = Arc::new(client);
+        *c = Some(client.clone());
+        Ok(client)
+    }
+
+    /// Rows of one statement; every argument a text parameter (cast it in the SQL).
+    pub async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
+        let params: Vec<(&(dyn tokio_postgres::types::ToSql + Sync), Type)> =
+            args.iter().map(|a| (a as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT)).collect();
+        self.client().await?.query_typed(sql, &params).await
+    }
+
+    pub async fn exec(&self, sql: &str, args: &[&str]) -> Result<(), Error> {
+        self.rows(sql, args).await.map(drop)
+    }
+
+    /// The next game id from the shared sequence (C# `GetNextGameId`), for GameManager (phase 4.3).
+    pub async fn next_game_id(&self) -> Result<u64, Error> {
+        let r = self.rows("SELECT nextval('zamboni_game_id_seq')", &[]).await?;
+        Ok(r.first().map(|r| r.get::<_, i64>(0) as u64).unwrap_or(0))
+    }
+}
+
+/// Seconds since 1970 (C# `Util.TimeNow`).
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}

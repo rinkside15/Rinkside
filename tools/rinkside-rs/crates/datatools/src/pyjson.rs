@@ -378,7 +378,7 @@ fn close(fmt: Fmt, level: usize, out: &mut String) {
     }
 }
 
-/// Text as `Path.write_text` writes it on Windows: "\n" becomes "\r\n".
-pub fn crlf(text: &str) -> Vec<u8> {
-    text.replace('\n', "\r\n").into_bytes()
+/// Text as `Path.write_text` writes it: "\n" becomes "\r\n" on Windows and stays elsewhere.
+pub fn text_mode(text: &str) -> Vec<u8> {
+    if cfg!(windows) { text.replace('\n', "\r\n").into_bytes() } else { text.as_bytes().to_vec() }
 }

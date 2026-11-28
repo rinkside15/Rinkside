@@ -221,7 +221,7 @@ pub fn run(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str)
 fn settings(fake: &FakeMatch, key: &str, local: Option<(u16, u16)>, more: Vec<String>) -> Settings {
     let mut extra = vec![format!("ObserverKey: {key}"), "ZamboniTopology: Relayed".into(), "Telemetry: false".into()];
     extra.extend(more);
-    Settings { redirector: false, match_server: Some(fake.addr), extra, local_provider: local }
+    Settings { redirector: false, match_server: Some(fake.addr), extra, local_provider: local, db: None }
 }
 
 fn local_provider(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str) -> Result<(), String> {

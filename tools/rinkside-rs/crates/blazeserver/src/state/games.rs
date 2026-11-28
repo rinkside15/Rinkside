@@ -408,9 +408,10 @@ pub const GAME_SERVER_ID: i64 = 123;
 pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
     let max = req.slot_capacities.as_deref().and_then(|c| Some(c.first()? + c.get(1)?)).unwrap_or(0) as i32;
     let protocol = req.game_protocol_version_string.clone().unwrap_or_default();
+    let game_id = new_game_id(srv).await?;
     let (id, uuid, site) = {
         let mut gm = srv.gm.lock().unwrap();
-        let id = create(&mut gm, host, req, asked, matchmade)?;
+        let id = create(&mut gm, host, req, asked, matchmade, game_id)?;
         let g = &gm.games[&id];
         (id, g.uuid().to_string(), g.data.ping_site_alias.clone())
     };
@@ -446,14 +447,31 @@ pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGam
     Some(id)
 }
 
+/// Game ids: the database's shared sequence (C# `Database.GetNextGameId`), else this process counts.
+/// Some(0): count here. None: the database failed (C# answers ERR_SYSTEM).
+pub async fn new_game_id(srv: &Server) -> Option<u64> {
+    let Some(db) = &srv.db else { return Some(0) };
+    match db.next_game_id().await {
+        Ok(id) => Some(id),
+        Err(e) => {
+            crate::log::log_warn!("Database", "no game id from the sequence: {e}");
+            None
+        }
+    }
+}
+
 /// A new game in its lobby (the ServerGame constructor): its creator is admin and platform host.
-pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
+pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool, id: u64) -> Option<u64> {
     let caps = req.slot_capacities.clone().unwrap_or_default();
     if caps.len() < 2 {
         return None; // C# indexes the first two slot capacities: ERR_SYSTEM
     }
-    gm.last_game_id += 1;
-    let id = gm.last_game_id;
+    let id = if id != 0 {
+        id
+    } else {
+        gm.last_game_id += 1;
+        gm.last_game_id
+    };
     let ext = host.ext.lock().unwrap().clone();
     let peer = asked == Topology::PeerHosted;
     let version = req.game_protocol_version_string.clone().unwrap_or_default();
@@ -592,6 +610,7 @@ fn begin(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason: 
     let placing = (game.topology != Topology::PeerHosted)
         .then(|| Placing { uuid: game.uuid().to_string(), site: game.data.ping_site_alias.clone(), instance: game.instance.clone(), slot });
     game.members.push(Member { player: p.clone(), entry });
+    super::results::note_participant(game_id, p.id());
     gm.member_of.insert(p.conn.id, game_id);
     set_user_game(gm, p, game_id, true);
     Ok(Some(placing))

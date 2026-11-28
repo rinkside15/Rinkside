@@ -1,15 +1,17 @@
 //! rinkside-blaze-harness: drives a Blaze server from outside, as games and the match server see
 //! it, so the C# server and its Rust port can be held to the same checks and numbers.
 //!
-//!   conformance [--blaze <exe>] [--out <dir>]
+//!   conformance [--blaze <exe>] [--out <dir>] [--db]
 //!   gameservers [--blaze <exe>] [--out <dir>]   only conformance's game server checks (gameservers.rs)
-//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games]
+//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--db]
 //!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
 //!               for a Versus match at once (bench.rs games_phase)
 //!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
+//!   dbcompat    --blaze <A> --blaze2 <B> [--out <dir>]: a database made by A opened by B and the reverse
 //!
 //! Output goes to out/blaze-harness/<command>-<time>/ under the repo root. Localhost only; the
-//! server runs with the database off. See documentation/workflows/testing-and-rigs.md.
+//! server runs with the database off, or with `--db` on a throwaway PostgreSQL container (pg.rs).
+//! See documentation/workflows/testing-and-rigs.md.
 
 #[cfg(not(windows))]
 compile_error!("the harness measures the server with Windows APIs");
@@ -18,9 +20,11 @@ mod bench;
 mod blaze;
 mod client;
 mod conformance;
+mod dbchecks;
 mod fakematch;
 mod gameservers;
 mod metrics;
+mod pg;
 mod proto;
 
 use std::path::{Path, PathBuf};
@@ -73,9 +77,22 @@ fn main() {
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
         "conformance" | "gameservers" => {
-            let r = if cmd == "conformance" { conformance::run(&exe, &out) } else { gameservers::only(&exe, &out) };
+            let r = if cmd == "conformance" { conformance::run(&exe, &out, args.iter().any(|a| a == "--db")) } else { gameservers::only(&exe, &out) };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write("conformance.json", &r);
+            std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
+        }
+        "dbcompat" => {
+            let other = match blaze::find_exe(arg(&args, "--blaze2").as_deref(), &repo) {
+                Ok(e) if arg(&args, "--blaze2").is_some() => e,
+                _ => {
+                    eprintln!("dbcompat needs --blaze <exe> and --blaze2 <exe>");
+                    std::process::exit(2);
+                }
+            };
+            let r = dbchecks::compat(&exe, &other, &out);
+            println!("dbcompat: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
+            write("dbcompat.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
         "bench" | "baseline" => {
@@ -86,6 +103,7 @@ fn main() {
                 idle: Duration::from_secs(num("--idle-secs", 30)),
                 ping: Duration::from_millis(num("--ping-ms", 2000)),
                 settle: Duration::from_secs(3),
+                db: args.iter().any(|a| a == "--db"),
                 games: args.iter().any(|a| a == "--games"),
             };
             let machine = metrics::machine(&repo, exe_dir);
@@ -114,7 +132,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline|dbcompat [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

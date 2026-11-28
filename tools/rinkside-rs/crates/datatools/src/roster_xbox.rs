@@ -1,5 +1,5 @@
 //! tools/roster_xbox.py: roster saves between PS3 and Xbox 360 (only the magic differs).
-use crate::args::{self, win};
+use crate::args::{self, pystr};
 use std::path::Path;
 
 const TITLE_ID: u32 = 0x454109EC;
@@ -84,16 +84,19 @@ pub fn main(argv: &[String]) {
             let raw = with_magic(&raw, XBOX_MAGIC);
             let root = Path::new(&p[1]);
             let mut profiles: Vec<_> = std::fs::read_dir(root)
-                .unwrap_or_else(|e| args::die(&format!("{}: {e}", win(root))))
+                .unwrap_or_else(|e| args::die(&format!("{}: {e}", pystr(root))))
                 .flatten()
                 .filter(|e| e.path().is_dir())
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .filter(|n| n.len() == 16 && n.chars().all(|c| c.is_ascii_hexdigit()))
                 .collect();
-            // Python lists the folder in the order the file system gives (NTFS: by name).
-            profiles.sort_by_key(|n| n.to_uppercase());
+            // Python lists the folder in the order the file system gives: NTFS by name, so
+            // sorted here; elsewhere read_dir already gives that order (ext4: hash order).
+            if cfg!(windows) {
+                profiles.sort_by_key(|n| n.to_uppercase());
+            }
             if profiles.is_empty() {
-                args::die(&format!("no profiles in {}: start the game once with this --user_data_root", win(root)));
+                args::die(&format!("no profiles in {}: start the game once with this --user_data_root", pystr(root)));
             }
             let now = chrono::Local::now();
             let file_name = format!("ROSTER {}", now.format("%Y%m%d%H%M%S"));
