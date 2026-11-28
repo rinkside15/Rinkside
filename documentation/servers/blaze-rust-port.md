@@ -243,6 +243,30 @@ game rigs that cover it.
 - **Server:** `rinkside-blaze-harness conformance` (67 checks + 2 probes, about 90 s, database off).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
+### C# baseline, 2026-11-28 (provisional)
+
+`crates/blaze-harness/baselines/csharp-2026-11-28-provisional.json`: i7-8700K (6 cores / 12 threads), 48 GB, Windows
+11 build 26300, .NET 8.0.33, commit ac10c37. Median of 3 runs per client count; database off, peer hosted, a ping
+every 2 s for 30 s after sign-in. Other agents were building on the machine: other processes used 14-45% of the
+CPU on average (the 50-client runs the most), so latency and sign-in rate are noisy. Rerun with `--final` on a quiet
+machine before judging the port.
+
+| Metric | 50 clients | 200 clients | 500 clients |
+|---|---|---|---|
+| Start-up (spawn to core, API, redirector answering) | 1.15 s | 1.11 s | 1.11 s |
+| Idle, no clients: working set / private | 81.9 / 25.0 MB | 82.8 / 25.0 MB | 82.8 / 25.1 MB |
+| Sign-ins (all at once), errors | 50, 0 | 200, 0 | 500, 0 |
+| Sign-in rate | 284 /s | 600 /s | 477 /s |
+| Sign-in request latency p50 / p95 / p99 | 10.0 / 66.0 / 102.5 ms | 30.4 / 121.3 / 143.7 ms | 26.9 / 114.0 / 158.3 ms |
+| Ping latency p50 / p95 / p99 (idle) | 0.26 / 0.56 / 4.07 ms | 0.23 / 0.33 / 0.54 ms | 0.22 / 0.42 / 3.25 ms |
+| Server CPU during the sign-in burst | 265 ms | 859 ms | 2734 ms |
+| Server CPU while idling with clients | 0.4% | 0.4% | 0.7% |
+| Peak working set / peak private | 98.8 / 32.1 MB | 100.1 / 33.0 MB | 106.9 / 39.0 MB |
+| Server CPU, whole run | 1.78 s | 2.80 s | 5.50 s |
+| Other processes' CPU, whole run (avg) | 45.1% | 13.8% | 16.9% |
+
+CPU percentages are of the whole machine (12 logical CPUs).
+
 ## Gotchas
 
 - golden-gen must be built against the server it describes; rebuild it (it builds `BlazeServer.csproj` through its
