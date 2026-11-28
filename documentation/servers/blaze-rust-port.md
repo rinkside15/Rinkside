@@ -792,7 +792,7 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
 
 ### What is ported
 
-- **Database layer** (`db/mod.rs`): `Db::checkout` lends a connection of its own (a second pool, at most 16 at once,
+- **Database layer** (`db/mod.rs`): `Db::checkout` lends a connection of its own (a second pool, at most 32 at once,
   returned on drop) for transactions; the `Q` trait runs the text-parameter queries on a shared connection or a
   `Transaction`; arrays go as PostgreSQL's text form (`arr`, cast `$1::smallint[]`), results read as `Vec<i16>` /
   `Vec<i32>` / `Vec<i64>`; `copy_text` is `COPY ... FROM STDIN`; advisory locks are plain queries in the transaction;
@@ -804,6 +804,13 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   `hut_static_files` (upper-case hex as C# writes it, so neither server reloads the other's), the orphaned player cards
   remapped after a new card set; the consumable, logo and stale state-4 fixes; jersey numbers, kit uniforms, badge
   teams and league ids cached. "Hockey Ultimate Team on" / "off: <why>" as C#; CardHouse is registered only when on.
+- **The static card tables in memory** (`hut/statics.rs`): each packs.yml filter's matching rows (one entry a row)
+  and the rows a new card is built from (players, training, contracts, healing, kits, badge and kit teams), loaded at
+  start-up. Only a card set load changes `fcc_*` (this server's start-up or the other blue/green slot's, C# or Rust),
+  and it writes `hut_static_files` in the same transaction, so a pack (and applyCard, the trophies, the sandbox's kits)
+  first reads `hut_static_files` (one query) and reloads the copy when it changed. A pack takes its transaction's
+  connection first and does everything on it: that read, the roll and build in memory, then its price, cards, version
+  bumps and duplicate lookup pipelined (one round trip), then the commit; nothing waits behind the shared connections.
 - **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
   `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
   in the repository (the NHL card set from `tools/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
@@ -853,6 +860,9 @@ Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in
 | HUT's tables are made before the club reset: HUT starts on an empty database | `ResetClubs` queries `hut_gamer_info` first; on an empty database that is 42P01 and HUT stays off | the known C# bug (blaze.md Gotchas); the harness keeps seeding `hut_reset` for C# |
 | `hut` files beside the binary, else the source folder | beside the binary only | a cargo build has no copy step |
 | A pack roll gives up after 1000 tries (a table out of distinct cards, a pool all over its limits) | loops for good | a hung request |
+| A roll picks one of the filter's rows in memory, each as likely, with the OS random source (`getrandom`, a u64 modulo the row count); the rows are the tables as last loaded, checked against `hut_static_files` at each pack | `ORDER BY RANDOM() LIMIT 1` in PostgreSQL per roll, PostgreSQL's random() | at 200 clients the roll queries and the card lookups after them were 75-85% of a pack's time; the same cards with the same chances, and the same duplicate rules |
+| A pack's two version bumps and its duplicate lookup run inside its transaction, pipelined with the price and the cards; createPack answers the versions the bumps return | after the commit, one query at a time, then a version read | one round trip; a failed bump now gives nothing instead of cards with a stale version. A pack refused at its price after the cards were sent still takes their card ids from the sequence (rolled back, a gap) |
+| createPack does not read the club's coins before rolling: the price in the transaction refuses what the club cannot pay (`GREATEST(pucks, minimum)`, the same rule) | `GetGeneralInfo` first, then the roll | one query fewer on the shared connections; the answer is the same (NOT_ENOUGH_CREDITS, nothing taken or given) |
 | A null list (squad lines, a card's stats) is stored empty; a missing hut-config.yml value is 0 | Npgsql or an index throws: ERR_SYSTEM | no exception path |
 | resetUser marks the team name deleted inside its transaction | on a second connection before the commit | atomic |
 | getFriendGameList's played time is the report's timestamp as UTC | `DateTime` of kind Unspecified as local time | host independent |
@@ -883,11 +893,33 @@ Pack opening is bound by PostgreSQL on both (each card a `ORDER BY random()` rol
 insert). C#'s 200-client failures: in two runs nearly every client's HUT steps took 10-15 s (gamerSetInfo, deckInfo
 p50) and the workload gave up; the cause (Npgsql's pool waiting, or timeouts) was not looked into.
 
+### Pack opening in memory (2026-11-28, provisional)
+
+Where a Rust pack's time went at 200 clients (timers in `open_pack`, p50): rolls 1944 ms of a 2247 ms starter pack
+(per card: 32 ms roll query, 31 ms lookups), 652 of 862 ms for a store pack; then, rolls in memory, the wait for a
+transaction connection (150-290 ms), then the post-commit queries on the shared connections (90 ms). Fixes: the
+static tables in memory, the transaction pipelined, the pack on its own connection, 32 transaction connections.
+
+Same bench, one run each, C# / base Rust (rust-port 60cc4f40) / new Rust interleaved three times on a machine shared
+with two other agents' builds (busier in rounds 2 and 3: base Rust's 200 store pack went 827 -> 1277 -> 1400 ms).
+p50 ms, median (range) of the three:
+
+| | 50: C# | base | **new** | 200: C# | base | **new** |
+|---|---|---|---|---|---|---|
+| Starter pack | 1074 (888-1203) | 861 (664-916) | **209 (143-213)** | 2348, 3018, none | 3388 (2482-4151) | **330 (295-340)** |
+| Store pack | 478 (288-532) | 264 (223-306) | **74 (56-78)** | 726, 957, none | 1277 (827-1400) | **366 (239-368)** |
+| HUT phase (s) | 3.43 | 2.01 | **0.84** | 21.9, 7.9, 18.2 | 9.1 | **2.75** |
+| Clients through HUT | 50 | 50 | **50** | 147, 200, 0 | 200 | **200** |
+
+C#'s 200-client runs failed 53, 0 and 200 clients (deckInfo near 15 s), so its numbers there come from fewer
+competing clients; only its middle run had all 200. To be rerun on a quiet machine.
+
 ### What is unverified
 
 - No game has used it: the harness's clients are the only ones. A production HUT database (old rows, NULL columns, a
   card set loaded by C#) has not been opened by Rust; the start-up fixes ran only on fresh data.
-- Two Blaze slots starting at once (the advisory lock), a static table reloaded while the other slot serves HUT, the
+- Two Blaze slots starting at once (the advisory lock), a static table reloaded by a real second slot while this one
+  serves HUT (conformance only changes a table and its `hut_static_files` row by SQL, as that load would), the
   sandbox (`HutSandboxCredits` > 0, kits and badges granted), playGame's coins after 4 real minutes, trophies, season
   ends with rewards, and the season score hook from a real matchmade HUT game.
 

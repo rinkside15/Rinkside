@@ -2,9 +2,10 @@
 //! then its price and its cards in one transaction, so a failure part way takes nothing and gives
 //! nothing.
 
-use blaze_proto::types::{CardData, CardSubType, DeckType};
+use blaze_proto::types::{CardData, CardIdPair, CardSubType, DeckType, VersionInfo};
 
 use super::config::{Filters, Pack, Randomized};
+use super::statics::Statics;
 use super::store::Version;
 use super::{other, Hut, R};
 
@@ -28,9 +29,12 @@ fn can_repeat(card_type: &str) -> bool {
     matches!(card_type, "Contract" | "Healing" | "Training")
 }
 
-/// The roll's query: the table is from the fixed list above and every value is a number or a
-/// boolean from packs.yml, so the text holds nothing from a client.
-fn query(table: &str, f: Option<&Filters>) -> String {
+/// The cards a roll picks from (C#'s query less its `ORDER BY RANDOM() LIMIT 1`: statics.rs holds
+/// the result and picks the row); None for a card type with no table. The table is from the fixed
+/// list above and every value is a number or a boolean from packs.yml, so the text holds nothing
+/// from a client.
+pub fn roll_query(card_type: &str, f: Option<&Filters>) -> Option<String> {
+    let (table, _) = table(card_type)?;
     let mut c: Vec<String> = Vec::new();
     if let Some(f) = f {
         for (col, r) in [("rating", f.rating), ("zrating", f.z_rating), ("zcat", f.zcat)] {
@@ -53,7 +57,7 @@ fn query(table: &str, f: Option<&Filters>) -> String {
         c.push(format!("legacy = {}", if f.and_then(|f| f.legacy) == Some(true) { 1 } else { 0 }));
     }
     let w = if c.is_empty() { String::new() } else { format!("WHERE {}", c.join(" AND ")) };
-    format!("SELECT carddbid::bigint FROM {table} {w} ORDER BY RANDOM() LIMIT 1")
+    Some(format!("SELECT carddbid::bigint FROM {table} {w}"))
 }
 
 fn random_unit() -> f64 {
@@ -83,13 +87,13 @@ fn pick(pool: &Randomized) -> R<usize> {
 const MAX_TRIES: usize = 1000;
 
 impl Hut {
-    async fn roll_card(&self, card_type: &str, filters: Option<&Filters>, rolled: &[CardData]) -> R<CardData> {
-        let Some((table, sub_type)) = table(card_type) else { return other(format!("Card type: {card_type} not mapped to a table")) };
-        let sql = query(table, filters);
+    fn roll_card(&self, s: &Statics, card_type: &str, filters: Option<&Filters>, rolled: &[CardData]) -> R<CardData> {
+        let (Some((_, sub_type)), Some(sql)) = (table(card_type), roll_query(card_type, filters)) else {
+            return other(format!("Card type: {card_type} not mapped to a table"));
+        };
         let mut db_id = None;
         for _ in 0..MAX_TRIES {
-            let r = self.db.rows(&sql, &[]).await?;
-            let Some(id) = r.first().and_then(|r| r.get::<_, Option<i64>>(0)) else { return other("Roll returned 0 available matches") };
+            let Some(id) = s.roll(&sql)? else { return other("Roll returned 0 available matches") };
             let id = id as u32;
             if can_repeat(card_type) || !rolled.iter().any(|c| c.card_db_id == id) {
                 db_id = Some(id);
@@ -98,29 +102,20 @@ impl Hut {
         }
         let Some(db_id) = db_id else { return other(format!("{card_type}: no card left that the pack lacks")) };
         match (card_type, sub_type) {
-            ("Player", _) => self.build_player_card(db_id).await,
-            (_, Some(t)) => self.build_non_player_card(db_id, t, 0).await,
-            ("Healing", _) => {
-                let t = self.healing_card(db_id).await?.0;
-                self.build_non_player_card(db_id, CardSubType(t as i16), 0).await
-            }
-            ("Training", _) => {
-                let t = self.training_card(db_id).await?.sub_type;
-                self.build_non_player_card(db_id, CardSubType(t as i16), 0).await
-            }
-            ("Kit", _) => {
-                let away = self.kit_is_away(db_id).await?;
-                self.build_non_player_card(db_id, CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT, away as u8).await
-            }
+            ("Player", _) => self.build_player_card(s, db_id),
+            (_, Some(t)) => self.build_non_player_card(s, db_id, t, 0),
+            ("Healing", _) => self.build_non_player_card(s, db_id, CardSubType(s.healing(db_id)?.0 as i16), 0),
+            ("Training", _) => self.build_non_player_card(s, db_id, CardSubType(s.training(db_id)?.sub_type as i16), 0),
+            ("Kit", _) => self.build_non_player_card(s, db_id, CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT, s.kit_is_away(db_id)? as u8),
             _ => other(format!("Card type {card_type}")),
         }
     }
 
-    async fn roll_pack(&self, pack: &Pack) -> R<Vec<CardData>> {
+    fn roll_pack(&self, s: &Statics, pack: &Pack) -> R<Vec<CardData>> {
         let mut cards = Vec::new();
         for spec in &pack.loot.guaranteed {
             for _ in 0..spec.count {
-                let c = self.roll_card(&spec.card_type, spec.filters.as_ref(), &cards).await?;
+                let c = self.roll_card(s, &spec.card_type, spec.filters.as_ref(), &cards)?;
                 cards.push(c);
             }
         }
@@ -138,7 +133,7 @@ impl Hut {
                     }
                 }
                 let Some(item) = item else { return other("packs.yml: every item of a pool is over its limit") };
-                let c = self.roll_card(&item.card_type, item.filters.as_ref(), &cards).await?;
+                let c = self.roll_card(s, &item.card_type, item.filters.as_ref(), &cards)?;
                 match counts.iter_mut().find(|c| c.0 == item.card_type) {
                     Some(c) => c.1 += 1,
                     None => counts.push((item.card_type.clone(), 1)),
@@ -153,29 +148,34 @@ impl Hut {
         Ok(cards)
     }
 
-    /// The pack's cards, saved as the club's; None when the club cannot pay for it.
-    pub async fn open_pack(&self, pack: &Pack, user: i64) -> R<Option<Vec<CardData>>> {
+    /// The pack's cards, saved as the club's, those the collection already holds and the club's
+    /// versions after; None when the club cannot pay for it.
+    pub async fn open_pack(&self, pack: &Pack, user: i64) -> R<Option<(Vec<CardData>, Vec<CardIdPair>, VersionInfo)>> {
         let cost = if self.eco.sandbox() { 0 } else { pack.coin_cost as i32 };
-        if cost > 0 && self.general_info(user).await?.is_some_and(|g| g.credits < cost) {
-            return Ok(None);
-        }
-        let rolled = self.roll_pack(pack).await?;
+        // Everything on the pack's own connection, none of it queued behind other players' queries
+        // on the shared ones. No price check first (C# reads the club's coins before rolling):
+        // add_pucks refuses what the club cannot pay, with the same minimum.
         let mut c = self.db.checkout().await?;
         let tx = c.transaction().await?;
-        if cost > 0 && !self.add_pucks(&tx, user, -cost).await? {
+        let rolled = self.roll_pack(&*self.statics_on(&tx).await?, pack)?;
+        // The price, every card, the versions and the duplicates' lookup sent at once
+        // (tokio-postgres pipelines them, in this order, on the transaction's connection): one
+        // round trip instead of one a statement, so the connection goes back to the pool sooner.
+        // Whatever ran before a refused price is rolled back with the rest. The lookup reads the
+        // collection (deck 7), where none of the new cards go.
+        let pay = async { Ok::<_, super::HutError>(cost == 0 || self.add_pucks(&tx, user, -cost).await?) };
+        let saves = futures_util::future::try_join_all(
+            rolled.iter().cloned().map(|card| self.save_card(&tx, card, user, Some(DeckType::CARDHOUSE_DECK_UNASSIGNED))));
+        // The new cards are in the club's unassigned items: the game reloads them on this.
+        let unassigned = self.increment_version_on(&tx, user, Version::Unassigned);
+        let general = async { if cost > 0 { self.increment_version_on(&tx, user, Version::General).await.map(Some) } else { Ok(None) } };
+        let held = self.collection_copies(&tx, user, &rolled);
+        let (paid, cards, v, g, held) = futures_util::future::try_join5(pay, saves, unassigned, general, held).await?;
+        if !paid {
             return Ok(None); // rolled back as it drops
         }
-        let mut cards = Vec::with_capacity(rolled.len());
-        for card in rolled {
-            cards.push(self.save_card(&tx, card, user, Some(DeckType::CARDHOUSE_DECK_UNASSIGNED)).await?);
-        }
         tx.commit().await?;
-        drop(c);
-        // The new cards are in the club's unassigned items: the game reloads them on this.
-        self.increment_version(user, Version::Unassigned).await?;
-        if cost > 0 {
-            self.increment_version(user, Version::General).await?;
-        }
-        Ok(Some(cards))
+        let duplicates = super::store::duplicate_pairs(&held, &cards);
+        Ok(Some((cards, duplicates, g.unwrap_or(v))))
     }
 }

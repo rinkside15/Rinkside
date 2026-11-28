@@ -463,16 +463,16 @@ impl Ctx<'_> {
         }
         let t = consumable.card_sub_type_id;
         if hut::TRAINING_PLAYER_TYPES.contains(&t) || hut::TRAINING_GOALIE_TYPES.contains(&t) {
-            let tc = h.training_card(consumable.card_db_id).await?;
-            card.list_training_cards.get_or_insert_with(Vec::new).push(tc.indexed_consumable_id);
+            let tc = h.statics().await?.training(consumable.card_db_id)?.indexed_consumable_id;
+            card.list_training_cards.get_or_insert_with(Vec::new).push(tc);
         } else if t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER {
-            let v = h.contract_value(consumable.card_db_id).await?;
+            let v = h.statics().await?.contract_value(consumable.card_db_id)?;
             card.uses_remaining = (card.uses_remaining as i32 + v).clamp(0, 255) as u8;
         } else if hut::HEALING_TYPES.contains(&t) {
-            let amount = h.healing_card(consumable.card_db_id).await?.1;
+            let amount = h.statics().await?.healing(consumable.card_db_id)?.1;
             card.injury_games = if amount >= card.injury_games as i32 { 0 } else { (card.injury_games as i32 - amount) as u8 };
         } else if hut::TRAINING_POSITION_TYPES.contains(&t) {
-            let to = h.training_card(consumable.card_db_id).await?.indexed_consumable_id;
+            let to = h.statics().await?.training(consumable.card_db_id)?.indexed_consumable_id;
             card.preferred_position_id = to as u8;
             card.formation_id = to as u8;
             card.card_sub_type_id = CardSubType(to as i16);
@@ -670,15 +670,14 @@ impl Ctx<'_> {
         if pack.state == 0 && h.has_player_cards(self.user).await? {
             return code(hut::ERR_NOT_IMPLEMENTED);
         }
-        let Some(cards) = h.open_pack(pack, self.user).await? else { return code(hut::ERR_NOT_ENOUGH_CREDITS) };
-        let duplicates = h.find_duplicates(self.user, &cards).await?;
+        let Some((cards, duplicates, version_info)) = h.open_pack(pack, self.user).await? else { return code(hut::ERR_NOT_ENOUGH_CREDITS) };
         Ok(CreatePackResponse {
             num_cards: cards.len() as i32,
             card_data_list: Some(cards),
             duplicate_card_id_pair_list: Some(duplicates),
             num_pack_purchased: 0,
             rand_pack_type: 0,
-            version_info: h.version(self.user).await?,
+            version_info,
         }.to_struct())
     }
 
