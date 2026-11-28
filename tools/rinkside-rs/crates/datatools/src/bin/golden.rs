@@ -114,7 +114,8 @@ fn main() {
                 let mut cmd = if imp == "py" {
                     let script = if c.cwd_run { run_dir.join(c.script) } else { repo.join(c.script) };
                     let mut cmd = Command::new(&python);
-                    cmd.arg(script);
+                    // Python writes a pipe in the locale's code page; UTF-8 makes its text comparable.
+                    cmd.arg(script).env("PYTHONIOENCODING", "utf-8");
                     cmd
                 } else {
                     let mut cmd = Command::new(&rust);
@@ -185,7 +186,7 @@ fn cases() -> Vec<Case> {
     let case = |name, script, tool, args: &[&str], fresh: Vec<&'static str>| Case {
         name, script, tool, args: args.iter().map(|a| s(a)).collect(), fresh, timestamped: false, cwd_run: false,
     };
-    vec![
+    let mut v = vec![
         case("ui_patch", "tools/ui_patch.py", "ui_patch", &["--game", "{run}\\game"], vec!["game"]),
         case("roster_pack", "tools/roster_pack.py", "roster_pack",
              &["--game", "{in}\\game", "--name", "Golden roster", "--out", "{run}\\rosters.nhlpack"], vec![]),
@@ -198,7 +199,17 @@ fn cases() -> Vec<Case> {
             ..case("roster_xbox_install", "tools/roster_xbox.py", "roster_xbox",
                    &["install", "{repo}\\tools\\data\\player_gear.SYS-DATA", "{run}\\udr", "--name", "Golden"], vec!["udr"])
         },
-    ]
+    ];
+    // They read and write <repo>/docs: each run gets a copy of the script and its docs.
+    for (name, script) in [
+        ("tunables_build_schema", "tools/tunables/build_schema.py"),
+        ("tunables_emit_runtime", "tools/tunables/emit_runtime.py"),
+        ("tunables_merge_refined", "tools/tunables/merge_refined.py"),
+        ("tunables_prep_chunks", "tools/tunables/prep_chunks.py"),
+    ] {
+        v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["docs", "tools"]) });
+    }
+    v
 }
 
 fn copy_file(from: &Path, to: &Path) {
@@ -243,7 +254,7 @@ fn rel(root: &Path, r: &str) -> PathBuf {
 }
 
 /// The inputs a case needs, copied from the game folder (read only) and the repo.
-fn prepare(name: &str, game: &Path, _repo: &Path, dir: &Path) {
+fn prepare(name: &str, game: &Path, repo: &Path, dir: &Path) {
     let compiled = game.join("_compiled");
     let mods = game.join("_mods");
     match name {
@@ -289,6 +300,35 @@ fn prepare(name: &str, game: &Path, _repo: &Path, dir: &Path) {
         "roster_xbox_install" => {
             for p in ["0123456789ABCDEF", "E000000000000001"] {
                 std::fs::create_dir_all(dir.join("udr").join(p)).unwrap();
+            }
+        }
+        t if t.starts_with("tunables_") => {
+            let script = format!("{}.py", &t["tunables_".len()..]);
+            copy_file(&repo.join("tools").join("tunables").join(&script), &dir.join("tools").join("tunables").join(&script));
+            let docs = repo.join("docs");
+            let need: &[&str] = match t {
+                "tunables_build_schema" => &["tunable_values_runtime.json"],
+                "tunables_emit_runtime" => &["tunables_schema.json"],
+                "tunables_prep_chunks" => &["tunables_schema.json", "tunable_values_runtime.json"],
+                _ => &["tunables_schema.auto.json"],
+            };
+            for f in need {
+                copy_file(&docs.join(f), &dir.join("docs").join(f));
+            }
+            if t == "tunables_merge_refined" {
+                // The refiners' chunk files are not kept in the repo, the refined schema they
+                // were merged into is: its entries, 130 to a file, are those files again (one
+                // file reversed with an unknown name added, for the order and skip paths).
+                let code = "import json,sys,pathlib\n\
+s=json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))\n\
+d=pathlib.Path(sys.argv[2]);d.mkdir(parents=True,exist_ok=True)\n\
+for n,i in enumerate(range(0,len(s),130)): \
+e=s[i:i+130]; e=e[::-1]+[{'name':'gNoSuchTunable','label':'x'}] if n==3 else e; \
+(d/f'chunk_{n:03d}.refined.json').write_text(json.dumps({'chunk_id':n,'entries':e}),encoding='utf-8')\n";
+                let mut cmd = Command::new("python");
+                cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("docs").join("tunables_chunks"));
+                let r = measure(cmd, 300);
+                assert!(r.ok, "making the refined chunk files failed: {}", r.stderr);
             }
         }
         _ => {}

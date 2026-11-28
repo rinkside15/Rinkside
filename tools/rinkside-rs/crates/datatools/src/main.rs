@@ -6,6 +6,7 @@ mod art_pack;
 mod pyjson;
 mod roster_pack;
 mod roster_xbox;
+mod tunables;
 mod ui_patch;
 mod zlib;
 
@@ -13,6 +14,10 @@ const TOOLS: &[(&str, fn(&[String]))] = &[
     ("art_pack", art_pack::main),
     ("roster_pack", roster_pack::main),
     ("roster_xbox", roster_xbox::main),
+    ("tunables_build_schema", tunables::build_schema),
+    ("tunables_emit_runtime", tunables::emit_runtime),
+    ("tunables_merge_refined", tunables::merge_refined),
+    ("tunables_prep_chunks", tunables::prep_chunks),
     ("ui_patch", ui_patch::main),
 ];
 

@@ -4,18 +4,21 @@ use crate::args::{self, join, win};
 use crate::pyjson::{crlf, dumps, Value};
 use crate::roster_pack::{self, hex};
 use sha2::{Digest, Sha256};
+use regex::Regex;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 const PORTRAITS_PER_CHUNK: u64 = 400;
 
+static HEADS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^fe/ion/artassets/(playerheads(?:small)?)/[^/]+/p(\d+)\.big$").unwrap());
+static KIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^rendering/(jersey|pant|sock)/[a-z]+_\d+_(\d+)(?:_\d+)*(?:_[a-z]+)?\.rx2$").unwrap());
+
 fn chunk_of(rel: &str) -> String {
-    let heads = regex::Regex::new(r"^fe/ion/artassets/(playerheads(?:small)?)/[^/]+/p(\d+)\.big$").unwrap();
-    if let Some(m) = heads.captures(rel) {
+    if let Some(m) = HEADS.captures(rel) {
         return format!("{}-{:03}", &m[1], m[2].parse::<u64>().unwrap() / PORTRAITS_PER_CHUNK);
     }
-    let kit = regex::Regex::new(r"^rendering/(jersey|pant|sock)/[a-z]+_\d+_(\d+)(?:_\d+)*(?:_[a-z]+)?\.rx2$").unwrap();
-    if let Some(m) = kit.captures(rel) {
+    if let Some(m) = KIT.captures(rel) {
         return format!("3d-{}-{:03}", &m[1], m[2].parse::<u64>().unwrap());
     }
     let parts: Vec<&str> = rel.split('/').collect();

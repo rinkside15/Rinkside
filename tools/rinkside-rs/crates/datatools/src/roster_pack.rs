@@ -3,8 +3,10 @@
 use crate::args::{self, join, read};
 use crate::pyjson::{dumps, Value};
 use sha2::{Digest, Sha256};
+use regex::Regex;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 const BLOCK: usize = 64;
 
@@ -64,12 +66,12 @@ fn template_for(game: &Path, rel: &str) -> Option<String> {
     if let Some((_, s)) = KIT_CARD_PICTURES.iter().chain(NEW_FILES.iter()).find(|(r, _)| *r == rel) {
         return Some(s.to_string());
     }
-    let heads = regex::Regex::new(r"^(fe/ion/artassets/playerheads(?:small)?)/[^/]+/p\d+\.big$").unwrap();
-    if let Some(m) = heads.captures(rel) {
+    static HEADS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(fe/ion/artassets/playerheads(?:small)?)/[^/]+/p\d+\.big$").unwrap());
+    static KIND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(fe/ion/artassets/[^/]+)/([a-z]+)\d+\.big$").unwrap());
+    if let Some(m) = HEADS.captures(rel) {
         return Some(format!("{}/p0_4000/p100.big", &m[1]));
     }
-    let kind = regex::Regex::new(r"^(fe/ion/artassets/[^/]+)/([a-z]+)\d+\.big$").unwrap();
-    if let Some(m) = kind.captures(rel) {
+    if let Some(m) = KIND.captures(rel) {
         let t = format!("{}/{}0.big", &m[1], &m[2]);
         if join(&game.join("_compiled"), &t).is_file() {
             return Some(t);
@@ -85,7 +87,7 @@ pub fn is_media(rel: &str) -> bool {
 /// Every file in <game>/_mods (relative, posix, sorted), but what a launcher writes itself.
 pub fn mod_files(game: &Path) -> Vec<String> {
     let mods = game.join("_mods");
-    let logo = regex::Regex::new(r"^[tr]9000\d\.big$").unwrap();
+    let logo = Regex::new(r"^[tr]9000\d\.big$").unwrap();
     let mut out = Vec::new();
     let mut stack = vec![mods.clone()];
     while let Some(dir) = stack.pop() {
