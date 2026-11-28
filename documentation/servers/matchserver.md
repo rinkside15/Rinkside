@@ -44,6 +44,7 @@ Related: [blaze.md](blaze.md), [zamboni.md](zamboni.md), [../online/client-onlin
 | Database schema | created in `Accounts.__init__`, `Friends.__init__`, `Records.__init__`, `AdminDashboard.__init__` (see "Database schema") |
 | Deployment (systemd, Caddy, ports) | `tools/deploy/setup.sh`, `tools/deploy/staging/compose.yml` (see "Deployment") |
 | Tests | `tools/matchserver/test_*.py` (stdlib `unittest`) |
+| Black-box conformance checks and benchmark (Python or a port) | `tools/rinkside-rs/crates/match-harness` ([testing-and-rigs.md](../workflows/testing-and-rigs.md#match-server-harness)); hidden flags under "Hidden test knobs" |
 | Folder readme (operator notes) | `tools/matchserver/README.md` |
 
 ## Process model and roles
@@ -98,6 +99,17 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--rink-key-file` (env `RINKSIDE_RINK_KEY`) | key observer copies post the live rink with; rink feed off without it |
 | `-v` | debug logging |
 | One-shot admin commands (print and exit) | `--set-role USER ROLE` (`dev`, `donator`, `none`), `--set-verified USER on\|off`, `--reset-password USER` (prints a temporary password, ends all sessions), `--announce-restart MINUTES` (0 cancels; writes `<db>.restart` that the running server reads) |
+
+### Hidden test knobs (black-box harness only)
+
+Not in `--help` (`argparse.SUPPRESS`) and never used in production. They exist so the black-box harness
+(`tools/rinkside-rs/crates/match-harness`, see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md#match-server-harness))
+can check from outside what the unit tests patch inside. A port of the match server must accept them with the same effect.
+
+| Flag | Effect |
+|---|---|
+| `--test-tuning` | `PASSWORD_COST` 2^4 (scrypt; hashes made with it verify only under it, so a test database never meets production), `PLAYERS_REBUILD_MIN` 0 and `ONLINE_CACHE_TTL` 0 (a write shows on `/api/players` and `/api/online` at once). Logs a `WARNING` line at start. Applies to the one-shot admin commands too (`--reset-password` hashes) |
+| `--discord-api-base URL` | Discord calls go to `URL` instead of `https://discord.com`: `DiscordAuth.AUTHORIZE` = `URL/oauth2/authorize`, `TOKEN_URL` = `URL/api/oauth2/token`, `ME_URL` = `URL/api/users/@me`, `DiscordPictures.API` = `URL/api/v10/users/`, `DiscordBot.API` = `URL/api/v10`. Logs a `WARNING` line |
 
 ## Constants worth knowing (matchserver.py)
 
@@ -165,7 +177,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/staging` | dev | `{"url"}` from `--staging-url-file`; 404 without |
 | POST | `/api/auth/main` | main-server token in body | only when `--main-server-url`; `main_server_dev` asks the main server `/api/auth/dev` and `/api/me`, `Accounts.link_main` makes/renames the staging dev account -> `{"token","username"}`; 401/403 passed on, 502 unreachable |
 | POST | `/api/account/username` | token | rename (`Accounts.rename`); tells tunnel (`renamed`) and `Friends.forget_names` |
-| POST | `/api/discord/interactions` | Ed25519 signature | slash commands, only when the in-process bot is on (`DiscordBot.handle`); in production Caddy sends it to `nhl-bot` instead |
+| POST | `/api/discord/interactions` | Ed25519 signature | slash commands (`DiscordBot.handle`); the route always exists, but without the in-process bot's public key (`--discord-public-key`, or learned with the bot token) every request is 401; in production Caddy sends it to `nhl-bot` instead |
 | GET | `/api/discord/app` | none | -> `{"client_id"}`: the Discord application id, for the game's Rich Presence (`src/discord_presence.cpp`); 404 when Discord sign-in is not configured |
 | POST | `/api/discord/start` | token only for `mode:"link"` | `{"mode":"login"|"link"|"reset"}` -> `{"url","poll","code"}`; 30 starts / 15 min per IP; 503 if Discord not configured |
 | POST | `/api/discord/poll` | poll key | -> `pending` / `signed_in` (+ token, username, discord info, name info, and `reset` key for reset mode) / `linked`; flow is consumed once finished |
