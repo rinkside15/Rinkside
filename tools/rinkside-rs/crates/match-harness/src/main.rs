@@ -59,10 +59,12 @@ const USAGE: &str = "usage:\n  rinkside-match-harness conformance --impl python|
 rinkside-match-harness bench --impl python|rust [--exe PATH] [--out DIR] [--quick]\n  rinkside-match-harness compare A.json B.json";
 
 fn out_dir(a: &Args, what: &str) -> PathBuf {
-    a.out.clone().unwrap_or_else(|| {
+    // Absolute: servers run in the repo root, so a relative --db would point elsewhere.
+    let dir = a.out.clone().unwrap_or_else(|| {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         util::repo_root().join("out/match-harness").join(format!("{what}-{}-{stamp}", a.imp))
-    })
+    });
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 fn main() {
