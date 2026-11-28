@@ -51,6 +51,9 @@ pub fn checks() -> Vec<Check> {
            refusal_reads_body),
         c!("http.chunked_server_result", ["test_matchserver.MatchServerTest.test_server_result_chunked"], chunked_result),
         c!("http.bad_bodies", [], bad_bodies),
+        c!("http.unframed_bodies", [], unframed_bodies),
+        c!("http.stalled_client_let_go", [], stalled_client),
+        c!("accounts.xuid_collisions_refused", [], xuid_collisions),
         c!("routes.auth_answers", [], route_auth),
         c!("routes.off_unless_configured", [], routes_off),
     ]
@@ -661,6 +664,88 @@ fn bad_bodies(c: &Ctx) -> R {
     eq!(r.status, 401);
     ensure!(r.json()["error"].is_string(), "{}", r.text());
     ensure!(r.header("Content-Type").unwrap_or("").starts_with("application/json"), "{:?}", r.headers);
+    Ok(())
+}
+
+/// Two valid usernames whose XUIDs (32 bits of FNV-1a) are the same, found by a birthday search.
+fn colliding_names() -> (String, String) {
+    let mut seen = std::collections::HashMap::new();
+    for n in 0u32.. {
+        let name = format!("Cx{n:07}");
+        if let Some(first) = seen.insert(xuid_for(&name), name.clone()) {
+            return (first, name);
+        }
+    }
+    unreachable!()
+}
+
+fn xuid_collisions(c: &Ctx) -> R {
+    // Two accounts with one XUID would be one player to the tunnel, Blaze and the leagues: a name
+    // whose XUID is another account's is taken, at sign-up and at rename.
+    let s = c.server()?;
+    let (a, b) = colliding_names();
+    eq!(xuid_for(&a), xuid_for(&b));
+    s.register(&a)?;
+    let (st, body) = s.call("POST", "/api/register", Some(&json!({"username": b, "password": PW})), None,
+                            &[("X-Forwarded-For", &s.next_ip())])?;
+    eq!((st, err_text(&body)), (409, "username is taken".to_string()), "{b} after {a}");
+    let other = s.register("Plain_1")?;
+    let (st, body) = s.post_t("/api/account/username", json!({"username": b}), &other)?;
+    eq!((st, err_text(&body)), (409, "username is taken".to_string()), "rename to {b}");
+    // A refused sign-up used no sign-up of the address's five.
+    for i in 0..5 {
+        let r = s.call("POST", "/api/register", Some(&json!({"username": format!("Free_{i}"), "password": PW})), None,
+                       &[("X-Forwarded-For", "203.0.113.200")])?;
+        eq!(r.0, 200, "sign-up {i}");
+    }
+    Ok(())
+}
+
+/// The status line of the answer to raw request bytes, and whether the server then closed.
+fn raw_exchange(port: u16, bytes: &[u8]) -> R<(String, bool)> {
+    let mut t = TcpStream::connect(("127.0.0.1", port))?;
+    t.set_read_timeout(Some(Duration::from_secs(10)))?;
+    t.write_all(bytes)?;
+    let mut got = Vec::new();
+    let closed = t.read_to_end(&mut got).is_ok();
+    let text = String::from_utf8_lossy(&got).to_string();
+    Ok((text.lines().next().unwrap_or("").to_string(), closed))
+}
+
+fn unframed_bodies(c: &Ctx) -> R {
+    // A body that can't be framed gets 400 and the connection closes, also on a route that
+    // refused the request first.
+    let s = c.server()?;
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("non-numeric length", b"POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\n\r\n{}".to_vec()),
+        ("negative length on a refused route", b"POST /api/live HTTP/1.1\r\nHost: x\r\nContent-Length: -5\r\n\r\n{}".to_vec()),
+        ("chunk size not hex", b"POST /api/login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n{}\r\n0\r\n\r\n".to_vec()),
+        ("chunk size line over 64 KB", [&b"POST /api/login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"[..],
+            &vec![b'1'; 70000][..], b"\r\n"].concat()),
+    ];
+    for (what, bytes) in cases {
+        let (line, closed) = raw_exchange(s.http_port, &bytes)?;
+        ensure!(line.contains(" 400 "), "{what}: {line:?}");
+        ensure!(closed, "{what}: the connection should close");
+    }
+    // Still serving.
+    eq!(s.get("/api/modes")?.0, 200);
+    Ok(())
+}
+
+fn stalled_client(c: &Ctx) -> R {
+    // Every socket read has a 60 s timeout: a client that sends half a request and stops is let go.
+    let s = c.server()?;
+    let mut t = TcpStream::connect(("127.0.0.1", s.http_port))?;
+    t.set_read_timeout(Some(Duration::from_secs(90)))?;
+    t.write_all(b"POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")?;
+    let t0 = std::time::Instant::now();
+    let mut got = Vec::new();
+    let _ = t.read_to_end(&mut got);
+    let waited = t0.elapsed();
+    ensure!(waited < Duration::from_secs(85), "the server held a stalled client {waited:?}");
+    ensure!(waited > Duration::from_secs(50), "let go too soon ({waited:?}): the timeout is 60 s");
+    eq!(s.get("/api/modes")?.0, 200);
     Ok(())
 }
 

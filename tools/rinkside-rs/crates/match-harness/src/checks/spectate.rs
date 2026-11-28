@@ -253,9 +253,15 @@ struct Sse {
 
 impl Sse {
     fn open(port: u16, id: &str) -> R<Sse> {
+        Sse::open_from(port, id, None)
+    }
+
+    /// A viewer at `ip` (X-Forwarded-For, trusted from loopback): streams are limited per address.
+    fn open_from(port: u16, id: &str, ip: Option<&str>) -> R<Sse> {
         let mut t = TcpStream::connect(("127.0.0.1", port))?;
         t.set_read_timeout(Some(Duration::from_secs(10)))?;
-        t.write_all(format!("GET /api/rink/{id}/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())?;
+        let xff = ip.map(|a| format!("X-Forwarded-For: {a}\r\n")).unwrap_or_default();
+        t.write_all(format!("GET /api/rink/{id}/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n{xff}\r\n").as_bytes())?;
         let mut r = BufReader::new(t);
         let (status, headers) = http::read_head(&mut r)?;
         Ok(Sse { status, headers, r })
@@ -706,14 +712,22 @@ fn stream_limit(c: &Ctx) -> R {
     let e = Env::new(c, json!({}))?;
     let s = &e.s;
     eq!(rink_post(s, "42", &batch(5, json!([sample()])), RINK_KEY)?.0, 200);
-    // RINK_MAX_STREAMS (200) at once; the next one is 503.
+    // RINK_STREAMS_EACH (8) per viewer address; the next from that address is 503.
     let mut open = Vec::new();
-    for i in 0..200 {
-        let v = Sse::open(s.http_port, "42")?;
+    for i in 0..8 {
+        let v = Sse::open_from(s.http_port, "42", Some("192.0.2.1"))?;
+        eq!(v.status, 200, "stream {i} from one address");
+        open.push(v);
+    }
+    eq!(Sse::open_from(s.http_port, "42", Some("192.0.2.1"))?.status, 503, "a 9th from one address");
+    // RINK_MAX_STREAMS (200) at once over all addresses; the next one is 503.
+    for i in 8..200 {
+        let ip = format!("192.0.2.{}", 2 + i / 8);
+        let v = Sse::open_from(s.http_port, "42", Some(&ip))?;
         eq!(v.status, 200, "stream {i}");
         open.push(v);
     }
-    eq!(Sse::open(s.http_port, "42")?.status, 503);
+    eq!(Sse::open_from(s.http_port, "42", Some("198.51.100.1"))?.status, 503, "past 200 in all");
     drop(open);
     ensure!(wait_for(Duration::from_secs(20), || Sse::open(s.http_port, "42").is_ok_and(|v| v.status == 200)),
             "a stream slot never came free after viewers left");
