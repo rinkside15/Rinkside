@@ -1,12 +1,20 @@
 //! tools/tunables/*.py: the engine tunables schema the overlay renders. Like the Python
 //! scripts they take no paths: they read and write <repo>/docs (args::repo_root).
 use crate::args::{self, die, repo_root};
-use crate::pyjson::{dumps, float_repr, loads, text_mode, Value};
+use crate::pyjson::{dumps, float_repr, loads, loads_items, text_mode, Value};
 use std::path::Path;
 
 fn load(p: &Path) -> Value {
     let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))));
     loads(&text).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))))
+}
+
+/// `load` for a top-level array read entry by entry (see `pyjson::loads_items`).
+fn load_items(p: &Path, what: &str, f: impl FnMut(Value)) {
+    let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))));
+    if !loads_items(&text, f).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p)))) {
+        die(&format!("{what} is not a list"));
+    }
 }
 
 /// `str.isspace`: Rust's White_Space plus the ASCII separators \x1c-\x1f.
@@ -442,19 +450,26 @@ pub fn prep_chunks(argv: &[String]) {
     let _ = argv;
     let repo = repo_root("tunables/prep_chunks.py");
     let docs = repo.join("docs");
-    let Value::List(schema) = load(&docs.join("tunables_schema.json")) else { die("schema is not a list") };
-    let catalog = load(&docs.join("tunable_values_runtime.json"));
-    let mut cat: std::collections::HashMap<String, &Value> = std::collections::HashMap::new();
-    for e in catalog.as_list().unwrap_or_else(|| die("catalog is not a list")) {
-        cat.insert(py_str(e.get("name").unwrap_or_else(|| die("KeyError: 'name'"))), e);
-    }
-    let empty = Value::Obj(vec![]);
-    let mut rows: Vec<(String, String, String, Value)> = Vec::new();
-    for mut s in schema {
+    // Both files are parsed one entry at a time and cut down to the fields a row uses: whole
+    // trees of the two files were the peak memory.
+    let mut parts: Vec<(String, String, String, [Value; 5])> = Vec::new();
+    load_items(&docs.join("tunables_schema.json"), "schema", |mut s| {
         let mut g = |k: &str| s.get_mut(k).map(|v| std::mem::replace(v, Value::Null)).unwrap_or_else(|| die(&format!("KeyError: '{k}'")));
         let (name_v, panel, section, label, typ) = (g("name"), g("panel"), g("section"), g("label"), g("type"));
-        let (name, panel_s, section_s) = (py_str(&name_v), py_str(&panel), py_str(&section));
-        let c = cat.get(&name).copied().unwrap_or(&empty);
+        parts.push((py_str(&panel), py_str(&section), py_str(&name_v), [name_v, panel, section, label, typ]));
+    });
+    let mut cat: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    load_items(&docs.join("tunable_values_runtime.json"), "catalog", |mut e| {
+        let name = py_str(e.get("name").unwrap_or_else(|| die("KeyError: 'name'")));
+        if let Value::Obj(o) = &mut e {
+            o.retain(|(k, _)| matches!(k.as_str(), "category" | "value_i32" | "value_f32" | "value_bits" | "located"));
+        }
+        cat.insert(name, e);
+    });
+    let empty = Value::Obj(vec![]);
+    let mut rows: Vec<(String, String, String, Value)> = Vec::with_capacity(parts.len());
+    for (panel_s, section_s, name, [name_v, panel, section, label, typ]) in parts {
+        let c = cat.get(&name).unwrap_or(&empty);
         let cg = |k: &str| c.get(k).cloned().unwrap_or(Value::Null);
         let row = Value::Obj(vec![
             ("name".into(), name_v), ("category".into(), c.get("category").cloned().unwrap_or_else(|| "".into())),

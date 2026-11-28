@@ -85,6 +85,36 @@ pub fn loads(text: &str) -> Result<Value, String> {
     Ok(v)
 }
 
+/// `json.loads` of a top-level array, handing each element to `f` as soon as it is parsed so the
+/// whole tree never exists at once. Ok(false) if the document is not an array.
+pub fn loads_items(text: &str, mut f: impl FnMut(Value)) -> Result<bool, String> {
+    let mut p = Parser { s: text.as_bytes(), i: 0 };
+    p.ws();
+    if !p.eat("[") {
+        return Ok(false);
+    }
+    p.ws();
+    if !p.eat("]") {
+        loop {
+            p.ws();
+            f(p.value()?);
+            p.ws();
+            if p.eat(",") {
+                continue;
+            }
+            if p.eat("]") {
+                break;
+            }
+            return Err(format!("expected ',' or ']' at {}", p.i));
+        }
+    }
+    p.ws();
+    if p.i != p.s.len() {
+        return Err(format!("Extra data at char {}", p.i));
+    }
+    Ok(true)
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
@@ -132,6 +162,7 @@ impl Parser<'_> {
                         continue;
                     }
                     if self.eat("}") {
+                        o.shrink_to_fit();
                         return Ok(Value::Obj(o));
                     }
                     return Err(format!("expected ',' or '}}' at {}", self.i));
@@ -237,6 +268,7 @@ impl Parser<'_> {
                 _ => out.push(c),
             }
         }
+        out.shrink_to_fit(); // push's doubling leaves up to half the bytes unused, per string
         String::from_utf8(out).map_err(|e| e.to_string())
     }
 }
