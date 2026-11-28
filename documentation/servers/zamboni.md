@@ -143,22 +143,31 @@ Game-flow state:
   never. Playing on without the dropped player needs the game's own load wait (client side) changed.
 - Play started: the first sync record seen after `_matchStartedMs >= 0` raises `PlayStarted` once (the puck
   drop; the games record only while the clock runs). Blaze times ranked forfeits from it.
-- Input: each `PlayerInputSubPacket` is queued per player (`Player.EnqueueInput`). Each tick every connected
+- Input: each `PlayerInputSubPacket` is checked first: a kind above 15 (the combined block has 4-bit kinds) or
+  whose low bits (bit 8 masked off, a flag the game's parser also masks) are not 1..4, a payload over
+  `MaxInputBytes` (252: the games copy each entry into a 252-byte buffer), or a sender with `MaxPendingInputs`
+  (1024; a game bursts about 600 after a 4 s outage) already queued gets the sender kicked (`Kick`, `bad input: ...`) and the input
+  is never queued. A kick rather than dropping the input or sending `Empty`: either of those leaves the
+  sender's own copy applying inputs nobody else has, while a kick is a roster change every remaining copy
+  gets the same way. Then it is queued per player (`Player.EnqueueInput`). Each tick every connected
   player contributes `TakeInputForTick()` (an `Empty` input if none queued). Each recipient gets a
   `CombinedInputSubPacket` with the **other** players' inputs in slot order plus
   `RecipientInputsConsumedSinceLastTick` (how many of their own inputs were used). Nothing is sent until some
   player has ever sent an input; after `SendConsecutiveEmptyTicksAmount` (4) empty ticks sending pauses; after
   `ServerShutdownAfterNConsecutiveEmptyTicks` (324000 ticks = 3 h at 30 tps) the relay stops.
 - Leave: `RemovePlayer` clears the slot, forgets the sync-vote state, broadcasts a roster update and (non
-  standalone) invokes `PlayerLeavingAction(slot)` (NOTE: invoked without a null check, so a non-standalone
-  relay with no subscriber throws a NullReferenceException on the first leave. `Managed.cs` and
-  `DedicatedInstance` subscribe; `Program.cs` started with positional `standalone=false` does not, and
-  `DedicatedInstance.Stop` unsubscribes right after `Dedicated.Stop()`). When the last player leaves, `Stop()`.
+  standalone) invokes `PlayerLeavingAction(slot)` if anyone subscribed. When the last player leaves, `Stop()`.
 - Head-to-head: when `_maxClients == 2` and the match started, a player leaving sets `_headToHeadOver`: no more
   ticks or roster updates (the remaining game crashed when left alone). Blaze ends the game for the other
   player. Alone, the combined input is the header only (no made-up Disconnected entry).
-- Cleanup (`Cleanup`): Disconnect to all, flush counters, close observer streams, close the socket, end
-  telemetry, close the tick log, join the receive thread (1 s), raise `Stopped`.
+- Cleanup (`Cleanup`): Disconnect to all players and observers' games, flush counters, end telemetry, close
+  the tick log, raise `Stopped`, then close observer streams (their last flush takes up to 2 s; a managed
+  relay exits on `Stopped`, so it skips that flush), close the socket, join the receive thread (1 s).
+- Errors: `Tick` catches any exception, logs it at Error (at most one line per 5 s with a count) and the next
+  tick runs: relays live in the Blaze process, where an exception leaving the tick thread ended the server.
+  A UDP send the OS refuses (`ReliableConnection.SendNow`) is dropped like a lost datagram (Debug log).
+  Datagrams that do not decode are counted, not dumped: one `NETSTATS N undecodable datagrams` Info line per
+  stats interval (5 s) when there were any; per-datagram detail at Debug.
 
 Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disables `CheckLaggingPlayers` and
 `CheckSyncVote`; `=vote` disables only `CheckLaggingPlayers`. The two stall kicks in `KeepaliveConnections` are
@@ -166,7 +175,7 @@ Kick and lag rules (constants in `Dedicated.cs`). `NHL_DEDICATED_LAGKICK=0` disa
 
 | Rule | Constant(s) | Value |
 |---|---|---|
-| Stall kick before the match | `StallKickLoadingMs` | 30000 ms silent |
+| Stall kick before the match | `StallKickLoadingMs` | 30000 ms silent (the connection request counts as heard, so a player that sent only that is kicked too) |
 | Stall kick during the match (`KeepaliveConnections`) | `StallKickMs` | 5000 ms silent |
 | Keepalive sync ping | `KeepaliveMs`, `SyncIntervalMs` | 500 ms idle send; 200 ms after a received packet |
 | Grace after match start | `LagKickGraceMs`, `JoinSettleMs` | 30000 ms from `max(match start, player join)`; and 5000 ms after the player's first ack past the start |
@@ -191,6 +200,11 @@ Catch-up ticks (`BuildAndSendCatchUpTick`): a game that stalled keeps queueing i
 any player has more than `CatchUpBacklog` (4) pending inputs, one extra round follows every tick in which each
 backlogged player contributes its next input and every other player an `Empty` entry (needs 2+ connected players). No input is skipped or folded; the consumed counts keep every copy
 in step. Off with `NHL_DEDICATED_CATCHUP=0`. Lockstep-sensitive: this changes what the games simulate per tick.
+Each player has a budget (`Player.CatchUpCredit`): at most `CatchUpBurstMs` (20 s) of catch-up rounds at a
+stretch, earned back at one round per `CatchUpRefillTicks` (6) ticks. A stall's backlog drains in about 10 s
+and fits; a client sending two inputs a tick to run every copy at double speed gets at most a sixth extra,
+then its queue grows to `MaxPendingInputs` and it is kicked. A player out of budget keeps its backlog (its
+inputs arrive later) until credit returns.
 
 Stranger endpoints: `NoteStranger` logs `ENDPOINT` once per unknown endpoint (first 64) that shares an address
 with a player (likely a NAT port change); counted in telemetry as `endpoint_changes`.
@@ -366,7 +380,8 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
 - `ObserverToken`: `"<gameId>:<expiryUnix>:<mac>:<name>"`, mac = first 32 lowercase hex chars of
   HMAC-SHA256(key, `"<gameId>:<expiryUnix>:<name>"`). Blaze mints it, the relay checks it with the same shared
   key (`ObserverToken.Make/Check`, fixed-time compare). `Revoke(name)` (static by game id, or the managed
-  stdin command `revoke`) ends the stream and refuses that name.
+  stdin command `revoke`) ends the stream and refuses that name. One stream per name: a good hello drops any
+  live stream with the same name (and does not count it toward `full`).
 - Frames after `OK` (little-endian: u32 length of what follows, u8 type): `TICK`=1 (u32 relay tick, flags bit0
   catch-up, roster version, count, then per connected player slot/kind/u16 length/input), `LIVE`=2 (about once a
   second: newest tick the stream may send), `LOBBY`=3 (lobby messages forwarded once TICK rounds began),
@@ -374,20 +389,31 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   round. Lobby messages forwarded before the first round go to the observer's game over its DirtySDK connection
   (`PreMatchLobby`, `SendLobby`).
 - Checkpoint uploads: a player's game connects to the same TCP port from its own address with `RSC1 1` (store)
-  or `RSC1 2` (faceoff agreement: answer is `C1 <len>\n` and the first checkpoint taken for that faceoff ordinal,
-  which all copies load). Only from player addresses (`IsPlayer`). `CheckpointCompare` compares all players'
-  checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
+  or `RSC1 2` (faceoff agreement). Only from player addresses (`IsPlayer`). Every upload is a vote for its
+  faceoff (an address has as many votes as players at it, `SlotsAt`). A faceoff is its ordinal
+  (SitcomData+0x44), not `x`: copies' `x` can differ after presentations. The ordinal starts over every
+  period, so a vote joins a faceoff only with `x` within 1800 records (60 s) of its first vote's; a checkpoint
+  with no ordinal (not version 2) is its `x`'s alone. Votes are grouped by take tick and archive (what a copy loads). A faceoff is
+  decided (`Decide`) as the checkpoint more than half the match's current players voted for; failing that,
+  once every player voted or `AgreeWaitMs` (1000 ms, under the game's 1.5 s) after its first vote, as the
+  first checkpoint taken for it, so a split (a 2-player match's two differing archives) is still healed. The
+  decision is kept: every `RSC1 2` for that faceoff gets `C1 <len>\n` and the same checkpoint (an `RSC1 2`
+  waits for the decision), and it is appended as the SNAP. Known limit: with no majority the first uploader
+  still decides (always so in a 2-player match). The 32 newest faceoffs are kept, oldest out.
+  `CheckpointCompare` compares all players' checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
   a hidden DirtySDK peer (accept, roster, readiness, acks only; a flood over 300 packets/s or 30 s of silence
   drops it). On loopback a player reservation does not take an observer's address.
 - Performance design: one shared log of pooled 64 KiB blocks (32 MiB in memory, older blocks spill to a temp
   file), one fan-out thread, non-blocking sends, drop an observer 30 s behind (5 min for a joiner's first
-  catch-up). A taken TCP port disables observers, never the match.
+  catch-up). The fan-out is also woken to spill when nobody watches. A taken TCP port disables observers,
+  never the match.
 - `ObserverStream.Hello` (static event) fires on a good hello so Blaze can pin an observer's sign-in to that
   address (managed relays emit it as the `observer_hello` event).
 - `LobbyAssembler` (in `ObserverStream.cs`): rebuilds whole lobby messages (starting at the literal `gamedata`)
   from fragments for LOBBY frames: the buffer the game's `osdk` receive (`sub_8320F290`, per the code comment)
-  takes. Layout is a hypothesis (comment in code). UI-independent; it does not change player inputs.
+  takes. Layout is a hypothesis (comment in code). UI-independent; it does not change player inputs. A message
+  that grows past 65535 bytes (the LOBBY length field) is dropped.
 - Tests: `tools/test_observers.ps1`, `tools/test_observer_relay.ps1` (uses `SynthClient.CombinedLog`).
 
 ### Managed.cs, ManagedCommand.cs (child of rinkside-node)
@@ -458,9 +484,9 @@ format also in `documentation/servers/zamboni-node.md`).
     `GameServerCommunicator` to reach providers.
   - `PlayStarted` (static event, `RaisePlayStarted`): heard only by an in-process Blaze
     (`GameServerEvents.PlayStarted`), which uses it to time ranked forfeits from the puck drop.
-- `GameServerProviderConfig`: `MatchmakingServers` (source allowlist; default contains one hard-coded external
-  address plus 127.0.0.1: a freshly generated config trusts that address, see the known-bug list in
-  `docs/orchestrator-design.md` section 11), `PublicIp` (`auto`), `ZProtocolPort` 3737, `PortRangeStart`
+- `GameServerProviderConfig`: `MatchmakingServers` (source allowlist; default 127.0.0.1 only, so a remote
+  Blaze must be listed), `PublicIp` (`auto`: looked up once with a 10 s timeout; a failed lookup is retried at
+  the next reserve, which answers `Error` meanwhile and leaks no port), `ZProtocolPort` 3737, `PortRangeStart`
   17600, `PortRangeEnd` 17700 (half-open, so 100 ports), `MatchServerUrl`, `MatchServerKey`.
 - `PortPool`: FIFO queue of ports (freed ports go to the back), `Capacity`, `InUse`, `AlertPercent` 80; `TryTake`
   reports `alert` once when use first reaches 80% and again only after use dropped below it; `Return`.
@@ -468,9 +494,12 @@ format also in `documentation/servers/zamboni-node.md`).
   `DedicatedInstance` runs an in-process `Dedicated(30, MaxPlayers, port, standalone:false, gameId)`, relays
   `PlayerLeavingAction` to Blaze at `<reserve source IP>:MatchMakerZProtocolPort` as `PlayerLeavingCommand`
   (no timeout set on the TCP connect or read, no retry; a failure is logged and dropped) and `PlayStarted` to `GameServerProvider.RaisePlayStarted`.
-  `H2HRelayInstance` wraps `H2HRelay`: a UDP socket that forwards packets between the first two sender
-  endpoints; `AddJoiningPlayer` is true while fewer than two endpoints are known; `InformPlayerLeaving` does
-  nothing.
+  `H2HRelayInstance` wraps `H2HRelay`: a UDP socket that forwards packets between the two players Blaze
+  announced (`AddJoiningPlayer` -> `Announce(slot, ip)`, false once two other slots are announced). A datagram is
+  taken only from an announced address (every loopback address counts as one): the first from an address binds
+  that slot's endpoint, and with one player on that address a new source port replaces it (NAT rebinding);
+  anything else is dropped. `InformPlayerLeaving` does nothing. If `Start` or the reply fails, the reserve
+  removes the instance and returns its port.
 - Known upstream bugs (from `docs/orchestrator-design.md` section 11, not fixed): an instance that fails to
   start stays in `Servers` and leaks its port; `ReadFrameAsync` has no line-length limit (in ZProtocol).
 
@@ -629,7 +658,7 @@ Signals are headers only (empty `SubPackets`, `additionalSubpackets` 0, `unknown
 | Type (file) | Wire body | `EncodedSize` | Notes |
 |---|---|---|---|
 | `SyncSubPacket` | empty (only the `SyncBlock`) | 0 | `Decode` throws `ArgumentException` if payload is not empty |
-| `LobbyMessageSubPacket` | raw bytes (`Payload`) | `Payload.Length` | Opaque NetGameLink lobby fragment; `Decode` copies, `Encode` writes back |
+| `LobbyMessageSubPacket` | raw bytes (`Payload`) | `Payload.Length` | Opaque NetGameLink lobby fragment; `Decode` copies, `Encode` writes back. Forwarded without the sender's sync block (`Dedicated` clears `Sync`) |
 | `PlayerInputSubPacket` | `[InputKind byte][Payload...]` | `1 + Payload.Length` | Client input for one tick; also used as the per-player entry inside a combined packet. `Decode` and `Encode` both work |
 | `CombinedInputSubPacket` | see below | formula below | Encode only; `Decode` throws `NotImplementedException` |
 | `ReadinessSubPacket` | `[ready][ready][5 padding bytes]` | 7 | `Decode`: `Ready = p[0] != 0 && p[1] != 0`; the ctor `ReadinessSubPacket(bool)` zero-pads; `Encode` writes both flag bytes then `Padding` |

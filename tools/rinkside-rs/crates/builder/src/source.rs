@@ -35,12 +35,8 @@ fn write_failed(dest_root: &Path, dst: &Path, remaining: u64) -> Error {
     }
 }
 
-fn dest_path(dest: &Path, rel: &str) -> PathBuf {
-    let mut p = dest.to_path_buf();
-    for part in rel.split('/') {
-        p.push(part);
-    }
-    p
+fn dest_path(dest: &Path, rel: &str) -> Result<PathBuf> {
+    rinkside_core::join_rel(dest, rel).ok_or_else(|| Error::new(Code::Truncated, format!("a file named {rel:?}")))
 }
 
 /// Every file under `root`, with forward-slash relative paths.
@@ -128,43 +124,41 @@ impl Source {
     /// Copies every file into `dest`, keeping the folder tree.
     pub fn extract_all(&self, dest: &Path, progress: Progress) -> Result<()> {
         let files = self.list()?;
+        // Checked before anything is written.
+        let dsts = files.iter().map(|f| dest_path(dest, &f.rel_path)).collect::<Result<Vec<_>>>()?;
         let total: u64 = files.iter().map(|f| f.size).sum();
         let mut done = 0u64;
         let mut buf = Vec::new();
-        for (i, f) in files.iter().enumerate() {
-            let dst = dest_path(dest, &f.rel_path);
+        for (i, (f, dst)) in files.iter().zip(&dsts).enumerate() {
             if let Some(parent) = dst.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let mut out = File::create(&dst).map_err(|_| Error::new(Code::OutDirUnwritable, dst.display().to_string()))?;
-            match self {
+            let mut out = File::create(dst).map_err(|_| Error::new(Code::OutDirUnwritable, dst.display().to_string()))?;
+            let (mut input, src): (Box<dyn Read + '_>, String) = match self {
+                // list() keeps the disc's order.
                 Source::Iso(d) => {
-                    // list() keeps the disc's order.
-                    let data = d.data(&d.files[i]);
-                    for chunk in data.chunks(COPY_CHUNK) {
-                        out.write_all(chunk).map_err(|_| write_failed(dest, &dst, total - done))?;
-                        done += chunk.len() as u64;
-                        progress(done, total, &f.rel_path);
-                    }
+                    let input = d.reader(&d.files[i]).map_err(|e| Error::new(Code::InputMissing, e.to_string()))?;
+                    (Box::new(input) as Box<dyn Read + '_>, f.rel_path.clone())
                 }
                 Source::Folder { root, .. } => {
-                    let src = dest_path(root, &f.rel_path);
-                    let mut input = File::open(&src).map_err(|_| Error::new(Code::InputMissing, src.display().to_string()))?;
-                    if buf.is_empty() {
-                        buf.resize(COPY_CHUNK, 0);
-                    }
-                    loop {
-                        let n = input.read(&mut buf).map_err(|_| Error::new(Code::InputMissing, src.display().to_string()))?;
-                        if n == 0 {
-                            break;
-                        }
-                        out.write_all(&buf[..n]).map_err(|_| write_failed(dest, &dst, total - done))?;
-                        done += n as u64;
-                        progress(done, total, &f.rel_path);
-                    }
+                    let src = dest_path(root, &f.rel_path)?;
+                    let input = File::open(&src).map_err(|_| Error::new(Code::InputMissing, src.display().to_string()))?;
+                    (Box::new(input) as Box<dyn Read + '_>, src.display().to_string())
                 }
+            };
+            if buf.is_empty() {
+                buf.resize(COPY_CHUNK, 0);
             }
-            out.flush().map_err(|_| write_failed(dest, &dst, total - done))?;
+            loop {
+                let n = input.read(&mut buf).map_err(|_| Error::new(Code::InputMissing, src.clone()))?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n]).map_err(|_| write_failed(dest, dst, total - done))?;
+                done += n as u64;
+                progress(done, total, &f.rel_path);
+            }
+            out.flush().map_err(|_| write_failed(dest, dst, total - done))?;
             progress(done, total, &f.rel_path);
         }
         Ok(())

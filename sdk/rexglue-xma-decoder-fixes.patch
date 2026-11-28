@@ -232,7 +232,8 @@ index cbcdece..a0a178d 100644
 -    work_event_->Set();
 -    // Block until the worker finishes, so the game sees updated context data.
 +    // Decode inline. waiting on the worker sweep stalls the realtime
-+    // audio thread 50-100ms during kick bursts.
++    // audio thread 50-100ms during kick bursts. The worker is not woken: this
++    // pass leaves it nothing, and its sweep could take a context from it.
      for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
        if (kicked_value & 1) {
          uint32_t context_id = base_context_id + i;
@@ -243,7 +244,6 @@ index cbcdece..a0a178d 100644
 +        }
        }
      }
-+    work_event_->Set();
    } else if (r >= XmaRegister::Context0Lock && r <= XmaRegister::Context9Lock) {
      // Context lock command.
      // This requests a lock by flagging the context.

@@ -28,7 +28,9 @@ internal class Program
 
     // Asked of an outside service only when CoreServerIp is auto: with an address set by hand
     // Blaze starts with no internet.
-    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    // PublicationOnly: a failed lookup is tried again on the next use instead of cached for good.
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient { Timeout = TimeSpan.FromSeconds(10) }
+        .GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim(), LazyThreadSafetyMode.PublicationOnly);
     public static string PublicIp => publicIp.Value;
     public static string GameServerIp;
 

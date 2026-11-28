@@ -70,6 +70,12 @@
 #include <rex/logging.h>
 
 namespace nhl::dev {
+
+std::recursive_mutex& DbgHelpMutex() {
+  static std::recursive_mutex m;
+  return m;
+}
+
 namespace {
 
 struct Watch {
@@ -96,6 +102,7 @@ uint32_t LoadBE(const uint8_t* p, int len) {
 }
 
 std::string SymbolOf(DWORD64 address) {
+  std::lock_guard dbghelp(DbgHelpMutex());
   static std::once_flag once;
   std::call_once(once, [] {
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
@@ -115,6 +122,7 @@ std::string SymbolOf(DWORD64 address) {
 // `rva`, each frame's offset in the exe too (llvm-symbolizer --relative-address finds the
 // generated line, whose comment is the guest instruction).
 std::string Chain(const CONTEXT& start, int frames = 6, bool rva = false) {
+  std::lock_guard dbghelp(DbgHelpMutex());
   CONTEXT c = start;
   STACKFRAME64 f{};
   f.AddrPC.Offset = c.Rip;
@@ -151,7 +159,7 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     if (g_watches[i].read) {
       static std::mutex mutex;
       static std::set<std::string> seen;
-      std::lock_guard lock(mutex);  // DbgHelp is single-threaded
+      std::lock_guard lock(mutex);  // guards `seen`
       if (seen.size() >= 400) continue;
       std::string chain = Chain(*c, 12);
       if (seen.insert(std::to_string(i) + chain).second)
@@ -174,7 +182,7 @@ LONG CALLBACK OnAccessViolation(EXCEPTION_POINTERS* info) {
   if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
   static std::mutex mutex;
   static std::set<std::string> seen;
-  std::lock_guard lock(mutex);  // DbgHelp is single-threaded
+  std::lock_guard lock(mutex);  // guards `seen`
   if (seen.size() >= 5000) return EXCEPTION_CONTINUE_SEARCH;
   const std::string chain = Chain(*info->ContextRecord, 24);
   if (!seen.insert(chain).second) return EXCEPTION_CONTINUE_SEARCH;
@@ -334,6 +342,18 @@ std::string GuestCallers(int max) {
 std::vector<std::string> g_texts;
 size_t g_text_copies = 0;  // copies found and watched so far
 
+// std::search over guest memory, nullptr if the read faults: the guest keeps running
+// and can free a region after VirtualQuery. No C++ objects here, so __try is allowed.
+const char* SearchGuarded(const char* p, const char* hi,
+                          const std::boyer_moore_horspool_searcher<std::string::const_iterator>& searcher) {
+  __try {
+    return std::search(p, hi, searcher);
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
+    return nullptr;
+  }
+}
+
 // Looks for the texts in the guest's committed memory; watches new copies while
 // slots are free. True when it added one.
 bool FindTexts() {
@@ -352,8 +372,8 @@ bool FindTexts() {
       const char* lo = reinterpret_cast<const char*>(g_guest_base + start);
       const char* hi = reinterpret_cast<const char*>(g_guest_base + end);
       for (const std::string& text : g_texts) {
-        for (const char* p = lo; (p = std::search(p, hi, std::boyer_moore_horspool_searcher(text.begin(), text.end()))) != hi;
-             p += text.size()) {
+        const std::boyer_moore_horspool_searcher searcher(text.begin(), text.end());
+        for (const char* p = lo; (p = SearchGuarded(p, hi, searcher)) != nullptr && p != hi; p += text.size()) {
           const uint32_t guest = uint32_t(reinterpret_cast<const uint8_t*>(p) - g_guest_base);
           static const char* at_env = std::getenv("NHL_WATCH_TEXT_AT");
           const uint32_t at_off = uint32_t(at_env && *at_env ? std::atoi(at_env) : 0);

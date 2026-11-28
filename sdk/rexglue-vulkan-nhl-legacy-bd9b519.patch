@@ -234,7 +234,7 @@ index 04856ee..f59918d 100644
    VulkanCommandProcessor& command_processor_;
    VkPipelineStageFlags guest_shader_pipeline_stages_;
  
-@@ -362,6 +373,15 @@ class VulkanTextureCache final : public TextureCache {
+@@ -362,6 +373,23 @@ class VulkanTextureCache final : public TextureCache {
  
    std::array<VulkanTextureBinding, xenos::kTextureFetchConstantCount> vulkan_texture_bindings_;
  
@@ -244,6 +244,14 @@ index 04856ee..f59918d 100644
 +  VmaAllocation shadow_blur_scratch_allocation_ = VK_NULL_HANDLE;
 +  uint32_t shadow_blur_scratch_width_ = 0;
 +  uint32_t shadow_blur_scratch_height_ = 0;
++  // Grown-out scratch images. Blits recorded earlier still name them, so each
++  // waits until the submission that last used it has completed.
++  struct RetiredShadowBlurScratch {
++    uint64_t last_submission;
++    VkImage image;
++    VmaAllocation allocation;
++  };
++  std::vector<RetiredShadowBlurScratch> shadow_blur_scratch_retired_;
 +  // -1 = not yet probed; 0/1 = whether R32_SFLOAT supports linear blit filtering.
 +  int shadow_blur_linear_filter_ = -1;
 +
@@ -507,11 +515,14 @@ index fc46bf8..b0066e4 100644
      // k_8_8_8_8_AS_16_16_16_16
      {{kLoadShaderIndex32bpb, VK_FORMAT_R8G8B8A8_UNORM},
       {kLoadShaderIndex32bpb, VK_FORMAT_R8G8B8A8_SNORM},
-@@ -444,6 +466,13 @@ VulkanTextureCache::~VulkanTextureCache() {
+@@ -444,6 +466,16 @@ VulkanTextureCache::~VulkanTextureCache() {
  
    ShutdownScaledResolveBuffer();
  
-+  // NHL shadow softening scratch image.
++  // NHL shadow softening scratch images.
++  for (const RetiredShadowBlurScratch& retired : shadow_blur_scratch_retired_) {
++    vmaDestroyImage(vma_allocator_, retired.image, retired.allocation);
++  }
 +  if (shadow_blur_scratch_image_ != VK_NULL_HANDLE) {
 +    vmaDestroyImage(vma_allocator_, shadow_blur_scratch_image_, shadow_blur_scratch_allocation_);
 +    shadow_blur_scratch_image_ = VK_NULL_HANDLE;
@@ -521,7 +532,7 @@ index fc46bf8..b0066e4 100644
    if (null_image_view_3d_ != VK_NULL_HANDLE) {
      dfn.vkDestroyImageView(device, null_image_view_3d_, nullptr);
    }
-@@ -751,6 +780,32 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
+@@ -751,6 +783,32 @@ VulkanTextureCache::SamplerParameters VulkanTextureCache::GetSamplerParameters(
    }
    parameters.aniso_filter = aniso_filter;
  
@@ -554,7 +565,7 @@ index fc46bf8..b0066e4 100644
    return parameters;
  }
  
-@@ -1170,6 +1225,28 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
+@@ -1170,6 +1228,28 @@ std::unique_ptr<TextureCache::Texture> VulkanTextureCache::CreateTexture(Texture
    image_create_info.samples = VK_SAMPLE_COUNT_1_BIT;
    image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
    image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -583,7 +594,7 @@ index fc46bf8..b0066e4 100644
    image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
    image_create_info.queueFamilyIndexCount = 0;
    image_create_info.pQueueFamilyIndices = nullptr;
-@@ -1604,8 +1681,45 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1604,8 +1684,45 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
                                            sizeof(load_constants.host_offset),
                                            &load_constants.host_offset);
        }
@@ -631,7 +642,7 @@ index fc46bf8..b0066e4 100644
        load_constants.guest_offset += level_array_slice_stride_bytes_scaled;
        load_constants.host_offset += uint32_t(level_host_layout.slice_size_bytes);
      }
-@@ -1779,9 +1893,153 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
+@@ -1779,9 +1896,165 @@ bool VulkanTextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture,
      copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
    }
  
@@ -654,6 +665,15 @@ index fc46bf8..b0066e4 100644
 +}
 +
 +bool VulkanTextureCache::EnsureShadowBlurScratch(uint32_t width, uint32_t height) {
++  // Free the grown-out images no submission in flight can still use (retired in
++  // submission order).
++  const uint64_t completed_submission = command_processor_.GetCompletedSubmission();
++  while (!shadow_blur_scratch_retired_.empty() &&
++         shadow_blur_scratch_retired_.front().last_submission <= completed_submission) {
++    const RetiredShadowBlurScratch& retired = shadow_blur_scratch_retired_.front();
++    vmaDestroyImage(vma_allocator_, retired.image, retired.allocation);
++    shadow_blur_scratch_retired_.erase(shadow_blur_scratch_retired_.begin());
++  }
 +  width = std::max(width, UINT32_C(1));
 +  height = std::max(height, UINT32_C(1));
 +  if (shadow_blur_scratch_image_ != VK_NULL_HANDLE && shadow_blur_scratch_width_ >= width &&
@@ -664,7 +684,10 @@ index fc46bf8..b0066e4 100644
 +  uint32_t new_width = std::max(width, shadow_blur_scratch_width_);
 +  uint32_t new_height = std::max(height, shadow_blur_scratch_height_);
 +  if (shadow_blur_scratch_image_ != VK_NULL_HANDLE) {
-+    vmaDestroyImage(vma_allocator_, shadow_blur_scratch_image_, shadow_blur_scratch_allocation_);
++    // Blits recorded in this or an unfinished submission still use it.
++    shadow_blur_scratch_retired_.push_back({command_processor_.GetCurrentSubmission(),
++                                            shadow_blur_scratch_image_,
++                                            shadow_blur_scratch_allocation_});
 +    shadow_blur_scratch_image_ = VK_NULL_HANDLE;
 +    shadow_blur_scratch_allocation_ = VK_NULL_HANDLE;
 +  }
@@ -785,7 +808,7 @@ index fc46bf8..b0066e4 100644
  void VulkanTextureCache::UpdateTextureBindingsImpl(uint32_t fetch_constant_mask) {
    uint32_t bindings_remaining = fetch_constant_mask;
    uint32_t binding_index;
-@@ -2473,6 +2731,18 @@ bool VulkanTextureCache::Initialize() {
+@@ -2473,6 +2746,18 @@ bool VulkanTextureCache::Initialize() {
      host_format_dxn.format_unsigned.format = VK_FORMAT_R8G8_UNORM;
      host_format_dxn.format_unsigned.block_compressed = false;
    }
@@ -804,7 +827,7 @@ index fc46bf8..b0066e4 100644
    HostFormatPair& host_format_dxt5a = host_formats_[uint32_t(xenos::TextureFormat::k_DXT5A)];
    assert_true(host_format_dxt5a.format_unsigned.format == VK_FORMAT_BC4_UNORM_BLOCK);
    ifn.vkGetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_BC4_UNORM_BLOCK,
-@@ -2484,7 +2754,10 @@ bool VulkanTextureCache::Initialize() {
+@@ -2484,7 +2769,10 @@ bool VulkanTextureCache::Initialize() {
    }
    // Keep signed format support aligned with D3D12 for texture formats where
    // D3D12 doesn't expose signed sampling paths.
@@ -816,7 +839,7 @@ index fc46bf8..b0066e4 100644
        xenos::TextureFormat::k_1_5_5_5,
        xenos::TextureFormat::k_5_6_5,
        xenos::TextureFormat::k_6_5_5,
-@@ -2495,7 +2768,6 @@ bool VulkanTextureCache::Initialize() {
+@@ -2495,7 +2783,6 @@ bool VulkanTextureCache::Initialize() {
        xenos::TextureFormat::k_DXT1,
        xenos::TextureFormat::k_DXT2_3,
        xenos::TextureFormat::k_DXT4_5,

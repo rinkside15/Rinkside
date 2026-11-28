@@ -414,6 +414,10 @@ FrameCsv& frame_csv() {
 void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
                                       uint32_t frontbuffer_width,
                                       uint32_t frontbuffer_height) {
+  // Counted before the frame is handed to the presenter: the UI thread marks a paint
+  // as this swap by the count, and a count behind the image would leave
+  // WaitForPresenter waiting for a frame already on screen.
+  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   // Present the frame via the SDK's own Vulkan presenter, then sample timing.
   rex::graphics::vulkan::VulkanCommandProcessor::IssueSwap(
       frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
@@ -435,7 +439,6 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
-  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   if (nhl::menu_probe::g_on) {
     const uint32_t changed = ProbeChangedDraws();
     nhl::menu_probe::Log("swap {} {} {} {:016x} {:016x} {:016x}", swap, last_frame_draws_, changed,

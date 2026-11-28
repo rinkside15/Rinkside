@@ -61,7 +61,16 @@ public sealed class ResultQueue
         {
             try
             {
-                if (JsonSerializer.Deserialize<Entry>(File.ReadAllText(file)) is { } entry) _ = Deliver(entry, file);
+                var entry = JsonSerializer.Deserialize<Entry>(File.ReadAllText(file));
+                // A file without its path, key or body can never be sent: retried, it was tried
+                // forever. Set aside (not *.json, so not resumed again) for a look.
+                if (entry is not { Path: not null, Key: not null, Body: not null })
+                {
+                    _warn($"queued result {System.IO.Path.GetFileName(file)} incomplete; set aside as .bad");
+                    File.Move(file, file + ".bad", true);
+                    continue;
+                }
+                _ = Deliver(entry, file);
             }
             catch (Exception e)
             {

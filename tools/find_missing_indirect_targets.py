@@ -9,11 +9,13 @@ Output: TOML [functions] lines for candidates whose first instruction looks
 like a plausible function start and whose preceding word looks like a
 function boundary (blr/b/bctr/padding) — conservative filter.
 """
+import os
 import re
 import struct
 import sys
+import tempfile
 
-IMAGE = sys.argv[1] if len(sys.argv) > 1 else r"C:\Users\puckh\AppData\Local\Temp\nhl_legacy_image.bin"
+IMAGE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), "nhl_legacy_image.bin")
 REGISTER = sys.argv[2] if len(sys.argv) > 2 else r"E:\Repositories\nhl-legacy-recomp\generated\default\nhllegacy_register.cpp"
 
 BASE = 0x82000000

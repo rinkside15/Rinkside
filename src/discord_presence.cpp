@@ -72,7 +72,9 @@ class Pipe {
   bool Open() {
     for (int i = 0; i < 10 && handle_ == INVALID_HANDLE_VALUE; ++i) {
       const std::wstring name = L"\\\\.\\pipe\\discord-ipc-" + std::to_wstring(i);
-      handle_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+      // Identification only: whoever owns the pipe can't act as this user.
+      handle_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     }
     return handle_ != INVALID_HANDLE_VALUE;
   }

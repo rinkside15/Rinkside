@@ -26,10 +26,13 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
         }
 
         // Noted before the report goes in: the EASHL stats count only these games.
-        if (ServerManager.GetServerGame(request.mGameReport.mGameReportingId) is { } game && ResultForwarder.IsEashl(game))
+        var game = ServerManager.GetServerGame(request.mGameReport.mGameReportingId);
+        if (game != null && ResultForwarder.IsEashl(game))
         {
             Clubs.NoteEashlGame(request.mGameReport.mGameReportingId);
-            if (request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report clubGame)
+            // A club result needs a game that was played: a lobby never started records nothing.
+            if ((game.InGameSince != null || game.LastPlayedSeconds != null) &&
+                request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report clubGame)
                 Clubs.NoteGameReport(request.mGameReport.mGameReportingId, game.ReplicatedGameData.mUUID, clubGame, reporterUserId);
         }
 
@@ -50,12 +53,17 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
         TelemetryForwarder.Reported(request.mGameReport.mGameReportingId, reporterUserId, request.mFinishedStatus.ToString(),
             request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report { mPlayerReports: { } lines }
                 ? ReportLines.Side(lines.Select(l => (l.Key, l.Value.mHOME)), reporterUserId) : null);
-        ResultForwarder.Add(request, reporterUserId);
-        // A HUT game's score, for its season record (SportsSeasonsComponent).
-        if (request.mGameReport.mGameTypeName == "gameType6" &&
-            request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report report && report.mPlayerReports != null)
-            SportsSeasonsComponent.NoteScores(report.mPlayerReports.Select(p => ((long)p.Key, (int)p.Value.mSCOR)),
-                trust == ReportTrustMode.Enforce ? reporterUserId : null);
+        await ResultForwarder.Add(request, reporterUserId);
+        // A HUT season game's score, for its season record (SportsSeasonsComponent): only a game
+        // that can be one (RecordResult takes the score off again), only its players' lines,
+        // and each player's own from their own report.
+        if (request.mGameReport.mGameTypeName == "gameType6" && !ZamboniUltimateTeam.UltimateTeam.Sandbox &&
+            game is { Matchmade: true } && ResultForwarder.IsUltimateTeam(game) &&
+            request.mGameReport.mReport is ZamboniCommonComponents.Structs.TdfTagged.Report report && report.mPlayerReports != null &&
+            ReportTrust.Players(request.mGameReport.mGameReportingId) is { } hutPlayers)
+            SportsSeasonsComponent.NoteScores(report.mPlayerReports.Where(p => hutPlayers.Contains((long)p.Key))
+                    .Select(p => ((long)p.Key, (int)p.Value.mSCOR)),
+                trust != ReportTrustMode.Off ? reporterUserId : null);
 
         NotifyResult(context, request.mGameReport.mGameReportingId);
         return new NullStruct();
@@ -71,13 +79,21 @@ internal class GameReportingComponent : GameReportingComponentBase.Server
         }, true);
 
     // Security fix 4 (ReportTrust): anyone signed in can send a report for any game id. A game
-    // gone before any report of it cannot be checked, so its reports count.
+    // the server does not know (gone over an hour, or never made) is no game anyone reports: its
+    // reports are dropped in Log too, or anyone could rewrite the stored lines of an old game.
+    // Every player of a game is noted as they join it (ServerGame.AddGameParticipant).
     private static bool FromParticipant(SubmitGameReportRequest request, long reporter, ReportTrustMode trust)
     {
         if (trust == ReportTrustMode.Off) return true;
         var gameId = request.mGameReport.mGameReportingId;
         var game = ServerManager.GetServerGame(gameId);
-        if (ReportTrust.IsParticipant(gameId, game?.ServerPlayers.Keys, reporter) != false) return true;
+        var participant = ReportTrust.IsParticipant(gameId, game?.ServerPlayers.Keys, reporter);
+        if (participant == true) return true;
+        if (participant == null)
+        {
+            Logger.Info($"game {gameId}: report for a game the server does not know dropped");
+            return false;
+        }
         var mode = ReportTrust.ModeName(request.mGameReport.mGameTypeName, game != null && ResultForwarder.IsEashl(game));
         Logger.Info($"game {gameId} ({mode}): report from a player not in the game " +
                     (trust == ReportTrustMode.Enforce ? "dropped" : "(Enforce would drop it)"));

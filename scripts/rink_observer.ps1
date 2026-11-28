@@ -7,9 +7,12 @@
 #
 # Usage (on a PC with the game installed and a GPU: each copy renders):
 #   powershell -File scripts\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
-#     -MatchServer https://example.org -BlazeApi http://192.0.2.1:8082/nhl14 -BlazeHost 192.0.2.1
+#     -MatchServer https://example.org -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 192.0.2.1
 # Keys come from the environment, never the command line: RINKSIDE_OBSERVER_KEY (the Blaze
 # server's ObserverKey) and RINKSIDE_RINK_KEY (the match server's rink key).
+# The observer key goes to -BlazeApi, so it must be https or this PC: the server's Blaze API
+# answers on loopback only (tools/deploy/setup.sh), reach it through an SSH tunnel:
+#   ssh -N -L 8082:127.0.0.1:8082 <user>@<server>
 #
 # Every copy of the game binds the game's fixed ports, so one PC runs one copy per address:
 # -BindIps "192.0.2.10,192.0.2.11" runs one per listed address (NHL_ONLINE_IP); without it,
@@ -33,6 +36,9 @@ if (-not $observerKey -or -not $rinkKey) { throw "set RINKSIDE_OBSERVER_KEY and 
 if (-not (Test-Path $Game)) { throw "no game at $Game" }
 $MatchServer = $MatchServer.TrimEnd("/")
 $BlazeApi = $BlazeApi.TrimEnd("/")
+if ($BlazeApi -notmatch '^(https://|http://(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:|/|$))') {
+    throw "-BlazeApi must be https:// or this PC (an SSH tunnel): the observer key would cross the network in clear text"
+}
 $ips = @($BindIps -split "," | Where-Object { $_ } | ForEach-Object { $_.Trim() })
 $slots = if ($ips.Count) { $ips } else { @("") }
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
@@ -78,6 +84,8 @@ function Stop-Copy([string]$id) {
         $c.Process.WaitForExit(10000) | Out-Null
     }
     $copies.Remove($id)
+    # Its user data (Start-Copy): game ids are new every match, so the folders would only pile up.
+    Remove-Item -Recurse -Force (Join-Path $WorkDir "game-$id") -ErrorAction SilentlyContinue
 }
 
 try {
@@ -96,7 +104,12 @@ try {
         # Copies whose game ended (or that exited) go.
         foreach ($id in @($copies.Keys)) {
             $c = $copies[$id]
-            if ($c.Process.HasExited) { Write-Host "  game $id`: copy exited ($($c.Process.ExitCode))"; $copies.Remove($id); continue }
+            # Not started again at once (a copy that crashes at boot would be minted and relaunched every
+            # poll); its folder stays, with the log of the exit (a retry reuses it).
+            if ($c.Process.HasExited) {
+                Write-Host "  game $id`: copy exited ($($c.Process.ExitCode)), retried in 5 min"
+                $skip[$id] = $now.AddMinutes(5); $copies.Remove($id); continue
+            }
             if ($live.ContainsKey($id)) { $c.Missing = $null; continue }
             if (-not $c.Missing) { $c.Missing = $now }
             elseif (($now - $c.Missing).TotalSeconds -ge $GoneSeconds) { Write-Host "  game $id`: over, stopping its copy"; Stop-Copy $id }

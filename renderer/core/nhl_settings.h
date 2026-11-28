@@ -9,10 +9,12 @@
 
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include <system_error>
 
 #include <rex/filesystem.h>  // rex::filesystem::GetExecutableFolder
 
@@ -37,13 +39,35 @@ inline std::map<std::string, std::string> LoadSettings() {
   return kv;
 }
 
-// Upsert a single key, preserving every other key already in the file.
+// Upsert a single key, preserving every other key already in the file. Written to a
+// temporary file and renamed over the ini, so a crash never leaves it empty.
 inline void SaveSetting(const std::string& key, const std::string& value) {
+  const std::filesystem::path path = SettingsPath();
+  std::error_code ec;
+  // A file that is there but can't be opened now (the launcher writing it) would read
+  // as empty and the save would drop every other key: skip this save instead.
+  if (std::filesystem::exists(path, ec) && !std::ifstream(path)) return;
   auto kv = LoadSettings();
-  kv[key] = value;
-  std::ofstream f(SettingsPath(), std::ios::trunc);
-  if (!f) return;
-  for (const auto& [k, v] : kv) f << k << "=" << v << "\n";
+  // A line break in a value (a player's name in the mute list) would start a new key.
+  const auto one_line = [](std::string s) {
+    s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == '\r' || c == '\n'; }), s.end());
+    return s;
+  };
+  kv[one_line(key)] = one_line(value);
+  std::filesystem::path tmp = path;
+  tmp += ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!f) return;
+    for (const auto& [k, v] : kv) f << k << "=" << v << "\n";
+    f.close();
+    if (!f) {
+      std::filesystem::remove(tmp, ec);
+      return;
+    }
+  }
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) std::filesystem::remove(tmp, ec);
 }
 
 // Typed helpers. Each clamps/validates and returns `fallback` if absent/invalid.

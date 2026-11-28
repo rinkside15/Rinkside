@@ -45,6 +45,7 @@ RINK_KEEP = 90               # batches kept per game: a minute and a half
 RINK_IDLE = 90               # a game with no batch for this long is forgotten
 RINK_MAX_GAMES = 64
 RINK_MAX_STREAMS = 200       # browsers watching rinks at once (each holds a server thread)
+RINK_STREAMS_EACH = 8        # ... from one address (a household or venue watching several games)
 RINK_HEARTBEAT = 15          # under proxies' and CDNs' idle timeouts
 RINK_STREAM_MAX = 4 * 3600   # a stream ends after this; the browser reconnects
 RINK_BOUND = 1000.0          # coordinates further out than this are not positions
@@ -350,6 +351,7 @@ class RinkFeed:
         self._wake: dict[str, threading.Condition] = {}  # game id -> its viewers' wake-up
         self._seq = 0
         self._streams = 0
+        self._by_who: dict[str, int] = {}  # viewer address -> its open streams
 
     @property
     def enabled(self) -> bool:
@@ -412,16 +414,25 @@ class RinkFeed:
         with self._lock:
             return self._due_locked(game_id, after, delay, time.time() if now is None else now)[0]
 
-    def open_stream(self) -> bool:
+    def open_stream(self, who: str = "") -> bool:
+        """A stream for `who` (the viewer's address; "" counts toward the total only)."""
         with self._lock:
-            if self._streams >= RINK_MAX_STREAMS:
+            if self._streams >= RINK_MAX_STREAMS or (who and self._by_who.get(who, 0) >= RINK_STREAMS_EACH):
                 return False
             self._streams += 1
+            if who:
+                self._by_who[who] = self._by_who.get(who, 0) + 1
             return True
 
-    def close_stream(self) -> None:
+    def close_stream(self, who: str = "") -> None:
         with self._lock:
             self._streams -= 1
+            if who:
+                left = self._by_who.get(who, 1) - 1
+                if left > 0:
+                    self._by_who[who] = left
+                else:
+                    self._by_who.pop(who, None)
 
     def stream(self, game_id: str, delay: float, write) -> None:
         """Writes the game's batches as server-sent events until it goes quiet or `write`

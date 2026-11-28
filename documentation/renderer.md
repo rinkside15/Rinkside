@@ -132,11 +132,12 @@ Key types and functions:
 
 ### `IssueSwap` (command-processor thread, per presented guest frame)
 
-1. Calls the base `IssueSwap` first (the SDK presents).
+1. Increments the global swap counter (`g_swap_count`) and then calls the base `IssueSwap` (the SDK presents); counting first
+   means the UI thread never shows this frame while the count still names the one before (which would leave step 5 waiting).
 2. `PollHotkeyCapture()`: with `NHL_HOTKEY_CAPTURE` set, F9 (polled with `GetAsyncKeyState`) toggles
    `BeginTracing`/`EndTracing`, writing a streaming `.xtr` trace to `gpu_trace/scene_NN/` (index continues after
    existing dirs). The `.xtr` is backend-agnostic PM4, replayable with `NHL_REPLAY_XTR` / `NHL_REPLAY_BENCH`.
-3. Resets per-frame counters, increments the global swap counter (`g_swap_count`).
+3. Resets per-frame counters.
 4. Menu probe logging (`swap <n> <draws> <changed> <hashes>`) when `menu_probe::g_on`.
 5. `WaitForPresenter(swap)`: holds the game until the screen has caught up (see section 2).
 6. Frame statistics: the first call only starts the window. After that, per-frame ms goes into
@@ -173,7 +174,9 @@ what was shown, so uncapped play drifted far ahead and on-screen rates decayed (
 Header-only helpers in namespace `nhl`. The file is `nhl_enhancements.ini` next to the exe
 (`SettingsPath()` uses `rex::filesystem::GetExecutableFolder()`), plain `key=value` lines, no sections.
 `LoadSettings()` reads the whole file into a `std::map` (last value wins, strips `\r`); `SaveSetting(key, value)` is a
-read-modify-write of the whole file (other keys preserved; keys written back in sorted order). Typed readers:
+read-modify-write of the whole file (other keys preserved; keys written back in sorted order), written to
+`nhl_enhancements.ini.tmp` and renamed over the ini; it skips the save when the file exists but can't be opened (so a
+read during the launcher's write can't drop every other key), and strips line breaks from keys and values. Typed readers:
 `LoadInt(key, fallback, lo, hi)` (out of range returns fallback), `LoadBool` (`1` or `true`), `LoadString`,
 `LoadDouble`. Every `Load*` re-reads the file (no cache).
 
@@ -399,7 +402,8 @@ All in `OnDraw` before the `if (!visible_) return;`:
 * Invite UI (only when the menu is closed): `DrawInvitePicker` (invite-friends popup in Online Team Play/Versus lobbies,
   active while `nhl::online::InvitePickerOpen()`: Up/Down choose with repeat, LB/RB or PageUp/PageDown page, A/Enter invites
   via `nhl::online::InviteToGame(xuid)`, B/Esc closes) and `DrawInvitePrompt` (a pending friend game invite: A/Enter accept,
-  B/Esc decline). Both block the pad until the answering button is released. `InMatch()` (gameplay, joined online game or live
+  B/Esc decline). Both ignore the keyboard while the chat box is typing (`g_chat_typing` or `io.WantTextInput`): its Enter
+  and Esc are the chat's. Both block the pad until the answering button is released. `InMatch()` (gameplay, joined online game or live
   score shown) changes the prompt into a small top-right card taking no input: F3 accepts (leaves the game), F4 declines; league
   invites only show an OK note.
 * Engine tunables: if the store is ready and friend-game state changed, `tunables_->SetApplied(friend_game)` (overrides only play in friend games).
@@ -417,8 +421,9 @@ Local helpers in `nhl_overlay.cpp` (anonymous namespace): `RowBegin/RowEnd`, `Pe
 ### 5.6 Engine tunables (inside Developer, friend games only)
 
 * Interface: `renderer/core/nhl_tunable_store.h` `ITunableStore` (backend free). States `kIdle`, `kBuilding`, `kReady`,
-  `kUnavailable` (`GetState()`). `RequestBuild()` starts a worker that scans committed guest memory (about 1.7 GB, per the header) for the
-  name-to-value records of the engine's `gXxx` tweak constants (value at record address + 8). Entries are `TunableEntry`
+  `kUnavailable` (`GetState()`). `RequestBuild()` starts a worker that scans the game image (about 30 MB, each region under SEH) for the
+  tweak objects of the engine's `gXxx` tweak constants (the object is the name slot minus 8: vtable at +0, type code at +0x10,
+  a bool's value the byte at +0x1D, an int's or float's the word at +0x28). Entries are `TunableEntry`
   (`name`, `group`, `label`, `type` float/int/bool/unknown, `scalar`, `captured_bits` = stock value). Methods `Count`, `Info`, `Get`, `Set`, `Reset`,
   `IsOverridden`, `GroupCount`, `Group`, `SetApplied`, `OverrideCount`, `Save` (writes `nhl_tunables.json`), `ClearAll`.
   Concrete class is `nhllegacy::TunableRuntimeStore` in `src/tunable_runtime.h` (outside this doc's scope).
@@ -472,8 +477,8 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 After a ranked game is counted, a card slides in at the top (rank icon, new rating and change, progress to next rank, promotion glow)
 and hides itself. Timings: `kSlideIn` 0.35 s, `kHold` 10 s, `kFadeOut` 0.8 s. It never takes input; drawn on the foreground draw list.
 A detached poller thread (`NhlRatingCard::Poll`, `shared_` is a `shared_ptr` so it can outlive the card) calls
-`nhl::name_tags::LastRanked(user, 3000)` (`src/name_tags.h`) every 4 s while in an online game and 3 minutes after
-(`nhl::chat::Connected()` marks online), otherwise every 60 s; only a result whose `match_id` differs from the one seen at start is shown.
+`nhl::name_tags::LastRanked(user, 3000)` (`src/name_tags.h`) every 4 s for 3 minutes after an online match's play stops
+(`nhl::chat::Connected()` and `nhl::frame_pacing::InGameplay()` mark play; no result can come while it's on), otherwise every 60 s; only a result whose `match_id` differs from the one seen at start is shown.
 Env: `NHL_PROFILE_NAME` (the username to look up; without it the poller exits), `NHL_RATING_CARD_TEST` (show the latest game immediately).
 Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500; icon resources 10206..10210).
 `AddIcons(atlas)` decodes PNG resources into the atlas (192 px) and builds the atlas; `DecodePngResource(resource, size)` uses WIC (COM must be initialized);
@@ -485,7 +490,10 @@ Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall 
   picture or the first letter beside each gamertag on the game's menus, in the 1280x720 game space scaled to the window (letterboxed
   at the presenter's scale), on the background draw list, no input. Verified badge via `DrawVerifiedBadge`.
 * Free functions: `DrawPicture(draw, drawer, url, center, diameter, alpha)` (false until downloaded), `DrawPerson(...)` (picture by username or initial on a disc),
-  `DrawVerifiedBadge`. Textures are cached per picture URL for the session (`kMaxTextures` 256; later pictures show the letter) and are created on the UI thread.
+  `DrawVerifiedBadge`. Textures are cached per picture URL (`kMaxTextures` 256; past that the least recently drawn one is released, never one drawn
+  in the current ImGui frame, whose draw lists still point at it) and are created on the UI thread. The decoded pictures behind them
+  (`src/lobby_pictures.cpp`, 128) drop the least recently used one when full; online players' pictures are fetched ahead only while
+  there is room, after that only pictures something draws are fetched, and a URL that failed three times is not asked for again.
 
 ### Color grade: `renderer/shaders/nhl_grade.comp`, `nhl_grade_cs.h`
 
@@ -505,7 +513,7 @@ compiled code. The overlay and `OnPreSetup` only set the cvars. How temperature/
 `NhlD3D12GraphicsSystem` (`std::string name()` = "nhl-d3d12 (rexglue front-end + log-and-delegate)") builds `NhlD3D12CommandProcessor`.
 In the default D3D12 mode (no `NHL_BACKEND`) every override logs and delegates to `D3D12CommandProcessor`: rendering is the stock SDK path.
 Overrides: `SetupContext`, `ShutdownContext`, `IssueDraw`, `IssueCopy`, `LoadShader`, `IssueSwap`, `TracePlaybackWroteMemory`, `RestoreEdramSnapshot`.
-Per frame `IssueSwap` logs `[nhl-gpu] frame N swap: draws=... copies(resolves)=... shader_loads=...`. The file is about 7500 lines of mostly bring-up
+`IssueSwap` logs `[nhl-gpu] frame N swap: draws=... copies(resolves)=... shader_loads=...` every frame under beta takeover, else every 60th frame. The file is about 7500 lines of mostly bring-up
 diagnostics for the "Tier-1 beta" and "high-cut" experiments (docs: `docs/tier1-backend-build-order.md`, `docs/highcut-c-plume-renderer-plan.md`,
 `docs/plume-exclusive-pivot-plan.md`, `docs/mt-producer-stage1-plan.md`). It is not used by the Vulkan build's runtime path.
 
@@ -582,7 +590,7 @@ Call-counting taps over a long list of candidate D3D9 functions (`TAP_LIST`, swa
 ### `gpu/hooks/anim_capture.cpp` (compiled; gate `NHL_ANIM_CAPTURE`)
 
 Hooks the `DctAnimationAsset` decode chain to log decoded poses; `NHL_ANIM_CAPTURE=<path>` also writes tagged raw records (`'CLPS'`, `'ASET'`, `'POT0'`, `'POT1'`)
-to that file (opened `wb` on first use, so each run overwrites it; raw dumps are uncapped), a bare `1`/`on` logs only. Logging is capped at `kLogCap` 256 per hook. A one-time "HOOK ACTIVE" line prints whether the chain is hooked, independent of the env.
+to that file (opened `wb` on first use, so each run overwrites it; raw dumps are uncapped), a bare `1`/`on` logs only. Logging is capped at `kLogCap` 256 per hook. Without the env every hook only calls the original; with it, a one-time "HOOK ACTIVE" line names the first hook hit.
 
 | Guest function | Role (from comments) |
 |---|---|
@@ -622,6 +630,10 @@ Structure: `PlumeCtx` (device, swapchain, depth target, by-ID caches `shaderCach
 Embedded shaders: `gpu/hooks/shaders/triangle.hlsl` (bring-up triangle, `VSMain`/`PSMain`) and `solid.hlsl` (solid orange PS that atomically counts fragments into a UAV, used to prove geometry).
 The compiled blobs are generated at build time by plume's shader CMake into `${CMAKE_BINARY_DIR}/shaders` (`CMakeLists.txt`).
 Intent per `docs/plume-exclusive-pivot-plan.md`: eventually make plume the sole renderer; today it is additive scaffolding, all env-gated.
+Closing the plume window hides it (the render thread has no exit path). A resize rebuilds the framebuffers but keeps `c5surfaces` (guest-sized; loaded
+draws' descriptor sets point at them); while minimised nothing is rebuilt. A texture whose bytes don't cover its footprint is neither copied nor cached.
+Packets with `vertex_count` over 2^24 or sampler counts past the packet's end are rejected; an indexed draw never uses more indices than its blob holds.
+Known gap: the live-feed id caches (`texCache`, `resourceBytes` here, `s_sentRes`/`s_sentGeo` in the producer) are never evicted.
 
 ---
 

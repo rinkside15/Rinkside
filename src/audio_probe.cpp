@@ -184,6 +184,15 @@ void DumpMix(uint32_t buffer, uint8_t* base) {
     WriteWavHeader(g_mix_file, 0);
     REXLOG_INFO("[audio-mixdump] start");  // aligns the WAV with [nhl-vk-fps] lines
   }
+  // The WAV sizes are 32-bit: end the dump before the next block would wrap them.
+  if ((g_mix_frames + 256) * 6 * 4 > 0xFFFFFFFFull - 36) {
+    WriteWavHeader(g_mix_file, g_mix_frames);
+    std::fclose(g_mix_file);
+    g_mix_file = nullptr;
+    path = nullptr;
+    REXLOG_INFO("[audio-mixdump] stopped at the 4 GiB WAV limit");
+    return;
+  }
   float out[256 * 6];
   for (int s = 0; s < 256; ++s)
     for (int c = 0; c < 6; ++c) {
@@ -255,6 +264,8 @@ extern "C" REX_FUNC(sub_830AB9B0) {
 #include <unordered_map>
 #include <vector>
 
+#include "src/dev_watch.h"
+
 REX_EXTERN(__imp__sub_830A93D8);
 namespace {
 std::mutex g_prof_mutex;
@@ -267,8 +278,11 @@ bool ProfEnabled() {
 
 void ProfThread() {
   HANDLE process = GetCurrentProcess();
-  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-  SymInitialize(process, nullptr, TRUE);
+  {
+    std::lock_guard dbghelp(nhl::dev::DbgHelpMutex());
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    SymInitialize(process, nullptr, TRUE);
+  }
   // NHL_AUDIO_PROF=all samples every thread, keeping only audio-engine code.
   static const bool all = std::string(std::getenv("NHL_AUDIO_PROF")) == "all";
   std::unordered_map<DWORD, std::unordered_map<uint64_t, uint64_t>> hits;
@@ -302,11 +316,14 @@ void ProfThread() {
       if (!h || SuspendThread(h) == DWORD(-1)) continue;
       CONTEXT c{};
       c.ContextFlags = CONTEXT_CONTROL;
-      if (GetThreadContext(h, &c)) {
+      const bool got = GetThreadContext(h, &c);
+      ResumeThread(h);
+      // Count only after resuming: the map insert allocates, and the paused
+      // thread may hold the heap lock.
+      if (got) {
         ++hits[tid][c.Rip];
         ++samples;
       }
-      ResumeThread(h);
     }
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::seconds(10)) continue;
@@ -323,6 +340,7 @@ void ProfThread() {
           sym->SizeOfStruct = sizeof(SYMBOL_INFO);
           sym->MaxNameLen = 255;
           DWORD64 disp = 0;
+          std::lock_guard dbghelp(nhl::dev::DbgHelpMutex());
           it = names.emplace(rip, SymFromAddr(process, rip, &disp, sym) ? std::string(sym->Name) : "?").first;
         }
         const std::string& name = it->second;
@@ -588,6 +606,9 @@ void VoiceDump(const char* kind, uint32_t key, uint32_t key2, uint32_t dst, uint
   std::lock_guard lock(g_vd_mutex);
   if (t < delay) return;
   if (t > delay + secs) {
+    static bool closed = false;  // under g_vd_mutex
+    if (closed) return;
+    closed = true;
     for (auto& [k, v] : g_vd) if (v.f) { VoiceHeader(v); std::fclose(v.f); v.f = nullptr; }
     return;
   }
@@ -599,7 +620,16 @@ void VoiceDump(const char* kind, uint32_t key, uint32_t key2, uint32_t dst, uint
     if (v.writes) return;  // closed after an error
     std::string path = std::string(dir) + "/" + name + ".wav";
     v.f = std::fopen(path.c_str(), "wb");
-    if (!v.f) { v.writes = 1; return; }
+    if (!v.f) {
+      v.writes = 1;
+      static bool warned = false;  // under g_vd_mutex
+      if (!warned) {
+        warned = true;
+        REXLOG_WARN("[voice-dump] cannot open {} (CRT stream limit?): this and later "
+                    "failing voices are not recorded", path);
+      }
+      return;
+    }
     VoiceHeader(v);
     REXLOG_INFO("[voice-dump] open {} at {:.2f} s (mix block {})", name, t, g_mix_frames / 256);
   }
@@ -838,9 +868,12 @@ void StageEdge(uint32_t fn, uint32_t obj, int io, uint32_t eng, uint8_t* base) {
   }
 }
 // Only full blocks: a short segment (resampler split) is not a block edge.
-void StageProbe(uint32_t fn, const PPCContext& ctx, int io, uint8_t* base) {
+bool StageProbeOn() {
   static const bool on = std::getenv("NHL_STAGE_PROBE") != nullptr;
-  if (!on) return;
+  return on;
+}
+void StageProbe(uint32_t fn, const PPCContext& ctx, int io, uint8_t* base) {
+  if (!StageProbeOn()) return;
   const uint32_t eng = ctx.r4.u32;
   if (!GuestPtrEdge(eng) || REX_LOAD_U32(eng + 30880) != 256) return;
   StageEdge(fn, ctx.r3.u32, io, eng, base);
@@ -892,10 +925,11 @@ void ResolutionLog() {
     StageProbe(0x##addr, ctx, 0, base);                            \
     const uint32_t r3 = ctx.r3.u32, r4 = ctx.r4.u32;              \
     __imp__sub_##addr(ctx, base);                                  \
+    if (!StageProbeOn()) return;                                   \
     PPCContext probe = ctx;                                        \
     probe.r3.u64 = r3; probe.r4.u64 = r4;                          \
     StageProbe(0x##addr, probe, 1, base);                          \
-if (std::getenv("NHL_STAGE_PROBE")) StageResolution(0x##addr, r4, base);   \
+    StageResolution(0x##addr, r4, base);                           \
   }
 NHL_STAGE_HOOK(825E8268)
 NHL_STAGE_HOOK(825DC148)
@@ -926,10 +960,12 @@ extern "C" REX_FUNC(sub_825DF710) {
     }
   }
   __imp__sub_825DF710(ctx, base);
-  PPCContext probe = ctx;
-  probe.r3.u64 = r3; probe.r4.u64 = eng;
-  StageProbe(0x825DF710, probe, 1, base);
-  if (std::getenv("NHL_STAGE_PROBE")) StageResolution(0x825DF710, eng, base);
+  if (StageProbeOn()) {
+    PPCContext probe = ctx;
+    probe.r3.u64 = r3; probe.r4.u64 = eng;
+    StageProbe(0x825DF710, probe, 1, base);
+    StageResolution(0x825DF710, eng, base);
+  }
   if (in.empty()) return;
   const uint32_t d = REX_LOAD_U32(eng + 30860), n_out = REX_LOAD_U32(eng + 30880);
   if (!GuestPtrEdge(d) || n_out <= 8 || n_in <= 8 || n_out > 4096) return;
@@ -1140,9 +1176,11 @@ extern "C" REX_FUNC(sub_825DFFA8) {
     PitchProbe(r3s, base);
     StageProbe(0x825DFFA8, ctx, 0, base);
     __imp__sub_825DFFA8(ctx, base);
-    PPCContext probe = ctx;
-    probe.r3.u64 = r3s; probe.r4.u64 = r4s;
-    StageProbe(0x825DFFA8, probe, 1, base);
+    if (StageProbeOn()) {
+      PPCContext probe = ctx;
+      probe.r3.u64 = r3s; probe.r4.u64 = r4s;
+      StageProbe(0x825DFFA8, probe, 1, base);
+    }
     HistAfter(r3s, base);
     {  // NHL_VOICE_DUMP kind "voice": each voice after its resampler (channel 0)
       const uint32_t d = REX_LOAD_U32(r4s + 30860), cnt = REX_LOAD_U32(r4s + 30880);

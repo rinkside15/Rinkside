@@ -108,6 +108,22 @@ fn main() {
         return;
     }
 
+    // One launcher per settings folder: two would download the same update
+    // files over each other and overwrite each other's settings. One that a
+    // self-update just started waits for the old one to close. The lock goes
+    // when this process ends.
+    let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(paths::config_dir().join("launcher.lock"));
+    if let Ok(lock) = &lock {
+        let mut tries = 0;
+        while lock.try_lock().is_err() {
+            tries += 1;
+            if tries == 50 {
+                return; // another launcher is open
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     // First run: a release's server.txt names the community server.
     let first_run = !Config::exists();
     let mut cfg = Config::load();

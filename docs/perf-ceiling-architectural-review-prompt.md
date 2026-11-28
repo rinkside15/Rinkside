@@ -151,7 +151,7 @@ Conclusions reached (CHALLENGE each):
   while optimizing within one architecture; your job is to question the architecture.
 - Read the actual SDK source (`E:\Tools\rexglue-sdk\src\src\graphics\...`: `command_processor.cpp`,
   `primitive_processor.cpp`, the Vulkan backend, the EDRAM/render-target cache) — not just our wrappers.
-- Read the memory index at `C:\Users\puckh\.claude\projects\e--Repositories-nhl-legacy-recomp\memory\MEMORY.md`
+- Read the memory index at `C:\Users\<user>\.claude\projects\e--Repositories-nhl-legacy-recomp\memory\MEMORY.md`
   and the linked notes (esp. `plume-exclusive-pivot`, `sdk-vulkan-rov-backend-option`,
   `tiling-verdict-no-game-tiling`, `highcut-*`, `renderer-injection-seam`, `unleashed-recompiled-no-edram`)
   and the docs they reference. Treat memory as "true when written" — re-verify against current code.

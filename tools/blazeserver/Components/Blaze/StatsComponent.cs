@@ -1,4 +1,5 @@
 using System.Text;
+using Blaze3SDK;
 using Blaze3SDK.Blaze.Stats;
 using Blaze3SDK.Components;
 using BlazeCommon;
@@ -38,6 +39,7 @@ internal class StatsComponent : StatsComponentBase.Server
     // The values come as a notification after the (empty) answer.
     public override Task<NullStruct> GetStatsByGroupAsyncAsync(GetStatsByGroupRequest request, BlazeRpcContext context)
     {
+        SignedIn(context);
         var connection = context.BlazeConnection;
         _ = Task.Run(async () =>
         {
@@ -46,6 +48,13 @@ internal class StatsComponent : StatsComponentBase.Server
             await NotifyGetStatsAsyncNotificationAsync(connection, values);
         });
         return Task.FromResult(new NullStruct());
+    }
+
+    // The per-player stats run database queries for every id asked: only for a signed-in player.
+    private static void SignedIn(BlazeRpcContext context)
+    {
+        if (ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) == null)
+            throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
     }
 
     // EASHL's club boards, in the "Club" folder: every club by points (the season board is the
@@ -257,8 +266,9 @@ internal class StatsComponent : StatsComponentBase.Server
     {
         if (IsPlayerBoard(request.mBoardName))
         {
+            SignedIn(context);
             var rows = new List<LeaderboardStatValuesRow>();
-            foreach (var id in request.mListOfIds ?? new List<long>()) rows.Add(Row(await PlayerEntry(id), rows.Count + 1));
+            foreach (var id in (request.mListOfIds ?? new List<long>()).Take(EashlStats.MaxIds)) rows.Add(Row(await PlayerEntry(id), rows.Count + 1));
             return new LeaderboardStatValues { mRows = rows };
         }
         var entries = await Entries(request.mBoardName);

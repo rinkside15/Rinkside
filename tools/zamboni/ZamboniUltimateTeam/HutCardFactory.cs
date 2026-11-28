@@ -1,3 +1,5 @@
+using Blaze3SDK;
+using BlazeCommon;
 using NLog;
 using Npgsql;
 using ZamboniUltimateTeam.Structs;
@@ -55,10 +57,11 @@ public static class HutCardFactory
         await conn.OpenAsync();
         // Every jersey and logo stays in the collection: one sent to the trade pile comes back,
         // and one made active before the server fixed its state (the client asks for 60 for a
-        // jersey) is freed, so it can be made active again.
+        // jersey) is freed, so it can be made active again. One up for trade (state 4) is left to its
+        // trade.
         await using (var fix = new NpgsqlCommand(
                          "UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) " +
-                         "THEN state_id ELSE 1 END WHERE user_id = @u AND sub_type IN (11, 13) " +
+                         "THEN state_id ELSE 1 END WHERE user_id = @u AND sub_type IN (11, 13) AND state_id <> 4 " +
                          "AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", conn))
         {
             fix.Parameters.AddWithValue("u", owner);
@@ -119,7 +122,9 @@ public static class HutCardFactory
     }
 
     // Saves a card (a new one when its id is 0), on its own connection or in the caller's
-    // transaction.
+    // transaction. A card that exists is only ever changed for its owner and only while it is not
+    // up for trade (state 4, ONLINESWAP: HutTradeManager alone changes those); anything else, or a
+    // card that is gone, fails the request rather than give the card to the caller or bring it back.
     public static async Task<CardData> CreateOrUpdateCard(CardData cardData, long ownerUserId, DeckType? deckType = null,
         NpgsqlConnection? conn = null, NpgsqlTransaction? tx = null)
     {
@@ -130,51 +135,53 @@ public static class HutCardFactory
             conn = own;
         }
 
-        string cardIdValue = cardData.mCardId == 0 ? "DEFAULT" : "@card_id";
         bool updateDeck = deckType.HasValue;
 
-        string sql = $@"
+        string sql = cardData.mCardId == 0
+            ? $@"
         INSERT INTO hut_cards (
-            card_id, user_id, attributes, state_id, db_id, formation_id, 
-            free, career_remaining, injury_games, injury_type, 
-            morale, owners, preferred_position_id, discard_price, 
+            user_id, attributes, state_id, db_id, formation_id,
+            free, career_remaining, injury_games, injury_type,
+            morale, owners, preferred_position_id, discard_price,
             rare_flag, rating, salary_cap,
             list_stats, sub_type, date_issued,
             team_id, list_training_cards, uses_remaining
-            {(updateDeck ? ", deck_type" : "")} 
-        ) 
+            {(updateDeck ? ", deck_type" : "")}
+        )
         VALUES (
-            {cardIdValue}, @user_id, @attributes, @state_id, @db_id, @formation_id, 
-            @free, @career_remaining, @injury_games, @injury_type, 
-            @morale, @owners, @preferred_position_id, @discard_price, 
+            @user_id, @attributes, @state_id, @db_id, @formation_id,
+            @free, @career_remaining, @injury_games, @injury_type,
+            @morale, @owners, @preferred_position_id, @discard_price,
             @rare_flag, @rating, @salary_cap,
-            @list_stats, @sub_type, @date_issued, @team_id, @list_training_cards, 
+            @list_stats, @sub_type, @date_issued, @team_id, @list_training_cards,
             @uses_remaining
             {(updateDeck ? ", @deck_type" : "")}
         )
-        ON CONFLICT (card_id) DO UPDATE SET
-            user_id = EXCLUDED.user_id,
-            attributes = EXCLUDED.attributes,
-            state_id = EXCLUDED.state_id,
-            db_id = EXCLUDED.db_id,
-            formation_id = EXCLUDED.formation_id,
-            free = EXCLUDED.free,
-            career_remaining = EXCLUDED.career_remaining,
-            injury_games = EXCLUDED.injury_games,
-            injury_type = EXCLUDED.injury_type,
-            morale = EXCLUDED.morale,
-            owners = EXCLUDED.owners,
-            preferred_position_id = EXCLUDED.preferred_position_id,
-            discard_price = EXCLUDED.discard_price,
-            rare_flag = EXCLUDED.rare_flag,
-            rating = EXCLUDED.rating,
-            salary_cap = EXCLUDED.salary_cap,
-            list_stats = EXCLUDED.list_stats,
-            sub_type = EXCLUDED.sub_type,
-            team_id = EXCLUDED.team_id,
-            list_training_cards = EXCLUDED.list_training_cards,
-            uses_remaining = EXCLUDED.uses_remaining
-            {(updateDeck ? ", deck_type = EXCLUDED.deck_type" : "")}
+        RETURNING card_id;"
+            : $@"
+        UPDATE hut_cards SET
+            attributes = @attributes,
+            state_id = @state_id,
+            db_id = @db_id,
+            formation_id = @formation_id,
+            free = @free,
+            career_remaining = @career_remaining,
+            injury_games = @injury_games,
+            injury_type = @injury_type,
+            morale = @morale,
+            owners = @owners,
+            preferred_position_id = @preferred_position_id,
+            discard_price = @discard_price,
+            rare_flag = @rare_flag,
+            rating = @rating,
+            salary_cap = @salary_cap,
+            list_stats = @list_stats,
+            sub_type = @sub_type,
+            team_id = @team_id,
+            list_training_cards = @list_training_cards,
+            uses_remaining = @uses_remaining
+            {(updateDeck ? ", deck_type = @deck_type" : "")}
+        WHERE card_id = @card_id AND user_id = @user_id AND state_id <> 4
         RETURNING card_id;";
 
         await using var cmd = new NpgsqlCommand(sql, conn, tx);
@@ -200,7 +207,7 @@ public static class HutCardFactory
         cmd.Parameters.AddWithValue("list_stats", cardData.mListStats.ToArray());
         cmd.Parameters.AddWithValue("list_training_cards", cardData.mListTrainingCards.ToArray());
         cmd.Parameters.AddWithValue("sub_type", (int)cardData.mCardSubTypeId);
-        cmd.Parameters.AddWithValue("date_issued", (long)UltimateTeam.TimeNowSeconds());
+        if (cardData.mCardId == 0) cmd.Parameters.AddWithValue("date_issued", (long)UltimateTeam.TimeNowSeconds());
         cmd.Parameters.AddWithValue("team_id", (int)cardData.mTeamId);
         cmd.Parameters.AddWithValue("uses_remaining", (int)cardData.mUsesRemaining);
         if (updateDeck)
@@ -208,7 +215,8 @@ public static class HutCardFactory
             cmd.Parameters.AddWithValue("deck_type", (int)deckType.Value);
         }
 
-        cardData.mCardId = (long)await cmd.ExecuteScalarAsync();
+        cardData.mCardId = await cmd.ExecuteScalarAsync() as long?
+                           ?? throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
 
         return cardData;
     }

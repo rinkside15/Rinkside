@@ -96,7 +96,7 @@ bool Parse(std::vector<uint8_t>& b, Db& db, std::string* why) {
       const uint8_t* f = &b[t.start + 0x28 + k * 16];
       std::string tag(reinterpret_cast<const char*>(f + 8), 4);
       Field fd{Be32(f), Be32(f + 4), Be32(f + 12)};
-      if (fd.offset + fd.bits > t.rec_len * 8 || (!fd.is_string() && fd.bits > 32)) return fail("field " + t.tag + "." + tag);
+      if (uint64_t(fd.offset) + fd.bits > uint64_t(t.rec_len) * 8 || (!fd.is_string() && fd.bits > 32)) return fail("field " + t.tag + "." + tag);
       t.order.push_back(tag);
       t.fields[tag] = fd;
     }
@@ -462,11 +462,12 @@ std::vector<std::filesystem::path> RosterSaves() {
   if (g_user_root.empty() || !std::filesystem::is_directory(g_user_root, ec)) return out;
   for (const auto& profile : std::filesystem::directory_iterator(g_user_root, ec)) {
     const auto saves = profile.path() / "454109EC" / "00000001";
-    if (profile.path().filename().string().size() != 16 || !std::filesystem::is_directory(saves, ec)) continue;
+    // Wide names: string() throws on a character the ANSI code page lacks (in a hook at boot).
+    if (profile.path().filename().wstring().size() != 16 || !std::filesystem::is_directory(saves, ec)) continue;
     for (const auto& folder : std::filesystem::directory_iterator(saves, ec)) {
-      const std::string name = folder.path().filename().string();
+      const std::wstring name = folder.path().filename().wstring();
       const auto file = folder.path() / name;
-      if (name.rfind("ROSTER ", 0) == 0 && std::filesystem::is_regular_file(file, ec)) out.push_back(file);
+      if (name.rfind(L"ROSTER ", 0) == 0 && std::filesystem::is_regular_file(file, ec)) out.push_back(file);
     }
   }
   return out;

@@ -204,6 +204,7 @@ def main():
     roster_xbox.check(raw)
     live = target.read_bytes()
     out = roster_default.link_card_players(tdb, roster_default.merge(tdb, live, update(tdb, live, raw, ids_from=args.ids_from and pathlib.Path(args.ids_from).read_bytes())))
+    target.unlink(missing_ok=True)  # a hard link into another game folder stays as it was
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
 

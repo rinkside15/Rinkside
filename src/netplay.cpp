@@ -760,7 +760,8 @@ void OnFrame() {
   std::lock_guard<std::mutex> lock(g_mu);
   g.frame_thread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
   if (!g.connected) Handshake();
-  if (g.peer_gone) return;  // keep running locally on the last inputs
+  // Once the peer has left (BYE) the frame still advances, with its pad neutral (GetState),
+  // so the frame-driven guest clock keeps running: returning here froze the game.
 
   const uint32_t f = g.frame.load(std::memory_order_relaxed);
   const uint32_t next = f + 1;

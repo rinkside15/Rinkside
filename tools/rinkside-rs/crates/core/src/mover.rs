@@ -20,10 +20,23 @@ pub fn target_for(from: &Path, chosen: &Path) -> PathBuf {
     }
 }
 
+/// Whether `path` is `dir` or inside it. `path` need not exist yet: the part
+/// of it that does is resolved (links, case, short names), the rest added.
 fn inside(path: &Path, dir: &Path) -> bool {
-    match (path.canonicalize(), dir.canonicalize()) {
-        (Ok(p), Ok(d)) => p.starts_with(d),
-        _ => false,
+    let Ok(dir) = dir.canonicalize() else { return false };
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(resolved) = existing.canonicalize() {
+            return rest.iter().rev().fold(resolved, |p, name| p.join(name)).starts_with(&dir);
+        }
+        match (existing.file_name(), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return false,
+        }
     }
 }
 
@@ -45,7 +58,7 @@ pub fn move_install(
         return Err(format!("{} is not empty", to.display()));
     }
     let parent = to.parent().ok_or("pick a folder, not a drive")?;
-    if inside(parent, from) || from.canonicalize().ok() == to.canonicalize().ok() {
+    if inside(to, from) {
         return Err("pick a folder outside the game's own".into());
     }
     fs::create_dir_all(parent).map_err(|e| format!("can't make {}: {e}", parent.display()))?;

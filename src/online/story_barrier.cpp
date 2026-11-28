@@ -112,11 +112,13 @@ bool On() {
   return nhl::online::TeamPlayGame();
 }
 
-// This copy's own flag word (the game's flag setter sub_8360D630 writes only a valid entry).
+// This copy's own flag word (the game's flag setter sub_8360D630 writes only a valid entry). The
+// table has 12 entries (sub_8360D7B8); a failed local-index lookup leaves the slot byte at 0xFF.
 uint32_t OwnWord(uint8_t* base) {
   const uint32_t local = REX_LOAD_U32(kNhlLocal);
-  if (!local) return 0;
-  const uint32_t entry = local + 0x1C0 + 8 * uint32_t(REX_LOAD_U8(kLocalSlot));
+  const uint32_t slot = REX_LOAD_U8(kLocalSlot);
+  if (!local || slot >= 12) return 0;
+  const uint32_t entry = local + 0x1C0 + 8 * slot;
   return REX_LOAD_U8(entry + 4) ? entry : 0;
 }
 

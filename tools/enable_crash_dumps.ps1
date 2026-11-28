@@ -1,4 +1,4 @@
-# enable_crash_dumps.ps1 - turn on full crash dumps for nhllegacy.exe.
+# enable_crash_dumps.ps1 - turn on crash dumps (mini dumps) for nhllegacy.exe.
 #
 # Hand this to an end user who is crashing. They run it ONCE (it needs admin),
 # reproduce the crash, then send back the .dmp it produces plus the matching
@@ -33,6 +33,7 @@ if (-not $admin) {
     $argList = @('-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"")
     if ($Off)        { $argList += '-Off' }
     if ($DumpFolder) { $argList += @('-DumpFolder',"`"$DumpFolder`"") }
+    $argList += @('-DumpCount', "$DumpCount")
     Start-Process powershell -Verb RunAs -ArgumentList $argList
     return
 }
@@ -47,12 +48,14 @@ if ($Off) {
     return
 }
 
-# --- Enable: full dump (DumpType=2) for nhllegacy.exe ---
+# --- Enable: mini dump (DumpType=1) for nhllegacy.exe ---
 New-Item -Path $key -Force | Out-Null
 New-Item -ItemType Directory -Force -Path $DumpFolder | Out-Null
-# ExpandString so %VARS% in the path resolve; DumpType 2 = full memory dump.
+# ExpandString so %VARS% in the path resolve. DumpType 1 = mini dump: the exception, modules and
+# thread stacks tools\parse_minidump.py reads; a full dump (2) would also hold the whole process,
+# the account session the launcher passes in its environment included.
 New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $DumpFolder -Force | Out-Null
-New-ItemProperty -Path $key -Name DumpType   -PropertyType DWord        -Value 2           -Force | Out-Null
+New-ItemProperty -Path $key -Name DumpType   -PropertyType DWord        -Value 1           -Force | Out-Null
 New-ItemProperty -Path $key -Name DumpCount  -PropertyType DWord        -Value $DumpCount  -Force | Out-Null
 
 Write-Host "Crash dumps ENABLED for $exe." -ForegroundColor Green

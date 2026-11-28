@@ -26,9 +26,14 @@ flock -n 9 || { echo "refused: another deploy is running"; exit 1; }
 port_of() { if [ "$1" = a ]; then echo 16767; else echo 16768; fi; }
 api_of() { if [ "$1" = a ]; then echo 8082; else echo 8083; fi; }
 running() { systemctl is-active --quiet "nhl-blaze@$1"; }
+# A slot's drain file, in the slot's folder (the service account's): made only as a new file
+# (noclobber), so never through a link put there, and left root's (Blaze only checks it exists).
+drain() { rm -f "$1/drain"; (set -C; : > "$1/drain"); }
 # The slot's latest presence report at the match server: "<age s> <games> <draining>", or "none".
+# The key goes to curl on stdin: a command line is readable by every local user.
 report() {
-  curl -fsS -m 5 -H "X-Server-Key: $(cat "$root/server.key")" -H "Content-Type: application/json" \
+  printf 'X-Server-Key: %s\n' "$(cat "$root/server.key")" |
+    curl -fsS -m 5 -H @- -H "Content-Type: application/json" \
       -d '{"op":"presence"}' "$match/api/server/tunnel" 2>/dev/null |
     python3 -c 'import json, sys
 s = json.load(sys.stdin)["presence"].get(sys.argv[1])
@@ -116,8 +121,7 @@ if [ -z "$healthy" ]; then
   journalctl -u "nhl-blaze@$new" -n 30 --no-pager 2>/dev/null || true
   if [ -n "$was_running" ]; then
     # A rollback to a draining slot: it drains again (the other slot keeps the players).
-    touch "$dir/drain"
-    chown nhl:nhl "$dir/drain"
+    drain "$dir"
   else
     systemctl stop "nhl-blaze@$new"
   fi
@@ -139,8 +143,7 @@ rm -rf "$dir/build.old"
 echo "$(port_of "$new")" > "$slots/active.tmp"
 chmod 644 "$slots/active.tmp"
 mv -f "$slots/active.tmp" "$slots/active"
-touch "$slots/$old/drain"
-chown nhl:nhl "$slots/$old/drain"
+drain "$slots/$old"
 systemctl enable --quiet "nhl-blaze@$new"
 systemctl disable --quiet "nhl-blaze@$old" 2>/dev/null || true
 

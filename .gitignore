@@ -77,3 +77,30 @@
 # Python bytecode caches anywhere in the tree.
 __pycache__/
 tools/blazeserver/out/
+
+# === Secrets and runtime data (accounts databases, keys, server configs): never committed, and
+# never packed by scripts/deploy_staging.ps1, which takes new files git does not ignore ===
+launcher.json
+.env
+*.key
+*.pem
+*.pfx
+*.db
+*.db-wal
+*.db-shm
+zamboni-config.yml
+game-server-provider-config.yml
+node-keys.txt
+/tools/blazeserver/logs/
+/tools/blazeserver/result-queue/
+/tools/matchserver/reports/
+/tools/matchserver/admins.txt
+
+# === A release's files, unpacked at the root ===
+/RinkSide.exe
+/nhl-legacy-builder.exe
+/payload/
+/server.txt
+/matchserver.py
+/README.txt
+/THIRD-PARTY-NOTICES.txt

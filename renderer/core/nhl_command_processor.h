@@ -144,6 +144,9 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   // replayable even if the (deadlock-prone) live-3D IssueSwap never completes before the process is
   // killed. Overwrites every frame, so the last frame before exit is the captured one.
   uint32_t highcut_capture_idx_ = 0;
+  // MT producer: draws enqueued since the last frame marker, on the CP thread (the worker owns
+  // highcut_capture_idx_ then); a resolve marker's after_draw in that mode.
+  uint32_t highcut_enqueued_idx_ = 0;
   uint64_t highcut_last_frame_index_ = UINT64_MAX;  // detect a new guest frame to reset the index
   uint64_t highcut_last_present_count_ = UINT64_MAX;  // C-5d: guest-present frame delimiter (live-3D)
   // C-5i broadcast-frame guard: only KEEP a captured frame that is a DENSE full-res 3D scene — count
