@@ -12,6 +12,7 @@ mod db;
 mod discord_auth;
 mod discord_pictures;
 mod discordbot;
+mod discordbot_local;
 mod error;
 mod files;
 mod friends;
@@ -175,6 +176,16 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     let blaze_api = args.get("--blaze-api").map(str::to_string).or_else(|| std::env::var("RINKSIDE_BLAZE_API").ok());
     let public_url = args.get("--public-url");
     let client_id = args.get("--discord-client-id");
+    let discord_api = match args.get("--discord-api-base").filter(|b| !b.is_empty()) {
+        Some(base) => {
+            let base = base.trim_end_matches('/').to_string();
+            warn!("--discord-api-base: Discord calls go to {base} (a test stand-in)");
+            base
+        }
+        None => discord_auth::DEFAULT_API_BASE.to_string(),
+    };
+    let web_root = files::web_root();
+    let web_root = web_root.canonicalize().unwrap_or(web_root);
 
     let accounts = Arc::new(open_accounts(&db_path));
     {
@@ -183,14 +194,17 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         std::thread::Builder::new().name("name-check".into()).spawn(move || accounts::warn_refused_names(&accounts)).ok();
     }
     let rink = spectate::RinkFeed::new(rink_key.as_deref());
-    let discord = discord_auth::DiscordAuth::new(client_id, discord_secret.as_deref(), public_url);
-    let pictures = discord_pictures::DiscordPictures::new(bot_token.clone());
+    let discord = discord_auth::DiscordAuth::new(accounts.clone(), client_id, discord_secret.as_deref(), public_url, &discord_api);
+    let pictures = discord_pictures::DiscordPictures::new(accounts.clone(), bot_token.clone(), &discord_api);
     let records = records::Records::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
     let presence = Arc::new(presence::Presence::default());
     // The watchable games; asked of Blaze only while its presence report lists any game.
     let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
-    let bot = discordbot::DiscordBot::new(client_id, if args.flag("--no-discord-bot") { None } else { bot_token });
-    let cards = cards::PlayerCards::new(public_url);
+    // The bot here unless it runs as a service of its own (rinkside-bot, --no-discord-bot).
+    let bot_token_here = if args.flag("--no-discord-bot") { None } else { bot_token };
+    let bot = discordbot::DiscordBot::new(client_id, bot_token_here, public_url, args.get("--discord-public-key"), &discord_api)
+        .unwrap_or_else(|e| fatal("discord bot", e));
+    let cards = cards::PlayerCards::new(public_url, &web_root);
     let friends = friends::Friends::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
     let releases = release::ReleaseGate::new(args.get("--updates"));
     let mut udp = None;
@@ -235,8 +249,6 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     restart.clear();
     let admin = admin::AdminDashboard::open(accounts.clone(), presence.clone(), tunnel.clone(), args.get("--admins-file"))
         .unwrap_or_else(|e| fatal("database", e));
-    let web_root = files::web_root();
-    let web_root = web_root.canonicalize().unwrap_or(web_root);
 
     let host = args.or("--host", "0.0.0.0");
     let listener = tokio::net::TcpListener::bind((host.as_str(), args.http_port))
@@ -259,18 +271,11 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     if !rink.enabled() {
         info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)");
     }
-    if discord.configured() {
-        warn!("sign in with Discord is not ported yet: it answers as if not set up");
-    } else {
+    if !discord.configured() {
         info!("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)");
     }
-    if pictures.configured() {
-        warn!("Discord picture refresh is not ported yet");
-    } else {
+    if !pictures.configured() {
         info!("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)");
-    }
-    if bot.configured() {
-        warn!("the Discord bot is not ported yet: /api/discord/interactions refuses every request");
     }
 
     let (uploads, telemetry_posts, spectate_presses) = App::rate_limits();
@@ -314,6 +319,14 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     let udp_port = udp.as_ref().map_or(args.tunnel_port, |t| t.port);
     if let Some(t) = udp {
         t.start(app.clone());
+    }
+    if app.pictures.configured() {
+        let app = app.clone();
+        std::thread::Builder::new().name("discord-pictures".into()).spawn(move || app.pictures.run()).ok();
+    }
+    if app.bot.enabled() {
+        let app = app.clone();
+        std::thread::Builder::new().name("discord-bot".into()).spawn(move || app.bot.setup()).ok();
     }
     {
         // Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts.

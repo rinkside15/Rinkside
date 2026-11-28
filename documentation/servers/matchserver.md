@@ -422,7 +422,6 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - rate limits and the namefilter
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
-  - the admin schema, `is_admin` and the online sampler
   - the UDP tunnel (`--role all`, kinds 1-15, voice, limits) and `tunnelsplit` (`--role tunnel` with its
     control HTTP, `ApiLink`, the presence pull and pulled release gate; `--role api` merging tunnels).
     A Rust tunnel works with a Python api and the reverse (harness check `mixed.tunnel_and_api_other_impl`).
@@ -430,9 +429,15 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - spectating (Blaze watcher lists per slot, website Watch, the live rink's server-sent events),
     telemetry (on by default; the JSONL files byte for byte Python's on Linux) and tick logs. Deviations,
     all on inputs no sender produces, are listed in the crate's `README.md`.
+  - the admin dashboard: `AdminList`, the online sampler and every `/api/admin/` route
+  - Discord sign-in with the confirm step, the picture refresh, and the bot in-process
+  - the share cards (PNG drawn with tiny-skia and ab_glyph, not Pillow) and the player page's og:image tags
+  - `discordbot.py` as the second binary `rinkside-bot`, with its flags: the `nhl-bot` unit only swaps the
+    executable
+- Deviations (the README's "Discord, admin and share cards"): the in-process bot's `/status` works
+  (Python's always says "Status unavailable": `LocalBotData` has no `status()`); cards match Python's
+  layout, not its bytes; a Discord picture must be a PNG.
 - Not ported yet (each behaves as Python with the feature off):
-  - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
-  - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
   - GM Connected (`/nhl16_hm/` is not routed)
 
 ## Deployment
