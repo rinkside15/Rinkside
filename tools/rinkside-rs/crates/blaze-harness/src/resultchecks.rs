@@ -281,28 +281,37 @@ pub fn queue(report: &Report, label: &str, a: &Path, b: &Path, out: &Path, fake:
     });
 }
 
-/// Today's file and the 13 newest before it are kept, by the date in the name.
+/// NLog's maxArchiveFiles 13: before the day's file is opened, 13 files are left, newest by the
+/// date in the name; today's counts when it is there already (a restart the same day). Run on a
+/// slot of its own (`lp`): C# without a slot counts every `server-*.log`.
 pub fn log_pruning(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch) {
     let logs = exe.parent().unwrap_or(Path::new(".")).join("logs");
     let old: Vec<String> = (1..=20).map(|d| format!("server-lp-2000-01-{d:02}.log")).collect();
+    // Today's lp files: only this check's servers write them.
+    let todays = || fs::read_dir(&logs).map(|l| l.flatten().map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("server-lp-") && !n.starts_with("server-lp-2000-")).collect::<Vec<_>>()).unwrap_or_default();
     report.section("log pruning", || {
         fs::create_dir_all(&logs).map_err(e)?;
-        for n in &old {
-            fs::write(logs.join(n), "old\n").map_err(e)?;
+        for n in todays() {
+            fs::remove_file(logs.join(n)).map_err(e)?;
         }
-        let srv = Blaze::start(exe, &out.join("blaze-logs"), &Settings {
-            local_provider: None, redirector: false, match_server: Some(fake.addr), db: None, extra: vec!["Slot: lp".into()],
-        }).map_err(e)?;
-        let left = || old.iter().filter(|n| logs.join(n).exists()).cloned().collect::<Vec<_>>();
-        poll(10 * S, || left().len() <= 13);
-        let kept = left();
-        let today = fs::read_dir(&logs).map(|l| l.flatten().any(|e| {
-            let n = e.file_name().to_string_lossy().into_owned();
-            n.starts_with("server-lp-") && !n.starts_with("server-lp-2000-")
-        })).unwrap_or(false);
-        report.check("logs: today's file and the 13 newest before it are kept, older ones deleted",
-            kept == old[7..] && today, format!("kept {} of 20 (first {:?}), today's {today}", kept.len(), kept.first()));
-        drop(srv);
+        // First as on a new day (no file for today yet), then a restart the same day.
+        for restart in [false, true] {
+            let want = &old[if restart { 8 } else { 7 }..];
+            for n in &old {
+                fs::write(logs.join(n), "old\n").map_err(e)?;
+            }
+            let srv = Blaze::start(exe, &out.join("blaze-logs"), &Settings {
+                local_provider: None, redirector: false, match_server: Some(fake.addr), db: None, extra: vec!["Slot: lp".into()],
+            }).map_err(e)?;
+            let left = || old.iter().filter(|n| logs.join(n).exists()).cloned().collect::<Vec<_>>();
+            poll(10 * S, || left().len() <= want.len());
+            let kept = left();
+            let now = todays().len() == 1;
+            report.check(&format!("logs: {}: the newest {} dated files kept, older ones deleted", if restart { "a restart the same day" } else { "a new day" },
+                want.len()), kept == want && now, format!("kept {} of 20 (first {:?}), today's {now}", kept.len(), kept.first()));
+            drop(srv);
+        }
         for n in &old {
             let _ = fs::remove_file(logs.join(n));
         }
