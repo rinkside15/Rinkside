@@ -16,6 +16,10 @@ Status (2026-11-28, phase 4.2): typed messages generated at build time (`blaze-p
 binary `rinkside-blaze` (`crates/blazeserver`): redirector, Util, Authentication, UserSessions, presence and
 `GET /status`, enough for the game's sign-in. Results and deviations: section 6 below.
 
+Status (2026-11-28, phase 4.3): GameManager (create, join, state, settings, sessions, mesh reports, leaving,
+matchmaking, game lists), rooms, in-game and room chat, presence with statuses, games and rooms, telemetry events,
+Versus forfeits, draining, the observer routes, and an accept backlog past 200. Results and deviations: section 7.
+
 ## Where is ...
 
 | What | Where |
@@ -28,6 +32,7 @@ binary `rinkside-blaze` (`crates/blazeserver`): redirector, Util, Authentication
 | Typed messages (generated from `schema.json`, never committed) and the command table | `crates/blaze-proto/build.rs`, `src/typed.rs`; `blaze_proto::types`, `blaze_proto::inventory` |
 | The Rust server | `crates/blazeserver` (`rinkside-blaze`; its README maps the modules) |
 | Codec checks (golden, malformed input) | `crates/blaze-proto/src/bin/blaze-proto-check.rs` |
+| Games, the search queue, game lists (Rust) | `crates/blazeserver/src/state/games.rs`, `components/game_manager.rs`, `matchmaking.rs`, `game_lists.rs` |
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
 
 All paths under `tools/rinkside-rs/` unless written out.
@@ -248,7 +253,7 @@ game rigs that cover it.
   generated type's `Default` (C#'s default instance: 337 of 337). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (67 checks + 2 probes, about 90 s, database off).
+- **Server:** `rinkside-blaze-harness conformance` (96 checks + 2 probes, about 95 s, database off).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
 ### C# baseline, 2026-11-28 (provisional)
@@ -353,7 +358,7 @@ backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMA
 | A listener that cannot bind ends the process | logged, the rest runs | a half-started server is worse than none |
 | Logs are not pruned after 14 days; no console command listener | NLog `maxArchiveFiles: 13`; `help` / `status` | not needed yet |
 | Database off always: no user settings, clubs, known_users table | off only when unreachable | phase 4.4 |
-| Presence: every player "In menus", `rooms` and `games` empty | from rooms, searches and games | phase 4.3 |
+| Presence: every player "In menus", `rooms` and `games` empty | from rooms, searches and games | phase 4.3 (done, section 7) |
 
 ### Gaps and what is unverified
 
@@ -368,13 +373,152 @@ backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMA
   the legacy report path's column allow-list, HUT CardHouse login and a pack, and the C# baseline with the
   database on as well as off.
 
-### Phase 4.3, first steps
+### Phase 4.3, first steps (done or moved on: section 7)
 
 1. Raise the Windows accept backlog past 200 (SOMAXCONN_HINT through socket2) and re-bench 500 clients.
 2. GameManager on the typed messages: create/join/state/remove and matchmaking, with roles enforced, one game per
    player and the outdated / drain refusals; that turns 16 of the 26 failing checks.
 3. Drain (`DrainFile`, exit 0 when empty) and the observers API with the harness's stand-in relay, then rooms,
    playgroups, messaging, ZProtocol and the node link.
+
+## 7. Phase 4.3: games
+
+### What is ported
+
+- **Accept backlog:** `net::bind` builds the listener through socket2 with SOMAXCONN_HINT(4096) on Windows (a backlog
+  of -4096; Windows' SOMAXCONN is 200, which C#'s `Listen(-1)` still gets).
+- **GameManager** (`state/games.rs`, `components/game_manager.rs`, `matchmaking.rs`, `game_lists.rs`): createGame,
+  resetDedicatedServer, joinGame (by id, by inviter, by Xbox session, the `RSWP` website watch id), advanceGameState,
+  setGameSettings, setPlayerAttributes (rank labels kept, a client's dropped), updateGameSession,
+  finalizeGameCreation, updateMeshConnection, removePlayer, startMatchmaking / cancelMatchmaking with the 5 s queue
+  (open lobbies first, then pairs agreeing on mode, roster, club rules and practice club; club games of two clubs; a
+  practice takes every searcher of its club), getGameListSubscription / destroyGameList with the 100 ms lobby pass.
+  BlazePolicy's roles as the fix pass left them: a call about a game from outside it is refused, a member who is not
+  host or admin is refused only with `EnforceGameManagerRoles` (default off), else logged (`gm-auth ...`). The
+  outdated-player and drain refusals (`GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH`), the team select split and its
+  refused quick re-search, admin hand-over, the in-game join log lines, `RefuseInGameJoins`, rule values for
+  "abstain", `NHL_TEST_PERIOD_LENGTH`, GM Connected league rules and the lobby drop-in Ranked flag. Notifications in
+  C#'s order, with C#'s waitUntilFree choice for each (NotifyGameSetup, PlayerJoining, GameStateChange,
+  MatchmakingFailed and GameListUpdate wait for the reply; the session's game list update does not).
+- **One lock** (`Server::gm`) holds every game, search and list; nothing under it waits (a frame is only queued).
+- **Presence:** each player's status (In menus, Queue: ..., Lobby: ..., Playing ...), the games, the rooms; an
+  outdated player in a match is not signed out until it ends. `GET /status` counts searches and games.
+- **Telemetry** (`state/telemetry.rs`): the server's game events (topology, join, roster_order, leave, end) as NDJSON
+  every 10 s, at most 20,000 queued, dropped while the match server cannot be reached.
+- **Forfeits** (`state/forfeit.rs`): a Versus player leaving a match in play is decided after 30 s (no forfeit when
+  the opponent's session ended too) and posted to `/api/server/forfeit` with the match UUID as Idempotency-Key,
+  retried 2 s doubling to 5 min.
+- **Ranked labels** (`state/ranked.rs`): `/api/players/<name>` for a ranked game's players, as RankedPlayerDisplay.
+- **Drain** (`state/drain.rs`): the drain file checked every second; no new games, waiting searches ended, exit 0
+  once no game and no result post is left, or after `DrainMaxMinutes`; removing the file stops it. `RedirectorOnly`
+  never drains (as C#).
+- **Observer routes** (`api.rs`): with `ObserverKey`, `POST /observers` (403 without the key, 400 for a body without
+  a `player` string), `GET /observers`, `GET /spectatable`.
+- **Rooms** (`components/rooms.rs`): the view, the Team Play Lobby, players' rooms (create, join with a password,
+  leave, kick with a ban, host transfer, room and member attributes, lookups), populations every 5 s, members' games
+  in their session data, the website's room list in presence.
+- **Messaging** (`components/messaging.rs`): chat to the game's players, a room, or users (club alerts); the 400 ms /
+  200 character limits, the echo flag, the club room's control lines logged.
+
+### Harness results (2026-11-28)
+
+New checks, written first against C#: the rest of a lobby's life (game lists, the reply before NotifyGameSetup,
+settings refused from outside, rank labels, mesh CONNECTED, chat, removePlayer of an unknown game, a host leaving,
+cancelMatchmaking, queued users), rooms (12 checks), and a search ended by draining. A stale drain file in the output
+folder used to end the server at start; the harness removes it first.
+
+`rinkside-blaze-harness conformance` (96 checks): Rust 96 passed, 0 failed; C# on the same harness right before,
+96 passed, 0 failed. All 26 checks that failed on Rust after 4.2 pass, and the three that passed for the wrong reason
+now pass for the right one (joinGame of an unknown game is refused by GameManager, the observer 404 comes from the
+observer route, the drained server stays up because its game is on). Probes unchanged: the 256 MiB header grows
+Rust's private bytes 0 MiB (C# 256 MiB), the 100,000-deep ping is refused (C# dies, 0xC00000FD).
+
+### Bench, C# and Rust back to back (2026-11-28, provisional)
+
+`rinkside-blaze-harness bench` (median of 3 runs per count, database off, peer hosted), C# then Rust, sign-in with
+30 s idle, then `--games` with 10 s idle. Another agent was benchmarking on the machine at the same time: others' CPU
+averaged 8-34% per run (C# 200-client sign-in runs the most, 34%). Memory, the server's own CPU and errors are
+robust; rates and latencies are noisy.
+
+Sign-in (`bench`):
+
+| Metric | 50: C# / Rust | 200: C# / Rust | 500: C# / Rust |
+|---|---|---|---|
+| Idle, no clients: working set / private (MB) | 81.9 / 25.0 vs **7.0 / 1.7** | 82.8 / 25.1 vs **7.0 / 1.7** | 82.8 / 25.0 vs **7.0 / 1.7** |
+| Sign-ins, errors | 50, 0 / 50, 0 | 200, 0 / 200, 0 | 500, 0 / 500, 0 |
+| Sign-in rate (/s) | 340 / **2368** | 512 / **3525** | 473 / **3404** |
+| Sign-in request p50 / p99 (ms) | 8.5 / 81.7 vs **0.7 / 6.9** | 33.2 / 163.0 vs **1.1 / 25.6** | 29.3 / 145.1 vs **1.8 / 85.3** |
+| Ping p99 (ms) | 0.46 / 0.25 | 0.51 / 0.25 | 0.53 / 0.27 |
+| Server CPU, sign-in burst (ms) | 250 / 15 | 1359 / ~0 (below the sampler's tick) | 2484 / 343 |
+| Server CPU, 30 s idle with clients (ms) | 953 / 31 | 1703 / 125 | 2328 / 578 |
+| Peak working set / private (MB) | 98.5 / 31.7 vs **9.9 / 3.5** | 100.0 / 33.0 vs **11.7 / 5.4** | 106.7 / 38.8 vs **15.4 / 9.2** |
+| Server CPU, whole run (ms) | 1593 / 46 | 3109 / 328 | 5078 / 1343 |
+
+The accept backlog: Rust's 500-client rate went from 835/s (4.2, backlog 200) to 3404/s; C#, still at 200, stays near
+470/s at 500 because connects past the backlog are refused and retried after 500 ms.
+
+Games (`bench --games`: pairs create, join and start a lobby, leave it, then every client searches for a Versus match
+at once):
+
+| Metric | 50: C# / Rust | 200: C# / Rust | 500: C# / Rust |
+|---|---|---|---|
+| Clients through the workload, errors | 46, 4 / **50, 0** | 192, 8 / **200, 0** | 490, 10 / **500, 0** |
+| createGame p99 (ms) | 97.3 / 1.8 | 118.7 / 10.6 | 213.1 / 24.4 |
+| joinGame p50 / p99 (ms) | 12.6 / 17.4 vs 1.0 / 2.0 | 40.4 / 46.1 vs 5.6 / 11.0 | 92.5 / 169.8 vs 20.3 / 38.8 |
+| Search to its game, p50 (ms; the 5 s tick and the 1 s guest delay) | 1990 / 2429 | 2101 / 2367 | 1092 / 2231 |
+| Phase length (s) | 30.1 / 2.5 | 30.1 / 2.4 | 30.2 / 2.3 |
+| Server CPU in the phase (ms) | 1546 / ~0 | 3000 / 62 | 4953 / 140 |
+| Peak private in the phase (MB) | 34.4 / 3.9 | 39.7 / 6.7 | 53.2 / 12.3 |
+| Server CPU, whole run (ms) | 2546 / 140 | 5093 / 515 | 9046 / 1093 |
+
+C#'s phase runs 30 s because some pairs never finish (the workload's wait): their joinGame answers
+`GAMEMANAGER_ERR_GAME_FULL` on a game holding only its host. The C# log names the same game id for two joins: C#'s
+database-off game id counter (`Database.fallbackGameIdCounter++`) is not atomic, so two createGames at once can get one
+id and the second game is lost (`ServerManager.AddServerGame` keeps the first). Production runs with the database
+(the sequence), so this is a test-setup-only C# bug, reported, not fixed (C# unchanged this round). The search-to-game
+time is the tick's phase, not the server's speed. C#'s whole-run CPU includes that 30 s.
+
+Raw results: `out/blaze-harness/r43-bench/{signin,games}-{csharp,rust}/bench.json` in the worktree that ran them (not
+committed).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| No game server link: a relayed or dedicated game is peer hosted at once (its data says what was asked for) | asks the provider over ZProtocol or the node link, peer hosted when it gives no instance | ZProtocol and the node link are next round |
+| No game takes observers: every mint is 404, both lists `{}`, no in-game spectating (C8), no RSLIVE marks | only games on a relay with an input stream take them | follows from the line above |
+| A player is in one game: joining any game leaves the other (also a matchmade one, a group's follow-in) | create and join left the old games; a matchmade join did not | port rule (review blaze-games#4) |
+| A mesh report or removePlayer removes only a member of that game | removed any signed-in player with that id from the game (or threw for one offline) | review: any sender could make a game broadcast a removal; kicking an offline target |
+| The session's game list goes to the game's other members and the player's room without the player's address | with it | review's room address broadcast |
+| A room member's session data (MemberJoined) has no address | with it | same |
+| A room invite does not bypass the room's password | `isUserInvited` alone let a player in | review's room invite password bypass |
+| joinGame of a game the player is already in: NotifyGameSetup again, nothing changes | re-adds with a new roster entry | edge case, a double entry helps nobody |
+| Rosters, game lists and the queue are in join order | ConcurrentDictionary hash order | C#'s order is unspecified |
+| Forfeit posts are retried in memory (`ResultQueuePath` unused); no report can start or cancel one | kept in the queue folder; reports and server failures change the decision | reports, results and the queue folder are phase 4.4; server failures come with the link |
+| Vote kick lines ('vkck') are swallowed | VoteKick | it needs relays; next round |
+| Chat cut at 200 characters | 200 UTF-16 units | parity for the game's text |
+| Telemetry lines' keys in sorted order | insertion order | serde_json; the match server reads them by name |
+| Playgroup targets (chat, companions) reach nobody; getUserSetGameListSubscription answers ERR_COMMAND_NOT_FOUND | playgroups; a lobby room's game list | not ported yet (the request type is not in the schema either) |
+| Club games' players in presence are not grouped by club | grouped with two database reads | database off |
+
+### Gaps and what is unverified
+
+- No game has used it: the harness's synthetic clients are the only ones. The 50 ms room and 50 ms list delays, the
+  1 s host-to-guest delay and every notification order are C#'s as read from the source and as the harness sees them,
+  not checked against the game.
+- Never run: relayed or dedicated games (no link), observers with a ticket, the in-game spectate join, vote kick,
+  `DrainMaxMinutes` expiry, the telemetry drop path, forfeits that retry, ranked labels with a real rating.
+- Admin hand-over and the dedicated game's end rules are ported but unreachable until games can be dedicated.
+
+### Phase 4.4/4.5 and the next round
+
+1. ZProtocol (`ReserveInstance`, `PlayerJoining`, `DestroyInstance`, `ResetAllInstances`, the `PlayerLeaving`
+   callback) and the node link (reuse `crates/node`'s `zprotocol.rs` / `auth.rs`), then observers for real (tickets,
+   relay hellos, `@` sign-ins, the replay of a mid-match join, C8 spectating, RSWCH counts) with a stand-in relay in the
+   harness, vote kick.
+2. Playgroups (EASHL's club lobby: companions in matchmaking, chat to a playgroup), user-set game lists for rooms
+   (needs its request type in the schema).
+3. With 4.4: reports, results and the queue folder, clubs in presence.
 
 ## Gotchas
 
